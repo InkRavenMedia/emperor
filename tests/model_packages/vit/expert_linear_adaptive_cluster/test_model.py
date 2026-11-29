@@ -6,7 +6,10 @@ import pytest
 import torch
 from torch import nn
 
-from emperor.datasets.image.classification import JointImageClassification, Mnist
+from emperor.datasets.image.classification import (
+    JointImageClassificationWithSVHN,
+    Mnist,
+)
 from emperor.neuron import NeuronClusterMonitorCallback
 from emperor.transformer import SequenceExpansion, TransformerEncoderLayerState
 from models.catalog import model_package
@@ -296,11 +299,11 @@ def test_top_k_expansion_and_residual_merge_uses_only_valid_slots():
     assert torch.isfinite(hidden.grad).all()
 
 
-@pytest.mark.parametrize("dataset", [Mnist, JointImageClassification])
+@pytest.mark.parametrize("dataset", [Mnist, JointImageClassificationWithSVHN])
 def test_learned_growth_and_pruning_sync_the_optimizer_in_each_task(
     dataset, monkeypatch
 ):
-    joint = dataset is JointImageClassification
+    joint = dataset is JointImageClassificationWithSVHN
     patch = 16 if joint else 14
     overrides = CLUSTER.runtime_defaults_spec.parse_overrides(
         {
@@ -424,9 +427,9 @@ def test_learned_branches_receive_their_images_attention_heads_and_padding():
 
 
 @pytest.mark.training
-@pytest.mark.parametrize("dataset", [Mnist, JointImageClassification])
+@pytest.mark.parametrize("dataset", [Mnist, JointImageClassificationWithSVHN])
 def test_documented_cli_runs_checkpoint_the_cluster(tmp_path, monkeypatch, dataset):
-    joint = dataset is JointImageClassification
+    joint = dataset is JointImageClassificationWithSVHN
     selection = (
         ["--preset", "baseline", "--experiment-task", "joint-image-classification"]
         if joint
@@ -496,5 +499,5 @@ def test_documented_cli_runs_checkpoint_the_cluster(tmp_path, monkeypatch, datas
     if joint:
         assert all(
             f"test/{name}/accuracy" in result["metrics"]
-            for name in JointImageClassification.sources
+            for name in JointImageClassificationWithSVHN.sources
         )

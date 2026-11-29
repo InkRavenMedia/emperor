@@ -9,10 +9,7 @@ from pathlib import Path
 
 import torch
 
-from emperor.datasets.image.classification import (
-    JointImageBatch,
-    JointImageClassification,
-)
+from emperor.datasets.image.classification import JointImageBatch
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
 from emperor.datasets.text.language_modeling import (
     OpenWebText,
@@ -159,7 +156,7 @@ class DatasetMetadataContractTests(unittest.TestCase):
         if task == ExperimentTask.JOINT_IMAGE_CLASSIFICATION:
             self.assertIsInstance(batch, JointImageBatch)
             self.assertEqual(batch.images.shape, (BATCH_SIZE, 3, 32, 32))
-            source = JointImageClassification.sources[batch.dataset_id]
+            source = dataset_type.sources[batch.dataset_id]
             self.assertTrue(
                 torch.all((batch.labels >= 0) & (batch.labels < source.num_classes))
             )

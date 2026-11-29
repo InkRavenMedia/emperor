@@ -1,4 +1,4 @@
-"""Full-pass, single-source batches from the four ViT image datasets."""
+"""Full-pass, single-source batches for joint ViT image classification."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from ._cifar_10 import Cifar10
 from ._cifar_100 import Cifar100
 from ._fashion_mnist import FashionMNIST
 from ._mnist import Mnist
+from ._svhn import _JointSVHN
 
 
 class JointImageBatch(NamedTuple):
@@ -93,7 +94,7 @@ class _JointBatchSampler(DistributedSampler):
 
 
 class JointImageClassification(DataModule):
-    """One run input made from the existing train, validation, and test splits."""
+    """The original four-source bundle, retained for existing runs."""
 
     sources = {
         "mnist": Mnist,
@@ -191,3 +192,9 @@ class JointImageClassification(DataModule):
 
     def _get_test_dataloader(self) -> DataLoader:
         return self._loader(self.test, False)
+
+
+class JointImageClassificationWithSVHN(JointImageClassification):
+    """The default five-source bundle for new joint runs."""
+
+    sources = {**JointImageClassification.sources, "svhn": _JointSVHN}

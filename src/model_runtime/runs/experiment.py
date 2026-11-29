@@ -103,7 +103,7 @@ class ExperimentBase:
         runtime_defaults = self.model_package.runtime_defaults_spec
         config_overrides = config_overrides or {}
         if self.experiment_task is ExperimentTask.JOINT_IMAGE_CLASSIFICATION:
-            # A joint run saves all four heads and the encoder in one checkpoint.
+            # A joint run saves all heads and the encoder in one checkpoint.
             checkpoint_enabled = config_overrides.get(
                 "trainer_enable_checkpointing",
                 config_overrides.get("callback_checkpoint_flag", True),

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 
 import torch
 from lightning import LightningModule
@@ -14,27 +14,44 @@ from emperor.datasets.image.classification import (
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.layers import Layer
 
+_ORIGINAL_HEAD_SIZES = tuple(
+    (name, source.num_classes)
+    for name, source in JointImageClassification.sources.items()
+)
 
+
+@dataclass
 class JointImageClassifierConfig(ModelConfig):
     """The selected ViT configuration with fixed, dataset-local output heads."""
 
+    head_sizes: tuple[tuple[str, int], ...] = _ORIGINAL_HEAD_SIZES
+
     @classmethod
-    def from_backbone(cls, config: ModelConfig) -> JointImageClassifierConfig:
+    def from_backbone(
+        cls,
+        config: ModelConfig,
+        dataset: type[JointImageClassification] = JointImageClassification,
+    ) -> JointImageClassifierConfig:
         return cls(
-            **{field.name: getattr(config, field.name) for field in fields(config)}
+            **{field.name: getattr(config, field.name) for field in fields(ModelConfig)},
+            head_sizes=tuple(
+                (name, source.num_classes) for name, source in dataset.sources.items()
+            ),
         )
 
 
 class JointImageClassifier(LightningModule):
-    def __init__(self, encoder):
+    def __init__(
+        self, encoder, head_sizes: tuple[tuple[str, int], ...] = _ORIGINAL_HEAD_SIZES
+    ):
         super().__init__()
         self.encoder = encoder
         self.cfg = encoder.cfg
         head_config = encoder.experiment_config.output_config
         self.heads = nn.ModuleDict(
             {
-                name: replace(head_config, output_dim=source.num_classes).build()
-                for name, source in JointImageClassification.sources.items()
+                name: replace(head_config, output_dim=num_classes).build()
+                for name, num_classes in head_sizes
             }
         )
         # Each package's normal forward now returns its pooled CLS features

@@ -319,7 +319,7 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
             **dataset_config,
             **model_config_overrides,
         }
-        if dataset_type is JointImageClassification:
+        if issubclass(dataset_type, JointImageClassification):
             from emperor.experiments.classifier import JointImageClassifierConfig
 
             for key in ("input_dim", "image_height", "input_channels", "output_dim"):
@@ -329,7 +329,9 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
                         "for its 32×32 RGB inputs and dataset-specific heads."
                     )
             return [
-                JointImageClassifierConfig.from_backbone(preset_callback(**base_config))
+                JointImageClassifierConfig.from_backbone(
+                    preset_callback(**base_config), dataset_type
+                )
             ]
         return [preset_callback(**base_config)]
 
