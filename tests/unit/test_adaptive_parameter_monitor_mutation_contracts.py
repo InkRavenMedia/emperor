@@ -29,9 +29,12 @@ from emperor.augmentations.adaptive_parameters._masks.variants.per_axis import (
 )
 from emperor.augmentations.adaptive_parameters._monitoring.adaptive_parameters import (
     AdaptiveParameterMonitorCallback,
+    _capture_parameter_observation,
+)
+from emperor.augmentations.adaptive_parameters._monitoring.parameter_diagnostics import (
     _AdaptiveParameterDiagnosticFacts,
-    _AdaptiveParameterDiagnostics,
     _AdaptiveParameterObservation,
+    _collect_parameter_metrics,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
@@ -103,7 +106,7 @@ def collect_facts(
     include_internal_stats: bool = True,
     include_histograms: bool = False,
 ) -> _AdaptiveParameterDiagnosticFacts:
-    return _AdaptiveParameterDiagnostics().collect(
+    return _collect_parameter_metrics(
         slot,  # type: ignore[arg-type]
         option,
         observation,
@@ -158,7 +161,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
             ]
         )
         output = base + requested_delta
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         facts = collect_facts("weight", option, observation)
         actual = scalar_map(facts)
 
@@ -242,7 +245,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
             option.normalization_policy.clamp_limit.fill_(5.0)
         base = torch.zeros(2, 2)
         output = option(base, torch.ones(2, 2))
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         actual = scalar_map(collect_facts("weight", option, observation))
         torch.testing.assert_close(
             actual["scale"],
@@ -300,7 +303,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
     ) -> None:
         base = torch.tensor([0.25, -0.5])
         output = torch.tensor([0.5, 1.5])
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         multiplicative = multiplicative_bias()
 
         actual = scalar_map(collect_facts("bias", multiplicative, observation))
@@ -321,7 +324,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
         )
 
         threshold_base = torch.tensor([1.0e-6, 0.5])
-        threshold_observation = _AdaptiveParameterObservation.from_forward(
+        threshold_observation = _capture_parameter_observation(
             (threshold_base,),
             torch.ones(2),
         )
@@ -339,7 +342,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
             option._decay_policy.warmup_step.fill_(9.0)
         base = torch.tensor([0.25, -0.5])
         output = torch.tensor([[0.5, 1.5], [1.0, -0.25]])
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         actual = scalar_map(collect_facts("bias", option, observation))
 
         effective_scale = output / base
@@ -364,7 +367,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
     ) -> None:
         base = torch.tensor([[0.1, 0.2], [0.3, 0.4]])
         output = torch.tensor([[0.1, 1.0e-6], [0.15, 0.8]])
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         option = per_axis_mask()
         actual = scalar_map(collect_facts("mask", option, observation))
 
@@ -399,7 +402,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
     def test_histogram_flags_gate_facts_and_preserve_payloads(self) -> None:
         base = torch.tensor([0.1, 0.2])
         output = torch.tensor([[0.4, -0.1], [0.2, 0.5]])
-        observation = _AdaptiveParameterObservation.from_forward((base,), output)
+        observation = _capture_parameter_observation((base,), output)
         option = soft_weight_bank()
 
         disabled = collect_facts("weight", option, observation)
@@ -418,7 +421,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
         torch.testing.assert_close(enabled.histograms[0].value, output)
         torch.testing.assert_close(enabled.histograms[1].value, observation.delta)
 
-        no_base_observation = _AdaptiveParameterObservation.from_forward((), output)
+        no_base_observation = _capture_parameter_observation((), output)
         no_base = collect_facts(
             "weight",
             option,

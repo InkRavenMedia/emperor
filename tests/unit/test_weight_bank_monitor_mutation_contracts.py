@@ -14,10 +14,9 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
     WeightedBankDynamicBias,
 )
-from emperor.augmentations.adaptive_parameters._monitoring.weight_banks import (
-    WeightBankUtilizationMonitorCallback,
+from emperor.augmentations.adaptive_parameters._monitoring.bank_diagnostics import (
+    _collect_bank_metrics,
     _WeightBankDiagnosticFacts,
-    _WeightBankDiagnostics,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
@@ -82,8 +81,6 @@ class RecordingModule(nn.Module):
         self.logged_values.append((name, value))
 
 
-
-
 def weighted_bias(
     input_dim: int = 2,
     output_dim: int = 2,
@@ -125,7 +122,7 @@ def collect_facts(
     dead_slot_utilization_floor: float = 1e-4,
     include_per_slot_scalars: bool = False,
 ) -> _WeightBankDiagnosticFacts:
-    facts = _WeightBankDiagnostics().collect(
+    facts = _collect_bank_metrics(
         bank_module,
         bank_logits,
         dead_slot_utilization_floor=dead_slot_utilization_floor,
