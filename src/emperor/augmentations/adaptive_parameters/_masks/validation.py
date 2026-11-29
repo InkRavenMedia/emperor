@@ -25,9 +25,7 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     @classmethod
     def validate_initialization_fields(cls, model: "AxisMaskAbstract") -> None:
         cfg = model.cfg
-        cls.validate_required_fields(cfg)
-        cls.validate_field_types(cfg)
-        cls.validate_dimensions(input_dim=cfg.input_dim, output_dim=cfg.output_dim)
+        cls.validate_generator_config_fields(cfg)
         cls._validate_mask_threshold(cfg.mask_threshold)
         cls._validate_mask_surrogate_scale(cfg.mask_surrogate_scale)
         cls._validate_mask_floor(cfg.mask_floor)

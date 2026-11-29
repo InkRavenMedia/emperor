@@ -12,8 +12,6 @@ from emperor.nn import Module
 
 
 class DynamicBiasAbstract(Module):
-    """Common runtime contract and setup for dynamic-bias variants."""
-
     VALIDATOR = DynamicBiasValidator
 
     def __init__(

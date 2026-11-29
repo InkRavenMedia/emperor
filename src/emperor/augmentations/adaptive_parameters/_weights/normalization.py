@@ -100,10 +100,7 @@ class WeightNormalizationPolicy(Module):
         return summed_weights
 
     def forward(self, vectors: Tensor) -> Tensor:
-        self.VALIDATOR.validate_normalization_option(self.normalization_option)
-        self.VALIDATOR.validate_normalization_position_option(
-            self.normalization_position_option
-        )
+        self.VALIDATOR.validate_forward_options(self)
         match self.normalization_option:
             case WeightNormalizationOptions.CLAMP:
                 return self.__apply_symmetric_clamp(vectors)
@@ -130,7 +127,9 @@ class WeightNormalizationPolicy(Module):
         return self._MINIMUM_SCALE + torch.nn.functional.softplus(self.raw_scale)
 
     def __scale_for_depths(self, vectors: Tensor) -> Tensor:
-        depth_axis = 0 if vectors.ndim == 2 else 1
+        depth_axis = 1
+        if vectors.ndim == 2:
+            depth_axis = 0
         self.VALIDATOR.validate_depth_axis(vectors, self.generator_depth, depth_axis)
         broadcast_shape = [1] * vectors.ndim
         broadcast_shape[depth_axis] = self.generator_depth

@@ -19,9 +19,4 @@ class DynamicDiagonalValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @classmethod
     def validate_initialization_fields(cls, model: "DynamicDiagonalAbstract") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
-        cls.validate_dimensions(
-            input_dim=model.cfg.input_dim,
-            output_dim=model.cfg.output_dim,
-        )
+        cls.validate_generator_config_fields(model.cfg)

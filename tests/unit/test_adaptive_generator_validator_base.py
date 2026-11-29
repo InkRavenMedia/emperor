@@ -3,10 +3,15 @@ import unittest
 import torch
 from torch import nn
 
+from emperor.augmentations.adaptive_parameters import (
+    MatrixBiasMixtureConfig,
+    MatrixWeightsMixtureConfig,
+)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
 )
 from emperor.layers import Layer
+from support.adaptive_grouping import linear_stack_config
 
 
 class TestAdaptiveGeneratorValidatorBase(unittest.TestCase):
@@ -39,6 +44,22 @@ class TestAdaptiveGeneratorValidatorBase(unittest.TestCase):
         )
 
         self.assertEqual(validated_weights, [weight_params])
+
+    def test_matrix_mixture_context_errors_precede_missing_base_parameters(self):
+        for config_type in (MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig):
+            with self.subTest(config_type=config_type):
+                model = config_type(
+                    input_dim=2,
+                    output_dim=3,
+                    num_experts=2,
+                    model_config=linear_stack_config(2, 3),
+                ).build()
+                with self.assertRaises(ValueError) as raised:
+                    model(None, torch.ones(1, 3))
+                self.assertEqual(
+                    str(raised.exception),
+                    "Matrix mixture context must have shape [contexts, input_dim].",
+                )
 
     def test_invalid_generator_error_contract_is_preserved(self):
         with self.assertRaisesRegex(

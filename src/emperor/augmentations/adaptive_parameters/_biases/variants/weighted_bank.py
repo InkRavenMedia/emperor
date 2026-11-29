@@ -5,10 +5,15 @@ from emperor.augmentations.adaptive_parameters._biases.base import DynamicBiasAb
 from emperor.augmentations.adaptive_parameters._biases.config import (
     WeightedBankDynamicBiasConfig,
 )
+from emperor.augmentations.adaptive_parameters._biases.validation import (
+    WeightedBankDynamicBiasValidator,
+)
 from emperor.layers import Layer
 
 
 class WeightedBankDynamicBias(DynamicBiasAbstract):
+    VALIDATOR = WeightedBankDynamicBiasValidator
+
     def __init__(
         self,
         cfg: WeightedBankDynamicBiasConfig,
@@ -16,11 +21,11 @@ class WeightedBankDynamicBias(DynamicBiasAbstract):
     ):
         super().__init__(cfg, overrides)
         self.bank_expansion_factor = self.cfg.bank_expansion_factor.value
-        weight_bank_shape = self.__get_weight_bank_shape()
-        self.weight_bank = self._init_parameter_bank(weight_bank_shape)
+        bias_bank_shape = self.__get_bias_bank_shape()
+        self.weight_bank = self._init_parameter_bank(bias_bank_shape)
         self.model = self._init_model(self.bank_expansion_factor)
 
-    def __get_weight_bank_shape(self) -> tuple[int, int]:
+    def __get_bias_bank_shape(self) -> tuple[int, int]:
         return self.bank_expansion_factor, self.output_dim
 
     def forward(self, _bias_params: Tensor, logits: Tensor) -> Tensor:
