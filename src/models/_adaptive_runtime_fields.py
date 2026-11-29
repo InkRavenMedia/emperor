@@ -15,6 +15,7 @@ from emperor.augmentations.adaptive_parameters import (
     GroupingConfig,
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
+    MultiplicativeDynamicBiasConfig,
     WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
@@ -31,6 +32,7 @@ from emperor.layers import (
 )
 from emperor.memory import DynamicMemoryConfig, MemoryPositionOptions
 from model_runtime.packages.settings_validation import BuildSettingsValidation
+from models._adaptive_parameters import BiasOption
 
 _ValueT = TypeVar("_ValueT")
 _ValueT_co = TypeVar("_ValueT_co", covariant=True)
@@ -138,6 +140,15 @@ class _ImplementationRule(_CheckedRule[type[_ImplementationT]]):
 
     def accepts(self, value: object) -> bool:
         return _is_implementation(value, self.base_type)
+
+
+class _BiasOptionRule(_CheckedRule[BiasOption]):
+    expected = "type[DynamicBiasConfig] | MultiplicativeDynamicBiasConfig"
+
+    def accepts(self, value: object) -> bool:
+        return _is_implementation(value, DynamicBiasConfig) or isinstance(
+            value, MultiplicativeDynamicBiasConfig
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +289,11 @@ class RuntimeFieldFactory:
         return self.field_type(
             key, default, _OptionalRule(_ImplementationRule(base_type))
         )
+
+    def _optional_bias_option_field(
+        self, key: str, default: BiasOption | None
+    ) -> RuntimeField[BiasOption | None]:
+        return self.field_type(key, default, _OptionalRule(_BiasOptionRule()))
 
     def _optional_instance_field(
         self,
@@ -562,7 +578,7 @@ class WeightFields:
 @dataclass(frozen=True, slots=True)
 class BiasValues:
     enabled: bool
-    option: type[DynamicBiasConfig] | None
+    option: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int
@@ -572,7 +588,7 @@ class BiasValues:
 @dataclass(frozen=True, slots=True)
 class BiasFields:
     enabled: RuntimeField[bool]
-    option: RuntimeField[type[DynamicBiasConfig] | None]
+    option: RuntimeField[BiasOption | None]
     decay_schedule: RuntimeField[WeightDecayScheduleOptions]
     decay_rate: RuntimeField[float]
     decay_warmup_batches: RuntimeField[int]
@@ -624,7 +640,7 @@ class ProjectionValues:
     weight_normalization_learnable_scale_flag: bool
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     bias_decay_schedule: WeightDecayScheduleOptions
     bias_decay_rate: float
     bias_decay_warmup_batches: int
@@ -651,7 +667,7 @@ class ProjectionFields:
         WeightNormalizationPositionOptions
     ]
     weight_bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]
-    bias_option: RuntimeField[type[DynamicBiasConfig] | None]
+    bias_option: RuntimeField[BiasOption | None]
     bias_decay_schedule: RuntimeField[WeightDecayScheduleOptions]
     bias_decay_rate: RuntimeField[float]
     bias_decay_warmup_batches: RuntimeField[int]

@@ -7,7 +7,6 @@ from typing import TypedDict, cast
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
@@ -39,6 +38,7 @@ from emperor.memory import (
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
+from models._adaptive_parameters import BiasOption
 from models._recurrent_compression import SequenceResidualOptions
 from models._stack_options import resolve_controller_options
 from models.gpt.linear_adaptive import _generation
@@ -345,7 +345,7 @@ class HiddenAdaptiveBiasOptions:
         default_factory=BiasGenerationOptions, kw_only=True
     )
     option_flag: bool
-    option: type[DynamicBiasConfig] | None
+    option: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int
@@ -618,7 +618,7 @@ class RuntimeOptions(ResolvedRuntimeOptions, SequenceResidualOptions):
 class PresetValues(TypedDict, total=False):
     attn_add_key_value_bias_flag: bool
     attn_bias_flag: bool
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     diagonal_option: type[DynamicDiagonalConfig] | None
     generator_depth: int
     hierarchical_language_model_flag: bool

@@ -1,18 +1,19 @@
 import copy
 import unittest
+from dataclasses import replace
 
 import torch
 import torch.nn as nn
 
 from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
     AffineTransformDynamicBiasConfig,
     BankExpansionFactorOptions,
     DynamicBiasConfig,
     GeneratorDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
-    TanhGatedDynamicBiasConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
 )
@@ -21,10 +22,6 @@ from emperor.augmentations.adaptive_parameters._biases.variants.additive import 
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.affine import (
     AffineTransformDynamicBias,
-)
-from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-    SigmoidGatedDynamicBias,
-    TanhGatedDynamicBias,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.generator import (
     GeneratorDynamicBias,
@@ -119,6 +116,10 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                 **common_kwargs,
                 bank_expansion_factor=bank_expansion_factor,
             )
+        if config_cls is MultiplicativeDynamicBiasConfig:
+            return config_cls(
+                **common_kwargs, gate_activation=ActivationOptions.DISABLED
+            )
         return config_cls(**common_kwargs)
 
     def bias_cases(self) -> list[tuple[type[DynamicBiasConfig], type]]:
@@ -126,8 +127,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             (AffineTransformDynamicBiasConfig, AffineTransformDynamicBias),
             (AdditiveDynamicBiasConfig, AdditiveDynamicBias),
             (MultiplicativeDynamicBiasConfig, MultiplicativeDynamicBias),
-            (SigmoidGatedDynamicBiasConfig, SigmoidGatedDynamicBias),
-            (TanhGatedDynamicBiasConfig, TanhGatedDynamicBias),
             (GeneratorDynamicBiasConfig, GeneratorDynamicBias),
             (WeightedBankDynamicBiasConfig, WeightedBankDynamicBias),
         ]
@@ -159,40 +158,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             output_dim=output_dim,
         )
         model = AdditiveDynamicBias(cfg)
-        logits = torch.randn(batch_size, input_dim)
-        bias_params = torch.randn(output_dim)
-        output = model(bias_params, logits)
-
-        self.assertEqual(output.shape, (batch_size, output_dim))
-        self.assertIsInstance(output, torch.Tensor)
-
-    def test_sigmoid_multiplicative_dynamic_bias_forward(self):
-        batch_size = 2
-        input_dim = 8
-        output_dim = 4
-        cfg = self.preset(
-            config_cls=SigmoidGatedDynamicBiasConfig,
-            input_dim=input_dim,
-            output_dim=output_dim,
-        )
-        model = SigmoidGatedDynamicBias(cfg)
-        logits = torch.randn(batch_size, input_dim)
-        bias_params = torch.randn(output_dim)
-        output = model(bias_params, logits)
-
-        self.assertEqual(output.shape, (batch_size, output_dim))
-        self.assertIsInstance(output, torch.Tensor)
-
-    def test_tanh_multiplicative_dynamic_bias_forward(self):
-        batch_size = 2
-        input_dim = 8
-        output_dim = 4
-        cfg = self.preset(
-            config_cls=TanhGatedDynamicBiasConfig,
-            input_dim=input_dim,
-            output_dim=output_dim,
-        )
-        model = TanhGatedDynamicBias(cfg)
         logits = torch.randn(batch_size, input_dim)
         bias_params = torch.randn(output_dim)
         output = model(bias_params, logits)
@@ -286,40 +251,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
 
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
-    def test_sigmoid_multiplicative_dynamic_bias_applies_sigmoid_gate(self):
-        cfg = self.preset(
-            config_cls=SigmoidGatedDynamicBiasConfig,
-            input_dim=3,
-            output_dim=2,
-        )
-        model = SigmoidGatedDynamicBias(cfg)
-        logits = torch.zeros(2, 3)
-        bias_params = torch.tensor([2.0, -4.0])
-        gate_logits = torch.tensor([[0.0, 0.0], [2.0, -2.0]])
-        model.model = ConstantGenerator(gate_logits)
-
-        output = model(bias_params, logits)
-        expected = bias_params.unsqueeze(0) * torch.sigmoid(gate_logits)
-
-        self.assertTrue(torch.allclose(output, expected, atol=1e-6))
-
-    def test_tanh_multiplicative_dynamic_bias_applies_tanh_gate(self):
-        cfg = self.preset(
-            config_cls=TanhGatedDynamicBiasConfig,
-            input_dim=3,
-            output_dim=2,
-        )
-        model = TanhGatedDynamicBias(cfg)
-        logits = torch.zeros(2, 3)
-        bias_params = torch.tensor([2.0, -4.0])
-        gate_logits = torch.tensor([[0.0, 0.0], [2.0, -2.0]])
-        model.model = ConstantGenerator(gate_logits)
-
-        output = model(bias_params, logits)
-        expected = bias_params.unsqueeze(0) * torch.tanh(gate_logits)
-
-        self.assertTrue(torch.allclose(output, expected, atol=1e-6))
-
     def test_multiplicative_dynamic_bias_applies_raw_scale(self):
         cfg = self.preset(
             config_cls=MultiplicativeDynamicBiasConfig,
@@ -337,6 +268,54 @@ class TestDynamicBiasHandlers(unittest.TestCase):
 
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
+    def test_multiplicative_dynamic_bias_requires_an_enum_choice(self):
+        with self.assertRaisesRegex(TypeError, "gate_activation"):
+            MultiplicativeDynamicBiasConfig()
+
+        cfg = self.preset(config_cls=MultiplicativeDynamicBiasConfig)
+        with self.assertRaisesRegex(ValueError, "gate_activation is required"):
+            replace(cfg, gate_activation=None).build()
+        with self.assertRaisesRegex(
+            TypeError, "gate_activation must be ActivationOptions"
+        ):
+            replace(cfg, gate_activation="SOFTSIGN").build()
+
+    def test_multiplicative_gate_in_an_adaptive_linear_layer(self):
+        bias_config = self.preset(config_cls=MultiplicativeDynamicBiasConfig)
+        augmentation = AdaptiveParameterAugmentationConfig(bias_config=bias_config)
+        cfg = AdaptiveLinearLayerConfig(
+            input_dim=3,
+            output_dim=2,
+            bias_flag=True,
+            adaptive_augmentation_config=augmentation,
+        )
+        raw_layer = cfg.build()
+        gated_layer = replace(
+            cfg,
+            adaptive_augmentation_config=replace(
+                augmentation,
+                bias_config=replace(
+                    bias_config, gate_activation=ActivationOptions.SOFTSIGN
+                ),
+            ),
+        ).build()
+        projection = torch.tensor([[1.0, -2.0], [0.0, 1.0], [2.0, 3.0]])
+        inputs = torch.tensor([[1.0, 0.0, 1.0], [-1.0, 2.0, 0.0]])
+        base_bias = torch.tensor([2.0, -4.0])
+        generator = raw_layer.adaptive_behaviour.bias_model.model[0].model
+        with torch.no_grad():
+            raw_layer.weight_params.zero_()
+            raw_layer.bias_params.copy_(base_bias)
+            generator.weight_params.copy_(projection)
+            generator.bias_params.zero_()
+        gated_layer.load_state_dict(raw_layer.state_dict(), strict=True)
+
+        generated = (inputs @ projection).relu()
+        torch.testing.assert_close(raw_layer(inputs), base_bias * generated)
+        torch.testing.assert_close(
+            gated_layer(inputs), base_bias * torch.nn.functional.softsign(generated)
+        )
+
     def test_bias_dependent_variants_transform_each_batched_bias_independently(self):
         logits = torch.zeros(2, 3)
         bias_params = torch.tensor([[2.0, -4.0], [3.0, 5.0]])
@@ -351,16 +330,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                 MultiplicativeDynamicBias,
                 MultiplicativeDynamicBiasConfig,
                 bias_params * generated,
-            ),
-            (
-                SigmoidGatedDynamicBias,
-                SigmoidGatedDynamicBiasConfig,
-                bias_params * torch.sigmoid(generated),
-            ),
-            (
-                TanhGatedDynamicBias,
-                TanhGatedDynamicBiasConfig,
-                bias_params * torch.tanh(generated),
             ),
         )
 
@@ -493,8 +462,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             AffineTransformDynamicBiasConfig,
             AdditiveDynamicBiasConfig,
             MultiplicativeDynamicBiasConfig,
-            SigmoidGatedDynamicBiasConfig,
-            TanhGatedDynamicBiasConfig,
         ]
 
         for config_cls in required_config_classes:
@@ -557,8 +524,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             AffineTransformDynamicBiasConfig,
             AdditiveDynamicBiasConfig,
             MultiplicativeDynamicBiasConfig,
-            SigmoidGatedDynamicBiasConfig,
-            TanhGatedDynamicBiasConfig,
             GeneratorDynamicBiasConfig,
         ]
         for leaf_cls in non_bank_leaf_classes:

@@ -1,4 +1,4 @@
-from emperor.layers import NormalizationOptions
+from emperor.layers import ActivationOptions, NormalizationOptions
 
 # ruff: noqa: F405
 from .config import *  # noqa: F401,F403
@@ -87,10 +87,10 @@ SEARCH_SPACE_BIAS_OPTION: list = [
     None,
     AffineTransformDynamicBiasConfig,
     AdditiveDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),
     WeightedBankDynamicBiasConfig,
-    MultiplicativeDynamicBiasConfig,
-    TanhGatedDynamicBiasConfig,
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH),
 ]
 
 SEARCH_SPACE_BIAS_DECAY_SCHEDULE: list = [

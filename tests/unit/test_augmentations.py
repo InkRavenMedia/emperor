@@ -26,11 +26,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -95,8 +93,6 @@ ADAPTIVE_PARAMETER_PUBLIC_EXPORTS = (
     "AffineTransformDynamicBiasConfig",
     "AdditiveDynamicBiasConfig",
     "MultiplicativeDynamicBiasConfig",
-    "SigmoidGatedDynamicBiasConfig",
-    "TanhGatedDynamicBiasConfig",
     "GeneratorDynamicBiasConfig",
     "WeightedBankDynamicBiasConfig",
     "DynamicDiagonalConfig",
@@ -290,6 +286,10 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                 **common_kwargs,
                 bank_expansion_factor=bank_expansion_factor,
             )
+        if config_cls is MultiplicativeDynamicBiasConfig:
+            return config_cls(
+                **common_kwargs, gate_activation=ActivationOptions.DISABLED
+            )
         return config_cls(**common_kwargs)
 
     def _bias_cases(
@@ -299,8 +299,6 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             (AffineTransformDynamicBiasConfig, None),
             (AdditiveDynamicBiasConfig, None),
             (MultiplicativeDynamicBiasConfig, None),
-            (SigmoidGatedDynamicBiasConfig, None),
-            (TanhGatedDynamicBiasConfig, None),
             (GeneratorDynamicBiasConfig, None),
             (WeightedBankDynamicBiasConfig, BankExpansionFactorOptions.FACTOR_OF_FOUR),
         ]
@@ -863,6 +861,8 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                     return option(
                         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO
                     )
+                if option is MultiplicativeDynamicBiasConfig:
+                    return option(gate_activation=ActivationOptions.DISABLED)
                 return option()
             return option()
 
@@ -892,8 +892,6 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                     AffineTransformDynamicBiasConfig,
                     AdditiveDynamicBiasConfig,
                     MultiplicativeDynamicBiasConfig,
-                    SigmoidGatedDynamicBiasConfig,
-                    TanhGatedDynamicBiasConfig,
                     GeneratorDynamicBiasConfig,
                     WeightedBankDynamicBiasConfig,
                 ],
@@ -949,8 +947,6 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                     AffineTransformDynamicBiasConfig,
                     AdditiveDynamicBiasConfig,
                     MultiplicativeDynamicBiasConfig,
-                    SigmoidGatedDynamicBiasConfig,
-                    TanhGatedDynamicBiasConfig,
                     GeneratorDynamicBiasConfig,
                     WeightedBankDynamicBiasConfig,
                 ],

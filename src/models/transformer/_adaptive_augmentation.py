@@ -31,11 +31,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -48,6 +46,7 @@ from emperor.layers import LayerStackConfig
 from emperor.sampler import SamplerConfig
 from models._adaptive_generator_stack import build_generator_stack
 from models._adaptive_parameters import (
+    BiasOption,
     MixtureGeneration,
     WeightGeneration,
     axis_mask_constructor,
@@ -91,7 +90,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     bias_option_flag: Final[bool]
-    bias_option: Final[type[DynamicBiasConfig] | None]
+    bias_option: Final[BiasOption | None]
     bias_decay_schedule: Final[WeightDecayScheduleOptions]
     bias_decay_rate: Final[float]
     bias_decay_warmup_batches: Final[int]
@@ -358,18 +357,16 @@ class _BiasInputs:
     bank_expansion_factor: BankExpansionFactorOptions
     model_config: LayerStackConfig | None
 
-    def build(self, option: type[DynamicBiasConfig] | None) -> DynamicBiasConfig | None:
+    def build(self, option: BiasOption | None) -> DynamicBiasConfig | None:
         if option is None:
             return None
-        if option not in (
+        if isinstance(option, type) and option not in (
             MatrixBiasMixtureConfig,
             WeightedBankDynamicBiasConfig,
             DynamicBiasConfig,
             AffineTransformDynamicBiasConfig,
             AdditiveDynamicBiasConfig,
             MultiplicativeDynamicBiasConfig,
-            SigmoidGatedDynamicBiasConfig,
-            TanhGatedDynamicBiasConfig,
             GeneratorDynamicBiasConfig,
         ):
             return _custom_parameter_config(option, self)

@@ -6,7 +6,6 @@ from typing import TypedDict
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
@@ -43,6 +42,7 @@ from emperor.neuron import NeuronSequenceRoutingOptions, TerminalRangeOptions
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
+from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 from models._recurrent_compression import SequenceRecurrentOptions
 from models._stack_options import (
@@ -618,7 +618,7 @@ class HiddenAdaptiveBiasOptions:
         default_factory=BiasGenerationOptions, kw_only=True
     )
     option_flag: bool
-    option: type[DynamicBiasConfig] | None
+    option: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int

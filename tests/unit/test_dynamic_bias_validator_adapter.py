@@ -20,10 +20,6 @@ from emperor.augmentations.adaptive_parameters._biases.variants.additive import 
 from emperor.augmentations.adaptive_parameters._biases.variants.affine import (
     AffineTransformDynamicBias,
 )
-from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-    SigmoidGatedDynamicBias,
-    TanhGatedDynamicBias,
-)
 from emperor.augmentations.adaptive_parameters._biases.variants.generator import (
     GeneratorDynamicBias,
 )
@@ -54,8 +50,6 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
             AdditiveDynamicBias,
             AffineTransformDynamicBias,
             MultiplicativeDynamicBias,
-            SigmoidGatedDynamicBias,
-            TanhGatedDynamicBias,
             GeneratorDynamicBias,
             WeightedBankDynamicBias,
         )

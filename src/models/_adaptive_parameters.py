@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Final, Protocol, TypeVar
 
@@ -20,6 +20,7 @@ from emperor.augmentations.adaptive_parameters import (
     MaskDimensionOptions,
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
+    MultiplicativeDynamicBiasConfig,
     PerAxisScoreMaskConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
@@ -31,8 +32,10 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.layers import LayerStackConfig
+from emperor.layers import ActivationOptions, LayerStackConfig
 from emperor.sampler import RouterConfig, SamplerConfig
+
+BiasOption = type[DynamicBiasConfig] | MultiplicativeDynamicBiasConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +215,7 @@ def build_weight_config(
 
 
 def build_bias_config(
-    bias_option: type[DynamicBiasConfig] | None,
+    bias_option: BiasOption | None,
     *,
     generation: _Mixture | None = None,
     build_generation: Callable[[], _Mixture] | None = None,
@@ -224,6 +227,21 @@ def build_bias_config(
 ) -> DynamicBiasConfig | None:
     if bias_option is None:
         return None
+    common = {
+        "decay_schedule": decay_schedule,
+        "decay_rate": decay_rate,
+        "decay_warmup_batches": decay_warmup_batches,
+        "model_config": model_config,
+    }
+    if isinstance(bias_option, MultiplicativeDynamicBiasConfig):
+        return replace(
+            bias_option,
+            **{
+                key: value
+                for key, value in common.items()
+                if bias_option.get(key) is None
+            },
+        )
     build_bias = bias_option
     if bias_option is MatrixBiasMixtureConfig:
         if generation is None and build_generation is not None:
@@ -240,12 +258,11 @@ def build_bias_config(
         build_bias = partial(
             WeightedBankDynamicBiasConfig, bank_expansion_factor=bank_expansion_factor
         )
-    return build_bias(
-        decay_schedule=decay_schedule,
-        decay_rate=decay_rate,
-        decay_warmup_batches=decay_warmup_batches,
-        model_config=model_config,
-    )
+    elif bias_option is MultiplicativeDynamicBiasConfig:
+        build_bias = partial(
+            MultiplicativeDynamicBiasConfig, gate_activation=ActivationOptions.DISABLED
+        )
+    return build_bias(**common)
 
 
 def build_diagonal_config(
@@ -374,10 +391,10 @@ _AdaptiveParameterConfigT = TypeVar("_AdaptiveParameterConfigT")
 def resolve_enabled_adaptive_parameter_option(
     *,
     option_flag: bool,
-    option: type[_AdaptiveParameterConfigT] | None,
+    option: _AdaptiveParameterConfigT | None,
     option_flag_name: str,
     option_name: str,
-) -> type[_AdaptiveParameterConfigT] | None:
+) -> _AdaptiveParameterConfigT | None:
     if not option_flag:
         return None
     if option is None:

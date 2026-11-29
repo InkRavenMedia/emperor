@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from emperor.augmentations.adaptive_parameters._decay.options import (
@@ -8,6 +8,7 @@ from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
 )
 from emperor.config import ConfigBase, optional_field
+from emperor.layers import ActivationOptions
 
 if TYPE_CHECKING:
     from emperor.layers import LayerStackConfig
@@ -58,32 +59,17 @@ class AdditiveDynamicBiasConfig(DynamicBiasConfig):
 
 @dataclass
 class MultiplicativeDynamicBiasConfig(DynamicBiasConfig):
+    gate_activation: ActivationOptions = field(
+        kw_only=True,
+        metadata={"help": "Activation applied to the generated bias scale."},
+    )
+
     def _registry_owner(self) -> type:
         from emperor.augmentations.adaptive_parameters._biases.variants.multiplicative import (
             MultiplicativeDynamicBias,
         )
 
         return MultiplicativeDynamicBias
-
-
-@dataclass
-class SigmoidGatedDynamicBiasConfig(DynamicBiasConfig):
-    def _registry_owner(self) -> type:
-        from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-            SigmoidGatedDynamicBias,
-        )
-
-        return SigmoidGatedDynamicBias
-
-
-@dataclass
-class TanhGatedDynamicBiasConfig(DynamicBiasConfig):
-    def _registry_owner(self) -> type:
-        from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-            TanhGatedDynamicBias,
-        )
-
-        return TanhGatedDynamicBias
 
 
 @dataclass

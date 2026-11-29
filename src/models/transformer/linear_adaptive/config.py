@@ -17,7 +17,7 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,  # noqa: F401
-    DynamicBiasConfig,
+    DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,  # noqa: F401
@@ -35,13 +35,11 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SigmoidGatedDynamicBiasConfig,  # noqa: F401
     SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
-    TanhGatedDynamicBiasConfig,  # noqa: F401
     TopSliceAxisMaskConfig,  # noqa: F401
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
@@ -95,6 +93,7 @@ from model_runtime.packages.runtime_values import (
     positive_runtime_fields,
 )
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models._adaptive_parameters import BiasOption
 
 _general = Section(("Global",))
 BATCH_SIZE: Annotated[int, _general] = 64
@@ -959,7 +958,7 @@ WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _adaptive_parameter
 ] = BankExpansionFactorOptions.FACTOR_OF_ONE
 BIAS_OPTION_FLAG: Annotated[bool, _adaptive_parameter] = True
-BIAS_OPTION: Annotated[type[DynamicBiasConfig] | None, _adaptive_parameter] = None
+BIAS_OPTION: Annotated[BiasOption | None, _adaptive_parameter] = None
 BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _adaptive_parameter] = (
     WeightDecayScheduleOptions.DISABLED
 )
