@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
@@ -12,6 +11,8 @@ from emperor.monitoring import (
     MonitorTensorHistory,
 )
 
+from .bank_diagnostics import _collect_bank_metrics, _WeightBankDiagnosticFacts
+
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
     from torch import Tensor
@@ -19,215 +20,7 @@ if TYPE_CHECKING:
     from torch.utils.hooks import RemovableHandle
 
 
-@dataclass(frozen=True)
-class _BankDistributionSummary:
-    per_slot_utilization: Tensor
-    mean_per_sample_entropy: Tensor
-
-
-@dataclass(frozen=True)
-class _BankUtilizationMetrics:
-    marginal_entropy: Tensor
-    mean_per_sample_entropy: Tensor
-    coefficient_of_variation: Tensor
-    active_slots: Tensor
-    dead_slot_fraction: Tensor
-    maximum_utilization: Tensor
-    minimum_utilization: Tensor
-    per_slot_utilization: Tensor
-
-
-@dataclass(frozen=True)
-class _WeightBankMetric:
-    suffix: str
-    value: Tensor
-
-
-@dataclass(frozen=True)
-class _WeightBankDiagnosticFacts:
-    scalars: tuple[_WeightBankMetric, ...]
-    per_slot_utilization: Tensor
-
-
-class _WeightBankDiagnostics:
-    """Collect ordered weight-bank facts without delivery concerns."""
-
-    __slots__ = ()
-
-    def collect(
-        self,
-        bank_module: Module,
-        bank_logits: Tensor,
-        *,
-        dead_slot_utilization_floor: float,
-        include_per_slot_scalars: bool,
-    ) -> _WeightBankDiagnosticFacts | None:
-        distribution_summary = self.__summarize(bank_module, bank_logits)
-        if distribution_summary is None:
-            return None
-        metrics = self.__calculate_utilization(
-            distribution_summary,
-            dead_slot_utilization_floor,
-        )
-        scalar_facts = [
-            _WeightBankMetric(
-                "selection_entropy_marginal",
-                metrics.marginal_entropy,
-            ),
-            _WeightBankMetric(
-                "selection_entropy_mean",
-                metrics.mean_per_sample_entropy,
-            ),
-            _WeightBankMetric(
-                "utilization_coefficient_of_variation",
-                metrics.coefficient_of_variation,
-            ),
-            _WeightBankMetric("active_slots", metrics.active_slots),
-            _WeightBankMetric("dead_slot_fraction", metrics.dead_slot_fraction),
-            _WeightBankMetric("max_utilization", metrics.maximum_utilization),
-            _WeightBankMetric("min_utilization", metrics.minimum_utilization),
-        ]
-        if include_per_slot_scalars:
-            scalar_facts.extend(
-                _WeightBankMetric(f"slot_{slot_index}/utilization", utilization)
-                for slot_index, utilization in enumerate(metrics.per_slot_utilization)
-            )
-        return _WeightBankDiagnosticFacts(
-            scalars=tuple(scalar_facts),
-            per_slot_utilization=metrics.per_slot_utilization,
-        )
-
-    def __summarize(
-        self,
-        bank_module: Module,
-        bank_logits: Tensor,
-    ) -> _BankDistributionSummary | None:
-        from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
-            WeightedBankDynamicBias,
-        )
-
-        from .._biases.variants.matrix_mixture import MatrixBiasMixture
-        from .._weights.variants.layered_weighted_bank import (
-            LayeredWeightedBankDynamicWeight,
-        )
-        from .._weights.variants.matrix_mixture import MatrixWeightsMixture
-        from .._weights.variants.soft_weighted_bank import (
-            SoftWeightedBankDynamicWeight,
-        )
-
-        if isinstance(bank_module, (MatrixWeightsMixture, MatrixBiasMixture)):
-            dispatch_weights = bank_module.routing.compute_dispatch_weights(
-                bank_logits.unsqueeze(-1)
-            ).squeeze(-1)
-            return _BankDistributionSummary(
-                per_slot_utilization=dispatch_weights.mean(dim=0),
-                mean_per_sample_entropy=self.__distribution_entropy(
-                    dispatch_weights, -1
-                ).mean(),
-            )
-        if isinstance(bank_module, SoftWeightedBankDynamicWeight):
-            return self.__summarize_soft_weighted_bank(bank_module, bank_logits)
-        if isinstance(bank_module, LayeredWeightedBankDynamicWeight):
-            return self.__summarize_layered_weighted_bank(bank_module, bank_logits)
-        if isinstance(bank_module, WeightedBankDynamicBias):
-            return self.__summarize_weighted_bank_bias(bank_module, bank_logits)
-        return None
-
-    @staticmethod
-    def __distribution_entropy(distribution: Tensor, dimension: int) -> Tensor:
-        safe_distribution = distribution.clamp_min(1e-9)
-        return -(safe_distribution.log() * distribution).sum(dim=dimension)
-
-    @classmethod
-    def __summarize_soft_weighted_bank(
-        cls,
-        bank_module: Module,
-        bank_logits: Tensor,
-    ) -> _BankDistributionSummary:
-        reshaped_logits = bank_logits.view(
-            -1,
-            bank_module.generator_depth,
-            bank_module.input_dim,
-            bank_module.expanded_bank_row_count,
-        )
-        bank_distribution = torch.softmax(reshaped_logits, dim=-1)
-        return _BankDistributionSummary(
-            per_slot_utilization=bank_distribution.mean(dim=(0, 1, 2)),
-            mean_per_sample_entropy=cls.__distribution_entropy(
-                bank_distribution,
-                dimension=-1,
-            ).mean(),
-        )
-
-    @classmethod
-    def __summarize_layered_weighted_bank(
-        cls,
-        bank_module: Module,
-        bank_logits: Tensor,
-    ) -> _BankDistributionSummary:
-        bank_distribution = torch.softmax(bank_logits, dim=-1)
-        reshaped_distribution = bank_distribution.view(
-            -1,
-            bank_module.generator_depth,
-            bank_module.input_dim,
-            bank_module.bank_expansion_factor,
-        )
-        return _BankDistributionSummary(
-            per_slot_utilization=reshaped_distribution.sum(dim=2).mean(dim=(0, 1)),
-            mean_per_sample_entropy=cls.__distribution_entropy(
-                bank_distribution,
-                dimension=-1,
-            ).mean(),
-        )
-
-    @classmethod
-    def __summarize_weighted_bank_bias(
-        cls,
-        bank_module: Module,
-        bank_logits: Tensor,
-    ) -> _BankDistributionSummary:
-        bank_distribution = torch.softmax(bank_logits, dim=-1)
-        flat_distribution = bank_distribution.reshape(
-            -1,
-            bank_module.bank_expansion_factor,
-        )
-        return _BankDistributionSummary(
-            per_slot_utilization=flat_distribution.mean(dim=0),
-            mean_per_sample_entropy=cls.__distribution_entropy(
-                flat_distribution,
-                dimension=-1,
-            ).mean(),
-        )
-
-    @classmethod
-    def __calculate_utilization(
-        cls,
-        distribution_summary: _BankDistributionSummary,
-        dead_slot_utilization_floor: float,
-    ) -> _BankUtilizationMetrics:
-        utilization = distribution_summary.per_slot_utilization.float()
-        coefficient_of_variation = utilization.new_zeros(())
-        if utilization.numel() > 1:
-            coefficient_of_variation = utilization.std() / utilization.mean().clamp_min(
-                1e-6
-            )
-        return _BankUtilizationMetrics(
-            marginal_entropy=cls.__distribution_entropy(utilization, dimension=-1),
-            mean_per_sample_entropy=(distribution_summary.mean_per_sample_entropy),
-            coefficient_of_variation=coefficient_of_variation,
-            active_slots=(utilization > dead_slot_utilization_floor).sum().float(),
-            dead_slot_fraction=(
-                (utilization <= dead_slot_utilization_floor).float().mean()
-            ),
-            maximum_utilization=utilization.max(),
-            minimum_utilization=utilization.min(),
-            per_slot_utilization=utilization,
-        )
-
-
 class WeightBankUtilizationMonitorCallback(Callback):
-    """Log slot utilization for adaptive weighted-bank parameters."""
-
     DEAD_SLOT_UTILIZATION_FLOOR = 1e-4
 
     def __init__(
@@ -247,7 +40,6 @@ class WeightBankUtilizationMonitorCallback(Callback):
         self._utilization_history: dict[str, MonitorTensorHistory] = {}
         self._last_bank_logits: dict[str, Tensor] = {}
         self._emission_policy = MonitorEmissionPolicy()
-        self._diagnostics = _WeightBankDiagnostics()
 
     @staticmethod
     def __validate_positive(option_name: str, value: int) -> None:
@@ -331,11 +123,9 @@ class WeightBankUtilizationMonitorCallback(Callback):
             return
         for module_name, bank_module in self._bank_modules:
             bank_logits = self._last_bank_logits.pop(module_name, None)
-            if bank_logits is None:
+            if bank_logits is None or bank_logits.numel() == 0:
                 continue
-            if bank_logits.numel() == 0:
-                continue
-            diagnostic_facts = self._diagnostics.collect(
+            diagnostic_facts = _collect_bank_metrics(
                 bank_module,
                 bank_logits,
                 dead_slot_utilization_floor=self.DEAD_SLOT_UTILIZATION_FLOOR,
