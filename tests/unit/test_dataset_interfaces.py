@@ -17,6 +17,7 @@ class DatasetInterfaceTests(unittest.TestCase):
             "Cifar100",
             "JointImageBatch",
             "JointImageClassification",
+            "JointImageClassificationWithSVHN",
         ),
         "emperor.datasets.text.bert_pretraining": (
             "BERT_PRETRAINING_TARGET_VOCAB_SIZE",

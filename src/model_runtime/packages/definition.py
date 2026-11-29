@@ -257,7 +257,7 @@ class ModelPackage:
 
         model = self._adapter.build_model(configuration)
         if isinstance(configuration, JointImageClassifierConfig):
-            return JointImageClassifier(model)
+            return JointImageClassifier(model, configuration.head_sizes)
         return model
 
     def validate_run_dataset(

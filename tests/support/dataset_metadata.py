@@ -18,6 +18,7 @@ from emperor.datasets.image.classification import (
     Cifar100,
     FashionMNIST,
     JointImageClassification,
+    JointImageClassificationWithSVHN,
     Mnist,
 )
 from emperor.datasets.text.bert_pretraining import (
@@ -67,6 +68,7 @@ BERT_OFFLINE_TEXT_SPLITS = {
 
 DATASET_TASKS = {
     JointImageClassification: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
+    JointImageClassificationWithSVHN: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
     Mnist: ExperimentTask.IMAGE_CLASSIFICATION,
     FashionMNIST: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar10: ExperimentTask.IMAGE_CLASSIFICATION,
@@ -135,6 +137,12 @@ _VISION_SPECS = {
         (32, 32),
         100,
     ),
+    JointImageClassificationWithSVHN.sources["svhn"]: _VisionSpec(
+        "emperor.datasets.image.classification._svhn.datasets.SVHN",
+        "RGB",
+        (32, 32),
+        10,
+    ),
 }
 
 
@@ -142,15 +150,17 @@ class _OfflineVisionDataset(Dataset):
     def __init__(
         self,
         *,
-        train: bool,
+        train: bool | None = None,
+        split: str = "train",
         transform=None,
         spec: _VisionSpec,
         **_kwargs,
     ) -> None:
-        self.train = train
+        self.split = split if train is None else ("train" if train else "test")
+        self.train = self.split == "train"
         self.transform = transform
         self.spec = spec
-        self.length = 40 if train else 12
+        self.length = {"train": 40, "test": 12, "extra": 23}[self.split]
 
     def __len__(self) -> int:
         return self.length
@@ -245,10 +255,13 @@ def offline_dataset_metadata(
     *,
     seed: int | None,
 ) -> Iterator[object]:
-    if dataset_type is JointImageClassification or dataset_type in _VISION_SPECS:
+    if (
+        issubclass(dataset_type, JointImageClassification)
+        or dataset_type in _VISION_SPECS
+    ):
         sources = (
-            JointImageClassification.sources.values()
-            if dataset_type is JointImageClassification
+            dataset_type.sources.values()
+            if issubclass(dataset_type, JointImageClassification)
             else (dataset_type,)
         )
         with ExitStack() as patches:

@@ -6,6 +6,7 @@ from emperor.datasets.image.classification._fashion_mnist import FashionMNIST
 from emperor.datasets.image.classification._joint import (
     JointImageBatch,
     JointImageClassification,
+    JointImageClassificationWithSVHN,
 )
 from emperor.datasets.image.classification._mnist import Mnist
 
@@ -16,4 +17,5 @@ __all__ = (
     "Cifar100",
     "JointImageBatch",
     "JointImageClassification",
+    "JointImageClassificationWithSVHN",
 )
