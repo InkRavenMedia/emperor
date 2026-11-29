@@ -13,8 +13,6 @@ from emperor.config import ConfigBase, optional_field
 
 @dataclass(kw_only=True)
 class GroupingConfig(ConfigBase):
-    """Split flat token rows into groups and summarize each group."""
-
     scope: AdaptiveParameterGroupingScopeOptions | None = optional_field(
         "Grouping scope. Required when grouping is configured."
     )
