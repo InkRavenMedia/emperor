@@ -13,8 +13,8 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
     WeightedBankDynamicBias,
 )
-from emperor.augmentations.adaptive_parameters._monitoring.weight_banks import (
-    _WeightBankDiagnostics,
+from emperor.augmentations.adaptive_parameters._monitoring.bank_diagnostics import (
+    _collect_bank_metrics,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.layered_weighted_bank import (  # noqa: E501
     LayeredWeightedBankDynamicWeight,
@@ -394,7 +394,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
         )
         logits = torch.tensor([[torch.log(torch.tensor(3.0)), 0.0]])
 
-        facts = _WeightBankDiagnostics().collect(
+        facts = _collect_bank_metrics(
             bank,
             logits,
             dead_slot_utilization_floor=1e-4,
@@ -503,10 +503,9 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
             ),
         ]
 
-        diagnostics = _WeightBankDiagnostics()
         for bank, logits, distribution, entropy_distribution, utilization_fn in cases:
             with self.subTest(bank=type(bank).__name__):
-                facts = diagnostics.collect(
+                facts = _collect_bank_metrics(
                     bank,
                     logits,
                     dead_slot_utilization_floor=1e-4,
@@ -532,7 +531,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
 
     def test_distribution_summary_ignores_non_bank_modules(self):
         self.assertIsNone(
-            _WeightBankDiagnostics().collect(
+            _collect_bank_metrics(
                 nn.Identity(),
                 torch.ones(2, 3),
                 dead_slot_utilization_floor=1e-4,
