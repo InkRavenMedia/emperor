@@ -49,6 +49,16 @@ class AffineTransformDynamicBiasConfig(DynamicBiasConfig):
 
 @dataclass
 class AdditiveDynamicBiasConfig(DynamicBiasConfig):
+    gate_activation: ActivationOptions = field(
+        kw_only=True,
+        metadata={"help": "Activation applied to the generated bias offset."},
+    )
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.gate_activation, ActivationOptions):
+            raise TypeError("gate_activation must be ActivationOptions.")
+        super().__post_init__()
+
     def _registry_owner(self) -> type:
         from emperor.augmentations.adaptive_parameters._biases.variants.additive import (
             AdditiveDynamicBias,

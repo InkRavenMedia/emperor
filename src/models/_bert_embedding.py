@@ -292,6 +292,7 @@ def _contextual_moe_config(input_dim: int, hidden_dim: int) -> MixtureOfExpertsC
     experts = _linear_stack(hidden_dim=hidden_dim, num_layers=2)
     bias_generator_config = _linear_stack(hidden_dim=hidden_dim)
     bias_config = AdditiveDynamicBiasConfig(
+        gate_activation=ActivationOptions.DISABLED,
         decay_schedule=WeightDecayScheduleOptions.DISABLED,
         decay_rate=0.0,
         decay_warmup_batches=0,

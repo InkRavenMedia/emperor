@@ -104,6 +104,7 @@ def grouped_linear_config(
         bias_flag=True,
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
             bias_config=AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 input_dim=dimension,
                 output_dim=dimension,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,

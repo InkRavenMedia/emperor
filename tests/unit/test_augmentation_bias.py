@@ -116,7 +116,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                 **common_kwargs,
                 bank_expansion_factor=bank_expansion_factor,
             )
-        if config_cls is MultiplicativeDynamicBiasConfig:
+        if config_cls in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
             return config_cls(
                 **common_kwargs, gate_activation=ActivationOptions.DISABLED
             )
@@ -251,6 +251,24 @@ class TestDynamicBiasHandlers(unittest.TestCase):
 
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
+    def test_additive_dynamic_bias_requires_an_enum_choice(self):
+        with self.assertRaisesRegex(TypeError, "gate_activation"):
+            AdditiveDynamicBiasConfig()
+
+        cfg = self.preset(config_cls=AdditiveDynamicBiasConfig)
+        for invalid, validation_error, message in (
+            (None, ValueError, "gate_activation is required"),
+            ("SOFTSIGN", TypeError, "gate_activation must be ActivationOptions"),
+        ):
+            with self.subTest(gate_activation=invalid):
+                with self.assertRaisesRegex(
+                    TypeError, "gate_activation must be ActivationOptions"
+                ):
+                    AdditiveDynamicBiasConfig(gate_activation=invalid)
+                cfg.gate_activation = invalid
+                with self.assertRaisesRegex(validation_error, message):
+                    cfg.build()
+
     def test_multiplicative_dynamic_bias_applies_raw_scale(self):
         cfg = self.preset(
             config_cls=MultiplicativeDynamicBiasConfig,
@@ -280,41 +298,51 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         ):
             replace(cfg, gate_activation="SOFTSIGN").build()
 
-    def test_multiplicative_gate_in_an_adaptive_linear_layer(self):
-        bias_config = self.preset(config_cls=MultiplicativeDynamicBiasConfig)
-        augmentation = AdaptiveParameterAugmentationConfig(bias_config=bias_config)
-        cfg = AdaptiveLinearLayerConfig(
-            input_dim=3,
-            output_dim=2,
-            bias_flag=True,
-            adaptive_augmentation_config=augmentation,
-        )
-        raw_layer = cfg.build()
-        gated_layer = replace(
-            cfg,
-            adaptive_augmentation_config=replace(
-                augmentation,
-                bias_config=replace(
-                    bias_config, gate_activation=ActivationOptions.SOFTSIGN
-                ),
-            ),
-        ).build()
-        projection = torch.tensor([[1.0, -2.0], [0.0, 1.0], [2.0, 3.0]])
-        inputs = torch.tensor([[1.0, 0.0, 1.0], [-1.0, 2.0, 0.0]])
-        base_bias = torch.tensor([2.0, -4.0])
-        generator = raw_layer.adaptive_behaviour.bias_model.model[0].model
-        with torch.no_grad():
-            raw_layer.weight_params.zero_()
-            raw_layer.bias_params.copy_(base_bias)
-            generator.weight_params.copy_(projection)
-            generator.bias_params.zero_()
-        gated_layer.load_state_dict(raw_layer.state_dict(), strict=True)
+    def test_bias_gates_in_an_adaptive_linear_layer(self):
+        for config_cls, combine in (
+            (AdditiveDynamicBiasConfig, torch.add),
+            (MultiplicativeDynamicBiasConfig, torch.mul),
+        ):
+            with self.subTest(config_cls=config_cls.__name__):
+                bias_config = self.preset(config_cls=config_cls)
+                augmentation = AdaptiveParameterAugmentationConfig(
+                    bias_config=bias_config
+                )
+                cfg = AdaptiveLinearLayerConfig(
+                    input_dim=3,
+                    output_dim=2,
+                    bias_flag=True,
+                    adaptive_augmentation_config=augmentation,
+                )
+                raw_layer = cfg.build()
+                gated_layer = replace(
+                    cfg,
+                    adaptive_augmentation_config=replace(
+                        augmentation,
+                        bias_config=replace(
+                            bias_config, gate_activation=ActivationOptions.SOFTSIGN
+                        ),
+                    ),
+                ).build()
+                projection = torch.tensor([[1.0, -2.0], [0.0, 1.0], [2.0, 3.0]])
+                inputs = torch.tensor([[1.0, 0.0, 1.0], [-1.0, 2.0, 0.0]])
+                base_bias = torch.tensor([2.0, -4.0])
+                generator = raw_layer.adaptive_behaviour.bias_model.model[0].model
+                with torch.no_grad():
+                    raw_layer.weight_params.zero_()
+                    raw_layer.bias_params.copy_(base_bias)
+                    generator.weight_params.copy_(projection)
+                    generator.bias_params.zero_()
+                gated_layer.load_state_dict(raw_layer.state_dict(), strict=True)
 
-        generated = (inputs @ projection).relu()
-        torch.testing.assert_close(raw_layer(inputs), base_bias * generated)
-        torch.testing.assert_close(
-            gated_layer(inputs), base_bias * torch.nn.functional.softsign(generated)
-        )
+                generated = (inputs @ projection).relu()
+                torch.testing.assert_close(
+                    raw_layer(inputs), combine(base_bias, generated)
+                )
+                torch.testing.assert_close(
+                    gated_layer(inputs),
+                    combine(base_bias, torch.nn.functional.softsign(generated)),
+                )
 
     def test_bias_dependent_variants_transform_each_batched_bias_independently(self):
         logits = torch.zeros(2, 3)

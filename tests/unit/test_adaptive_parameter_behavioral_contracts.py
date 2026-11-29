@@ -73,6 +73,7 @@ def adaptive_linear_config(
     bias_config = None
     if adaptive_bias:
         bias_config = AdditiveDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED,
             decay_schedule=WeightDecayScheduleOptions.DISABLED,
             decay_rate=0.0,
             decay_warmup_batches=0,

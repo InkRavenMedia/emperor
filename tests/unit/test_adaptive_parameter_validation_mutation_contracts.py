@@ -53,6 +53,7 @@ from emperor.augmentations.adaptive_parameters._weights.validation import (
     DynamicWeightValidator,
 )
 from emperor.layers import (
+    ActivationOptions,
     LayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
@@ -386,7 +387,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         missing_model_configs = (
             ("weight_config", SingleModelDynamicWeightConfig()),
             ("diagonal_config", StandardDynamicDiagonalConfig()),
-            ("bias_config", AdditiveDynamicBiasConfig()),
+            ("bias_config", AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)),
             ("mask_config", PerAxisScoreMaskConfig()),
         )
         for field_name, sub_config in missing_model_configs:
@@ -463,6 +464,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         for schedule, rate, warmup, message in cases:
             with self.subTest(schedule=schedule, rate=rate, warmup=warmup):
                 config = AdditiveDynamicBiasConfig(
+                    gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
                     decay_schedule=schedule,
@@ -473,6 +475,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 self.assert_exact_error(ValueError, message, config.build)
 
         config = AdditiveDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=3,
             decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
@@ -571,6 +574,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         invalid_model_config = object()
         cases = (
             AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 input_dim=2,
                 output_dim=3,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,
@@ -671,6 +675,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             (
                 DynamicBiasValidator,
                 AdditiveDynamicBiasConfig(
+                    gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
                     decay_schedule=WeightDecayScheduleOptions.DISABLED,
@@ -858,6 +863,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 )
             ),
             AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 input_dim=2,
                 output_dim=3,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,
@@ -981,7 +987,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             linear_stack_config(),
             layer_config=replace(
                 linear_stack_config().layer_config,
-                layer_model_config=AdditiveDynamicBiasConfig(),
+                layer_model_config=AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
             ),
         )
         self.assert_exact_error(

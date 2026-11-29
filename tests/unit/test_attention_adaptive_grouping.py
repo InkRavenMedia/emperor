@@ -58,6 +58,7 @@ def grouped_projection_model_config(group_count: int = 2) -> LayerStackConfig:
                         input_order="SEQUENCE_FIRST",
                     ),
                     bias_config=AdditiveDynamicBiasConfig(
+                        gate_activation=ActivationOptions.DISABLED,
                         decay_schedule=WeightDecayScheduleOptions.DISABLED,
                         decay_rate=0.0,
                         decay_warmup_batches=0,

@@ -99,7 +99,7 @@ SEARCH_SPACE_WEIGHT_BANK_EXPANSION_FACTOR: list = [
 SEARCH_SPACE_BIAS_OPTION: list = [
     None,
     AffineTransformDynamicBiasConfig,
-    AdditiveDynamicBiasConfig,
+    AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),
     WeightedBankDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
