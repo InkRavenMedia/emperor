@@ -2,6 +2,10 @@ import math
 from typing import TYPE_CHECKING
 
 from emperor._validation import ValidatorBase
+from emperor.augmentations.adaptive_parameters._masks.config import (
+    DiagonalAxisMaskConfig,
+    TopSliceAxisMaskConfig,
+)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
 )
@@ -20,24 +24,24 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @classmethod
     def validate_initialization_fields(cls, model: "AxisMaskAbstract") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
-        cls.validate_dimensions(
-            input_dim=model.cfg.input_dim,
-            output_dim=model.cfg.output_dim,
-        )
-        cls._validate_mask_threshold(model.cfg.mask_threshold)
-        cls._validate_mask_surrogate_scale(model.cfg.mask_surrogate_scale)
-        cls._validate_mask_floor(model.cfg.mask_floor)
-        mask_transition_width = getattr(model.cfg, "mask_transition_width", None)
-        if mask_transition_width is not None:
-            if not isinstance(mask_transition_width, float):
-                raise TypeError(
-                    "mask_transition_width must be float for "
-                    f"{type(model.cfg).__name__}, got "
-                    f"{type(mask_transition_width).__name__}"
-                )
-            cls._validate_mask_transition_width(mask_transition_width)
+        cfg = model.cfg
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
+        cls.validate_dimensions(input_dim=cfg.input_dim, output_dim=cfg.output_dim)
+        cls._validate_mask_threshold(cfg.mask_threshold)
+        cls._validate_mask_surrogate_scale(cfg.mask_surrogate_scale)
+        cls._validate_mask_floor(cfg.mask_floor)
+        if not isinstance(cfg, (TopSliceAxisMaskConfig, DiagonalAxisMaskConfig)):
+            return
+        mask_transition_width = cfg.mask_transition_width
+        if mask_transition_width is None:
+            return
+        if not isinstance(mask_transition_width, float):
+            raise TypeError(
+                f"mask_transition_width must be float for {type(cfg).__name__}, got "
+                f"{type(mask_transition_width).__name__}"
+            )
+        cls._validate_mask_transition_width(mask_transition_width)
 
     @staticmethod
     def _validate_mask_threshold(mask_threshold: float) -> None:
