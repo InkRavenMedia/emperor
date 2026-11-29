@@ -16,7 +16,7 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
-    DynamicBiasConfig,
+    DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,  # noqa: F401
@@ -34,13 +34,11 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SigmoidGatedDynamicBiasConfig,  # noqa: F401
     SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
-    TanhGatedDynamicBiasConfig,  # noqa: F401
     TopSliceAxisMaskConfig,  # noqa: F401
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
@@ -88,6 +86,7 @@ from model_runtime.packages import runtime_values, soft_moe
 from model_runtime.packages.configuration_metadata import Section
 from model_runtime.packages.metric_direction import MetricDirection
 from models import _component_defaults, _recurrent_compression
+from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 from models.mlp_mixer._settings import ImageReadout
 
@@ -1361,7 +1360,7 @@ BIAS_OPTION_FLAG: Annotated[
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = False
 BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None,
+    BiasOption | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = None
 BIAS_DECAY_SCHEDULE: Annotated[

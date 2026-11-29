@@ -22,6 +22,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.layers import LayerStackConfig
 from models._adaptive_generator_stack import build_generator_stack
 from models._adaptive_parameters import (
+    BiasOption,
     MixtureGeneration,
     WeightGeneration,
     build_bias_config,
@@ -68,7 +69,7 @@ class AdaptiveWeightOptions(Protocol):
 
 class AdaptiveBiasOptions(Protocol):
     enabled: Final[bool]
-    option: Final[type[DynamicBiasConfig] | None]
+    option: Final[BiasOption | None]
     decay_schedule: Final[WeightDecayScheduleOptions]
     decay_rate: Final[float]
     decay_warmup_batches: Final[int]
@@ -107,7 +108,7 @@ class AdaptiveProjectionOptions(Protocol):
     weight_normalization_option: Final[WeightNormalizationOptions]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
-    bias_option: Final[type[DynamicBiasConfig] | None]
+    bias_option: Final[BiasOption | None]
     bias_decay_schedule: Final[WeightDecayScheduleOptions]
     bias_decay_rate: Final[float]
     bias_decay_warmup_batches: Final[int]

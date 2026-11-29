@@ -8,7 +8,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions,
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
@@ -41,6 +40,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from models import _learned_grouping, _sequence_expansion
+from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 from models._recurrent_compression import SequenceRecurrentOptions
 from models.mlp_mixer._settings import ImageReadout
@@ -864,7 +864,7 @@ class RuntimeOptions(
     weight_generator_stack_apply_output_postprocessing_flag: bool | None
     weight_generator_stack_bias_flag: bool | None
     bias_option_flag: bool
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     bias_decay_schedule: WeightDecayScheduleOptions
     bias_decay_rate: float
     bias_decay_warmup_batches: int

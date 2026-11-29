@@ -6,7 +6,6 @@ from typing import Final, Generic, Protocol, TypeVar, cast
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
@@ -22,6 +21,7 @@ from emperor.layers import (
     ResidualConfig,
 )
 from model_runtime.packages._runtime_default_fields import read_optional_stack
+from models._adaptive_parameters import BiasOption
 
 _Result = TypeVar("_Result")
 
@@ -47,7 +47,7 @@ class AdaptiveSettings(Protocol):
     generator_depth: Final[int]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
     diagonal_option_flag: Final[bool | None]
-    bias_option: Final[type[DynamicBiasConfig] | None]
+    bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool | None]
     weight_option: Final[type[DynamicWeightConfig] | None]
     weight_normalization_option: Final[WeightNormalizationOptions]
@@ -94,7 +94,7 @@ class AdaptiveSettings(Protocol):
         WeightNormalizationPositionOptions
     ]
     input_layer_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
-    input_layer_bias_option: Final[type[DynamicBiasConfig] | None]
+    input_layer_bias_option: Final[BiasOption | None]
     input_layer_bias_decay_schedule: Final[WeightDecayScheduleOptions]
     input_layer_bias_decay_rate: Final[float]
     input_layer_bias_decay_warmup_batches: Final[int]
@@ -117,7 +117,7 @@ class AdaptiveSettings(Protocol):
         WeightNormalizationPositionOptions
     ]
     output_layer_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
-    output_layer_bias_option: Final[type[DynamicBiasConfig] | None]
+    output_layer_bias_option: Final[BiasOption | None]
     output_layer_bias_decay_schedule: Final[WeightDecayScheduleOptions]
     output_layer_bias_decay_rate: Final[float]
     output_layer_bias_decay_warmup_batches: Final[int]
@@ -142,7 +142,7 @@ class AdaptiveSettings(Protocol):
     router_weight_decay_warmup_batches: Final[int]
     router_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     router_bias_option_flag: Final[bool | None]
-    router_bias_option: Final[type[DynamicBiasConfig] | None]
+    router_bias_option: Final[BiasOption | None]
     router_bias_decay_schedule: Final[WeightDecayScheduleOptions]
     router_bias_decay_rate: Final[float]
     router_bias_decay_warmup_batches: Final[int]

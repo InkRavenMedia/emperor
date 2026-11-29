@@ -14,7 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
-    DynamicBiasConfig,
+    DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,  # noqa: F401
@@ -32,13 +32,11 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SigmoidGatedDynamicBiasConfig,  # noqa: F401
     SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
-    TanhGatedDynamicBiasConfig,  # noqa: F401
     TopSliceAxisMaskConfig,  # noqa: F401
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
@@ -79,6 +77,7 @@ from model_runtime.packages.runtime_values import (
     positive_runtime_fields,
 )
 from models import _component_defaults, _recurrent_variants
+from models._adaptive_parameters import BiasOption
 
 # Package-local defaults keep each model package independently loadable.
 _trainer = Section(("Trainer",))
@@ -544,7 +543,7 @@ WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _weight_generator_stack
 _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the bias-specific parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
-BIAS_OPTION: Annotated[type[DynamicBiasConfig] | None, _bias_generator] = None
+BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
 BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
     WeightDecayScheduleOptions.DISABLED
 )
@@ -711,9 +710,7 @@ INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _input_boundary_model
 ] = WEIGHT_BANK_EXPANSION_FACTOR
 # Input boundary dynamic bias options.
-INPUT_LAYER_BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None, _input_boundary_model
-] = None
+INPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _input_boundary_model] = None
 INPUT_LAYER_BIAS_DECAY_SCHEDULE: Annotated[
     WeightDecayScheduleOptions, _input_boundary_model
 ] = BIAS_DECAY_SCHEDULE
@@ -772,9 +769,7 @@ OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _output_boundary_model
 ] = WEIGHT_BANK_EXPANSION_FACTOR
 # Output boundary dynamic bias options.
-OUTPUT_LAYER_BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None, _output_boundary_model
-] = None
+OUTPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _output_boundary_model] = None
 OUTPUT_LAYER_BIAS_DECAY_SCHEDULE: Annotated[
     WeightDecayScheduleOptions, _output_boundary_model
 ] = BIAS_DECAY_SCHEDULE

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
+from emperor.config import ConfigBase
 from model_runtime.packages.annotations import annotation_is_nullable
 from model_runtime.packages.configuration import (
     abstract_config_class_error,
@@ -152,7 +154,11 @@ class RuntimeDefaultsSpec:
         if raw_value is None:
             value = "None" if self.accepts_none(config_key) else ""
         else:
-            value = str(raw_value)
+            value = (
+                str(self.serialize_value(raw_value))
+                if isinstance(raw_value, ConfigBase) or inspect.isclass(raw_value)
+                else str(raw_value)
+            )
             if value == "" and self.accepts_none(config_key):
                 value = "None"
         return parse_config_value(self._config_module, config_key, value)

@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import MISSING, fields
 from typing import TYPE_CHECKING
 
 from torch import Tensor
@@ -76,10 +77,15 @@ class AdaptiveParameterAugmentation(Module):
         config = deepcopy(config)
         if config.model_config is None:
             config.model_config = self.model_config
-        overrides = type(config)(
-            input_dim=self.input_dim,
-            output_dim=self.output_dim,
-        )
+        required_overrides = {
+            config_field.name: getattr(config, config_field.name)
+            for config_field in fields(config)
+            if config_field.init
+            and config_field.default is MISSING
+            and config_field.default_factory is MISSING
+        }
+        required_overrides.update(input_dim=self.input_dim, output_dim=self.output_dim)
+        overrides = type(config)(**required_overrides)
         return config.build(overrides)
 
     def forward(

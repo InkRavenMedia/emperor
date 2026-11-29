@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
@@ -32,6 +31,7 @@ from emperor.layers import (
     ResidualConfig,
 )
 from emperor.memory import DynamicMemoryConfig, MemoryPositionOptions
+from models._adaptive_parameters import BiasOption
 from models._stack_options import resolve_expert_controller, resolve_expert_options
 from models.neuron.expert_linear_adaptive import SETTINGS_VALIDATION, _generation
 from models.neuron.expert_linear_adaptive._generation import (
@@ -373,7 +373,7 @@ class HiddenAdaptiveBiasOptions:
         default_factory=BiasGenerationOptions, kw_only=True
     )
     option_flag: bool
-    option: type[DynamicBiasConfig] | None
+    option: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int
@@ -446,7 +446,7 @@ class AdaptiveBoundaryModelOptions:
     weight_normalization_learnable_scale_flag: bool
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     bias_decay_schedule: WeightDecayScheduleOptions
     bias_decay_rate: float
     bias_decay_warmup_batches: int

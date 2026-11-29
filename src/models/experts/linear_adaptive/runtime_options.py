@@ -4,7 +4,6 @@ from typing import TypedDict
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
@@ -33,6 +32,7 @@ from emperor.layers import (
     ResidualConfig,
 )
 from emperor.memory import DynamicMemoryConfig, MemoryPositionOptions
+from models._adaptive_parameters import BiasOption
 from models._recurrent_variants import RecurrentResidualOptions
 from models._stack_options import resolve_expert_controller, resolve_expert_options
 from models.experts.linear_adaptive import SETTINGS_VALIDATION, _generation
@@ -375,7 +375,7 @@ class HiddenAdaptiveBiasOptions:
         default_factory=BiasGenerationOptions, kw_only=True
     )
     option_flag: bool
-    option: type[DynamicBiasConfig] | None
+    option: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int
@@ -448,7 +448,7 @@ class AdaptiveBoundaryModelOptions:
     weight_normalization_learnable_scale_flag: bool
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     bias_decay_schedule: WeightDecayScheduleOptions
     bias_decay_rate: float
     bias_decay_warmup_batches: int
@@ -533,7 +533,7 @@ class RuntimeOptions(RecurrentResidualOptions):
 
 
 class PresetValues(TypedDict, total=False):
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     capacity_factor: float
     diagonal_option: type[DynamicDiagonalConfig] | None
     dropped_token_behavior: DroppedTokenOptions

@@ -1,5 +1,6 @@
 """Public compression controls, causal decoding, and adaptive expert integration."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -9,9 +10,11 @@ from emperor.augmentations import adaptive_parameters
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     LowRankDynamicWeightConfig,
+    MultiplicativeDynamicBiasConfig,
 )
 from emperor.experts import MixtureOfExpertsConfig
 from emperor.layers import (
+    ActivationOptions,
     LayerState,
     RecurrentCompositionConfig,
     RecurrentCompressionConfig,
@@ -90,7 +93,10 @@ def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, va
     )
     recurrent = owner.build()
     scorer = recurrent.step.compressor.scorer
-    assert isinstance(getattr(scorer.adaptive_cfg, f"{component}_config"), variant)
+    variant_config = getattr(scorer.adaptive_cfg, f"{component}_config")
+    assert isinstance(variant_config, variant)
+    if isinstance(variant_config, MultiplicativeDynamicBiasConfig):
+        assert variant_config.gate_activation is ActivationOptions.DISABLED
     assert (
         recurrent.step.compressor.cfg.scorer_config.adaptive_augmentation_config
         == template.adaptive_augmentation_config
@@ -103,6 +109,47 @@ def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, va
         scorer.weight_params.grad is not None
         and torch.isfinite(scorer.weight_params.grad).all()
     )
+
+
+def test_adaptive_scorer_cli_round_trips_the_multiplicative_gate():
+    scorer = adaptive_scorer(4, 2)
+    augmentation = scorer.adaptive_augmentation_config
+    original_bias = augmentation.bias_config
+    bias = MultiplicativeDynamicBiasConfig(
+        gate_activation=ActivationOptions.SOFTSIGN,
+        decay_schedule=original_bias.decay_schedule,
+        decay_rate=original_bias.decay_rate,
+        decay_warmup_batches=original_bias.decay_warmup_batches,
+        model_config=original_bias.model_config,
+    )
+    scorer = replace(
+        scorer, adaptive_augmentation_config=replace(augmentation, bias_config=bias)
+    )
+    package = model_package("gpt/linear")
+    config_key = "recurrent_compression_scorer_config"
+    cli_flag = "--recurrent-compression-scorer-config"
+    serialized = serialize_config_value(scorer)
+    parsed = cli_values(package, [cli_flag, serialized])[config_key]
+    assert parsed == scorer
+
+    legacy = json.loads(serialized)
+    del legacy["adaptive_augmentation_config"]["bias_config"]["gate_activation"]
+    parsed_legacy = cli_values(package, [cli_flag, json.dumps(legacy)])[config_key]
+    assert (
+        parsed_legacy.adaptive_augmentation_config.bias_config.gate_activation
+        is ActivationOptions.DISABLED
+    )
+
+    legacy_bias = legacy["adaptive_augmentation_config"]["bias_config"]
+    for old_type, activation in (
+        ("SigmoidGatedDynamicBiasConfig", ActivationOptions.SIGMOID),
+        ("TanhGatedDynamicBiasConfig", ActivationOptions.TANH),
+    ):
+        legacy_bias["type"] = old_type
+        parsed = cli_values(package, [cli_flag, json.dumps(legacy)])[config_key]
+        assert parsed.adaptive_augmentation_config.bias_config == replace(
+            bias, gate_activation=activation
+        )
 
 
 @pytest.mark.parametrize(

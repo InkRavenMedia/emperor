@@ -28,11 +28,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -616,9 +614,9 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
         variants = (
             AffineTransformDynamicBiasConfig(**common),
             AdditiveDynamicBiasConfig(**common),
-            MultiplicativeDynamicBiasConfig(**common),
-            SigmoidGatedDynamicBiasConfig(**common),
-            TanhGatedDynamicBiasConfig(**common),
+            MultiplicativeDynamicBiasConfig(
+                **common, gate_activation=ActivationOptions.DISABLED
+            ),
             GeneratorDynamicBiasConfig(**common),
             WeightedBankDynamicBiasConfig(
                 **common,

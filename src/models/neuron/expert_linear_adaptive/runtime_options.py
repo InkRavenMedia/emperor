@@ -3,7 +3,6 @@ from typing import TypedDict
 
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     WeightDecayScheduleOptions,
@@ -31,6 +30,7 @@ from emperor.neuron import (
     TerminalRoutingTreeDepthOptions,
 )
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
+from models._adaptive_parameters import BiasOption
 from models._recurrent_variants import RecurrentResidualOptions
 from models.neuron.expert_linear_adaptive import SETTINGS_VALIDATION
 from models.neuron.expert_linear_adaptive._hidden.runtime_options import (
@@ -151,7 +151,7 @@ class RuntimeOptions(ResolvedRuntimeOptions, RecurrentResidualOptions):
 
 
 class PresetValues(TypedDict, total=False):
-    bias_option: type[DynamicBiasConfig] | None
+    bias_option: BiasOption | None
     capacity_factor: float
     diagonal_option: type[DynamicDiagonalConfig] | None
     dropped_token_behavior: DroppedTokenOptions

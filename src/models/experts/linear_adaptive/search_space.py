@@ -15,11 +15,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -117,10 +115,10 @@ SEARCH_SPACE_BIAS_OPTION: list = [
     None,
     AffineTransformDynamicBiasConfig,
     AdditiveDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),
     WeightedBankDynamicBiasConfig,
-    MultiplicativeDynamicBiasConfig,
-    TanhGatedDynamicBiasConfig,
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH),
 ]
 
 SEARCH_SPACE_BIAS_DECAY_SCHEDULE: list = [

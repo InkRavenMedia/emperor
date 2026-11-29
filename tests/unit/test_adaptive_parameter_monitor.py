@@ -619,6 +619,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                 bias_config=MultiplicativeDynamicBiasConfig(
                     input_dim=2,
                     output_dim=3,
+                    gate_activation=ActivationOptions.DISABLED,
                     decay_schedule=WeightDecayScheduleOptions.DISABLED,
                     decay_rate=0.0,
                     decay_warmup_batches=0,

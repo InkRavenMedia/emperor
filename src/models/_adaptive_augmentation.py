@@ -23,6 +23,7 @@ from models._adaptive_generator_stack import (
     build_weight_generation,
 )
 from models._adaptive_parameters import (
+    BiasOption,
     MaskOptions as MaskSettings,
 )
 from models._adaptive_parameters import (
@@ -58,7 +59,7 @@ class WeightOptions(_DecaySettings, Protocol):
 
 
 class BiasOptions(_DecaySettings, Protocol):
-    option: Final[type[DynamicBiasConfig] | None]
+    option: Final[BiasOption | None]
     generation: Final[MixtureGenerationSettings[GeneratorStackSource]]
 
 

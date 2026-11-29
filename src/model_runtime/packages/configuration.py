@@ -29,6 +29,12 @@ SKIP_CONFIG_KEYS = {
     "MONITOR_OPTIONS",
 }
 
+_MULTIPLICATIVE_BIAS_CONFIG_NAME = "MultiplicativeDynamicBiasConfig"
+_LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS = {
+    "SigmoidGatedDynamicBiasConfig": "SIGMOID",
+    "TanhGatedDynamicBiasConfig": "TANH",
+}
+
 
 class ConfigValueError(ValueError):
     """A Runtime Defaults value cannot be interpreted through its public type."""
@@ -200,9 +206,31 @@ def parse_config_value(
     raw_value: str,
 ) -> Any:
     annotation = resolved_annotations(config_module).get(key)
-    if raw_value.lstrip().startswith("{") and any(
-        issubclass(candidate, ConfigBase)
-        for candidate in annotation_classes(annotation)
+    bias_selector = (
+        key.endswith("BIAS_OPTION")
+        and not key.endswith("LAST_LAYER_BIAS_OPTION")
+        and hasattr(config_module, _MULTIPLICATIVE_BIAS_CONFIG_NAME)
+    )
+    if bias_selector:
+        owner, _, name = raw_value.rpartition(".")
+        activation = (
+            name
+            if owner.rsplit(".", 1)[-1] == _MULTIPLICATIVE_BIAS_CONFIG_NAME
+            else _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(name)
+        )
+        if activation is not None:
+            from emperor.layers import ActivationOptions
+
+            config_type = getattr(config_module, _MULTIPLICATIVE_BIAS_CONFIG_NAME)
+            return config_type(
+                gate_activation=_enum_lookup(ActivationOptions, activation)
+            )
+    if raw_value.lstrip().startswith("{") and (
+        bias_selector
+        or any(
+            issubclass(candidate, ConfigBase)
+            for candidate in annotation_classes(annotation)
+        )
     ):
         try:
             payload = cast(_ConfigJson, json.loads(raw_value))
@@ -234,7 +262,11 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
             raise ConfigValueError(
                 "Configuration objects require a string 'type' field."
             )
-        config_type = namespace.get(name.rsplit(".", 1)[-1])
+        type_name = name.rsplit(".", 1)[-1]
+        legacy_gate = _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(type_name)
+        config_type = namespace.get(
+            _MULTIPLICATIVE_BIAS_CONFIG_NAME if legacy_gate else type_name
+        )
         if not inspect.isclass(config_type):
             raise ConfigValueError(f"unknown config class '{name}'")
         if not issubclass(config_type, ConfigBase):
@@ -243,9 +275,16 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
         unknown = supplied - {field.name for field in fields(config_type)}
         if unknown:
             raise ConfigValueError(f"Unknown {name} fields: {sorted(unknown)}")
-        return config_type(
-            **{key: _parse_config_object(namespace, value[key]) for key in supplied}
-        )
+        arguments = {
+            key: _parse_config_object(namespace, value[key]) for key in supplied
+        }
+        if (
+            legacy_gate is not None or type_name == _MULTIPLICATIVE_BIAS_CONFIG_NAME
+        ) and ("gate_activation" not in arguments):
+            from emperor.layers import ActivationOptions
+
+            arguments["gate_activation"] = ActivationOptions[legacy_gate or "DISABLED"]
+        return config_type(**arguments)
     if isinstance(value, list):
         return [_parse_config_object(namespace, item) for item in value]
     if isinstance(value, str) and "." in value:
@@ -293,11 +332,18 @@ def abstract_config_class_error(candidate: type) -> str | None:
 def serialize_config_value(value: Any) -> bool | int | float | str | None:
     if isinstance(value, ConfigBase):
         try:
-            serialized = json.dumps(_config_json_value(value), separators=(",", ":"))
+            payload = cast(dict[str, object], _config_json_value(value))
+            if (
+                payload.get("type") == _MULTIPLICATIVE_BIAS_CONFIG_NAME
+                and payload.keys() == {"type", "gate_activation"}
+                and isinstance(activation := payload["gate_activation"], str)
+                and activation.startswith("ActivationOptions.")
+            ):
+                return f"{_MULTIPLICATIVE_BIAS_CONFIG_NAME}.{activation.rsplit('.', 1)[-1]}"
+            return json.dumps(payload, separators=(",", ":"))
         except TypeError:
             # Preserve the display form for configs containing non-JSON values.
-            serialized = str(value)
-        return serialized
+            return str(value)
     if isinstance(value, Enum) and value.name.lower() in {"none", "null"}:
         return f"{type(value).__name__}.{value.name}"
     if hasattr(value, "name"):
