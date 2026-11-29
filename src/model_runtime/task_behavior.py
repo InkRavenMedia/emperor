@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
+from emperor.datasets.image.classification import JointImageClassificationWithSVHN
 from emperor.experiments import ExperimentTask
 
 if TYPE_CHECKING:
@@ -382,7 +383,7 @@ _DECLARED_BEHAVIORS = (
             *(
                 f"{stage}/{name}/{metric}"
                 for stage in ("validation", "test")
-                for name in ("mnist", "fashion-mnist", "cifar10", "cifar100")
+                for name in JointImageClassificationWithSVHN.sources
                 for metric in ("loss", "accuracy")
             ),
             "validation/macro_accuracy",

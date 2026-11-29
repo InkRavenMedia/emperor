@@ -9,6 +9,7 @@ from torch.nn.functional import cross_entropy
 from emperor.datasets.image.classification import (
     JointImageBatch,
     JointImageClassification,
+    JointImageClassificationWithSVHN,
 )
 from emperor.patch import PatchEmbeddingConv, PatchEmbeddingLinear
 from model_runtime.runs import RunRequest, plan_runs
@@ -18,7 +19,8 @@ from tests.model_packages.test_soft_moe_cli import cli_values
 from tests.support.dataset_metadata import offline_dataset_metadata
 
 TASK = "joint-image-classification"
-SOURCES = ("mnist", "fashion-mnist", "cifar10", "cifar100")
+ORIGINAL_SOURCES = ("mnist", "fashion-mnist", "cifar10", "cifar100")
+SOURCES = (*ORIGINAL_SOURCES, "svhn")
 VARIANTS = (
     "linear",
     "linear_adaptive",
@@ -56,7 +58,7 @@ def test_overlapping_patch_embeddings_reach_the_joint_encoder(
         ],
     )
     config = package.build_configuration(
-        dataset=JointImageClassification, config_overrides=options
+        dataset=JointImageClassificationWithSVHN, config_overrides=options
     )
     model = package.build_model(config).eval()
     assert isinstance(model.encoder.patch, patch_type)
@@ -74,7 +76,7 @@ def test_overlapping_patch_embeddings_reach_the_joint_encoder(
             logits = result[0] if isinstance(result, tuple) else result
             assert logits.shape == (
                 1,
-                JointImageClassification.sources[source].num_classes,
+                JointImageClassificationWithSVHN.sources[source].num_classes,
             )
             assert torch.isfinite(logits).all()
     assert encoder_inputs == [(1, 101, 32)] * len(SOURCES)
@@ -86,8 +88,21 @@ def test_joint_task_plans_one_fit_and_ordinary_selection_plans_four(variant):
     joint = plan_runs(
         package, RunRequest(presets=("baseline",), datasets=(), experiment_task=TASK)
     )
-    ordinary = plan_runs(package, RunRequest(presets=("baseline",), datasets=SOURCES))
+    legacy = plan_runs(
+        package,
+        RunRequest(
+            presets=("baseline",),
+            datasets=("JointImageClassification",),
+            experiment_task=TASK,
+        ),
+    )
+    ordinary = plan_runs(
+        package, RunRequest(presets=("baseline",), datasets=ORIGINAL_SOURCES)
+    )
     assert [(run.experiment_task, run.dataset) for run in joint.runs] == [
+        (TASK, "JointImageClassificationWithSVHN")
+    ]
+    assert [(run.experiment_task, run.dataset) for run in legacy.runs] == [
         (TASK, "JointImageClassification")
     ]
     assert [run.dataset for run in ordinary.runs] == [
@@ -99,11 +114,14 @@ def test_joint_task_plans_one_fit_and_ordinary_selection_plans_four(variant):
 
 
 def test_full_epochs_and_padding(tmp_path):
-    with offline_dataset_metadata(JointImageClassification, tmp_path, seed=29) as data:
+    with offline_dataset_metadata(
+        JointImageClassificationWithSVHN, tmp_path, seed=29
+    ) as data:
         data.batch_size = 7
         data.setup("fit")
         loader = data.train_dataloader()
         sizes = {name: len(split) for name, split in data.train.splits.items()}
+        assert tuple(sizes) == SOURCES
         expected_batches = sum(math.ceil(n / data.batch_size) for n in sizes.values())
         schedules = []
         for epoch in (0, 1, 0):
@@ -131,17 +149,43 @@ def test_full_epochs_and_padding(tmp_path):
                 )
 
 
-def test_joint_configuration_enforces_the_input_shape():
+@pytest.mark.parametrize(
+    "dataset", [JointImageClassification, JointImageClassificationWithSVHN]
+)
+def test_joint_configuration_enforces_the_input_shape(dataset):
     package = model_package("vit/linear")
     with pytest.raises(ValueError, match="input_channels=3"):
         package.build_configuration(
-            dataset=JointImageClassification, config_overrides={"input_channels": 1}
+            dataset=dataset, config_overrides={"input_channels": 1}
         )
+
+
+def test_svhn_extra_is_used_for_training_only(tmp_path):
+    with offline_dataset_metadata(
+        JointImageClassificationWithSVHN, tmp_path, seed=29
+    ) as data:
+        data.setup("fit")
+        training = data.train.splits["svhn"]
+        standard_training, extra = training.datasets
+        validation = data.val.splits["svhn"]
+        assert extra.split == "extra"
+        assert len(training) == len(standard_training) + len(extra)
+        assert standard_training.dataset is validation.dataset
+        assert validation.dataset.split == "train"
+        assert len(validation) == len(validation.dataset) // 10
+        assert sorted(standard_training.indices + validation.indices) == list(
+            range(len(validation.dataset))
+        )
+
+        data.setup("validate")
+        assert data.val.splits["svhn"].indices == validation.indices
+        data.setup("test")
+        assert data.test.splits["svhn"].split == "test"
 
 
 def test_unseeded_checkpoint_reuses_the_training_split_and_next_draw(tmp_path):
     with offline_dataset_metadata(
-        JointImageClassification, tmp_path, seed=None
+        JointImageClassificationWithSVHN, tmp_path, seed=None
     ) as original:
         original.setup("fit")
         state = original.state_dict()
@@ -149,14 +193,14 @@ def test_unseeded_checkpoint_reuses_the_training_split_and_next_draw(tmp_path):
         original_loader.sampler.set_epoch(1)
         expected_schedule = list(original_loader.sampler)
         expected_indices = {
-            name: split.indices for name, split in original.train.splits.items()
+            name: split.indices for name, split in original.val.splits.items()
         }
-        resumed = JointImageClassification(batch_size=original.batch_size)
+        resumed = JointImageClassificationWithSVHN(batch_size=original.batch_size)
         resumed.root = str(tmp_path)
         resumed.setup("fit")
         resumed.load_state_dict(state)
         assert {
-            name: split.indices for name, split in resumed.train.splits.items()
+            name: split.indices for name, split in resumed.val.splits.items()
         } == expected_indices
         sampler = resumed.train_dataloader().sampler
         sampler.set_epoch(1)
@@ -218,7 +262,7 @@ def test_head_selection_and_optimizer_isolation(variant):
     torch.manual_seed(13)
     package = model_package(f"vit/{variant}")
     config = package.build_configuration(
-        dataset=JointImageClassification, config_overrides=SMALL_MODEL
+        dataset=JointImageClassificationWithSVHN, config_overrides=SMALL_MODEL
     )
     model = package.build_model(config)
     optimizer = model.configure_optimizers()
@@ -226,17 +270,20 @@ def test_head_selection_and_optimizer_isolation(variant):
     for name in SOURCES:
         output = model(images, name)
         logits = output[0] if isinstance(output, tuple) else output
-        assert logits.shape == (2, JointImageClassification.sources[name].num_classes)
+        assert logits.shape == (
+            2,
+            JointImageClassificationWithSVHN.sources[name].num_classes,
+        )
 
     # Check a previously active head too: Adam already owns momentum for it.
-    for name in ("mnist", "cifar100"):
+    for name in ("mnist", "svhn"):
         optimizer.zero_grad(set_to_none=True)
         before = {
             key: [p.detach().clone() for p in head.parameters()]
             for key, head in model.heads.items()
         }
         labels = torch.tensor(
-            [0, JointImageClassification.sources[name].num_classes - 1]
+            [0, JointImageClassificationWithSVHN.sources[name].num_classes - 1]
         )
         loss, _ = model._step(JointImageBatch(images, labels, name))
         loss.backward()
@@ -258,7 +305,9 @@ def test_head_selection_and_optimizer_isolation(variant):
 @pytest.mark.training
 def test_cli_epoch_checkpoint_and_reported_scores(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    with offline_dataset_metadata(JointImageClassification, tmp_path, seed=17) as data:
+    with offline_dataset_metadata(
+        JointImageClassificationWithSVHN, tmp_path, seed=17
+    ) as data:
         data.batch_size = 16
         assert (
             run_experiment(
@@ -295,14 +344,14 @@ def test_cli_epoch_checkpoint_and_reported_scores(tmp_path, monkeypatch):
             receipt.parent / "checkpoints" / "last.ckpt", weights_only=True
         )
         assert len(checkpoint["optimizer_states"]) == 1
-        assert checkpoint["JointImageClassification"]["run_seed"] == 17
+        assert checkpoint["JointImageClassificationWithSVHN"]["run_seed"] == 17
         data.setup("fit")
         assert checkpoint["global_step"] == len(data.train_dataloader())
 
         package = model_package("vit/linear")
         model = package.build_model(
             package.build_configuration(
-                dataset=JointImageClassification, config_overrides=SMALL_MODEL
+                dataset=JointImageClassificationWithSVHN, config_overrides=SMALL_MODEL
             )
         )
         model.load_state_dict(checkpoint["state_dict"], strict=True)
@@ -329,9 +378,9 @@ def test_cli_epoch_checkpoint_and_reported_scores(tmp_path, monkeypatch):
                     assert metrics[f"{stage}/{name}/loss"] == pytest.approx(
                         loss / count, rel=1e-5
                     )
-                expected_macro = (
-                    sum(correct / n for correct, _, n in totals.values()) / 4
-                )
+                expected_macro = sum(
+                    correct / n for correct, _, n in totals.values()
+                ) / len(SOURCES)
                 assert metrics[f"{stage}/macro_accuracy"] == pytest.approx(
                     expected_macro
                 )
