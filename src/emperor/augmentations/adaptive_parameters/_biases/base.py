@@ -29,9 +29,6 @@ class DynamicBiasAbstract(Module):
         self._decay_policy = self.__init_decay_policy()
         self.model_config = self.cfg.model_config
 
-    def get_auxiliary_loss(self) -> Tensor | None:
-        return None
-
     def __init_decay_policy(self) -> DecayAbstract | None:
         decay_config = self.cfg.decay_config
         if decay_config is None:

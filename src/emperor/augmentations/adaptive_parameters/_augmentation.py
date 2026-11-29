@@ -54,9 +54,10 @@ class AdaptiveParameterAugmentation(Module):
     def get_auxiliary_loss(self) -> Tensor | None:
         auxiliary_loss = None
         for model in (self.weight_model, self.bias_model):
-            if model is None:
+            get_loss = getattr(model, "get_auxiliary_loss", None)
+            if not callable(get_loss):
                 continue
-            model_loss = model.get_auxiliary_loss()
+            model_loss = get_loss()
             if model_loss is not None:
                 auxiliary_loss = (
                     model_loss
