@@ -620,6 +620,7 @@ def _dependencies_available(python: Path) -> bool:
         "psutil",
         "pydantic_settings",
         "ruff",
+        "scipy",
         "torch",
         "torchvision",
         "uvicorn",
