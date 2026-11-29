@@ -13,6 +13,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions as Order,
 )
 from emperor.augmentations.adaptive_parameters import (
+    ExponentialDecayConfig,
     MeanGroupingConfig,
     MeanStdGroupingConfig,
     SumGroupingConfig,
@@ -232,13 +233,10 @@ def test_empty_rectangular_output_keeps_input_dtype_and_skips_all_generation():
 
 
 def test_empty_calls_preserve_decay_counters_and_validate_base_parameters():
-    from emperor.augmentations.adaptive_parameters import WeightDecayScheduleOptions
+
 
     config = bias_linear(SumGroupingConfig(scope=Scope.ROWS, chunk_size=5)).cfg
-    config.adaptive_augmentation_config.bias_config.decay_schedule = (
-        WeightDecayScheduleOptions.EXPONENTIAL
-    )
-    config.adaptive_augmentation_config.bias_config.decay_rate = 0.1
+    config.adaptive_augmentation_config.bias_config.decay_config = ExponentialDecayConfig(0.1)
     model = config.build().train()
     model(torch.ones(12, 2))
     generator = model.adaptive_behaviour.bias_model

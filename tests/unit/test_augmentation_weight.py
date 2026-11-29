@@ -9,14 +9,17 @@ import torch.nn.functional as F
 
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
+    DecayConfig,
     DualModelDynamicWeightConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    LinearDecayConfig,
     LowRankDynamicWeightConfig,
+    MultiplicativeDecayConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
     WeightNormalizationPolicy,
@@ -237,9 +240,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         stack_activation: ActivationOptions = ActivationOptions.RELU,
         stack_dropout_probability: float = 0.1,
         bank_expansion_factor: BankExpansionFactorOptions | None = None,
-        decay_schedule: WeightDecayScheduleOptions = (
-            WeightDecayScheduleOptions.DISABLED
-        ),
+        decay_option: type[DecayConfig] | None = None,
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
     ) -> DynamicWeightConfig:
@@ -247,9 +248,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             input_dim=input_dim,
             output_dim=output_dim,
             generator_depth=generator_depth,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
             model_config=LayerStackConfig(
                 input_dim=input_dim,
                 hidden_dim=hidden_dim,
@@ -934,7 +933,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     normalization_option=WeightNormalizationOptions.SOFTSIGN,
                     normalization_position_option=WeightNormalizationPositionOptions.AFTER_DEPTH_SUM,
                     normalization_learnable_scale_flag=False,
-                    decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
+                    decay_option=MultiplicativeDecayConfig,
                     decay_rate=0.5,
                 )
                 config.model_config.num_layers = 1
@@ -1399,7 +1398,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     bank_expansion_factor=(
                         BankExpansionFactorOptions.FACTOR_OF_TWO if is_bank else None
                     ),
-                    decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+                    decay_option=ExponentialDecayConfig,
                     decay_rate=0.2,
                     decay_warmup_batches=0,
                 )
@@ -1738,7 +1737,7 @@ class TestWeightHandlerForward(unittest.TestCase):
 
         torch.testing.assert_close(output, expected)
 
-    def test_decay_schedule_mathematical_correctness(self):
+    def test_decay_option_mathematical_correctness(self):
         input_dim = 12
         output_dim = 24
         decay_rate = 0.3
@@ -1746,13 +1745,13 @@ class TestWeightHandlerForward(unittest.TestCase):
         weight_params = Module()._init_parameter_bank((input_dim, output_dim))
 
         schedule_expected_factor = {
-            WeightDecayScheduleOptions.EXPONENTIAL: lambda step: torch.exp(
+            ExponentialDecayConfig: lambda step: torch.exp(
                 torch.tensor(-decay_rate * step)
             ),
-            WeightDecayScheduleOptions.LINEAR: lambda step: torch.clamp(
+            LinearDecayConfig: lambda step: torch.clamp(
                 torch.tensor(1.0 - decay_rate * step), min=0.0
             ),
-            WeightDecayScheduleOptions.MULTIPLICATIVE: lambda step: torch.pow(
+            MultiplicativeDecayConfig: lambda step: torch.pow(
                 torch.tensor(1.0 - decay_rate), torch.tensor(float(step))
             ),
         }
@@ -1763,7 +1762,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 cfg = self.preset(
                     input_dim=input_dim,
                     output_dim=output_dim,
-                    decay_schedule=schedule,
+                    decay_option=schedule,
                     decay_rate=decay_rate,
                 )
                 model = cfg.build()
@@ -1782,7 +1781,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         cfg = self.preset(
             input_dim=2,
             output_dim=2,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=1.0e100,
         )
         model = cfg.build()
@@ -1797,50 +1796,41 @@ class TestWeightHandlerForward(unittest.TestCase):
         self.assertTrue(torch.isfinite(initial).all())
         self.assertTrue(torch.isfinite(decayed).all())
 
-    def test_decay_schedule_disabled_leaves_weights_unchanged(self):
+    def test_decay_option_disabled_leaves_weights_unchanged(self):
         input_dim = 12
         output_dim = 24
         weight_params = Module()._init_parameter_bank((input_dim, output_dim))
         cfg = self.preset(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
+            decay_option=None,
             decay_rate=0.3,
         )
         model = cfg.build()
-        baseline_decay_step = model._decay_policy.decay_step.clone()
-        baseline_warmup_step = model._decay_policy.warmup_step.clone()
-
+        self.assertIsNone(model._decay_policy)
         for _ in range(3):
             result = model._maybe_apply_weight_decay(weight_params)
-            self.assertTrue(torch.equal(result, weight_params))
-
-        self.assertTrue(
-            torch.equal(model._decay_policy.decay_step, baseline_decay_step)
-        )
-        self.assertTrue(
-            torch.equal(model._decay_policy.warmup_step, baseline_warmup_step)
-        )
+            self.assertIs(result, weight_params)
 
     def test_invalid_decay_parameters_raise(self):
         invalid_cases = [
-            ("missing_rate", WeightDecayScheduleOptions.EXPONENTIAL, None, 0),
-            ("zero_rate", WeightDecayScheduleOptions.EXPONENTIAL, 0.0, 0),
-            ("negative_rate", WeightDecayScheduleOptions.EXPONENTIAL, -0.1, 0),
-            ("linear_rate_too_large", WeightDecayScheduleOptions.LINEAR, 1.0, 0),
+            ("missing_rate", ExponentialDecayConfig, None, 0),
+            ("zero_rate", ExponentialDecayConfig, 0.0, 0),
+            ("negative_rate", ExponentialDecayConfig, -0.1, 0),
+            ("linear_rate_too_large", LinearDecayConfig, 1.0, 0),
             (
                 "multiplicative_rate_too_large",
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 1.0,
                 0,
             ),
-            ("negative_warmup", WeightDecayScheduleOptions.EXPONENTIAL, 0.1, -1),
+            ("negative_warmup", ExponentialDecayConfig, 0.1, -1),
         ]
 
         for name, schedule, rate, warmup_batches in invalid_cases:
             with self.subTest(case=name):
                 cfg = self.preset(
-                    decay_schedule=schedule,
+                    decay_option=schedule,
                     decay_rate=rate,
                     decay_warmup_batches=warmup_batches,
                 )
@@ -1855,7 +1845,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         cfg = self.preset(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=0.1,
             decay_warmup_batches=warmup_batches,
         )
@@ -1882,7 +1872,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         cfg = self.preset(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=0.1,
             decay_warmup_batches=warmup_batches,
         )
@@ -1910,21 +1900,6 @@ class TestWeightHandlerForward(unittest.TestCase):
         self.assertTrue(
             torch.equal(model._decay_policy.warmup_step, frozen_warmup_step)
         )
-
-    def test_weight_decay_schedule_raises_on_unknown_schedule(self):
-        input_dim = 12
-        output_dim = 24
-        cfg = self.preset(
-            input_dim=input_dim,
-            output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
-            decay_rate=0.1,
-        )
-        model = cfg.build()
-        model._decay_policy.decay_schedule_option = "invalid_schedule"
-        weight_params = Module()._init_parameter_bank((input_dim, output_dim))
-        with self.assertRaises(ValueError):
-            model._maybe_apply_weight_decay(weight_params)
 
     def test_apply_normalization_transform_all_options(self):
         batch_size = 2

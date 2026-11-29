@@ -4,10 +4,10 @@ import models.experts.linear_adaptive.config as config
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -92,13 +92,13 @@ class AdaptiveDefaultValues:
     weight_normalization_position_option: WeightNormalizationPositionOptions = (
         config.WEIGHT_NORMALIZATION_POSITION_OPTION
     )
-    weight_decay_schedule: WeightDecayScheduleOptions = config.WEIGHT_DECAY_SCHEDULE
+    weight_decay_option: type[DecayConfig] | None = config.WEIGHT_DECAY_OPTION
     weight_decay_rate: float = config.WEIGHT_DECAY_RATE
     weight_decay_warmup_batches: int = config.WEIGHT_DECAY_WARMUP_BATCHES
     weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.WEIGHT_BANK_EXPANSION_FACTOR
     )
-    bias_decay_schedule: WeightDecayScheduleOptions = config.BIAS_DECAY_SCHEDULE
+    bias_decay_option: type[DecayConfig] | None = config.BIAS_DECAY_OPTION
     bias_decay_rate: float = config.BIAS_DECAY_RATE
     bias_decay_warmup_batches: int = config.BIAS_DECAY_WARMUP_BATCHES
     bias_bank_expansion_factor: BankExpansionFactorOptions = (
@@ -266,8 +266,8 @@ class AdaptiveDefaultValues:
         config.INPUT_LAYER_WEIGHT_OPTION
     )
     input_layer_generator_depth: int = config.INPUT_LAYER_GENERATOR_DEPTH
-    input_layer_weight_decay_schedule: WeightDecayScheduleOptions = (
-        config.INPUT_LAYER_WEIGHT_DECAY_SCHEDULE
+    input_layer_weight_decay_option: type[DecayConfig] | None = (
+        config.INPUT_LAYER_WEIGHT_DECAY_OPTION
     )
     input_layer_weight_decay_rate: float = config.INPUT_LAYER_WEIGHT_DECAY_RATE
     input_layer_weight_decay_warmup_batches: int = (
@@ -283,11 +283,9 @@ class AdaptiveDefaultValues:
     input_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
     )
-    input_layer_bias_option: BiasOption | None = (
-        config.INPUT_LAYER_BIAS_OPTION
-    )
-    input_layer_bias_decay_schedule: WeightDecayScheduleOptions = (
-        config.INPUT_LAYER_BIAS_DECAY_SCHEDULE
+    input_layer_bias_option: BiasOption | None = config.INPUT_LAYER_BIAS_OPTION
+    input_layer_bias_decay_option: type[DecayConfig] | None = (
+        config.INPUT_LAYER_BIAS_DECAY_OPTION
     )
     input_layer_bias_decay_rate: float = config.INPUT_LAYER_BIAS_DECAY_RATE
     input_layer_bias_decay_warmup_batches: int = (
@@ -313,8 +311,8 @@ class AdaptiveDefaultValues:
         config.OUTPUT_LAYER_WEIGHT_OPTION
     )
     output_layer_generator_depth: int = config.OUTPUT_LAYER_GENERATOR_DEPTH
-    output_layer_weight_decay_schedule: WeightDecayScheduleOptions = (
-        config.OUTPUT_LAYER_WEIGHT_DECAY_SCHEDULE
+    output_layer_weight_decay_option: type[DecayConfig] | None = (
+        config.OUTPUT_LAYER_WEIGHT_DECAY_OPTION
     )
     output_layer_weight_decay_rate: float = config.OUTPUT_LAYER_WEIGHT_DECAY_RATE
     output_layer_weight_decay_warmup_batches: int = (
@@ -330,11 +328,9 @@ class AdaptiveDefaultValues:
     output_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
     )
-    output_layer_bias_option: BiasOption | None = (
-        config.OUTPUT_LAYER_BIAS_OPTION
-    )
-    output_layer_bias_decay_schedule: WeightDecayScheduleOptions = (
-        config.OUTPUT_LAYER_BIAS_DECAY_SCHEDULE
+    output_layer_bias_option: BiasOption | None = config.OUTPUT_LAYER_BIAS_OPTION
+    output_layer_bias_decay_option: type[DecayConfig] | None = (
+        config.OUTPUT_LAYER_BIAS_DECAY_OPTION
     )
     output_layer_bias_decay_rate: float = config.OUTPUT_LAYER_BIAS_DECAY_RATE
     output_layer_bias_decay_warmup_batches: int = (
@@ -370,8 +366,8 @@ class AdaptiveDefaultValues:
     router_weight_normalization_position_option: WeightNormalizationPositionOptions = (
         config.ROUTER_WEIGHT_NORMALIZATION_POSITION_OPTION
     )
-    router_weight_decay_schedule: WeightDecayScheduleOptions = (
-        config.ROUTER_WEIGHT_DECAY_SCHEDULE
+    router_weight_decay_option: type[DecayConfig] | None = (
+        config.ROUTER_WEIGHT_DECAY_OPTION
     )
     router_weight_decay_rate: float = config.ROUTER_WEIGHT_DECAY_RATE
     router_weight_decay_warmup_batches: int = config.ROUTER_WEIGHT_DECAY_WARMUP_BATCHES
@@ -422,8 +418,8 @@ class AdaptiveDefaultValues:
     )
     router_bias_option_flag: bool | None = None
     router_bias_option: BiasOption | None = config.ROUTER_BIAS_OPTION
-    router_bias_decay_schedule: WeightDecayScheduleOptions = (
-        config.ROUTER_BIAS_DECAY_SCHEDULE
+    router_bias_decay_option: type[DecayConfig] | None = (
+        config.ROUTER_BIAS_DECAY_OPTION
     )
     router_bias_decay_rate: float = config.ROUTER_BIAS_DECAY_RATE
     router_bias_decay_warmup_batches: int = config.ROUTER_BIAS_DECAY_WARMUP_BATCHES

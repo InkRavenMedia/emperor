@@ -9,14 +9,13 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions,
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
     SummaryNormalizationOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -455,10 +454,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             generator_depth=self._integer_field(
                 "generator_depth", self.config.GENERATOR_DEPTH
             ),
-            decay_schedule=self._enum_field(
-                "weight_decay_schedule",
-                self.config.WEIGHT_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            decay_option=self._optional_implementation_field(
+                "weight_decay_option",
+                self.config.WEIGHT_DECAY_OPTION,
+                DecayConfig,
             ),
             decay_rate=self._float_field(
                 "weight_decay_rate", self.config.WEIGHT_DECAY_RATE
@@ -495,10 +494,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             option=self._optional_bias_option_field(
                 "bias_option", self.config.BIAS_OPTION
             ),
-            decay_schedule=self._enum_field(
-                "bias_decay_schedule",
-                self.config.BIAS_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            decay_option=self._optional_implementation_field(
+                "bias_decay_option",
+                self.config.BIAS_DECAY_OPTION,
+                DecayConfig,
             ),
             decay_rate=self._float_field(
                 "bias_decay_rate", self.config.BIAS_DECAY_RATE
@@ -556,10 +555,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             generator_depth=self._integer_field(
                 "input_layer_generator_depth", self.config.INPUT_LAYER_GENERATOR_DEPTH
             ),
-            weight_decay_schedule=self._enum_field(
-                "input_layer_weight_decay_schedule",
-                self.config.INPUT_LAYER_WEIGHT_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            weight_decay_option=self._optional_implementation_field(
+                "input_layer_weight_decay_option",
+                self.config.INPUT_LAYER_WEIGHT_DECAY_OPTION,
+                DecayConfig,
             ),
             weight_decay_rate=self._float_field(
                 "input_layer_weight_decay_rate",
@@ -592,10 +591,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "input_layer_bias_option",
                 self.config.INPUT_LAYER_BIAS_OPTION,
             ),
-            bias_decay_schedule=self._enum_field(
-                "input_layer_bias_decay_schedule",
-                self.config.INPUT_LAYER_BIAS_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            bias_decay_option=self._optional_implementation_field(
+                "input_layer_bias_decay_option",
+                self.config.INPUT_LAYER_BIAS_DECAY_OPTION,
+                DecayConfig,
             ),
             bias_decay_rate=self._float_field(
                 "input_layer_bias_decay_rate", self.config.INPUT_LAYER_BIAS_DECAY_RATE
@@ -650,10 +649,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             generator_depth=self._integer_field(
                 "output_layer_generator_depth", self.config.OUTPUT_LAYER_GENERATOR_DEPTH
             ),
-            weight_decay_schedule=self._enum_field(
-                "output_layer_weight_decay_schedule",
-                self.config.OUTPUT_LAYER_WEIGHT_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            weight_decay_option=self._optional_implementation_field(
+                "output_layer_weight_decay_option",
+                self.config.OUTPUT_LAYER_WEIGHT_DECAY_OPTION,
+                DecayConfig,
             ),
             weight_decay_rate=self._float_field(
                 "output_layer_weight_decay_rate",
@@ -686,10 +685,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "output_layer_bias_option",
                 self.config.OUTPUT_LAYER_BIAS_OPTION,
             ),
-            bias_decay_schedule=self._enum_field(
-                "output_layer_bias_decay_schedule",
-                self.config.OUTPUT_LAYER_BIAS_DECAY_SCHEDULE,
-                WeightDecayScheduleOptions,
+            bias_decay_option=self._optional_implementation_field(
+                "output_layer_bias_decay_option",
+                self.config.OUTPUT_LAYER_BIAS_DECAY_OPTION,
+                DecayConfig,
             ),
             bias_decay_rate=self._float_field(
                 "output_layer_bias_decay_rate", self.config.OUTPUT_LAYER_BIAS_DECAY_RATE
@@ -852,7 +851,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             enabled=reader.read(fields.enabled),
             option=reader.read(fields.option),
             generator_depth=reader.read(fields.generator_depth),
-            decay_schedule=reader.read(fields.decay_schedule),
+            decay_option=reader.read(fields.decay_option),
             decay_rate=reader.read(fields.decay_rate),
             decay_warmup_batches=reader.read(fields.decay_warmup_batches),
             normalization_option=reader.read(fields.normalization_option),
@@ -870,7 +869,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
         return self.bias_values_type(
             enabled=reader.read(fields.enabled),
             option=reader.read(fields.option),
-            decay_schedule=reader.read(fields.decay_schedule),
+            decay_option=reader.read(fields.decay_option),
             decay_rate=reader.read(fields.decay_rate),
             decay_warmup_batches=reader.read(fields.decay_warmup_batches),
             bank_expansion_factor=reader.read(fields.bank_expansion_factor),
@@ -903,7 +902,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
         return self.projection_values_type(
             weight_option=reader.read(fields.weight_option),
             generator_depth=reader.read(fields.generator_depth),
-            weight_decay_schedule=reader.read(fields.weight_decay_schedule),
+            weight_decay_option=reader.read(fields.weight_decay_option),
             weight_decay_rate=reader.read(fields.weight_decay_rate),
             weight_decay_warmup_batches=reader.read(fields.weight_decay_warmup_batches),
             weight_normalization_option=reader.read(fields.weight_normalization_option),
@@ -917,7 +916,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 fields.weight_bank_expansion_factor
             ),
             bias_option=reader.read(fields.bias_option),
-            bias_decay_schedule=reader.read(fields.bias_decay_schedule),
+            bias_decay_option=reader.read(fields.bias_decay_option),
             bias_decay_rate=reader.read(fields.bias_decay_rate),
             bias_decay_warmup_batches=reader.read(fields.bias_decay_warmup_batches),
             bias_bank_expansion_factor=reader.read(fields.bias_bank_expansion_factor),

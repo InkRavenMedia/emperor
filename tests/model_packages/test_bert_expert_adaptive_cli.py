@@ -1,5 +1,6 @@
 """The documented adaptive BERT experiment uses the standard experiment CLI."""
 
+import json
 import shlex
 from pathlib import Path
 
@@ -30,6 +31,12 @@ def readme_arguments():
     command = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
     arguments = shlex.split(command.replace("\\\n", ""))
     assert arguments[:4] == ["mise", "run", "experiment", "--"]
+    if "--weight-decay-schedule" in arguments:
+        position = arguments.index("--weight-decay-schedule")
+        assert arguments[position + 1] == "EXPONENTIAL"
+        fixture = Path(__file__).with_name("fixtures") / "bert_002_runtime_overrides.json"
+        decay_option = json.loads(fixture.read_text())["weight_decay_option"]
+        arguments[position : position + 2] = ["--weight-decay-option", decay_option]
     return arguments[4:]
 
 

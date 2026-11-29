@@ -7,7 +7,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.embedding.absolute import TextLearnedPositionalEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
@@ -61,9 +60,7 @@ def adaptive_stack(input_dim=8, output_dim=8):
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
             bias_config=AdditiveDynamicBiasConfig(
                 gate_activation=ActivationOptions.DISABLED,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack(None, None),
             )
         ),

@@ -10,6 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -17,7 +18,6 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -548,12 +548,13 @@ class ControlFields:
     recurrent_halting_hidden_state_mode: RuntimeField[HaltingHiddenStateModeOptions]
 
 
+# The parameter factories combine each optional decay selector with its rate and warmup.
 @dataclass(frozen=True, slots=True)
 class WeightValues:
     enabled: bool
     option: type[DynamicWeightConfig] | None
     generator_depth: int
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
@@ -567,7 +568,7 @@ class WeightFields:
     enabled: RuntimeField[bool]
     option: RuntimeField[type[DynamicWeightConfig] | None]
     generator_depth: RuntimeField[int]
-    decay_schedule: RuntimeField[WeightDecayScheduleOptions]
+    decay_option: RuntimeField[type[DecayConfig] | None]
     decay_rate: RuntimeField[float]
     decay_warmup_batches: RuntimeField[int]
     normalization_option: RuntimeField[WeightNormalizationOptions]
@@ -580,7 +581,7 @@ class WeightFields:
 class BiasValues:
     enabled: bool
     option: BiasOption | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -590,7 +591,7 @@ class BiasValues:
 class BiasFields:
     enabled: RuntimeField[bool]
     option: RuntimeField[BiasOption | None]
-    decay_schedule: RuntimeField[WeightDecayScheduleOptions]
+    decay_option: RuntimeField[type[DecayConfig] | None]
     decay_rate: RuntimeField[float]
     decay_warmup_batches: RuntimeField[int]
     bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]
@@ -634,7 +635,7 @@ class MaskFields:
 class ProjectionValues:
     weight_option: type[DynamicWeightConfig] | None
     generator_depth: int
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
@@ -642,7 +643,7 @@ class ProjectionValues:
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     bias_option: BiasOption | None
-    bias_decay_schedule: WeightDecayScheduleOptions
+    bias_decay_option: type[DecayConfig] | None
     bias_decay_rate: float
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions
@@ -659,7 +660,7 @@ class ProjectionValues:
 class ProjectionFields:
     weight_option: RuntimeField[type[DynamicWeightConfig] | None]
     generator_depth: RuntimeField[int]
-    weight_decay_schedule: RuntimeField[WeightDecayScheduleOptions]
+    weight_decay_option: RuntimeField[type[DecayConfig] | None]
     weight_decay_rate: RuntimeField[float]
     weight_decay_warmup_batches: RuntimeField[int]
     weight_normalization_option: RuntimeField[WeightNormalizationOptions]
@@ -669,7 +670,7 @@ class ProjectionFields:
     ]
     weight_bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]
     bias_option: RuntimeField[BiasOption | None]
-    bias_decay_schedule: RuntimeField[WeightDecayScheduleOptions]
+    bias_decay_option: RuntimeField[type[DecayConfig] | None]
     bias_decay_rate: RuntimeField[float]
     bias_decay_warmup_batches: RuntimeField[int]
     bias_bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]

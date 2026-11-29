@@ -14,11 +14,14 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
     DualModelDynamicWeightConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    LinearDecayConfig,
     LowRankDynamicWeightConfig,
     MaskDimensionOptions,
+    MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
@@ -26,7 +29,6 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationOptions,
@@ -386,7 +388,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             normalization_position_option=(
                 WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT
             ),
-            decay_schedule=WeightDecayScheduleOptions.LINEAR,
+            decay_option=LinearDecayConfig,
             decay_rate=0.21,
             decay_warmup_batches=7,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_THREE,
@@ -399,7 +401,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         hidden_adaptive_bias_options = HiddenAdaptiveBiasOptions(
             option_flag=True,
             option=WeightedBankDynamicBiasConfig,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=0.31,
             decay_warmup_batches=9,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_FOUR,
@@ -437,7 +439,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             normalization_position_option=(
                 WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT
             ),
-            decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
+            decay_option=MultiplicativeDecayConfig,
             decay_rate=0.11,
             decay_warmup_batches=5,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO,
@@ -1734,9 +1736,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             (
                 ExperimentPreset.DECAY_EXPONENTIAL_WEIGHT,
                 {
-                    "decay_schedule": WeightDecayScheduleOptions.EXPONENTIAL,
-                    "decay_rate": 1e-3,
-                    "decay_warmup_batches": 500,
+                    "decay_config": ExponentialDecayConfig(0.001, 500),
                 },
             ),
             (
@@ -2463,7 +2463,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             f"{option_prefix}_normalization_position_option": (
                 options.normalization_position_option
             ),
-            f"{option_prefix}_decay_schedule": options.decay_schedule,
+            f"{option_prefix}_decay_option": options.decay_option,
             f"{option_prefix}_decay_rate": options.decay_rate,
             f"{option_prefix}_decay_warmup_batches": (options.decay_warmup_batches),
             f"{option_prefix}_bank_expansion_factor": (options.bank_expansion_factor),
@@ -2483,7 +2483,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         return {
             f"{option_prefix}_option_flag": options.option_flag,
             f"{option_prefix}_option": options.option,
-            f"{option_prefix}_decay_schedule": options.decay_schedule,
+            f"{option_prefix}_decay_option": options.decay_option,
             f"{option_prefix}_decay_rate": options.decay_rate,
             f"{option_prefix}_decay_warmup_batches": options.decay_warmup_batches,
             f"{option_prefix}_bank_expansion_factor": (options.bank_expansion_factor),

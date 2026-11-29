@@ -6,10 +6,10 @@ from typing import Final, Generic, Protocol, TypeVar, cast
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -53,11 +53,11 @@ class AdaptiveSettings(Protocol):
     weight_normalization_option: Final[WeightNormalizationOptions]
     weight_normalization_learnable_scale_flag: Final[bool]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
-    weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_rate: Final[float]
     weight_decay_warmup_batches: Final[int]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
-    bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    bias_decay_option: Final[type[DecayConfig] | None]
     bias_decay_rate: Final[float]
     bias_decay_warmup_batches: Final[int]
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -85,7 +85,7 @@ class AdaptiveSettings(Protocol):
     adaptive_generator_stack_bias_flag: Final[bool]
     input_layer_weight_option: Final[type[DynamicWeightConfig] | None]
     input_layer_generator_depth: Final[int]
-    input_layer_weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    input_layer_weight_decay_option: Final[type[DecayConfig] | None]
     input_layer_weight_decay_rate: Final[float]
     input_layer_weight_decay_warmup_batches: Final[int]
     input_layer_weight_normalization_option: Final[WeightNormalizationOptions]
@@ -95,7 +95,7 @@ class AdaptiveSettings(Protocol):
     ]
     input_layer_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     input_layer_bias_option: Final[BiasOption | None]
-    input_layer_bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    input_layer_bias_decay_option: Final[type[DecayConfig] | None]
     input_layer_bias_decay_rate: Final[float]
     input_layer_bias_decay_warmup_batches: Final[int]
     input_layer_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -108,7 +108,7 @@ class AdaptiveSettings(Protocol):
     input_layer_mask_transition_width: Final[float]
     output_layer_weight_option: Final[type[DynamicWeightConfig] | None]
     output_layer_generator_depth: Final[int]
-    output_layer_weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    output_layer_weight_decay_option: Final[type[DecayConfig] | None]
     output_layer_weight_decay_rate: Final[float]
     output_layer_weight_decay_warmup_batches: Final[int]
     output_layer_weight_normalization_option: Final[WeightNormalizationOptions]
@@ -118,7 +118,7 @@ class AdaptiveSettings(Protocol):
     ]
     output_layer_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     output_layer_bias_option: Final[BiasOption | None]
-    output_layer_bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    output_layer_bias_decay_option: Final[type[DecayConfig] | None]
     output_layer_bias_decay_rate: Final[float]
     output_layer_bias_decay_warmup_batches: Final[int]
     output_layer_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -137,13 +137,13 @@ class AdaptiveSettings(Protocol):
     router_weight_normalization_position_option: Final[
         WeightNormalizationPositionOptions
     ]
-    router_weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    router_weight_decay_option: Final[type[DecayConfig] | None]
     router_weight_decay_rate: Final[float]
     router_weight_decay_warmup_batches: Final[int]
     router_weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     router_bias_option_flag: Final[bool | None]
     router_bias_option: Final[BiasOption | None]
-    router_bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    router_bias_decay_option: Final[type[DecayConfig] | None]
     router_bias_decay_rate: Final[float]
     router_bias_decay_warmup_batches: Final[int]
     router_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -270,7 +270,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 normalization_option=values.weight_normalization_option,
                 normalization_learnable_scale_flag=values.weight_normalization_learnable_scale_flag,
                 normalization_position_option=values.weight_normalization_position_option,
-                decay_schedule=values.weight_decay_schedule,
+                decay_option=values.weight_decay_option,
                 decay_rate=values.weight_decay_rate,
                 decay_warmup_batches=values.weight_decay_warmup_batches,
                 bank_expansion_factor=values.weight_bank_expansion_factor,
@@ -286,7 +286,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 self.config.BIAS_OPTION_FLAG,
             ),
             option=values.bias_option,
-            decay_schedule=values.bias_decay_schedule,
+            decay_option=values.bias_decay_option,
             decay_rate=values.bias_decay_rate,
             decay_warmup_batches=values.bias_decay_warmup_batches,
             bank_expansion_factor=values.bias_bank_expansion_factor,
@@ -337,7 +337,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
         input_boundary_options = input_boundary_options or self.boundary_type(
             weight_option=values.input_layer_weight_option,
             generator_depth=values.input_layer_generator_depth,
-            weight_decay_schedule=values.input_layer_weight_decay_schedule,
+            weight_decay_option=values.input_layer_weight_decay_option,
             weight_decay_rate=values.input_layer_weight_decay_rate,
             weight_decay_warmup_batches=values.input_layer_weight_decay_warmup_batches,
             weight_normalization_option=values.input_layer_weight_normalization_option,
@@ -345,7 +345,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             weight_normalization_position_option=values.input_layer_weight_normalization_position_option,
             weight_bank_expansion_factor=values.input_layer_weight_bank_expansion_factor,
             bias_option=values.input_layer_bias_option,
-            bias_decay_schedule=values.input_layer_bias_decay_schedule,
+            bias_decay_option=values.input_layer_bias_decay_option,
             bias_decay_rate=values.input_layer_bias_decay_rate,
             bias_decay_warmup_batches=values.input_layer_bias_decay_warmup_batches,
             bias_bank_expansion_factor=values.input_layer_bias_bank_expansion_factor,
@@ -360,7 +360,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
         output_boundary_options = output_boundary_options or self.boundary_type(
             weight_option=values.output_layer_weight_option,
             generator_depth=values.output_layer_generator_depth,
-            weight_decay_schedule=values.output_layer_weight_decay_schedule,
+            weight_decay_option=values.output_layer_weight_decay_option,
             weight_decay_rate=values.output_layer_weight_decay_rate,
             weight_decay_warmup_batches=values.output_layer_weight_decay_warmup_batches,
             weight_normalization_option=values.output_layer_weight_normalization_option,
@@ -368,7 +368,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             weight_normalization_position_option=values.output_layer_weight_normalization_position_option,
             weight_bank_expansion_factor=values.output_layer_weight_bank_expansion_factor,
             bias_option=values.output_layer_bias_option,
-            bias_decay_schedule=values.output_layer_bias_decay_schedule,
+            bias_decay_option=values.output_layer_bias_decay_option,
             bias_decay_rate=values.output_layer_bias_decay_rate,
             bias_decay_warmup_batches=values.output_layer_bias_decay_warmup_batches,
             bias_bank_expansion_factor=values.output_layer_bias_bank_expansion_factor,
@@ -404,7 +404,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 normalization_option=values.router_weight_normalization_option,
                 normalization_learnable_scale_flag=values.router_weight_normalization_learnable_scale_flag,
                 normalization_position_option=values.router_weight_normalization_position_option,
-                decay_schedule=values.router_weight_decay_schedule,
+                decay_option=values.router_weight_decay_option,
                 decay_rate=values.router_weight_decay_rate,
                 decay_warmup_batches=values.router_weight_decay_warmup_batches,
                 bank_expansion_factor=values.router_weight_bank_expansion_factor,
@@ -420,7 +420,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 self.config.ROUTER_BIAS_OPTION_FLAG,
             ),
             option=values.router_bias_option,
-            decay_schedule=values.router_bias_decay_schedule,
+            decay_option=values.router_bias_decay_option,
             decay_rate=values.router_bias_decay_rate,
             decay_warmup_batches=values.router_bias_decay_warmup_batches,
             bank_expansion_factor=values.router_bias_bank_expansion_factor,

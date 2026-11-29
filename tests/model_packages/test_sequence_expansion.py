@@ -9,7 +9,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.datasets.image.classification import Mnist
 from emperor.embedding.absolute import (
@@ -17,6 +16,7 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.experiments import ExperimentTask
+from emperor.layers import ActivationOptions
 from emperor.linears import LinearLayerConfig
 from emperor.transformer import (
     SequenceExpansionConfig,
@@ -27,7 +27,6 @@ from emperor.transformer.sequence_expansion import SequenceExpansion
 from model_runtime.inspection.schema import configuration_schema
 from model_runtime.packages.configuration import serialize_config_value
 from model_runtime.task_behavior import experiment_task_behavior
-from emperor.layers import ActivationOptions
 from models._sequence_expansion import SEQUENCE_EXPANSION_FIELDS
 from models.catalog import model_package
 from models.config_overrides import print_config_options
@@ -395,9 +394,7 @@ def test_linear_and_adaptive_predictors(name, adaptive, stacked, flat):
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 bias_config=AdditiveDynamicBiasConfig(
                     gate_activation=ActivationOptions.DISABLED,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=linear_stack(8, 2),
                 ),
             ),

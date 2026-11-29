@@ -6,6 +6,9 @@ import unittest
 
 import torch
 
+from emperor.augmentations.adaptive_parameters import (
+    ExponentialDecayConfig,
+)
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
 from tests.support.hierarchical_decoding import decoder_config
 
@@ -264,7 +267,7 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
         )
 
     def test_rejects_incompatible_children_and_invalid_inputs(self):
-        from emperor.augmentations.adaptive_parameters import WeightDecayScheduleOptions
+
         from emperor.embedding.hierarchical import HierarchicalByteDecoderConfig
         from tests.support.hierarchical_embedding import adaptive_stack, moe_config
 
@@ -288,8 +291,7 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity_factor"):
             cfg.build()
         cfg.output_projection_config = adaptive_stack(8, 256)
-        cfg.output_projection_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config.decay_schedule = WeightDecayScheduleOptions.EXPONENTIAL
-        cfg.output_projection_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config.decay_rate = 0.1
+        cfg.output_projection_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config.decay_config = ExponentialDecayConfig(0.1)
         cfg.build()
         decoder = decoder_config(max_batch=1).build()
         context = torch.zeros(1, 1, 6)

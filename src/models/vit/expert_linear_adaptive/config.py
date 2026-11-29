@@ -14,16 +14,19 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
+    DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,  # noqa: F401
     GeneratorDynamicBiasConfig,  # noqa: F401
     GroupingConfig,
     HypernetworkDynamicWeightConfig,  # noqa: F401
     LayeredWeightedBankDynamicWeightConfig,  # noqa: F401
+    LinearDecayConfig,  # noqa: F401
     LowRankDynamicWeightConfig,  # noqa: F401
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
@@ -31,6 +34,7 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
+    MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
@@ -41,7 +45,6 @@ from emperor.augmentations.adaptive_parameters import (
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
     TopSliceAxisMaskConfig,  # noqa: F401
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
     WeightInformedScoreAxisMaskConfig,  # noqa: F401
     WeightNormalizationConfig,  # noqa: F401
@@ -1850,9 +1853,7 @@ _weight_generator = Section(("Weight Generator Options",))
 WEIGHT_OPTION_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_OPTION: Annotated[type[DynamicWeightConfig] | None, _weight_generator] = None
 GENERATOR_DEPTH: Annotated[int, _weight_generator] = 3
-WEIGHT_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _weight_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _weight_generator] = None
 WEIGHT_DECAY_RATE: Annotated[float, _weight_generator] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _weight_generator] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
@@ -1908,9 +1909,7 @@ _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the expert bias parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
 BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
-BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _bias_generator] = None
 BIAS_DECAY_RATE: Annotated[float, _bias_generator] = 0.0
 BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _bias_generator] = 0
 BIAS_BANK_EXPANSION_FACTOR: Annotated[BankExpansionFactorOptions, _bias_generator] = (
@@ -2056,9 +2055,9 @@ ROUTER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _router_weight_generator
 ] = None
 ROUTER_GENERATOR_DEPTH: Annotated[int, _router_weight_generator] = GENERATOR_DEPTH
-ROUTER_WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _router_weight_generator
-] = WEIGHT_DECAY_SCHEDULE
+ROUTER_WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _router_weight_generator
+] = WEIGHT_DECAY_OPTION
 ROUTER_WEIGHT_DECAY_RATE: Annotated[float, _router_weight_generator] = WEIGHT_DECAY_RATE
 ROUTER_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _router_weight_generator] = (
     WEIGHT_DECAY_WARMUP_BATCHES
@@ -2126,9 +2125,9 @@ _router_bias_generator = _router.child("Router Bias Generator Options")
 # If `ROUTER_BIAS_OPTION_FLAG` is False, router bias parameters are ignored.
 ROUTER_BIAS_OPTION_FLAG: Annotated[bool, _router_bias_generator] = False
 ROUTER_BIAS_OPTION: Annotated[BiasOption | None, _router_bias_generator] = None
-ROUTER_BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _router_bias_generator
-] = BIAS_DECAY_SCHEDULE
+ROUTER_BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _router_bias_generator
+] = BIAS_DECAY_OPTION
 ROUTER_BIAS_DECAY_RATE: Annotated[float, _router_bias_generator] = BIAS_DECAY_RATE
 ROUTER_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _router_bias_generator] = (
     BIAS_DECAY_WARMUP_BATCHES

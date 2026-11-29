@@ -18,9 +18,9 @@ from emperor.attention import (
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -323,11 +323,9 @@ class TestBertExpertLinearAdaptiveModel(unittest.TestCase):
             WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT,
         )
         self.assertEqual(
-            adaptive_config.weight_config.decay_schedule,
-            WeightDecayScheduleOptions.EXPONENTIAL,
+            adaptive_config.weight_config.decay_config,
+            ExponentialDecayConfig(decay_rate=1e-4, decay_warmup_batches=5_000),
         )
-        self.assertEqual(adaptive_config.weight_config.decay_rate, 1e-4)
-        self.assertEqual(adaptive_config.weight_config.decay_warmup_batches, 5_000)
         self.assertIsInstance(
             adaptive_config.bias_config,
             GeneratorDynamicBiasConfig,

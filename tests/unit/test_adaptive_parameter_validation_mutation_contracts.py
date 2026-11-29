@@ -12,13 +12,15 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
     BankExpansionFactorOptions,
+    ExponentialDecayConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    LinearDecayConfig,
     MaskDimensionOptions,
+    MultiplicativeDecayConfig,
     PerAxisScoreMaskConfig,
     SingleModelDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
@@ -365,9 +367,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             input_dim=2,
             output_dim=2,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=wrong_config,
         )
         self.assert_exact_error(
@@ -387,7 +387,10 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         missing_model_configs = (
             ("weight_config", SingleModelDynamicWeightConfig()),
             ("diagonal_config", StandardDynamicDiagonalConfig()),
-            ("bias_config", AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)),
+            (
+                "bias_config",
+                AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
+            ),
             ("mask_config", PerAxisScoreMaskConfig()),
         )
         for field_name, sub_config in missing_model_configs:
@@ -409,53 +412,53 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
     def test_decay_validation_reports_exact_rate_and_warmup_contracts(self) -> None:
         cases = (
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 None,
                 0,
-                "decay_rate is required for AdditiveDynamicBiasConfig, received None",
+                "decay_rate must be greater than 0.0 for ExponentialDecayConfig, received None.",
             ),
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 0.0,
                 0,
-                "decay_rate must be greater than 0.0 when decay_schedule is "
-                "EXPONENTIAL, received 0.0.",
+                "decay_rate must be greater than 0.0 for "
+                "ExponentialDecayConfig, received 0.0.",
             ),
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 float("nan"),
                 0,
-                "decay_rate must be finite when decay_schedule is EXPONENTIAL, "
+                "decay_rate must be finite for ExponentialDecayConfig, "
                 "received nan.",
             ),
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 float("inf"),
                 0,
-                "decay_rate must be finite when decay_schedule is EXPONENTIAL, "
+                "decay_rate must be finite for ExponentialDecayConfig, "
                 "received inf.",
             ),
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 float("-inf"),
                 0,
-                "decay_rate must be finite when decay_schedule is EXPONENTIAL, "
+                "decay_rate must be finite for ExponentialDecayConfig, "
                 "received -inf.",
             ),
             (
-                WeightDecayScheduleOptions.LINEAR,
+                LinearDecayConfig,
                 1.0,
                 0,
-                "decay_rate must be less than 1.0 for LINEAR, received 1.0.",
+                "decay_rate must be less than 1.0 for LinearDecayConfig, received 1.0.",
             ),
             (
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 1.0,
                 0,
-                "decay_rate must be less than 1.0 for MULTIPLICATIVE, received 1.0.",
+                "decay_rate must be less than 1.0 for MultiplicativeDecayConfig, received 1.0.",
             ),
             (
-                WeightDecayScheduleOptions.EXPONENTIAL,
+                ExponentialDecayConfig,
                 0.1,
                 -1,
                 "decay_warmup_batches must be >= 0, received -1.",
@@ -467,9 +470,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
-                    decay_schedule=schedule,
-                    decay_rate=rate,
-                    decay_warmup_batches=warmup,
+                    decay_config=(schedule(rate, warmup) if schedule is not None else None),
                     model_config=linear_stack_config(),
                 )
                 self.assert_exact_error(ValueError, message, config.build)
@@ -478,15 +479,13 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=3,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
-            decay_rate=None,
-            decay_warmup_batches=0,
+            decay_config=ExponentialDecayConfig(None),
             model_config=linear_stack_config(),
         )
         self.assert_exact_error(
             ValueError,
-            "decay_rate must be greater than 0.0 when decay_schedule is "
-            "EXPONENTIAL, received None.",
+            "decay_rate must be greater than 0.0 for "
+            "ExponentialDecayConfig, received None.",
             lambda: AdaptiveGeneratorValidatorBase.validate_decay_parameters(config),
         )
 
@@ -494,9 +493,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             input_dim=2,
             output_dim=2,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
-            decay_rate=-0.1,
-            decay_warmup_batches=0,
+            decay_config=ExponentialDecayConfig(-0.1),
             model_config=linear_stack_config(2, 2),
             normalization_config=WeightNormalizationConfig(
                 normalization_learnable_scale_flag=False,
@@ -506,8 +503,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         )
         self.assert_exact_error(
             ValueError,
-            "decay_rate must be greater than 0.0 when decay_schedule is "
-            "EXPONENTIAL, received -0.1.",
+            "decay_rate must be greater than 0.0 for "
+            "ExponentialDecayConfig, received -0.1.",
             weight_config.build,
         )
 
@@ -529,9 +526,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 config = WeightedBankDynamicBiasConfig(
                     input_dim=2,
                     output_dim=3,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=linear_stack_config(),
                     bank_expansion_factor=factor,
                 )
@@ -555,9 +550,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=linear_stack_config(),
                     bank_expansion_factor=factor,
                 )
@@ -577,9 +570,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 gate_activation=ActivationOptions.DISABLED,
                 input_dim=2,
                 output_dim=3,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=invalid_model_config,
             ),
             StandardDynamicDiagonalConfig(
@@ -600,9 +591,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 input_dim=2,
                 output_dim=2,
                 generator_depth=1,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=invalid_model_config,
             ),
         )
@@ -624,9 +613,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=invalid_model_config,
                 ),
                 "SingleModelDynamicWeight requires input_dim == output_dim, "
@@ -636,9 +623,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 WeightedBankDynamicBiasConfig(
                     input_dim=2,
                     output_dim=3,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     bank_expansion_factor=None,
                     model_config=invalid_model_config,
                 ),
@@ -650,9 +635,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     bank_expansion_factor=None,
                     model_config=invalid_model_config,
                 ),
@@ -678,9 +661,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=invalid_model_config,
                 ),
             ),
@@ -710,9 +691,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     input_dim=2,
                     output_dim=2,
                     generator_depth=1,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=invalid_model_config,
                 ),
             ),
@@ -866,9 +845,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 gate_activation=ActivationOptions.DISABLED,
                 input_dim=2,
                 output_dim=3,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack_config(),
             ).build(),
             StandardDynamicDiagonalConfig(
@@ -889,9 +866,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 input_dim=2,
                 output_dim=2,
                 generator_depth=1,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack_config(2, 2),
             ).build(),
             DepthMappingLayer(
@@ -928,9 +903,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             input_dim=2,
             output_dim=3,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=linear_stack_config(),
         )
 
@@ -987,7 +960,9 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             linear_stack_config(),
             layer_config=replace(
                 linear_stack_config().layer_config,
-                layer_model_config=AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
+                layer_model_config=AdditiveDynamicBiasConfig(
+                    gate_activation=ActivationOptions.DISABLED
+                ),
             ),
         )
         self.assert_exact_error(

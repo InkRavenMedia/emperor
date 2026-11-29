@@ -9,11 +9,11 @@ from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     BankExpansionFactorOptions,
     DualModelDynamicWeightConfig,
+    LinearDecayConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
     PerAxisScoreMaskConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
@@ -50,9 +50,7 @@ def soft_weight_bank() -> SoftWeightedBankDynamicWeight:
             input_dim=2,
             output_dim=2,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=LinearDecayConfig(decay_rate=0.25),
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO,
             model_config=generator_config(),
         )
@@ -65,9 +63,7 @@ def additive_bias() -> AdditiveDynamicBias:
             gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=2,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=generator_config(),
         )
     )
@@ -79,9 +75,7 @@ def multiplicative_bias() -> MultiplicativeDynamicBias:
             input_dim=2,
             output_dim=2,
             gate_activation=ActivationOptions.DISABLED,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=LinearDecayConfig(decay_rate=0.25),
             model_config=generator_config(),
         )
     )
@@ -235,9 +229,7 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
             input_dim=2,
             output_dim=2,
             generator_depth=2,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             normalization_config=WeightNormalizationConfig(
                 normalization_option=WeightNormalizationOptions.SOFTSIGN,
                 normalization_position_option=WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT,

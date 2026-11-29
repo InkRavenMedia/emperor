@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import pickle
 import unittest
+from dataclasses import replace
+from math import exp
 
 import pytest
 import torch
@@ -16,27 +18,31 @@ from emperor.augmentations.adaptive_parameters import (
     AffineTransformDynamicBiasConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
-    DecayPolicy,
+    DecayConfig,
     DualModelDynamicWeightConfig,
     DynamicBiasConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    LinearDecayConfig,
     LowRankDynamicWeightConfig,
+    MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.augmentations.adaptive_parameters._biases.base import (
-    DynamicBiasAbstract,
+from emperor.augmentations.adaptive_parameters._decay.variants.exponential import (
+    ExponentialDecay,
 )
-from emperor.augmentations.adaptive_parameters._decay.base import DecayAbstract
-from emperor.augmentations.adaptive_parameters._decay.validation import DecayValidator
+from emperor.augmentations.adaptive_parameters._decay.variants.linear import LinearDecay
+from emperor.augmentations.adaptive_parameters._decay.variants.multiplicative import (
+    MultiplicativeDecay,
+)
 from emperor.augmentations.adaptive_parameters._linear_adapter import (
     AdaptiveLinearLayer,
 )
@@ -52,7 +58,6 @@ from emperor.layers import (
     LayerState,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.nn import Module
 from support.adaptive_grouping import grouping_value
 
 
@@ -84,7 +89,7 @@ def linear_stack_config(input_dim: int, output_dim: int) -> LayerStackConfig:
 
 
 def single_weight_config(
-    schedule: WeightDecayScheduleOptions,
+    schedule: type[DecayConfig] | None,
     *,
     rate: float,
     warmup_batches: int,
@@ -93,9 +98,7 @@ def single_weight_config(
         input_dim=2,
         output_dim=2,
         generator_depth=1,
-        decay_schedule=schedule,
-        decay_rate=rate,
-        decay_warmup_batches=warmup_batches,
+        decay_config=(schedule(rate, warmup_batches) if schedule is not None else None),
         model_config=linear_stack_config(2, 2),
     )
 
@@ -105,9 +108,7 @@ def weight_configs() -> tuple:
         "input_dim": 2,
         "output_dim": 3,
         "generator_depth": 1,
-        "decay_schedule": WeightDecayScheduleOptions.MULTIPLICATIVE,
-        "decay_rate": 0.25,
-        "decay_warmup_batches": 1,
+        "decay_config": MultiplicativeDecayConfig(0.25, 1),
         "model_config": linear_stack_config(2, 3),
     }
     square_common = {
@@ -149,7 +150,7 @@ def weight_configs() -> tuple:
 
 def bias_config(
     config_type: type[DynamicBiasConfig],
-    schedule: WeightDecayScheduleOptions,
+    schedule: type[DecayConfig] | None,
     *,
     rate: float,
     warmup_batches: int = 0,
@@ -157,9 +158,7 @@ def bias_config(
     common = {
         "input_dim": 2,
         "output_dim": 3,
-        "decay_schedule": schedule,
-        "decay_rate": rate,
-        "decay_warmup_batches": warmup_batches,
+        "decay_config": (schedule(rate, warmup_batches) if schedule is not None else None),
         "model_config": linear_stack_config(2, 3),
     }
     if config_type is WeightedBankDynamicBiasConfig:
@@ -212,120 +211,74 @@ class FailingGenerator(nn.Module):
         raise RuntimeError("generator failed")
 
 
-class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
-    def test_policy_dispatches_variant_validation_after_warmup(self) -> None:
-        class RejectingDecayValidator(DecayValidator):
-            @staticmethod
-            def validate_decay_variant(
-                decay_variant: DecayAbstract | None,
-                decay_schedule_option: object,
-            ) -> DecayAbstract:
-                raise ValueError("Selected decay variant rejected.")
+@pytest.mark.parametrize(
+    ("config_type", "module_type", "step_one_factor"),
+    [
+        (ExponentialDecayConfig, ExponentialDecay, exp(-0.25)),
+        (LinearDecayConfig, LinearDecay, 0.75),
+        (MultiplicativeDecayConfig, MultiplicativeDecay, 0.75),
+    ],
+)
+def test_decay_leaf_configs_build_standalone_modules(
+    config_type, module_type, step_one_factor
+):
+    config = config_type(decay_rate=0.25, decay_warmup_batches=1)
+    restored_config = pickle.loads(pickle.dumps(config))
+    module = restored_config.build().double()
+    parameters = torch.tensor([2.0, -4.0], dtype=torch.float64)
 
-        class ValidatedDecayPolicy(DecayPolicy):
-            VALIDATOR = RejectingDecayValidator
+    assert config.registry_owner() is type(module) is module_type
+    assert module.cfg is restored_config
+    assert module(parameters) is parameters
+    torch.testing.assert_close(module(parameters), parameters)
+    module.eval()
+    torch.testing.assert_close(module(parameters), parameters * step_one_factor)
+    assert module.warmup_step.item() == module.decay_step.item() == 1
 
-        config = bias_config(
-            AdditiveDynamicBiasConfig,
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            rate=0.1,
-            warmup_batches=1,
-        )
-        policy = ValidatedDecayPolicy(config)
-        parameters = torch.ones(2)
 
-        warmup_output = policy(parameters)
-        self.assertIs(warmup_output, parameters)
-        self.assertEqual(policy.warmup_step.item(), 1)
-        with self.assertRaisesRegex(ValueError, "^Selected decay variant rejected\\.$"):
-            policy(parameters)
-        self.assertEqual(policy.decay_step.item(), 0)
+@pytest.mark.parametrize("owner_kind", ["weight", "bias"])
+def test_omitted_decay_has_no_module_or_buffers(owner_kind):
+    if owner_kind == "weight":
+        cfg = single_weight_config(None, rate=0.0, warmup_batches=0)
+    else:
+        cfg = bias_config(AdditiveDynamicBiasConfig, None, rate=0.0)
+    model = pickle.loads(pickle.dumps(cfg)).build()
+    assert model._decay_policy is None
+    assert "_decay_policy" not in dict(model.named_modules())
+    assert not any("_decay_policy" in key for key in model.state_dict())
+    assert not any("_decay_policy" in key for key, _ in model.named_buffers())
 
-    def test_existing_decay_imports_and_serialized_options_remain_compatible(
-        self,
-    ) -> None:
-        from emperor.augmentations.adaptive_parameters._decay import (
-            DecayPolicy as ExistingDecayPolicy,
-        )
-        from emperor.augmentations.adaptive_parameters._options import (
-            WeightDecayScheduleOptions as ExistingDecayOptions,
-        )
+    state = model.state_dict()
+    state["_decay_policy.decay_step"] = torch.zeros(1)
+    state["_decay_policy.warmup_step"] = torch.zeros(1)
+    with pytest.raises(RuntimeError, match="Unexpected key"):
+        model.load_state_dict(state, strict=True)
 
-        self.assertIs(ExistingDecayPolicy, DecayPolicy)
-        self.assertIs(ExistingDecayOptions, WeightDecayScheduleOptions)
-        for option in WeightDecayScheduleOptions:
-            with self.subTest(option=option):
-                serialized_option = (
-                    "cemperor.augmentations.adaptive_parameters._options\n"
-                    "WeightDecayScheduleOptions\n"
-                    f"(I{option.value}\ntR."
-                ).encode("ascii")
-                restored_option = pickle.loads(serialized_option)
-                self.assertIs(restored_option, option)
 
-    def test_runtime_schedule_changes_preserve_progress_and_evaluation_mode(
-        self,
-    ) -> None:
-        config = bias_config(
-            AdditiveDynamicBiasConfig,
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            rate=0.1,
-            warmup_batches=1,
-        )
-        policy = DecayPolicy(config).double()
-        parameters = torch.tensor([2.0, -4.0], dtype=torch.float64)
+def test_active_owner_config_and_state_round_trip():
+    cfg = single_weight_config(LinearDecayConfig, rate=0.25, warmup_batches=1)
+    source = cfg.build()
+    source._decay_policy.warmup_step.fill_(1)
+    source._decay_policy.decay_step.fill_(2)
+    current_cfg = pickle.loads(pickle.dumps(cfg))
+    restored = current_cfg.build()
+    restored.load_state_dict(source.state_dict(), strict=True)
 
-        warmup_output = policy(parameters)
-        initial_decay_output = policy(parameters)
-        self.assertIs(warmup_output, parameters)
-        torch.testing.assert_close(initial_decay_output, parameters)
-        self.assertEqual(policy.warmup_step.item(), 1)
-        self.assertEqual(policy.decay_step.item(), 1)
+    assert type(restored._decay_policy) is LinearDecay
+    assert restored._decay_policy.cfg is current_cfg.decay_config
+    assert tuple(restored.state_dict()) == tuple(source.state_dict())
+    weights, inputs = torch.ones(2, 2), torch.ones(1, 2)
+    torch.testing.assert_close(restored(weights, inputs), source(weights, inputs))
+    assert restored._decay_policy.warmup_step.item() == 1
+    assert restored._decay_policy.decay_step.item() == 3
 
-        policy.decay_schedule_option = WeightDecayScheduleOptions.LINEAR
-        policy.decay_rate = 0.25
-        linear_output = policy(parameters)
-        expected_linear_output = parameters * 0.75
-        torch.testing.assert_close(linear_output, expected_linear_output)
-        self.assertEqual(policy.decay_step.item(), 2)
 
-        policy.eval()
-        policy.decay_schedule_option = WeightDecayScheduleOptions.MULTIPLICATIVE
-        multiplicative_output = policy(parameters)
-        expected_multiplicative_output = parameters * 0.5625
-        torch.testing.assert_close(
-            multiplicative_output, expected_multiplicative_output
-        )
-        self.assertEqual(policy.decay_step.item(), 2)
+def test_flat_decay_fields_are_rejected():
+    with pytest.raises(TypeError, match="decay_schedule"):
+        SingleModelDynamicWeightConfig(decay_schedule="LINEAR")
 
-        for disabled_option in (None, WeightDecayScheduleOptions.DISABLED):
-            with self.subTest(option=disabled_option):
-                policy.decay_schedule_option = disabled_option
-                disabled_output = policy(parameters)
-                self.assertIs(disabled_output, parameters)
-                self.assertEqual(policy.decay_step.item(), 2)
-                self.assertEqual(policy.warmup_step.item(), 1)
 
-    def test_decay_policy_uses_module_composition_and_forward(self) -> None:
-        self.assertTupleEqual(DynamicWeightAbstract.__bases__, (Module,))
-        self.assertTupleEqual(DynamicBiasAbstract.__bases__, (Module,))
-        self.assertTupleEqual(DecayPolicy.__bases__, (nn.Module,))
-        self.assertTrue(callable(DecayPolicy.forward))
-        self.assertIs(DecayPolicy.apply, nn.Module.apply)
-        for legacy_attribute in (
-            "decay_schedule_option",
-            "decay_rate",
-            "decay_warmup_batches",
-        ):
-            self.assertNotIn(legacy_attribute, vars(DynamicWeightAbstract))
-            self.assertNotIn(legacy_attribute, vars(DynamicBiasAbstract))
-        self.assertFalse(hasattr(DecayPolicy, "_compute_decay_factor_by_schedule"))
-        self.assertTrue(
-            callable(
-                vars(DecayPolicy)["_DecayPolicy__compute_decay_factor_by_schedule"]
-            )
-        )
-
+class AdaptiveParameterDecayTests(unittest.TestCase):
     def test_all_leaves_register_decay_buffers_in_the_policy_submodule(self) -> None:
         from support.adaptive_generation import (
             bias_mixture_config,
@@ -337,14 +290,17 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
         models.extend(
             bias_config(
                 config_type,
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 rate=0.25,
                 warmup_batches=1,
             ).build()
             for config_type in all_bias_config_types()
         )
         models.extend(
-            config_factory().build()
+            replace(
+                config_factory(),
+                decay_config=MultiplicativeDecayConfig(0.25, 1),
+            ).build()
             for config_factory in (
                 weight_mixture_config,
                 bias_mixture_config,
@@ -372,11 +328,10 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
                     self.assertNotIn(
                         f"_decay_policy.{name}", dict(model.named_parameters())
                     )
-                self.assertIsInstance(model._decay_policy, DecayPolicy)
+                self.assertIsInstance(model._decay_policy, MultiplicativeDecay)
                 self.assertIsInstance(model._decay_policy, nn.Module)
-                self.assertIs(model._decay_policy.cfg, model.cfg)
+                self.assertIs(model._decay_policy.cfg, model.cfg.decay_config)
                 for legacy_attribute in (
-                    "decay_schedule_option",
                     "decay_rate",
                     "decay_warmup_batches",
                 ):
@@ -400,7 +355,7 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
                     AdaptiveParameterAugmentationConfig(
                         bias_config=bias_config(
                             AdditiveDynamicBiasConfig,
-                            WeightDecayScheduleOptions.MULTIPLICATIVE,
+                            MultiplicativeDecayConfig,
                             rate=0.25,
                             warmup_batches=1,
                         ),
@@ -425,13 +380,13 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
     def test_decay_uses_assigned_policy_buffers_and_current_training_mode(self) -> None:
         configs = (
             single_weight_config(
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 rate=0.25,
                 warmup_batches=2,
             ),
             bias_config(
                 AdditiveDynamicBiasConfig,
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 rate=0.25,
                 warmup_batches=2,
             ),
@@ -492,9 +447,9 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
 
     def test_weight_and_additive_bias_share_exact_forward_decay_traces(self) -> None:
         schedules = (
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            WeightDecayScheduleOptions.LINEAR,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            ExponentialDecayConfig,
+            LinearDecayConfig,
+            MultiplicativeDecayConfig,
         )
         dtypes = (torch.float32, torch.float64)
         rate = 0.25
@@ -604,83 +559,33 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
 
     def test_decay_config_overrides_resolve_before_policy_initialization(self) -> None:
         weight = single_weight_config(
-            WeightDecayScheduleOptions.EXPONENTIAL,
+            ExponentialDecayConfig,
             rate=0.1,
             warmup_batches=4,
         ).build(
             SingleModelDynamicWeightConfig(
-                decay_schedule=WeightDecayScheduleOptions.LINEAR,
-                decay_rate=0.2,
-                decay_warmup_batches=2,
+                decay_config=LinearDecayConfig(0.2, 2),
             )
         )
         bias = bias_config(
             AdditiveDynamicBiasConfig,
-            WeightDecayScheduleOptions.EXPONENTIAL,
+            ExponentialDecayConfig,
             rate=0.1,
             warmup_batches=4,
         ).build(
             AdditiveDynamicBiasConfig(
                 gate_activation=ActivationOptions.DISABLED,
-                decay_schedule=WeightDecayScheduleOptions.LINEAR,
-                decay_rate=0.2,
-                decay_warmup_batches=2,
+                decay_config=LinearDecayConfig(0.2, 2),
             )
         )
 
         for model in (weight, bias):
             with self.subTest(model_type=type(model).__name__):
-                self.assertEqual(
-                    model._decay_policy.decay_schedule_option,
-                    WeightDecayScheduleOptions.LINEAR,
-                )
+                self.assertIsInstance(model._decay_policy, LinearDecay)
                 self.assertEqual(model._decay_policy.decay_rate, 0.2)
                 self.assertEqual(model._decay_policy.decay_warmup_batches, 2)
                 self.assertEqual(model._decay_policy.decay_step.item(), 0.0)
                 self.assertEqual(model._decay_policy.warmup_step.item(), 0.0)
-
-    def test_policy_snapshots_config_and_owns_decay_attributes(self) -> None:
-        source_configs = (
-            single_weight_config(
-                WeightDecayScheduleOptions.EXPONENTIAL,
-                rate=0.1,
-                warmup_batches=4,
-            ),
-            bias_config(
-                AdditiveDynamicBiasConfig,
-                WeightDecayScheduleOptions.EXPONENTIAL,
-                rate=0.1,
-                warmup_batches=4,
-            ),
-        )
-
-        for source_config in source_configs:
-            with self.subTest(config_type=type(source_config).__name__):
-                model = source_config.build()
-
-                source_config.decay_schedule = WeightDecayScheduleOptions.DISABLED
-                source_config.decay_rate = 0.9
-                source_config.decay_warmup_batches = 8
-
-                self.assertEqual(
-                    model._decay_policy.decay_schedule_option,
-                    WeightDecayScheduleOptions.EXPONENTIAL,
-                )
-                self.assertEqual(model._decay_policy.decay_rate, 0.1)
-                self.assertEqual(model._decay_policy.decay_warmup_batches, 4)
-
-                model._decay_policy.decay_schedule_option = (
-                    WeightDecayScheduleOptions.LINEAR
-                )
-                model._decay_policy.decay_rate = 0.2
-                model._decay_policy.decay_warmup_batches = 2
-
-                self.assertEqual(
-                    model._decay_policy.decay_schedule_option,
-                    WeightDecayScheduleOptions.LINEAR,
-                )
-                self.assertEqual(model._decay_policy.decay_rate, 0.2)
-                self.assertEqual(model._decay_policy.decay_warmup_batches, 2)
 
     def test_non_additive_bias_leaves_keep_active_decay_as_a_no_op(self) -> None:
         non_additive_config_types = all_bias_config_types()[1:]
@@ -691,20 +596,21 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
             with self.subTest(config_type=config_type.__name__):
                 active = bias_config(
                     config_type,
-                    WeightDecayScheduleOptions.MULTIPLICATIVE,
+                    MultiplicativeDecayConfig,
                     rate=0.5,
                 ).build()
                 disabled = bias_config(
                     config_type,
-                    WeightDecayScheduleOptions.DISABLED,
+                    None,
                     rate=0.0,
                 ).build()
                 incompatible = disabled.load_state_dict(
-                    copy.deepcopy(active.state_dict()),
+                    {key: value for key, value in active.state_dict().items() if not key.startswith("_decay_policy.")},
                     strict=True,
                 )
                 self.assertEqual(incompatible.missing_keys, [])
                 self.assertEqual(incompatible.unexpected_keys, [])
+                self.assertIsNone(disabled._decay_policy)
 
                 for _ in range(2):
                     torch.testing.assert_close(
@@ -714,15 +620,14 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
                 self.assertEqual(active._decay_policy.decay_step.item(), 0.0)
                 self.assertEqual(active._decay_policy.warmup_step.item(), 0.0)
 
-    def test_generator_failure_and_invalid_schedule_order_are_preserved(self) -> None:
+    def test_decay_order_is_preserved_when_generators_fail(self) -> None:
         weight = single_weight_config(
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            MultiplicativeDecayConfig,
             rate=0.25,
             warmup_batches=0,
         ).build()
         failing_weight_generator = FailingGenerator()
         weight.model = failing_weight_generator
-        weight._decay_policy.decay_schedule_option = "invalid"
 
         with self.assertRaisesRegex(RuntimeError, "^generator failed$"):
             weight(torch.ones(2, 2), torch.ones(1, 2))
@@ -731,24 +636,11 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
 
         bias = bias_config(
             AdditiveDynamicBiasConfig,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            MultiplicativeDecayConfig,
             rate=0.25,
         ).build()
         failing_bias_generator = FailingGenerator()
         bias.model = failing_bias_generator
-        bias._decay_policy.decay_schedule_option = "invalid"
-
-        with self.assertRaisesRegex(
-            ValueError,
-            r"^Unsupported decay_schedule value: 'invalid'\.$",
-        ):
-            bias(torch.ones(3), torch.ones(1, 2))
-        self.assertEqual(failing_bias_generator.calls, 0)
-        self.assertEqual(bias._decay_policy.decay_step.item(), 0.0)
-
-        bias._decay_policy.decay_schedule_option = (
-            WeightDecayScheduleOptions.MULTIPLICATIVE
-        )
         with self.assertRaisesRegex(RuntimeError, "^generator failed$"):
             bias(torch.ones(3), torch.ones(1, 2))
         self.assertEqual(failing_bias_generator.calls, 1)
@@ -760,7 +652,7 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
     ) -> None:
         config = bias_config(
             AdditiveDynamicBiasConfig,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            MultiplicativeDecayConfig,
             rate=0.25,
             warmup_batches=1,
         )
@@ -842,7 +734,7 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
                     AdaptiveParameterAugmentationConfig(
                         bias_config=bias_config(
                             AdditiveDynamicBiasConfig,
-                            WeightDecayScheduleOptions.MULTIPLICATIVE,
+                            MultiplicativeDecayConfig,
                             rate=0.25,
                         ),
                         grouping_config=grouping_value(
@@ -869,16 +761,16 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
 
     @staticmethod
     def _factor(
-        schedule: WeightDecayScheduleOptions,
+        schedule: type[DecayConfig] | None,
         rate: float,
         *,
         step: int,
     ) -> float:
-        if schedule == WeightDecayScheduleOptions.EXPONENTIAL:
+        if schedule == ExponentialDecayConfig:
             return float(torch.exp(torch.tensor(-rate * step)))
-        if schedule == WeightDecayScheduleOptions.LINEAR:
+        if schedule == LinearDecayConfig:
             return max(1.0 - rate * step, 0.0)
-        if schedule == WeightDecayScheduleOptions.MULTIPLICATIVE:
+        if schedule == MultiplicativeDecayConfig:
             return (1.0 - rate) ** step
         raise AssertionError(f"Unsupported schedule in test: {schedule!r}.")
 

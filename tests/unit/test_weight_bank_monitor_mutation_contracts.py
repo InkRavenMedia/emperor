@@ -8,7 +8,7 @@ from torch import nn
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     SoftWeightedBankDynamicWeightConfig,
-    WeightDecayScheduleOptions,
+    WeightBankUtilizationMonitorCallback,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
@@ -95,9 +95,7 @@ def weighted_bias(
         WeightedBankDynamicBiasConfig(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             bank_expansion_factor=bank_expansion_factor,
             model_config=generator_config(input_dim, output_dim),
         )
@@ -113,9 +111,7 @@ def soft_weight_bank(
             input_dim=input_dim,
             output_dim=output_dim,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO,
             model_config=generator_config(input_dim, output_dim),
         )

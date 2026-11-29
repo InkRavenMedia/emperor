@@ -15,8 +15,8 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
     DualModelDynamicWeightConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
@@ -148,7 +148,7 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
         config = configuration(
             weight_option_flag=True,
             weight_option=DualModelDynamicWeightConfig,
-            weight_decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            weight_decay_option=ExponentialDecayConfig,
             weight_decay_rate=1e-4,
             diagonal_option_flag=True,
             diagonal_option=CombinedDynamicDiagonalConfig,
@@ -187,11 +187,9 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
         self.assertTrue(
             all(getattr(child, "grouping_config", None) is None for child in children)
         )
-        schedules = [
-            child.decay_schedule for child in children if hasattr(child, "decay_schedule")
-        ]
-        self.assertTrue(schedules)
-        self.assertIn(WeightDecayScheduleOptions.EXPONENTIAL, schedules)
+        self.assertTrue(
+            any(isinstance(child, ExponentialDecayConfig) for child in children)
+        )
         # The transformer keeps its own experts and decay schedule.
         transformer_children = list(nested_configs(config.experiment_config.decoder_config))
         self.assertTrue(
@@ -200,9 +198,10 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
                 for child in transformer_children
             )
         )
-        self.assertIn(
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            [getattr(child, "decay_schedule", None) for child in transformer_children],
+        self.assertTrue(
+            any(
+                isinstance(child, ExponentialDecayConfig) for child in transformer_children
+            )
         )
         built = Model(config).token_embedding
         module_types = {type(module).__name__ for module in built.modules()}

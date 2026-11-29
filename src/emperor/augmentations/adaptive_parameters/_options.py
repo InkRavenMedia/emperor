@@ -1,9 +1,5 @@
 from enum import Enum
 
-from emperor.augmentations.adaptive_parameters._decay.options import (
-    WeightDecayScheduleOptions as WeightDecayScheduleOptions,
-)
-
 
 class LowRankFactorSourceOptions(Enum):
     GENERATED = 1

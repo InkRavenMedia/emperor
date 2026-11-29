@@ -1,9 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from emperor.augmentations.adaptive_parameters._decay.options import (
-    WeightDecayScheduleOptions,
-)
+from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
 from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
     LowRankFactorSourceOptions,
@@ -45,18 +43,16 @@ class DynamicWeightConfig(ConfigBase):
     generator_depth: int | None = optional_field(
         "Positive integer generator depth for dynamic weights."
     )
-    decay_schedule: WeightDecayScheduleOptions | None = optional_field(
-        "Base weight decay schedule."
-    )
-    decay_rate: float | None = optional_field("Decay rate for the selected schedule.")
-    decay_warmup_batches: int | None = optional_field(
-        "Warmup batches before weight decay starts."
-    )
     model_config: "LayerStackConfig | None" = optional_field(
         "Internal generator network config."
     )
     normalization_config: WeightNormalizationConfig | None = optional_field(
         "Optional normalization policy config; None disables weight normalization."
+    )
+    decay_config: DecayConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": "Optional decay config for the base parameter."},
     )
 
     def _registry_owner(self) -> type:

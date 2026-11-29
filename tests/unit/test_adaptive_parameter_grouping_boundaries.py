@@ -17,7 +17,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions,
     AdditiveDynamicBiasConfig,
     SumGroupingConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.config import ConfigBase
 from emperor.experts import (
@@ -107,9 +106,7 @@ def grouped_linear_config(
                 gate_activation=ActivationOptions.DISABLED,
                 input_dim=dimension,
                 output_dim=dimension,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack(dimension, dimension),
             ),
             grouping_config=grouping_value(scope, 2, input_order="BATCH_FIRST"),

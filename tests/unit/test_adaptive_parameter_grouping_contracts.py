@@ -32,7 +32,6 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationConfig,
@@ -108,9 +107,7 @@ def grouped_adaptive_bias_linear(
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 bias_config=AdditiveDynamicBiasConfig(
                     gate_activation=ActivationOptions.DISABLED,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=linear_stack_config(input_dim, output_dim),
                 ),
                 **grouping_fields(scope, group_count),
@@ -524,9 +521,7 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
             input_dim=2,
             output_dim=3,
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=linear_stack_config(2, 3),
         )
         square_common = {
@@ -607,14 +602,14 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
         common = dict(
             input_dim=2,
             output_dim=3,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=linear_stack_config(2, 3),
         )
         variants = (
             AffineTransformDynamicBiasConfig(**common),
-            AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common),
+            AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED, **common
+            ),
             MultiplicativeDynamicBiasConfig(
                 **common, gate_activation=ActivationOptions.DISABLED
             ),

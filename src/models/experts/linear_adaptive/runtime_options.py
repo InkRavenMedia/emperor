@@ -4,11 +4,11 @@ from typing import TypedDict
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -351,7 +351,7 @@ class HiddenAdaptiveWeightOptions:
     option: type[DynamicWeightConfig] | None
     normalization_option: WeightNormalizationOptions
     normalization_position_option: WeightNormalizationPositionOptions
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -376,7 +376,7 @@ class HiddenAdaptiveBiasOptions:
     )
     option_flag: bool
     option: BiasOption | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -441,7 +441,7 @@ class AdaptiveBoundaryModelOptions:
     grouping_config: GroupingConfig | None = field(default=None, kw_only=True)
     weight_option: type[DynamicWeightConfig] | None
     generator_depth: int
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
@@ -449,7 +449,7 @@ class AdaptiveBoundaryModelOptions:
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     bias_option: BiasOption | None
-    bias_decay_schedule: WeightDecayScheduleOptions
+    bias_decay_option: type[DecayConfig] | None
     bias_decay_rate: float
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions
@@ -553,7 +553,7 @@ class PresetValues(TypedDict, total=False):
     stack_residual_connection_option: type[ResidualConfig] | None
     top_k: int
     weight_decay_rate: float
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_option: type[DynamicWeightConfig] | None

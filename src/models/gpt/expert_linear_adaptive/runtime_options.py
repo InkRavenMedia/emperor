@@ -5,11 +5,11 @@ from typing import TypedDict, cast
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -365,7 +365,7 @@ class HiddenAdaptiveWeightOptions:
     option: type[DynamicWeightConfig] | None
     normalization_option: WeightNormalizationOptions
     normalization_position_option: WeightNormalizationPositionOptions
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -392,7 +392,7 @@ class HiddenAdaptiveBiasOptions:
     )
     option_flag: bool
     option: BiasOption | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -991,7 +991,7 @@ class PresetValues(TypedDict, total=False):
     stack_num_layers: int
     top_k: int
     weight_decay_rate: float
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_normalization_position_option: WeightNormalizationPositionOptions

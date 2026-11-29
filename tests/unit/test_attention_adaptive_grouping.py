@@ -16,7 +16,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     DualModelDynamicWeightConfig,
     SingleModelDynamicWeightConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions as Order,
@@ -59,9 +58,7 @@ def grouped_projection_model_config(group_count: int = 2) -> LayerStackConfig:
                     ),
                     bias_config=AdditiveDynamicBiasConfig(
                         gate_activation=ActivationOptions.DISABLED,
-                        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                        decay_rate=0.0,
-                        decay_warmup_batches=0,
+                        decay_config=None,
                         model_config=make_projection_model_config(),
                     ),
                 ),
@@ -94,9 +91,7 @@ def grouped_weight_projection_model_config(group_count: int = 2) -> LayerStackCo
                     ),
                     weight_config=DualModelDynamicWeightConfig(
                         generator_depth=1,
-                        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                        decay_rate=0.0,
-                        decay_warmup_batches=0,
+                        decay_config=None,
                         model_config=make_projection_model_config(),
                     ),
                 ),
@@ -113,9 +108,7 @@ def grouped_single_weight_projection_model_config(
     adaptive_config.adaptive_augmentation_config.weight_config = (
         SingleModelDynamicWeightConfig(
             generator_depth=1,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=make_projection_model_config(),
         )
     )

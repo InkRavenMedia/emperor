@@ -13,6 +13,7 @@ from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
     CombinedDynamicDiagonalConfig,
+    DecayConfig,
     DiagonalAxisMaskConfig,
     DualModelDynamicWeightConfig,
     DynamicBiasConfig,
@@ -30,7 +31,6 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationConfig,
@@ -62,7 +62,10 @@ from emperor.nn import Module
 ADAPTIVE_PARAMETER_PUBLIC_EXPORTS = (
     "DepthMappingHandlerConfig",
     "DepthMappingLayerStack",
-    "DecayPolicy",
+    "DecayConfig",
+    "ExponentialDecayConfig",
+    "LinearDecayConfig",
+    "MultiplicativeDecayConfig",
     "WeightNormalizationPolicy",
     "WeightNormalizationConfig",
     "MatrixWeightsMixtureConfig",
@@ -107,7 +110,6 @@ ADAPTIVE_PARAMETER_PUBLIC_EXPORTS = (
     "DiagonalAxisMaskConfig",
     "BankExpansionFactorOptions",
     "MaskDimensionOptions",
-    "WeightDecayScheduleOptions",
     "WeightNormalizationOptions",
     "WeightNormalizationPositionOptions",
     "AdaptiveParameterGroupingScopeOptions",
@@ -151,9 +153,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         ),
         generator_depth: int = 2,
         bank_expansion_factor: BankExpansionFactorOptions | None = None,
-        decay_schedule: WeightDecayScheduleOptions = (
-            WeightDecayScheduleOptions.DISABLED
-        ),
+        decay_option: type[DecayConfig] | None = None,
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
         model_config: LayerStackConfig | None = None,
@@ -166,9 +166,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             input_dim=input_dim,
             output_dim=output_dim,
             generator_depth=generator_depth,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
             model_config=model_config,
         )
         if config_cls in {
@@ -265,18 +263,14 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         output_dim: int = 24,
         bias_flag: bool = True,
         bank_expansion_factor: BankExpansionFactorOptions | None = None,
-        decay_schedule: WeightDecayScheduleOptions = (
-            WeightDecayScheduleOptions.DISABLED
-        ),
+        decay_option: type[DecayConfig] | None = None,
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
     ) -> DynamicBiasConfig:
         common_kwargs = dict(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
             model_config=self._make_layer_stack_config(
                 input_dim=input_dim, output_dim=output_dim
             ),
@@ -861,7 +855,10 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                     return option(
                         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO
                     )
-                if option in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
+                if option in (
+                    AdditiveDynamicBiasConfig,
+                    MultiplicativeDynamicBiasConfig,
+                ):
                     return option(gate_activation=ActivationOptions.DISABLED)
                 return option()
             return option()

@@ -15,7 +15,6 @@ from emperor.augmentations.adaptive_parameters import (
     GeneratorDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig,
     StandardDynamicDiagonalConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.additive import (
@@ -57,9 +56,7 @@ def common_bias_arguments(
     return {
         "input_dim": input_dim,
         "output_dim": output_dim,
-        "decay_schedule": WeightDecayScheduleOptions.DISABLED,
-        "decay_rate": 0.0,
-        "decay_warmup_batches": 0,
+        "decay_config": None,
         "model_config": linear_stack_config(7, 11),
     }
 
@@ -115,18 +112,18 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
 
         for model_type, config_type, expected_generator_output in cases:
             with self.subTest(model_type=model_type.__name__):
-                gate = (
-                    {"gate_activation": ActivationOptions.DISABLED}
-                    if config_type in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)
-                    else {}
+                gated = config_type in (
+                    AdditiveDynamicBiasConfig,
+                    MultiplicativeDynamicBiasConfig,
                 )
+                gate = {"gate_activation": ActivationOptions.DISABLED} if gated else {}
                 config = config_type(**common_bias_arguments(2, 3), **gate)
-                if config_type in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
+                if gated:
                     gate["gate_activation"] = ActivationOptions.TANH
                 overrides = config_type(input_dim=4, output_dim=5, **gate)
                 model = model_type(config, overrides)
                 self.assertEqual((model.input_dim, model.output_dim), (4, 5))
-                if isinstance(model, MultiplicativeDynamicBias):
+                if isinstance(model, (AdditiveDynamicBias, MultiplicativeDynamicBias)):
                     self.assertIs(model.gate_activation, ActivationOptions.TANH)
                 self.assertEqual(
                     generator_dimensions(model.model),
@@ -163,7 +160,10 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
         shared_cases = (
             (
                 AdditiveDynamicBias(
-                    AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common_bias_arguments(2, 3))
+                    AdditiveDynamicBiasConfig(
+                        gate_activation=ActivationOptions.DISABLED,
+                        **common_bias_arguments(2, 3),
+                    )
                 ),
                 bias_params + generated,
             ),
@@ -236,18 +236,6 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
         self.assertTrue(torch.equal(actual_weighted, expected_weighted))
         wrong_batch_softmax = torch.softmax(bank_logits, dim=0) @ bank
         self.assertFalse(torch.allclose(actual_weighted, wrong_batch_softmax))
-
-    def test_invalid_runtime_decay_schedule_fails_through_public_forward(self) -> None:
-        model = AdditiveDynamicBias(
-            AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common_bias_arguments(2, 3))
-        )
-        model._decay_policy.decay_schedule_option = "invalid"
-
-        with self.assertRaisesRegex(
-            ValueError,
-            r"^Unsupported decay_schedule value: 'invalid'\.$",
-        ):
-            model(torch.ones(3), torch.ones(1, 2))
 
     def test_diagonal_leaves_apply_overrides_and_generator_dimensions(self) -> None:
         cases = (

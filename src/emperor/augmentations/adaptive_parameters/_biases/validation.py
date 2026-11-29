@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
-    OPTIONAL_FIELDS = {"bank_expansion_factor"}
+    OPTIONAL_FIELDS = {"bank_expansion_factor", "decay_config"}
 
     @classmethod
     def validate_generator_stack(cls, config):

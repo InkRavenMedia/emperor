@@ -15,12 +15,6 @@
       0.0,
       0.0
     ],
-    "adaptive_behaviour.bias_model._decay_policy.decay_step": [
-      0.0
-    ],
-    "adaptive_behaviour.bias_model._decay_policy.warmup_step": [
-      0.0
-    ],
     "adaptive_behaviour.bias_model.model.layers.0.model.weight_params": [
       [
         1.0,

@@ -1,3 +1,8 @@
+from emperor.augmentations.adaptive_parameters import (
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
+)
 from emperor.layers import ActivationOptions, NormalizationOptions
 
 # ruff: noqa: F405
@@ -48,11 +53,11 @@ SEARCH_SPACE_GENERATOR_DEPTH: list = [
     10,
 ]
 
-SEARCH_SPACE_WEIGHT_DECAY_SCHEDULE: list = [
-    WeightDecayScheduleOptions.DISABLED,
-    WeightDecayScheduleOptions.EXPONENTIAL,
-    WeightDecayScheduleOptions.LINEAR,
-    WeightDecayScheduleOptions.MULTIPLICATIVE,
+SEARCH_SPACE_WEIGHT_DECAY_OPTION: list = [
+    None,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 ]
 
 SEARCH_SPACE_WEIGHT_DECAY_RATE: list = [1e-5, 1e-4, 1e-3, 1e-2]
@@ -92,11 +97,11 @@ SEARCH_SPACE_BIAS_OPTION: list = [
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH),
 ]
 
-SEARCH_SPACE_BIAS_DECAY_SCHEDULE: list = [
-    WeightDecayScheduleOptions.DISABLED,
-    WeightDecayScheduleOptions.EXPONENTIAL,
-    WeightDecayScheduleOptions.LINEAR,
-    WeightDecayScheduleOptions.MULTIPLICATIVE,
+SEARCH_SPACE_BIAS_DECAY_OPTION: list = [
+    None,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 ]
 
 SEARCH_SPACE_BIAS_DECAY_RATE: list = [1e-5, 1e-4, 1e-3, 1e-2]
