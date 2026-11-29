@@ -1,5 +1,3 @@
-"""Weight normalization with optional learnable scale and clamp limit."""
-
 from math import expm1, log
 
 import torch
