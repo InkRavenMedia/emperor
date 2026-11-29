@@ -10,6 +10,7 @@ from torch import nn
 
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
+    ExponentialDecayConfig,
     SumGroupingConfig,
 )
 from models.catalog import model_package
@@ -85,6 +86,14 @@ def test_readme_flags_build_the_tested_adaptive_architecture():
         if isinstance(getattr(module, "cfg", None), AdaptiveLinearLayerConfig)
     ]
     assert len(adaptive_layers) == 136
+    assert any(
+        isinstance(
+            layer.adaptive_behaviour.weight_model._decay_policy,
+            ExponentialDecayConfig().registry_owner(),
+        )
+        for layer in adaptive_layers
+        if layer.adaptive_behaviour.weight_model is not None
+    )
     assert sum(layer.output_dim == 160 for layer in adaptive_layers) == 3
     for layer in adaptive_layers:
         assert layer.input_dim == 32
