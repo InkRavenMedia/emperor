@@ -29,7 +29,7 @@ class AdaptiveLinearLayer(LinearAbstract):
         self.bias_config = self.adaptive_cfg.bias_config
         self.mask_config = self.adaptive_cfg.mask_config
         self.has_adaptive_augmentation: bool = self.__has_adaptive_augmentation()
-        self.adaptive_behaviour = self.__init_behaviour()
+        self.adaptive_behaviour = self.__build_adaptive_augmentation()
 
     def __has_adaptive_augmentation(self) -> bool:
         return any(
@@ -42,7 +42,7 @@ class AdaptiveLinearLayer(LinearAbstract):
             )
         )
 
-    def __init_behaviour(self):
+    def __build_adaptive_augmentation(self):
         if not self.has_adaptive_augmentation:
             return None
 

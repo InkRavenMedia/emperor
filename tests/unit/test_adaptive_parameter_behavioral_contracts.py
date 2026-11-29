@@ -135,7 +135,7 @@ class AdaptiveParameterBehavioralContractTests(unittest.TestCase):
             generator.bias_params.copy_(torch.tensor([0.25, -0.5]))
         inputs = torch.tensor([[1.0, 2.0], [-3.0, 0.5]])
 
-        output = augmentation._AdaptiveParameterAugmentation__call_model(
+        output = augmentation._AdaptiveParameterAugmentation__apply_weight_component(
             generator,
             None,
             inputs,
