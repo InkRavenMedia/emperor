@@ -41,15 +41,16 @@ class GroupingValidator:
                     "ROWS grouping forbids sequence_length and input_order."
                 )
             return
-        length = grouping.sequence_length
-        if type(length) is not int or length <= 0:
+        sequence_length = grouping.sequence_length
+        if type(sequence_length) is not int or sequence_length <= 0:
             raise ValueError("sequence_length must be a positive integer for SEQUENCE.")
         if not isinstance(grouping.input_order, AdaptiveParameterInputOrderOptions):
             raise TypeError(
                 "input_order must be an AdaptiveParameterInputOrderOptions value for SEQUENCE."
             )
         if grouping.group_count is not None and (
-            grouping.group_count > length or length % grouping.group_count
+            grouping.group_count > sequence_length
+            or sequence_length % grouping.group_count
         ):
             raise ValueError(
                 "sequence_length must be divisible by group_count and at least group_count."
@@ -77,9 +78,9 @@ class GroupingValidator:
         if config.feature_dim is not None:
             cls.validate_feature_dim(config.feature_dim)
         normalization = config.summary_normalization
-        if normalization is None:
-            normalization = SummaryNormalizationOptions.DISABLED
-        if not isinstance(normalization, SummaryNormalizationOptions):
+        if normalization is not None and not isinstance(
+            normalization, SummaryNormalizationOptions
+        ):
             raise TypeError(
                 "summary_normalization must be a SummaryNormalizationOptions value."
             )
@@ -92,22 +93,19 @@ class GroupingValidator:
         ):
             cls.validate_grouping_model_config(config.model_config)
         epsilon = config.rms_norm_epsilon
-        if normalization is SummaryNormalizationOptions.RMS_NORM:
-            if epsilon is None:
-                epsilon = 1e-6
-            if (
-                isinstance(epsilon, bool)
-                or not isinstance(epsilon, Real)
-                or not math.isfinite(epsilon)
-                or epsilon <= 0
-            ):
-                raise ValueError(
-                    "rms_norm_epsilon must be a finite positive real number."
-                )
-        elif epsilon is not None:
+        if epsilon is None:
+            return
+        if normalization is not SummaryNormalizationOptions.RMS_NORM:
             raise ValueError(
                 "rms_norm_epsilon requires RMS_NORM summary normalization."
             )
+        if (
+            isinstance(epsilon, bool)
+            or not isinstance(epsilon, Real)
+            or not math.isfinite(epsilon)
+            or epsilon <= 0
+        ):
+            raise ValueError("rms_norm_epsilon must be a finite positive real number.")
 
     @classmethod
     def validate_grouping_model_config(cls, model_config: object) -> None:
@@ -168,6 +166,13 @@ class GroupingValidator:
             raise ValueError(
                 "grouping feature_dim must be a positive non-Boolean integer."
             )
+
+    @classmethod
+    def validate_summary_inputs(
+        cls, grouped_tokens: Tensor, feature_dim: int, valid_members: Tensor | None
+    ) -> None:
+        cls.validate_input(grouped_tokens, feature_dim)
+        cls.validate_valid_members(grouped_tokens, valid_members)
 
     @staticmethod
     def validate_input(grouped_tokens: object, feature_dim: int) -> None:
@@ -231,17 +236,18 @@ class GroupingValidator:
             raise ValueError(
                 f"grouping input feature dimension must equal {cfg.feature_dim}."
             )
-        if cfg.scope is AdaptiveParameterGroupingScopeOptions.ROWS:
-            if cfg.group_count is not None and (
-                cfg.group_count > row_count or row_count % cfg.group_count
-            ):
+        if cfg.scope is not AdaptiveParameterGroupingScopeOptions.ROWS:
+            if row_count % cfg.sequence_length:
                 raise ValueError(
-                    f"row count {row_count} must be divisible by group_count={cfg.group_count} "
-                    "and at least group_count."
+                    f"row count {row_count} must be divisible by sequence_length={cfg.sequence_length}."
                 )
-        elif row_count % cfg.sequence_length:
+            return
+        if cfg.group_count is not None and (
+            cfg.group_count > row_count or row_count % cfg.group_count
+        ):
             raise ValueError(
-                f"row count {row_count} must be divisible by sequence_length={cfg.sequence_length}."
+                f"row count {row_count} must be divisible by group_count={cfg.group_count} "
+                "and at least group_count."
             )
 
     @staticmethod

@@ -18,8 +18,6 @@ from emperor.augmentations.adaptive_parameters._options import (
 
 
 class GroupSplitter:
-    """Prepare group members and restoration data without retaining activations."""
-
     VALIDATOR = GroupingValidator
 
     def __init__(self, cfg: GroupingConfig):
@@ -38,19 +36,17 @@ class GroupSplitter:
             return self.__split_by_chunk_size(canonical, input_order)
         return self.__split_by_group_count(canonical, input_order)
 
-    def split_variable_groups(self, input_rows: Tensor, length: int) -> GroupPlan:
-        """Keep up to group_count nonempty balanced groups on short recurrent inputs."""
-        sequence_length = (
-            length
-            if self.scope is AdaptiveParameterGroupingScopeOptions.SEQUENCE
-            else None
-        )
+    def split_balanced_groups(self, input_rows: Tensor, length: int) -> GroupPlan:
+        sequence_length = None
+        if self.scope is AdaptiveParameterGroupingScopeOptions.SEQUENCE:
+            sequence_length = length
         layout = GroupSplitter(
             replace(self.cfg, sequence_length=sequence_length, group_count=1)
         )
         self.VALIDATOR.validate_flat_input(input_rows, layout.cfg)
         tokens, order = layout.__prepare_grouping_input(input_rows)
         batch_size, token_count, width = tokens.shape
+        # Short recurrent inputs can have fewer tokens than the configured group count.
         groups = min(token_count, self.group_count)
         quotient, remainder = divmod(token_count, groups)
         group = torch.arange(groups, device=tokens.device)
