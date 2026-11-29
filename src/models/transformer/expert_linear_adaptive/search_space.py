@@ -8,7 +8,6 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,
@@ -18,16 +17,19 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
 )
-from emperor.layers import LayerNormPositionOptions, NormalizationOptions
+from emperor.layers import (
+    ActivationOptions,
+    LayerNormPositionOptions,
+    NormalizationOptions,
+)
+from models._adaptive_parameters import BiasOption
 
 SEARCH_SPACE_LEARNING_RATE: list[float] = [0.5, 1.0, 2.0]
 SEARCH_SPACE_MODEL_DIM: list[int] = [64, 128, 256]
@@ -79,25 +81,23 @@ SEARCH_SPACE_ROUTER_ADAPTIVE_WEIGHT_OPTION: list[type[DynamicWeightConfig] | Non
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
 ]
-SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION: list[
-    type[DynamicBiasConfig] | None
-] = [
+SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = [
     None,
     AffineTransformDynamicBiasConfig,
     AdditiveDynamicBiasConfig,
     GeneratorDynamicBiasConfig,
-    MultiplicativeDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
-    TanhGatedDynamicBiasConfig,
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),
+    MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH),
     WeightedBankDynamicBiasConfig,
 ]
-SEARCH_SPACE_ATTENTION_EXPERT_ADAPTIVE_BIAS_OPTION: list[
-    type[DynamicBiasConfig] | None
-] = SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION
-SEARCH_SPACE_ROUTER_ADAPTIVE_BIAS_OPTION: list[type[DynamicBiasConfig] | None] = (
+SEARCH_SPACE_ATTENTION_EXPERT_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = (
     SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION
 )
-SEARCH_SPACE_FEED_FORWARD_ADAPTIVE_BIAS_OPTION: list[type[DynamicBiasConfig] | None] = (
+SEARCH_SPACE_ROUTER_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = (
+    SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION
+)
+SEARCH_SPACE_FEED_FORWARD_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = (
     SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION
 )
 SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_DIAGONAL_OPTION: list[

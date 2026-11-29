@@ -17,10 +17,8 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -32,6 +30,7 @@ from emperor.embedding.absolute import (
     ImageSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.layers import (
+    ActivationOptions,
     AdditiveResidualConfig,
     LayerNormPositionOptions,
 )
@@ -348,21 +347,27 @@ _PRESET_DEFINITIONS = {
             "Default config with multiplicative dynamic bias on eligible encoder "
             "attention and feed-forward linear stacks."
         ),
-        bias_option=MultiplicativeDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED
+        ),
     ),
     ExperimentPreset.SIGMOID_GATED_BIAS: _define_preset(
         description=(
             "Default config with sigmoid-gated dynamic bias on eligible encoder "
             "attention and feed-forward linear stacks."
         ),
-        bias_option=SigmoidGatedDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.SIGMOID
+        ),
     ),
     ExperimentPreset.TANH_GATED_BIAS: _define_preset(
         description=(
             "Default config with tanh-gated dynamic bias on eligible encoder "
             "attention and feed-forward linear stacks."
         ),
-        bias_option=TanhGatedDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.TANH
+        ),
     ),
     ExperimentPreset.WEIGHTED_BANK_BIAS: _define_preset(
         description=(

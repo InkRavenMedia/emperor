@@ -17,7 +17,7 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
-    DynamicBiasConfig,
+    DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,  # noqa: F401
@@ -35,13 +35,11 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SigmoidGatedDynamicBiasConfig,  # noqa: F401
     SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
-    TanhGatedDynamicBiasConfig,  # noqa: F401
     TopSliceAxisMaskConfig,  # noqa: F401
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
@@ -94,6 +92,7 @@ from model_runtime.packages.runtime_values import (
 )
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models._adaptive_parameters import BiasOption
 
 _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 28782
@@ -307,7 +306,7 @@ WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _weight_generator_stack
 _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the bias-specific parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
-BIAS_OPTION: Annotated[type[DynamicBiasConfig] | None, _bias_generator] = None
+BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
 BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
     WeightDecayScheduleOptions.DISABLED
 )
@@ -828,9 +827,9 @@ _attention_projection_adaptive_bias = _attention_projection_adaptive_weight.chil
 ATTN_BIAS_OPTION_FLAG: Annotated[bool, _attention_projection_adaptive_bias] = (
     BIAS_OPTION_FLAG
 )
-ATTN_BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None, _attention_projection_adaptive_bias
-] = BIAS_OPTION
+ATTN_BIAS_OPTION: Annotated[BiasOption | None, _attention_projection_adaptive_bias] = (
+    BIAS_OPTION
+)
 ATTN_BIAS_DECAY_SCHEDULE: Annotated[
     WeightDecayScheduleOptions, _attention_projection_adaptive_bias
 ] = BIAS_DECAY_SCHEDULE
@@ -1470,9 +1469,7 @@ _feed_forward_adaptive_bias = _feed_forward_adaptive_parameter.child(
     "Feed-Forward Adaptive Bias Options"
 )
 FF_BIAS_OPTION_FLAG: Annotated[bool, _feed_forward_adaptive_bias] = BIAS_OPTION_FLAG
-FF_BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None, _feed_forward_adaptive_bias
-] = BIAS_OPTION
+FF_BIAS_OPTION: Annotated[BiasOption | None, _feed_forward_adaptive_bias] = BIAS_OPTION
 FF_BIAS_DECAY_SCHEDULE: Annotated[
     WeightDecayScheduleOptions, _feed_forward_adaptive_bias
 ] = BIAS_DECAY_SCHEDULE

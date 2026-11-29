@@ -139,9 +139,11 @@ def _enum_choices(value: Any, annotation: Any) -> list[str]:
 
 
 def _class_choice_name(value: Any) -> str | None:
-    if value is None:
-        return None
-    return value.__name__ if inspect.isclass(value) else None
+    if inspect.isclass(value):
+        return value.__name__
+    if isinstance(value, ConfigBase):
+        return str(serialize_config_value(value))
+    return None
 
 
 class _ChoiceResolver:
@@ -183,8 +185,17 @@ class _ChoiceResolver:
             expected.append(current_value)
 
         choices: list[str] = []
+        from emperor.augmentations.adaptive_parameters import (
+            MultiplicativeDynamicBiasConfig,
+        )
+
+        configured_bias = MultiplicativeDynamicBiasConfig in annotation_options(
+            annotation
+        )
         for candidate in self._spec.configuration_values():
             if not inspect.isclass(candidate):
+                continue
+            if configured_bias and candidate is MultiplicativeDynamicBiasConfig:
                 continue
             if not soft_moe_scoring_supports_residual(key, candidate):
                 continue
@@ -195,6 +206,17 @@ class _ChoiceResolver:
                 for expected_type in expected
             ):
                 choices.append(candidate.__name__)
+        if configured_bias:
+            from emperor.layers import ActivationOptions
+
+            choices.extend(
+                str(
+                    serialize_config_value(
+                        MultiplicativeDynamicBiasConfig(gate_activation=activation)
+                    )
+                )
+                for activation in ActivationOptions
+            )
         available = set(choices)
         ordered = self._search_space_class_choices(key, available)
         if ordered:

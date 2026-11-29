@@ -25,6 +25,7 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,
     MeanGroupingConfig,
     MeanStdGroupingConfig,
+    MultiplicativeDynamicBiasConfig,
     RMSGroupingConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
@@ -34,11 +35,12 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.layers import LayerConfig, LayerStackConfig
+from emperor.layers import ActivationOptions, LayerConfig, LayerStackConfig
 from model_runtime.inspection import configuration_schema
 from model_runtime.packages import parse_config_value, serialize_config_value
 from models._learned_grouping import GroupingModelOptions
 from models.catalog import model_package
+from models.config_overrides import parse_search_set
 from support.adaptive_grouping_variants import grouping_model_config
 
 PACKAGES = (
@@ -66,6 +68,76 @@ def _augmentations(value):
     elif isinstance(value, (list, tuple)):
         for item in value:
             yield from _augmentations(item)
+
+
+@pytest.mark.parametrize(
+    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
+)
+def test_multiplicative_bias_package_choices_and_presets(package_name):
+    package = model_package(package_name)
+    spec = package.runtime_defaults_spec
+    choice_key = next(
+        key
+        for key in spec.supported_keys
+        if key
+        in (
+            "BIAS_OPTION",
+            "PROJECTION_ADAPTIVE_BIAS_OPTION",
+            "ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION",
+        )
+    )
+    option_key = spec.model_parameter(choice_key)
+    field = next(
+        field
+        for field in configuration_schema(package).fields
+        if field.key == choice_key
+    )
+    option = MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SOFTSIGN)
+    selected = "MultiplicativeDynamicBiasConfig.SOFTSIGN"
+    assert selected in field.choices
+    assert spec.parse_overrides({choice_key: selected}) == {option_key: option}
+    assert spec.serialize_overrides({choice_key: option}) == {choice_key: selected}
+    assert parse_search_set(package, f"{choice_key}={selected}") == (
+        option_key,
+        [option],
+    )
+    custom = package.build_configuration(
+        config_overrides={option_key: option, f"{option_key}_flag": True}
+    )
+    assert any(
+        isinstance(augmentation.bias_config, MultiplicativeDynamicBiasConfig)
+        and augmentation.bias_config.gate_activation is ActivationOptions.SOFTSIGN
+        for augmentation in _augmentations(custom)
+    )
+
+    for preset_name, legacy_value, activation in (
+        (
+            "MULTIPLICATIVE_BIAS",
+            "MultiplicativeDynamicBiasConfig",
+            ActivationOptions.DISABLED,
+        ),
+        (
+            "SIGMOID_GATED_BIAS",
+            "SigmoidGatedDynamicBiasConfig",
+            ActivationOptions.SIGMOID,
+        ),
+        ("TANH_GATED_BIAS", "TanhGatedDynamicBiasConfig", ActivationOptions.TANH),
+    ):
+        assert legacy_value not in field.choices
+        legacy = spec.parse_overrides({choice_key: legacy_value})[option_key]
+        if activation is ActivationOptions.DISABLED:
+            assert legacy is MultiplicativeDynamicBiasConfig
+        else:
+            assert legacy == MultiplicativeDynamicBiasConfig(gate_activation=activation)
+        preset = package.preset_type.__members__.get(preset_name)
+        if preset is None:
+            continue
+        biases = [
+            augmentation.bias_config
+            for augmentation in _augmentations(package.build_configuration(preset))
+            if isinstance(augmentation.bias_config, MultiplicativeDynamicBiasConfig)
+        ]
+        assert biases and all(bias.gate_activation is activation for bias in biases)
 
 
 def test_callable_generation_records_keep_their_selected_mixture():

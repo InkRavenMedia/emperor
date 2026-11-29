@@ -8,6 +8,8 @@ from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
 )
+from emperor.augmentations.adaptive_parameters._biases.config import MultiplicativeDynamicBiasConfig
+from emperor.layers import ActivationOptions
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._biases.base import (
@@ -54,6 +56,7 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     @classmethod
     def validate(cls, model: "DynamicBiasAbstract") -> None:
         cls.validate_initialization_fields(model)
+        cls.validate_gate_activation(model.cfg)
         cls.validate_variant_config(model)
         cls.validate_model_config(model.cfg)
 
@@ -94,6 +97,19 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
                 f"received {factor}. "
                 f"Use FACTOR_OF_ONE, FACTOR_OF_TWO, FACTOR_OF_THREE, or "
                 f"FACTOR_OF_FOUR."
+            )
+
+    @staticmethod
+    def validate_gate_activation(cfg) -> None:
+        if not isinstance(cfg, MultiplicativeDynamicBiasConfig):
+            return
+        gate_activation = cfg.gate_activation
+        if gate_activation is None:
+            raise ValueError(f"gate_activation is required for {type(cfg).__name__}, received None")
+        if not isinstance(gate_activation, ActivationOptions):
+            raise TypeError(
+                f"gate_activation must be ActivationOptions for "
+                f"{type(cfg).__name__}, got {type(gate_activation).__name__}"
             )
 
     @staticmethod

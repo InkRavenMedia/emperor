@@ -36,9 +36,7 @@ from emperor.augmentations.adaptive_parameters._monitoring.adaptive_parameters i
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
 )
-from emperor.layers import (
-    LayerStackConfig,
-)
+from emperor.layers import ActivationOptions, LayerStackConfig
 from support.adaptive_grouping import linear_stack_config as build_linear_stack
 
 
@@ -79,6 +77,7 @@ def multiplicative_bias() -> MultiplicativeDynamicBias:
         MultiplicativeDynamicBiasConfig(
             input_dim=2,
             output_dim=2,
+            gate_activation=ActivationOptions.DISABLED,
             decay_schedule=WeightDecayScheduleOptions.DISABLED,
             decay_rate=0.0,
             decay_warmup_batches=0,

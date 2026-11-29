@@ -6,7 +6,6 @@ from typing import Final, Protocol
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
@@ -24,6 +23,7 @@ from emperor.layers import (
 from model_runtime.packages._runtime_default_fields import read_optional_stack
 
 from ._control_options import StackOptions, inherit_if_unset
+from models._adaptive_parameters import BiasOption
 
 
 class AdaptiveSettings(Protocol):
@@ -46,7 +46,7 @@ class AdaptiveSettings(Protocol):
     bias_decay_rate: Final[float]
     bias_decay_schedule: Final[WeightDecayScheduleOptions]
     bias_decay_warmup_batches: Final[int]
-    bias_option: Final[type[DynamicBiasConfig] | None]
+    bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
     diagonal_option_flag: Final[bool]
@@ -135,7 +135,7 @@ class WeightOptions:
 @dataclass(frozen=True, slots=True)
 class BiasOptions:
     enabled: bool
-    implementation: type[DynamicBiasConfig] | None
+    implementation: BiasOption | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int

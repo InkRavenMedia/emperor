@@ -4,7 +4,6 @@ from types import ModuleType
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
@@ -24,6 +23,7 @@ from emperor.layers import (
 from emperor.memory import DynamicMemoryConfig, MemoryPositionOptions
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
+from models._adaptive_parameters import BiasOption
 from models._component_defaults import resolve_options as resolve_options
 from models.bert.linear_adaptive._generation import AdaptiveGeneratorStackSource
 from models.bert.linear_adaptive.runtime_options import (
@@ -1278,7 +1278,7 @@ def hidden_adaptive_bias_options(
 
 def _adaptive_bias_options(
     option_flag: bool,
-    option: type[DynamicBiasConfig] | None,
+    option: BiasOption | None,
     decay_schedule: WeightDecayScheduleOptions,
     decay_rate: float,
     decay_warmup_batches: int,

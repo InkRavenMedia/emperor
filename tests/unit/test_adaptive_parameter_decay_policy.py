@@ -24,10 +24,8 @@ from emperor.augmentations.adaptive_parameters import (
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     MultiplicativeDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    TanhGatedDynamicBiasConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightNormalizationConfig,
@@ -169,6 +167,8 @@ def bias_config(
             **common,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO,
         )
+    if config_type is MultiplicativeDynamicBiasConfig:
+        return config_type(**common, gate_activation=ActivationOptions.DISABLED)
     return config_type(**common)
 
 
@@ -177,8 +177,6 @@ def all_bias_config_types() -> tuple[type[DynamicBiasConfig], ...]:
         AdditiveDynamicBiasConfig,
         AffineTransformDynamicBiasConfig,
         MultiplicativeDynamicBiasConfig,
-        SigmoidGatedDynamicBiasConfig,
-        TanhGatedDynamicBiasConfig,
         GeneratorDynamicBiasConfig,
         WeightedBankDynamicBiasConfig,
     )

@@ -6,7 +6,6 @@ from typing import TypedDict
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
@@ -41,6 +40,7 @@ from emperor.memory import (
 )
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
+from models._adaptive_parameters import BiasOption
 from models._recurrent_compression import SequenceRecurrentOptions
 from models._stack_options import resolve_transformer_controller_options
 
@@ -299,7 +299,7 @@ class AdaptiveParameterOptions:
         BankExpansionFactorOptions.FACTOR_OF_ONE
     )
     bias_option_flag: bool = True
-    bias_option: type[DynamicBiasConfig] | None = None
+    bias_option: BiasOption | None = None
     bias_decay_schedule: WeightDecayScheduleOptions = (
         WeightDecayScheduleOptions.DISABLED
     )
@@ -449,13 +449,13 @@ class PresetValues(TypedDict, total=False):
     attn_bias_flag: bool
     decoder_layer_norm_position: LayerNormPositionOptions
     encoder_layer_norm_position: LayerNormPositionOptions
-    feed_forward_adaptive_bias_option: type[DynamicBiasConfig] | None
+    feed_forward_adaptive_bias_option: BiasOption | None
     feed_forward_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     feed_forward_adaptive_row_mask_option: type[AxisMaskConfig] | None
     halting_threshold: float | None
     memory_flag: bool
     positional_embedding_option: type[AbsolutePositionalEmbeddingConfig]
-    projection_adaptive_bias_option: type[DynamicBiasConfig] | None
+    projection_adaptive_bias_option: BiasOption | None
     projection_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     projection_adaptive_row_mask_option: type[AxisMaskConfig] | None
     projection_adaptive_weight_option: type[DynamicWeightConfig] | None

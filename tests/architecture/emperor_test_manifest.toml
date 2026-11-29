@@ -458,7 +458,6 @@ modules = [
   "src/emperor/augmentations/adaptive_parameters/_biases/variants/affine.py",
   "src/emperor/augmentations/adaptive_parameters/_biases/base.py",
   "src/emperor/augmentations/adaptive_parameters/_biases/config.py",
-  "src/emperor/augmentations/adaptive_parameters/_biases/variants/gated.py",
   "src/emperor/augmentations/adaptive_parameters/_biases/variants/generator.py",
   "src/emperor/augmentations/adaptive_parameters/_biases/variants/multiplicative.py",
   "src/emperor/augmentations/adaptive_parameters/_biases/validation.py",

@@ -14,9 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     GeneratorDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
 )
@@ -25,10 +23,6 @@ from emperor.augmentations.adaptive_parameters._biases.variants.additive import 
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.affine import (
     AffineTransformDynamicBias,
-)
-from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-    SigmoidGatedDynamicBias,
-    TanhGatedDynamicBias,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.generator import (
     GeneratorDynamicBias,
@@ -51,9 +45,7 @@ from emperor.augmentations.adaptive_parameters._diagonals.variants.standard impo
 from emperor.augmentations.adaptive_parameters._linear_adapter import (
     AdaptiveLinearLayer,
 )
-from emperor.layers import (
-    LayerStack,
-)
+from emperor.layers import ActivationOptions, LayerStack
 from emperor.linears import LinearLayer
 from support.adaptive_grouping import linear_stack_config
 
@@ -110,16 +102,6 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
                 5,
             ),
             (
-                SigmoidGatedDynamicBias,
-                SigmoidGatedDynamicBiasConfig,
-                5,
-            ),
-            (
-                TanhGatedDynamicBias,
-                TanhGatedDynamicBiasConfig,
-                5,
-            ),
-            (
                 GeneratorDynamicBias,
                 GeneratorDynamicBiasConfig,
                 5,
@@ -133,10 +115,19 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
 
         for model_type, config_type, expected_generator_output in cases:
             with self.subTest(model_type=model_type.__name__):
-                config = config_type(**common_bias_arguments(2, 3))
-                overrides = config_type(input_dim=4, output_dim=5)
+                gate = (
+                    {"gate_activation": ActivationOptions.DISABLED}
+                    if config_type is MultiplicativeDynamicBiasConfig
+                    else {}
+                )
+                config = config_type(**common_bias_arguments(2, 3), **gate)
+                if config_type is MultiplicativeDynamicBiasConfig:
+                    gate["gate_activation"] = ActivationOptions.TANH
+                overrides = config_type(input_dim=4, output_dim=5, **gate)
                 model = model_type(config, overrides)
                 self.assertEqual((model.input_dim, model.output_dim), (4, 5))
+                if isinstance(model, MultiplicativeDynamicBias):
+                    self.assertIs(model.gate_activation, ActivationOptions.TANH)
                 self.assertEqual(
                     generator_dimensions(model.model),
                     (4, expected_generator_output),
@@ -178,19 +169,28 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
             ),
             (
                 MultiplicativeDynamicBias(
-                    MultiplicativeDynamicBiasConfig(**common_bias_arguments(2, 3))
+                    MultiplicativeDynamicBiasConfig(
+                        **common_bias_arguments(2, 3),
+                        gate_activation=ActivationOptions.DISABLED,
+                    )
                 ),
                 bias_params * generated,
             ),
             (
-                SigmoidGatedDynamicBias(
-                    SigmoidGatedDynamicBiasConfig(**common_bias_arguments(2, 3))
+                MultiplicativeDynamicBias(
+                    MultiplicativeDynamicBiasConfig(
+                        **common_bias_arguments(2, 3),
+                        gate_activation=ActivationOptions.SIGMOID,
+                    )
                 ),
                 bias_params * torch.sigmoid(generated),
             ),
             (
-                TanhGatedDynamicBias(
-                    TanhGatedDynamicBiasConfig(**common_bias_arguments(2, 3))
+                MultiplicativeDynamicBias(
+                    MultiplicativeDynamicBiasConfig(
+                        **common_bias_arguments(2, 3),
+                        gate_activation=ActivationOptions.TANH,
+                    )
                 ),
                 bias_params * torch.tanh(generated),
             ),

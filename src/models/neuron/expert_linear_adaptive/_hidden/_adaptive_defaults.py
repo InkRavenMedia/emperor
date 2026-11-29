@@ -4,7 +4,6 @@ import models.neuron.expert_linear_adaptive.config as config
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
@@ -19,6 +18,7 @@ from emperor.layers import (
     NormalizationOptions,
     ResidualConfig,
 )
+from models._adaptive_parameters import BiasOption
 from models._expert_adaptive_defaults import ExpertAdaptiveDefaults
 from models.neuron.expert_linear_adaptive._generation import (
     AdaptiveGeneratorStackSource,
@@ -40,7 +40,7 @@ class AdaptiveDefaultValues:
     generator_depth: int = config.GENERATOR_DEPTH
     diagonal_option: type[DynamicDiagonalConfig] | None = config.DIAGONAL_OPTION
     diagonal_option_flag: bool | None = None
-    bias_option: type[DynamicBiasConfig] | None = config.BIAS_OPTION
+    bias_option: BiasOption | None = config.BIAS_OPTION
     bias_option_flag: bool | None = None
     weight_option: type[DynamicWeightConfig] | None = config.WEIGHT_OPTION
     weight_generator_stack_independent_flag: bool = (
@@ -285,7 +285,7 @@ class AdaptiveDefaultValues:
     input_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
     )
-    input_layer_bias_option: type[DynamicBiasConfig] | None = (
+    input_layer_bias_option: BiasOption | None = (
         config.INPUT_LAYER_BIAS_OPTION
     )
     input_layer_bias_decay_schedule: WeightDecayScheduleOptions = (
@@ -332,7 +332,7 @@ class AdaptiveDefaultValues:
     output_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
     )
-    output_layer_bias_option: type[DynamicBiasConfig] | None = (
+    output_layer_bias_option: BiasOption | None = (
         config.OUTPUT_LAYER_BIAS_OPTION
     )
     output_layer_bias_decay_schedule: WeightDecayScheduleOptions = (
@@ -423,7 +423,7 @@ class AdaptiveDefaultValues:
         config.ROUTER_WEIGHT_GENERATOR_STACK_BIAS_FLAG
     )
     router_bias_option_flag: bool | None = None
-    router_bias_option: type[DynamicBiasConfig] | None = config.ROUTER_BIAS_OPTION
+    router_bias_option: BiasOption | None = config.ROUTER_BIAS_OPTION
     router_bias_decay_schedule: WeightDecayScheduleOptions = (
         config.ROUTER_BIAS_DECAY_SCHEDULE
     )

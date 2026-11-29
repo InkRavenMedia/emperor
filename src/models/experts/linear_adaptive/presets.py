@@ -14,11 +14,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -32,6 +30,7 @@ from emperor.experts import (
     RoutingInitializationMode,
 )
 from emperor.layers import (
+    ActivationOptions,
     AdditiveResidualConfig,
     LayerNormPositionOptions,
 )
@@ -306,15 +305,21 @@ _PRESET_DEFINITIONS = {
     ),
     ExperimentPreset.MULTIPLICATIVE_BIAS: _define_preset(
         description="Default adaptive expert config with multiplicative dynamic bias.",
-        bias_option=MultiplicativeDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED
+        ),
     ),
     ExperimentPreset.SIGMOID_GATED_BIAS: _define_preset(
         description="Default adaptive expert config with sigmoid-gated dynamic bias.",
-        bias_option=SigmoidGatedDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.SIGMOID
+        ),
     ),
     ExperimentPreset.TANH_GATED_BIAS: _define_preset(
         description="Default adaptive expert config with tanh-gated dynamic bias.",
-        bias_option=TanhGatedDynamicBiasConfig,
+        bias_option=MultiplicativeDynamicBiasConfig(
+            gate_activation=ActivationOptions.TANH
+        ),
     ),
     ExperimentPreset.WEIGHTED_BANK_BIAS: _define_preset(
         description="Default adaptive expert config with weighted-bank dynamic bias.",

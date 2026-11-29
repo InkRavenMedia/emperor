@@ -492,8 +492,8 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             enabled=self._boolean_field(
                 "bias_option_flag", self.config.BIAS_OPTION_FLAG
             ),
-            option=self._optional_implementation_field(
-                "bias_option", self.config.BIAS_OPTION, DynamicBiasConfig
+            option=self._optional_bias_option_field(
+                "bias_option", self.config.BIAS_OPTION
             ),
             decay_schedule=self._enum_field(
                 "bias_decay_schedule",
@@ -588,10 +588,9 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 self.config.INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR,
                 BankExpansionFactorOptions,
             ),
-            bias_option=self._optional_implementation_field(
+            bias_option=self._optional_bias_option_field(
                 "input_layer_bias_option",
                 self.config.INPUT_LAYER_BIAS_OPTION,
-                DynamicBiasConfig,
             ),
             bias_decay_schedule=self._enum_field(
                 "input_layer_bias_decay_schedule",
@@ -683,10 +682,9 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 self.config.OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR,
                 BankExpansionFactorOptions,
             ),
-            bias_option=self._optional_implementation_field(
+            bias_option=self._optional_bias_option_field(
                 "output_layer_bias_option",
                 self.config.OUTPUT_LAYER_BIAS_OPTION,
-                DynamicBiasConfig,
             ),
             bias_decay_schedule=self._enum_field(
                 "output_layer_bias_decay_schedule",

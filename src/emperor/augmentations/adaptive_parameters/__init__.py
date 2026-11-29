@@ -7,8 +7,6 @@ from emperor.augmentations.adaptive_parameters._biases.config import (
     GeneratorDynamicBiasConfig,
     MatrixBiasMixtureConfig,
     MultiplicativeDynamicBiasConfig,
-    SigmoidGatedDynamicBiasConfig,
-    TanhGatedDynamicBiasConfig,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.matrix_mixture import (
@@ -118,8 +116,6 @@ __all__ = (
     "AffineTransformDynamicBiasConfig",
     "AdditiveDynamicBiasConfig",
     "MultiplicativeDynamicBiasConfig",
-    "SigmoidGatedDynamicBiasConfig",
-    "TanhGatedDynamicBiasConfig",
     "GeneratorDynamicBiasConfig",
     "WeightedBankDynamicBiasConfig",
     "DynamicDiagonalConfig",

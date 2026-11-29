@@ -6,7 +6,6 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
     DualModelDynamicWeightConfig,
-    DynamicBiasConfig,
     DynamicDiagonalConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
@@ -15,11 +14,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
@@ -28,6 +25,7 @@ from emperor.config import BaseOptions
 from emperor.datasets.text.translation import Multi30kDeEn
 from emperor.embedding.absolute import TextLearnedPositionalEmbeddingConfig
 from emperor.layers import (
+    ActivationOptions,
     AdditiveResidualConfig,
     LayerNormPositionOptions,
 )
@@ -36,6 +34,7 @@ from model_runtime.packages import (
     PresetDefinition,
 )
 from model_runtime.runs import ExperimentBase
+from models._adaptive_parameters import BiasOption
 
 from .config_builder import TransformerLinearAdaptiveConfigBuilder
 from .runtime_defaults import runtime_from_flat
@@ -96,7 +95,7 @@ class ExperimentPreset(BaseOptions):
 _RECOMMENDED_HALTING_THRESHOLD = 0.999
 
 
-def _bias_for_all_roles(bias: type[DynamicBiasConfig]) -> PresetValues:
+def _bias_for_all_roles(bias: BiasOption) -> PresetValues:
     return PresetValues(
         projection_adaptive_bias_option=bias,
         feed_forward_adaptive_bias_option=bias,
@@ -258,12 +257,14 @@ _PRESET_VALUES: dict[ExperimentPreset, PresetValues] = {
     ExperimentPreset.ADDITIVE_BIAS: _bias_for_all_roles(AdditiveDynamicBiasConfig),
     ExperimentPreset.GENERATOR_BIAS: _bias_for_all_roles(GeneratorDynamicBiasConfig),
     ExperimentPreset.MULTIPLICATIVE_BIAS: _bias_for_all_roles(
-        MultiplicativeDynamicBiasConfig
+        MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
     ),
     ExperimentPreset.SIGMOID_GATED_BIAS: _bias_for_all_roles(
-        SigmoidGatedDynamicBiasConfig
+        MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID)
     ),
-    ExperimentPreset.TANH_GATED_BIAS: _bias_for_all_roles(TanhGatedDynamicBiasConfig),
+    ExperimentPreset.TANH_GATED_BIAS: _bias_for_all_roles(
+        MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH)
+    ),
     ExperimentPreset.WEIGHTED_BANK_BIAS: _bias_for_all_roles(
         WeightedBankDynamicBiasConfig
     ),

@@ -41,8 +41,6 @@ EXPECTED_EXPORTS = (
     "AffineTransformDynamicBiasConfig",
     "AdditiveDynamicBiasConfig",
     "MultiplicativeDynamicBiasConfig",
-    "SigmoidGatedDynamicBiasConfig",
-    "TanhGatedDynamicBiasConfig",
     "GeneratorDynamicBiasConfig",
     "WeightedBankDynamicBiasConfig",
     "DynamicDiagonalConfig",

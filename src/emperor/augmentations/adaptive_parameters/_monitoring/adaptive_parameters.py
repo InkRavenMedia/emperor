@@ -258,10 +258,6 @@ class _AdaptiveParameterDiagnostics:
         from emperor.augmentations.adaptive_parameters._biases.variants.affine import (
             AffineTransformDynamicBias,
         )
-        from emperor.augmentations.adaptive_parameters._biases.variants.gated import (
-            SigmoidGatedDynamicBias,
-            TanhGatedDynamicBias,
-        )
         from emperor.augmentations.adaptive_parameters._biases.variants.multiplicative import (
             MultiplicativeDynamicBias,
         )
@@ -271,8 +267,8 @@ class _AdaptiveParameterDiagnostics:
             (
                 AffineTransformDynamicBias,
                 MultiplicativeDynamicBias,
-                SigmoidGatedDynamicBias,
-                TanhGatedDynamicBias,
+
+
             ),
         )
 

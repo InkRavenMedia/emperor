@@ -17,7 +17,7 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
-    DynamicBiasConfig,
+    DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,  # noqa: F401
@@ -35,13 +35,11 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SigmoidGatedDynamicBiasConfig,  # noqa: F401
     SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
-    TanhGatedDynamicBiasConfig,  # noqa: F401
     TopSliceAxisMaskConfig,  # noqa: F401
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
@@ -105,6 +103,7 @@ from model_runtime.packages.runtime_values import (
 )
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 
 _general = Section(("Global",))
@@ -1913,7 +1912,7 @@ WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _weight_generator_stack
 _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the expert bias parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
-BIAS_OPTION: Annotated[type[DynamicBiasConfig] | None, _bias_generator] = None
+BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
 BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
     WeightDecayScheduleOptions.DISABLED
 )
@@ -2131,9 +2130,7 @@ ROUTER_WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[
 _router_bias_generator = _router.child("Router Bias Generator Options")
 # If `ROUTER_BIAS_OPTION_FLAG` is False, router bias parameters are ignored.
 ROUTER_BIAS_OPTION_FLAG: Annotated[bool, _router_bias_generator] = False
-ROUTER_BIAS_OPTION: Annotated[
-    type[DynamicBiasConfig] | None, _router_bias_generator
-] = None
+ROUTER_BIAS_OPTION: Annotated[BiasOption | None, _router_bias_generator] = None
 ROUTER_BIAS_DECAY_SCHEDULE: Annotated[
     WeightDecayScheduleOptions, _router_bias_generator
 ] = BIAS_DECAY_SCHEDULE

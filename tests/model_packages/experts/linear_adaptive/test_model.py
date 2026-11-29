@@ -22,11 +22,9 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SigmoidGatedDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
-    TanhGatedDynamicBiasConfig,
     TopSliceAxisMaskConfig,
     WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
@@ -1678,9 +1676,9 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                 ),
                 (
                     ExperimentPreset.SIGMOID_GATED_BIAS,
-                    SigmoidGatedDynamicBiasConfig,
+                    MultiplicativeDynamicBiasConfig,
                 ),
-                (ExperimentPreset.TANH_GATED_BIAS, TanhGatedDynamicBiasConfig),
+                (ExperimentPreset.TANH_GATED_BIAS, MultiplicativeDynamicBiasConfig),
                 (ExperimentPreset.WEIGHTED_BANK_BIAS, WeightedBankDynamicBiasConfig),
             ],
             "diagonal": [
