@@ -1,3 +1,5 @@
+from typing import cast
+
 import torch
 from torch import Tensor
 
@@ -14,6 +16,8 @@ class DiagonalAxisMask(AxisMaskAbstract):
         overrides: DiagonalAxisMaskConfig | None = None,
     ):
         super().__init__(cfg, overrides)
+        resolved_config = cast(DiagonalAxisMaskConfig, self.cfg)
+        self.mask_transition_width = resolved_config.mask_transition_width
         self.model = self._init_model(1)
 
     def forward(

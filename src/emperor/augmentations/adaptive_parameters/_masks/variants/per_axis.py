@@ -1,3 +1,5 @@
+from typing import cast
+
 from torch import Tensor
 
 from emperor.augmentations.adaptive_parameters._masks.base import AxisMaskAbstract
@@ -13,7 +15,13 @@ class PerAxisScoreMask(AxisMaskAbstract):
         overrides: PerAxisScoreMaskConfig | None = None,
     ):
         super().__init__(cfg, overrides)
-        self.model = self._init_model(self._target_axis_count)
+        resolved_config = cast(PerAxisScoreMaskConfig, self.cfg)
+        self.mask_dimension_option = resolved_config.mask_dimension_option
+        self.model = self.__init_mask_model()
+
+    def __init_mask_model(self):
+        target_axis_count = self._target_axis_count(self.mask_dimension_option)
+        return self._init_model(target_axis_count)
 
     def forward(
         self,
@@ -23,4 +31,10 @@ class PerAxisScoreMask(AxisMaskAbstract):
         axis_scores = self._compute_generator_soft_values(logits)
         hard_mask = self._compute_hard_mask(axis_scores)
         soft_mask = self._compute_soft_mask(axis_scores)
-        return self._apply_hybrid_mask(weight_params, hard_mask, soft_mask)
+        axis_broadcast_dim = self._target_axis_broadcast_dim(self.mask_dimension_option)
+        return self._apply_hybrid_mask(
+            weight_params,
+            hard_mask,
+            soft_mask,
+            axis_broadcast_dim=axis_broadcast_dim,
+        )

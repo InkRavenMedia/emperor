@@ -48,6 +48,41 @@ def assign_linear(
 
 
 class AdaptiveParameterMaskMutationContractTests(unittest.TestCase):
+    def test_leaf_options_are_stored_from_resolved_overrides(self) -> None:
+        defaults = {
+            "input_dim": 2,
+            "output_dim": 3,
+            "mask_threshold": 0.5,
+            "mask_surrogate_scale": 0.0,
+            "mask_floor": 0.25,
+            "model_config": linear_stack_config(2, 3),
+        }
+        axis_override = {"mask_dimension_option": MaskDimensionOptions.COLUMN}
+        width_override = {"mask_transition_width": 2.5}
+        cases = (
+            (WeightInformedScoreAxisMaskConfig, axis_override),
+            (PerAxisScoreMaskConfig, axis_override),
+            (TopSliceAxisMaskConfig, axis_override | width_override),
+            (DiagonalAxisMaskConfig, width_override),
+            (OuterProductMaskConfig, {}),
+        )
+        for config_type, options in cases:
+            with self.subTest(config_type=config_type):
+                source_options = {}
+                if "mask_dimension_option" in options:
+                    source_options["mask_dimension_option"] = MaskDimensionOptions.ROW
+                source = config_type(**defaults, **source_options)
+                model = source.build(config_type(**options))
+                for name in ("mask_dimension_option", "mask_transition_width"):
+                    if name not in options:
+                        self.assertFalse(hasattr(model, name))
+                        continue
+                    original = source_options.get(name)
+                    self.assertEqual(getattr(source, name), original)
+                    self.assertEqual(getattr(model.cfg, name), options[name])
+                    setattr(model.cfg, name, original)
+                    self.assertEqual(getattr(model, name), options[name])
+
     def test_mask_generator_overrides_source_dimensions_and_runs_exact_math(
         self,
     ) -> None:

@@ -1,3 +1,5 @@
+from typing import cast
+
 import torch
 from torch import Tensor
 
@@ -14,7 +16,14 @@ class TopSliceAxisMask(AxisMaskAbstract):
         overrides: TopSliceAxisMaskConfig | None = None,
     ):
         super().__init__(cfg, overrides)
-        self.model = self._init_model(self._target_axis_count)
+        resolved_config = cast(TopSliceAxisMaskConfig, self.cfg)
+        self.mask_dimension_option = resolved_config.mask_dimension_option
+        self.mask_transition_width = resolved_config.mask_transition_width
+        self.model = self.__init_mask_model()
+
+    def __init_mask_model(self):
+        target_axis_count = self._target_axis_count(self.mask_dimension_option)
+        return self._init_model(target_axis_count)
 
     def forward(
         self,
@@ -22,27 +31,25 @@ class TopSliceAxisMask(AxisMaskAbstract):
         logits: Tensor,
     ) -> Tensor:
         axis_scores = self._compute_generator_soft_values(logits)
+        hard_mask = self.__compute_top_slice_hard_mask(axis_scores)
+        axis_soft_mask = self._compute_soft_mask(axis_scores)
+        axis_broadcast_dim = self._target_axis_broadcast_dim(self.mask_dimension_option)
+        return self._apply_hybrid_mask(
+            weight_params,
+            hard_mask,
+            axis_soft_mask,
+            axis_broadcast_dim=axis_broadcast_dim,
+        )
+
+    def __compute_top_slice_hard_mask(self, axis_scores: Tensor) -> Tensor:
         gradual_transition_enabled = (
             self.mask_transition_width is not None and self.mask_transition_width > 1.0
         )
         if gradual_transition_enabled:
             transition_scores = self.__compute_transition_scores(axis_scores)
-            transition_hard_mask = self._compute_hard_mask(transition_scores)
-            axis_soft_mask = self._compute_soft_mask(axis_scores)
-            return self._apply_hybrid_mask(
-                weight_params,
-                transition_hard_mask,
-                axis_soft_mask,
-            )
-
+            return self._compute_hard_mask(transition_scores)
         thresholded_axis_mask = self._compute_hard_mask(axis_scores)
-        top_slice_hard_mask = thresholded_axis_mask.cumprod(dim=-1)
-        axis_soft_mask = self._compute_soft_mask(axis_scores)
-        return self._apply_hybrid_mask(
-            weight_params,
-            top_slice_hard_mask,
-            axis_soft_mask,
-        )
+        return thresholded_axis_mask.cumprod(dim=-1)
 
     def __compute_transition_scores(self, axis_scores: Tensor) -> Tensor:
         thresholded_axis_mask = self._compute_hard_mask(axis_scores)
