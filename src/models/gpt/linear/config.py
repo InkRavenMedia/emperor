@@ -15,7 +15,6 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     RMSGroupingConfig,
     SumGroupingConfig,
     SummaryNormalizationOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationConfig,  # noqa: F401
     WeightNormalizationOptions,  # noqa: F401
     WeightNormalizationPositionOptions,  # noqa: F401

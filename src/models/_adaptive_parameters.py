@@ -8,6 +8,7 @@ from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
+    DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,
@@ -26,7 +27,6 @@ from emperor.augmentations.adaptive_parameters import (
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationConfig,
@@ -116,7 +116,7 @@ def build_weight_config(
     generation: _Generation | None = None,
     build_generation: Callable[[], _Generation | None] | None = None,
     generator_depth: int,
-    decay_schedule: WeightDecayScheduleOptions,
+    decay_option: type[DecayConfig] | None,
     decay_rate: float,
     decay_warmup_batches: int,
     normalization_option: WeightNormalizationOptions,
@@ -142,13 +142,16 @@ def build_weight_config(
         )
     if generation is None and build_generation is not None:
         generation = build_generation()
+    decay_config = (
+        decay_option(decay_rate, decay_warmup_batches)
+        if decay_option is not None
+        else None
+    )
     if weight_option is MatrixWeightsMixtureConfig:
         if generation is None:
             generation = WeightGeneration()
         return MatrixWeightsMixtureConfig(
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=decay_config,
             model_config=generation.router_model_config or model_config,
             num_experts=generation.num_experts,
         )
@@ -158,9 +161,7 @@ def build_weight_config(
     ):
         return weight_option(
             generator_depth=generator_depth,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=decay_config,
             model_config=model_config,
             bank_expansion_factor=bank_expansion_factor,
         )
@@ -172,9 +173,7 @@ def build_weight_config(
         )
         return DiagonallyModulatedLowRankDynamicWeightConfig(
             generator_depth=generator_depth,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=decay_config,
             model_config=model_config,
             normalization_config=normalization_config,
             input_factor_source=generation.input_factor_source,
@@ -201,17 +200,13 @@ def build_weight_config(
         )
         return weight_option(
             generator_depth=generator_depth,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=decay_config,
             model_config=model_config,
             normalization_config=normalization_config,
         )
     return weight_option(
         generator_depth=generator_depth,
-        decay_schedule=decay_schedule,
-        decay_rate=decay_rate,
-        decay_warmup_batches=decay_warmup_batches,
+        decay_config=decay_config,
         model_config=model_config,
     )
 
@@ -221,7 +216,7 @@ def build_bias_config(
     *,
     generation: _Mixture | None = None,
     build_generation: Callable[[], _Mixture] | None = None,
-    decay_schedule: WeightDecayScheduleOptions,
+    decay_option: type[DecayConfig] | None,
     decay_rate: float,
     decay_warmup_batches: int,
     bank_expansion_factor: BankExpansionFactorOptions,
@@ -229,22 +224,18 @@ def build_bias_config(
 ) -> DynamicBiasConfig | None:
     if bias_option is None:
         return None
-    common = {
-        "decay_schedule": decay_schedule,
-        "decay_rate": decay_rate,
-        "decay_warmup_batches": decay_warmup_batches,
-        "model_config": model_config,
-    }
+    decay_config = (
+        decay_option(decay_rate, decay_warmup_batches)
+        if decay_option is not None
+        else None
+    )
     if isinstance(
         bias_option, (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)
     ):
         return replace(
             bias_option,
-            **{
-                key: value
-                for key, value in common.items()
-                if bias_option.get(key) is None
-            },
+            decay_config=bias_option.decay_config or decay_config,
+            model_config=bias_option.model_config or model_config,
         )
     build_bias = bias_option
     if bias_option is MatrixBiasMixtureConfig:
@@ -253,7 +244,8 @@ def build_bias_config(
         if generation is None:
             generation = MixtureGeneration()
         return MatrixBiasMixtureConfig(
-            **(common | {"model_config": generation.router_model_config or model_config}),
+            decay_config=decay_config,
+            model_config=generation.router_model_config or model_config,
             num_experts=generation.num_experts,
         )
     elif bias_option is WeightedBankDynamicBiasConfig:
@@ -262,7 +254,7 @@ def build_bias_config(
         )
     elif bias_option in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
         build_bias = partial(bias_option, gate_activation=ActivationOptions.DISABLED)
-    return build_bias(**common)
+    return build_bias(decay_config=decay_config, model_config=model_config)
 
 
 def build_diagonal_config(

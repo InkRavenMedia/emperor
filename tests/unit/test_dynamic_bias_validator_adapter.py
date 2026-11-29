@@ -7,7 +7,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     BankExpansionFactorOptions,
     DynamicBiasConfig,
-    WeightDecayScheduleOptions,
+    ExponentialDecayConfig,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.base import DynamicBiasAbstract
@@ -39,9 +39,7 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
             gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=3,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=LayerStackConfig(),
         )
 
@@ -108,12 +106,11 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
 
     def test_validate_rejects_invalid_field_types_through_the_bias_adapter(self):
         cfg = self.valid_config()
-        cfg.decay_schedule = "disabled"
+        cfg.decay_config = "disabled"
 
         with self.assertRaisesRegex(
             TypeError,
-            "^decay_schedule must be WeightDecayScheduleOptions for "
-            "AdditiveDynamicBiasConfig, got str$",
+            r"^decay_config must be a DecayConfig instance\.$",
         ):
             DynamicBiasValidator.validate(SimpleNamespace(cfg=cfg))
 

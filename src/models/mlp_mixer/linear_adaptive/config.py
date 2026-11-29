@@ -13,16 +13,19 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
+    DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,  # noqa: F401
     GeneratorDynamicBiasConfig,  # noqa: F401
     GroupingConfig,
     HypernetworkDynamicWeightConfig,  # noqa: F401
     LayeredWeightedBankDynamicWeightConfig,  # noqa: F401
+    LinearDecayConfig,  # noqa: F401
     LowRankDynamicWeightConfig,  # noqa: F401
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
@@ -30,6 +33,7 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
+    MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
@@ -40,7 +44,6 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
     TopSliceAxisMaskConfig,  # noqa: F401
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
     WeightInformedScoreAxisMaskConfig,  # noqa: F401
     WeightNormalizationConfig,  # noqa: F401
@@ -1270,10 +1273,10 @@ GENERATOR_DEPTH: Annotated[
     int,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = 3
-WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions,
+WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
-] = WeightDecayScheduleOptions.DISABLED
+] = None
 WEIGHT_DECAY_RATE: Annotated[
     float,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
@@ -1363,10 +1366,10 @@ BIAS_OPTION: Annotated[
     BiasOption | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = None
-BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions,
+BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
-] = WeightDecayScheduleOptions.DISABLED
+] = None
 BIAS_DECAY_RATE: Annotated[
     float,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,

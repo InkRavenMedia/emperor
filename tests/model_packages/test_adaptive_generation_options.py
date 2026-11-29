@@ -32,7 +32,6 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     SumGroupingConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -184,7 +183,7 @@ def test_callable_generation_records_keep_their_selected_mixture():
         MatrixWeightsMixtureConfig,
         generation=CallableWeight(num_experts=3),
         generator_depth=1,
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
+        decay_option=None,
         decay_rate=0.0,
         decay_warmup_batches=0,
         normalization_option=WeightNormalizationOptions.DISABLED,
@@ -194,7 +193,7 @@ def test_callable_generation_records_keep_their_selected_mixture():
     bias = parameters.build_bias_config(
         MatrixBiasMixtureConfig,
         generation=mixture,
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
+        decay_option=None,
         decay_rate=0.0,
         decay_warmup_batches=0,
         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_ONE,

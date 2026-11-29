@@ -3,9 +3,9 @@ from typing import TypedDict
 
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
 )
 from emperor.halting import (
@@ -159,7 +159,7 @@ class PresetValues(TypedDict, total=False):
     stack_halting_flag: bool
     stack_residual_connection_option: type[ResidualConfig] | None
     weight_decay_rate: float
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_option: type[DynamicWeightConfig] | None

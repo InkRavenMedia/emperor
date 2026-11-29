@@ -11,16 +11,19 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
+    DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,  # noqa: F401
     GeneratorDynamicBiasConfig,  # noqa: F401
     GroupingConfig,
     HypernetworkDynamicWeightConfig,  # noqa: F401
     LayeredWeightedBankDynamicWeightConfig,  # noqa: F401
+    LinearDecayConfig,  # noqa: F401
     LowRankDynamicWeightConfig,  # noqa: F401
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
@@ -28,6 +31,7 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
+    MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
@@ -38,7 +42,6 @@ from emperor.augmentations.adaptive_parameters import (
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
     TopSliceAxisMaskConfig,  # noqa: F401
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
     WeightInformedScoreAxisMaskConfig,  # noqa: F401
     WeightNormalizationOptions,
@@ -485,9 +488,7 @@ _weight_generator = Section(("Weight Generator Options",))
 WEIGHT_OPTION_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_OPTION: Annotated[type[DynamicWeightConfig] | None, _weight_generator] = None
 GENERATOR_DEPTH: Annotated[int, _weight_generator] = 3
-WEIGHT_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _weight_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _weight_generator] = None
 WEIGHT_DECAY_RATE: Annotated[float, _weight_generator] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _weight_generator] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
@@ -544,9 +545,7 @@ _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the bias-specific parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
 BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
-BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _bias_generator] = None
 BIAS_DECAY_RATE: Annotated[float, _bias_generator] = 0.0
 BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _bias_generator] = 0
 BIAS_BANK_EXPANSION_FACTOR: Annotated[BankExpansionFactorOptions, _bias_generator] = (
@@ -688,9 +687,9 @@ INPUT_LAYER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _input_boundary_model
 ] = None
 INPUT_LAYER_GENERATOR_DEPTH: Annotated[int, _input_boundary_model] = GENERATOR_DEPTH
-INPUT_LAYER_WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _input_boundary_model
-] = WEIGHT_DECAY_SCHEDULE
+INPUT_LAYER_WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _input_boundary_model
+] = WEIGHT_DECAY_OPTION
 INPUT_LAYER_WEIGHT_DECAY_RATE: Annotated[float, _input_boundary_model] = (
     WEIGHT_DECAY_RATE
 )
@@ -711,9 +710,9 @@ INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
 ] = WEIGHT_BANK_EXPANSION_FACTOR
 # Input boundary dynamic bias options.
 INPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _input_boundary_model] = None
-INPUT_LAYER_BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _input_boundary_model
-] = BIAS_DECAY_SCHEDULE
+INPUT_LAYER_BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _input_boundary_model
+] = BIAS_DECAY_OPTION
 INPUT_LAYER_BIAS_DECAY_RATE: Annotated[float, _input_boundary_model] = BIAS_DECAY_RATE
 INPUT_LAYER_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _input_boundary_model] = (
     BIAS_DECAY_WARMUP_BATCHES
@@ -747,9 +746,9 @@ OUTPUT_LAYER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _output_boundary_model
 ] = None
 OUTPUT_LAYER_GENERATOR_DEPTH: Annotated[int, _output_boundary_model] = GENERATOR_DEPTH
-OUTPUT_LAYER_WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _output_boundary_model
-] = WEIGHT_DECAY_SCHEDULE
+OUTPUT_LAYER_WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _output_boundary_model
+] = WEIGHT_DECAY_OPTION
 OUTPUT_LAYER_WEIGHT_DECAY_RATE: Annotated[float, _output_boundary_model] = (
     WEIGHT_DECAY_RATE
 )
@@ -770,9 +769,9 @@ OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
 ] = WEIGHT_BANK_EXPANSION_FACTOR
 # Output boundary dynamic bias options.
 OUTPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _output_boundary_model] = None
-OUTPUT_LAYER_BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _output_boundary_model
-] = BIAS_DECAY_SCHEDULE
+OUTPUT_LAYER_BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _output_boundary_model
+] = BIAS_DECAY_OPTION
 OUTPUT_LAYER_BIAS_DECAY_RATE: Annotated[float, _output_boundary_model] = BIAS_DECAY_RATE
 OUTPUT_LAYER_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _output_boundary_model] = (
     BIAS_DECAY_WARMUP_BATCHES

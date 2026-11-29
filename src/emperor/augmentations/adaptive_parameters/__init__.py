@@ -16,10 +16,12 @@ from emperor.augmentations.adaptive_parameters._config import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
 )
-from emperor.augmentations.adaptive_parameters._decay.options import (
-    WeightDecayScheduleOptions,
+from emperor.augmentations.adaptive_parameters._decay.config import (
+    DecayConfig,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 )
-from emperor.augmentations.adaptive_parameters._decay.policy import DecayPolicy
 from emperor.augmentations.adaptive_parameters._diagonals.config import (
     AntiDynamicDiagonalConfig,
     CombinedDynamicDiagonalConfig,
@@ -85,7 +87,10 @@ from emperor.augmentations.adaptive_parameters.monitoring import (
 __all__ = (
     "DepthMappingHandlerConfig",
     "DepthMappingLayerStack",
-    "DecayPolicy",
+    "DecayConfig",
+    "ExponentialDecayConfig",
+    "LinearDecayConfig",
+    "MultiplicativeDecayConfig",
     "WeightNormalizationPolicy",
     "WeightNormalizationConfig",
     "MatrixWeightsMixtureConfig",
@@ -130,7 +135,6 @@ __all__ = (
     "DiagonalAxisMaskConfig",
     "BankExpansionFactorOptions",
     "MaskDimensionOptions",
-    "WeightDecayScheduleOptions",
     "WeightNormalizationOptions",
     "WeightNormalizationPositionOptions",
     "AdaptiveParameterGroupingScopeOptions",

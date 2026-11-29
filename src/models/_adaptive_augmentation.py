@@ -5,12 +5,12 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
     MatrixBiasMixtureConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -24,9 +24,6 @@ from models._adaptive_generator_stack import (
 )
 from models._adaptive_parameters import (
     BiasOption,
-    MaskOptions as MaskSettings,
-)
-from models._adaptive_parameters import (
     MixtureGeneration,
     WeightGeneration,
     build_bias_config,
@@ -34,6 +31,9 @@ from models._adaptive_parameters import (
     build_mask_config,
     build_weight_config,
     resolve_enabled_adaptive_parameter_option,
+)
+from models._adaptive_parameters import (
+    MaskOptions as MaskSettings,
 )
 
 
@@ -43,7 +43,7 @@ class _AdaptiveParameter(Protocol):
 
 
 class _DecaySettings(_AdaptiveParameter, Protocol):
-    decay_schedule: Final[WeightDecayScheduleOptions]
+    decay_option: Final[type[DecayConfig] | None]
     decay_rate: Final[float]
     decay_warmup_batches: Final[int]
     bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -132,7 +132,7 @@ class AdaptiveAugmentationFactory:
             weight_option,
             generation=weight_generation,
             generator_depth=options.generator_depth,
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=(options.decay_warmup_batches),
             normalization_option=(options.normalization_option),
@@ -165,7 +165,7 @@ class AdaptiveAugmentationFactory:
         bias_config = build_bias_config(
             bias_option,
             generation=bias_generation,
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=(options.decay_warmup_batches),
             bank_expansion_factor=(options.bank_expansion_factor),

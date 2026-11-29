@@ -1,7 +1,7 @@
 import torch
 from torch import Tensor
 
-from emperor.augmentations.adaptive_parameters._decay.policy import DecayPolicy
+from emperor.augmentations.adaptive_parameters._decay.base import DecayAbstract
 from emperor.augmentations.adaptive_parameters._weights.config import (
     DynamicWeightConfig,
     MatrixWeightsMixtureConfig,
@@ -34,8 +34,17 @@ class DynamicWeightAbstract(Module):
         self.input_dim = self.cfg.input_dim
         self.output_dim = self.cfg.output_dim
         self.normalization_config = self.cfg.normalization_config
-        self._decay_policy = DecayPolicy(self.cfg)
+        self._decay_policy = self.__init_decay_policy()
         self.__init_depth_and_normalization()
+
+    def get_auxiliary_loss(self) -> Tensor | None:
+        return None
+
+    def __init_decay_policy(self) -> DecayAbstract | None:
+        decay_config = self.cfg.decay_config
+        if decay_config is None:
+            return None
+        return decay_config.build()
 
     def __init_depth_and_normalization(self) -> None:
         if not isinstance(self.cfg, MatrixWeightsMixtureConfig):
@@ -47,9 +56,6 @@ class DynamicWeightAbstract(Module):
             return None
         overrides = WeightNormalizationConfig(generator_depth=self.generator_depth)
         return self.normalization_config.build(overrides)
-
-    def get_auxiliary_loss(self) -> Tensor | None:
-        return None
 
     def _init_model(
         self, overrides: "DepthMappingHandlerConfig"
@@ -101,4 +107,6 @@ class DynamicWeightAbstract(Module):
         return self.normalization_policy(vectors)
 
     def _maybe_apply_weight_decay(self, weight_params: Tensor) -> Tensor:
+        if self._decay_policy is None:
+            return weight_params
         return self._decay_policy(weight_params)

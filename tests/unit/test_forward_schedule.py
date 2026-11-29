@@ -5,10 +5,11 @@ from contextlib import nullcontext
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
-    AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 )
-from emperor.augmentations.adaptive_parameters._decay import DecayPolicy
+from emperor.augmentations.adaptive_parameters._decay.base import DecayAbstract
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
 from emperor.nn import (
     ForwardSchedule,
@@ -16,18 +17,10 @@ from emperor.nn import (
     grouped_forward_calls,
     once_per_recurrent_run,
 )
-from emperor.layers import ActivationOptions
 
 
-def decay_policy(schedule=WeightDecayScheduleOptions.EXPONENTIAL, warmup=0):
-    return DecayPolicy(
-        AdditiveDynamicBiasConfig(
-            gate_activation=ActivationOptions.DISABLED,
-            decay_schedule=schedule,
-            decay_rate=0.1,
-            decay_warmup_batches=warmup,
-        )
-    )
+def decay_policy(config_type=ExponentialDecayConfig, warmup=0):
+    return config_type(decay_rate=0.1, decay_warmup_batches=warmup).build()
 
 
 class ForwardScheduleTests(unittest.TestCase):
@@ -66,7 +59,7 @@ class ForwardScheduleTests(unittest.TestCase):
             freeze_forward_schedules,
         ):
             with context():
-                for counter in ("decay_step", WeightDecayScheduleOptions.EXPONENTIAL):
+                for counter in ("decay_step", ExponentialDecayConfig):
                     for access, arguments in accesses:
                         with self.subTest(
                             context=context.__name__,
@@ -111,9 +104,9 @@ class ForwardScheduleTests(unittest.TestCase):
 
     def test_groups_replay_native_calls_and_commit_only_one_progression(self):
         for option in (
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            WeightDecayScheduleOptions.LINEAR,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            ExponentialDecayConfig,
+            LinearDecayConfig,
+            MultiplicativeDecayConfig,
         ):
             with self.subTest(schedule=option):
                 schedule = decay_policy(option, warmup=1)
@@ -188,8 +181,7 @@ class ForwardScheduleTests(unittest.TestCase):
 
         block = adaptive_stack(2, 2)
         decay = block.layer_config.layer_model_config.adaptive_augmentation_config.bias_config
-        decay.decay_schedule = WeightDecayScheduleOptions.EXPONENTIAL
-        decay.decay_rate = 0.2
+        decay.decay_config = ExponentialDecayConfig(0.2)
         config = RecurrentLayerConfig(
             recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
             recurrent_normalization=NormalizationOptions.LAYER_NORM,
@@ -227,7 +219,7 @@ class ForwardScheduleTests(unittest.TestCase):
                 policy = next(
                     module
                     for module in model.modules()
-                    if isinstance(module, DecayPolicy)
+                    if isinstance(module, DecayAbstract)
                 )
                 policy.decay_step.fill_(2)
                 factors = []
@@ -260,9 +252,9 @@ class ForwardScheduleTests(unittest.TestCase):
 
     def test_recurrent_scope_warmup_and_decay_are_independent_of_length_groups(self):
         for option in (
-            WeightDecayScheduleOptions.EXPONENTIAL,
-            WeightDecayScheduleOptions.LINEAR,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
+            ExponentialDecayConfig,
+            LinearDecayConfig,
+            MultiplicativeDecayConfig,
         ):
             with self.subTest(schedule=option):
                 policy = decay_policy(option, warmup=1)
@@ -291,8 +283,7 @@ class ForwardScheduleTests(unittest.TestCase):
 
         block = adaptive_stack(2, 2)
         decay = block.layer_config.layer_model_config.adaptive_augmentation_config.bias_config
-        decay.decay_schedule = WeightDecayScheduleOptions.LINEAR
-        decay.decay_rate = 0.1
+        decay.decay_config = LinearDecayConfig(0.1)
         model = RecurrentLayerConfig(
             recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
             recurrent_normalization=NormalizationOptions.LAYER_NORM,
@@ -305,7 +296,7 @@ class ForwardScheduleTests(unittest.TestCase):
             block_config=block,
         ).build()
         policy = next(
-            module for module in model.modules() if isinstance(module, DecayPolicy)
+            module for module in model.modules() if isinstance(module, DecayAbstract)
         )
 
         def fail(module, args, output):

@@ -113,7 +113,7 @@ class WeightNormalizationValidator(ValidatorBase):
 
 
 class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
-    OPTIONAL_FIELDS = {"bank_expansion_factor", "normalization_config"}
+    OPTIONAL_FIELDS = {"bank_expansion_factor", "decay_config", "normalization_config"}
 
     @classmethod
     def validate_generator_stack(cls, config):
@@ -279,6 +279,7 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
 class ModulatedLowRankValidator(DynamicWeightValidator):
     OPTIONAL_FIELDS = {
+        "decay_config",
         "normalization_config",
         "model_config",
         "input_factor_model_config",

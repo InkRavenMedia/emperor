@@ -11,7 +11,6 @@ from emperor.augmentations.adaptive_parameters import (
     MaskDimensionOptions,
     PerAxisScoreMaskConfig,
     StandardDynamicDiagonalConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -59,9 +58,7 @@ def bias_linear(grouping_config=None):
             grouping_config=grouping_config,
             bias_config=AdditiveDynamicBiasConfig(
                 gate_activation=ActivationOptions.DISABLED,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack_config(2, 2),
             ),
         ),
@@ -107,9 +104,7 @@ def combined_linear():
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=generator_config,
                 ),
                 diagonal_config=StandardDynamicDiagonalConfig(
@@ -121,9 +116,7 @@ def combined_linear():
                     gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=generator_config,
                 ),
                 mask_config=PerAxisScoreMaskConfig(

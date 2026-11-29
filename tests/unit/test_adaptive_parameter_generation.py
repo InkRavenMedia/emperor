@@ -4,8 +4,10 @@ import pytest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
+    ExponentialDecayConfig,
+    LinearDecayConfig,
     LowRankFactorSourceOptions,
-    WeightDecayScheduleOptions,
+    MultiplicativeDecayConfig,
     WeightNormalizationOptions,
 )
 from emperor.layers import Layer, LayerStack
@@ -206,7 +208,7 @@ def test_normalization_precedes_rank_coefficients_on_feature_axes(
         torch.testing.assert_close(actual_gradient, expected_gradient)
 
 
-@pytest.mark.parametrize("schedule", list(WeightDecayScheduleOptions))
+@pytest.mark.parametrize("schedule", (None, ExponentialDecayConfig, LinearDecayConfig, MultiplicativeDecayConfig))
 @pytest.mark.parametrize("normalization", list(WeightNormalizationOptions))
 def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
     schedule, normalization
@@ -216,7 +218,7 @@ def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
     from emperor.augmentations.adaptive_parameters import LowRankDynamicWeightConfig
 
     config = modulated_config(
-        normalization_option=normalization, decay_schedule=schedule, decay_rate=0.1
+        normalization_option=normalization, decay_config=(schedule(0.1) if schedule is not None else None)
     )
     current = config.build().double()
     with torch.no_grad():

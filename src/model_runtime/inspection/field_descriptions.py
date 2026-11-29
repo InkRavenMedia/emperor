@@ -62,6 +62,18 @@ class _Rule(Enum):
         "Chooses where layer normalization is applied in the {context}. This "
         "changes training stability and the ordering of stack operations."
     )
+    DECAY_OPTION = _DescriptionRule(
+        "Selects linear, exponential, or multiplicative decay for the base "
+        "adaptive parameter. Leave this unset to keep its full scale."
+    )
+    DECAY_RATE = _DescriptionRule(
+        "Sets the positive rate for an enabled decay schedule. Linear and "
+        "multiplicative decay require a rate below 1."
+    )
+    DECAY_WARMUP = _DescriptionRule(
+        "Sets how many training forwards keep the base parameter at its full "
+        "scale before decay starts."
+    )
     ACTIVATION = _DescriptionRule(
         "Selects the nonlinearity used by the {context}. The activation affects "
         "gradient flow and model expressiveness."
@@ -113,6 +125,9 @@ _SUFFIX_DESCRIPTION_RULES = (
     ("_DROPOUT_PROBABILITY", _Rule.DROPOUT),
     ("_DROPOUT", _Rule.DROPOUT),
     ("_LAYER_NORM_POSITION", _Rule.LAYER_NORM),
+    ("_DECAY_OPTION", _Rule.DECAY_OPTION),
+    ("_DECAY_RATE", _Rule.DECAY_RATE),
+    ("_DECAY_WARMUP_BATCHES", _Rule.DECAY_WARMUP),
     ("_ACTIVATION", _Rule.ACTIVATION),
     ("_OPTION", _Rule.OPTION),
     ("_THRESHOLD", _Rule.THRESHOLD),

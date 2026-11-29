@@ -9,8 +9,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
     SingleModelDynamicWeightConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.config import ConfigBase
 from emperor.layers import (
@@ -36,7 +38,19 @@ def declare_projection_model_defaults(namespace: dict[str, Any]) -> None:
     """Place model controls beside each component's existing model config."""
     annotations = namespace.setdefault("__annotations__", {})
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
+    object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
+    decay_types = {
+        config_type.__name__: config_type
+        for config_type in (
+            ExponentialDecayConfig,
+            LinearDecayConfig,
+            MultiplicativeDecayConfig,
+        )
+    }
     for owner in tuple(namespace):
+        if owner.endswith("SEQUENCE_EXPANSION_MODEL_CONFIG"):
+            object_types.setdefault(owner, {}).update(decay_types)
+            continue
         if not owner.endswith(
             (
                 "ATTN_SOURCE_MEMORY_MODEL_CONFIG",
@@ -44,6 +58,7 @@ def declare_projection_model_defaults(namespace: dict[str, Any]) -> None:
             )
         ):
             continue
+        object_types.setdefault(owner, {}).update(decay_types)
         prefix = owner.removesuffix("_CONFIG")
         for suffix, annotation in (
             ("OPTION", ProjectionModelOptions | None),
@@ -90,9 +105,6 @@ def default_adaptive_projection(
         augmentation = AdaptiveParameterAugmentationConfig(
             bias_config=AdditiveDynamicBiasConfig(
                 gate_activation=ActivationOptions.DISABLED,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
                 model_config=generator,
             ),
         )
@@ -100,9 +112,6 @@ def default_adaptive_projection(
         augmentation = AdaptiveParameterAugmentationConfig(
             weight_config=SingleModelDynamicWeightConfig(
                 generator_depth=1,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
                 model_config=generator,
             ),
         )

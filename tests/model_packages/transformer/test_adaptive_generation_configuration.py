@@ -6,10 +6,12 @@ import torch
 from emperor.augmentations.adaptive_parameters import (
     BroadcastSumDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
     LowRankFactorSourceOptions,
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
-    WeightDecayScheduleOptions,
+    MultiplicativeDecayConfig,
     WeightNormalizationOptions,
 )
 from models.catalog import model_package
@@ -76,10 +78,10 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
                 else WeightNormalizationOptions.DISABLED
             ),
             weight_mixture_num_experts=3,
-            weight_decay_schedule=WeightDecayScheduleOptions.LINEAR,
+            weight_decay_option=LinearDecayConfig,
             weight_decay_rate=0.25,
             weight_decay_warmup_batches=2,
-            bias_decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
+            bias_decay_option=MultiplicativeDecayConfig,
             bias_decay_rate=0.5,
             bias_decay_warmup_batches=1,
             weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
@@ -116,11 +118,11 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
             assert weights.input_factor is not None and weights.output_factor is None
             assert weights.coefficient_model.hidden_dim == 5
             assert weights.coefficient_model.output_dim == weights.rank
-        assert weights.cfg.decay_schedule is WeightDecayScheduleOptions.LINEAR
-        assert weights.cfg.decay_rate == 0.25 and weights.cfg.decay_warmup_batches == 2
         biases = layer.adaptive_behaviour.bias_model
-        assert biases.cfg.decay_schedule is WeightDecayScheduleOptions.MULTIPLICATIVE
-        assert biases.cfg.decay_rate == 0.5 and biases.cfg.decay_warmup_batches == 1
+        assert weights.cfg.decay_config == LinearDecayConfig(0.25, 2)
+        assert biases.cfg.decay_config == MultiplicativeDecayConfig(0.5, 1)
+        assert type(weights._decay_policy) is LinearDecayConfig().registry_owner()
+        assert type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
         assert layer.weight_params is not None and layer.bias_params is not None
         output = layer(torch.randn(2, layer.input_dim))
         assert output.shape == (2, layer.output_dim)
@@ -159,10 +161,10 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         attn_num_heads=2,
         ff_stack_hidden_dim=4,
         dropout_probability=0.0,
-        weight_decay_schedule=WeightDecayScheduleOptions.LINEAR,
+        weight_decay_option=LinearDecayConfig,
         weight_decay_rate=0.25,
         weight_decay_warmup_batches=2,
-        bias_decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
+        bias_decay_option=MultiplicativeDecayConfig,
         bias_decay_rate=0.5,
         bias_decay_warmup_batches=1,
         weight_option_flag=True,
@@ -197,10 +199,10 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
     for layer in layers:
         weights = layer.adaptive_behaviour.weight_model
         biases = layer.adaptive_behaviour.bias_model
-        assert weights.cfg.decay_schedule is WeightDecayScheduleOptions.LINEAR
-        assert weights.cfg.decay_rate == 0.25 and weights.cfg.decay_warmup_batches == 2
-        assert biases.cfg.decay_schedule is WeightDecayScheduleOptions.MULTIPLICATIVE
-        assert biases.cfg.decay_rate == 0.5 and biases.cfg.decay_warmup_batches == 1
+        assert weights.cfg.decay_config == LinearDecayConfig(0.25, 2)
+        assert biases.cfg.decay_config == MultiplicativeDecayConfig(0.5, 1)
+        assert type(weights._decay_policy) is LinearDecayConfig().registry_owner()
+        assert type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
     assert all(
         isinstance(
             m.adaptive_behaviour.weight_model,
@@ -259,7 +261,7 @@ def test_broadcast_sum_projection_selection_remains_local(key, prefix):
             prefix + "weight_option": BroadcastSumDynamicWeightConfig,
             prefix + "weight_normalization_option": WeightNormalizationOptions.RMS,
             prefix + "generator_depth": 5,
-            prefix + "weight_decay_schedule": WeightDecayScheduleOptions.EXPONENTIAL,
+            prefix + "weight_decay_option": ExponentialDecayConfig,
             prefix + "weight_decay_rate": 0.1,
         }
     )
@@ -267,7 +269,7 @@ def test_broadcast_sum_projection_selection_remains_local(key, prefix):
     assert projection.weight_option is BroadcastSumDynamicWeightConfig
     assert projection.weight_normalization_option is WeightNormalizationOptions.RMS
     assert projection.generator_depth == 5
-    assert projection.weight_decay_schedule is WeightDecayScheduleOptions.EXPONENTIAL
+    assert projection.weight_decay_option is ExponentialDecayConfig
     assert projection.weight_decay_rate == 0.1
     assert (
         runtime.encoder_feed_forward_adaptive_options.weight_option

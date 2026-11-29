@@ -14,16 +14,19 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
+    DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
     DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,  # noqa: F401
     GeneratorDynamicBiasConfig,  # noqa: F401
     GroupingConfig,
     HypernetworkDynamicWeightConfig,  # noqa: F401
     LayeredWeightedBankDynamicWeightConfig,  # noqa: F401
+    LinearDecayConfig,  # noqa: F401
     LowRankDynamicWeightConfig,  # noqa: F401
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
@@ -31,6 +34,7 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
+    MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
@@ -41,7 +45,6 @@ from emperor.augmentations.adaptive_parameters import (
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
     TopSliceAxisMaskConfig,  # noqa: F401
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
     WeightInformedScoreAxisMaskConfig,  # noqa: F401
     WeightNormalizationConfig,  # noqa: F401
@@ -517,9 +520,7 @@ _weight_generator = Section(("Weight Generator Options",))
 WEIGHT_OPTION_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_OPTION: Annotated[type[DynamicWeightConfig] | None, _weight_generator] = None
 GENERATOR_DEPTH: Annotated[int, _weight_generator] = 3
-WEIGHT_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _weight_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _weight_generator] = None
 WEIGHT_DECAY_RATE: Annotated[float, _weight_generator] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _weight_generator] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
@@ -575,9 +576,7 @@ _bias_generator = Section(("Bias Generator Options",))
 # If `BIAS_OPTION_FLAG` is False, the bias-specific parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
 BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
-BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _bias_generator] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _bias_generator] = None
 BIAS_DECAY_RATE: Annotated[float, _bias_generator] = 0.0
 BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _bias_generator] = 0
 BIAS_BANK_EXPANSION_FACTOR: Annotated[BankExpansionFactorOptions, _bias_generator] = (
@@ -787,9 +786,9 @@ ATTN_WEIGHT_OPTION: Annotated[
 ATTN_GENERATOR_DEPTH: Annotated[int, _attention_projection_adaptive_weight] = (
     GENERATOR_DEPTH
 )
-ATTN_WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _attention_projection_adaptive_weight
-] = WEIGHT_DECAY_SCHEDULE
+ATTN_WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _attention_projection_adaptive_weight
+] = WEIGHT_DECAY_OPTION
 ATTN_WEIGHT_DECAY_RATE: Annotated[float, _attention_projection_adaptive_weight] = (
     WEIGHT_DECAY_RATE
 )
@@ -865,9 +864,9 @@ ATTN_BIAS_OPTION_FLAG: Annotated[bool, _attention_projection_adaptive_bias] = (
 ATTN_BIAS_OPTION: Annotated[BiasOption | None, _attention_projection_adaptive_bias] = (
     BIAS_OPTION
 )
-ATTN_BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _attention_projection_adaptive_bias
-] = BIAS_DECAY_SCHEDULE
+ATTN_BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _attention_projection_adaptive_bias
+] = BIAS_DECAY_OPTION
 ATTN_BIAS_DECAY_RATE: Annotated[float, _attention_projection_adaptive_bias] = (
     BIAS_DECAY_RATE
 )
@@ -1403,9 +1402,9 @@ FF_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _feed_forward_adaptive_weight
 ] = WEIGHT_OPTION
 FF_GENERATOR_DEPTH: Annotated[int, _feed_forward_adaptive_weight] = GENERATOR_DEPTH
-FF_WEIGHT_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _feed_forward_adaptive_weight
-] = WEIGHT_DECAY_SCHEDULE
+FF_WEIGHT_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _feed_forward_adaptive_weight
+] = WEIGHT_DECAY_OPTION
 FF_WEIGHT_DECAY_RATE: Annotated[float, _feed_forward_adaptive_weight] = (
     WEIGHT_DECAY_RATE
 )
@@ -1475,9 +1474,9 @@ _feed_forward_adaptive_bias = _feed_forward_stack.child(
 )
 FF_BIAS_OPTION_FLAG: Annotated[bool, _feed_forward_adaptive_bias] = BIAS_OPTION_FLAG
 FF_BIAS_OPTION: Annotated[BiasOption | None, _feed_forward_adaptive_bias] = BIAS_OPTION
-FF_BIAS_DECAY_SCHEDULE: Annotated[
-    WeightDecayScheduleOptions, _feed_forward_adaptive_bias
-] = BIAS_DECAY_SCHEDULE
+FF_BIAS_DECAY_OPTION: Annotated[
+    type[DecayConfig] | None, _feed_forward_adaptive_bias
+] = BIAS_DECAY_OPTION
 FF_BIAS_DECAY_RATE: Annotated[float, _feed_forward_adaptive_bias] = BIAS_DECAY_RATE
 FF_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _feed_forward_adaptive_bias] = (
     BIAS_DECAY_WARMUP_BATCHES

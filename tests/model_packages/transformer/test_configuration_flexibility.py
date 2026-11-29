@@ -4,12 +4,12 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
     BankExpansionFactorOptions,
+    LinearDecayConfig,
     MaskDimensionOptions,
     SingleModelDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -225,7 +225,7 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
                 f"{prefix}group_count": 2,
                 f"{prefix}weight_option": SingleModelDynamicWeightConfig,
                 f"{prefix}generator_depth": 3,
-                f"{prefix}weight_decay_schedule": (WeightDecayScheduleOptions.LINEAR),
+                f"{prefix}weight_decay_option": (LinearDecayConfig),
                 f"{prefix}weight_decay_rate": 0.2,
                 f"{prefix}weight_decay_warmup_batches": 7,
                 f"{prefix}weight_normalization_option": (
@@ -319,12 +319,10 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
                     augmentation.weight_config.generator_depth,
                     3,
                 )
-                self.assertIs(
-                    augmentation.weight_config.decay_schedule,
-                    WeightDecayScheduleOptions.LINEAR,
+                self.assertEqual(
+                    augmentation.weight_config.decay_config,
+                    LinearDecayConfig(decay_rate=0.2, decay_warmup_batches=7),
                 )
-                self.assertEqual(augmentation.weight_config.decay_rate, 0.2)
-                self.assertEqual(augmentation.weight_config.decay_warmup_batches, 7)
                 self.assertIs(
                     augmentation.weight_config.normalization_config.normalization_option,
                     WeightNormalizationOptions.CLAMP,

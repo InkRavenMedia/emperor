@@ -1,8 +1,8 @@
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
+    DecayConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -25,7 +25,7 @@ def build_weight_config(
     *,
     generation: WeightGenerationConfig | None = None,
     generator_depth: int,
-    decay_schedule: WeightDecayScheduleOptions,
+    decay_option: type[DecayConfig] | None,
     decay_rate: float,
     decay_warmup_batches: int,
     normalization_option: WeightNormalizationOptions,
@@ -43,7 +43,7 @@ def build_weight_config(
         weight_option,
         generation=generation,
         generator_depth=generator_depth,
-        decay_schedule=decay_schedule,
+        decay_option=decay_option,
         decay_rate=decay_rate,
         decay_warmup_batches=decay_warmup_batches,
         normalization_option=normalization_option,

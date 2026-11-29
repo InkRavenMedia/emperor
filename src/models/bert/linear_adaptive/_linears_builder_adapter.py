@@ -40,7 +40,7 @@ _HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP = {
     "weight_normalization_option": "normalization_option",
     "weight_normalization_learnable_scale_flag": "normalization_learnable_scale_flag",
     "weight_normalization_position_option": "normalization_position_option",
-    "weight_decay_schedule": "decay_schedule",
+    "weight_decay_option": "decay_option",
     "weight_decay_rate": "decay_rate",
     "weight_decay_warmup_batches": "decay_warmup_batches",
     "weight_bank_expansion_factor": "bank_expansion_factor",
@@ -48,7 +48,7 @@ _HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP = {
 _HIDDEN_ADAPTIVE_BIAS_FIELD_MAP = {
     "bias_option_flag": "option_flag",
     "bias_option": "option",
-    "bias_decay_schedule": "decay_schedule",
+    "bias_decay_option": "decay_option",
     "bias_decay_rate": "decay_rate",
     "bias_decay_warmup_batches": "decay_warmup_batches",
     "bias_bank_expansion_factor": "bank_expansion_factor",

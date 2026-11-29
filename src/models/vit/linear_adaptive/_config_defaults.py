@@ -583,7 +583,7 @@ def hidden_adaptive_weight_options(
             normalization_position_option=(
                 config.ATTN_WEIGHT_NORMALIZATION_POSITION_OPTION
             ),
-            decay_schedule=config.ATTN_WEIGHT_DECAY_SCHEDULE,
+            decay_option=config.ATTN_WEIGHT_DECAY_OPTION,
             decay_rate=config.ATTN_WEIGHT_DECAY_RATE,
             decay_warmup_batches=config.ATTN_WEIGHT_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.ATTN_WEIGHT_BANK_EXPANSION_FACTOR,
@@ -601,7 +601,7 @@ def hidden_adaptive_weight_options(
             normalization_position_option=(
                 config.FF_WEIGHT_NORMALIZATION_POSITION_OPTION
             ),
-            decay_schedule=config.FF_WEIGHT_DECAY_SCHEDULE,
+            decay_option=config.FF_WEIGHT_DECAY_OPTION,
             decay_rate=config.FF_WEIGHT_DECAY_RATE,
             decay_warmup_batches=config.FF_WEIGHT_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.FF_WEIGHT_BANK_EXPANSION_FACTOR,
@@ -616,7 +616,7 @@ def hidden_adaptive_weight_options(
         normalization_option=config.WEIGHT_NORMALIZATION_OPTION,
         normalization_learnable_scale_flag=config.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
         normalization_position_option=(config.WEIGHT_NORMALIZATION_POSITION_OPTION),
-        decay_schedule=config.WEIGHT_DECAY_SCHEDULE,
+        decay_option=config.WEIGHT_DECAY_OPTION,
         decay_rate=config.WEIGHT_DECAY_RATE,
         decay_warmup_batches=config.WEIGHT_DECAY_WARMUP_BATCHES,
         bank_expansion_factor=config.WEIGHT_BANK_EXPANSION_FACTOR,
@@ -634,7 +634,7 @@ def hidden_adaptive_bias_options(
         return HiddenAdaptiveBiasOptions(
             option_flag=config.ATTN_BIAS_OPTION_FLAG,
             option=config.ATTN_BIAS_OPTION,
-            decay_schedule=config.ATTN_BIAS_DECAY_SCHEDULE,
+            decay_option=config.ATTN_BIAS_DECAY_OPTION,
             decay_rate=config.ATTN_BIAS_DECAY_RATE,
             decay_warmup_batches=config.ATTN_BIAS_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.ATTN_BIAS_BANK_EXPANSION_FACTOR,
@@ -646,7 +646,7 @@ def hidden_adaptive_bias_options(
         return HiddenAdaptiveBiasOptions(
             option_flag=config.FF_BIAS_OPTION_FLAG,
             option=config.FF_BIAS_OPTION,
-            decay_schedule=config.FF_BIAS_DECAY_SCHEDULE,
+            decay_option=config.FF_BIAS_DECAY_OPTION,
             decay_rate=config.FF_BIAS_DECAY_RATE,
             decay_warmup_batches=config.FF_BIAS_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.FF_BIAS_BANK_EXPANSION_FACTOR,
@@ -657,7 +657,7 @@ def hidden_adaptive_bias_options(
     return HiddenAdaptiveBiasOptions(
         option_flag=config.BIAS_OPTION_FLAG,
         option=config.BIAS_OPTION,
-        decay_schedule=config.BIAS_DECAY_SCHEDULE,
+        decay_option=config.BIAS_DECAY_OPTION,
         decay_rate=config.BIAS_DECAY_RATE,
         decay_warmup_batches=config.BIAS_DECAY_WARMUP_BATCHES,
         bank_expansion_factor=config.BIAS_BANK_EXPANSION_FACTOR,

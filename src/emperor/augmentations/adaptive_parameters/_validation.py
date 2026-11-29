@@ -1,4 +1,3 @@
-import math
 from copy import copy
 from dataclasses import fields
 from typing import TYPE_CHECKING
@@ -6,6 +5,7 @@ from typing import TYPE_CHECKING
 from torch.types import Tensor
 
 from emperor._validation import ValidatorBase
+from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
 from emperor.augmentations.adaptive_parameters._grouping.validation import (
     GroupingValidator,
 )
@@ -148,43 +148,12 @@ class AdaptiveGeneratorValidatorBase:
 
     @staticmethod
     def validate_decay_parameters(cfg) -> None:
-        from emperor.augmentations.adaptive_parameters._decay.options import (
-            WeightDecayScheduleOptions,
-        )
-
-        schedule = cfg.decay_schedule
-        if schedule is None or schedule == WeightDecayScheduleOptions.DISABLED:
+        decay_config = cfg.decay_config
+        if decay_config is None:
             return
-        decay_rate = cfg.decay_rate
-        if decay_rate is None:
-            raise ValueError(
-                f"decay_rate must be greater than 0.0 when decay_schedule is "
-                f"{schedule.name}, received {decay_rate!r}."
-            )
-        if not math.isfinite(decay_rate):
-            raise ValueError(
-                f"decay_rate must be finite when decay_schedule is "
-                f"{schedule.name}, received {decay_rate!r}."
-            )
-        if decay_rate <= 0.0:
-            raise ValueError(
-                f"decay_rate must be greater than 0.0 when decay_schedule is "
-                f"{schedule.name}, received {decay_rate!r}."
-            )
-        bounded_schedules = {
-            WeightDecayScheduleOptions.LINEAR,
-            WeightDecayScheduleOptions.MULTIPLICATIVE,
-        }
-        if schedule in bounded_schedules and decay_rate >= 1.0:
-            raise ValueError(
-                f"decay_rate must be less than 1.0 for {schedule.name}, "
-                f"received {decay_rate!r}."
-            )
-        decay_warmup_batches = cfg.decay_warmup_batches
-        if decay_warmup_batches is not None and decay_warmup_batches < 0:
-            raise ValueError(
-                f"decay_warmup_batches must be >= 0, received {decay_warmup_batches!r}."
-            )
+        if not isinstance(decay_config, DecayConfig):
+            raise TypeError("decay_config must be a DecayConfig instance.")
+        decay_config.registry_owner().VALIDATOR.validate_config(decay_config)
 
     @staticmethod
     def validate_input_batch(model, input_batch) -> None:

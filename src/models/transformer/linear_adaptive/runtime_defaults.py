@@ -358,9 +358,9 @@ def adaptive_options_from_config(
         weight_option_flag=getattr(config_module, f"{prefix}_WEIGHT_OPTION_FLAG"),
         weight_option=getattr(config_module, f"{prefix}_WEIGHT_OPTION"),
         generator_depth=getattr(config_module, f"{prefix}_GENERATOR_DEPTH"),
-        weight_decay_schedule=getattr(
+        weight_decay_option=getattr(
             config_module,
-            f"{prefix}_WEIGHT_DECAY_SCHEDULE",
+            f"{prefix}_WEIGHT_DECAY_OPTION",
         ),
         weight_decay_rate=getattr(config_module, f"{prefix}_WEIGHT_DECAY_RATE"),
         weight_decay_warmup_batches=getattr(
@@ -384,9 +384,9 @@ def adaptive_options_from_config(
         ),
         bias_option_flag=getattr(config_module, f"{prefix}_BIAS_OPTION_FLAG"),
         bias_option=getattr(config_module, f"{prefix}_BIAS_OPTION"),
-        bias_decay_schedule=getattr(
+        bias_decay_option=getattr(
             config_module,
-            f"{prefix}_BIAS_DECAY_SCHEDULE",
+            f"{prefix}_BIAS_DECAY_OPTION",
         ),
         bias_decay_rate=getattr(config_module, f"{prefix}_BIAS_DECAY_RATE"),
         bias_decay_warmup_batches=getattr(

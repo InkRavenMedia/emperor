@@ -13,8 +13,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     BroadcastSumDynamicWeightConfig,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
     MeanGroupingConfig,
-    WeightDecayScheduleOptions,
+    MultiplicativeDecayConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
@@ -39,9 +41,7 @@ def broadcast_config(**overrides):
                 output_dim=3,
                 generator_depth=2,
                 normalization_config=normalization,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=linear_stack_config(2, 3),
             )
             | overrides
@@ -68,9 +68,7 @@ def test_missing_normalization_is_rejected(options):
         input_dim=2,
         output_dim=3,
         generator_depth=2,
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-        decay_rate=0.0,
-        decay_warmup_batches=0,
+        decay_config=None,
         model_config=linear_stack_config(2, 3),
         **options,
     )
@@ -283,10 +281,10 @@ def test_depth_reduction_preserves_outputs_and_both_generator_gradients(
             torch.testing.assert_close(actual.grad, wanted.grad)
 
 
-@pytest.mark.parametrize("schedule", list(WeightDecayScheduleOptions))
-def test_decay_schedules_warmup_eval_and_checkpoint_preserve_generated_update(schedule):
+@pytest.mark.parametrize("schedule", (None, ExponentialDecayConfig, LinearDecayConfig, MultiplicativeDecayConfig))
+def test_decay_options_warmup_eval_and_checkpoint_preserve_generated_update(schedule):
     model = broadcast_config(
-        decay_schedule=schedule, decay_rate=0.25, decay_warmup_batches=2
+        decay_config=(schedule(0.25, 2) if schedule is not None else None)
     ).build()
     assign_two_depth_generators(model)
     inputs = torch.tensor([[1.0, 2.0], [-1.0, 1.0]])
@@ -300,26 +298,30 @@ def test_decay_schedules_warmup_eval_and_checkpoint_preserve_generated_update(sc
 
     def factor(step):
         return {
-            WeightDecayScheduleOptions.DISABLED: 1.0,
-            WeightDecayScheduleOptions.EXPONENTIAL: exp(-0.25 * step),
-            WeightDecayScheduleOptions.LINEAR: max(0.0, 1.0 - 0.25 * step),
-            WeightDecayScheduleOptions.MULTIPLICATIVE: 0.75**step,
+            None: 1.0,
+            ExponentialDecayConfig: exp(-0.25 * step),
+            LinearDecayConfig: max(0.0, 1.0 - 0.25 * step),
+            MultiplicativeDecayConfig: 0.75**step,
         }[schedule]
 
     for step in (0, 0, 0, 1, 2, 3, 4, 5):
         torch.testing.assert_close(
             model(base, inputs), base * factor(step) + expected_update
         )
-    disabled = schedule is WeightDecayScheduleOptions.DISABLED
+    disabled = schedule is None
     policy = model._decay_policy
-    assert policy.warmup_step.item() == (0 if disabled else 2)
-    assert policy.decay_step.item() == (0 if disabled else 6)
+    if disabled:
+        assert policy is None
+    else:
+        assert policy.warmup_step.item() == 2
+        assert policy.decay_step.item() == 6
     model.eval()
     for _ in range(2):
         torch.testing.assert_close(
             model(base, inputs), base * factor(6) + expected_update
         )
-    assert policy.decay_step.item() == (0 if disabled else 6)
+    if policy is not None:
+        assert policy.decay_step.item() == 6
     checkpoint = BytesIO()
     torch.save(model.state_dict(), checkpoint)
     checkpoint.seek(0)
@@ -330,7 +332,10 @@ def test_decay_schedules_warmup_eval_and_checkpoint_preserve_generated_update(sc
     model.train()
     restored.train()
     torch.testing.assert_close(restored(base, inputs), model(base, inputs))
-    assert restored._decay_policy.decay_step.item() == (0 if disabled else 7)
+    if disabled:
+        assert restored._decay_policy is None
+    else:
+        assert restored._decay_policy.decay_step.item() == 7
     torch.testing.assert_close(base, torch.full_like(base, 10.0), rtol=0, atol=0)
 
 
@@ -341,8 +346,7 @@ def test_grouped_rows_share_compact_weights_without_cross_group_gradients():
         bias_flag=False,
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
             weight_config=broadcast_config(
-                decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
-                decay_rate=0.25,
+                decay_config=MultiplicativeDecayConfig(0.25),
             ),
             grouping_config=MeanGroupingConfig(
                 scope=AdaptiveParameterGroupingScopeOptions.ROWS,
@@ -417,7 +421,7 @@ def test_explicit_overrides_and_generator_postprocessing_are_preserved():
         {"generator_depth": 0},
         {"generator_depth": True},
         {"input_dim": 0},
-        {"decay_schedule": WeightDecayScheduleOptions.EXPONENTIAL, "decay_rate": -0.1},
+        {"decay_config": ExponentialDecayConfig(-0.1)},
     ],
 )
 def test_invalid_dimensions_depth_and_decay_keep_standard_validation(overrides):

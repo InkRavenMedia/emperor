@@ -6,10 +6,10 @@ from typing import Final, Protocol
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -21,9 +21,9 @@ from emperor.layers import (
     ResidualConfig,
 )
 from model_runtime.packages._runtime_default_fields import read_optional_stack
+from models._adaptive_parameters import BiasOption
 
 from ._control_options import StackOptions, inherit_if_unset
-from models._adaptive_parameters import BiasOption
 
 
 class AdaptiveSettings(Protocol):
@@ -44,7 +44,7 @@ class AdaptiveSettings(Protocol):
     adaptive_generator_stack_residual_rms_norm_epsilon: Final[float | None]
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     bias_decay_rate: Final[float]
-    bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    bias_decay_option: Final[type[DecayConfig] | None]
     bias_decay_warmup_batches: Final[int]
     bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool]
@@ -60,7 +60,7 @@ class AdaptiveSettings(Protocol):
     row_mask_option: Final[type[AxisMaskConfig] | None]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     weight_decay_rate: Final[float]
-    weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_warmup_batches: Final[int]
     weight_normalization_learnable_scale_flag: Final[bool]
     weight_normalization_option: Final[WeightNormalizationOptions]
@@ -122,7 +122,7 @@ class WeightOptions:
     enabled: bool
     implementation: type[DynamicWeightConfig] | None
     generator_depth: int
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
@@ -136,7 +136,7 @@ class WeightOptions:
 class BiasOptions:
     enabled: bool
     implementation: BiasOption | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -198,7 +198,7 @@ def adaptive_options(runtime: AdaptiveSettings) -> AdaptiveOptions:
             enabled=runtime.weight_option_flag,
             implementation=runtime.weight_option,
             generator_depth=runtime.generator_depth,
-            decay_schedule=runtime.weight_decay_schedule,
+            decay_option=runtime.weight_decay_option,
             decay_rate=runtime.weight_decay_rate,
             decay_warmup_batches=runtime.weight_decay_warmup_batches,
             normalization_option=runtime.weight_normalization_option,
@@ -214,7 +214,7 @@ def adaptive_options(runtime: AdaptiveSettings) -> AdaptiveOptions:
         bias=BiasOptions(
             enabled=runtime.bias_option_flag,
             implementation=runtime.bias_option,
-            decay_schedule=runtime.bias_decay_schedule,
+            decay_option=runtime.bias_decay_option,
             decay_rate=runtime.bias_decay_rate,
             decay_warmup_batches=runtime.bias_decay_warmup_batches,
             bank_expansion_factor=runtime.bias_bank_expansion_factor,
