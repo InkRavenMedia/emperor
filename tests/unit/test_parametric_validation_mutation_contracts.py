@@ -658,7 +658,6 @@ class ParametricValidationMutationContractTests(unittest.TestCase):
         from emperor.augmentations.adaptive_parameters import (
             MatrixBiasMixtureConfig as AdaptiveMatrixBiasMixtureConfig,
         )
-        from emperor.sampler import SamplerConfig
         from support.adaptive_grouping import linear_stack_config
 
         for parametric_bias in (
