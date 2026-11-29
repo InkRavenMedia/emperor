@@ -13,6 +13,7 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
     CombinedDynamicDiagonalConfig,
+    DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,
@@ -37,7 +38,6 @@ from emperor.augmentations.adaptive_parameters import (
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -79,7 +79,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     weight_option_flag: Final[bool]
     weight_option: Final[type[DynamicWeightConfig] | None]
     generator_depth: Final[int]
-    weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_rate: Final[float]
     weight_decay_warmup_batches: Final[int]
     weight_normalization_option: Final[WeightNormalizationOptions]
@@ -87,7 +87,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     bias_option_flag: Final[bool]
     bias_option: Final[BiasOption | None]
-    bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    bias_decay_option: Final[type[DecayConfig] | None]
     bias_decay_rate: Final[float]
     bias_decay_warmup_batches: Final[int]
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -178,7 +178,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             input_factor_model_config=weight_input_factor_model_config,
             output_factor_model_config=weight_output_factor_model_config,
             coefficient_model_config=weight_coefficient_model_config,
-            decay_schedule=options.weight_decay_schedule,
+            decay_option=options.weight_decay_option,
             decay_rate=options.weight_decay_rate,
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
@@ -212,7 +212,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
         bias_inputs = _BiasInputs(
             num_experts=options.bias_mixture_num_experts,
             router_model_config=router_model_config,
-            decay_schedule=options.bias_decay_schedule,
+            decay_option=options.bias_decay_option,
             decay_rate=options.bias_decay_rate,
             decay_warmup_batches=options.bias_decay_warmup_batches,
             bank_expansion_factor=options.bias_bank_expansion_factor,
@@ -287,7 +287,7 @@ class _WeightInputs:
     input_factor_model_config: LayerStackConfig | None
     output_factor_model_config: LayerStackConfig | None
     coefficient_model_config: LayerStackConfig | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
@@ -316,7 +316,7 @@ class _WeightInputs:
             option,
             generation=generation,
             generator_depth=self.generator_depth,
-            decay_schedule=self.decay_schedule,
+            decay_option=self.decay_option,
             decay_rate=self.decay_rate,
             decay_warmup_batches=self.decay_warmup_batches,
             normalization_option=self.normalization_option,
@@ -331,7 +331,7 @@ class _WeightInputs:
 class _BiasInputs:
     num_experts: int | None
     router_model_config: LayerStackConfig | None
-    decay_schedule: WeightDecayScheduleOptions
+    decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
     bank_expansion_factor: BankExpansionFactorOptions
@@ -356,7 +356,7 @@ class _BiasInputs:
         return build_bias_config(
             option,
             generation=generation,
-            decay_schedule=self.decay_schedule,
+            decay_option=self.decay_option,
             decay_rate=self.decay_rate,
             decay_warmup_batches=self.decay_warmup_batches,
             bank_expansion_factor=self.bank_expansion_factor,

@@ -12,7 +12,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -74,9 +73,7 @@ def adaptive_linear_config(
     if adaptive_bias:
         bias_config = AdditiveDynamicBiasConfig(
             gate_activation=ActivationOptions.DISABLED,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             model_config=linear_stack_config(input_dim, output_dim),
         )
     return AdaptiveLinearLayerConfig(

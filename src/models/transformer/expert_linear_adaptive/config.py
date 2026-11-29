@@ -14,16 +14,19 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
+    DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,  # noqa: F401
     GeneratorDynamicBiasConfig,  # noqa: F401
     GroupingConfig,
     HypernetworkDynamicWeightConfig,  # noqa: F401
     LayeredWeightedBankDynamicWeightConfig,  # noqa: F401
+    LinearDecayConfig,  # noqa: F401
     LowRankDynamicWeightConfig,  # noqa: F401
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
@@ -31,6 +34,7 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
+    MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
@@ -41,7 +45,6 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     SumGroupingConfig,  # noqa: F401
     SummaryNormalizationOptions,
     TopSliceAxisMaskConfig,  # noqa: F401
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,  # noqa: F401
     WeightInformedScoreAxisMaskConfig,  # noqa: F401
     WeightNormalizationConfig,  # noqa: F401
@@ -903,9 +906,7 @@ BIAS_MIXTURE_NUM_EXPERTS: Annotated[int | None, _adaptive_parameter] = None
 WEIGHT_OPTION_FLAG: Annotated[bool, _adaptive_parameter] = True
 WEIGHT_OPTION: Annotated[type[DynamicWeightConfig] | None, _adaptive_parameter] = None
 GENERATOR_DEPTH: Annotated[int, _adaptive_parameter] = 1
-WEIGHT_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _adaptive_parameter] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _adaptive_parameter] = None
 WEIGHT_DECAY_RATE: Annotated[float, _adaptive_parameter] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _adaptive_parameter] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
@@ -920,9 +921,7 @@ WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
 ] = BankExpansionFactorOptions.FACTOR_OF_ONE
 BIAS_OPTION_FLAG: Annotated[bool, _adaptive_parameter] = True
 BIAS_OPTION: Annotated[BiasOption | None, _adaptive_parameter] = None
-BIAS_DECAY_SCHEDULE: Annotated[WeightDecayScheduleOptions, _adaptive_parameter] = (
-    WeightDecayScheduleOptions.DISABLED
-)
+BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _adaptive_parameter] = None
 BIAS_DECAY_RATE: Annotated[float, _adaptive_parameter] = 0.0
 BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _adaptive_parameter] = 0
 BIAS_BANK_EXPANSION_FACTOR: Annotated[
@@ -1041,7 +1040,7 @@ _ADAPTIVE_DEFAULT_NAMES: Annotated[dict[str, str], _adaptive_parameter] = {
     "WEIGHT_OPTION_FLAG": "WEIGHT_OPTION_FLAG",
     "WEIGHT_OPTION": "WEIGHT_OPTION",
     "GENERATOR_DEPTH": "GENERATOR_DEPTH",
-    "WEIGHT_DECAY_SCHEDULE": "WEIGHT_DECAY_SCHEDULE",
+    "WEIGHT_DECAY_OPTION": "WEIGHT_DECAY_OPTION",
     "WEIGHT_DECAY_RATE": "WEIGHT_DECAY_RATE",
     "WEIGHT_DECAY_WARMUP_BATCHES": "WEIGHT_DECAY_WARMUP_BATCHES",
     "WEIGHT_NORMALIZATION_OPTION": "WEIGHT_NORMALIZATION_OPTION",
@@ -1050,7 +1049,7 @@ _ADAPTIVE_DEFAULT_NAMES: Annotated[dict[str, str], _adaptive_parameter] = {
     "WEIGHT_BANK_EXPANSION_FACTOR": "WEIGHT_BANK_EXPANSION_FACTOR",
     "BIAS_OPTION_FLAG": "BIAS_OPTION_FLAG",
     "BIAS_OPTION": "BIAS_OPTION",
-    "BIAS_DECAY_SCHEDULE": "BIAS_DECAY_SCHEDULE",
+    "BIAS_DECAY_OPTION": "BIAS_DECAY_OPTION",
     "BIAS_DECAY_RATE": "BIAS_DECAY_RATE",
     "BIAS_DECAY_WARMUP_BATCHES": "BIAS_DECAY_WARMUP_BATCHES",
     "BIAS_BANK_EXPANSION_FACTOR": "BIAS_BANK_EXPANSION_FACTOR",

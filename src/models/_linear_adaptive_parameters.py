@@ -7,6 +7,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
@@ -15,7 +16,6 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
     MatrixWeightsMixtureConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -56,7 +56,7 @@ class AdaptiveWeightOptions(Protocol):
     generator_depth: Final[int]
     normalization_option: Final[WeightNormalizationOptions]
     normalization_position_option: Final[WeightNormalizationPositionOptions]
-    decay_schedule: Final[WeightDecayScheduleOptions]
+    decay_option: Final[type[DecayConfig] | None]
     decay_rate: Final[float]
     decay_warmup_batches: Final[int]
     bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -67,7 +67,7 @@ class AdaptiveWeightOptions(Protocol):
 class AdaptiveBiasOptions(Protocol):
     enabled: Final[bool]
     option: Final[BiasOption | None]
-    decay_schedule: Final[WeightDecayScheduleOptions]
+    decay_option: Final[type[DecayConfig] | None]
     decay_rate: Final[float]
     decay_warmup_batches: Final[int]
     bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -99,14 +99,14 @@ class AdaptiveProjectionOptions(Protocol):
     generation: Final[AdaptiveGenerationOptions]
     weight_option: Final[type[DynamicWeightConfig] | None]
     generator_depth: Final[int]
-    weight_decay_schedule: Final[WeightDecayScheduleOptions]
+    weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_rate: Final[float]
     weight_decay_warmup_batches: Final[int]
     weight_normalization_option: Final[WeightNormalizationOptions]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     bias_option: Final[BiasOption | None]
-    bias_decay_schedule: Final[WeightDecayScheduleOptions]
+    bias_decay_option: Final[type[DecayConfig] | None]
     bias_decay_rate: Final[float]
     bias_decay_warmup_batches: Final[int]
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
@@ -161,7 +161,7 @@ class AdaptiveParameterConfigFactory:
                 self.__weight_generation, weight_option, options.generation
             ),
             generator_depth=options.generator_depth,
-            decay_schedule=options.weight_decay_schedule,
+            decay_option=options.weight_decay_option,
             decay_rate=options.weight_decay_rate,
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
@@ -174,7 +174,7 @@ class AdaptiveParameterConfigFactory:
         bias_config = build_bias_config(
             options.bias_option,
             build_generation=partial(self.__bias_mixture, options.generation),
-            decay_schedule=options.bias_decay_schedule,
+            decay_option=options.bias_decay_option,
             decay_rate=options.bias_decay_rate,
             decay_warmup_batches=options.bias_decay_warmup_batches,
             bank_expansion_factor=options.bias_bank_expansion_factor,
@@ -208,7 +208,7 @@ class AdaptiveParameterConfigFactory:
                 self._build_settings.generation,
             ),
             generator_depth=options.generator_depth,
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=options.decay_warmup_batches,
             normalization_option=options.normalization_option,
@@ -228,7 +228,7 @@ class AdaptiveParameterConfigFactory:
             build_generation=partial(
                 self.__bias_mixture, self._build_settings.generation
             ),
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=options.decay_warmup_batches,
             bank_expansion_factor=options.bank_expansion_factor,

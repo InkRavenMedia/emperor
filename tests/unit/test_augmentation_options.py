@@ -3,7 +3,6 @@ import unittest
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     MaskDimensionOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -37,12 +36,6 @@ class TestAdaptiveParameterOptions(unittest.TestCase):
                 ("BEFORE_OUTER_PRODUCT", 1),
                 ("AFTER_OUTER_PRODUCT", 2),
                 ("AFTER_DEPTH_SUM", 3),
-            ),
-            WeightDecayScheduleOptions: (
-                ("DISABLED", 0),
-                ("EXPONENTIAL", 1),
-                ("LINEAR", 2),
-                ("MULTIPLICATIVE", 3),
             ),
         }
 

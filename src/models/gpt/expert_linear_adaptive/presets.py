@@ -3,9 +3,9 @@ from typing import Unpack
 import models.gpt.expert_linear_adaptive.config as config
 from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -233,7 +233,7 @@ _PRESET_DEFINITIONS = {
         weight_option_flag=True,
         weight_option=SingleModelDynamicWeightConfig,
         generator_depth=5,
-        weight_decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+        weight_decay_option=ExponentialDecayConfig,
         weight_decay_rate=0.0001,
         weight_decay_warmup_batches=5000,
         weight_normalization_option=WeightNormalizationOptions.L2_SCALE,

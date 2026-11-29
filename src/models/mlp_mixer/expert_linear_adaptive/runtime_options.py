@@ -8,13 +8,13 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions,
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
     SummaryNormalizationOptions,
-    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -833,7 +833,7 @@ class RuntimeOptions(
     weight_option_flag: bool
     weight_option: type[DynamicWeightConfig] | None
     generator_depth: int
-    weight_decay_schedule: WeightDecayScheduleOptions
+    weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
@@ -863,7 +863,7 @@ class RuntimeOptions(
     weight_generator_stack_bias_flag: bool | None
     bias_option_flag: bool
     bias_option: BiasOption | None
-    bias_decay_schedule: WeightDecayScheduleOptions
+    bias_decay_option: type[DecayConfig] | None
     bias_decay_rate: float
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions

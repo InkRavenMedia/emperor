@@ -141,9 +141,9 @@ class GptHierarchicalLanguageModelTests(unittest.TestCase):
 
     def test_hierarchical_allows_backbone_growth_and_adaptive_decay(self):
         from emperor.augmentations.adaptive_parameters import (
+    ExponentialDecayConfig,
             GeneratorDynamicBiasConfig,
             HypernetworkDynamicWeightConfig,
-            WeightDecayScheduleOptions,
         )
 
         for name in ("gpt/linear_adaptive", "gpt/expert_linear_adaptive"):
@@ -162,10 +162,10 @@ class GptHierarchicalLanguageModelTests(unittest.TestCase):
                     weight_option=HypernetworkDynamicWeightConfig,
                     bias_option_flag=True,
                     bias_option=GeneratorDynamicBiasConfig,
-                    weight_decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+                    weight_decay_option=ExponentialDecayConfig,
                     weight_decay_rate=0.1,
                     weight_decay_warmup_batches=0,
-                    bias_decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+                    bias_decay_option=ExponentialDecayConfig,
                     bias_decay_rate=0.1,
                     bias_decay_warmup_batches=0,
                     adaptive_generator_stack_hidden_dim=8,

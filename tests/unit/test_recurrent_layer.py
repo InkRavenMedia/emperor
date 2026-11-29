@@ -8,9 +8,9 @@ from emperor.attention import AttentionLayerState
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     SingleModelDynamicWeightConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.config import ConfigBase, optional_field
 from emperor.experts import (
@@ -745,9 +745,7 @@ class TestRecurrentLayer(unittest.TestCase):
     def adaptive_parameter_block_config(self, dim: int) -> LayerConfig:
         generator_config = self.adaptive_parameter_generator_config(dim)
         decay_config = {
-            "decay_schedule": WeightDecayScheduleOptions.EXPONENTIAL,
-            "decay_rate": 0.1,
-            "decay_warmup_batches": 0,
+            "decay_config": ExponentialDecayConfig(0.1),
             "model_config": generator_config,
         }
         adaptive_linear_config = AdaptiveLinearLayerConfig(

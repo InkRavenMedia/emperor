@@ -746,10 +746,10 @@ def _merge_hidden_adaptive_weight_options(
             global_default.normalization_position_option,
             role_default.normalization_position_option,
         ),
-        decay_schedule=_role_value(
-            base.decay_schedule,
-            global_default.decay_schedule,
-            role_default.decay_schedule,
+        decay_option=_role_value(
+            base.decay_option,
+            global_default.decay_option,
+            role_default.decay_option,
         ),
         decay_rate=_role_value(
             base.decay_rate, global_default.decay_rate, role_default.decay_rate
@@ -786,10 +786,10 @@ def _merge_hidden_adaptive_bias_options(
             base.option_flag, global_default.option_flag, role_default.option_flag
         ),
         option=_role_value(base.option, global_default.option, role_default.option),
-        decay_schedule=_role_value(
-            base.decay_schedule,
-            global_default.decay_schedule,
-            role_default.decay_schedule,
+        decay_option=_role_value(
+            base.decay_option,
+            global_default.decay_option,
+            role_default.decay_option,
         ),
         decay_rate=_role_value(
             base.decay_rate, global_default.decay_rate, role_default.decay_rate

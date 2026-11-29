@@ -1,9 +1,7 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from emperor.augmentations.adaptive_parameters._decay.options import (
-    WeightDecayScheduleOptions,
-)
+from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
 from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
 )
@@ -18,15 +16,13 @@ if TYPE_CHECKING:
 class DynamicBiasConfig(ConfigBase):
     input_dim: int | None = optional_field("Input feature dimension.")
     output_dim: int | None = optional_field("Output feature dimension.")
-    decay_schedule: WeightDecayScheduleOptions | None = optional_field(
-        "Base bias decay schedule."
-    )
-    decay_rate: float | None = optional_field("Decay rate for the selected schedule.")
-    decay_warmup_batches: int | None = optional_field(
-        "Warmup batches before bias decay starts."
-    )
     model_config: "LayerStackConfig | None" = optional_field(
         "Internal generator network config."
+    )
+    decay_config: DecayConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": "Optional decay config for the base parameter."},
     )
 
     def _registry_owner(self) -> type:

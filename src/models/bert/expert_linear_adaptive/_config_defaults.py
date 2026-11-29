@@ -196,7 +196,7 @@ def hidden_adaptive_weight_options(
             normalization_option=config.WEIGHT_NORMALIZATION_OPTION,
             normalization_learnable_scale_flag=config.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
             normalization_position_option=config.WEIGHT_NORMALIZATION_POSITION_OPTION,
-            decay_schedule=config.WEIGHT_DECAY_SCHEDULE,
+            decay_option=config.WEIGHT_DECAY_OPTION,
             decay_rate=config.WEIGHT_DECAY_RATE,
             decay_warmup_batches=config.WEIGHT_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.WEIGHT_BANK_EXPANSION_FACTOR,
@@ -225,7 +225,7 @@ def hidden_adaptive_bias_options(
         options = HiddenAdaptiveBiasOptions(
             option_flag=config.BIAS_OPTION_FLAG,
             option=config.BIAS_OPTION,
-            decay_schedule=config.BIAS_DECAY_SCHEDULE,
+            decay_option=config.BIAS_DECAY_OPTION,
             decay_rate=config.BIAS_DECAY_RATE,
             decay_warmup_batches=config.BIAS_DECAY_WARMUP_BATCHES,
             bank_expansion_factor=config.BIAS_BANK_EXPANSION_FACTOR,
@@ -311,7 +311,7 @@ def router_adaptive_weight_options(
         normalization_position_option=(
             config.ROUTER_WEIGHT_NORMALIZATION_POSITION_OPTION
         ),
-        decay_schedule=config.ROUTER_WEIGHT_DECAY_SCHEDULE,
+        decay_option=config.ROUTER_WEIGHT_DECAY_OPTION,
         decay_rate=config.ROUTER_WEIGHT_DECAY_RATE,
         decay_warmup_batches=config.ROUTER_WEIGHT_DECAY_WARMUP_BATCHES,
         bank_expansion_factor=config.ROUTER_WEIGHT_BANK_EXPANSION_FACTOR,
@@ -323,7 +323,7 @@ def router_adaptive_bias_options(config: ModuleType) -> HiddenAdaptiveBiasOption
     return HiddenAdaptiveBiasOptions(
         option_flag=config.ROUTER_BIAS_OPTION_FLAG,
         option=config.ROUTER_BIAS_OPTION,
-        decay_schedule=config.ROUTER_BIAS_DECAY_SCHEDULE,
+        decay_option=config.ROUTER_BIAS_DECAY_OPTION,
         decay_rate=config.ROUTER_BIAS_DECAY_RATE,
         decay_warmup_batches=config.ROUTER_BIAS_DECAY_WARMUP_BATCHES,
         bank_expansion_factor=config.ROUTER_BIAS_BANK_EXPANSION_FACTOR,

@@ -92,6 +92,9 @@ def add_config_override_arguments(
     dest_to_key: dict[str, str] = {}
     for key in package.runtime_defaults_spec.supported_keys:
         dest = f"override_{key.lower()}"
+        is_decay_control = key.endswith(
+            ("_DECAY_OPTION", "_DECAY_RATE", "_DECAY_WARMUP_BATCHES")
+        )
         parser.add_argument(
             _config_key_to_flag(key),
             dest=dest,
@@ -100,12 +103,14 @@ def add_config_override_arguments(
             help=(
                 config_field_description(
                     key,
-                    section="Sequence Expansion",
+                    section="Adaptive Decay"
+                    if is_decay_control
+                    else "Sequence Expansion",
                     kind="unknown",
                     nullable=package.runtime_defaults_spec.current_value(key) is None,
                     default=package.runtime_defaults_spec.current_value(key),
                 )
-                if "SEQUENCE_EXPANSION_" in key
+                if is_decay_control or "SEQUENCE_EXPANSION_" in key
                 else argparse.SUPPRESS
             ),
         )
@@ -195,7 +200,7 @@ def dataset_option_names(catalog_key: str) -> list[str]:
     names: list[str] = []
     for task, datasets in package.dataset_metadata.items():
         if task is ExperimentTask.JOINT_IMAGE_CLASSIFICATION:
-            continue  # The joint task selects its four sources automatically.
+            continue  # Joint bundles are selected through the experiment task.
         for dataset in datasets:
             name = _dataset_cli_name(dataset)
             if name not in seen:

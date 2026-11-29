@@ -9,6 +9,7 @@ import torch
 from emperor.augmentations import adaptive_parameters
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
+    AdditiveDynamicBiasConfig,
     LowRankDynamicWeightConfig,
     MultiplicativeDynamicBiasConfig,
 )
@@ -109,15 +110,16 @@ def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, va
     )
 
 
-def test_adaptive_scorer_cli_round_trips_the_multiplicative_gate():
+@pytest.mark.parametrize(
+    "bias_type", [AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig]
+)
+def test_adaptive_scorer_cli_round_trips_the_bias_gate(bias_type):
     scorer = adaptive_scorer(4, 2)
     augmentation = scorer.adaptive_augmentation_config
     original_bias = augmentation.bias_config
-    bias = MultiplicativeDynamicBiasConfig(
+    bias = bias_type(
         gate_activation=ActivationOptions.SOFTSIGN,
-        decay_schedule=original_bias.decay_schedule,
-        decay_rate=original_bias.decay_rate,
-        decay_warmup_batches=original_bias.decay_warmup_batches,
+        decay_config=original_bias.decay_config,
         model_config=original_bias.model_config,
     )
     scorer = replace(
@@ -137,6 +139,9 @@ def test_adaptive_scorer_cli_round_trips_the_multiplicative_gate():
         parsed_legacy.adaptive_augmentation_config.bias_config.gate_activation
         is ActivationOptions.DISABLED
     )
+
+    if bias_type is AdditiveDynamicBiasConfig:
+        return
 
     legacy_bias = legacy["adaptive_augmentation_config"]["bias_config"]
     for old_type, activation in (

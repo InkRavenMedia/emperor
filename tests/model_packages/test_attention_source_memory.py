@@ -33,9 +33,11 @@ def test_expert_style_adaptive_generator_parses_for_every_source_memory_package(
             "weight_config": {
                 "type": "BroadcastSumDynamicWeightConfig",
                 "generator_depth": 5,
-                "decay_schedule": "WeightDecayScheduleOptions.EXPONENTIAL",
-                "decay_rate": 0.0001,
-                "decay_warmup_batches": 5000,
+                "decay_config": {
+                    "type": "ExponentialDecayConfig",
+                    "decay_rate": 0.0001,
+                    "decay_warmup_batches": 5000,
+                },
                 "normalization_config": {
                     "type": "WeightNormalizationConfig",
                     "normalization_option": "WeightNormalizationOptions.SOFTSIGN",
@@ -45,9 +47,6 @@ def test_expert_style_adaptive_generator_parses_for_every_source_memory_package(
             },
             "bias_config": {
                 "type": "GeneratorDynamicBiasConfig",
-                "decay_schedule": "WeightDecayScheduleOptions.DISABLED",
-                "decay_rate": 0.0,
-                "decay_warmup_batches": 0,
             },
             "model_config": {
                 "type": "LayerStackConfig",
@@ -82,6 +81,9 @@ def test_expert_style_adaptive_generator_parses_for_every_source_memory_package(
                 )
                 families.add(package.catalog_key.split("/", 1)[0])
     assert families == {"bert", "gpt", "mlp_mixer", "transformer", "vit"}
+    spec = model_package("gpt/linear").runtime_defaults_spec
+    parsed = spec.parse_value("SEQUENCE_EXPANSION_MODEL_CONFIG", raw)
+    assert json.loads(serialize_config_value(parsed)) == generator
 
 
 def configuration(package_name, *, default_source_stack=False, **overrides):

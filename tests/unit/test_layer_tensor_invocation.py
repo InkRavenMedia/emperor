@@ -9,7 +9,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -79,9 +78,7 @@ def grouped_residual_config(dim: int = 2) -> ResidualConfig:
                 ),
                 bias_config=AdditiveDynamicBiasConfig(
                     gate_activation=ActivationOptions.DISABLED,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=linear_stack_config(
                         input_dim=dim * 2,
                         output_dim=dim,

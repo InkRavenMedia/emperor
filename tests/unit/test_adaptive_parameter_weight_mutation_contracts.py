@@ -14,7 +14,6 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightDecayScheduleOptions,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
@@ -52,9 +51,7 @@ def common_weight_arguments(
         "input_dim": input_dim,
         "output_dim": output_dim,
         "generator_depth": 1,
-        "decay_schedule": WeightDecayScheduleOptions.DISABLED,
-        "decay_rate": 0.0,
-        "decay_warmup_batches": 0,
+        "decay_config": None,
         "model_config": linear_stack_config(7, 11),
     }
 
@@ -327,7 +324,7 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
                     torch.allclose(actual, expected, atol=1e-15, rtol=1e-12)
                 )
 
-    def test_unsupported_normalization_and_decay_errors_are_exact(self) -> None:
+    def test_unsupported_normalization_errors_are_exact(self) -> None:
         model = SingleModelDynamicWeight(
             single_config(),
             SingleModelDynamicWeightConfig(
@@ -356,19 +353,6 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
             "Unsupported normalization_option value: 'invalid'.",
         )
 
-        model.normalization_policy.normalization_position_option = (
-            WeightNormalizationPositionOptions.DISABLED
-        )
-        model.normalization_policy.normalization_option = (
-            WeightNormalizationOptions.DISABLED
-        )
-        model._decay_policy.decay_schedule_option = "invalid"
-        with self.assertRaises(ValueError) as decay_error:
-            model(torch.ones(2, 2), torch.ones(1, 2))
-        self.assertEqual(
-            str(decay_error.exception),
-            "Unsupported decay_schedule value: 'invalid'.",
-        )
 
 
 if __name__ == "__main__":

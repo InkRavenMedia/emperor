@@ -11,10 +11,13 @@ from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     AffineTransformDynamicBiasConfig,
     BankExpansionFactorOptions,
+    DecayConfig,
     DynamicBiasConfig,
+    ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.additive import (
@@ -75,18 +78,14 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         output_dim: int = 4,
         bias_flag: bool = True,
         bank_expansion_factor: BankExpansionFactorOptions | None = None,
-        decay_schedule: WeightDecayScheduleOptions = (
-            WeightDecayScheduleOptions.DISABLED
-        ),
+        decay_option: type[DecayConfig] | None = None,
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
     ) -> DynamicBiasConfig:
         common_kwargs = dict(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=decay_schedule,
-            decay_rate=decay_rate,
-            decay_warmup_batches=decay_warmup_batches,
+            decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
             model_config=LayerStackConfig(
                 input_dim=input_dim,
                 hidden_dim=hidden_dim,
@@ -384,31 +383,30 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             bias_scale * bias_params + bias_offset,
         )
 
-    def test_additive_dynamic_bias_applies_bias_decay(self):
-        cfg = self.preset(
-            config_cls=AdditiveDynamicBiasConfig,
-            input_dim=3,
-            output_dim=2,
-            decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
-            decay_rate=0.5,
-            decay_warmup_batches=0,
+    def test_additive_gate_applies_to_the_offset_with_base_bias_decay(self):
+        cfg = replace(
+            self.preset(
+                config_cls=AdditiveDynamicBiasConfig,
+                input_dim=3,
+                output_dim=2,
+                decay_option=MultiplicativeDecayConfig,
+                decay_rate=0.5,
+                decay_warmup_batches=0,
+            ),
+            gate_activation=ActivationOptions.SIGMOID,
         )
         model = AdditiveDynamicBias(cfg)
         logits = torch.zeros(2, 3)
         bias_params = torch.tensor([2.0, -4.0])
-        generated_bias_offset = torch.zeros(2, 2)
+        generated_bias_offset = torch.tensor([[0.5, -1.0], [2.0, 3.0]])
         model.model = ConstantGenerator(generated_bias_offset)
 
         first_output = model(bias_params, logits)
         second_output = model(bias_params, logits)
 
-        expected_first_output = bias_params.unsqueeze(0) + generated_bias_offset
-        expected_second_output = 0.5 * bias_params.unsqueeze(0) + generated_bias_offset
-
-        self.assertTrue(torch.allclose(first_output, expected_first_output, atol=1e-6))
-        self.assertTrue(
-            torch.allclose(second_output, expected_second_output, atol=1e-6)
-        )
+        gated_offset = generated_bias_offset.sigmoid()
+        torch.testing.assert_close(first_output, bias_params + gated_offset)
+        torch.testing.assert_close(second_output, 0.5 * bias_params + gated_offset)
 
     def test_generator_dynamic_bias_returns_generated_parameters(self):
         cfg = self.preset(
@@ -650,20 +648,20 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                     self.assertTrue(torch.isfinite(bias_params.grad).all())
                     self.assertGreater(torch.count_nonzero(bias_params.grad).item(), 0)
 
-    def test_bias_decay_schedule_mathematical_correctness(self):
+    def test_bias_decay_option_mathematical_correctness(self):
         output_dim = 4
         decay_rate = 0.3
         num_steps = 5
         bias_params = torch.randn(output_dim)
 
         schedule_expected_factor = {
-            WeightDecayScheduleOptions.EXPONENTIAL: lambda step: torch.exp(
+            ExponentialDecayConfig: lambda step: torch.exp(
                 torch.tensor(-decay_rate * step)
             ),
-            WeightDecayScheduleOptions.LINEAR: lambda step: torch.clamp(
+            LinearDecayConfig: lambda step: torch.clamp(
                 torch.tensor(1.0 - decay_rate * step), min=0.0
             ),
-            WeightDecayScheduleOptions.MULTIPLICATIVE: lambda step: torch.pow(
+            MultiplicativeDecayConfig: lambda step: torch.pow(
                 torch.tensor(1.0 - decay_rate), torch.tensor(float(step))
             ),
         }
@@ -673,7 +671,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                 cfg = self.preset(
                     config_cls=AdditiveDynamicBiasConfig,
                     output_dim=output_dim,
-                    decay_schedule=schedule,
+                    decay_option=schedule,
                     decay_rate=decay_rate,
                 )
                 model = cfg.build()
@@ -689,7 +687,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         cfg = self.preset(
             config_cls=AdditiveDynamicBiasConfig,
             output_dim=bias_params.numel(),
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=1.0e100,
         )
         model = cfg.build()
@@ -704,50 +702,41 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         self.assertTrue(torch.isfinite(initial).all())
         self.assertTrue(torch.isfinite(decayed).all())
 
-    def test_bias_decay_schedule_disabled_leaves_bias_unchanged(self):
+    def test_bias_decay_option_disabled_leaves_bias_unchanged(self):
         output_dim = 4
         bias_params = torch.randn(output_dim)
         cfg = self.preset(
             config_cls=AdditiveDynamicBiasConfig,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
+            decay_option=None,
             decay_rate=0.3,
         )
         model = cfg.build()
-        baseline_decay_step = model._decay_policy.decay_step.clone()
-        baseline_warmup_step = model._decay_policy.warmup_step.clone()
-
+        self.assertIsNone(model._decay_policy)
         for _ in range(3):
             result = model._maybe_apply_bias_decay(bias_params)
-            self.assertTrue(torch.equal(result, bias_params))
-
-        self.assertTrue(
-            torch.equal(model._decay_policy.decay_step, baseline_decay_step)
-        )
-        self.assertTrue(
-            torch.equal(model._decay_policy.warmup_step, baseline_warmup_step)
-        )
+            self.assertIs(result, bias_params)
 
     def test_invalid_decay_parameters_raise(self):
         invalid_cases = [
-            ("missing_rate", WeightDecayScheduleOptions.EXPONENTIAL, None, 0),
-            ("zero_rate", WeightDecayScheduleOptions.EXPONENTIAL, 0.0, 0),
-            ("negative_rate", WeightDecayScheduleOptions.EXPONENTIAL, -0.1, 0),
-            ("linear_rate_too_large", WeightDecayScheduleOptions.LINEAR, 1.0, 0),
+            ("missing_rate", ExponentialDecayConfig, None, 0),
+            ("zero_rate", ExponentialDecayConfig, 0.0, 0),
+            ("negative_rate", ExponentialDecayConfig, -0.1, 0),
+            ("linear_rate_too_large", LinearDecayConfig, 1.0, 0),
             (
                 "multiplicative_rate_too_large",
-                WeightDecayScheduleOptions.MULTIPLICATIVE,
+                MultiplicativeDecayConfig,
                 1.0,
                 0,
             ),
-            ("negative_warmup", WeightDecayScheduleOptions.EXPONENTIAL, 0.1, -1),
+            ("negative_warmup", ExponentialDecayConfig, 0.1, -1),
         ]
 
         for name, schedule, rate, warmup_batches in invalid_cases:
             with self.subTest(case=name):
                 cfg = self.preset(
                     config_cls=AdditiveDynamicBiasConfig,
-                    decay_schedule=schedule,
+                    decay_option=schedule,
                     decay_rate=rate,
                     decay_warmup_batches=warmup_batches,
                 )
@@ -761,7 +750,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         cfg = self.preset(
             config_cls=AdditiveDynamicBiasConfig,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=0.1,
             decay_warmup_batches=warmup_batches,
         )
@@ -785,7 +774,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         cfg = self.preset(
             config_cls=AdditiveDynamicBiasConfig,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
+            decay_option=ExponentialDecayConfig,
             decay_rate=0.1,
             decay_warmup_batches=warmup_batches,
         )
@@ -819,7 +808,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             config_cls=AdditiveDynamicBiasConfig,
             input_dim=3,
             output_dim=2,
-            decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
+            decay_option=MultiplicativeDecayConfig,
             decay_rate=0.25,
             decay_warmup_batches=2,
         )
@@ -862,18 +851,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
             )
         )
 
-    def test_bias_decay_schedule_raises_on_unknown_schedule(self):
-        cfg = self.preset(
-            config_cls=AdditiveDynamicBiasConfig,
-            decay_schedule=WeightDecayScheduleOptions.EXPONENTIAL,
-            decay_rate=0.1,
-        )
-        model = cfg.build()
-        model._decay_policy.decay_schedule_option = "invalid_schedule"
-        bias_params = torch.randn(4)
-
-        with self.assertRaises(ValueError):
-            model._maybe_apply_bias_decay(bias_params)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,6 @@ from emperor.augmentations.adaptive_parameters import (
     GeneratorDynamicBiasConfig,
     MaskDimensionOptions,
     StandardDynamicDiagonalConfig,
-    WeightDecayScheduleOptions,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
@@ -81,9 +80,7 @@ def make_weight_config(input_dim: int, output_dim: int) -> DualModelDynamicWeigh
             normalization_option=WeightNormalizationOptions.L2_SCALE,
             normalization_position_option=WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT,
         ),
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-        decay_rate=0.0,
-        decay_warmup_batches=0,
+        decay_config=None,
         model_config=make_layer_stack_config(input_dim, output_dim),
     )
 
@@ -92,9 +89,7 @@ def make_bias_config(
     input_dim: int, output_dim: int, bias_flag: bool = True
 ) -> GeneratorDynamicBiasConfig:
     return GeneratorDynamicBiasConfig(
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-        decay_rate=0.0,
-        decay_warmup_batches=0,
+        decay_config=None,
         model_config=make_layer_stack_config(input_dim, output_dim),
     )
 
@@ -1024,8 +1019,6 @@ class TestAdaptiveLinearLayer(unittest.TestCase):
             (
                 "weight_params",
                 "bias_params",
-                "adaptive_behaviour.weight_model._decay_policy.decay_step",
-                "adaptive_behaviour.weight_model._decay_policy.warmup_step",
                 "adaptive_behaviour.weight_model.normalization_policy.raw_scale",
                 "adaptive_behaviour.weight_model.normalization_policy.clamp_limit",
                 "adaptive_behaviour.weight_model.input_model.model.layers.0.model.weight_params",

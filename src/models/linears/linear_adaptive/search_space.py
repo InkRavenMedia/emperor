@@ -8,10 +8,13 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     DualModelDynamicWeightConfig,
+    ExponentialDecayConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    LinearDecayConfig,
     LowRankDynamicWeightConfig,
     MaskDimensionOptions,
+    MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
@@ -19,7 +22,6 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationOptions,
@@ -68,11 +70,11 @@ SEARCH_SPACE_GENERATOR_DEPTH: list = [
     8,
     10,
 ]
-SEARCH_SPACE_WEIGHT_DECAY_SCHEDULE: list = [
-    WeightDecayScheduleOptions.DISABLED,
-    WeightDecayScheduleOptions.EXPONENTIAL,
-    WeightDecayScheduleOptions.LINEAR,
-    WeightDecayScheduleOptions.MULTIPLICATIVE,
+SEARCH_SPACE_WEIGHT_DECAY_OPTION: list = [
+    None,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 ]
 SEARCH_SPACE_WEIGHT_DECAY_RATE: list = [1e-5, 1e-4, 1e-3, 1e-2]
 SEARCH_SPACE_WEIGHT_DECAY_WARMUP_BATCHES: list = [0, 100, 500, 1000]
@@ -105,11 +107,11 @@ SEARCH_SPACE_BIAS_OPTION: list = [
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.TANH),
 ]
-SEARCH_SPACE_BIAS_DECAY_SCHEDULE: list = [
-    WeightDecayScheduleOptions.DISABLED,
-    WeightDecayScheduleOptions.EXPONENTIAL,
-    WeightDecayScheduleOptions.LINEAR,
-    WeightDecayScheduleOptions.MULTIPLICATIVE,
+SEARCH_SPACE_BIAS_DECAY_OPTION: list = [
+    None,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
 ]
 SEARCH_SPACE_BIAS_DECAY_RATE: list = [1e-5, 1e-4, 1e-3, 1e-2]
 SEARCH_SPACE_BIAS_DECAY_WARMUP_BATCHES: list = [0, 100, 500, 1000]

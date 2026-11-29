@@ -90,7 +90,7 @@ class BoundaryModelConfigFactory:
             generation=weight_generation,
             weight_option=options.weight_option,
             generator_depth=options.generator_depth,
-            decay_schedule=options.weight_decay_schedule,
+            decay_option=options.weight_decay_option,
             decay_rate=options.weight_decay_rate,
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
@@ -111,7 +111,7 @@ class BoundaryModelConfigFactory:
         bias_config = build_bias_config(
             generation=bias_generation,
             bias_option=options.bias_option,
-            decay_schedule=options.bias_decay_schedule,
+            decay_option=options.bias_decay_option,
             decay_rate=options.bias_decay_rate,
             decay_warmup_batches=options.bias_decay_warmup_batches,
             bank_expansion_factor=options.bias_bank_expansion_factor,

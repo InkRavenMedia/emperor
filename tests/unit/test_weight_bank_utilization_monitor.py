@@ -8,7 +8,6 @@ from emperor.augmentations.adaptive_parameters import (
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     WeightBankUtilizationMonitorCallback,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
@@ -136,9 +135,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
             input_dim=input_dim,
             output_dim=output_dim,
             generator_depth=generator_depth,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             bank_expansion_factor=bank_expansion_factor,
             model_config=self.layer_stack_config(input_dim, output_dim),
         )
@@ -157,9 +154,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
             input_dim=input_dim,
             output_dim=output_dim,
             generator_depth=generator_depth,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             bank_expansion_factor=bank_expansion_factor,
             model_config=self.layer_stack_config(input_dim, output_dim),
         )
@@ -176,9 +171,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
         cfg = WeightedBankDynamicBiasConfig(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_schedule=WeightDecayScheduleOptions.DISABLED,
-            decay_rate=0.0,
-            decay_warmup_batches=0,
+            decay_config=None,
             bank_expansion_factor=bank_expansion_factor,
             model_config=self.layer_stack_config(input_dim, output_dim),
         )

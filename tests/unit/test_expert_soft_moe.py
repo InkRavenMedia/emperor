@@ -9,7 +9,10 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from emperor.augmentations.adaptive_parameters import DepthMappingHandlerConfig
+from emperor.augmentations.adaptive_parameters import (
+    DepthMappingHandlerConfig,
+    ExponentialDecayConfig,
+)
 from emperor.experts import (
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
@@ -48,7 +51,6 @@ def adaptive_scoring_config():
         AdaptiveLinearLayerConfig,
         AdaptiveParameterAugmentationConfig,
         AdditiveDynamicBiasConfig,
-        WeightDecayScheduleOptions,
     )
 
     config = scoring_config()
@@ -58,9 +60,7 @@ def adaptive_scoring_config():
             bias_config=AdditiveDynamicBiasConfig(
                 gate_activation=ActivationOptions.DISABLED,
                 model_config=scoring_config(),
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
             ),
         ),
     )
@@ -1034,7 +1034,7 @@ def test_adaptive_router_scores_and_gradients_match_generated_bias_oracle():
 def test_adaptive_router_preserves_decay_counters_and_checkpoint_under_autocast(
     parameter_dtype,
 ):
-    from emperor.augmentations.adaptive_parameters import WeightDecayScheduleOptions
+
 
     cfg = SoftMoEConfig(
         input_dim=3,
@@ -1045,9 +1045,7 @@ def test_adaptive_router_preserves_decay_counters_and_checkpoint_under_autocast(
         ),
     )
     bias_config = cfg.router_config.model_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config
-    bias_config.decay_schedule = WeightDecayScheduleOptions.EXPONENTIAL
-    bias_config.decay_rate = 0.01
-    bias_config.decay_warmup_batches = 1
+    bias_config.decay_config = ExponentialDecayConfig(0.01, 1)
     router = cfg.build().to(parameter_dtype).train()
     inputs = torch.randn(2, 4, 3, requires_grad=True)
     for _ in range(3):

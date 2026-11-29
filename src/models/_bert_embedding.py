@@ -10,7 +10,6 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.embedding.absolute import TextLearnedPositionalEmbeddingConfig
 from emperor.embedding.contextual import (
@@ -293,9 +292,6 @@ def _contextual_moe_config(input_dim: int, hidden_dim: int) -> MixtureOfExpertsC
     bias_generator_config = _linear_stack(hidden_dim=hidden_dim)
     bias_config = AdditiveDynamicBiasConfig(
         gate_activation=ActivationOptions.DISABLED,
-        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-        decay_rate=0.0,
-        decay_warmup_batches=0,
         model_config=bias_generator_config,
     )
     augmentation_config = AdaptiveParameterAugmentationConfig(

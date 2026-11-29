@@ -8,9 +8,11 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     DynamicBiasConfig,
     DynamicWeightConfig,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
-    WeightDecayScheduleOptions,
+    MultiplicativeDecayConfig,
 )
 from emperor.augmentations.adaptive_parameters._biases.base import DynamicBiasAbstract
 from emperor.augmentations.adaptive_parameters._weights.base import (
@@ -74,10 +76,8 @@ def test_matrix_mixture_runtime_and_validation_are_owned_by_each_family(
 
     model = MIXTURE_CONFIGS[config_type]().build()
     assert isinstance(model, base)
-    assert model._decay_policy.decay_step.item() == 0
+    assert model._decay_policy is None
     assert set(model.state_dict()) == {
-        "_decay_policy.decay_step",
-        "_decay_policy.warmup_step",
         "parameter_bank",
         "model.layers.0.model.weight_params",
         "model.layers.0.model.bias_params",
@@ -310,14 +310,10 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
         bias_flag=True,
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
             weight_config=weight_mixture_config(
-                decay_schedule=WeightDecayScheduleOptions.LINEAR,
-                decay_rate=0.25,
-                decay_warmup_batches=1,
+                decay_config=LinearDecayConfig(0.25, 1),
             ),
             bias_config=bias_mixture_config(
-                decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
-                decay_rate=0.5,
-                decay_warmup_batches=0,
+                decay_config=MultiplicativeDecayConfig(0.5),
             ),
             grouping_config=SumGroupingConfig(
                 scope=AdaptiveParameterGroupingScopeOptions.ROWS, chunk_size=2
@@ -392,11 +388,14 @@ def test_matrix_mixture_decay_options_scale_only_the_base(config_type, schedule_
     import math
 
 
-    schedule = WeightDecayScheduleOptions[schedule_name]
+    schedule = {
+        "DISABLED": None,
+        "EXPONENTIAL": ExponentialDecayConfig,
+        "LINEAR": LinearDecayConfig,
+        "MULTIPLICATIVE": MultiplicativeDecayConfig,
+    }[schedule_name]
     config = MIXTURE_CONFIGS[config_type](
-        decay_schedule=schedule,
-        decay_rate=0.0 if schedule_name == "DISABLED" else 0.25,
-        decay_warmup_batches=0 if schedule_name == "DISABLED" else 2,
+        decay_config=(schedule(0.25, 2) if schedule is not None else None),
     )
     model = config.build().double()
     with torch.no_grad():
@@ -416,7 +415,7 @@ def test_matrix_mixture_decay_options_scale_only_the_base(config_type, schedule_
         model.parameter_bank, torch.full_like(model.parameter_bank, 1.25)
     )
     if schedule_name == "DISABLED":
-        assert model._decay_policy.decay_step.item() == 0
+        assert model._decay_policy is None
     else:
         assert model._decay_policy.decay_step.item() == 2
         assert model._decay_policy.warmup_step.item() == 2
@@ -440,16 +439,10 @@ def test_matrix_mixture_decay_options_scale_only_the_base(config_type, schedule_
 def test_invalid_matrix_decay_config_fails_before_parameter_initialization(
     config_type, invalid
 ):
-    from emperor.augmentations.adaptive_parameters import WeightDecayScheduleOptions
 
-    config = MIXTURE_CONFIGS[config_type](
-        **{
-            "decay_schedule": WeightDecayScheduleOptions.LINEAR,
-            "decay_rate": 0.25,
-            "decay_warmup_batches": 0,
-            **invalid,
-        }
-    )
+
+    decay_values = {"decay_rate": 0.25, "decay_warmup_batches": 0} | invalid
+    config = MIXTURE_CONFIGS[config_type](decay_config=LinearDecayConfig(**decay_values))
     rng = torch.get_rng_state().clone()
     with pytest.raises(ValueError, match="decay_rate|decay_warmup_batches"):
         config.build()
@@ -461,7 +454,7 @@ def test_invalid_matrix_decay_config_fails_before_parameter_initialization(
 )
 def test_matrix_mixture_requires_base_parameters_before_routing(config_type):
     model = MIXTURE_CONFIGS[config_type](
-        decay_schedule=WeightDecayScheduleOptions.LINEAR, decay_rate=0.25, decay_warmup_batches=0
+        decay_config=LinearDecayConfig(decay_rate=0.25)
     ).build()
     scorer_calls = []
     model.model.register_forward_pre_hook(lambda *_args: scorer_calls.append(True))

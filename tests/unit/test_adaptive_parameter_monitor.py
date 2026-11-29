@@ -10,10 +10,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterMonitorCallback,
     AdditiveDynamicBiasConfig,
     DualModelDynamicWeightConfig,
+    ExponentialDecayConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
     PerAxisScoreMaskConfig,
-    WeightDecayScheduleOptions,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -240,9 +240,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                 input_dim=input_dim,
                 output_dim=output_dim,
                 generator_depth=1,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=model_config,
             ),
             diagonal_config=None,
@@ -250,9 +248,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                 gate_activation=ActivationOptions.DISABLED,
                 input_dim=input_dim,
                 output_dim=output_dim,
-                decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                decay_rate=0.0,
-                decay_warmup_batches=0,
+                decay_config=None,
                 model_config=model_config,
             ),
             mask_config=PerAxisScoreMaskConfig(
@@ -502,9 +498,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
 
     def test_weight_counter_metrics_observe_post_forward_decay_policy_state(self):
         config = self.real_adaptive_config()
-        config.weight_config.decay_schedule = WeightDecayScheduleOptions.EXPONENTIAL
-        config.weight_config.decay_rate = 0.1
-        config.weight_config.decay_warmup_batches = 1
+        config.weight_config.decay_config = ExponentialDecayConfig(0.1, 1)
         adaptive = AdaptiveParameterAugmentation(config)
         module = FakeLightningModule(adaptive, global_step=0)
         self.primed_callback(module, log_every_n_steps=1)
@@ -621,9 +615,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                     input_dim=2,
                     output_dim=3,
                     gate_activation=ActivationOptions.DISABLED,
-                    decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                    decay_rate=0.0,
-                    decay_warmup_batches=0,
+                    decay_config=None,
                     model_config=self.layer_stack_config(
                         input_dim=2,
                         output_dim=3,
@@ -809,9 +801,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                     ),
                     bias_config=AdditiveDynamicBiasConfig(
                         gate_activation=ActivationOptions.DISABLED,
-                        decay_schedule=WeightDecayScheduleOptions.DISABLED,
-                        decay_rate=0.0,
-                        decay_warmup_batches=0,
+                        decay_config=None,
                         model_config=self.layer_stack_config(
                             input_dim=2,
                             output_dim=2,

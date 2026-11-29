@@ -106,7 +106,7 @@ class AdaptiveLayerFactory:
             implementation,
             build_generation=partial(self.__weight_generation, implementation, options),
             generator_depth=options.generator_depth,
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=options.decay_warmup_batches,
             normalization_option=options.normalization_option,
@@ -162,7 +162,7 @@ class AdaptiveLayerFactory:
         return build_bias_config(
             implementation,
             build_generation=self.__bias_mixture,
-            decay_schedule=options.decay_schedule,
+            decay_option=options.decay_option,
             decay_rate=options.decay_rate,
             decay_warmup_batches=options.decay_warmup_batches,
             bank_expansion_factor=options.bank_expansion_factor,
