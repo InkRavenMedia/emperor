@@ -29,7 +29,12 @@ SKIP_CONFIG_KEYS = {
     "MONITOR_OPTIONS",
 }
 
+_ADDITIVE_BIAS_CONFIG_NAME = "AdditiveDynamicBiasConfig"
 _MULTIPLICATIVE_BIAS_CONFIG_NAME = "MultiplicativeDynamicBiasConfig"
+_GATED_BIAS_CONFIG_NAMES = {
+    _ADDITIVE_BIAS_CONFIG_NAME,
+    _MULTIPLICATIVE_BIAS_CONFIG_NAME,
+}
 _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS = {
     "SigmoidGatedDynamicBiasConfig": "SIGMOID",
     "TanhGatedDynamicBiasConfig": "TANH",
@@ -209,19 +214,23 @@ def parse_config_value(
     bias_selector = (
         key.endswith("BIAS_OPTION")
         and not key.endswith("LAST_LAYER_BIAS_OPTION")
-        and hasattr(config_module, _MULTIPLICATIVE_BIAS_CONFIG_NAME)
+        and any(hasattr(config_module, name) for name in _GATED_BIAS_CONFIG_NAMES)
     )
     if bias_selector:
         owner, _, name = raw_value.rpartition(".")
-        activation = (
-            name
-            if owner.rsplit(".", 1)[-1] == _MULTIPLICATIVE_BIAS_CONFIG_NAME
-            else _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(name)
-        )
-        if activation is not None:
+        config_name = owner.rsplit(".", 1)[-1]
+        if config_name in _GATED_BIAS_CONFIG_NAMES:
+            activation = name
+        elif name == _ADDITIVE_BIAS_CONFIG_NAME:
+            config_name = name
+            activation = "DISABLED"
+        else:
+            config_name = _MULTIPLICATIVE_BIAS_CONFIG_NAME
+            activation = _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(name)
+        if activation is not None and hasattr(config_module, config_name):
             from emperor.layers import ActivationOptions
 
-            config_type = getattr(config_module, _MULTIPLICATIVE_BIAS_CONFIG_NAME)
+            config_type = getattr(config_module, config_name)
             return config_type(
                 gate_activation=_enum_lookup(ActivationOptions, activation)
             )
@@ -278,9 +287,9 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
         arguments = {
             key: _parse_config_object(namespace, value[key]) for key in supplied
         }
-        if (
-            legacy_gate is not None or type_name == _MULTIPLICATIVE_BIAS_CONFIG_NAME
-        ) and ("gate_activation" not in arguments):
+        if (legacy_gate is not None or type_name in _GATED_BIAS_CONFIG_NAMES) and (
+            "gate_activation" not in arguments
+        ):
             from emperor.layers import ActivationOptions
 
             arguments["gate_activation"] = ActivationOptions[legacy_gate or "DISABLED"]
@@ -334,12 +343,20 @@ def serialize_config_value(value: Any) -> bool | int | float | str | None:
         try:
             payload = cast(dict[str, object], _config_json_value(value))
             if (
-                payload.get("type") == _MULTIPLICATIVE_BIAS_CONFIG_NAME
+                isinstance(config_name := payload.get("type"), str)
+                and config_name in _GATED_BIAS_CONFIG_NAMES
                 and payload.keys() == {"type", "gate_activation"}
                 and isinstance(activation := payload["gate_activation"], str)
                 and activation.startswith("ActivationOptions.")
             ):
-                return f"{_MULTIPLICATIVE_BIAS_CONFIG_NAME}.{activation.rsplit('.', 1)[-1]}"
+                activation_name = activation.rsplit(".", 1)[-1]
+                if (
+                    config_name == _ADDITIVE_BIAS_CONFIG_NAME
+                    and activation_name == "DISABLED"
+                ):
+                    # Keep the original selector for raw additive presets and saved values.
+                    return config_name
+                return f"{config_name}.{activation_name}"
             return json.dumps(payload, separators=(",", ":"))
         except TypeError:
             # Preserve the display form for configs containing non-JSON values.

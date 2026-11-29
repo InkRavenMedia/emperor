@@ -78,7 +78,7 @@ SEARCH_SPACE_FEED_FORWARD_ADAPTIVE_WEIGHT_OPTION: list[
 SEARCH_SPACE_PROJECTION_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = [
     None,
     AffineTransformDynamicBiasConfig,
-    AdditiveDynamicBiasConfig,
+    AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     GeneratorDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),

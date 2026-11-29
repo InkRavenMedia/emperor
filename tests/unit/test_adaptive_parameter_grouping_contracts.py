@@ -107,6 +107,7 @@ def grouped_adaptive_bias_linear(
             bias_flag=True,
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 bias_config=AdditiveDynamicBiasConfig(
+                    gate_activation=ActivationOptions.DISABLED,
                     decay_schedule=WeightDecayScheduleOptions.DISABLED,
                     decay_rate=0.0,
                     decay_warmup_batches=0,
@@ -613,7 +614,7 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
         )
         variants = (
             AffineTransformDynamicBiasConfig(**common),
-            AdditiveDynamicBiasConfig(**common),
+            AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common),
             MultiplicativeDynamicBiasConfig(
                 **common, gate_activation=ActivationOptions.DISABLED
             ),

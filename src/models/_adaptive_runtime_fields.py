@@ -7,6 +7,7 @@ from types import ModuleType
 from typing import Any, ClassVar, Generic, Never, Protocol, TypeGuard, TypeVar, cast
 
 from emperor.augmentations.adaptive_parameters import (
+    AdditiveDynamicBiasConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
     DynamicBiasConfig,
@@ -143,11 +144,11 @@ class _ImplementationRule(_CheckedRule[type[_ImplementationT]]):
 
 
 class _BiasOptionRule(_CheckedRule[BiasOption]):
-    expected = "type[DynamicBiasConfig] | MultiplicativeDynamicBiasConfig"
+    expected = "type[DynamicBiasConfig] | AdditiveDynamicBiasConfig | MultiplicativeDynamicBiasConfig"
 
     def accepts(self, value: object) -> bool:
         return _is_implementation(value, DynamicBiasConfig) or isinstance(
-            value, MultiplicativeDynamicBiasConfig
+            value, (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)
         )
 
 

@@ -16,11 +16,13 @@ from emperor.nn import (
     grouped_forward_calls,
     once_per_recurrent_run,
 )
+from emperor.layers import ActivationOptions
 
 
 def decay_policy(schedule=WeightDecayScheduleOptions.EXPONENTIAL, warmup=0):
     return DecayPolicy(
         AdditiveDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED,
             decay_schedule=schedule,
             decay_rate=0.1,
             decay_warmup_batches=warmup,

@@ -131,9 +131,12 @@ _ADAPTIVE_OPTION_FLAGS = {
 }
 
 
+_ADDITIVE_BIAS = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
+
+
 _FULL_STACK_VALUES = PresetValues(
     weight_option=DualModelDynamicWeightConfig,
-    bias_option=AdditiveDynamicBiasConfig,
+    bias_option=_ADDITIVE_BIAS,
     diagonal_option=CombinedDynamicDiagonalConfig,
     row_mask_option=WeightInformedScoreAxisMaskConfig,
 )
@@ -401,7 +404,7 @@ _PRESET_DEFINITIONS = {
             "Default config with additive dynamic bias on eligible GPT "
             "decoder linear stacks."
         ),
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
     ),
     ExperimentPreset.GENERATOR_BIAS: _define_preset(
         description=(
@@ -508,7 +511,7 @@ _PRESET_DEFINITIONS = {
             "dynamic diagonal for the single-model preset family."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     (
@@ -519,7 +522,7 @@ _PRESET_DEFINITIONS = {
             "and a combined dynamic diagonal on eligible GPT decoder stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     (
@@ -530,7 +533,7 @@ _PRESET_DEFINITIONS = {
             "and a combined diagonal on eligible GPT decoder stacks."
         ),
         weight_option=LayeredWeightedBankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT_ADDITIVE_BIAS_COMBINED_DIAGONAL: _define_preset(
@@ -539,7 +542,7 @@ _PRESET_DEFINITIONS = {
             "combined diagonal on eligible GPT decoder stacks."
         ),
         weight_option=LowRankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     (
@@ -550,7 +553,7 @@ _PRESET_DEFINITIONS = {
             "dynamic diagonal for the single-model preset family."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     (
@@ -561,7 +564,7 @@ _PRESET_DEFINITIONS = {
             "and a standard dynamic diagonal on eligible GPT decoder stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     (
@@ -572,7 +575,7 @@ _PRESET_DEFINITIONS = {
             "and a standard diagonal on eligible GPT decoder stacks."
         ),
         weight_option=LayeredWeightedBankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT_ADDITIVE_BIAS_STANDARD_DIAGONAL: _define_preset(
@@ -581,7 +584,7 @@ _PRESET_DEFINITIONS = {
             "standard diagonal on eligible GPT decoder stacks."
         ),
         weight_option=LowRankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.DECAY_EXPONENTIAL_WEIGHT: _define_preset(

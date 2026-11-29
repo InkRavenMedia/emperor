@@ -167,7 +167,7 @@ def bias_config(
             **common,
             bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO,
         )
-    if config_type is MultiplicativeDynamicBiasConfig:
+    if config_type in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
         return config_type(**common, gate_activation=ActivationOptions.DISABLED)
     return config_type(**common)
 
@@ -621,6 +621,7 @@ class AdaptiveParameterDecayPolicyTests(unittest.TestCase):
             warmup_batches=4,
         ).build(
             AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 decay_schedule=WeightDecayScheduleOptions.LINEAR,
                 decay_rate=0.2,
                 decay_warmup_batches=2,

@@ -62,6 +62,7 @@ def soft_weight_bank() -> SoftWeightedBankDynamicWeight:
 def additive_bias() -> AdditiveDynamicBias:
     return AdditiveDynamicBias(
         AdditiveDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=2,
             decay_schedule=WeightDecayScheduleOptions.DISABLED,

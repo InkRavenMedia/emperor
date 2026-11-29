@@ -186,16 +186,22 @@ class _ChoiceResolver:
 
         choices: list[str] = []
         from emperor.augmentations.adaptive_parameters import (
+            AdditiveDynamicBiasConfig,
             MultiplicativeDynamicBiasConfig,
         )
 
-        configured_bias = MultiplicativeDynamicBiasConfig in annotation_options(
-            annotation
+        configured_bias_types = tuple(
+            config_type
+            for config_type in (
+                AdditiveDynamicBiasConfig,
+                MultiplicativeDynamicBiasConfig,
+            )
+            if config_type in annotation_options(annotation)
         )
         for candidate in self._spec.configuration_values():
             if not inspect.isclass(candidate):
                 continue
-            if configured_bias and candidate is MultiplicativeDynamicBiasConfig:
+            if candidate in configured_bias_types:
                 continue
             if not soft_moe_scoring_supports_residual(key, candidate):
                 continue
@@ -206,15 +212,12 @@ class _ChoiceResolver:
                 for expected_type in expected
             ):
                 choices.append(candidate.__name__)
-        if configured_bias:
+        if configured_bias_types:
             from emperor.layers import ActivationOptions
 
             choices.extend(
-                str(
-                    serialize_config_value(
-                        MultiplicativeDynamicBiasConfig(gate_activation=activation)
-                    )
-                )
+                str(serialize_config_value(config_type(gate_activation=activation)))
+                for config_type in configured_bias_types
                 for activation in ActivationOptions
             )
         available = set(choices)

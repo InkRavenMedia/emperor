@@ -89,6 +89,7 @@ def default_adaptive_projection(
     if bias_flag:
         augmentation = AdaptiveParameterAugmentationConfig(
             bias_config=AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,
                 decay_rate=0.0,
                 decay_warmup_batches=0,

@@ -84,7 +84,7 @@ SEARCH_SPACE_ROUTER_ADAPTIVE_WEIGHT_OPTION: list[type[DynamicWeightConfig] | Non
 SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_BIAS_OPTION: list[BiasOption | None] = [
     None,
     AffineTransformDynamicBiasConfig,
-    AdditiveDynamicBiasConfig,
+    AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     GeneratorDynamicBiasConfig,
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
     MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SIGMOID),
