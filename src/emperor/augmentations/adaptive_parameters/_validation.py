@@ -30,23 +30,25 @@ from emperor.augmentations.adaptive_parameters._weights.config import (
 )
 
 
+def unsupported_config_fields(cfg) -> set[str]:
+    return vars(cfg).keys() - {field.name for field in fields(cfg)} - {"_passed_args"}
+
+
 class AdaptiveLinearValidator(ValidatorBase):
     OPTIONAL_FIELDS = {"override_config"}
 
     @classmethod
     def validate(cls, model: "AdaptiveLinearLayer") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
+        cfg = model.cfg
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
         cls.validate_dimensions(
             input_dim=model.input_dim,
             output_dim=model.output_dim,
         )
-        augmentation_validator = (
-            model.cfg.adaptive_augmentation_config.registry_owner().VALIDATOR
-        )
-        augmentation_validator.validate_grouping_configuration(
-            model.cfg.adaptive_augmentation_config
-        )
+        augmentation_config = model.cfg.adaptive_augmentation_config
+        augmentation_validator = augmentation_config.registry_owner().VALIDATOR
+        augmentation_validator.validate_grouping_configuration(augmentation_config)
         cls._validate_adaptive_bias_consistency(model)
         augmentation_validator.validate_matrix_mixture_configs(
             model.cfg.adaptive_augmentation_config, model.input_dim, model.output_dim
@@ -97,6 +99,12 @@ class AdaptiveLinearValidator(ValidatorBase):
 
 
 class AdaptiveGeneratorValidatorBase:
+    @classmethod
+    def validate_generator_config_fields(cls, cfg) -> None:
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
+        cls.validate_dimensions(input_dim=cfg.input_dim, output_dim=cfg.output_dim)
+
     @staticmethod
     def validate_model_config(cfg) -> None:
         from emperor.layers import LayerStackConfig
@@ -106,6 +114,39 @@ class AdaptiveGeneratorValidatorBase:
                 "model_config must be a LayerStackConfig for "
                 f"{type(cfg).__name__}, got {type(cfg.model_config).__name__}."
             )
+
+    @classmethod
+    def validate_generator_stack(cls, config):
+        from emperor.layers import Layer, LayerStack, LayerStackConfig
+        from emperor.linears import LinearLayer
+
+        if not isinstance(config, LayerStackConfig):
+            raise TypeError("Active generator must use a LayerStackConfig.")
+        if config.registry_owner() is not LayerStack:
+            raise ValueError("Active generator must use an ordinary LayerStack.")
+        layer = config.layer_config
+        if layer is None or layer.registry_owner() is not Layer:
+            raise ValueError("Active generator must use ordinary feed-forward Layers.")
+        if (
+            layer.layer_model_config is None
+            or layer.layer_model_config.registry_owner() is not LinearLayer
+        ):
+            raise ValueError("Active generator must wrap ordinary LinearLayer configs.")
+        for owner in (config, layer):
+            for name in (
+                "gate_config",
+                "halting_config",
+                "memory_config",
+                "shared_gate_config",
+                "shared_halting_config",
+                "shared_memory_config",
+            ):
+                if getattr(owner, name, None) is not None:
+                    raise ValueError(f"Active generator does not support {name}.")
+        if config.hidden_dim is not None and (
+            type(config.hidden_dim) is not int or config.hidden_dim <= 0
+        ):
+            raise ValueError("Generator hidden_dim must be a positive integer.")
 
     @classmethod
     def validate_generator_model(cls, generator_model) -> None:
@@ -154,6 +195,60 @@ class AdaptiveGeneratorValidatorBase:
         if not isinstance(decay_config, DecayConfig):
             raise TypeError("decay_config must be a DecayConfig instance.")
         decay_config.registry_owner().VALIDATOR.validate_config(decay_config)
+
+    @staticmethod
+    def validate_bank_expansion_factor(model) -> None:
+        from emperor.augmentations.adaptive_parameters._options import (
+            BankExpansionFactorOptions,
+        )
+
+        factor = model.cfg.bank_expansion_factor
+        if not isinstance(factor, BankExpansionFactorOptions):
+            raise ValueError(
+                f"{type(model).__name__} requires bank_expansion_factor to be a "
+                f"BankExpansionFactorOptions value, received {factor!r}."
+            )
+        if factor == BankExpansionFactorOptions.DISABLED:
+            raise ValueError(
+                f"{type(model).__name__} requires bank_expansion_factor > 0, "
+                f"received {factor}. "
+                "Use FACTOR_OF_ONE, FACTOR_OF_TWO, FACTOR_OF_THREE, or "
+                "FACTOR_OF_FOUR."
+            )
+
+    @staticmethod
+    def validate_matrix_mixture_dimensions(cfg) -> None:
+        for name in ("input_dim", "output_dim", "num_experts"):
+            value = getattr(cfg, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(
+                    f"{name} must be a positive integer, received {value!r}."
+                )
+
+    @classmethod
+    def validate_matrix_mixture_owner_dimensions(
+        cls, cfg, *, input_dim, output_dim
+    ) -> None:
+        cls.validate_matching_value("input_dim", cfg.input_dim, input_dim)
+        cls.validate_matching_value("output_dim", cfg.output_dim, output_dim)
+
+    @staticmethod
+    def validate_matching_value(name, value, expected) -> None:
+        if value is not None and (
+            type(value) is not type(expected) or value != expected
+        ):
+            raise ValueError(f"{name} must match {expected!r}, received {value!r}.")
+
+    @staticmethod
+    def validate_matrix_mixture_context(model, context) -> None:
+        if (
+            not isinstance(context, Tensor)
+            or context.ndim != 2
+            or context.shape[-1] != model.input_dim
+        ):
+            raise ValueError(
+                "Matrix mixture context must have shape [contexts, input_dim]."
+            )
 
     @staticmethod
     def validate_input_batch(model, input_batch) -> None:
@@ -254,48 +349,40 @@ class AdaptiveParameterAugmentationValidator(
 
     @classmethod
     def validate(cls, model: "AdaptiveParameterAugmentation") -> None:
-        cls.validate_grouping_configuration(model.cfg)
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
+        cfg = model.cfg
+        cls.validate_grouping_configuration(cfg)
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
         cls._validate_dimensions(model)
         cls._validate_model_config("model_config", model.model_config)
         cls._validate_sub_configs(model)
 
     @staticmethod
     def _validate_dimensions(model: "AdaptiveParameterAugmentation") -> None:
-        if (
-            model.input_dim is None
-            or not isinstance(model.input_dim, int)
-            or model.input_dim <= 0
-        ):
-            raise ValueError(
-                f"input_dim must be a positive integer, received {model.input_dim!r}."
-            )
-        if (
-            model.output_dim is None
-            or not isinstance(model.output_dim, int)
-            or model.output_dim <= 0
-        ):
-            raise ValueError(
-                f"output_dim must be a positive integer, received {model.output_dim!r}."
-            )
+        for name in ("input_dim", "output_dim"):
+            value = getattr(model, name)
+            if not isinstance(value, int) or value <= 0:
+                raise ValueError(
+                    f"{name} must be a positive integer, received {value!r}."
+                )
 
     @staticmethod
     def validate_matrix_mixture_configs(config, input_dim, output_dim):
         for variant in (config.weight_config, config.bias_config):
-            if isinstance(
+            if not isinstance(
                 variant, (MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig)
             ):
-                if variant.model_config is None:
-                    # Keep any legacy fields visible to the mixture validator.
-                    variant = copy(variant)
-                    variant.model_config = config.model_config
-                variant_owner = variant.registry_owner()
-                variant_owner.validate_owner_config(
-                    variant,
-                    input_dim=input_dim,
-                    output_dim=output_dim,
-                )
+                continue
+            if variant.model_config is None:
+                # Keep any legacy fields visible to the mixture validator.
+                variant = copy(variant)
+                variant.model_config = config.model_config
+            variant_owner = variant.registry_owner()
+            variant_owner.validate_owner_config(
+                variant,
+                input_dim=input_dim,
+                output_dim=output_dim,
+            )
 
     @classmethod
     def _validate_sub_configs(cls, model: "AdaptiveParameterAugmentation") -> None:
@@ -312,6 +399,7 @@ class AdaptiveParameterAugmentationValidator(
             AxisMaskConfig,
         )
         from emperor.augmentations.adaptive_parameters._weights.config import (
+            DiagonallyModulatedLowRankDynamicWeightConfig,
             DynamicWeightConfig,
         )
 
@@ -329,10 +417,6 @@ class AdaptiveParameterAugmentationValidator(
                     f"{name} must be a {expected_type.__name__} instance, "
                     f"got {type(config).__name__}."
                 )
-            from emperor.augmentations.adaptive_parameters._weights.config import (
-                DiagonallyModulatedLowRankDynamicWeightConfig,
-            )
-
             if isinstance(
                 config, (MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig)
             ):

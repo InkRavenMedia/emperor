@@ -122,8 +122,7 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
         return model_config.build()
 
     def forward(self, weight_params: Tensor, context: Tensor) -> Tensor:
-        self.VALIDATOR.validate_input_batch(self, context)
-        self.VALIDATOR.validate_batched_weight_params(self, weight_params, context)
+        self.VALIDATOR.validate_forward_inputs(self, weight_params, context)
         input_vectors = self.__get_input_vectors(context)
         output_vectors = self.__get_output_vectors(context)
         input_components = self._apply_normalization_transform(input_vectors)

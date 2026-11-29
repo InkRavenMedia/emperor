@@ -34,10 +34,10 @@ class MatrixBiasMixture(DynamicBiasAbstract):
 
     @classmethod
     def validate_owner_config(cls, cfg, *, input_dim, output_dim) -> None:
-        """Preflight the effective configuration without constructing parameters."""
         cls.VALIDATOR.validate_config_fields(cfg)
-        for name, value in (("input_dim", input_dim), ("output_dim", output_dim)):
-            cls.VALIDATOR.validate_matching_value(name, getattr(cfg, name), value)
+        cls.VALIDATOR.validate_matrix_mixture_owner_dimensions(
+            cfg, input_dim=input_dim, output_dim=output_dim
+        )
         owner_config = replace(cfg, input_dim=input_dim, output_dim=output_dim)
         cls.VALIDATOR.validate_initialization_config(owner_config)
 

@@ -41,7 +41,6 @@ class DepthMappingLayer(Module):
         self.__init_parameters()
 
     def forward_hidden(self, hidden: Tensor) -> Tensor:
-        """Run the depth mapping and return its output tensor."""
         return self(hidden)
 
     def __init_parameters(self):
@@ -101,12 +100,11 @@ class DepthMappingLayerStack(Module):
         self.model = self.model_config.build()
 
     def forward_hidden(self, hidden: Tensor) -> Tensor:
-        """Run the depth mapping stack and return its output tensor."""
         return self(hidden)
 
     def __build_depth_mapping_stack_config(self) -> LayerStackConfig:
         source = self.cfg.model_config
-        self.__validate_source_stack_config(source)
+        self.VALIDATOR.validate_source_stack_config(source)
         depth_mapping_config = self.__build_depth_mapping_layer_config(
             source.layer_config.layer_model_config
         )
@@ -120,10 +118,6 @@ class DepthMappingLayerStack(Module):
             output_dim=self.output_dim,
             layer_config=layer_config,
         )
-
-    def __validate_source_stack_config(self, source: LayerStackConfig) -> None:
-        self.VALIDATOR.validate_inner_model_is_linear_layer_config(source)
-        self.VALIDATOR.validate_layer_config_has_no_gate_or_halting(source)
 
     def __build_depth_mapping_layer_config(
         self,
