@@ -13,6 +13,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters._biases.base import DynamicBiasAbstract
 from emperor.augmentations.adaptive_parameters._biases.validation import (
     DynamicBiasValidator,
+    WeightedBankDynamicBiasValidator,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.additive import (
     AdditiveDynamicBias,
@@ -29,7 +30,7 @@ from emperor.augmentations.adaptive_parameters._biases.variants.multiplicative i
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
     WeightedBankDynamicBias,
 )
-from emperor.layers import LayerStackConfig, ActivationOptions
+from emperor.layers import ActivationOptions, LayerStackConfig
 
 
 class TestDynamicBiasValidatorAdapter(unittest.TestCase):
@@ -50,12 +51,16 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
             AffineTransformDynamicBias,
             MultiplicativeDynamicBias,
             GeneratorDynamicBias,
-            WeightedBankDynamicBias,
         )
 
         for module_type in module_types:
             with self.subTest(module_type=module_type.__name__):
                 self.assertIs(module_type.VALIDATOR, DynamicBiasValidator)
+
+    def test_weighted_bank_uses_its_own_validator(self):
+        self.assertIs(
+            WeightedBankDynamicBias.VALIDATOR, WeightedBankDynamicBiasValidator
+        )
 
     def test_construction_dispatches_through_substituted_validator(self):
         class TrackingValidator(DynamicBiasValidator):
@@ -101,7 +106,9 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
         self.assertIsNone(DynamicBiasValidator.validate(model))
         self.assertIsNone(DynamicBiasValidator.ensure_parameters_exist(torch.ones(3)))
         self.assertIsNone(
-            DynamicBiasValidator.validate_bank_expansion_factor(weighted_model)
+            WeightedBankDynamicBias.VALIDATOR.validate_bank_expansion_factor(
+                weighted_model
+            )
         )
 
     def test_validate_rejects_invalid_field_types_through_the_bias_adapter(self):
@@ -113,6 +120,24 @@ class TestDynamicBiasValidatorAdapter(unittest.TestCase):
             r"^decay_config must be a DecayConfig instance\.$",
         ):
             DynamicBiasValidator.validate(SimpleNamespace(cfg=cfg))
+
+    def test_weighted_bank_checks_decay_before_the_bank_factor(self):
+        cfg = WeightedBankDynamicBiasConfig(
+            input_dim=2,
+            output_dim=3,
+            decay_config=ExponentialDecayConfig(0.0),
+            model_config=LayerStackConfig(),
+            bank_expansion_factor=None,
+        )
+
+        with self.assertRaises(ValueError) as error:
+            cfg.build()
+
+        self.assertEqual(
+            str(error.exception),
+            "decay_rate must be greater than 0.0 for ExponentialDecayConfig, "
+            "received 0.0.",
+        )
 
 
 if __name__ == "__main__":
