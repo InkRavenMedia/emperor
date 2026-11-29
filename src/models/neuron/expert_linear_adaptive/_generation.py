@@ -19,7 +19,6 @@ from emperor.layers import (
     NormalizationOptions,
     ResidualConfig,
 )
-from emperor.sampler import SamplerConfig
 from models._adaptive_generation_options import GenerationSettingsReader
 from models._adaptive_generation_options import generation_keys as generation_keys
 from models._adaptive_generator_stack import (
@@ -77,16 +76,13 @@ class WeightGenerationOptions:
 @dataclass(frozen=True)
 class BiasGenerationOptions:
     mixture_num_experts: int | None = None
-    mixture_top_k: int | None = None
-    mixture_normalize_probabilities_flag: bool | None = None
     mixture_router_generator_stack: AdaptiveGeneratorStackSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class MixtureGenerationConfig:
     num_experts: int | None = None
-    top_k: int | None = None
-    sampler_config: SamplerConfig | None = None
+    router_model_config: LayerStackConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)

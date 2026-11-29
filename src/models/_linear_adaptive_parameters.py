@@ -27,7 +27,6 @@ from models._adaptive_parameters import (
     WeightGeneration,
     build_bias_config,
     build_diagonal_config,
-    build_mixture_sampler,
     build_scoped_mask,
     build_weight_config,
 )
@@ -44,8 +43,6 @@ class AdaptiveGenerationOptions(Protocol):
     weight_output_factor_source: Final[LowRankFactorSourceOptions | None]
     weight_mixture_num_experts: Final[int | None]
     bias_mixture_num_experts: Final[int | None]
-    bias_mixture_top_k: Final[int | None]
-    bias_mixture_normalize_probabilities_flag: Final[bool | None]
     weight_input_factor_generator_stack: Final[GeneratorStackOptions | None]
     weight_output_factor_generator_stack: Final[GeneratorStackOptions | None]
     weight_coefficient_generator_stack: Final[GeneratorStackOptions | None]
@@ -295,26 +292,11 @@ class AdaptiveParameterConfigFactory:
         )
 
     def __bias_mixture(self, options: AdaptiveGenerationOptions) -> MixtureGeneration:
-        return self.__mixture(
-            options.bias_mixture_num_experts,
-            options.bias_mixture_top_k,
-            options.bias_mixture_normalize_probabilities_flag,
-            options.bias_mixture_router_generator_stack,
-        )
-
-    def __mixture(
-        self,
-        num_experts: int | None,
-        top_k: int | None,
-        normalize_probabilities: bool | None,
-        router_stack: GeneratorStackOptions | None,
-    ) -> MixtureGeneration:
-        router_model = self.__build_independent_generator_stack(router_stack)
-        sampler = build_mixture_sampler(
-            router_model, num_experts, top_k, normalize_probabilities
-        )
         return MixtureGeneration(
-            num_experts=sampler.num_experts, top_k=sampler.top_k, sampler_config=sampler
+            num_experts=options.bias_mixture_num_experts,
+            router_model_config=self.__build_independent_generator_stack(
+                options.bias_mixture_router_generator_stack
+            ),
         )
 
     @staticmethod

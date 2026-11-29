@@ -34,7 +34,6 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationPositionOptions,
 )
 from emperor.layers import ActivationOptions, LayerStackConfig
-from emperor.sampler import RouterConfig, SamplerConfig
 
 BiasOption = (
     type[DynamicBiasConfig]
@@ -46,8 +45,7 @@ BiasOption = (
 @dataclass(frozen=True, slots=True)
 class MixtureGeneration:
     num_experts: int | None = None
-    top_k: int | None = None
-    sampler_config: SamplerConfig | None = None
+    router_model_config: LayerStackConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,8 +61,7 @@ class WeightGeneration:
 
 class _Mixture(Protocol):
     num_experts: Final[int | None]
-    top_k: Final[int | None]
-    sampler_config: Final[SamplerConfig | None]
+    router_model_config: Final[LayerStackConfig | None]
 
 
 class _Generation(Protocol):
@@ -255,11 +252,9 @@ def build_bias_config(
             generation = build_generation()
         if generation is None:
             generation = MixtureGeneration()
-        build_bias = partial(
-            MatrixBiasMixtureConfig,
+        return MatrixBiasMixtureConfig(
+            **(common | {"model_config": generation.router_model_config or model_config}),
             num_experts=generation.num_experts,
-            top_k=generation.top_k,
-            sampler_config=generation.sampler_config,
         )
     elif bias_option is WeightedBankDynamicBiasConfig:
         build_bias = partial(
@@ -358,35 +353,6 @@ def _normalization_config(
         normalization_option=method,
         normalization_position_option=position,
         normalization_learnable_scale_flag=learnable_scale,
-    )
-
-
-def build_mixture_sampler(
-    router_model_config: LayerStackConfig | None,
-    num_experts: int | None,
-    top_k: int | None,
-    normalize_probabilities: bool | None,
-) -> SamplerConfig:
-    router = RouterConfig(
-        num_experts=num_experts,
-        noisy_topk_flag=False,
-        model_config=router_model_config,
-    )
-    if normalize_probabilities is None:
-        normalize_probabilities = (top_k or 0) > 1
-    return SamplerConfig(
-        num_experts=num_experts,
-        top_k=top_k,
-        threshold=0.0,
-        filter_above_threshold=False,
-        num_topk_samples=0,
-        noisy_topk_flag=False,
-        coefficient_of_variation_loss_weight=0.0,
-        switch_loss_weight=0.0,
-        zero_centred_loss_weight=0.0,
-        mutual_information_loss_weight=0.0,
-        normalize_probabilities_flag=normalize_probabilities,
-        router_config=router,
     )
 
 

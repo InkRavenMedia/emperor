@@ -1100,10 +1100,10 @@ def test_adaptive_router_rejects_row_and_fixed_count_grouping(scope):
 
 @pytest.mark.parametrize("attention", [False, True])
 @pytest.mark.parametrize("causal", [False, True])
-def test_adaptive_router_auxiliary_loss_reaches_owner_once_per_forward(
+def test_dense_adaptive_bias_router_and_experts_learn_from_task_output(
     attention, causal
 ):
-    from support.adaptive_generation import bias_mixture_config, matrix_sampler_config
+    from support.adaptive_generation import bias_mixture_config
     from tests.unit.test_attention_soft_moe import attention_config
 
     if attention:
@@ -1128,9 +1128,6 @@ def test_adaptive_router_auxiliary_loss_reaches_owner_once_per_forward(
     augmentation.bias_config = bias_mixture_config(
         input_dim=dimension,
         output_dim=None,
-        sampler_config=matrix_sampler_config(
-            input_dim=dimension, switch_loss_weight=0.2, zero_centred_loss_weight=0.1
-        ),
     )
     routing_config.router_config.model_config = scoring_stack
     expert_stack.num_layers = 1
@@ -1146,27 +1143,21 @@ def test_adaptive_router_auxiliary_loss_reaches_owner_once_per_forward(
     for _ in range(2):
         features = torch.randn(2, 4, dimension)
         if attention:
-            _, _, owner_loss = model(features, features, features)
+            output, _, owner_loss = model(features, features, features)
         else:
-            _, _, owner_loss = model(features, causal_prefix_flag=causal)
-        sampler = router.router.model.layers[
-            0
-        ].model.adaptive_behaviour.bias_model.sampler
-        expected_loss = sampler.get_auxiliary_loss().mean()
-        assert expected_loss > 0
-        torch.testing.assert_close(router.get_auxiliary_loss(), expected_loss)
-        expert_loss = sum(
-            layer.model.adaptive_behaviour.bias_model.sampler.get_auxiliary_loss().mean()
+            output, _, owner_loss = model(features, causal_prefix_flag=causal)
+        router_bank = router.router.model.layers[0].model.adaptive_behaviour.bias_model
+        assert router.get_auxiliary_loss() is None
+        assert owner_loss is None or owner_loss.item() == 0.0
+        model.zero_grad(set_to_none=True)
+        output.square().sum().backward()
+        banks = [
+            layer.model.adaptive_behaviour.bias_model
             for expert in experts
             for layer in expert.layers
-        )
-        torch.testing.assert_close(owner_loss, expected_loss + expert_loss)
-        model.zero_grad(set_to_none=True)
-        owner_loss.backward()
-        assert any(
-            parameter.grad is not None and parameter.grad.abs().sum() > 0
-            for parameter in sampler.router.parameters()
-        )
+        ]
+        for bank in (router_bank, *banks):
+            assert (bank.parameter_bank.grad.abs().sum(-1) > 0).all()
 
 
 @pytest.mark.parametrize("attention", [False, True])
@@ -1218,8 +1209,8 @@ def test_soft_moe_router_always_uses_its_expert_linear_model_type(attention, ada
     assert cfg == original_config
 
 
-def test_adaptive_router_padding_does_not_contribute_to_auxiliary_loss():
-    from support.adaptive_generation import bias_mixture_config, matrix_sampler_config
+def test_dense_adaptive_bias_router_ignores_padding():
+    from support.adaptive_generation import bias_mixture_config
 
     scoring_stack = adaptive_scoring_config()
     augmentation = (
@@ -1228,7 +1219,6 @@ def test_adaptive_router_padding_does_not_contribute_to_auxiliary_loss():
     augmentation.bias_config = bias_mixture_config(
         input_dim=3,
         output_dim=None,
-        sampler_config=matrix_sampler_config(input_dim=3, zero_centred_loss_weight=0.1),
     )
     router = (
         SoftMoEConfig(
@@ -1244,14 +1234,13 @@ def test_adaptive_router_padding_does_not_contribute_to_auxiliary_loss():
     )
     inputs = torch.randn(1, 2, 3)
     expected_weights = router(inputs)
-    expected_loss = router.get_auxiliary_loss()
     padded_inputs = torch.cat((inputs, torch.full_like(inputs, float("nan"))), dim=1)
     active_mask = torch.tensor([[[True], [True], [False], [False]]])
     actual_weights = router(padded_inputs, active_mask)
     for actual, expected in zip(actual_weights, expected_weights, strict=True):
         torch.testing.assert_close(actual[:, :2], expected)
         assert torch.count_nonzero(actual[:, 2:]) == 0
-    torch.testing.assert_close(router.get_auxiliary_loss(), expected_loss)
+    assert router.get_auxiliary_loss() is None
     empty_weights = router(padded_inputs, torch.zeros_like(active_mask))
     assert all(torch.count_nonzero(weights) == 0 for weights in empty_weights)
-    assert router.get_auxiliary_loss().item() == 0
+    assert router.get_auxiliary_loss() is None

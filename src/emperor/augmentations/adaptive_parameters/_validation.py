@@ -1,5 +1,6 @@
 import math
-from dataclasses import fields, replace
+from copy import copy
+from dataclasses import fields
 from typing import TYPE_CHECKING
 
 from torch.types import Tensor
@@ -316,11 +317,10 @@ class AdaptiveParameterAugmentationValidator(
             if isinstance(
                 variant, (MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig)
             ):
-                if (
-                    isinstance(variant, MatrixWeightsMixtureConfig)
-                    and variant.model_config is None
-                ):
-                    variant = replace(variant, model_config=config.model_config)
+                if variant.model_config is None:
+                    # Keep any legacy fields visible to the mixture validator.
+                    variant = copy(variant)
+                    variant.model_config = config.model_config
                 variant_owner = variant.registry_owner()
                 variant_owner.validate_owner_config(
                     variant,

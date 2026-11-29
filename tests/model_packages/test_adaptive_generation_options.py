@@ -8,11 +8,11 @@ import pytest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
-    AdditiveDynamicBiasConfig,
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
+    AdditiveDynamicBiasConfig,
     AttentionGroupingConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
@@ -179,7 +179,7 @@ def test_callable_generation_records_keep_their_selected_mixture():
         def __call__(self):
             raise AssertionError("an existing bias generation record was invoked")
 
-    mixture = CallableMixture(num_experts=3, top_k=2)
+    mixture = CallableMixture(num_experts=3)
     weight = parameters.build_weight_config(
         MatrixWeightsMixtureConfig,
         generation=CallableWeight(num_experts=3),
@@ -200,7 +200,7 @@ def test_callable_generation_records_keep_their_selected_mixture():
         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_ONE,
     )
     assert weight.num_experts == 3
-    assert (bias.num_experts, bias.top_k) == (3, 2)
+    assert bias.num_experts == 3
 
 
 @pytest.mark.parametrize(
@@ -301,7 +301,6 @@ def test_generation_settings_reach_executable_adaptive_layers(
             bias_option=MatrixBiasMixtureConfig,
             weight_mixture_num_experts=3,
             bias_mixture_num_experts=5,
-            bias_mixture_top_k=3,
             weight_mixture_router_generator_stack_independent_flag=True,
             weight_mixture_router_generator_stack_hidden_dim=7,
             bias_mixture_router_generator_stack_independent_flag=True,
@@ -326,8 +325,8 @@ def test_generation_settings_reach_executable_adaptive_layers(
         weights = augmentation.weight_config
         biases = augmentation.bias_config
         assert isinstance(biases, MatrixBiasMixtureConfig)
-        assert (biases.num_experts, biases.top_k) == (5, 3)
-        assert biases.sampler_config.router_config.model_config.hidden_dim == 9
+        assert biases.num_experts == 5
+        assert biases.model_config.hidden_dim == 9
         if weight_option is MatrixWeightsMixtureConfig:
             assert weights.num_experts == 3
             assert weights.model_config.hidden_dim == 7
@@ -374,16 +373,15 @@ def test_generation_settings_reach_executable_adaptive_layers(
     assert narrower_layer(torch.ones(2, 5)).shape == (2, 4)
     for concrete_layer, expected_width in ((layer, 6), (narrower_layer, 5)):
         bias = concrete_layer.adaptive_behaviour.bias_model
-        assert bias.cfg.sampler_config.router_config.input_dim == expected_width
-        assert bias.cfg.sampler_config.num_experts == bias.cfg.num_experts
-        assert bias.cfg.sampler_config.top_k == bias.cfg.top_k
+        assert bias.model.input_dim == expected_width
+        assert bias.model.output_dim == bias.cfg.num_experts
     assert layer_config == original_template
-    router = layer_config.adaptive_augmentation_config.bias_config.sampler_config.router_config
-    router.input_dim = 7
+    bias_config = layer_config.adaptive_augmentation_config.bias_config
+    bias_config.input_dim = 7
     rng_state = torch.get_rng_state().clone()
-    with pytest.raises(ValueError, match="router_config.input_dim.*match"):
+    with pytest.raises(ValueError, match="input_dim.*match"):
         layer_config.build()
-    assert router.input_dim == 7
+    assert bias_config.input_dim == 7
     torch.testing.assert_close(torch.get_rng_state(), rng_state, rtol=0, atol=0)
 
 
@@ -464,10 +462,16 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
         field.key.lower(): field
         for field in configuration_schema(model_package(package_name)).fields
     }
+    assert not any(
+        key.endswith(
+            ("bias_mixture_top_k", "bias_mixture_normalize_probabilities_flag")
+        )
+        for key in schema
+    )
     for key in (
         "weight_mixture_num_experts",
         "bias_mixture_num_experts",
-        "bias_mixture_top_k",
+        "bias_mixture_router_generator_stack_hidden_dim",
         "weight_input_factor_source",
         "weight_output_factor_source",
         "weight_coefficient_generator_stack_independent_flag",
@@ -910,7 +914,6 @@ def test_complete_models_run_with_new_parameter_generators(
         bias_option=MatrixBiasMixtureConfig,
         weight_mixture_num_experts=3,
         bias_mixture_num_experts=3,
-        bias_mixture_top_k=2,
         weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         adaptive_generator_stack_hidden_dim=8,
         adaptive_generator_stack_num_layers=1,
