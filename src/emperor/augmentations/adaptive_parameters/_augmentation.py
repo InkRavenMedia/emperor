@@ -168,14 +168,14 @@ class AdaptiveParameterAugmentation(Module):
     ) -> tuple[Tensor, Tensor | None]:
         if self.weight_model is not None:
             weights = self.weight_model(weights, input)
-        weights = self.__call_model(self.diagonal_model, weights, input)
-        bias = self.__call_bias_model(self.bias_model, bias, input)
+        weights = self.__apply_weight_component(self.diagonal_model, weights, input)
+        bias = self.__apply_bias_component(self.bias_model, bias, input)
         return weights, bias
 
     def __maybe_apply_weight_mask(self, weights: Tensor, input: Tensor) -> Tensor:
-        return self.__call_model(self.mask_model, weights, input)
+        return self.__apply_weight_component(self.mask_model, weights, input)
 
-    def __call_model(
+    def __apply_weight_component(
         self,
         model: Module | None,
         parameters: Tensor | None = None,
@@ -187,7 +187,7 @@ class AdaptiveParameterAugmentation(Module):
             return model(input)
         return model(parameters, input)
 
-    def __call_bias_model(
+    def __apply_bias_component(
         self,
         model,
         parameters: Tensor | None = None,
