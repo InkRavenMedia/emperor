@@ -6,6 +6,10 @@ import pytest
 import torch
 from torch import nn
 
+from emperor.augmentations.adaptive_parameters import (
+    MatrixWeightsMixture,
+    MatrixWeightsMixtureConfig,
+)
 from emperor.datasets.image.classification import Mnist
 from emperor.layers import GateConfig, LayerConfig, LayerStackConfig
 from emperor.linears import LinearLayer, LinearLayerConfig
@@ -139,23 +143,31 @@ def test_vit_keeps_zero_valued_penalties_from_patch_projection_patch_and_head(pa
     assert [penalty.grad.item() for penalty in penalties] == [1.0, 1.0, 1.0]
 
 
-def test_transformer_dense_weight_mixture_does_not_build_a_sampler():
-    from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
-    from models import _adaptive_parameters
-
+@pytest.mark.parametrize("num_experts", [None, 3], ids=["default", "dense"])
+def test_transformer_dense_weight_mixture_does_not_build_a_sampler(num_experts):
     package = model_package("transformer/linear_adaptive")
+    overrides = (
+        {}
+        if num_experts is None
+        else {
+            "encoder_attn_weight_option": MatrixWeightsMixtureConfig,
+            "encoder_attn_weight_mixture_num_experts": num_experts,
+        }
+    )
     with patch.object(
-        _adaptive_parameters, "SamplerConfig", wraps=SamplerConfig
+        SamplerConfig,
+        "__init__",
+        side_effect=AssertionError("Transformer weight mixing constructed a sampler"),
     ) as sampler:
-        package.build_configuration()
-        sampler.assert_not_called()
-        package.build_configuration(
-            config_overrides={
-                "encoder_attn_weight_option": MatrixWeightsMixtureConfig,
-                "encoder_attn_weight_mixture_num_experts": 3,
-            }
-        )
+        configuration = package.build_configuration(config_overrides=overrides)
+        model = package.build_model(configuration)
     sampler.assert_not_called()
+    scorer_widths = {
+        mixture.model.output_dim
+        for mixture in model.modules()
+        if isinstance(mixture, MatrixWeightsMixture)
+    }
+    assert scorer_widths == (set() if num_experts is None else {num_experts})
 
 
 @pytest.mark.parametrize(

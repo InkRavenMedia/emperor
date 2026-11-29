@@ -1,56 +1,73 @@
-from unittest.mock import patch
+import argparse
 
 import pytest
 
 from emperor.augmentations.adaptive_parameters import (
-    AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
+    MatrixBiasMixture,
     MatrixBiasMixtureConfig,
-    MatrixWeightsMixtureConfig,
 )
-from emperor.sampler import SamplerConfig
-from models import _adaptive_parameters
+from model_runtime.inspection import configuration_schema
+from model_runtime.packages import RuntimeDefaultsError
 from models.catalog import model_package
+from models.config_overrides import (
+    add_config_override_arguments,
+    extract_config_overrides,
+)
+
+
+def test_dense_bias_configuration_reaches_the_cli_and_workbench_schema():
+    package = model_package("linears/linear_adaptive")
+    fields = {field.key: field for field in configuration_schema(package).fields}
+    choice = fields["INPUT_LAYER_BIAS_OPTION"]
+    assert MatrixBiasMixtureConfig.__name__ in choice.choices
+    assert "INPUT_LAYER_BIAS_MIXTURE_NUM_EXPERTS" in fields
+    assert "INPUT_LAYER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_HIDDEN_DIM" in fields
+    removed = ("BIAS_MIXTURE_TOP_K", "BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG")
+    assert not any(key.endswith(removed) for key in fields)
+
+    parser = argparse.ArgumentParser()
+    arguments = add_config_override_arguments(parser, package)
+    args = parser.parse_args(
+        [
+            "--input-layer-bias-option",
+            MatrixBiasMixtureConfig.__name__,
+            "--input-layer-bias-mixture-num-experts",
+            "5",
+            "--input-layer-bias-mixture-router-generator-stack-independent-flag",
+            "true",
+            "--input-layer-bias-mixture-router-generator-stack-hidden-dim",
+            "7",
+        ]
+    )
+    values, _ = extract_config_overrides(args, package, arguments)
+    configuration = package.build_configuration(config_overrides=values)
+    model = package.build_model(configuration)
+    (mixer,) = (
+        module for module in model.modules() if isinstance(module, MatrixBiasMixture)
+    )
+    assert mixer.num_experts == mixer.model.output_dim == 5
+    assert mixer.model.hidden_dim == 7
 
 
 @pytest.mark.parametrize(
-    ("overrides", "expected_expert_counts"),
+    ("key", "value"),
     [
-        ({}, []),
-        (
-            {
-                "weight_option_flag": True,
-                "weight_option": DualModelDynamicWeightConfig,
-                "bias_option_flag": True,
-                "bias_option": AdditiveDynamicBiasConfig,
-                "input_layer_weight_option": DualModelDynamicWeightConfig,
-                "output_layer_bias_option": AdditiveDynamicBiasConfig,
-            },
-            [],
-        ),
-        (
-            {
-                "weight_option_flag": True,
-                "weight_option": MatrixWeightsMixtureConfig,
-                "weight_mixture_num_experts": 3,
-                "input_layer_bias_option": MatrixBiasMixtureConfig,
-                "input_layer_bias_mixture_num_experts": 5,
-                "output_layer_weight_option": MatrixWeightsMixtureConfig,
-                "output_layer_weight_mixture_num_experts": 7,
-            },
-            [5],
-        ),
+        ("INPUT_LAYER_BIAS_MIXTURE_TOP_K", "1"),
+        ("INPUT_LAYER_BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG", "false"),
     ],
 )
-def test_only_sampled_bias_mixtures_build_a_sampler(overrides, expected_expert_counts):
+def test_workbench_override_parser_rejects_legacy_bias_controls(key, value):
     package = model_package("linears/linear_adaptive")
-    with patch.object(
-        _adaptive_parameters, "SamplerConfig", wraps=SamplerConfig
-    ) as make_sampler:
-        package.build_configuration(config_overrides=overrides)
-
-    assert make_sampler.call_count == len(expected_expert_counts)
-    built_expert_counts = [
-        call.kwargs["num_experts"] for call in make_sampler.call_args_list
-    ]
-    assert sorted(built_expert_counts) == expected_expert_counts
+    for ignore_unknown in (False, True):
+        with pytest.raises(
+            RuntimeDefaultsError, match="incompatible with dense routing"
+        ):
+            package.runtime_defaults_spec.parse_overrides(
+                {key: value}, ignore_unknown=ignore_unknown
+            )
+    assert (
+        package.runtime_defaults_spec.parse_overrides(
+            {key: "None", "unrelated_historical_field": "value"}, ignore_unknown=True
+        )
+        == {}
+    )

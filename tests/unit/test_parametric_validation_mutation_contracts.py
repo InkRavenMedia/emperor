@@ -670,8 +670,6 @@ class ParametricValidationMutationContractTests(unittest.TestCase):
                 config.adaptive_augmentation_config.bias_config = (
                     AdaptiveMatrixBiasMixtureConfig(
                         num_experts=2,
-                        top_k=2,
-                        sampler_config=SamplerConfig(),
                         model_config=linear_stack_config(2, 2),
                     )
                 )

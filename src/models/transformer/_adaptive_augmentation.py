@@ -35,15 +35,14 @@ from emperor.augmentations.adaptive_parameters import (
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
+    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
 from emperor.config import ConfigBase
 from emperor.layers import LayerStackConfig
-from emperor.sampler import SamplerConfig
 from models._adaptive_generator_stack import build_generator_stack
 from models._adaptive_parameters import (
     BiasOption,
@@ -51,7 +50,6 @@ from models._adaptive_parameters import (
     WeightGeneration,
     axis_mask_constructor,
     build_bias_config,
-    build_mixture_sampler,
     build_weight_config,
 )
 from models._residual_stack import ResidualStackSettings, StackDefaults
@@ -72,8 +70,6 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     weight_output_factor_source: Final[LowRankFactorSourceOptions | None]
     weight_mixture_num_experts: Final[int | None]
     bias_mixture_num_experts: Final[int | None]
-    bias_mixture_top_k: Final[int | None]
-    bias_mixture_normalize_probabilities_flag: Final[bool | None]
     weight_input_factor_generator_stack_options: Final[_SourceCo]
     weight_output_factor_generator_stack_options: Final[_SourceCo]
     weight_coefficient_generator_stack_options: Final[_SourceCo]
@@ -207,19 +203,15 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
         bias_option = None
         if options.bias_option_flag:
             bias_option = options.bias_option
-        bias_sampler_config = None
+        router_model_config = None
         if bias_option is MatrixBiasMixtureConfig:
-            bias_sampler_config = self.__mixture_sampler(
-                options.bias_mixture_num_experts,
-                options.bias_mixture_top_k,
-                options.bias_mixture_normalize_probabilities_flag,
+            router_model_config = self.__component_generator(
                 options.bias_mixture_router_generator_stack_options,
                 bias_stack_options,
             )
         bias_inputs = _BiasInputs(
             num_experts=options.bias_mixture_num_experts,
-            top_k=options.bias_mixture_top_k,
-            sampler_config=bias_sampler_config,
+            router_model_config=router_model_config,
             decay_schedule=options.bias_decay_schedule,
             decay_rate=options.bias_decay_rate,
             decay_warmup_batches=options.bias_decay_warmup_batches,
@@ -270,17 +262,6 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             return None
         stack = self.__resolve_stack(source, defaults)
         return build_generator_stack(stack, self.__residual_stack)
-
-    def __mixture_sampler(
-        self,
-        num_experts: int | None,
-        top_k: int | None,
-        normalize: bool | None,
-        router_stack: _Source,
-        stack_defaults: _Stack,
-    ) -> SamplerConfig:
-        router = self.__component_generator(router_stack, stack_defaults)
-        return build_mixture_sampler(router, num_experts, top_k, normalize)
 
 
 _WEIGHT_VARIANTS = (
@@ -349,8 +330,7 @@ class _WeightInputs:
 @dataclass(frozen=True, slots=True)
 class _BiasInputs:
     num_experts: int | None
-    top_k: int | None
-    sampler_config: SamplerConfig | None
+    router_model_config: LayerStackConfig | None
     decay_schedule: WeightDecayScheduleOptions
     decay_rate: float
     decay_warmup_batches: int
@@ -371,7 +351,7 @@ class _BiasInputs:
         ):
             return _custom_parameter_config(option, self)
         generation = MixtureGeneration(
-            self.num_experts, self.top_k, self.sampler_config
+            num_experts=self.num_experts, router_model_config=self.router_model_config
         )
         return build_bias_config(
             option,

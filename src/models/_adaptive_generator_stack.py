@@ -13,8 +13,6 @@ from emperor.layers import (
     ResidualConfig,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.sampler import SamplerConfig
-from models._adaptive_parameters import build_mixture_sampler
 from models._residual_stack import (
     ResidualStackSettings,
     StackDefaults,
@@ -197,8 +195,6 @@ def build_factor_generation(
 
 class MixtureGenerationSettings(Protocol[_SourceCo]):
     mixture_num_experts: Final[int | None]
-    mixture_top_k: Final[int | None]
-    mixture_normalize_probabilities_flag: Final[bool | None]
     mixture_router_generator_stack: Final[_SourceCo | None]
 
 
@@ -207,8 +203,7 @@ class _BuildMixture(Protocol[_GenerationCo]):
         self,
         *,
         num_experts: int | None,
-        top_k: int | None,
-        sampler_config: SamplerConfig | None,
+        router_model_config: LayerStackConfig | None,
     ) -> _GenerationCo: ...
 
 
@@ -217,17 +212,9 @@ def build_mixture_generation(
     build_stack: Callable[[_Source | None], LayerStackConfig | None],
     result_type: _BuildMixture[_Generation],
 ) -> _Generation:
-    router = build_stack(options.mixture_router_generator_stack)
-    sampler = build_mixture_sampler(
-        router,
-        options.mixture_num_experts,
-        options.mixture_top_k,
-        options.mixture_normalize_probabilities_flag,
-    )
     return result_type(
         num_experts=options.mixture_num_experts,
-        top_k=options.mixture_top_k,
-        sampler_config=sampler,
+        router_model_config=build_stack(options.mixture_router_generator_stack),
     )
 
 

@@ -73,26 +73,16 @@ def affine(stack, context):
 def staged_reference(model, members, context):
     augmentation = model.adaptive_behaviour
 
-    def mixture_reference(variant):
-        probabilities = affine(variant.sampler.router.model, context).softmax(-1)
-        alpha, indices = probabilities.topk(variant.top_k, dim=-1)
-        alpha = alpha / (alpha.sum(-1, keepdim=True) + 1e-6).detach()
-        return torch.stack(
-            [
-                sum(
-                    alpha[c, k] * variant.parameter_bank[indices[c, k]]
-                    for k in range(variant.top_k)
-                )
-                for c in range(len(context))
-            ]
-        )
-
     bank = augmentation.weight_model
     shares = affine(bank.model, context).softmax(-1)
     weight = model.weight_params + (shares[:, :, None, None] * bank.parameter_bank).sum(
         1
     )
-    bias = model.bias_params + mixture_reference(augmentation.bias_model)
+    bias_bank = augmentation.bias_model
+    bias = (
+        model.bias_params
+        + affine(bias_bank.model, context).softmax(-1) @ bias_bank.parameter_bank
+    )
     diagonal = affine(augmentation.diagonal_model.model, context)
     weight = weight + torch.nn.functional.pad(torch.diag_embed(diagonal), (0, 0, 0, 1))
     scores = affine(augmentation.mask_model.model, context).sigmoid()

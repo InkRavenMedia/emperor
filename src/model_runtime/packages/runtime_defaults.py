@@ -64,6 +64,28 @@ class RuntimeDefaultsSpec:
     def resolve_key(self, key: str) -> str | None:
         return self.keys_by_normalized_name.get(normalize_key(key))
 
+    def _reject_legacy_matrix_bias_override(self, key: str, value: Any) -> None:
+        if value is None or (
+            isinstance(value, str) and value.strip().lower() in ("", "none")
+        ):
+            return
+        normalized = normalize_key(key)
+        for suffix in (
+            "bias_mixture_top_k",
+            "bias_mixture_normalize_probabilities_flag",
+        ):
+            if (
+                normalized.endswith(suffix)
+                and self.resolve_key(
+                    normalized.removesuffix(suffix) + "bias_mixture_num_experts"
+                )
+                is not None
+            ):
+                raise RuntimeDefaultsError(
+                    f"Legacy adaptive matrix bias override {key!r} is incompatible "
+                    "with dense routing. Configure the bank size and scorer stack."
+                )
+
     def model_parameter(self, config_key: str) -> str:
         return config_key_to_model_param(config_key)
 
@@ -256,6 +278,7 @@ class RuntimeDefaultsSpec:
         for raw_key, raw_value in overrides.items():
             config_key = self.resolve_key(raw_key)
             if config_key is None:
+                self._reject_legacy_matrix_bias_override(raw_key, raw_value)
                 if ignore_unknown:
                     continue
                 raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
@@ -274,6 +297,7 @@ class RuntimeDefaultsSpec:
             for raw_key, raw_value in overrides.items():
                 config_key = self.resolve_key(raw_key)
                 if config_key is None:
+                    self._reject_legacy_matrix_bias_override(raw_key, raw_value)
                     if ignore_unknown:
                         continue
                     raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
