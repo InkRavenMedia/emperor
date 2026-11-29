@@ -140,9 +140,12 @@ _ADAPTIVE_OPTION_FLAGS = {
 }
 
 
+_ADDITIVE_BIAS = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
+
+
 _FULL_STACK_VALUES = PresetValues(
     weight_option=DualModelDynamicWeightConfig,
-    bias_option=AdditiveDynamicBiasConfig,
+    bias_option=_ADDITIVE_BIAS,
     diagonal_option=CombinedDynamicDiagonalConfig,
     row_mask_option=WeightInformedScoreAxisMaskConfig,
 )
@@ -333,7 +336,7 @@ _PRESET_DEFINITIONS = {
             "Default config with additive dynamic bias on eligible encoder "
             "attention and feed-forward linear stacks."
         ),
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
     ),
     ExperimentPreset.GENERATOR_BIAS: _define_preset(
         description=(
@@ -439,7 +442,7 @@ _PRESET_DEFINITIONS = {
             "encoder linear stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     ExperimentPreset.DUAL_MODEL_WEIGHT_ADDITIVE_BIAS_COMBINED_DIAGONAL: _define_preset(
@@ -448,7 +451,7 @@ _PRESET_DEFINITIONS = {
             "combined dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     ExperimentPreset.LAYERED_WEIGHTED_BANK_WEIGHT_ADDITIVE_BIAS_COMBINED_DIAGONAL: _define_preset(
@@ -457,7 +460,7 @@ _PRESET_DEFINITIONS = {
             "bias, and combined dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=LayeredWeightedBankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT_ADDITIVE_BIAS_COMBINED_DIAGONAL: _define_preset(
@@ -466,7 +469,7 @@ _PRESET_DEFINITIONS = {
             "combined dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=LowRankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
     ExperimentPreset.SINGLE_MODEL_WEIGHT_ADDITIVE_BIAS_STANDARD_DIAGONAL: _define_preset(
@@ -476,7 +479,7 @@ _PRESET_DEFINITIONS = {
             "encoder linear stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.DUAL_MODEL_WEIGHT_ADDITIVE_BIAS_STANDARD_DIAGONAL: _define_preset(
@@ -485,7 +488,7 @@ _PRESET_DEFINITIONS = {
             "standard dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=DualModelDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.LAYERED_WEIGHTED_BANK_WEIGHT_ADDITIVE_BIAS_STANDARD_DIAGONAL: _define_preset(
@@ -494,7 +497,7 @@ _PRESET_DEFINITIONS = {
             "bias, and standard dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=LayeredWeightedBankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT_ADDITIVE_BIAS_STANDARD_DIAGONAL: _define_preset(
@@ -503,7 +506,7 @@ _PRESET_DEFINITIONS = {
             "standard dynamic diagonal on eligible encoder linear stacks."
         ),
         weight_option=LowRankDynamicWeightConfig,
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
     ExperimentPreset.DECAY_EXPONENTIAL_WEIGHT: _define_preset(

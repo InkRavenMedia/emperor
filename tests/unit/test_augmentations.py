@@ -286,7 +286,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                 **common_kwargs,
                 bank_expansion_factor=bank_expansion_factor,
             )
-        if config_cls is MultiplicativeDynamicBiasConfig:
+        if config_cls in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
             return config_cls(
                 **common_kwargs, gate_activation=ActivationOptions.DISABLED
             )
@@ -861,7 +861,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                     return option(
                         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_TWO
                     )
-                if option is MultiplicativeDynamicBiasConfig:
+                if option in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
                     return option(gate_activation=ActivationOptions.DISABLED)
                 return option()
             return option()

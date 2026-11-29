@@ -139,9 +139,12 @@ _ADAPTIVE_OPTION_FLAGS = {
 }
 
 
+_ADDITIVE_BIAS = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
+
+
 _FULL_STACK_VALUES = PresetValues(
     weight_option=DualModelDynamicWeightConfig,
-    bias_option=AdditiveDynamicBiasConfig,
+    bias_option=_ADDITIVE_BIAS,
     diagonal_option=CombinedDynamicDiagonalConfig,
     row_mask_option=WeightInformedScoreAxisMaskConfig,
 )
@@ -299,7 +302,7 @@ _PRESET_DEFINITIONS = {
     ),
     ExperimentPreset.ADDITIVE_BIAS: _define_preset(
         description="Default adaptive expert config with additive dynamic bias.",
-        bias_option=AdditiveDynamicBiasConfig,
+        bias_option=_ADDITIVE_BIAS,
     ),
     ExperimentPreset.GENERATOR_BIAS: _define_preset(
         description="Default adaptive expert config with generator dynamic bias.",
@@ -368,7 +371,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and combined diagonal."
             ),
             weight_option=SingleModelDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
     ),
@@ -379,7 +382,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and combined diagonal."
             ),
             weight_option=DualModelDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
     ),
@@ -390,7 +393,7 @@ _PRESET_DEFINITIONS = {
                 "weights, additive bias, and combined diagonal."
             ),
             weight_option=LayeredWeightedBankDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
     ),
@@ -401,7 +404,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and combined diagonal."
             ),
             weight_option=LowRankDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
     ),
@@ -412,7 +415,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and standard diagonal."
             ),
             weight_option=SingleModelDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
     ),
@@ -423,7 +426,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and standard diagonal."
             ),
             weight_option=DualModelDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
     ),
@@ -434,7 +437,7 @@ _PRESET_DEFINITIONS = {
                 "weights, additive bias, and standard diagonal."
             ),
             weight_option=LayeredWeightedBankDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
     ),
@@ -445,7 +448,7 @@ _PRESET_DEFINITIONS = {
                 "additive bias, and standard diagonal."
             ),
             weight_option=LowRankDynamicWeightConfig,
-            bias_option=AdditiveDynamicBiasConfig,
+            bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
     ),

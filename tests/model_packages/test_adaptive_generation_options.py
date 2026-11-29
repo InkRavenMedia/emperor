@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
+    AdditiveDynamicBiasConfig,
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
@@ -73,7 +74,10 @@ def _augmentations(value):
 @pytest.mark.parametrize(
     "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
 )
-def test_multiplicative_bias_package_choices_and_presets(package_name):
+@pytest.mark.parametrize(
+    "bias_type", [AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig]
+)
+def test_bias_gate_package_choices_and_presets(package_name, bias_type):
     package = model_package(package_name)
     spec = package.runtime_defaults_spec
     choice_key = next(
@@ -92,8 +96,8 @@ def test_multiplicative_bias_package_choices_and_presets(package_name):
         for field in configuration_schema(package).fields
         if field.key == choice_key
     )
-    option = MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.SOFTSIGN)
-    selected = "MultiplicativeDynamicBiasConfig.SOFTSIGN"
+    option = bias_type(gate_activation=ActivationOptions.SOFTSIGN)
+    selected = f"{bias_type.__name__}.SOFTSIGN"
     assert selected in field.choices
     assert spec.parse_overrides({choice_key: selected}) == {option_key: option}
     assert spec.serialize_overrides({choice_key: option}) == {choice_key: selected}
@@ -105,10 +109,28 @@ def test_multiplicative_bias_package_choices_and_presets(package_name):
         config_overrides={option_key: option, f"{option_key}_flag": True}
     )
     assert any(
-        isinstance(augmentation.bias_config, MultiplicativeDynamicBiasConfig)
+        isinstance(augmentation.bias_config, bias_type)
         and augmentation.bias_config.gate_activation is ActivationOptions.SOFTSIGN
         for augmentation in _augmentations(custom)
     )
+
+    if bias_type is AdditiveDynamicBiasConfig:
+        raw_selector = "AdditiveDynamicBiasConfig"
+        raw = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
+        assert raw_selector in field.choices
+        assert spec.parse_overrides({choice_key: raw_selector}) == {option_key: raw}
+        assert spec.serialize_overrides({choice_key: raw}) == {choice_key: raw_selector}
+        preset = package.preset_type.__members__.get("ADDITIVE_BIAS")
+        if preset is not None:
+            biases = [
+                augmentation.bias_config
+                for augmentation in _augmentations(package.build_configuration(preset))
+                if isinstance(augmentation.bias_config, AdditiveDynamicBiasConfig)
+            ]
+            assert biases and all(
+                bias.gate_activation is ActivationOptions.DISABLED for bias in biases
+            )
+        return
 
     for preset_name, legacy_value, activation in (
         (

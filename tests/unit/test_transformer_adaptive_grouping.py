@@ -75,6 +75,7 @@ def grouped_feed_forward_stack(group_count: int = 2) -> LayerStackConfig:
                         input_order="BATCH_FIRST",
                     ),
                     bias_config=AdditiveDynamicBiasConfig(
+                        gate_activation=ActivationOptions.DISABLED,
                         decay_schedule=WeightDecayScheduleOptions.DISABLED,
                         decay_rate=0.0,
                         decay_warmup_batches=0,

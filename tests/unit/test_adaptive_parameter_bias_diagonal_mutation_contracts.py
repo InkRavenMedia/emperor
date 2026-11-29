@@ -117,11 +117,11 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
             with self.subTest(model_type=model_type.__name__):
                 gate = (
                     {"gate_activation": ActivationOptions.DISABLED}
-                    if config_type is MultiplicativeDynamicBiasConfig
+                    if config_type in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)
                     else {}
                 )
                 config = config_type(**common_bias_arguments(2, 3), **gate)
-                if config_type is MultiplicativeDynamicBiasConfig:
+                if config_type in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
                     gate["gate_activation"] = ActivationOptions.TANH
                 overrides = config_type(input_dim=4, output_dim=5, **gate)
                 model = model_type(config, overrides)
@@ -163,7 +163,7 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
         shared_cases = (
             (
                 AdditiveDynamicBias(
-                    AdditiveDynamicBiasConfig(**common_bias_arguments(2, 3))
+                    AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common_bias_arguments(2, 3))
                 ),
                 bias_params + generated,
             ),
@@ -239,7 +239,7 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
 
     def test_invalid_runtime_decay_schedule_fails_through_public_forward(self) -> None:
         model = AdditiveDynamicBias(
-            AdditiveDynamicBiasConfig(**common_bias_arguments(2, 3))
+            AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED, **common_bias_arguments(2, 3))
         )
         model._decay_policy.decay_schedule_option = "invalid"
 

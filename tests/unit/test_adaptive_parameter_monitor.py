@@ -247,6 +247,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
             ),
             diagonal_config=None,
             bias_config=AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 input_dim=input_dim,
                 output_dim=output_dim,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,
@@ -807,6 +808,7 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                         input_order="BATCH_FIRST",
                     ),
                     bias_config=AdditiveDynamicBiasConfig(
+                        gate_activation=ActivationOptions.DISABLED,
                         decay_schedule=WeightDecayScheduleOptions.DISABLED,
                         decay_rate=0.0,
                         decay_warmup_batches=0,

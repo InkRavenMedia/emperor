@@ -262,7 +262,9 @@ _PRESET_VALUES: dict[ExperimentPreset, PresetValues] = {
     ExperimentPreset.AFFINE_TRANSFORM_BIAS: _bias_for_all_roles(
         AffineTransformDynamicBiasConfig
     ),
-    ExperimentPreset.ADDITIVE_BIAS: _bias_for_all_roles(AdditiveDynamicBiasConfig),
+    ExperimentPreset.ADDITIVE_BIAS: _bias_for_all_roles(
+        AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)
+    ),
     ExperimentPreset.GENERATOR_BIAS: _bias_for_all_roles(GeneratorDynamicBiasConfig),
     ExperimentPreset.MULTIPLICATIVE_BIAS: _bias_for_all_roles(
         MultiplicativeDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED)

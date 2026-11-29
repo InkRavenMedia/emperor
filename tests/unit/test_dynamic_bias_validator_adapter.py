@@ -29,13 +29,14 @@ from emperor.augmentations.adaptive_parameters._biases.variants.multiplicative i
 from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank import (
     WeightedBankDynamicBias,
 )
-from emperor.layers import LayerStackConfig
+from emperor.layers import LayerStackConfig, ActivationOptions
 
 
 class TestDynamicBiasValidatorAdapter(unittest.TestCase):
     @staticmethod
     def valid_config() -> AdditiveDynamicBiasConfig:
         return AdditiveDynamicBiasConfig(
+            gate_activation=ActivationOptions.DISABLED,
             input_dim=2,
             output_dim=3,
             decay_schedule=WeightDecayScheduleOptions.DISABLED,

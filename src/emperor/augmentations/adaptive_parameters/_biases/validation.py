@@ -8,7 +8,7 @@ from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
 )
-from emperor.augmentations.adaptive_parameters._biases.config import MultiplicativeDynamicBiasConfig
+from emperor.augmentations.adaptive_parameters._biases.config import AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig
 from emperor.layers import ActivationOptions
 
 if TYPE_CHECKING:
@@ -101,7 +101,7 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @staticmethod
     def validate_gate_activation(cfg) -> None:
-        if not isinstance(cfg, MultiplicativeDynamicBiasConfig):
+        if not isinstance(cfg, (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)):
             return
         gate_activation = cfg.gate_activation
         if gate_activation is None:

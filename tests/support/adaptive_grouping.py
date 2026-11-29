@@ -58,6 +58,7 @@ def bias_linear(grouping_config=None):
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
             grouping_config=grouping_config,
             bias_config=AdditiveDynamicBiasConfig(
+                gate_activation=ActivationOptions.DISABLED,
                 decay_schedule=WeightDecayScheduleOptions.DISABLED,
                 decay_rate=0.0,
                 decay_warmup_batches=0,
@@ -117,6 +118,7 @@ def combined_linear():
                     model_config=generator_config,
                 ),
                 bias_config=AdditiveDynamicBiasConfig(
+                    gate_activation=ActivationOptions.DISABLED,
                     input_dim=2,
                     output_dim=3,
                     decay_schedule=WeightDecayScheduleOptions.DISABLED,

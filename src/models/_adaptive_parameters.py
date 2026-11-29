@@ -4,6 +4,7 @@ from functools import partial
 from typing import Final, Protocol, TypeVar
 
 from emperor.augmentations.adaptive_parameters import (
+    AdditiveDynamicBiasConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
@@ -35,7 +36,11 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.layers import ActivationOptions, LayerStackConfig
 from emperor.sampler import RouterConfig, SamplerConfig
 
-BiasOption = type[DynamicBiasConfig] | MultiplicativeDynamicBiasConfig
+BiasOption = (
+    type[DynamicBiasConfig]
+    | AdditiveDynamicBiasConfig
+    | MultiplicativeDynamicBiasConfig
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,7 +238,9 @@ def build_bias_config(
         "decay_warmup_batches": decay_warmup_batches,
         "model_config": model_config,
     }
-    if isinstance(bias_option, MultiplicativeDynamicBiasConfig):
+    if isinstance(
+        bias_option, (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig)
+    ):
         return replace(
             bias_option,
             **{
@@ -258,10 +265,8 @@ def build_bias_config(
         build_bias = partial(
             WeightedBankDynamicBiasConfig, bank_expansion_factor=bank_expansion_factor
         )
-    elif bias_option is MultiplicativeDynamicBiasConfig:
-        build_bias = partial(
-            MultiplicativeDynamicBiasConfig, gate_activation=ActivationOptions.DISABLED
-        )
+    elif bias_option in (AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig):
+        build_bias = partial(bias_option, gate_activation=ActivationOptions.DISABLED)
     return build_bias(**common)
 
 
