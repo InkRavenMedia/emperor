@@ -20,8 +20,6 @@ from emperor.nn import Module
 
 
 class GrouperAbstract(Module):
-    """Coordinate token splitting and the selected group reduction."""
-
     VALIDATOR = GroupingValidator
 
     def __init__(
@@ -33,13 +31,13 @@ class GrouperAbstract(Module):
         overridden = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_grouping_value(overridden)
         self.input_layout = overridden
-        self.cfg = self.__resolve_config(overridden)
+        self.cfg = self.__resolve_normalization_defaults(overridden)
         feature_dim = self.cfg.feature_dim
         self.VALIDATOR.validate_feature_dim(feature_dim)
         self.feature_dim = feature_dim
         self.splitter = GroupSplitter(self.cfg)
 
-    def __resolve_config(self, cfg: GroupingConfig) -> GroupingConfig:
+    def __resolve_normalization_defaults(self, cfg: GroupingConfig) -> GroupingConfig:
         normalization = cfg.summary_normalization
         if normalization is None:
             normalization = SummaryNormalizationOptions.DISABLED
@@ -80,7 +78,6 @@ class GrouperAbstract(Module):
     def split(
         self, input_rows: Tensor, *, sequence_length: int | None = None
     ) -> GroupPlan:
-        """Split at a runtime sequence length without mutating the configured layout."""
         if sequence_length is None:
             sequence_length = self.input_layout.effective_sequence_length()
             if (
@@ -88,7 +85,7 @@ class GrouperAbstract(Module):
                 and self.cfg.group_count is not None
                 and sequence_length % self.cfg.group_count
             ):
-                return self.splitter.split_variable_groups(input_rows, sequence_length)
+                return self.splitter.split_balanced_groups(input_rows, sequence_length)
             if self.cfg.scope.name == "ROWS":
                 sequence_length = None
         if sequence_length == self.cfg.sequence_length:
@@ -99,8 +96,9 @@ class GrouperAbstract(Module):
 
     def summarize(self, X: Tensor, valid_members: Tensor | None = None) -> Tensor:
         grouped_tokens = X
-        self.VALIDATOR.validate_input(grouped_tokens, self.feature_dim)
-        self.VALIDATOR.validate_valid_members(grouped_tokens, valid_members)
+        self.VALIDATOR.validate_summary_inputs(
+            grouped_tokens, self.feature_dim, valid_members
+        )
         summary = self._reduce(grouped_tokens, valid_members)
         context = self.__normalize_summary(summary)
         self.VALIDATOR.validate_output(context, grouped_tokens)
