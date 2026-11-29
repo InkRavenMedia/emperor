@@ -10,6 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
     DynamicWeightConfig,
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
+    WeightDecayScheduleOptions,
 )
 from emperor.augmentations.adaptive_parameters._biases.base import DynamicBiasAbstract
 from emperor.augmentations.adaptive_parameters._weights.base import (
@@ -17,7 +18,6 @@ from emperor.augmentations.adaptive_parameters._weights.base import (
 )
 from support.adaptive_generation import (
     bias_mixture_config,
-    matrix_sampler_config,
     weight_mixture_config,
 )
 from support.adaptive_grouping import linear_stack_config
@@ -43,7 +43,7 @@ def test_matrix_mixture_configuration_belongs_to_its_parameter_family(
     assert issubclass(config_type, base)
     assert config_type.__module__.endswith(f"{owner}.config")
     assert "num_experts" in config_type.__annotations__
-    assert ("top_k" in config_type.__annotations__) == (base is DynamicBiasConfig)
+    assert {"top_k", "sampler_config"}.isdisjoint(config_type.__annotations__)
     assert (
         config_type()
         .registry_owner()
@@ -70,31 +70,18 @@ def test_matrix_mixture_runtime_and_validation_are_owned_by_each_family(
     assert not hasattr(variant, "compute_mixture")
     assert variant.VALIDATOR.__module__.endswith(f"{owner}.validation")
     assert not hasattr(variant.VALIDATOR, "resolve_config")
-    assert ("validate_route" in vars(variant.VALIDATOR)) == (
-        config_type is MatrixBiasMixtureConfig
-    )
+    assert not hasattr(variant.VALIDATOR, "validate_route")
 
     model = MIXTURE_CONFIGS[config_type]().build()
     assert isinstance(model, base)
-    routing_state = (
-        {
-            "sampler.sampler_model.default_loss",
-            "sampler.sampler_model.auxiliary_loss_model.default_loss",
-            "sampler.router.model.layers.0.model.weight_params",
-            "sampler.router.model.layers.0.model.bias_params",
-        }
-        if config_type is MatrixBiasMixtureConfig
-        else {"model.layers.0.model.weight_params", "model.layers.0.model.bias_params"}
-    )
-    assert (
-        set(model.state_dict())
-        == {
-            "parameter_bank",
-            "_decay_policy.decay_step",
-            "_decay_policy.warmup_step",
-        }
-        | routing_state
-    )
+    assert model._decay_policy.decay_step.item() == 0
+    assert set(model.state_dict()) == {
+        "_decay_policy.decay_step",
+        "_decay_policy.warmup_step",
+        "parameter_bank",
+        "model.layers.0.model.weight_params",
+        "model.layers.0.model.bias_params",
+    }
 
 
 @pytest.mark.parametrize(
@@ -120,33 +107,22 @@ def test_matrix_mixture_validators_only_check_configuration(config_type):
     )
 
 
-@pytest.mark.parametrize("top_k", [1, 2, 3])
-def test_owner_preflight_and_build_preserve_explicit_router_configuration(top_k):
+@pytest.mark.parametrize("explicit_scorer", [False, True])
+def test_owner_preflight_and_build_preserve_scorer_configuration(explicit_scorer):
     from copy import deepcopy
 
-    from emperor.sampler import RouterConfig
-
     parent_model = linear_stack_config(2, 3)
-    variant_model = linear_stack_config(2, 3)
-    variant_model.hidden_dim = 5
-    router_model = linear_stack_config(2, 3)
-    router_model.hidden_dim = 7
-    router_config = RouterConfig(
-        input_dim=2, num_experts=3, noisy_topk_flag=False, model_config=router_model
-    )
+    parent_model.hidden_dim = 5
+    scorer = linear_stack_config(2, 3)
+    scorer.hidden_dim = 7
     source = MatrixBiasMixtureConfig(
-        num_experts=3,
-        top_k=top_k,
-        model_config=variant_model,
-        sampler_config=matrix_sampler_config(top_k=top_k, router_config=router_config),
+        num_experts=4, model_config=scorer if explicit_scorer else None
     )
     original = deepcopy(source)
     original_parent_model = deepcopy(parent_model)
     rng = torch.get_rng_state().clone()
-    assert (
+    if explicit_scorer:
         source.registry_owner().validate_owner_config(source, input_dim=2, output_dim=3)
-        is None
-    )
     torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
     layer = AdaptiveLinearLayerConfig(
         input_dim=2,
@@ -157,38 +133,27 @@ def test_owner_preflight_and_build_preserve_explicit_router_configuration(top_k)
         ),
     ).build()
     variant = layer.adaptive_behaviour.bias_model
-    sampler = variant.cfg.sampler_config
-    assert sampler.num_experts == 3 and sampler.top_k == top_k
-    assert sampler.normalize_probabilities_flag is (top_k > 1)
-    assert sampler.threshold == 0.0 and sampler.num_topk_samples == 0
-    assert sampler.noisy_topk_flag is False
-    assert sampler.router_config.input_dim == 2
-    assert sampler.router_config.num_experts == 3
-    assert sampler.router_config.noisy_topk_flag is False
-    assert sampler.router_config.model_config == router_model
-    assert sampler.router_config.model_config is not router_model
+    selected_config = scorer if explicit_scorer else parent_model
+    assert variant.cfg.model_config == selected_config
+    assert variant.cfg.model_config is not selected_config
+    assert variant.model.input_dim == 2
+    assert variant.model.output_dim == variant.num_experts == 4
     assert source == original and parent_model == original_parent_model
-    assert source.sampler_config is not sampler
 
 
 @pytest.mark.parametrize(
     "invalid_options, error",
     [
-        ({"num_experts": 4}, "num_experts.*match"),
-        ({"top_k": 3}, "top_k.*match"),
-        ({"switch_loss_weight": -0.5}, "switch_loss_weight"),
-        ({"normalize_probabilities_flag": "yes"}, "normalize_probabilities_flag"),
-        ({"router_config": object()}, "router_config"),
+        ({"num_experts": None}, "num_experts must be a positive integer"),
+        ({"num_experts": True}, "num_experts must be a positive integer"),
+        ({"num_experts": 0}, "num_experts must be a positive integer"),
+        ({"model_config": object()}, "LayerStackConfig"),
     ],
 )
-def test_parent_preflight_rejects_invalid_sampler_without_mutation_or_initialization(
+def test_parent_preflight_rejects_invalid_scorer_without_initialization(
     invalid_options, error
 ):
-    source = MatrixBiasMixtureConfig(
-        num_experts=3,
-        top_k=2,
-        sampler_config=matrix_sampler_config(**invalid_options),
-    )
+    source = MatrixBiasMixtureConfig(**({"num_experts": 3} | invalid_options))
     config = AdaptiveLinearLayerConfig(
         input_dim=2,
         output_dim=3,
@@ -202,59 +167,8 @@ def test_parent_preflight_rejects_invalid_sampler_without_mutation_or_initializa
         config.build()
     torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
     for name, value in invalid_options.items():
-        assert getattr(source.sampler_config, name) is value
+        assert getattr(source, name) is value
     assert source.input_dim is None and source.output_dim is None
-
-
-def test_forward_samples_once_and_uses_the_selected_probabilities_and_indices(
-    monkeypatch,
-):
-    model = MatrixBiasMixtureConfig(
-        input_dim=2,
-        output_dim=3,
-        num_experts=3,
-        top_k=2,
-        sampler_config=matrix_sampler_config(),
-        model_config=linear_stack_config(2, 3),
-    ).build()
-    context = torch.ones(2, 2)
-    samples = []
-    forward_outputs = []
-    original_sample = model.sampler.sample_probabilities_and_indices
-
-    def observe_sample(input_matrix, skip_mask=None):
-        assert input_matrix is context
-        sample = original_sample(input_matrix, skip_mask)
-        samples.append(sample)
-        return sample
-
-    monkeypatch.setattr(
-        model.sampler, "sample_probabilities_and_indices", observe_sample
-    )
-    output_hook = model.register_forward_hook(
-        lambda _module, _inputs, output: forward_outputs.append(output)
-    )
-    try:
-        output = model(torch.zeros_like(model.parameter_bank[0]), context)
-        assert len(samples) == 1
-        probabilities, indices, _, _ = samples[0]
-        expected = torch.stack(
-            [
-                sum(
-                    probability * model.parameter_bank[index]
-                    for probability, index in zip(
-                        row_probabilities, row_indices, strict=True
-                    )
-                )
-                for row_probabilities, row_indices in zip(
-                    probabilities, indices, strict=True
-                )
-            ]
-        )
-        torch.testing.assert_close(output, expected)
-        assert len(forward_outputs) == 1 and forward_outputs[0] is output
-    finally:
-        output_hook.remove()
 
 
 @pytest.mark.parametrize(
@@ -269,51 +183,18 @@ def test_forward_has_no_external_route_argument(config_type):
         model(None, torch.ones(2, 2), route=(torch.ones(2, 2), None))
 
 
-@pytest.mark.parametrize("sampler_options", [{}, {"sampler_config": None}])
-def test_matrix_mixture_requires_sampler_configuration_before_initialization(
-    sampler_options,
-):
-    rng = torch.get_rng_state().clone()
-    with pytest.raises(ValueError, match="sampler_config.*required"):
-        MatrixBiasMixtureConfig(
-            input_dim=2,
-            output_dim=3,
-            num_experts=2,
-            top_k=2,
-            model_config=linear_stack_config(2, 2),
-            **sampler_options,
-        ).build()
-    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
-
-
-def test_owner_rejects_missing_mixture_sampler_before_parameter_initialization():
+def test_owner_rejects_missing_mixture_scorer_before_parameter_initialization():
     cfg = AdaptiveLinearLayerConfig(
         input_dim=2,
         output_dim=3,
         bias_flag=True,
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
-            model_config=linear_stack_config(2, 3),
-            bias_config=MatrixBiasMixtureConfig(num_experts=3, top_k=2),
+            bias_config=MatrixBiasMixtureConfig(num_experts=3),
         ),
     )
     rng = torch.get_rng_state().clone()
-    with pytest.raises(ValueError, match="sampler_config.*required"):
+    with pytest.raises(TypeError, match="LayerStackConfig"):
         cfg.build()
-    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
-
-
-def test_matrix_mixture_requires_a_router_model_as_well_as_sampler_config():
-    sampler_config = matrix_sampler_config(num_experts=2)
-    sampler_config.router_config.model_config = None
-    rng = torch.get_rng_state().clone()
-    with pytest.raises((TypeError, ValueError), match="model_config|LayerStackConfig"):
-        MatrixBiasMixtureConfig(
-            input_dim=2,
-            output_dim=3,
-            num_experts=2,
-            top_k=2,
-            sampler_config=sampler_config,
-        ).build()
     torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
 
 
@@ -341,11 +222,7 @@ def test_independent_mixture_selection_preserves_base_parameters(
             weight_config=MatrixWeightsMixtureConfig(num_experts=3)
             if weight_enabled
             else None,
-            bias_config=MatrixBiasMixtureConfig(
-                num_experts=2,
-                top_k=1,
-                sampler_config=matrix_sampler_config(num_experts=2, top_k=1),
-            )
+            bias_config=MatrixBiasMixtureConfig(num_experts=2)
             if bias_enabled
             else None,
         ),
@@ -375,10 +252,7 @@ def test_independent_mixture_selection_preserves_base_parameters(
             assert variant.parameter_bank.grad is not None
             assert torch.isfinite(variant.parameter_bank.grad).all()
     if weight_enabled and bias_enabled:
-        assert (
-            augmentation.weight_model.model
-            is not augmentation.bias_model.sampler.router.model
-        )
+        assert augmentation.weight_model.model is not augmentation.bias_model.model
         assert augmentation.weight_model.num_experts == 3
         assert augmentation.bias_model.num_experts == 2
 
@@ -419,11 +293,7 @@ def test_bias_mixture_cannot_enable_a_bias_disabled_linear():
             bias_flag=False,
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 model_config=linear_stack_config(2, 3),
-                bias_config=MatrixBiasMixtureConfig(
-                    num_experts=2,
-                    top_k=1,
-                    sampler_config=matrix_sampler_config(top_k=1),
-                ),
+                bias_config=MatrixBiasMixtureConfig(num_experts=2),
             ),
         ).build()
 
@@ -432,7 +302,6 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterGroupingScopeOptions,
         SumGroupingConfig,
-        WeightDecayScheduleOptions,
     )
 
     config = AdaptiveLinearLayerConfig(
@@ -446,9 +315,6 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
                 decay_warmup_batches=1,
             ),
             bias_config=bias_mixture_config(
-                sampler_config=matrix_sampler_config(
-                    normalize_probabilities_flag=False
-                ),
                 decay_schedule=WeightDecayScheduleOptions.MULTIPLICATIVE,
                 decay_rate=0.5,
                 decay_warmup_batches=0,
@@ -467,7 +333,7 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
         layer.bias_params.fill_(3.0)
         weight.parameter_bank.fill_(0.5)
         bias.parameter_bank.fill_(0.25)
-        for scorer in (weight.model, bias.sampler.router.model):
+        for scorer in (weight.model, bias.model):
             router = scorer[0].model
             router.weight_params.zero_()
             router.bias_params.copy_(
@@ -478,7 +344,9 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
     inputs = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=torch.float64)
     for weight_factor, bias_factor in ((1.0, 1.0), (1.0, 0.5), (0.75, 0.25)):
         expected = (
-            inputs @ (base_weight * weight_factor + 0.5) + base_bias * bias_factor + 0.2
+            inputs @ (base_weight * weight_factor + 0.5)
+            + base_bias * bias_factor
+            + 0.25
         )
         output = layer(inputs)
         torch.testing.assert_close(output, expected)
@@ -504,7 +372,7 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
     restored.load_state_dict(layer.state_dict(), strict=True)
     layer.eval()
     restored.eval()
-    expected = inputs @ (base_weight * 0.5 + 0.5) + base_bias * 0.125 + 0.2
+    expected = inputs @ (base_weight * 0.5 + 0.5) + base_bias * 0.125 + 0.25
     torch.testing.assert_close(layer(inputs), expected)
     torch.testing.assert_close(restored(inputs), expected)
     torch.testing.assert_close(layer(inputs), expected)
@@ -520,22 +388,16 @@ def test_linear_matrix_mixtures_retain_base_parameters_and_decay_independently()
 @pytest.mark.parametrize(
     "schedule_name", ["DISABLED", "EXPONENTIAL", "LINEAR", "MULTIPLICATIVE"]
 )
-def test_matrix_mixture_decay_schedules_scale_only_the_base(config_type, schedule_name):
+def test_matrix_mixture_decay_options_scale_only_the_base(config_type, schedule_name):
     import math
 
-    from emperor.augmentations.adaptive_parameters import WeightDecayScheduleOptions
 
     schedule = WeightDecayScheduleOptions[schedule_name]
     config = MIXTURE_CONFIGS[config_type](
         decay_schedule=schedule,
-        decay_rate=0.25,
-        decay_warmup_batches=2,
+        decay_rate=0.0 if schedule_name == "DISABLED" else 0.25,
+        decay_warmup_batches=0 if schedule_name == "DISABLED" else 2,
     )
-    if config_type is MatrixBiasMixtureConfig:
-        config.top_k = 3
-        config.sampler_config = matrix_sampler_config(
-            top_k=3, normalize_probabilities_flag=False
-        )
     model = config.build().double()
     with torch.no_grad():
         model.parameter_bank.fill_(1.25)
@@ -553,9 +415,11 @@ def test_matrix_mixture_decay_schedules_scale_only_the_base(config_type, schedul
     torch.testing.assert_close(
         model.parameter_bank, torch.full_like(model.parameter_bank, 1.25)
     )
-    expected_steps = 0 if schedule_name == "DISABLED" else 2
-    assert model._decay_policy.decay_step.item() == expected_steps
-    assert model._decay_policy.warmup_step.item() == expected_steps
+    if schedule_name == "DISABLED":
+        assert model._decay_policy.decay_step.item() == 0
+    else:
+        assert model._decay_policy.decay_step.item() == 2
+        assert model._decay_policy.warmup_step.item() == 2
 
 
 @pytest.mark.parametrize(
@@ -596,18 +460,32 @@ def test_invalid_matrix_decay_config_fails_before_parameter_initialization(
     "config_type", [MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig]
 )
 def test_matrix_mixture_requires_base_parameters_before_routing(config_type):
-    model = MIXTURE_CONFIGS[config_type]().build()
-    scorer = (
-        model.model
-        if config_type is MatrixWeightsMixtureConfig
-        else model.sampler.router.model
-    )
-    sampler_calls = []
-    scorer.register_forward_pre_hook(lambda *_args: sampler_calls.append(True))
+    model = MIXTURE_CONFIGS[config_type](
+        decay_schedule=WeightDecayScheduleOptions.LINEAR, decay_rate=0.25, decay_warmup_batches=0
+    ).build()
+    scorer_calls = []
+    model.model.register_forward_pre_hook(lambda *_args: scorer_calls.append(True))
     with pytest.raises((TypeError, ValueError), match="weight_params|bias_params"):
         model(None, torch.ones(2, 2))
-    assert not sampler_calls
+    assert not scorer_calls
     assert (
         model._decay_policy.decay_step.item() == 0
         and model._decay_policy.warmup_step.item() == 0
     )
+
+
+@pytest.mark.parametrize(
+    "base_shape, context_shape, message",
+    [
+        ((3,), (2, 1, 2), "context must have shape"),
+        ((3,), (2, 4), "context must have shape"),
+        ((4,), (2, 2), "bias_params feature dimension"),
+        ((3, 3), (2, 2), "bias_params batch dimension"),
+    ],
+)
+def test_matrix_bias_rejects_mismatched_context_or_base_shape(
+    base_shape, context_shape, message
+):
+    model = bias_mixture_config().build()
+    with pytest.raises(ValueError, match=message):
+        model(torch.zeros(base_shape), torch.zeros(context_shape))

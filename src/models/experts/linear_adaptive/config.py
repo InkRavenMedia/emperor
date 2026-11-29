@@ -1821,10 +1821,6 @@ WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None
 BIAS_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None
-BIAS_MIXTURE_TOP_K: Annotated[int | None, _main_adaptive_generation] = None
-BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG: Annotated[
-    bool | None, _main_adaptive_generation
-] = None
 WEIGHT_INPUT_FACTOR_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _main_adaptive_generation
 ] = False
@@ -2052,10 +2048,6 @@ ROUTER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
 ROUTER_BIAS_MIXTURE_NUM_EXPERTS: Annotated[int | None, _router_adaptive_generation] = (
     None
 )
-ROUTER_BIAS_MIXTURE_TOP_K: Annotated[int | None, _router_adaptive_generation] = None
-ROUTER_BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG: Annotated[
-    bool | None, _router_adaptive_generation
-] = None
 ROUTER_WEIGHT_INPUT_FACTOR_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_adaptive_generation
 ] = False
@@ -2283,12 +2275,6 @@ INPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
 INPUT_LAYER_BIAS_MIXTURE_NUM_EXPERTS: Annotated[
     int | None, _input_layer_adaptive_generation
 ] = None
-INPUT_LAYER_BIAS_MIXTURE_TOP_K: Annotated[
-    int | None, _input_layer_adaptive_generation
-] = None
-INPUT_LAYER_BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG: Annotated[
-    bool | None, _input_layer_adaptive_generation
-] = None
 INPUT_LAYER_WEIGHT_INPUT_FACTOR_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _input_layer_adaptive_generation
 ] = False
@@ -2515,12 +2501,6 @@ OUTPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
 ] = None
 OUTPUT_LAYER_BIAS_MIXTURE_NUM_EXPERTS: Annotated[
     int | None, _output_layer_adaptive_generation
-] = None
-OUTPUT_LAYER_BIAS_MIXTURE_TOP_K: Annotated[
-    int | None, _output_layer_adaptive_generation
-] = None
-OUTPUT_LAYER_BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG: Annotated[
-    bool | None, _output_layer_adaptive_generation
 ] = None
 OUTPUT_LAYER_WEIGHT_INPUT_FACTOR_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _output_layer_adaptive_generation

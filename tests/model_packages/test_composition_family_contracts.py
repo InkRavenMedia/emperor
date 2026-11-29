@@ -5,10 +5,18 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from emperor.augmentations.adaptive_parameters import MatrixBiasMixtureConfig
-from emperor.layers import AdditiveResidualConfig, LayerState, ResidualConfig
+from emperor.augmentations.adaptive_parameters import (
+    MatrixBiasMixture,
+    MatrixBiasMixtureConfig,
+)
+from emperor.layers import (
+    AdditiveResidualConfig,
+    LayerConfig,
+    LayerState,
+    ResidualConfig,
+)
 from emperor.linears import LinearLayerConfig
-from emperor.sampler import SamplerConfig
+from emperor.sampler import SamplerModel
 from models.catalog import model_package
 
 PACKAGES = (
@@ -98,22 +106,24 @@ def test_missing_stage_names_identify_the_package_role(name):
         "neuron/linear_adaptive",
     ],
 )
-def test_only_selected_adaptive_mixtures_construct_samplers(name):
-    from models import _adaptive_parameters
-
+def test_selecting_a_dense_bias_bank_does_not_construct_a_sampler(name):
     package = model_package(name)
-    with patch.object(
-        _adaptive_parameters, "SamplerConfig", wraps=SamplerConfig
-    ) as make_sampler:
-        package.build_configuration()
-        make_sampler.assert_not_called()
-        package.build_configuration(
-            config_overrides={
-                "input_layer_bias_option": MatrixBiasMixtureConfig,
-                "input_layer_bias_mixture_num_experts": 3,
-            }
-        )
-    assert [call.kwargs["num_experts"] for call in make_sampler.call_args_list] == [3]
+    configuration = package.build_configuration(
+        config_overrides={
+            "input_layer_bias_option": MatrixBiasMixtureConfig,
+            "input_layer_bias_mixture_num_experts": 3,
+        }
+    )
+    input_model = configuration.experiment_config.input_model_config.build(
+        LayerConfig(input_dim=4, output_dim=4)
+    )
+    (bank,) = (
+        module
+        for module in input_model.modules()
+        if isinstance(module, MatrixBiasMixture)
+    )
+    assert bank.num_experts == bank.model.output_dim == 3
+    assert not any(isinstance(module, SamplerModel) for module in input_model.modules())
 
 
 @pytest.mark.parametrize(

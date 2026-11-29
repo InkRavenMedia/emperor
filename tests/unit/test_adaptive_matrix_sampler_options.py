@@ -1,6 +1,4 @@
-"""Adaptive bias matrices honor explicit routing and auxiliary-loss settings."""
-
-from copy import deepcopy
+"""Compatibility boundary between legacy samplers and dense matrix-bias routing."""
 
 import pytest
 import torch
@@ -9,6 +7,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
+    MatrixBiasMixture,
+    MatrixBiasMixtureConfig,
+    MatrixWeightsMixture,
+    MatrixWeightsMixtureConfig,
     MeanGroupingConfig,
 )
 from emperor.layers import LayerState
@@ -19,121 +21,68 @@ from support.adaptive_generation import (
 )
 from support.adaptive_grouping import linear_stack_config
 
-LOSS_OPTIONS = (
-    "coefficient_of_variation_loss_weight",
-    "switch_loss_weight",
-    "zero_centred_loss_weight",
-    "mutual_information_loss_weight",
-)
-SAMPLER_OPTIONS = (
-    "num_experts",
-    "top_k",
-    "threshold",
-    "filter_above_threshold",
-    "num_topk_samples",
-    "noisy_topk_flag",
-    "normalize_probabilities_flag",
-    *LOSS_OPTIONS,
-)
 
-
-@pytest.mark.parametrize("option", SAMPLER_OPTIONS)
-def test_sampler_options_must_be_explicit_before_parameter_initialization(option):
-    config = bias_mixture_config()
-    setattr(config.sampler_config, option, None)
-    rng_state = torch.get_rng_state().clone()
-    with pytest.raises(ValueError, match=option):
-        config.build()
-    torch.testing.assert_close(torch.get_rng_state(), rng_state, rtol=0, atol=0)
+@pytest.mark.parametrize(
+    "sampler",
+    [
+        matrix_sampler_config(top_k=1),
+        matrix_sampler_config(top_k=3, threshold=0.8),
+        matrix_sampler_config(top_k=3, switch_loss_weight=0.2),
+        matrix_sampler_config(top_k=3, normalize_probabilities_flag=False),
+    ],
+)
+@pytest.mark.parametrize("construction", ["direct", "owner", "overrides"])
+def test_legacy_sampler_config_requires_explicit_reconfiguration(sampler, construction):
+    legacy = MatrixBiasMixtureConfig(num_experts=3)
+    legacy.top_k = sampler.top_k
+    legacy.sampler_config = sampler
+    rng = torch.get_rng_state().clone()
+    with pytest.raises(ValueError, match="Legacy MatrixBiasMixture.*dense routing"):
+        if construction == "direct":
+            legacy.build()
+        elif construction == "owner":
+            AdaptiveLinearLayerConfig(
+                input_dim=2,
+                output_dim=3,
+                bias_flag=True,
+                adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+                    bias_config=legacy, model_config=linear_stack_config(2, 3)
+                ),
+            ).build()
+        else:
+            bias_mixture_config().build(legacy)
+    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize(
-    "option, value",
-    [
-        ("input_dim", None),
-        ("input_dim", 4),
-        ("num_experts", None),
-        ("num_experts", 4),
-        ("noisy_topk_flag", None),
-        ("noisy_topk_flag", True),
-        ("model_config", None),
-    ],
+    ("key", "legacy_value"),
+    [("top_k", 2), ("sampler_config", None)],
 )
-def test_router_fields_are_required_and_conflicts_fail_without_mutation(option, value):
-    config = bias_mixture_config()
-    setattr(config.sampler_config.router_config, option, value)
-    original = deepcopy(config)
-    rng_state = torch.get_rng_state().clone()
-    with pytest.raises((ValueError, TypeError), match=option):
-        config.build()
-    assert config == original
-    torch.testing.assert_close(torch.get_rng_state(), rng_state, rtol=0, atol=0)
+def test_legacy_constructor_keywords_are_unsupported(key, legacy_value):
+    with pytest.raises(TypeError, match=key):
+        MatrixBiasMixtureConfig(**{key: legacy_value})
 
 
-@pytest.mark.parametrize("loss_option", LOSS_OPTIONS)
-def test_configured_auxiliary_losses_reach_router_gradients(loss_option):
-    config = bias_mixture_config(
-        sampler_config=matrix_sampler_config(**{loss_option: 0.5})
-    )
-    original = deepcopy(config)
-    model = config.build().double()
-    router = model.sampler.router.model[0].model
-    with torch.no_grad():
-        router.weight_params.copy_(torch.tensor([[2.0, -1.5, 0.2], [-0.5, 1.4, 1.0]]))
-        router.bias_params.copy_(torch.tensor([0.3, -0.2, 0.7]))
-    context = torch.tensor(
-        [[1.0, 0.25], [-0.5, 2.0], [0.75, -1.0], [0.0, 0.0]],
-        dtype=torch.float64,
-    )
-    base = torch.zeros(model.parameter_bank.shape[1:], dtype=torch.float64)
-    model(base, context)
-    loss = model.get_auxiliary_loss()
-    assert config == original
-    assert getattr(model.cfg.sampler_config, loss_option) == 0.5
-    assert loss.ndim == 0 and torch.isfinite(loss) and loss.requires_grad
-    loss.backward()
-    assert router.weight_params.grad.abs().sum() > 0
-
-
-def test_noise_and_random_sampling_options_are_preserved():
-    config = bias_mixture_config(
-        sampler_config=matrix_sampler_config(
-            noisy_topk_flag=True,
-            num_topk_samples=1,
-            normalize_probabilities_flag=False,
-        )
-    )
-    original = deepcopy(config)
-    model = config.build()
-    assert config == original
-    assert model.cfg.sampler_config.noisy_topk_flag is True
-    assert model.cfg.sampler_config.router_config.noisy_topk_flag is True
-    assert model.cfg.sampler_config.num_topk_samples == 1
-    assert model.cfg.sampler_config.normalize_probabilities_flag is False
-    assert model.sampler.router.model.output_dim == 2 * model.num_experts
-    output = model(torch.ones(model.parameter_bank.shape[1:]), torch.ones(4, 2))
-    assert torch.isfinite(output).all()
-
-
-@pytest.mark.parametrize("threshold, filter_above", [(0.9, False), (0.2, True)])
-def test_threshold_skips_generated_update_and_retains_base(threshold, filter_above):
-    model = bias_mixture_config(
-        sampler_config=matrix_sampler_config(
-            threshold=threshold, filter_above_threshold=filter_above
-        )
-    ).build()
-    with torch.no_grad():
-        for parameter in model.sampler.router.parameters():
-            parameter.zero_()
-        model.parameter_bank.fill_(1.0)
-    base = torch.full(model.parameter_bank.shape[1:], 0.25)
-    output = model(base, torch.ones(4, 2))
-    torch.testing.assert_close(output, base.expand_as(output))
-    assert torch.count_nonzero(model.sampler.get_updated_skip_mask()) == 0
+@pytest.mark.parametrize("strict", [False, True])
+def test_legacy_bias_checkpoint_rejected_with_nested_module_path(strict):
+    model = torch.nn.Sequential(bias_mixture_config().build())
+    legacy = {
+        (
+            key.replace("0.model.", "0.sampler.router.model.", 1)
+            if key.startswith("0.model.")
+            else key
+        ): value
+        for key, value in model.state_dict().items()
+    }
+    legacy["0.sampler.sampler_model.default_loss"] = torch.zeros(())
+    with pytest.raises(
+        RuntimeError, match="Legacy MatrixBiasMixture sampler checkpoint at 0"
+    ):
+        model.load_state_dict(legacy, strict=strict)
 
 
 @pytest.mark.parametrize("grouped", [False, True])
-def test_layer_state_only_accumulates_the_sampled_bias_loss(grouped):
+def test_dense_bank_mixers_preserve_existing_layer_state_loss(grouped):
     config = linear_stack_config(2, 3)
     config.layer_config.layer_model_config = AdaptiveLinearLayerConfig(
         input_dim=2,
@@ -146,44 +95,60 @@ def test_layer_state_only_accumulates_the_sampled_bias_loss(grouped):
             if grouped
             else None,
             weight_config=weight_mixture_config(),
-            bias_config=bias_mixture_config(
-                sampler_config=matrix_sampler_config(switch_loss_weight=0.2)
-            ),
+            bias_config=bias_mixture_config(),
         ),
     )
     model = config.build().double()
-    augmentation = model[0].model.adaptive_behaviour
-    router_calls = []
-    hooks = [
-        scorer.register_forward_hook(
-            lambda _module, _inputs, _output: router_calls.append(True)
-        )
-        for scorer in (
-            augmentation.weight_model.model,
-            augmentation.bias_model.sampler.router.model,
-        )
-    ]
     initial_loss = torch.tensor(0.75, dtype=torch.float64)
     context = torch.tensor([[1.0, 0.5], [-0.5, 1.5]], dtype=torch.float64)
-    try:
-        result = model(LayerState(hidden=context, loss=initial_loss))
-    finally:
-        for hook in hooks:
-            hook.remove()
-    assert len(router_calls) == 2
-    assert augmentation.weight_model.get_auxiliary_loss() is None
-    torch.testing.assert_close(
-        result.loss, initial_loss + augmentation.bias_model.get_auxiliary_loss()
-    )
-    result.loss.backward()
-    assert all(p.grad is None for p in augmentation.weight_model.parameters())
-    assert any(
-        p.grad is not None for p in augmentation.bias_model.sampler.router.parameters()
-    )
-    next_result = model(LayerState(hidden=context * 0.5))
-    next_loss = augmentation.bias_model.get_auxiliary_loss()
-    torch.testing.assert_close(next_result.loss, next_loss)
-    next_result.loss.backward()
+    result = model(LayerState(hidden=context, loss=initial_loss))
+    assert result.loss is initial_loss
+    assert model(LayerState(hidden=context)).loss is None
+    assert model[0].model.get_auxiliary_loss() is None
     if grouped:
         empty_result = model(LayerState(hidden=context[:0], loss=initial_loss))
-        torch.testing.assert_close(empty_result.loss, initial_loss)
+        assert empty_result.loss is initial_loss
+
+
+def test_custom_bank_losses_reach_adaptive_linear_and_layer_state():
+    class WeightWithLoss(MatrixWeightsMixture):
+        def get_auxiliary_loss(self):
+            return self.parameter_bank[:, 0, 0]
+
+    class BiasWithLoss(MatrixBiasMixture):
+        def get_auxiliary_loss(self):
+            return self.parameter_bank[0, 0]
+
+    class WeightWithLossConfig(MatrixWeightsMixtureConfig):
+        def _registry_owner(self):
+            return WeightWithLoss
+
+    class BiasWithLossConfig(MatrixBiasMixtureConfig):
+        def _registry_owner(self):
+            return BiasWithLoss
+
+    config = linear_stack_config(2, 3)
+    config.layer_config.layer_model_config = AdaptiveLinearLayerConfig(
+        input_dim=2,
+        output_dim=3,
+        bias_flag=True,
+        adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+            model_config=linear_stack_config(2, 3),
+            weight_config=WeightWithLossConfig(num_experts=3),
+            bias_config=BiasWithLossConfig(num_experts=2),
+        ),
+    )
+    model = config.build()
+    linear = model[0].model
+    weight_bank = linear.adaptive_behaviour.weight_model.parameter_bank
+    bias_bank = linear.adaptive_behaviour.bias_model.parameter_bank
+    expected = weight_bank[:, 0, 0] + bias_bank[0, 0]
+    initial_loss = torch.tensor(0.75)
+    context = torch.tensor([[1.0, 0.5], [-0.5, 1.5]])
+    result = model(LayerState(hidden=context, loss=initial_loss))
+
+    torch.testing.assert_close(linear.get_auxiliary_loss(), expected)
+    torch.testing.assert_close(result.loss, initial_loss + expected.mean())
+    result.loss.backward()
+    torch.testing.assert_close(weight_bank.grad[:, 0, 0], torch.full((3,), 1 / 3))
+    torch.testing.assert_close(bias_bank.grad[0, 0], torch.tensor(1.0))

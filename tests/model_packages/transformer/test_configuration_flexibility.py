@@ -8,8 +8,8 @@ from emperor.augmentations.adaptive_parameters import (
     SingleModelDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
-    WeightDecayScheduleOptions,
     WeightedBankDynamicBiasConfig,
+    WeightDecayScheduleOptions,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )

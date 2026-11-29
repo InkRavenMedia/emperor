@@ -962,21 +962,6 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                     getattr(self.config, f"{prefix.upper()}BIAS_MIXTURE_NUM_EXPERTS"),
                 )
             ),
-            bias_mixture_top_k=reader.read(
-                self._optional_integer_field(
-                    f"{prefix}bias_mixture_top_k",
-                    getattr(self.config, f"{prefix.upper()}BIAS_MIXTURE_TOP_K"),
-                )
-            ),
-            bias_mixture_normalize_probabilities_flag=reader.read(
-                self._optional_boolean_field(
-                    f"{prefix}bias_mixture_normalize_probabilities_flag",
-                    getattr(
-                        self.config,
-                        f"{prefix.upper()}BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG",
-                    ),
-                )
-            ),
             weight_input_factor_generator_stack=self._read_optional_stack(
                 reader,
                 self.optional_stack_fields_type.for_stack(

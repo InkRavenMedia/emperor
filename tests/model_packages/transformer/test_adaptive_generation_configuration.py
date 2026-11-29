@@ -27,7 +27,6 @@ def test_transformer_generation_options_preserve_path_precedence(package_name):
         encoder_ff_adaptive_weight_output_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         encoder_ff_adaptive_bias_option=MatrixBiasMixtureConfig,
         encoder_ff_adaptive_bias_mixture_num_experts=3,
-        encoder_ff_adaptive_bias_mixture_top_k=2,
         encoder_ff_adaptive_weight_coefficient_generator_stack_independent_flag=True,
         encoder_ff_adaptive_weight_coefficient_generator_stack_hidden_dim=5,
     )
@@ -87,7 +86,6 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
             bias_option=MatrixBiasMixtureConfig,
             bias_option_flag=True,
             bias_mixture_num_experts=3,
-            bias_mixture_top_k=2,
             weight_coefficient_generator_stack_independent_flag=True,
             weight_coefficient_generator_stack_hidden_dim=5,
         )
@@ -181,7 +179,6 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         bias_option=MatrixBiasMixtureConfig,
         bias_option_flag=True,
         bias_mixture_num_experts=2,
-        bias_mixture_top_k=1,
         weight_coefficient_generator_stack_independent_flag=True,
         weight_coefficient_generator_stack_hidden_dim=5,
         bias_mixture_router_generator_stack_independent_flag=True,

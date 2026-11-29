@@ -10,48 +10,7 @@ from support.adaptive_generation import (
 )
 
 
-@pytest.mark.parametrize("with_indices", [True, False])
-def test_singleton_bias_bank_preserves_independent_contexts(with_indices, monkeypatch):
-    from emperor.augmentations.adaptive_parameters import MatrixBiasMixtureConfig
-    from support.adaptive_grouping import linear_stack_config
-
-    model = (
-        MatrixBiasMixtureConfig(
-            input_dim=2,
-            output_dim=3,
-            num_experts=1,
-            top_k=1,
-            sampler_config=matrix_sampler_config(num_experts=1, top_k=1),
-            model_config=linear_stack_config(2, 1),
-        )
-        .build()
-        .double()
-    )
-    probabilities = torch.tensor(
-        [[0.2], [0.8]], dtype=torch.float64, requires_grad=True
-    )
-    indices = torch.zeros(2, 1, dtype=torch.long) if with_indices else None
-    expected = torch.stack([p * model.parameter_bank[0] for p in probabilities[:, 0]])
-    monkeypatch.setattr(
-        model.sampler,
-        "sample_probabilities_and_indices",
-        lambda context, skip_mask=None: (
-            probabilities,
-            indices,
-            None,
-            context.new_zeros(()),
-        ),
-    )
-    output = model(
-        torch.zeros_like(model.parameter_bank[0]), torch.ones(2, 2, dtype=torch.float64)
-    )
-    torch.testing.assert_close(output, expected)
-    output.square().sum().backward()
-    assert probabilities.grad.abs().sum() > 0
-    assert model.parameter_bank.grad.abs().sum() > 0
-
-
-def test_independent_banks_add_dense_weight_and_sparse_bias_updates_to_base():
+def test_independent_banks_add_dense_weight_and_bias_updates_to_base():
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveLinearLayerConfig,
         AdaptiveParameterAugmentationConfig,
@@ -64,7 +23,7 @@ def test_independent_banks_add_dense_weight_and_sparse_bias_updates_to_base():
             bias_flag=True,
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 weight_config=weight_mixture_config(),
-                bias_config=bias_mixture_config(top_k=1),
+                bias_config=bias_mixture_config(),
             ),
         )
         .build()
@@ -75,7 +34,7 @@ def test_independent_banks_add_dense_weight_and_sparse_bias_updates_to_base():
     with torch.no_grad():
         for scorer, distribution in (
             (weight.model, [0.25, 0.05, 0.7]),
-            (bias.sampler.router.model, [0.6, 0.3, 0.1]),
+            (bias.model, [0.6, 0.3, 0.1]),
         ):
             router = scorer[0].model
             router.weight_params.zero_()
@@ -86,63 +45,79 @@ def test_independent_banks_add_dense_weight_and_sparse_bias_updates_to_base():
         + 0.05 * weight.parameter_bank[1]
         + 0.7 * weight.parameter_bank[2]
     )
-    expected_bias = 0.6 * bias.parameter_bank[0]
+    expected_bias = (
+        0.6 * bias.parameter_bank[0]
+        + 0.3 * bias.parameter_bank[1]
+        + 0.1 * bias.parameter_bank[2]
+    )
     torch.testing.assert_close(
         model(x),
         x @ (model.weight_params + expected_weight) + model.bias_params + expected_bias,
     )
     assert model.weight_params is not None and model.bias_params is not None
     assert "weight_params" in model.state_dict() and "bias_params" in model.state_dict()
+    assert model.get_auxiliary_loss() is None
 
 
-@pytest.mark.parametrize("experts,k", [(1, 1), (3, 1), (3, 2), (3, 3)])
-@pytest.mark.parametrize("normalize", [False, True])
-def test_routes_follow_existing_sampler_probabilities_and_gradients(
-    experts, k, normalize
+@pytest.mark.parametrize("expert_count", [1, 3])
+def test_dense_bias_matches_softmax_bank_math_and_gradients(expert_count):
+    model = bias_mixture_config(num_experts=expert_count).build().double()
+    scorer = model.model[0].model
+    with torch.no_grad():
+        scorer.weight_params.copy_(
+            torch.tensor([[1.0, -0.4, 0.5], [0.2, 0.3, 0.8]])[:, :expert_count]
+        )
+        scorer.bias_params.zero_()
+        model.parameter_bank.copy_(
+            torch.arange(1, expert_count * 3 + 1).reshape(expert_count, 3) / 10
+        )
+    inputs = torch.tensor(
+        [[0.1, 1.7], [-2.0, 0.6]], dtype=torch.float64, requires_grad=True
+    )
+    base = torch.tensor([[1.0, 0.0, 2.0], [0.0, 2.0, 1.0]], dtype=torch.float64)
+    logits = inputs @ scorer.weight_params + scorer.bias_params
+    expected = base + logits.softmax(-1) @ model.parameter_bank
+    actual = model(base, inputs)
+    torch.testing.assert_close(actual, expected)
+    targets = (inputs, model.parameter_bank, scorer.weight_params, scorer.bias_params)
+    actual_gradients = torch.autograd.grad(actual.square().sum(), targets)
+    expected_gradients = torch.autograd.grad(expected.square().sum(), targets)
+    for actual_grad, expected_grad in zip(
+        actual_gradients, expected_gradients, strict=True
+    ):
+        torch.testing.assert_close(actual_grad, expected_grad)
+    assert (actual_gradients[1].abs().sum(-1) > 0).all()
+    if expert_count > 1:
+        assert (actual_gradients[3].abs() > 0).all()
+    assert model.get_auxiliary_loss() is None
+
+
+@pytest.mark.parametrize(
+    "bank_dtype, scorer_dtype, autocast_enabled",
+    [
+        (torch.float32, torch.float64, False),
+        (torch.float64, torch.float32, False),
+        (torch.bfloat16, torch.float32, True),
+        (torch.float32, torch.float32, True),
+    ],
+)
+def test_dense_bias_matches_weight_pooling_precision(
+    bank_dtype, scorer_dtype, autocast_enabled
 ):
-    cfg = bias_mixture_config(
-        num_experts=experts,
-        top_k=k,
-        sampler_config=matrix_sampler_config(
-            num_experts=experts, top_k=k, normalize_probabilities_flag=normalize
-        ),
-    )
-    if k == 1 and normalize:
-        with pytest.raises(
-            ValueError, match="normalize_probabilities_flag must be False"
-        ):
-            cfg.build()
-        return
-    model = cfg.build().double()
-    x = torch.tensor([[0.1, 1.7], [-2.0, 0.6]], dtype=torch.float64, requires_grad=True)
-    logits = model.sampler.router.compute_logit_scores(x)
-    full = logits.softmax(-1)
-    if k == experts:
-        indices = torch.arange(experts).expand(2, -1)
-        alpha = full
-    else:
-        alpha, indices = full.topk(k, dim=-1)
-    if normalize:
-        alpha = alpha / (alpha.sum(-1, keepdim=True) + 1e-6).detach()
-    expected_w = torch.stack(
-        [
-            sum(alpha[c, j] * model.parameter_bank[indices[c, j]] for j in range(k))
-            for c in range(2)
-        ]
-    )
-    actual = model(torch.zeros_like(model.parameter_bank[0]), x)
-    torch.testing.assert_close(actual, expected_w)
-    inputs = (x, model.parameter_bank, *model.sampler.router.parameters())
-    actual_grads = torch.autograd.grad(actual.square().sum(), inputs)
-    expected_grads = torch.autograd.grad(expected_w.square().sum(), inputs)
-    for actual, expected in zip(actual_grads, expected_grads, strict=True):
-        torch.testing.assert_close(actual, expected)
-    if experts > 1:
-        assert any(gradient.abs().sum() > 0 for gradient in actual_grads[2:])
-    if k < experts:
-        selected = set(indices.flatten().tolist())
-        for index in set(range(experts)) - selected:
-            assert actual_grads[1][index].count_nonzero() == 0
+    bias = bias_mixture_config().build().to(bank_dtype)
+    weight = weight_mixture_config().build().to(bank_dtype)
+    bias.model.to(scorer_dtype)
+    weight.model.to(scorer_dtype)
+    weight.model.load_state_dict(bias.model.state_dict())
+    with torch.no_grad():
+        weight.parameter_bank.copy_(
+            bias.parameter_bank[:, None, :].expand_as(weight.parameter_bank)
+        )
+    inputs = torch.linspace(-1, 1, 16, dtype=scorer_dtype).reshape(-1, 2)
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast_enabled):
+        actual = bias(torch.zeros_like(bias.parameter_bank[0]), inputs)
+        expected = weight(torch.zeros_like(weight.parameter_bank[0]), inputs)[:, 0]
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("expert_count", [1, 4])
@@ -210,27 +185,6 @@ def test_full_weight_bank_preserves_mixed_precision_per_token(bank_dtype, router
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"threshold": -0.1},
-        {"num_topk_samples": 3},
-        {"noisy_topk_flag": "yes"},
-        {"switch_loss_weight": -0.2},
-        {"coefficient_of_variation_loss_weight": -0.1},
-        {"zero_centred_loss_weight": -0.1},
-        {"mutual_information_loss_weight": -0.1},
-        {"num_experts": 5},
-        {"top_k": 3},
-    ],
-)
-def test_invalid_or_disagreeing_sampler_options_fail_before_initialization(kwargs):
-    rng = torch.get_rng_state().clone()
-    with pytest.raises((ValueError, TypeError)):
-        bias_mixture_config(sampler_config=matrix_sampler_config(**kwargs)).build()
-    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
         {"num_experts": True},
         {"num_experts": 0},
         {"top_k": 0},
@@ -240,36 +194,6 @@ def test_invalid_or_disagreeing_sampler_options_fail_before_initialization(kwarg
 def test_invalid_weight_mixture_configuration_fails_early(kwargs):
     with pytest.raises((TypeError, ValueError)):
         weight_mixture_config(**kwargs).build()
-
-
-@pytest.mark.parametrize(
-    "bad_probs,bad_indices",
-    [
-        (torch.ones(2, 2), torch.tensor([[0, 3], [0, 1]])),
-        (torch.ones(2, 2), torch.tensor([[0.0, 1.0], [0.0, 1.0]])),
-        (torch.ones(2, 2), torch.tensor([[0], [1]])),
-        (torch.ones(3, 2), torch.tensor([[0, 1], [1, 2]])),
-        (torch.tensor([[float("nan"), 1.0]]), torch.tensor([[0, 1]])),
-        (None, torch.tensor([[0, 1]])),
-        (torch.ones(2, 2), None),
-    ],
-)
-def test_malformed_sampler_routes_cannot_broadcast_silently(
-    bad_probs, bad_indices, monkeypatch
-):
-    model = bias_mixture_config().build()
-    monkeypatch.setattr(
-        model.sampler,
-        "sample_probabilities_and_indices",
-        lambda context, skip_mask=None: (
-            bad_probs,
-            bad_indices,
-            None,
-            context.new_zeros(()),
-        ),
-    )
-    with pytest.raises((TypeError, ValueError)):
-        model(torch.zeros_like(model.parameter_bank[0]), torch.ones(2, 2))
 
 
 @pytest.mark.parametrize("bias", [False, True])

@@ -121,10 +121,6 @@ class AdaptiveParameterAugmentation(Module):
     ) -> Tensor:
         self.VALIDATOR.validate_grouped_forward_inputs(weight_params, bias_params)
         if self.grouping_config.chunk_size is not None and input.size(0) == 0:
-            for model in (self.weight_model, self.bias_model):
-                sampler = getattr(model, "sampler", None)
-                if sampler is not None:
-                    sampler.reset_runtime_observation()
             return input[:, :1].expand(0, self.output_dim)
         context, group_plan = self.grouper(input)
         grouped_output = self.__apply_augmentation(

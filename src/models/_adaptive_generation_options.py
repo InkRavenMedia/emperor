@@ -58,10 +58,6 @@ class GenerationSettingsReader(Generic[_WeightOptions, _BiasOptions]):
     def bias_options(self) -> _BiasOptions:
         return self.bias_options_type(
             mixture_num_experts=self.__value("bias_mixture_num_experts"),
-            mixture_top_k=self.__value("bias_mixture_top_k"),
-            mixture_normalize_probabilities_flag=self.__value(
-                "bias_mixture_normalize_probabilities_flag"
-            ),
             mixture_router_generator_stack=self.__stack_source(
                 "bias_mixture_router_generator_stack"
             ),

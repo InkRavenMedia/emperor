@@ -1,4 +1,4 @@
-"""Base parameters, generated outputs, and selected routes stay observable."""
+"""Base parameters, generated outputs, and dense routes stay observable."""
 
 from types import SimpleNamespace
 
@@ -25,7 +25,7 @@ class ObservedModule(nn.Module):
             bias_flag=True,
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
                 weight_config=weight_mixture_config(),
-                bias_config=bias_mixture_config(top_k=1),
+                bias_config=bias_mixture_config(),
             ),
         ).build()
         self.global_step = 0
@@ -38,7 +38,7 @@ class ObservedModule(nn.Module):
 
 
 @pytest.mark.parametrize("exception", [False, True])
-def test_paired_parameter_and_actual_selected_bank_observations_cleanup(exception):
+def test_paired_parameter_and_dense_bank_observations_cleanup(exception):
     module = ObservedModule()
     trainer = SimpleNamespace(global_step=0, training=True)
     callbacks = [
@@ -52,7 +52,7 @@ def test_paired_parameter_and_actual_selected_bank_observations_cleanup(exceptio
         router = augmentation.weight_model.model[0].model
         router.weight_params.zero_()
         router.bias_params.copy_(torch.tensor([0.1, 0.2, 0.7]).log())
-        bias_router = augmentation.bias_model.sampler.router.model[0].model
+        bias_router = augmentation.bias_model.model[0].model
         bias_router.weight_params.zero_()
         bias_router.bias_params.copy_(torch.tensor([0.8, 0.15, 0.05]).log())
     for callback in callbacks:
@@ -75,8 +75,10 @@ def test_paired_parameter_and_actual_selected_bank_observations_cleanup(exceptio
         module.metrics[bank_prefix + "slot_2/utilization"], torch.tensor(0.7)
     )
     bias_bank_prefix = "linear.adaptive_behaviour.bias_model/bank/"
-    assert module.metrics[bias_bank_prefix + "active_slots"] == 1
-    assert module.metrics[bias_bank_prefix + "slot_2/utilization"] == 0
+    assert module.metrics[bias_bank_prefix + "active_slots"] == 3
+    torch.testing.assert_close(
+        module.metrics[bias_bank_prefix + "slot_2/utilization"], torch.tensor(0.05)
+    )
     torch.testing.assert_close(
         module.metrics[bias_bank_prefix + "slot_0/utilization"], torch.tensor(0.8)
     )
@@ -88,7 +90,6 @@ def test_paired_parameter_and_actual_selected_bank_observations_cleanup(exceptio
             callback.on_fit_end(trainer, module)
         assert not callback._hooks
     assert not callbacks[1]._utilization_history
-    assert not callbacks[1]._method_restorers
     for model, original_keys in zip(matrix_models, original_instance_keys, strict=True):
         assert set(vars(model)) == original_keys
     assert all(
@@ -99,61 +100,35 @@ def test_paired_parameter_and_actual_selected_bank_observations_cleanup(exceptio
     assert not callbacks[1]._last_bank_logits
 
 
-@pytest.mark.parametrize("top_k", [1, 2, 3])
-def test_bank_monitor_observes_sampler_routes_without_changing_outputs_or_gradients(
-    top_k, monkeypatch
-):
-    bank = bias_mixture_config(top_k=top_k).build()
-    module = nn.Module()
-    module.bank = bank
+def test_bias_bank_monitor_observes_dispatch_without_changing_outputs_or_gradients():
+    module = ObservedModule()
+    bank = module.linear.adaptive_behaviour.bias_model
     context = torch.tensor([[1.0, 2.0], [-1.0, 0.5]], requires_grad=True)
-    expected = bank(torch.zeros_like(bank.parameter_bank[0]), context)
-    expected_gradients = torch.autograd.grad(
-        expected.square().sum(), (bank.parameter_bank, context), allow_unused=True
-    )
-    callback = WeightBankUtilizationMonitorCallback(1)
-    samples = []
-    original_sample = bank.sampler.sample_probabilities_and_indices
-
-    def observe_sample(input_matrix, skip_mask=None):
-        assert input_matrix is context
-        sample = original_sample(input_matrix, skip_mask)
-        samples.append(sample)
-        return sample
-
-    monkeypatch.setattr(
-        bank.sampler, "sample_probabilities_and_indices", observe_sample
-    )
+    base = torch.zeros_like(bank.parameter_bank[0])
+    expected_distribution = bank.model.forward_hidden(context).detach().softmax(-1)
+    expected = bank(base, context)
+    targets = (bank.parameter_bank, context)
+    expected_gradients = torch.autograd.grad(expected.square().sum(), targets)
+    callback = WeightBankUtilizationMonitorCallback(1, log_per_slot_scalars=True)
     callback.on_fit_start(None, module)
     try:
-        output = bank(torch.zeros_like(bank.parameter_bank[0]), context)
-        gradients = torch.autograd.grad(
-            output.square().sum(), (bank.parameter_bank, context), allow_unused=True
-        )
+        output = bank(base, context)
+        gradients = torch.autograd.grad(output.square().sum(), targets)
         torch.testing.assert_close(output, expected, rtol=0, atol=0)
         for actual, expected_gradient in zip(
             gradients, expected_gradients, strict=True
         ):
-            if expected_gradient is None:
-                assert actual is None
-            else:
-                torch.testing.assert_close(actual, expected_gradient, rtol=0, atol=0)
-        assert len(samples) == 1
-        probabilities, indices, _, _ = samples[0]
-        expected_distribution = torch.zeros(2, 3)
-        for row in range(2):
-            for selection in range(top_k):
-                expert_index = (
-                    selection
-                    if indices is None
-                    else indices.reshape(2, top_k)[row, selection]
-                )
-                expected_distribution[row, expert_index] += probabilities.reshape(
-                    2, top_k
-                )[row, selection].detach()
-        captured = callback._last_bank_logits["bank"]
-        assert captured.grad_fn is None and not captured.requires_grad
-        torch.testing.assert_close(captured, expected_distribution)
+            torch.testing.assert_close(actual, expected_gradient, rtol=0, atol=0)
+        callback.on_train_batch_end(None, module, None, None, 0)
+        prefix = "linear.adaptive_behaviour.bias_model/bank/"
+        actual_utilization = torch.stack(
+            [module.metrics[f"{prefix}slot_{i}/utilization"] for i in range(3)]
+        )
+        torch.testing.assert_close(actual_utilization, expected_distribution.mean(0))
+        torch.testing.assert_close(
+            module.metrics[prefix + "selection_entropy_mean"],
+            -(expected_distribution.log() * expected_distribution).sum(1).mean(),
+        )
     finally:
         callback.on_fit_end(None, module)
 
