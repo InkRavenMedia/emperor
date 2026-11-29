@@ -89,7 +89,7 @@ def test_dense_bias_matches_softmax_bank_math_and_gradients(expert_count):
     assert (actual_gradients[1].abs().sum(-1) > 0).all()
     if expert_count > 1:
         assert (actual_gradients[3].abs() > 0).all()
-    assert model.get_auxiliary_loss() is None
+    assert not hasattr(model, "get_auxiliary_loss")
 
 
 @pytest.mark.parametrize(
@@ -146,7 +146,7 @@ def test_dense_weight_router_trains_from_task_loss_for_every_token(expert_count)
     torch.testing.assert_close(actual, expected)
     if expert_count > 1:
         assert not torch.allclose(actual[0, 0], actual[0, 1])
-    assert mixture.get_auxiliary_loss() is None
+    assert not hasattr(mixture, "get_auxiliary_loss")
     task_loss = torch.einsum("bti,btio->bto", sequences, actual).square().mean()
     task_loss.backward()
     assert (mixture.parameter_bank.grad.flatten(1).abs().sum(1) > 0).all()
