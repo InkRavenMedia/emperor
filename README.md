@@ -199,7 +199,7 @@ mise run experiment -- \
   --trainer-num-sanity-val-steps 0 \
   --trainer-precision 32-true \
   --weight-decay-rate 0.0001 \
-  --weight-decay-schedule EXPONENTIAL \
+  --weight-decay-option ExponentialDecayConfig \
   --weight-decay-warmup-batches 5000 \
   --weight-normalization-option SOFT_CLAMP \
   --weight-normalization-position-option BEFORE_OUTER_PRODUCT \
