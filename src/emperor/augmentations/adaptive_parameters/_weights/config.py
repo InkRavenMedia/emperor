@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
@@ -49,10 +49,8 @@ class DynamicWeightConfig(ConfigBase):
     normalization_config: WeightNormalizationConfig | None = optional_field(
         "Optional normalization policy config; None disables weight normalization."
     )
-    decay_config: DecayConfig | None = field(
-        default=None,
-        kw_only=True,
-        metadata={"help": "Optional decay config for the base parameter."},
+    decay_config: DecayConfig | None = optional_field(
+        "Optional decay config for the base parameter."
     )
 
     def _registry_owner(self) -> type:
