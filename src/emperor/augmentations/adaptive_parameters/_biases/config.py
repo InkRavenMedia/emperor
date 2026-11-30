@@ -19,10 +19,8 @@ class DynamicBiasConfig(ConfigBase):
     model_config: "LayerStackConfig | None" = optional_field(
         "Internal generator network config."
     )
-    decay_config: DecayConfig | None = field(
-        default=None,
-        kw_only=True,
-        metadata={"help": "Optional decay config for the base parameter."},
+    decay_config: DecayConfig | None = optional_field(
+        "Optional decay config for the base parameter."
     )
 
     def _registry_owner(self) -> type:
