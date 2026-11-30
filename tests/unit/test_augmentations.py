@@ -242,6 +242,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         return config_cls(
             input_dim=input_dim,
             output_dim=output_dim,
+            output_activation=ActivationOptions.DISABLED,
             model_config=self._make_layer_stack_config(
                 input_dim=input_dim, output_dim=output_dim
             ),
@@ -849,7 +850,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             if name == "weight":
                 return option()
             if name == "diagonal":
-                return option()
+                return option(output_activation=ActivationOptions.DISABLED)
             if name == "bias":
                 if option is WeightedBankDynamicBiasConfig:
                     return option(

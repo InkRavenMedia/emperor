@@ -411,6 +411,9 @@ def adaptive_options_from_config(
             f"{prefix}_DIAGONAL_OPTION_FLAG",
         ),
         diagonal_option=getattr(config_module, f"{prefix}_DIAGONAL_OPTION"),
+        diagonal_output_activation=getattr(
+            config_module, f"{prefix}_DIAGONAL_OUTPUT_ACTIVATION"
+        ),
         mask_option_flag=getattr(config_module, f"{prefix}_MASK_OPTION_FLAG"),
         row_mask_option=getattr(config_module, f"{prefix}_ROW_MASK_OPTION"),
         mask_threshold=getattr(config_module, f"{prefix}_MASK_THRESHOLD"),

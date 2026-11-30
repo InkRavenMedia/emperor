@@ -13,6 +13,7 @@ from emperor.attention import (
 )
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
 from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from model_runtime.inspection import configuration_schema
 from models.catalog import model_package
 from models.vit.expert_linear_adaptive._expert_config_factory import (
     ExpertAdaptiveConfigDependencies,
@@ -124,6 +125,62 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
                     "weight_option": None,
                 },
             )
+
+    def test_diagonal_output_activation_keeps_the_existing_generator_stack(self):
+        package = model_package("vit/expert_linear_adaptive")
+        field = next(
+            field
+            for field in configuration_schema(package).fields
+            if field.key == "DIAGONAL_OUTPUT_ACTIVATION"
+        )
+        self.assertEqual(field.flag, "--diagonal-output-activation")
+        self.assertEqual(field.default, "DISABLED")
+        self.assertEqual(set(field.choices), set(config.ActivationOptions.__members__))
+        overrides = package.runtime_defaults_spec.parse_overrides(
+            {"diagonal_output_activation": "TANH"}
+        )
+        self.assertIs(
+            overrides["diagonal_output_activation"], config.ActivationOptions.TANH
+        )
+        common_overrides = {
+            **self._test_overrides(),
+            "diagonal_option_flag": True,
+            "diagonal_option": config.CombinedDynamicDiagonalConfig,
+            "adaptive_generator_stack_num_layers": 3,
+            "adaptive_generator_stack_last_layer_bias_option": (
+                config.LastLayerBiasOptions.DISABLED
+            ),
+        }
+        diagonal_type = config.CombinedDynamicDiagonalConfig().registry_owner()
+        for expected_activation, activation_overrides in (
+            (config.ActivationOptions.DISABLED, {}),
+            (config.ActivationOptions.TANH, overrides),
+        ):
+            with self.subTest(output_activation=expected_activation):
+                cfg = self._config(
+                    ExperimentPreset.BASELINE,
+                    {**common_overrides, **activation_overrides},
+                )
+                model = Model(cfg)
+                diagonals = [m for m in model.modules() if isinstance(m, diagonal_type)]
+                self.assertTrue(diagonals)
+                for diagonal in diagonals:
+                    for branch in (
+                        diagonal.diagonal_model,
+                        diagonal.anti_diagonal_model,
+                    ):
+                        self.assertIs(branch.output_activation, expected_activation)
+                        self.assertEqual(
+                            tuple(layer.cfg.activation for layer in branch.model),
+                            (
+                                config.ActivationOptions.GELU,
+                                config.ActivationOptions.GELU,
+                                config.ActivationOptions.DISABLED,
+                            ),
+                        )
+                        self.assertFalse(
+                            branch.model[-1].cfg.layer_model_config.bias_flag
+                        )
 
     def test_ff_controls_apply_to_outer_slot_with_adaptive_experts_preserved(self):
         cfg = self._config(

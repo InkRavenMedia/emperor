@@ -675,6 +675,7 @@ def hidden_adaptive_diagonal_options(
         return HiddenAdaptiveDiagonalOptions(
             option_flag=config.ATTN_DIAGONAL_OPTION_FLAG,
             option=config.ATTN_DIAGONAL_OPTION,
+            output_activation=config.ATTN_DIAGONAL_OUTPUT_ACTIVATION,
             generator_stack_source=adaptive_generator_stack_source(
                 config, role, AdaptiveParameter.DIAGONAL
             ),
@@ -683,6 +684,7 @@ def hidden_adaptive_diagonal_options(
         return HiddenAdaptiveDiagonalOptions(
             option_flag=config.FF_DIAGONAL_OPTION_FLAG,
             option=config.FF_DIAGONAL_OPTION,
+            output_activation=config.FF_DIAGONAL_OUTPUT_ACTIVATION,
             generator_stack_source=adaptive_generator_stack_source(
                 config, role, AdaptiveParameter.DIAGONAL
             ),
@@ -690,6 +692,7 @@ def hidden_adaptive_diagonal_options(
     return HiddenAdaptiveDiagonalOptions(
         option_flag=config.DIAGONAL_OPTION_FLAG,
         option=config.DIAGONAL_OPTION,
+        output_activation=config.DIAGONAL_OUTPUT_ACTIVATION,
         generator_stack_source=adaptive_generator_stack_source(
             config, role, AdaptiveParameter.DIAGONAL
         ),

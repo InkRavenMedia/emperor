@@ -354,6 +354,7 @@ class AdaptiveParameterOptions:
     )
     diagonal_option_flag: bool = True
     diagonal_option: type[DynamicDiagonalConfig] | None = None
+    diagonal_output_activation: ActivationOptions = ActivationOptions.DISABLED
     mask_option_flag: bool = True
     row_mask_option: type[AxisMaskConfig] | None = None
     mask_threshold: float = 0.5

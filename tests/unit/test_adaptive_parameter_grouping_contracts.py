@@ -661,6 +661,7 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
             input_dim=2,
             output_dim=3,
             model_config=linear_stack_config(2, 3),
+            output_activation=ActivationOptions.DISABLED,
         )
         variants = (
             StandardDynamicDiagonalConfig(**common),

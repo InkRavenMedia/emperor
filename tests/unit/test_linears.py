@@ -99,6 +99,7 @@ def make_diagonal_config(
 ) -> StandardDynamicDiagonalConfig:
     return StandardDynamicDiagonalConfig(
         model_config=make_layer_stack_config(input_dim, output_dim),
+        output_activation=ActivationOptions.DISABLED,
     )
 
 

@@ -62,6 +62,7 @@ _HIDDEN_ADAPTIVE_BIAS_FIELD_MAP = {
 _HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP = {
     "diagonal_option_flag": "option_flag",
     "diagonal_option": "option",
+    "diagonal_output_activation": "output_activation",
 }
 _HIDDEN_ADAPTIVE_MASK_FIELD_MAP = {
     "mask_option_flag": "option_flag",

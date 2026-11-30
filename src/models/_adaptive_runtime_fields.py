@@ -601,12 +601,14 @@ class BiasFields:
 class DiagonalValues:
     enabled: bool
     option: type[DynamicDiagonalConfig] | None
+    output_activation: ActivationOptions
 
 
 @dataclass(frozen=True, slots=True)
 class DiagonalFields:
     enabled: RuntimeField[bool]
     option: RuntimeField[type[DynamicDiagonalConfig] | None]
+    output_activation: RuntimeField[ActivationOptions]
 
 
 @dataclass(frozen=True, slots=True)
@@ -648,6 +650,7 @@ class ProjectionValues:
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions
     diagonal_option: type[DynamicDiagonalConfig] | None
+    diagonal_output_activation: ActivationOptions
     row_mask_option: type[AxisMaskConfig] | None
     mask_threshold: float
     mask_floor: float
@@ -675,6 +678,7 @@ class ProjectionFields:
     bias_decay_warmup_batches: RuntimeField[int]
     bias_bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]
     diagonal_option: RuntimeField[type[DynamicDiagonalConfig] | None]
+    diagonal_output_activation: RuntimeField[ActivationOptions]
     row_mask_option: RuntimeField[type[AxisMaskConfig] | None]
     mask_threshold: RuntimeField[float]
     mask_floor: RuntimeField[float]

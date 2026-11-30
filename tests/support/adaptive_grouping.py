@@ -111,6 +111,7 @@ def combined_linear():
                     input_dim=2,
                     output_dim=3,
                     model_config=generator_config,
+                    output_activation=ActivationOptions.DISABLED,
                 ),
                 bias_config=AdditiveDynamicBiasConfig(
                     gate_activation=ActivationOptions.DISABLED,

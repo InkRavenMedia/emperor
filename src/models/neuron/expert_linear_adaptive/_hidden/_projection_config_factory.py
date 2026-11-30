@@ -116,7 +116,10 @@ class BoundaryModelConfigFactory:
             decay_warmup_batches=options.bias_decay_warmup_batches,
             bank_expansion_factor=options.bias_bank_expansion_factor,
         )
-        diagonal_config = build_diagonal_config(options.diagonal_option)
+        diagonal_config = build_diagonal_config(
+            options.diagonal_option,
+            output_activation=options.diagonal_output_activation,
+        )
         mask_config = build_mask_config(options)
         augmentation = AdaptiveParameterAugmentationConfig(
             grouping_config=options.grouping_config,

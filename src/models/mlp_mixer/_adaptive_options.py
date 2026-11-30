@@ -49,6 +49,7 @@ class AdaptiveSettings(Protocol):
     bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    diagonal_output_activation: Final[ActivationOptions]
     diagonal_option_flag: Final[bool]
     generator_depth: Final[int]
     mask_dimension_option: Final[MaskDimensionOptions]
@@ -148,6 +149,7 @@ class DiagonalOptions:
     enabled: bool
     implementation: type[DynamicDiagonalConfig] | None
     generator_stack: GeneratorStackSource
+    output_activation: ActivationOptions = ActivationOptions.DISABLED
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +227,7 @@ def adaptive_options(runtime: AdaptiveSettings) -> AdaptiveOptions:
         diagonal=DiagonalOptions(
             enabled=runtime.diagonal_option_flag,
             implementation=runtime.diagonal_option,
+            output_activation=runtime.diagonal_output_activation,
             generator_stack=read_optional_stack(
                 GeneratorStackSource, runtime, "diagonal_generator_stack"
             ),

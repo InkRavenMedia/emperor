@@ -1304,6 +1304,7 @@ def hidden_adaptive_diagonal_options(
         return _adaptive_diagonal_options(
             config.DIAGONAL_OPTION_FLAG,
             config.DIAGONAL_OPTION,
+            config.DIAGONAL_OUTPUT_ACTIVATION,
             adaptive_generator_stack_source(
                 config, LinearRole.MAIN, _AdaptiveParameter.DIAGONAL
             ),
@@ -1312,6 +1313,7 @@ def hidden_adaptive_diagonal_options(
         return _adaptive_diagonal_options(
             config.ATTN_DIAGONAL_OPTION_FLAG,
             config.ATTN_DIAGONAL_OPTION,
+            config.ATTN_DIAGONAL_OUTPUT_ACTIVATION,
             adaptive_generator_stack_source(
                 config, LinearRole.ATTENTION, _AdaptiveParameter.DIAGONAL
             ),
@@ -1319,6 +1321,7 @@ def hidden_adaptive_diagonal_options(
     return _adaptive_diagonal_options(
         config.FF_DIAGONAL_OPTION_FLAG,
         config.FF_DIAGONAL_OPTION,
+        config.FF_DIAGONAL_OUTPUT_ACTIVATION,
         adaptive_generator_stack_source(
             config, LinearRole.FEED_FORWARD, _AdaptiveParameter.DIAGONAL
         ),
@@ -1328,11 +1331,13 @@ def hidden_adaptive_diagonal_options(
 def _adaptive_diagonal_options(
     option_flag: bool,
     option: type[DynamicDiagonalConfig] | None,
+    output_activation: ActivationOptions,
     generator_stack_source: AdaptiveGeneratorStackSource,
 ) -> HiddenAdaptiveDiagonalOptions:
     return HiddenAdaptiveDiagonalOptions(
         option_flag=option_flag,
         option=option,
+        output_activation=output_activation,
         generator_stack_source=generator_stack_source,
     )
 

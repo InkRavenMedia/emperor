@@ -889,6 +889,9 @@ class RuntimeOptions(
     bias_generator_stack_bias_flag: bool | None
     diagonal_option_flag: bool
     diagonal_option: type[DynamicDiagonalConfig] | None
+    diagonal_output_activation: ActivationOptions = field(
+        default=ActivationOptions.DISABLED, kw_only=True
+    )
     diagonal_generator_stack_independent_flag: bool
     diagonal_generator_stack_hidden_dim: int | None
     diagonal_generator_stack_layer_norm_position: LayerNormPositionOptions | None
