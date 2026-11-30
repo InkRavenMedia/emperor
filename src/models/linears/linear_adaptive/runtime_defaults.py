@@ -257,6 +257,7 @@ def _projection(values: ProjectionValues) -> AdaptiveProjectionOptions:
         bias_decay_warmup_batches=values.bias_decay_warmup_batches,
         bias_bank_expansion_factor=values.bias_bank_expansion_factor,
         diagonal_option=values.diagonal_option,
+        diagonal_output_activation=values.diagonal_output_activation,
         row_mask_option=values.row_mask_option,
         mask_dimension_option=values.mask_dimension_option,
         mask_threshold=values.mask_threshold,
@@ -316,6 +317,7 @@ def _resolve_adaptive_defaults(
         diagonal=AdaptiveDiagonalOptions(
             enabled=diagonal.enabled,
             option=diagonal.option,
+            output_activation=diagonal.output_activation,
             generator_stack=_generator_stack(
                 values.diagonal_generator_stack,
                 adaptive_generator_stack,

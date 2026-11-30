@@ -294,6 +294,7 @@ _DIAGONAL_OPTIONS_FACTORIES: Mapping[AdaptiveRole, _DiagonalOptionsFactory] = (
             AdaptiveRole.MAIN: lambda config: HiddenAdaptiveDiagonalOptions(
                 option_flag=config.DIAGONAL_OPTION_FLAG,
                 option=config.DIAGONAL_OPTION,
+                output_activation=config.DIAGONAL_OUTPUT_ACTIVATION,
                 generator_stack_source=adaptive_generator_stack_source(
                     config, AdaptiveRole.MAIN, AdaptiveParameter.DIAGONAL
                 ),
@@ -315,6 +316,7 @@ _DIAGONAL_OPTIONS_FACTORIES: Mapping[AdaptiveRole, _DiagonalOptionsFactory] = (
             AdaptiveRole.ROUTER: lambda config: HiddenAdaptiveDiagonalOptions(
                 option_flag=config.ROUTER_DIAGONAL_OPTION_FLAG,
                 option=config.ROUTER_DIAGONAL_OPTION,
+                output_activation=config.ROUTER_DIAGONAL_OUTPUT_ACTIVATION,
                 generator_stack_source=adaptive_generator_stack_source(
                     config, AdaptiveRole.ROUTER, AdaptiveParameter.DIAGONAL
                 ),

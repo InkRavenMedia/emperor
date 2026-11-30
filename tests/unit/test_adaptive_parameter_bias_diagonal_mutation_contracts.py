@@ -250,6 +250,7 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
                         input_dim=2,
                         output_dim=3,
                         model_config=linear_stack_config(7, 11),
+                        output_activation=ActivationOptions.DISABLED,
                     ),
                     config_type(input_dim=4, output_dim=3),
                 )
@@ -270,6 +271,7 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
                 input_dim=2,
                 output_dim=3,
                 model_config=linear_stack_config(5, 7),
+                output_activation=ActivationOptions.DISABLED,
             )
         )
         assign_generator(standard.model, torch.eye(2), torch.zeros(2))
@@ -293,6 +295,7 @@ class AdaptiveParameterBiasDiagonalMutationContractTests(unittest.TestCase):
                 input_dim=3,
                 output_dim=2,
                 model_config=linear_stack_config(5, 7),
+                output_activation=ActivationOptions.DISABLED,
             )
         )
         assign_generator(

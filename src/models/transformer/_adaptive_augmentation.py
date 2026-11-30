@@ -8,11 +8,9 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdditiveDynamicBiasConfig,
     AffineTransformDynamicBiasConfig,
-    AntiDynamicDiagonalConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
-    CombinedDynamicDiagonalConfig,
     DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
@@ -34,7 +32,6 @@ from emperor.augmentations.adaptive_parameters import (
     PerAxisScoreMaskConfig,
     SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
@@ -42,7 +39,7 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationPositionOptions,
 )
 from emperor.config import ConfigBase
-from emperor.layers import LayerStackConfig
+from emperor.layers import ActivationOptions, LayerStackConfig
 from models._adaptive_generator_stack import build_generator_stack
 from models._adaptive_parameters import (
     BiasOption,
@@ -93,6 +90,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     diagonal_option_flag: Final[bool]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    diagonal_output_activation: Final[ActivationOptions]
     mask_option_flag: Final[bool]
     row_mask_option: Final[type[AxisMaskConfig] | None]
     mask_threshold: Final[float]
@@ -232,6 +230,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             diagonal_option = options.diagonal_option
         diagonal_inputs = _DiagonalInputs(
             model_config=diagonal_model_config,
+            output_activation=options.diagonal_output_activation,
         )
         return diagonal_inputs.build(diagonal_option)
 
@@ -367,19 +366,13 @@ class _BiasInputs:
 @dataclass(frozen=True, slots=True)
 class _DiagonalInputs:
     model_config: LayerStackConfig | None
+    output_activation: ActivationOptions
 
     def build(
         self, option: type[DynamicDiagonalConfig] | None
     ) -> DynamicDiagonalConfig | None:
         if option is None:
             return None
-        if option in (
-            DynamicDiagonalConfig,
-            StandardDynamicDiagonalConfig,
-            AntiDynamicDiagonalConfig,
-            CombinedDynamicDiagonalConfig,
-        ):
-            return option(model_config=self.model_config)
         return _custom_parameter_config(option, self)
 
 

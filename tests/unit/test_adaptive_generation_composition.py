@@ -26,6 +26,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters import (
     SummaryNormalizationOptions as SummaryNorm,
 )
+from emperor.layers import ActivationOptions
 from support.adaptive_generation import (
     bias_mixture_config,
     modulated_config,
@@ -51,7 +52,9 @@ def combined_config(grouping=None):
             weight_config=weight_mixture_config(
                 input_dim=3, output_dim=2, model_config=linear_stack_config(3, 2)
             ),
-            diagonal_config=StandardDynamicDiagonalConfig(),
+            diagonal_config=StandardDynamicDiagonalConfig(
+                output_activation=ActivationOptions.DISABLED
+            ),
             bias_config=bias_mixture_config(
                 input_dim=3, output_dim=2, model_config=linear_stack_config(3, 2)
             ),

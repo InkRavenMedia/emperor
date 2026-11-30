@@ -261,10 +261,13 @@ def build_diagonal_config(
     diagonal_option: type[DynamicDiagonalConfig] | None,
     *,
     model_config: LayerStackConfig | None = None,
+    output_activation: ActivationOptions = ActivationOptions.DISABLED,
 ) -> DynamicDiagonalConfig | None:
     if diagonal_option is None:
         return None
-    return diagonal_option(model_config=model_config)
+    return diagonal_option(
+        model_config=model_config, output_activation=output_activation
+    )
 
 
 def build_mask_config(

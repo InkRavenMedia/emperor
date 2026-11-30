@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
+from emperor.layers import ActivationOptions
 
 if TYPE_CHECKING:
     from emperor.layers import LayerStackConfig
@@ -13,6 +14,9 @@ class DynamicDiagonalConfig(ConfigBase):
     output_dim: int | None = optional_field("Output feature dimension.")
     model_config: "LayerStackConfig | None" = optional_field(
         "Internal generator network config."
+    )
+    output_activation: ActivationOptions | None = optional_field(
+        "Activation applied to generated diagonal coefficients."
     )
 
     def _registry_owner(self) -> type:

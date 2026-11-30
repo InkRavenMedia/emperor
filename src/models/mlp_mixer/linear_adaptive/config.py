@@ -1447,6 +1447,10 @@ DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = StandardDynamicDiagonalConfig
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions,
+    _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
+] = ActivationOptions.DISABLED
 DIAGONAL_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,

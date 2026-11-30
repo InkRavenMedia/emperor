@@ -203,6 +203,7 @@ class AdaptiveDiagonalOptions:
     enabled: bool
     option: type[DynamicDiagonalConfig] | None
     generator_stack: GeneratorStackOptions
+    output_activation: ActivationOptions = ActivationOptions.DISABLED
 
     def __post_init__(self) -> None:
         if self.enabled and self.option is None:
@@ -265,6 +266,9 @@ class AdaptiveProjectionOptions:
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions
     diagonal_option: type[DynamicDiagonalConfig] | None
+    diagonal_output_activation: ActivationOptions = field(
+        default=ActivationOptions.DISABLED, kw_only=True
+    )
     row_mask_option: type[AxisMaskConfig] | None
     mask_dimension_option: MaskDimensionOptions
     mask_threshold: float

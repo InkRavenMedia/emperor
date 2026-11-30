@@ -624,6 +624,9 @@ DIAGONAL_OPTION_FLAG: Annotated[bool, _diagonal_generator] = False
 DIAGONAL_OPTION: Annotated[type[DynamicDiagonalConfig] | None, _diagonal_generator] = (
     None
 )
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[ActivationOptions, _diagonal_generator] = (
+    ActivationOptions.DISABLED
+)
 _diagonal_generator_stack = _diagonal_generator.child(
     "Diagonal Generator Stack Options"
 )
@@ -931,6 +934,9 @@ ATTN_DIAGONAL_OPTION_FLAG: Annotated[bool, _attention_projection_adaptive_diagon
 ATTN_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _attention_projection_adaptive_diagonal
 ] = DIAGONAL_OPTION
+ATTN_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions, _attention_projection_adaptive_diagonal
+] = ActivationOptions.DISABLED
 _attention_projection_diagonal_generator_stack = (
     _attention_projection_adaptive_diagonal.child(
         "Attention Projection Diagonal Generator Stack Options"
@@ -1539,6 +1545,9 @@ FF_DIAGONAL_OPTION_FLAG: Annotated[bool, _feed_forward_adaptive_diagonal] = (
 FF_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _feed_forward_adaptive_diagonal
 ] = DIAGONAL_OPTION
+FF_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions, _feed_forward_adaptive_diagonal
+] = ActivationOptions.DISABLED
 _feed_forward_diagonal_generator_stack = _feed_forward_adaptive_diagonal.child(
     "Feed-Forward Diagonal Generator Stack Options"
 )

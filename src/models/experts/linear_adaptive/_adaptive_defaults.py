@@ -37,6 +37,7 @@ class AdaptiveDefaultValues:
     weight_option_flag: bool | None = None
     generator_depth: int = config.GENERATOR_DEPTH
     diagonal_option: type[DynamicDiagonalConfig] | None = config.DIAGONAL_OPTION
+    diagonal_output_activation: ActivationOptions = config.DIAGONAL_OUTPUT_ACTIVATION
     diagonal_option_flag: bool | None = None
     bias_option: BiasOption | None = config.BIAS_OPTION
     bias_option_flag: bool | None = None
@@ -297,6 +298,9 @@ class AdaptiveDefaultValues:
     input_layer_diagonal_option: type[DynamicDiagonalConfig] | None = (
         config.INPUT_LAYER_DIAGONAL_OPTION
     )
+    input_layer_diagonal_output_activation: ActivationOptions = (
+        config.INPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION
+    )
     input_layer_row_mask_option: type[AxisMaskConfig] | None = (
         config.INPUT_LAYER_ROW_MASK_OPTION
     )
@@ -341,6 +345,9 @@ class AdaptiveDefaultValues:
     )
     output_layer_diagonal_option: type[DynamicDiagonalConfig] | None = (
         config.OUTPUT_LAYER_DIAGONAL_OPTION
+    )
+    output_layer_diagonal_output_activation: ActivationOptions = (
+        config.OUTPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION
     )
     output_layer_row_mask_option: type[AxisMaskConfig] | None = (
         config.OUTPUT_LAYER_ROW_MASK_OPTION
@@ -471,6 +478,9 @@ class AdaptiveDefaultValues:
     router_diagonal_option_flag: bool | None = None
     router_diagonal_option: type[DynamicDiagonalConfig] | None = (
         config.ROUTER_DIAGONAL_OPTION
+    )
+    router_diagonal_output_activation: ActivationOptions = (
+        config.ROUTER_DIAGONAL_OUTPUT_ACTIVATION
     )
     router_diagonal_generator_stack_independent_flag: bool = (
         config.ROUTER_DIAGONAL_GENERATOR_STACK_INDEPENDENT_FLAG

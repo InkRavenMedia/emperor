@@ -8,7 +8,7 @@ from emperor.augmentations.adaptive_parameters._diagonals.config import (
 from emperor.augmentations.adaptive_parameters._diagonals.validation import (
     DynamicDiagonalValidator,
 )
-from emperor.layers import Layer, LayerStack, LayerStackConfig
+from emperor.layers import ActivationOptions, Layer, LayerStack, LayerStackConfig
 from emperor.nn import Module
 
 
@@ -27,6 +27,7 @@ class DynamicDiagonalAbstract(Module):
         self.output_dim = self.cfg.output_dim
         self.padding_shape = self.__get_diagonal_padding_shape()
         self.model_config = self.cfg.model_config
+        self.output_activation = self.cfg.output_activation
 
     def __get_diagonal_padding_shape(self) -> tuple | None:
         diagonal_padding_shape = None
@@ -49,6 +50,16 @@ class DynamicDiagonalAbstract(Module):
     def forward(self, weight_params: Tensor, logits: Tensor) -> Tensor:
         raise NotImplementedError(f"{type(self).__name__} must implement forward().")
 
+    def _compute_diagonal_matrix(self, logits: Tensor) -> Tensor:
+        generated_coefficients = Layer.forward_hidden(self.model, logits)
+        coefficients = self.__apply_output_activation(generated_coefficients)
+        return self.__convert_to_diagonal_matrix(coefficients)
+
+    def __apply_output_activation(self, coefficients: Tensor) -> Tensor:
+        if self.output_activation is ActivationOptions.DISABLED:
+            return coefficients
+        return self.output_activation(coefficients)
+
     def __convert_to_diagonal_matrix(
         self,
         vector_matrix: Tensor,
@@ -57,7 +68,3 @@ class DynamicDiagonalAbstract(Module):
         if self.padding_shape is not None:
             diagonal_matrix = F.pad(diagonal_matrix, self.padding_shape)
         return diagonal_matrix
-
-    def _compute_diagonal_matrix(self, logits: Tensor) -> Tensor:
-        vectors = Layer.forward_hidden(self.model, logits)
-        return self.__convert_to_diagonal_matrix(vectors)
