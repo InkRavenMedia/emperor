@@ -394,6 +394,7 @@ class HiddenAdaptiveDiagonalOptions:
     option_flag: bool
     option: type[DynamicDiagonalConfig] | None
     generator_stack_source: _generation.AdaptiveGeneratorStackSource
+    output_activation: ActivationOptions = ActivationOptions.DISABLED
 
     def __post_init__(self) -> None:
         if self.option_flag and self.option is None:
@@ -452,6 +453,9 @@ class AdaptiveBoundaryModelOptions:
     bias_decay_warmup_batches: int
     bias_bank_expansion_factor: BankExpansionFactorOptions
     diagonal_option: type[DynamicDiagonalConfig] | None
+    diagonal_output_activation: ActivationOptions = field(
+        default=ActivationOptions.DISABLED, kw_only=True
+    )
     row_mask_option: type[AxisMaskConfig] | None
     mask_dimension_option: MaskDimensionOptions
     mask_threshold: float

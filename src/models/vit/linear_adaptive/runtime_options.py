@@ -364,6 +364,7 @@ class HiddenAdaptiveDiagonalOptions:
     option_flag: bool
     option: type[DynamicDiagonalConfig] | None
     generator_stack_source: _generation.AdaptiveGeneratorStackSource
+    output_activation: ActivationOptions = ActivationOptions.DISABLED
 
     def __post_init__(self) -> None:
         if self.option_flag and self.option is None:

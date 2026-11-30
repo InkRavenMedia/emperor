@@ -254,6 +254,7 @@ def hidden_adaptive_diagonal_options(
         options = HiddenAdaptiveDiagonalOptions(
             option_flag=config.DIAGONAL_OPTION_FLAG,
             option=config.DIAGONAL_OPTION,
+            output_activation=config.DIAGONAL_OUTPUT_ACTIVATION,
             generator_stack_source=diagonal_generator_stack_source(config),
         )
     elif prefix == "ROUTER_":
@@ -337,6 +338,7 @@ def router_adaptive_diagonal_options(
     return HiddenAdaptiveDiagonalOptions(
         option_flag=config.ROUTER_DIAGONAL_OPTION_FLAG,
         option=config.ROUTER_DIAGONAL_OPTION,
+        output_activation=config.ROUTER_DIAGONAL_OUTPUT_ACTIVATION,
         generator_stack_source=router_diagonal_generator_stack_source(config),
     )
 

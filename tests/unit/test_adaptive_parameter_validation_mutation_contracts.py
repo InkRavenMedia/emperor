@@ -386,7 +386,12 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
 
         missing_model_configs = (
             ("weight_config", SingleModelDynamicWeightConfig()),
-            ("diagonal_config", StandardDynamicDiagonalConfig()),
+            (
+                "diagonal_config",
+                StandardDynamicDiagonalConfig(
+                    output_activation=ActivationOptions.DISABLED
+                ),
+            ),
             (
                 "bias_config",
                 AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DISABLED),
@@ -577,6 +582,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 input_dim=2,
                 output_dim=3,
                 model_config=invalid_model_config,
+                output_activation=ActivationOptions.DISABLED,
             ),
             PerAxisScoreMaskConfig(
                 input_dim=2,
@@ -671,6 +677,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                     input_dim=2,
                     output_dim=3,
                     model_config=invalid_model_config,
+                    output_activation=ActivationOptions.DISABLED,
                 ),
             ),
             (
@@ -852,6 +859,7 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 input_dim=2,
                 output_dim=3,
                 model_config=linear_stack_config(),
+                output_activation=ActivationOptions.DISABLED,
             ).build(),
             PerAxisScoreMaskConfig(
                 input_dim=2,

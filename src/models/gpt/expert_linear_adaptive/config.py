@@ -1952,6 +1952,9 @@ DIAGONAL_OPTION_FLAG: Annotated[bool, _diagonal_generator] = False
 DIAGONAL_OPTION: Annotated[type[DynamicDiagonalConfig] | None, _diagonal_generator] = (
     None
 )
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[ActivationOptions, _diagonal_generator] = (
+    ActivationOptions.DISABLED
+)
 _diagonal_generator_stack = _diagonal_generator.child(
     "Diagonal Generator Stack Options"
 )
@@ -2183,6 +2186,9 @@ ROUTER_DIAGONAL_OPTION_FLAG: Annotated[bool, _router_diagonal_generator] = False
 ROUTER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _router_diagonal_generator
 ] = None
+ROUTER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions, _router_diagonal_generator
+] = ActivationOptions.DISABLED
 _router_diagonal_generator_stack = _router_diagonal_generator.child(
     "Router Diagonal Generator Stack Options"
 )

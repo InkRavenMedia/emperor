@@ -46,6 +46,7 @@ class AdaptiveSettings(Protocol):
     weight_option_flag: Final[bool | None]
     generator_depth: Final[int]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    diagonal_output_activation: Final[ActivationOptions]
     diagonal_option_flag: Final[bool | None]
     bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool | None]
@@ -100,6 +101,7 @@ class AdaptiveSettings(Protocol):
     input_layer_bias_decay_warmup_batches: Final[int]
     input_layer_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     input_layer_diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    input_layer_diagonal_output_activation: Final[ActivationOptions]
     input_layer_row_mask_option: Final[type[AxisMaskConfig] | None]
     input_layer_mask_dimension_option: Final[MaskDimensionOptions]
     input_layer_mask_threshold: Final[float]
@@ -123,6 +125,7 @@ class AdaptiveSettings(Protocol):
     output_layer_bias_decay_warmup_batches: Final[int]
     output_layer_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     output_layer_diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    output_layer_diagonal_output_activation: Final[ActivationOptions]
     output_layer_row_mask_option: Final[type[AxisMaskConfig] | None]
     output_layer_mask_dimension_option: Final[MaskDimensionOptions]
     output_layer_mask_threshold: Final[float]
@@ -149,6 +152,7 @@ class AdaptiveSettings(Protocol):
     router_bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     router_diagonal_option_flag: Final[bool | None]
     router_diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    router_diagonal_output_activation: Final[ActivationOptions]
     router_mask_option_flag: Final[bool | None]
     router_row_mask_option: Final[type[AxisMaskConfig] | None]
     router_mask_dimension_option: Final[MaskDimensionOptions]
@@ -303,6 +307,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                     self.config.DIAGONAL_OPTION_FLAG,
                 ),
                 option=values.diagonal_option,
+                output_activation=values.diagonal_output_activation,
                 generator_stack_source=read_optional_stack(
                     self.source_type, values, "diagonal_generator_stack"
                 ),
@@ -350,6 +355,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             bias_decay_warmup_batches=values.input_layer_bias_decay_warmup_batches,
             bias_bank_expansion_factor=values.input_layer_bias_bank_expansion_factor,
             diagonal_option=values.input_layer_diagonal_option,
+            diagonal_output_activation=values.input_layer_diagonal_output_activation,
             row_mask_option=values.input_layer_row_mask_option,
             mask_dimension_option=values.input_layer_mask_dimension_option,
             mask_threshold=values.input_layer_mask_threshold,
@@ -373,6 +379,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             bias_decay_warmup_batches=values.output_layer_bias_decay_warmup_batches,
             bias_bank_expansion_factor=values.output_layer_bias_bank_expansion_factor,
             diagonal_option=values.output_layer_diagonal_option,
+            diagonal_output_activation=values.output_layer_diagonal_output_activation,
             row_mask_option=values.output_layer_row_mask_option,
             mask_dimension_option=values.output_layer_mask_dimension_option,
             mask_threshold=values.output_layer_mask_threshold,
@@ -437,6 +444,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                     self.config.ROUTER_DIAGONAL_OPTION_FLAG,
                 ),
                 option=values.router_diagonal_option,
+                output_activation=values.router_diagonal_output_activation,
                 generator_stack_source=read_optional_stack(
                     self.source_type, values, "router_diagonal_generator_stack"
                 ),

@@ -520,6 +520,11 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             option=self._optional_implementation_field(
                 "diagonal_option", self.config.DIAGONAL_OPTION, DynamicDiagonalConfig
             ),
+            output_activation=self._enum_field(
+                "diagonal_output_activation",
+                self.config.DIAGONAL_OUTPUT_ACTIVATION,
+                ActivationOptions,
+            ),
         )
 
     def _mask_fields(self) -> MaskFields:
@@ -612,6 +617,11 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "input_layer_diagonal_option",
                 self.config.INPUT_LAYER_DIAGONAL_OPTION,
                 DynamicDiagonalConfig,
+            ),
+            diagonal_output_activation=self._enum_field(
+                "input_layer_diagonal_output_activation",
+                self.config.INPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION,
+                ActivationOptions,
             ),
             row_mask_option=self._optional_implementation_field(
                 "input_layer_row_mask_option",
@@ -706,6 +716,11 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "output_layer_diagonal_option",
                 self.config.OUTPUT_LAYER_DIAGONAL_OPTION,
                 DynamicDiagonalConfig,
+            ),
+            diagonal_output_activation=self._enum_field(
+                "output_layer_diagonal_output_activation",
+                self.config.OUTPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION,
+                ActivationOptions,
             ),
             row_mask_option=self._optional_implementation_field(
                 "output_layer_row_mask_option",
@@ -880,6 +895,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
         return self.diagonal_values_type(
             enabled=reader.read(fields.enabled),
             option=reader.read(fields.option),
+            output_activation=reader.read(fields.output_activation),
         )
 
     def _read_mask(self, reader: RuntimeOverrideReader) -> MaskValues:
@@ -921,6 +937,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             bias_decay_warmup_batches=reader.read(fields.bias_decay_warmup_batches),
             bias_bank_expansion_factor=reader.read(fields.bias_bank_expansion_factor),
             diagonal_option=reader.read(fields.diagonal_option),
+            diagonal_output_activation=reader.read(fields.diagonal_output_activation),
             row_mask_option=reader.read(fields.row_mask_option),
             mask_threshold=reader.read(fields.mask_threshold),
             mask_floor=reader.read(fields.mask_floor),

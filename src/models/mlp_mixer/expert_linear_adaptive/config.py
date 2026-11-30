@@ -1429,6 +1429,10 @@ DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None,
     _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers,
 ] = StandardDynamicDiagonalConfig
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions,
+    _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers,
+] = ActivationOptions.DISABLED
 DIAGONAL_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers
 ] = False

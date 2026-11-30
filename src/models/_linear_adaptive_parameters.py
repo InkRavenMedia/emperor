@@ -19,7 +19,7 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.layers import LayerStackConfig
+from emperor.layers import ActivationOptions, LayerStackConfig
 from models._adaptive_generator_stack import build_generator_stack
 from models._adaptive_parameters import (
     BiasOption,
@@ -77,6 +77,7 @@ class AdaptiveBiasOptions(Protocol):
 class AdaptiveDiagonalOptions(Protocol):
     enabled: Final[bool]
     option: Final[type[DynamicDiagonalConfig] | None]
+    output_activation: Final[ActivationOptions]
     generator_stack: Final[GeneratorStackOptions]
 
 
@@ -111,6 +112,7 @@ class AdaptiveProjectionOptions(Protocol):
     bias_decay_warmup_batches: Final[int]
     bias_bank_expansion_factor: Final[BankExpansionFactorOptions]
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
+    diagonal_output_activation: Final[ActivationOptions]
     weight_normalization_learnable_scale_flag: Final[bool]
 
     @property
@@ -179,7 +181,10 @@ class AdaptiveParameterConfigFactory:
             decay_warmup_batches=options.bias_decay_warmup_batches,
             bank_expansion_factor=options.bias_bank_expansion_factor,
         )
-        diagonal_config = build_diagonal_config(options.diagonal_option)
+        diagonal_config = build_diagonal_config(
+            options.diagonal_option,
+            output_activation=options.diagonal_output_activation,
+        )
         mask_config = self.__mask_config(options.mask)
         generator_config = build_generator_stack(
             self._build_settings.adaptive_generator_stack,
@@ -240,7 +245,11 @@ class AdaptiveParameterConfigFactory:
         if not options.enabled:
             return None
         generator = self.__build_independent_generator_stack(options.generator_stack)
-        return build_diagonal_config(options.option, model_config=generator)
+        return build_diagonal_config(
+            options.option,
+            model_config=generator,
+            output_activation=options.output_activation,
+        )
 
     def __build_hidden_mask(self) -> AxisMaskConfig | None:
         options = self._build_settings.mask

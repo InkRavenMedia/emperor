@@ -783,6 +783,11 @@ def _merge_hidden_adaptive_diagonal_options(
             base.option_flag, global_default.option_flag, role_default.option_flag
         ),
         option=_role_value(base.option, global_default.option, role_default.option),
+        output_activation=_role_value(
+            base.output_activation,
+            global_default.output_activation,
+            role_default.output_activation,
+        ),
         generator_stack_source=_merge_generator_stack_source(
             base.generator_stack_source,
             global_default.generator_stack_source,

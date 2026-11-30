@@ -966,6 +966,9 @@ DIAGONAL_OPTION_FLAG: Annotated[bool, _adaptive_parameter] = True
 DIAGONAL_OPTION: Annotated[type[DynamicDiagonalConfig] | None, _adaptive_parameter] = (
     None
 )
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[ActivationOptions, _adaptive_parameter] = (
+    ActivationOptions.DISABLED
+)
 MASK_OPTION_FLAG: Annotated[bool, _adaptive_parameter] = True
 ROW_MASK_OPTION: Annotated[type[AxisMaskConfig] | None, _adaptive_parameter] = None
 MASK_THRESHOLD: Annotated[float, _adaptive_parameter] = 0.5
@@ -1092,6 +1095,7 @@ _ADAPTIVE_DEFAULT_NAMES: Annotated[dict[str, str], _adaptive_parameter] = {
     "BIAS_BANK_EXPANSION_FACTOR": "BIAS_BANK_EXPANSION_FACTOR",
     "DIAGONAL_OPTION_FLAG": "DIAGONAL_OPTION_FLAG",
     "DIAGONAL_OPTION": "DIAGONAL_OPTION",
+    "DIAGONAL_OUTPUT_ACTIVATION": "DIAGONAL_OUTPUT_ACTIVATION",
     "MASK_OPTION_FLAG": "MASK_OPTION_FLAG",
     "ROW_MASK_OPTION": "ROW_MASK_OPTION",
     "MASK_THRESHOLD": "MASK_THRESHOLD",

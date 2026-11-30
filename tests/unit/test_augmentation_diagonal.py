@@ -5,6 +5,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from emperor.augmentations.adaptive_parameters import (
+    AdaptiveParameterAugmentationConfig,
     AntiDynamicDiagonalConfig,
     CombinedDynamicDiagonalConfig,
     DynamicDiagonalConfig,
@@ -45,6 +46,7 @@ class TestDynamicDiagonalHandlers(unittest.TestCase):
         return config_cls(
             input_dim=input_dim,
             output_dim=output_dim,
+            output_activation=ActivationOptions.DISABLED,
             model_config=LayerStackConfig(
                 input_dim=input_dim,
                 hidden_dim=hidden_dim,
@@ -209,42 +211,87 @@ class TestDynamicDiagonalHandlers(unittest.TestCase):
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
     def test_all_diagonal_variants_preserve_batched_rectangular_base_weights(self):
-        logits = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+        logits = torch.tensor([[1.0, -2.0], [-3.0, 4.0]])
+        generator_config = self.preset(input_dim=2, output_dim=3).model_config
+        generator_config.layer_config.activation = ActivationOptions.DISABLED
         weight_params = torch.tensor(
             [
                 [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]],
                 [[-1.0, -2.0, -3.0], [-4.0, -5.0, -6.0]],
             ]
         )
-        diagonal_adjustment = F.pad(torch.diag_embed(logits), (0, 1, 0, 0))
-        anti_diagonal_adjustment = diagonal_adjustment.flip(dims=[2])
-        cases = (
-            (StandardDynamicDiagonalConfig, diagonal_adjustment),
-            (AntiDynamicDiagonalConfig, anti_diagonal_adjustment),
-            (
-                CombinedDynamicDiagonalConfig,
-                diagonal_adjustment + anti_diagonal_adjustment,
-            ),
+        activations = (
+            (ActivationOptions.DISABLED, logits),
+            (ActivationOptions.TANH, logits.tanh()),
+            (ActivationOptions.RELU, logits.relu()),
         )
+        for output_activation, coefficients in activations:
+            diagonal = F.pad(torch.diag_embed(coefficients), (0, 1, 0, 0))
+            anti_diagonal = diagonal.flip(dims=[2])
+            cases = (
+                (StandardDynamicDiagonalConfig, diagonal),
+                (AntiDynamicDiagonalConfig, anti_diagonal),
+                (CombinedDynamicDiagonalConfig, diagonal + anti_diagonal),
+            )
+            for config_cls, adjustment in cases:
+                with self.subTest(
+                    config_cls=config_cls.__name__, output_activation=output_activation
+                ):
+                    augmentation = AdaptiveParameterAugmentationConfig(
+                        input_dim=2,
+                        output_dim=3,
+                        diagonal_config=config_cls(
+                            model_config=generator_config,
+                            output_activation=output_activation,
+                        ),
+                    ).build()
+                    model = augmentation.diagonal_model
+                    generators = (
+                        (model.diagonal_model.model, model.anti_diagonal_model.model)
+                        if isinstance(model, CombinedDynamicDiagonal)
+                        else (model.model,)
+                    )
+                    for generator in generators:
+                        self._set_generator_identity(generator)
 
-        for config_cls, adjustment in cases:
-            with self.subTest(config_cls=config_cls.__name__):
-                model = config_cls(
-                    input_dim=2,
-                    output_dim=3,
-                    model_config=self.preset(input_dim=2, output_dim=3).model_config,
-                ).build()
-                generators = (
-                    (model.diagonal_model.model, model.anti_diagonal_model.model)
-                    if isinstance(model, CombinedDynamicDiagonal)
-                    else (model.model,)
+                    output = model(weight_params, logits)
+
+                    torch.testing.assert_close(output, weight_params + adjustment)
+
+    def test_dimension_overrides_preserve_output_activation(self):
+        cfg = self.preset()
+        cfg.output_activation = ActivationOptions.TANH
+        for output_activation, expected in (
+            (None, ActivationOptions.TANH),
+            (ActivationOptions.DISABLED, ActivationOptions.DISABLED),
+        ):
+            with self.subTest(output_activation=output_activation):
+                model = cfg.build(
+                    StandardDynamicDiagonalConfig(
+                        input_dim=3, output_activation=output_activation
+                    )
                 )
-                for generator in generators:
-                    self._set_generator_identity(generator)
+                self.assertEqual(model.input_dim, 3)
+                self.assertIs(model.cfg.output_activation, expected)
+                self.assertIs(model.output_activation, expected)
+        self.assertIs(cfg.output_activation, ActivationOptions.TANH)
 
-                output = model(weight_params, logits)
+    def test_output_activation_rejects_non_enum_values(self):
+        cfg = self.preset()
+        cfg.output_activation = True
+        with self.assertRaisesRegex(
+            TypeError, "output_activation must be ActivationOptions"
+        ):
+            cfg.build()
 
-                torch.testing.assert_close(output, weight_params + adjustment)
+    def test_output_activation_is_required_to_build(self):
+        cfg = StandardDynamicDiagonalConfig(
+            input_dim=3,
+            output_dim=3,
+            model_config=self.preset(input_dim=3, output_dim=3).model_config,
+        )
+        with self.assertRaisesRegex(ValueError, "output_activation is required"):
+            cfg.build()
 
     def test_compute_diagonal_matrix_pads_rectangular_shape(self):
         cases = [
@@ -309,6 +356,7 @@ class TestDynamicDiagonalHandlers(unittest.TestCase):
             input_dim=0,
             output_dim=4,
             model_config=self.preset().model_config,
+            output_activation=ActivationOptions.DISABLED,
         )
 
         with self.assertRaises(ValueError):

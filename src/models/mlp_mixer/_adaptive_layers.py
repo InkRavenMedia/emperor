@@ -20,6 +20,7 @@ from models._adaptive_parameters import (
     MixtureGeneration,
     WeightGeneration,
     build_bias_config,
+    build_diagonal_config,
     build_scoped_mask,
     build_weight_config,
 )
@@ -191,7 +192,11 @@ class AdaptiveLayerFactory:
         generator = self.__independent_generator(
             options.generator_stack, self._options.generator_stack
         )
-        return implementation(model_config=generator)
+        return build_diagonal_config(
+            implementation,
+            model_config=generator,
+            output_activation=options.output_activation,
+        )
 
     def __mask(self) -> AxisMaskConfig | None:
         options = self._options.mask

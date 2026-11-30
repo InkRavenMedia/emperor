@@ -14,6 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
+from emperor.layers import ActivationOptions
 from models._adaptive_generator_stack import (
     GeneratorStackSource,
     MixtureGenerationSettings,
@@ -65,6 +66,7 @@ class BiasOptions(_DecaySettings, Protocol):
 
 class DiagonalOptions(_AdaptiveParameter, Protocol):
     option: Final[type[DynamicDiagonalConfig] | None]
+    output_activation: Final[ActivationOptions]
 
 
 class MaskOptions(_AdaptiveParameter, MaskSettings, Protocol):
@@ -190,6 +192,7 @@ class AdaptiveAugmentationFactory:
         diagonal_config = build_diagonal_config(
             diagonal_option,
             model_config=model_config,
+            output_activation=options.output_activation,
         )
         return diagonal_config
 

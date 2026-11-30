@@ -593,6 +593,9 @@ DIAGONAL_OPTION_FLAG: Annotated[bool, _diagonal_generator] = False
 DIAGONAL_OPTION: Annotated[type[DynamicDiagonalConfig] | None, _diagonal_generator] = (
     None
 )
+DIAGONAL_OUTPUT_ACTIVATION: Annotated[ActivationOptions, _diagonal_generator] = (
+    ActivationOptions.DISABLED
+)
 _diagonal_generator_stack = _diagonal_generator.child(
     "Diagonal Generator Stack Options"
 )
@@ -724,6 +727,9 @@ INPUT_LAYER_BIAS_BANK_EXPANSION_FACTOR: Annotated[
 INPUT_LAYER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _input_boundary_model
 ] = None
+INPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions, _input_boundary_model
+] = ActivationOptions.DISABLED
 # Input boundary dynamic mask options.
 INPUT_LAYER_ROW_MASK_OPTION: Annotated[
     type[AxisMaskConfig] | None, _input_boundary_model
@@ -783,6 +789,9 @@ OUTPUT_LAYER_BIAS_BANK_EXPANSION_FACTOR: Annotated[
 OUTPUT_LAYER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _output_boundary_model
 ] = None
+OUTPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
+    ActivationOptions, _output_boundary_model
+] = ActivationOptions.DISABLED
 # Output boundary dynamic mask options.
 OUTPUT_LAYER_ROW_MASK_OPTION: Annotated[
     type[AxisMaskConfig] | None, _output_boundary_model

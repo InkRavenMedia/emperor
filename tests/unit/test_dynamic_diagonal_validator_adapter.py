@@ -20,7 +20,7 @@ from emperor.augmentations.adaptive_parameters._diagonals.variants.combined impo
 from emperor.augmentations.adaptive_parameters._diagonals.variants.standard import (
     StandardDynamicDiagonal,
 )
-from emperor.layers import LayerStackConfig
+from emperor.layers import ActivationOptions, LayerStackConfig
 
 
 class TestDynamicDiagonalValidatorAdapter(unittest.TestCase):
@@ -57,6 +57,7 @@ class TestDynamicDiagonalValidatorAdapter(unittest.TestCase):
                 input_dim=2,
                 output_dim=3,
                 model_config=LayerStackConfig(),
+                output_activation=ActivationOptions.DISABLED,
             )
         )
 
@@ -68,6 +69,7 @@ class TestDynamicDiagonalValidatorAdapter(unittest.TestCase):
                 input_dim=True,
                 output_dim=3,
                 model_config=LayerStackConfig(),
+                output_activation=ActivationOptions.DISABLED,
             )
         )
 
