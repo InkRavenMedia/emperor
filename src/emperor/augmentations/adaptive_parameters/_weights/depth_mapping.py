@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor
@@ -6,6 +6,7 @@ from torch import Tensor
 from emperor.augmentations.adaptive_parameters._weights.validation import (
     DepthMappingValidator,
 )
+from emperor.config import optional_field
 from emperor.layers import LayerStackConfig
 from emperor.linears import LinearLayerConfig
 from emperor.nn import Module
@@ -13,9 +14,8 @@ from emperor.nn import Module
 
 @dataclass
 class DepthMappingLayerConfig(LinearLayerConfig):
-    generator_depth: int | None = field(
-        default=None,
-        metadata={"help": "Positive number of parallel mappings."},
+    generator_depth: int | None = optional_field(
+        "Positive number of parallel mappings."
     )
 
     def _registry_owner(self) -> type:
@@ -69,13 +69,11 @@ class DepthMappingLayer(Module):
 
 @dataclass
 class DepthMappingHandlerConfig(LinearLayerConfig):
-    generator_depth: int | None = field(
-        default=None,
-        metadata={"help": "Positive number of parallel mappings."},
+    generator_depth: int | None = optional_field(
+        "Positive number of parallel mappings."
     )
-    model_config: "LayerStackConfig | None" = field(
-        default=None,
-        metadata={"help": "Internal generator network config."},
+    model_config: "LayerStackConfig | None" = optional_field(
+        "Internal generator network config."
     )
 
     def _registry_owner(self) -> type:
