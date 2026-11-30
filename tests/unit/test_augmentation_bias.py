@@ -251,22 +251,20 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
     def test_additive_dynamic_bias_requires_an_enum_choice(self):
-        with self.assertRaisesRegex(TypeError, "gate_activation"):
-            AdditiveDynamicBiasConfig()
+        self.assertIsNone(AdditiveDynamicBiasConfig().gate_activation)
 
         cfg = self.preset(config_cls=AdditiveDynamicBiasConfig)
-        for invalid, validation_error, message in (
-            (None, ValueError, "gate_activation is required"),
-            ("SOFTSIGN", TypeError, "gate_activation must be ActivationOptions"),
+        with self.assertRaisesRegex(ValueError, "gate_activation is required"):
+            replace(cfg, gate_activation=None).build()
+        with self.assertRaisesRegex(
+            TypeError, "gate_activation must be ActivationOptions"
         ):
-            with self.subTest(gate_activation=invalid):
-                with self.assertRaisesRegex(
-                    TypeError, "gate_activation must be ActivationOptions"
-                ):
-                    AdditiveDynamicBiasConfig(gate_activation=invalid)
-                cfg.gate_activation = invalid
-                with self.assertRaisesRegex(validation_error, message):
-                    cfg.build()
+            AdditiveDynamicBiasConfig(gate_activation="SOFTSIGN")
+        cfg.gate_activation = "SOFTSIGN"
+        with self.assertRaisesRegex(
+            TypeError, "gate_activation must be ActivationOptions"
+        ):
+            cfg.build()
 
     def test_multiplicative_dynamic_bias_applies_raw_scale(self):
         cfg = self.preset(
@@ -286,8 +284,7 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         self.assertTrue(torch.allclose(output, expected, atol=1e-6))
 
     def test_multiplicative_dynamic_bias_requires_an_enum_choice(self):
-        with self.assertRaisesRegex(TypeError, "gate_activation"):
-            MultiplicativeDynamicBiasConfig()
+        self.assertIsNone(MultiplicativeDynamicBiasConfig().gate_activation)
 
         cfg = self.preset(config_cls=MultiplicativeDynamicBiasConfig)
         with self.assertRaisesRegex(ValueError, "gate_activation is required"):
