@@ -85,7 +85,11 @@ class TestDynamicBiasHandlers(unittest.TestCase):
         common_kwargs = dict(
             input_dim=input_dim,
             output_dim=output_dim,
-            decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
+            decay_config=(
+                decay_option(decay_rate, decay_warmup_batches)
+                if decay_option is not None
+                else None
+            ),
             model_config=LayerStackConfig(
                 input_dim=input_dim,
                 hidden_dim=hidden_dim,
@@ -847,7 +851,6 @@ class TestDynamicBiasHandlers(unittest.TestCase):
                 restored._decay_policy.decay_step, source._decay_policy.decay_step
             )
         )
-
 
 
 if __name__ == "__main__":
