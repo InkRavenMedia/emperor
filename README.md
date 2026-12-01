@@ -16,7 +16,7 @@ The focus is repeatable experimentation: build small models, measure what
 changes, and use the evidence to decide which ideas to explore next.
 
 [Research mission](#research-mission) ·
-[Example model](#example-model-adaptive-bert-with-soft-moe-and-attention-memory) ·
+[HyperFlex model example](#hyperflex-model-example) ·
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
 [Experiment CLI](#running-experiments) ·
 [Results and logs](#results-and-logs)
@@ -55,114 +55,150 @@ Progress toward the goal depends on evidence: what a change improves, what it
 costs, and where it falls short. Emperor provides the tools to carry out that
 investigation; developing the model remains the long-term research objective.
 
-## Example model: adaptive BERT with Soft MoE and attention memory
+## HyperFlex model example
 
-Emperor can combine these research ideas in a single model. One example is a
-small BERT pretraining configuration built from the
-[`bert/expert_linear_adaptive`](src/models/bert/expert_linear_adaptive/) package.
+HyperFlex asks whether a compact recurrent encoder can adapt its transformations
+to the current input. Evidence gathered on one pass can change the context on
+the next, allowing the same learned parameters to form a different function.
+The working paper explains the design and gives the equations.
+[Hyperflex: An Input-Conditioned Recurrent Model](https://inkraven.de/en/blog/hyperflex-input-conditioned-recurrent-model/)
 
-The adaptive core contains **136 adaptive linear layers**: 133 use 32 × 32 main
-weight matrices, and the three Soft MoE router output layers use 32 × 160
-matrices to score 16 experts with 10 slots each. Embeddings, prediction heads,
-and parts of the byte encoder use other matrix shapes. The complete
-configuration has **5,023,983 trainable parameters** (approximately 5.02 million).
+The image classification example uses Emperor's
+[`vit/expert_linear_adaptive` package](src/models/vit/expert_linear_adaptive/).
+It has **5,789,469 trainable parameters**. One encoder learns from MNIST,
+SVHN, Fashion-MNIST, CIFAR-10, and CIFAR-100. The dataset selects which of
+five classification heads reads the shared encoder's class token.
 
-### Research foundations
+### Encoder configuration
 
-This configuration includes:
-
-- **BERT pretraining:** a bidirectional encoder trained with masked language
-  modeling and next-sentence prediction, following
-  [BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding](https://arxiv.org/pdf/1810.04805).
-- **Data-dependent parameters:** adaptive linear layers generate weights, biases,
-  and diagonal coefficients from their inputs. This applies to the experts,
-  routers, and key/value projections, drawing on
-  the parameter-generation principle of
-  [HyperNetworks](https://arxiv.org/pdf/1609.09106).
-- **Grouped parameter generation:** token-level adaptive layers sum groups of
-  five tokens to generate 20 parameter sets for each 100-token sequence. Each
-  set is shared by its five tokens, while the output retains all 100 positions.
-  The same grouping setting applies inside experts, where their ten Soft MoE
-  slots form two groups of five per expert and sequence.
-- **Soft mixture of experts:** both attention and feedforward computation use
-  learned soft assignments to pool token information into expert slots and
-  combine expert outputs back into token representations. This applies the
-  slot-routing idea from
-  [From Sparse to Soft Mixtures of Experts](https://arxiv.org/pdf/2308.00951),
-  extending it to attention in this project.
-- **Latent-space reasoning research:** a shared recurrent transformer block
-  repeatedly updates the sequence's hidden representations, following the
-  recurrence principle of
-  [Universal Transformers](https://arxiv.org/abs/1807.03819).
-  [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/pdf/2510.04871v1)
-  provides related inspiration for iterative latent reasoning; this example
-  selects the general recurrent block rather than the TRM architecture.
-- **Adaptive halting:** a learned stick-breaking controller determines when
-  individual token positions halt, following
-  [Sparse Universal Transformer](https://arxiv.org/pdf/2310.07096). A ponder-cost
-  penalty accounts for additional computation during training, with
-  [Adaptive Computation Time for Recurrent Neural Networks](https://arxiv.org/abs/1603.08983)
-  providing the foundational adaptive-computation idea.
-- **Gradual depth growth:** the recurrent computation starts at two iterations
-  and can grow smoothly toward a maximum of ten as training progresses.
-- **Attention memory:** the sequence is summed in chunks of ten tokens, and an
-  independent learned linear model generates one memory embedding per chunk.
-  The 100-token example adds ten memory key/value sources while preserving the
-  original output sequence length.
-- **Attention residual connections:** learned attention weights combine states
-  from earlier recurrent computation steps, applying
-  [Attention Residuals](https://arxiv.org/pdf/2603.15031) across recurrent depth.
-  Residual routing keys use
-  [Root Mean Square Layer Normalization](https://arxiv.org/abs/1910.07467).
-- **Hierarchical byte embeddings:** a byte-level transformer builds token
-  representations from their UTF-8 bytes, with learned byte positions and a
-  limit of 64 bytes per token. This adapts the byte-to-token encoder idea from
-  [Hierarchical Autoregressive Transformers: Combining Byte- and Word-Level Processing for Robust, Adaptable Language Models](https://arxiv.org/abs/2501.10322).
+- **Input-conditioned projections.** Each adaptive projection uses the current
+  token or group context to weight 64 learned matrices. It adds their weighted
+  sum to a learned base matrix and generates the bias separately. The base
+  contribution decays after warmup. Feature-to-feature matrices are 32 × 32.
+  The key and value projections each generate one map per group of three
+  recurrent slots. [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
+- **Sequence compression.** At each encoder call, learned weights pool 100
+  patch tokens and one class token into 30 working slots. Both attention and
+  feed-forward processing operate on these slots. The encoder then distributes
+  the resulting updates back to all 101 positions.
+- **Soft mixture of experts.** Attention and each of the two feed-forward
+  stages use 16 experts with five slots per expert. Differentiable routing gives
+  each expert slot a weighted mixture of the working slots. This avoids
+  capacity-based token dropping and lets experts draw on overlapping evidence.
+  Four-head attention reads shared keys and values from all 30 working slots
+  plus six memory vectors, each generated from a group of five.
+  [From Sparse to Soft Mixtures of Experts](https://arxiv.org/abs/2308.00951v2)
+  · [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
+- **Two recurrent states.** The same encoder refines a fast latent state twice
+  before using it to revise the slower answer state. Attention over earlier
+  answers lets each position retrieve an intermediate result on a later pass.
+  [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/abs/2510.04871v1)
+  · [Attention Residuals](https://arxiv.org/abs/2603.15031v1)
+- **Adaptive depth.** A learned stick-breaking gate lets a position finish refining
+  its answer while its features remain available to other positions. During
+  training, the maximum number of answer cycles grows from two to ten. A
+  ponder-cost penalty gives the gate an incentive to finish earlier.
 
 ### Run the example
 
-After [GPU environment setup](#environment-setup), run the following Bash
-command from the repository root with the WikiText-2 text files available in
-`data/wikitext-2/wikitext-2/`. The flags enable the hierarchical input encoder,
-Soft MoE in attention and feedforward layers, and attention memory.
+After [CPU environment setup](#environment-setup), run this command from the
+repository root. Emperor downloads missing datasets on first use and trains
+one model on batches from all five sources. Training stops after 100 epochs
+or ten hours, whichever comes first. Validation reports each dataset's
+accuracy and the average across the five.
 
 ```bash
 mise run experiment -- \
-  --model-type bert \
+  --model-type vit \
   --model expert_linear_adaptive \
-  --experiment-task bert-pretraining \
+  --experiment-task joint-image-classification \
   --preset baseline \
-  --datasets wiki-text2-bert-pretraining \
-  --logdir bert-025-soft-moe-params-chunk5-memory-chunk10-wiki-text2 \
-  --monitors attention recurrent-layer layer-controller adaptive \
+  --datasets joint-image-classification-with-svhn \
+  --logdir hyperflex-joint \
   --config \
+  --adaptive-generator-stack-activation GELU \
   --adaptive-generator-stack-hidden-dim 32 \
-  --adaptive-generator-stack-num-layers 2 \
+  --adaptive-generator-stack-last-layer-bias-option DISABLED \
+  --adaptive-generator-stack-layer-norm-position BEFORE \
+  --adaptive-generator-stack-normalization RMS_NORM \
+  --adaptive-generator-stack-num-layers 3 \
+  --adaptive-generator-stack-residual-connection-option AdditiveResidualConfig \
+  --attention-soft-moe-flag true \
+  --attn-bias-flag false \
+  --attn-chunk-size 3 \
+  --attn-group-count None \
+  --attn-grouping-attention-hidden-dim None \
+  --attn-grouping-input-order SEQUENCE_FIRST \
+  --attn-grouping-method SumGroupingConfig \
+  --attn-grouping-model-bias-flag None \
+  --attn-grouping-model-config None \
+  --attn-grouping-model-option None \
+  --attn-grouping-rms-norm-epsilon None \
+  --attn-grouping-scope SEQUENCE \
+  --attn-grouping-sequence-length 30 \
+  --attn-grouping-summary-normalization None \
   --attn-num-heads 4 \
-  --batch-size 16 \
+  --attn-source-memory-chunk-size 5 \
+  --attn-source-memory-flag true \
+  --attn-source-memory-grouping-method SumGroupingConfig \
+  --attn-source-memory-model-option ADAPTIVE_LINEAR \
+  --attn-stack-activation DISABLED \
+  --attn-stack-apply-output-postprocessing-flag false \
+  --batch-size 32 \
   --bias-option GeneratorDynamicBiasConfig \
   --bias-option-flag true \
   --callback-checkpoint-flag true \
   --callback-early-stopping-patience 0 \
+  --chunk-size None \
   --data-num-workers 4 \
   --diagonal-option CombinedDynamicDiagonalConfig \
-  --diagonal-option-flag true \
+  --diagonal-option-flag false \
   --expert-attention-use-kv-expert-models-flag false \
   --expert-bias-flag true \
+  --expert-stack-num-layers 1 \
+  --ff-chunk-size None \
+  --ff-group-count None \
+  --ff-grouping-attention-hidden-dim None \
+  --ff-grouping-input-order None \
+  --ff-grouping-method None \
+  --ff-grouping-model-bias-flag None \
+  --ff-grouping-model-config None \
+  --ff-grouping-model-option None \
+  --ff-grouping-rms-norm-epsilon None \
+  --ff-grouping-scope None \
+  --ff-grouping-sequence-length None \
+  --ff-grouping-summary-normalization None \
+  --ff-num-layers 1 \
+  --ff-stack-apply-output-postprocessing-flag false \
   --ff-stack-hidden-dim 32 \
+  --ff-stack-layer-norm-position DISABLED \
   --generator-depth 5 \
+  --group-count None \
+  --grouping-attention-hidden-dim None \
+  --grouping-input-order None \
+  --grouping-method None \
+  --grouping-model-bias-flag None \
+  --grouping-model-config None \
+  --grouping-model-option None \
+  --grouping-rms-norm-epsilon None \
+  --grouping-scope None \
+  --grouping-sequence-length None \
+  --grouping-summary-normalization None \
   --hidden-dim 32 \
-  --hierarchical-embedding-flag true \
-  --hierarchical-byte-embedding-dim 32 \
-  --hierarchical-byte-encoder-num-layers 1 \
-  --hierarchical-byte-feed-forward-dim 64 \
-  --hierarchical-byte-num-heads 4 \
-  --hierarchical-max-token-bytes 64 \
+  --image-height 32 \
+  --image-patch-embedding LINEAR \
+  --image-patch-size 5 \
+  --image-patch-stride 3 \
+  --input-channels 3 \
+  --layer-norm-position AFTER \
   --learning-rate 0.0001 \
   --mask-option-flag false \
   --monitor-log-every-n-steps 500 \
   --num-epochs 100 \
   --num-experts 16 \
+  --recurrent-answer-update-count 10 \
+  --recurrent-composition-option TinyRecursiveModelRecurrentConfig \
+  --recurrent-compression-slots 30 \
   --recurrent-flag true \
   --recurrent-forward-calls-before-iteration-increment 20000 \
   --recurrent-gradient-transition-count None \
@@ -171,7 +207,7 @@ mise run experiment -- \
   --recurrent-halting-threshold 0.999 \
   --recurrent-initial-iterations 2 \
   --recurrent-iteration-increment 1 \
-  --recurrent-max-steps 10 \
+  --recurrent-latent-updates-per-answer-update 2 \
   --recurrent-min-steps 2 \
   --recurrent-no-gradient-transition-count 0 \
   --recurrent-ponder-cost-weight 0.01 \
@@ -180,13 +216,31 @@ mise run experiment -- \
   --recurrent-residual-rms-norm-epsilon 1e-06 \
   --recurrent-smooth-iteration-growth-flag true \
   --recurrent-stack-halting-flag true \
+  --router-chunk-size None \
+  --router-diagonal-option-flag false \
+  --router-group-count None \
+  --router-grouping-attention-hidden-dim None \
+  --router-grouping-input-order None \
+  --router-grouping-method None \
+  --router-grouping-model-bias-flag None \
+  --router-grouping-model-config None \
+  --router-grouping-model-option None \
+  --router-grouping-rms-norm-epsilon None \
+  --router-grouping-scope None \
+  --router-grouping-sequence-length None \
+  --router-grouping-summary-normalization None \
   --run-test-after-fit false \
   --sampler-switch-loss-weight 0.0 \
   --sampler-zero-centred-loss-weight 0.0 \
-  --sequence-length 100 \
+  --sequence-expansion-flag false \
+  --soft-moe-flag true \
+  --soft-moe-scoring-hidden-dim 32 \
+  --soft-moe-scoring-num-layers 2 \
+  --soft-moe-slots-per-expert 5 \
   --stack-dropout-probability 0.1 \
   --stack-num-layers 1 \
-  --trainer-accelerator gpu \
+  --submodule-stack-layer-norm-position AFTER \
+  --trainer-accelerator cpu \
   --trainer-benchmark false \
   --trainer-deterministic false \
   --trainer-devices 1 \
@@ -195,51 +249,24 @@ mise run experiment -- \
   --trainer-enable-progress-bar false \
   --trainer-gradient-clip-algorithm norm \
   --trainer-gradient-clip-val 1.0 \
-  --trainer-max-time 00:11:00:00 \
+  --trainer-limit-val-batches 1.0 \
+  --trainer-log-every-n-steps 10 \
+  --trainer-max-time 00:10:00:00 \
   --trainer-num-sanity-val-steps 0 \
   --trainer-precision 32-true \
-  --weight-decay-rate 0.0001 \
+  --trainer-val-check-interval 1.0 \
   --weight-decay-option ExponentialDecayConfig \
+  --weight-decay-rate 0.0001 \
   --weight-decay-warmup-batches 5000 \
-  --weight-normalization-option SOFT_CLAMP \
-  --weight-normalization-position-option BEFORE_OUTER_PRODUCT \
-  --weight-option DualModelDynamicWeightConfig \
-  --weight-option-flag true \
-  --attn-source-memory-flag true \
-  --attn-source-memory-chunk-size 10 \
-  --attn-source-memory-grouping-method SumGroupingConfig \
-  --attn-source-memory-model-option LINEAR \
-  --attn-source-memory-model-bias-flag true \
-  --mlm-decoder-weight-tying-flag false \
-  --contextual-embedding-config None \
-  --attention-soft-moe-flag true \
-  --soft-moe-flag true \
-  --soft-moe-slots-per-expert 10 \
-  --soft-moe-scoring-hidden-dim 32 \
-  --soft-moe-scoring-num-layers 2 \
-  --grouping-scope SEQUENCE \
-  --chunk-size 5 \
-  --grouping-sequence-length 100 \
-  --grouping-input-order BATCH_FIRST \
-  --grouping-method SumGroupingConfig \
-  --attn-grouping-input-order SEQUENCE_FIRST
+  --weight-mixture-num-experts 64 \
+  --weight-mixture-router-generator-stack-independent-flag true \
+  --weight-mixture-router-generator-stack-num-layers 3 \
+  --weight-normalization-learnable-scale-flag false \
+  --weight-normalization-option DISABLED \
+  --weight-normalization-position-option DISABLED \
+  --weight-option MatrixWeightsMixtureConfig \
+  --weight-option-flag true
 ```
-
-### WikiText-2 validation results
-
-The BERT-001 study (R004–R017, revision `39ea4c3c`) used a related variant
-with **five-token attention-memory chunks** and no optional monitors.
-The example command above uses ten-token attention-memory chunks.
-
-Training reached **61.72 epoch equivalents** (91,654 optimizer steps at
-1,485 steps per full training pass).
-
-| Validation       | Epoch equivalents | Masked top-1 ↑ | Masked top-5 ↑ | Next-sentence accuracy ↑ |
-| ---------------- | ----------------: | -------------: | -------------: | -----------------------: |
-| First validation |              1.00 |          9.27% |         25.78% |                   53.88% |
-| Final checkpoint |             61.72 |         26.71% |         39.76% |                   63.03% |
-
-Validation uses random token masks and generated next-sentence pairs.
 
 ## Environment setup
 
