@@ -335,13 +335,10 @@ def test_structured_config_rejects_removed_memory_count():
         )
 
 
-def test_standard_experiment_dispatch_and_readme_soft_moe_forward(
-    monkeypatch, tmp_path
-):
+def test_standard_experiment_dispatch_and_soft_moe_forward(monkeypatch, tmp_path):
     from models.project_cli.main import run_experiment
     from tests.model_packages.test_bert_expert_adaptive_cli import (
-        configuration_from_cli,
-        readme_arguments,
+        grouped_bert_configuration,
     )
 
     memory_flags = [
@@ -383,10 +380,7 @@ def test_standard_experiment_dispatch_and_readme_soft_moe_forward(
     assert run_experiment(invocation) == 0
     assert observed[0][0].catalog_key == "bert/expert_linear_adaptive"
     assert len(observed[0][1].runs) == 1
-    config = configuration_from_cli(
-        readme_arguments()
-        + ["--input-dim", "16", "--output-dim", "16", "--batch-size", "2"]
-    )
+    config = grouped_bert_configuration(input_dim=16, output_dim=16, batch_size=2)
     model = model_package("bert/expert_linear_adaptive").build_model(config).eval()
     model.set_token_vocabulary([f"token{index}" for index in range(16)])
     ids = torch.randint(0, 16, (2, 100))

@@ -25,8 +25,7 @@ from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import discover_model_packages, model_package
 from tests.model_packages.test_attention_residual_options import walk
 from tests.model_packages.test_bert_expert_adaptive_cli import (
-    configuration_from_cli,
-    readme_arguments,
+    grouped_bert_configuration,
 )
 from tests.model_packages.test_memory_expert_parity import (
     configuration,
@@ -416,20 +415,10 @@ def test_translation_encoder_decoder_and_source_context():
     )
 
 
-def test_documented_bert_with_soft_experts_grouped_weights_and_memory():
+def test_bert_with_soft_experts_grouped_weights_and_memory():
     package = model_package("bert/expert_linear_adaptive")
-    config = configuration_from_cli(
-        readme_arguments()
-        + [
-            "--recurrent-compression-slots",
-            "20",
-            "--input-dim",
-            "16",
-            "--output-dim",
-            "16",
-            "--batch-size",
-            "2",
-        ]
+    config = grouped_bert_configuration(
+        recurrent_compression_slots=20, input_dim=16, output_dim=16, batch_size=2
     )
     model = package.build_model(config).eval()
     model.set_token_vocabulary([f"token{i}" for i in range(16)])

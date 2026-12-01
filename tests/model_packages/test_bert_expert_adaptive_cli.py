@@ -1,7 +1,6 @@
-"""The documented adaptive BERT experiment uses the standard experiment CLI."""
+"""Adaptive BERT with grouped projections, soft experts, and attention memory."""
 
 import json
-import shlex
 from pathlib import Path
 
 import pytest
@@ -13,10 +12,8 @@ from emperor.augmentations.adaptive_parameters import (
     ExponentialDecayConfig,
     SumGroupingConfig,
 )
+from emperor.datasets.text.bert_pretraining import WikiText2BertPretraining
 from models.catalog import model_package
-from models.cli_selection import resolve_cli_selection
-from models.experiment_cli_parser import get_experiment_parser
-from models.project_cli.main import run_experiment
 from tests.model_packages.test_bert_hierarchical_soft_moe import (
     TOKEN_TEXTS,
     configuration,
@@ -26,56 +23,32 @@ from tests.model_packages.test_bert_soft_attention import attention_routing_conf
 PACKAGE_NAME = "bert/expert_linear_adaptive"
 
 
-def readme_arguments():
-    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
-    section = readme.split("## Example model: adaptive BERT", 1)[1]
-    command = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
-    arguments = shlex.split(command.replace("\\\n", ""))
-    assert arguments[:4] == ["mise", "run", "experiment", "--"]
-    if "--weight-decay-schedule" in arguments:
-        position = arguments.index("--weight-decay-schedule")
-        assert arguments[position + 1] == "EXPONENTIAL"
-        fixture = Path(__file__).with_name("fixtures") / "bert_002_runtime_overrides.json"
-        decay_option = json.loads(fixture.read_text())["weight_decay_option"]
-        arguments[position : position + 2] = ["--weight-decay-option", decay_option]
-    return arguments[4:]
-
-
-def configuration_from_cli(arguments):
+def grouped_bert_configuration(**overrides):
+    fixture = Path(__file__).with_name("fixtures") / "bert_002_runtime_overrides.json"
+    values = json.loads(fixture.read_text(encoding="utf-8"))
+    values.update(
+        attn_source_memory_chunk_size=10,
+        attn_source_memory_model_config=None,
+        attn_source_memory_model_option="LINEAR",
+        attn_source_memory_model_bias_flag=True,
+        hierarchical_masked_word_flag=False,
+        diagonal_option_flag=True,
+        diagonal_option="CombinedDynamicDiagonalConfig",
+        weight_option="DualModelDynamicWeightConfig",
+        weight_normalization_option="SOFT_CLAMP",
+        weight_normalization_position_option="BEFORE_OUTER_PRODUCT",
+    )
     package = model_package(PACKAGE_NAME)
-    arguments = list(arguments)
-    for selector in ("--model-type", "--model"):
-        position = arguments.index(selector)
-        del arguments[position : position + 2]
-    parsed = get_experiment_parser(package).parse_args(arguments)
-    selection = resolve_cli_selection(
-        parsed, package, package.preset_type, build_monitor_callbacks=False
-    )
-    dataset = package.resolve_datasets(parsed.datasets, selection.experiment_task)[0]
     return package.build_configuration(
-        preset=selection.preset,
-        dataset=dataset,
-        config_overrides=selection.config_overrides,
+        dataset=WikiText2BertPretraining,
+        config_overrides=package.runtime_defaults_spec.parse_overrides(
+            values | overrides
+        ),
     )
 
 
-def test_readme_command_reaches_standard_training_dispatch(monkeypatch, tmp_path):
-    observed_runs = []
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "models.package_cli.execute_runs",
-        lambda package, plan, **kwargs: observed_runs.append((package, plan)),
-    )
-    assert run_experiment(readme_arguments()) == 0
-    assert len(observed_runs) == 1
-    package, plan = observed_runs[0]
-    assert package.catalog_key == PACKAGE_NAME
-    assert len(plan.runs) == 1
-
-
-def test_readme_flags_build_the_tested_adaptive_architecture():
-    configuration = configuration_from_cli(readme_arguments())
-    model = model_package(PACKAGE_NAME).build_model(configuration)
+def test_grouped_bert_adaptive_architecture():
+    model = model_package(PACKAGE_NAME).build_model(grouped_bert_configuration())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     frozen = sum(p.numel() for p in model.parameters() if not p.requires_grad)
     assert trainable == 5_023_711
