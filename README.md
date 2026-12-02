@@ -91,15 +91,18 @@ five classification heads reads the shared encoder's class token.
   plus six memory vectors, each generated from a group of five.
   [From Sparse to Soft Mixtures of Experts](https://arxiv.org/abs/2308.00951v2)
   · [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
-- **Two recurrent states.** The same encoder refines a fast latent state twice
-  before using it to revise the slower answer state. Attention over earlier
-  answers lets each position retrieve an intermediate result on a later pass.
+- **Two recurrent states.** Each answer cycle calls the same encoder twice to
+  refine a fast latent state and once to propose an update to the slower
+  answer state. Attention over current and earlier answer candidates lets each
+  position recover evidence from previous cycles.
   [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/abs/2510.04871v1)
   · [Attention Residuals](https://arxiv.org/abs/2603.15031v1)
-- **Adaptive depth.** A learned stick-breaking gate lets a position finish refining
-  its answer while its features remain available to other positions. During
-  training, the maximum number of answer cycles grows from two to ten. A
-  ponder-cost penalty gives the gate an incentive to finish earlier.
+- **Adaptive depth.** A learned stick-breaking gate lets a position settle its
+  answer while keeping it available as context for later passes. The recurrent
+  loop can end early once all positions in the batch have halted. The depth
+  ceiling grows from two to ten answer cycles as completed forward passes
+  accumulate, including validation passes. A computation penalty encourages
+  earlier halting.
 
 ### Run the example
 
