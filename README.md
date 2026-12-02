@@ -57,52 +57,59 @@ investigation; developing the model remains the long-term research objective.
 
 ## HyperFlex model example
 
-HyperFlex investigates how much a compact model can adapt its transformations
-while reusing the same learned parameters. Each adaptive projection uses the
-context of a token or group of tokens to form a weighted sum of learned
-matrices and generate a separate bias. As the context changes across
-refinement passes, the same matrix bank can produce different transformations.
-The working paper explains the design and gives the equations.
+HyperFlex investigates how a compact recurrent model can adapt its
+transformations to its input and changing internal state while reusing the
+same learned parameters. The working paper explains the design and equations.
 [Hyperflex: An Input-Conditioned Recurrent Model](https://inkraven.de/en/blog/hyperflex-input-conditioned-recurrent-model/)
+
+### Encoder configuration
+
+- **Input-conditioned projections.** The context of a token or token group
+  controls how each projection mixes 64 learned matrices. The mixture is added
+  to a learned base matrix whose contribution decays after warmup. A separate
+  generator supplies the bias. Projections between width-32 vectors use 32 × 32
+  matrices.
+  [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
+  · [Dynamic Convolution](https://arxiv.org/abs/1912.03458)
+- **Soft mixture of experts.** Each expert receives five slots, each a weighted
+  combination of the working sequence. A second set of weights combines the
+  processed slots into an update for each working position. Multiple experts
+  can draw on the same positions without capacity-based token dropping.
+  [From Sparse to Soft Mixtures of Experts](https://arxiv.org/abs/2308.00951v2)
+- **Generated attention memory.** On each encoder pass, the model sums groups
+  of five working slots and transforms each sum with an input-conditioned
+  projection. Attention reads the six resulting memory vectors as both keys
+  and values alongside the individual working slots.
+- **Separate attention and feed-forward experts.** The attention stage and each
+  of the two feed-forward stages have their own set of 16 experts. In four-head
+  attention, each expert forms its own queries and reads shared keys and values.
+  The key and value projections each generate one map per group of three
+  working slots.
+  [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
+- **Sequence compression and reconstruction.** Each encoder pass pools 101 token
+  positions, from 100 image patches and one class token, into 30 working slots.
+  The model recomputes the pooling weights from the current state on each pass
+  and uses the processed slots to update all 101 positions.
+- **Two-state recurrent refinement.** Each answer cycle calls the same encoder
+  twice to refine a latent state while the answer stays fixed, then once to
+  propose a revised answer.
+  [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/abs/2510.04871v1)
+- **Attention residuals across refinement steps.** Each position attends over
+  its own current and earlier answer candidates so it can recover evidence from
+  previous cycles.
+  [Attention Residuals](https://arxiv.org/abs/2603.15031v1)
+- **Adaptive recurrent depth.** A learned stick-breaking gate lets each position
+  settle its answer at a different cycle. Settled positions remain available as
+  context, and the loop can stop when the whole batch has halted. The cycle limit
+  grows from two to ten as completed forward passes accumulate, including
+  validation passes. A computation penalty encourages earlier halting.
+  [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
 
 The image classification example uses Emperor's
 [`vit/expert_linear_adaptive` package](src/models/vit/expert_linear_adaptive/).
 It has **5,789,469 trainable parameters**. One encoder learns from MNIST,
 SVHN, Fashion-MNIST, CIFAR-10, and CIFAR-100. The dataset selects which of
 five classification heads reads the shared encoder's class token.
-
-### Encoder configuration
-
-- **Input-conditioned projections.** Each adaptive projection adds the weighted
-  sum from its bank of 64 matrices to a learned base matrix. The base
-  contribution decays after warmup. Projections between width-32 vectors use
-  32 × 32 matrices. The key and value projections each generate one map per
-  group of three recurrent slots.
-  [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
-- **Sequence compression.** At each encoder call, learned weights pool 100
-  patch tokens and one class token into 30 working slots. Both attention and
-  feed-forward processing operate on these slots. The encoder then distributes
-  the resulting updates back to all 101 positions.
-- **Soft mixture of experts.** Attention and each of the two feed-forward
-  stages use 16 experts with five slots per expert. Differentiable routing gives
-  each expert slot a weighted mixture of the working slots. This avoids
-  capacity-based token dropping and lets experts draw on overlapping evidence.
-  Four-head attention reads shared keys and values from all 30 working slots
-  plus six memory vectors, each generated from a group of five.
-  [From Sparse to Soft Mixtures of Experts](https://arxiv.org/abs/2308.00951v2)
-  · [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
-- **Two recurrent states.** Each answer cycle calls the same encoder twice to
-  refine a fast latent state and once to propose an update to the slower
-  answer state. Attention over current and earlier answer candidates lets each
-  position recover evidence from previous cycles.
-  [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/abs/2510.04871v1)
-  · [Attention Residuals](https://arxiv.org/abs/2603.15031v1)
-- **Adaptive depth.** A learned stick-breaking gate lets a position settle its
-  answer while keeping it available as context for later passes. The recurrent
-  loop can end early once all positions in the batch have halted. The depth
-  ceiling grows from two to ten answer cycles as completed forward passes
-  accumulate, including validation passes. A computation penalty encourages
-  earlier halting.
 
 ### Run the example
 
