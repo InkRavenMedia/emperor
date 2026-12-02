@@ -57,9 +57,11 @@ investigation; developing the model remains the long-term research objective.
 
 ## HyperFlex model example
 
-HyperFlex asks whether a compact recurrent encoder can adapt its transformations
-to the current input. Evidence gathered on one pass can change the context on
-the next, allowing the same learned parameters to form a different function.
+HyperFlex investigates how much a compact model can adapt its transformations
+while reusing the same learned parameters. Each adaptive projection uses the
+context of a token or group of tokens to form a weighted sum of learned
+matrices and generate a separate bias. As the context changes across
+refinement passes, the same matrix bank can produce different transformations.
 The working paper explains the design and gives the equations.
 [Hyperflex: An Input-Conditioned Recurrent Model](https://inkraven.de/en/blog/hyperflex-input-conditioned-recurrent-model/)
 
@@ -71,12 +73,12 @@ five classification heads reads the shared encoder's class token.
 
 ### Encoder configuration
 
-- **Input-conditioned projections.** Each adaptive projection uses the current
-  token or group context to weight 64 learned matrices. It adds their weighted
-  sum to a learned base matrix and generates the bias separately. The base
-  contribution decays after warmup. Feature-to-feature matrices are 32 × 32.
-  The key and value projections each generate one map per group of three
-  recurrent slots. [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
+- **Input-conditioned projections.** Each adaptive projection adds the weighted
+  sum from its bank of 64 matrices to a learned base matrix. The base
+  contribution decays after warmup. Projections between width-32 vectors use
+  32 × 32 matrices. The key and value projections each generate one map per
+  group of three recurrent slots.
+  [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
 - **Sequence compression.** At each encoder call, learned weights pool 100
   patch tokens and one class token into 30 working slots. Both attention and
   feed-forward processing operate on these slots. The encoder then distributes
