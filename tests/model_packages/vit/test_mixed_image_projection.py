@@ -32,13 +32,19 @@ def test_language_packages_reject_the_mixed_image_task(name):
 
 
 @pytest.mark.parametrize(
-    ("output_bank_size", "scorer_depth"), [(12, 1), (3, 1), (4, 3)]
+    ("model_name", "output_bank_size", "scorer_depth"),
+    [
+        ("vit/expert_linear_adaptive", 12, 1),
+        ("vit/expert_linear_adaptive", 3, 1),
+        ("vit/expert_linear_adaptive", 4, 3),
+        ("vit/expert_linear_adaptive_cluster", 4, 3),
+    ],
 )
 def test_mixed_projection_uses_independent_image_conditioned_matrices(
-    output_bank_size, scorer_depth
+    model_name, output_bank_size, scorer_depth
 ):
     torch.manual_seed(29)
-    package = model_package("vit/expert_linear_adaptive")
+    package = model_package(model_name)
     options = cli_values(
         package,
         [
