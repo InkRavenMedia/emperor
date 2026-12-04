@@ -830,6 +830,7 @@ CLUSTER_INITIAL_Y_AXIS_TOTAL_NEURONS: Annotated[int, _cluster_geometry] = 3
 CLUSTER_INITIAL_Z_AXIS_TOTAL_NEURONS: Annotated[int, _cluster_geometry] = 1
 CLUSTER_MAX_STEPS: Annotated[int, _cluster_geometry] = 4
 CLUSTER_BEAM_WIDTH: Annotated[int | None, _cluster_geometry] = None
+CLUSTER_ROUTING_BALANCE_LOSS_WEIGHT: Annotated[float, _cluster_geometry] = 0.0
 CLUSTER_GROWTH_THRESHOLD: Annotated[int | None, _cluster_geometry] = 250
 CLUSTER_GROWTH_COOLDOWN_STEPS: Annotated[int | None, _cluster_geometry] = None
 CLUSTER_MAX_TOTAL_GROWTHS: Annotated[int | None, _cluster_geometry] = None
