@@ -193,6 +193,7 @@ def build_cluster_config(
     )
     return NeuronClusterConfig(
         sequence_routing_mode=options.routing_mode,
+        routing_balance_loss_weight=options.routing_balance_loss_weight,
         x_axis_total_neurons=options.x_axis_total_neurons,
         y_axis_total_neurons=options.y_axis_total_neurons,
         z_axis_total_neurons=options.z_axis_total_neurons,

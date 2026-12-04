@@ -2933,6 +2933,7 @@ CLUSTER_ROUTING_MODE: Annotated[NeuronSequenceRoutingOptions, _neuron_cluster] =
     NeuronSequenceRoutingOptions.SEQUENTIAL
 )
 CLUSTER_ADAPTIVE_ROUTER_FLAG: Annotated[bool, _neuron_cluster] = False
+CLUSTER_ROUTING_BALANCE_LOSS_WEIGHT: Annotated[float, _neuron_cluster] = 0.0
 CLUSTER_X_AXIS_TOTAL_NEURONS: Annotated[int, _neuron_cluster] = 1
 CLUSTER_Y_AXIS_TOTAL_NEURONS: Annotated[int, _neuron_cluster] = 1
 CLUSTER_Z_AXIS_TOTAL_NEURONS: Annotated[int, _neuron_cluster] = 1
