@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction } from "react";
 import type { LogExperiment, LogRun, LogScalarSeries } from "@/lib/api/logs";
 import { formatNumber } from "@/lib/format";
+import { mixedImageCurve } from "./mixed-image-plots";
 import {
   modelIdentityKey,
   modelNameForId,
@@ -64,11 +65,11 @@ export const LOG_PLOT_SELECTOR_SCALAR_TAGS = [
 ];
 
 export function isDefaultScalarTag(tag: string) {
-  return DEFAULT_SCALAR_TAGS.includes(tag);
+  return DEFAULT_SCALAR_TAGS.includes(tag) || (tag.startsWith("train/") && !!mixedImageCurve(tag));
 }
 
 export function isLogPlotSelectorScalarTag(tag: string) {
-  return LOG_PLOT_SELECTOR_SCALAR_TAGS.includes(tag);
+  return LOG_PLOT_SELECTOR_SCALAR_TAGS.includes(tag) || !!mixedImageCurve(tag);
 }
 
 export const LOG_METRIC_GROUPS = [

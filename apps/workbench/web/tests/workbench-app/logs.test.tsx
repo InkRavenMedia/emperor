@@ -1345,6 +1345,37 @@ describe("WorkbenchApp Logs Workspace", () => {
     expect(logMediaRequests).toEqual([{ runIds: ["log-mnist"], imageTags: [], textTags: [textTag] }]);
   });
 
+  it("shows six accuracy curves per measure and five supervised loss curves for a mixed run", async () => {
+    const sources = ["mnist", "fashion-mnist", "cifar10", "cifar100", "svhn"];
+    const measures = ["dataset_accuracy", "class_accuracy", "pair_accuracy"];
+    const tags = [
+      ...measures.flatMap((measure) => [
+        ...sources.map((source) => `train/${source}/${measure}`),
+        `train/macro_${measure}`,
+      ]),
+      ...sources.map((source) => `train/${source}/loss`),
+    ];
+    const { logScalarRequests } = setupLogsScenario({
+      logTagsByRun: { "log-mnist": tags },
+      logScalarSeries: tags.map((tag) => ({
+        runId: "log-mnist", tag, points: [{ step: 20, wallTime: 1780000000, value: 0.5 }],
+      })),
+    });
+    renderWorkbench();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: /^logs$/i }));
+    await selectLogExperiments(user, ["test_model"]);
+    for (const title of ["Dataset accuracy", "Local-class accuracy", "Exact-pair accuracy", "Supervised loss"]) {
+      const chart = await screen.findByRole("img", { name: `${title} scalar chart` });
+      const card = within(chart.closest("section")!);
+      for (const source of ["MNIST", "Fashion-MNIST", "CIFAR-10", "CIFAR-100", "SVHN"]) {
+        expect(await card.findByText(source, { exact: true })).toBeVisible();
+      }
+      if (title !== "Supervised loss") expect(card.getByText("Mean", { exact: true })).toBeVisible();
+    }
+    expect(new Set(logScalarRequests.flatMap((request) => request.tags))).toEqual(new Set(tags));
+  });
+
   it("loads confusion matrix scalars lazily from hidden matrix rate tags", async () => {
     const matrixRateTags = [
       "validation/confusion_matrix/true_class_0/predicted_class_0/rate",
