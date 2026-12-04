@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import torch
@@ -8,9 +9,50 @@ from emperor.neuron._terminal.connection_topology import TargetCoordinateBuilder
 from emperor.neuron._terminal.routing import RoutingTreeDelegate
 from emperor.neuron._terminal.validation import Validator
 from emperor.nn import Module
+from emperor.sampler import SamplerModel
 
 if TYPE_CHECKING:
     from emperor.neuron._config import TerminalConfig
+
+
+RouteObserver = Callable[[Tensor, Tensor, Tensor], None]
+
+
+def sample_coordinate_routes(
+    sampler: SamplerModel | RoutingTreeDelegate,
+    input: Tensor,
+    candidates: Tensor,
+    observe_routes: RouteObserver | None,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Report each decision in the sampler's own order, including escape coordinates.
+
+    The observer receives dense logits [batch, candidates], the candidate table
+    [candidates, 3], and the actual selected coordinates [batch, top_k, 3].
+    """
+    if observe_routes is None:
+        selection = sampler.sample_probabilities_and_indices(input)
+    else:
+        sample_with_logits = getattr(sampler, "sample_with_routing_logits", None)
+        if sample_with_logits is None:
+            raise ValueError(
+                "Physical routing observations require a sampler with dense routing logits."
+            )
+        selection, logits = sample_with_logits(input)
+
+    probabilities, indices, _, auxiliary_loss = selection
+    if indices is None:
+        indices = torch.arange(candidates.shape[0], device=input.device).expand(
+            input.shape[0], -1
+        )
+    elif indices.ndim == 1:
+        indices = indices.unsqueeze(-1)
+    if probabilities.ndim == 1:
+        probabilities = probabilities.unsqueeze(-1)
+    candidates = candidates.to(indices.device)
+    selected_coordinates = candidates[indices]
+    if observe_routes is not None:
+        observe_routes(logits, candidates, selected_coordinates)
+    return probabilities, selected_coordinates, auxiliary_loss
 
 
 class Terminal(Module):
@@ -59,38 +101,11 @@ class Terminal(Module):
             return self.sampler_config.build()
         return self.sampler_config.build_with_router_input_dim(self.input_dim)
 
-    def forward(self, input: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    def forward(
+        self, input: Tensor, *, observe_routes: RouteObserver | None = None
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         self.VALIDATOR.validate_forward_input(self, input)
-        probabilities, connection_indices, _, auxiliary_loss = (
-            self.sampler.sample_probabilities_and_indices(input)
+        probabilities, selected_neurons, auxiliary_loss = sample_coordinate_routes(
+            self.sampler, input, self.neuron_connections, observe_routes
         )
-        connection_indices = self.__resolve_selected_indices(input, connection_indices)
-        probabilities = self.__ensure_matrix(probabilities)
-        connection_indices = self.__ensure_matrix(connection_indices)
-        selected_neurons = self.__select_neurons(connection_indices)
         return (input, probabilities, selected_neurons, auxiliary_loss)
-
-    def __resolve_selected_indices(
-        self, input: Tensor, indices: Tensor | None
-    ) -> Tensor:
-        if indices is not None:
-            return indices
-        all_connection_indices = torch.arange(
-            self.total_neuron_connections,
-            device=input.device,
-            dtype=torch.long,
-        )
-        batch_size = input.shape[0]
-        batched_connection_indices = all_connection_indices.expand(batch_size, -1)
-        return batched_connection_indices
-
-    def __ensure_matrix(self, values: Tensor) -> Tensor:
-        if values.dim() == 1:
-            return values.unsqueeze(-1)
-        return values
-
-    def __select_neurons(self, connection_indices: Tensor) -> Tensor:
-        device_aligned_neuron_connections = self.neuron_connections.to(
-            connection_indices.device
-        )
-        return device_aligned_neuron_connections[connection_indices]
