@@ -680,6 +680,7 @@ class RuntimeOptions(ResolvedRuntimeOptions, SequenceRecurrentOptions):
 @dataclass(frozen=True)
 class ClusterOptions:
     routing_mode: NeuronSequenceRoutingOptions
+    adaptive_router_flag: bool = field(default=False, kw_only=True)
     x_axis_total_neurons: int
     y_axis_total_neurons: int
     z_axis_total_neurons: int
