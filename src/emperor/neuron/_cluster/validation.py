@@ -19,6 +19,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
     OPTIONAL_FIELDS = {
         "sequence_routing_mode",
+        "routing_balance_loss_weight",
         "beam_width",
         "entry_sampler_config",
         "escape_driven_growth_flag",
@@ -71,6 +72,12 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
     @staticmethod
     def validate_sequence_routing(cfg: "NeuronClusterConfig") -> None:
+        cfg.validate_routing_balance_loss_weight(
+            cfg.routing_balance_loss_weight,
+            cfg.sequence_routing_mode,
+            has_routing_tree=cfg.neuron_config.terminal_config.routing_tree_config
+            is not None,
+        )
         if cfg.sequence_routing_mode is None:
             if cfg.neuron_config.sequence_compression_config is not None:
                 raise ValueError(

@@ -10,6 +10,7 @@ from emperor.config import ConfigBase
 from emperor.neuron._cluster.checkpointing import ClusterCheckpointDelegate
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing import ClusterRoutingDelegate
+from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
 from emperor.neuron._cluster.routing.sequences import SequenceRouting
 from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
 from emperor.neuron._cluster.runtime_policy import inherit_runtime_policy
@@ -27,6 +28,12 @@ if TYPE_CHECKING:
 
 class NeuronCluster(Module):
     """A conditionally routed cluster with bounded recurrent execution.
+
+    Set ``NeuronClusterConfig.routing_balance_loss_weight`` to a positive weight
+    to encourage flat learned routers to visit the whole live grid. The cluster
+    adds one Switch loss per forward, pooling real entry and terminal visits
+    across the batch and routing rounds. Its default weight is zero. The
+    ``neuron_cluster`` monitor shows relative visits in the utilization heatmap.
 
     Direct ``DistributedDataParallel`` users must enable
     ``find_unused_parameters=True`` and leave ``static_graph`` and
@@ -375,7 +382,7 @@ class NeuronCluster(Module):
                     "A sequence routing mode is required for encoder states."
                 )
             routing = SequenceRouting(self, self.__routing, self.__topology)
-            context = _NeuronClusterForwardContext()
+            context = self.__forward_context()
             growth_baseline = self.__plasticity.capture_growth_counter_baseline()
             result, steps = routing.run(input, return_trace, context)
             if self.training:
@@ -395,7 +402,7 @@ class NeuronCluster(Module):
                 "traces describe a single chosen branch per sample and beams "
                 "have no such branch."
             )
-        forward_context = _NeuronClusterForwardContext()
+        forward_context = self.__forward_context()
         growth_counter_baseline = self.__plasticity.capture_growth_counter_baseline()
 
         flattened_input = input.reshape(-1, input.shape[-1])
@@ -407,6 +414,7 @@ class NeuronCluster(Module):
         )
         if forward_context.processing_loss is not None:
             auxiliary_loss = auxiliary_loss + forward_context.processing_loss
+        auxiliary_loss = forward_context.add_routing_loss(auxiliary_loss)
         routed_output = routed_output.reshape(
             *input.shape[:-1],
             routed_output.shape[-1],
@@ -419,6 +427,13 @@ class NeuronCluster(Module):
         if return_trace:
             return routed_output, auxiliary_loss, trace
         return routed_output, auxiliary_loss
+
+    def __forward_context(self) -> _NeuronClusterForwardContext:
+        weight = self.cfg.routing_balance_loss_weight
+        if weight:
+            balance = NeuronRoutingBalance(self, self.__topology, weight)
+            return _NeuronClusterForwardContext(routing_balance=balance)
+        return _NeuronClusterForwardContext()
 
     def __finish_training_forward(
         self,

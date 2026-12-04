@@ -6,6 +6,7 @@ from torch import Tensor
 
 from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.neuron._neuron.validation import NeuronValidator
+from emperor.neuron._terminal.core import RouteObserver
 from emperor.nn import Module
 from emperor.transformer import TransformerEncoderLayerState
 
@@ -187,10 +188,15 @@ class Neuron(Module):
             dtype=input.dtype,
         )
 
-    def route_signal(self, processed_signal: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    def route_signal(
+        self, processed_signal: Tensor, *, observe_routes: RouteObserver | None = None
+    ) -> tuple[Tensor, Tensor, Tensor]:
         self.VALIDATOR.validate_forward_input(processed_signal)
         self.VALIDATOR.validate_feature_dimension(self, processed_signal)
-        _, probabilities, selected_neurons, auxiliary_loss = self.terminal(
-            self.__inject_coordinate_embedding(processed_signal)
-        )
+        routed_signal = self.__inject_coordinate_embedding(processed_signal)
+        if observe_routes is None:
+            route = self.terminal(routed_signal)
+        else:
+            route = self.terminal(routed_signal, observe_routes=observe_routes)
+        _, probabilities, selected_neurons, auxiliary_loss = route
         return probabilities, selected_neurons, auxiliary_loss

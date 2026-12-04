@@ -71,7 +71,7 @@ class BeamRoutingDelegate:
         batch_size = input.shape[0]
         beam_width = self.__owner.beam_width
         probabilities, selected_coords, entry_loss = self.__routing.route_entry_input(
-            input
+            input, observe_routes=forward_context.observe_routes
         )
         entry_called_mask = torch.ones(
             batch_size,
@@ -166,7 +166,9 @@ class BeamRoutingDelegate:
         batch_size = flattened_beam_count // beam_width
         route_device = route_state.hidden.device
 
-        collection = self.__routing.collect_routes(route_state, route_mask)
+        collection = self.__routing.collect_routes(
+            route_state, route_mask, observe_routes=forward_context.observe_routes
+        )
         if collection.probabilities is None or collection.coordinates is None:
             return self.__finalize_missing_beam_routes(
                 route_state,
