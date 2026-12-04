@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import cast
 
 from lightning import LightningModule, Trainer
-from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+
+from emperor.experiments.classifier import MixedImageClassifier
 
 
 class _CheckpointWriter(ModelCheckpoint):
@@ -21,6 +23,30 @@ class TrainEndModelCheckpoint(ModelCheckpoint):
     def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         super().on_train_end(trainer, pl_module)
         save_terminal_last_checkpoint(trainer, self)
+
+
+class MixedMacroCheckpoint(TrainEndModelCheckpoint):
+    """Keep the latest state even when validation covered only some sources."""
+
+    def on_validation_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        if (
+            isinstance(pl_module, MixedImageClassifier)
+            and pl_module.validation_has_partial_coverage
+        ):
+            if not self._should_skip_saving_checkpoint(trainer):
+                self._save_last_checkpoint(trainer, self._monitor_candidates(trainer))
+            return
+        super().on_validation_end(trainer, pl_module)
+
+
+class MixedMacroEarlyStopping(EarlyStopping):
+    def on_validation_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        if (
+            isinstance(pl_module, MixedImageClassifier)
+            and pl_module.validation_has_partial_coverage
+        ):
+            return
+        super().on_validation_end(trainer, pl_module)
 
 
 def save_terminal_last_checkpoint(

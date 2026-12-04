@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
-from emperor.datasets.image.classification import JointImageClassificationWithSVHN
+from emperor.datasets.image.classification import (
+    JointImageClassificationWithSVHN,
+    MixedImageClassification,
+)
 from emperor.experiments import ExperimentTask
 
 if TYPE_CHECKING:
@@ -388,6 +391,33 @@ _DECLARED_BEHAVIORS = (
             ),
             "validation/macro_accuracy",
             "test/macro_accuracy",
+        ),
+    ),
+    ExperimentTaskBehavior(
+        task=ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+        synthetic_input_builder=_image_inputs,
+        dataset_arguments=(_BATCH_SIZE,),
+        ranking_metrics=(RankingMetric(1.0, "validation/macro_pair_accuracy"),),
+        core_result_metric_keys=_stage_metric_keys(
+            "loss",
+            "accuracy",
+            "dataset_loss",
+            "class_loss",
+            "auxiliary_loss",
+            "invalid_pair_rate",
+            "macro_dataset_accuracy",
+            "macro_class_accuracy",
+            "macro_pair_accuracy",
+            *(
+                f"{name}/{metric}"
+                for name in MixedImageClassification.sources
+                for metric in (
+                    "loss",
+                    "dataset_accuracy",
+                    "class_accuracy",
+                    "pair_accuracy",
+                )
+            ),
         ),
     ),
     ExperimentTaskBehavior(

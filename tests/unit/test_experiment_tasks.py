@@ -46,6 +46,13 @@ class TestExperimentTaskResolution(unittest.TestCase):
                 "joint-image-classification",
                 "Joint Image Classification",
             ),
+            (
+                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+                6,
+                "MIXED_IMAGE_CLASSIFICATION",
+                "mixed-image-classification",
+                "Mixed Image Classification",
+            ),
         )
 
         self.assertEqual(tuple(ExperimentTask), tuple(row[0] for row in expected))

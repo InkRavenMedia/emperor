@@ -153,6 +153,16 @@ class DatasetMetadataContractTests(unittest.TestCase):
         dataset_type: type,
         batch,
     ) -> None:
+        if task == ExperimentTask.MIXED_IMAGE_CLASSIFICATION:
+            images, sources, labels = batch
+            self.assertEqual(images.shape, (BATCH_SIZE, 3, 32, 32))
+            self.assertEqual(sources.shape, labels.shape)
+            class_counts = torch.tensor(
+                [source.num_classes for source in dataset_type.sources.values()]
+            )
+            self.assertTrue(((sources >= 0) & (sources < len(class_counts))).all())
+            self.assertTrue(((labels >= 0) & (labels < class_counts[sources])).all())
+            return
         if task == ExperimentTask.JOINT_IMAGE_CLASSIFICATION:
             self.assertIsInstance(batch, JointImageBatch)
             self.assertEqual(batch.images.shape, (BATCH_SIZE, 3, 32, 32))

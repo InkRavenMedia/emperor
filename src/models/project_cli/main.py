@@ -43,12 +43,22 @@ def list_models(model_type: str = "") -> None:
 
 
 def list_datasets(model_type: str, model: str) -> None:
-    from models.config_overrides import dataset_option_names
+    from model_runtime.packages import dataset_cli_name
+    from models.catalog import model_package
 
     model_id = f"{model_type}/{model}"
+    package = model_package(model_id)
+    if package is None:
+        raise SystemExit(f"Unknown Model Package: {model_id}")
     print(f"Available datasets for --model-type {model_type} --model {model}:")
-    for dataset in dataset_option_names(model_id):
-        print(f"  --datasets {dataset}")
+    for task, datasets in package.dataset_metadata.items():
+        selector = (
+            ""
+            if task == package.default_experiment_task
+            else f"--experiment-task {package.task_name(task)} "
+        )
+        for dataset in datasets:
+            print(f"  {selector}--datasets {dataset_cli_name(dataset)}")
 
 
 def list_monitors(model_type: str, model: str) -> None:

@@ -1,4 +1,10 @@
-from emperor.datasets.image.classification import Cifar10, Cifar100, FashionMNIST, Mnist
+from emperor.datasets.image.classification import (
+    Cifar10,
+    Cifar100,
+    FashionMNIST,
+    MixedImageClassification,
+    Mnist,
+)
 from emperor.datasets.text.bert_pretraining import (
     WikiText2BertHierarchical,
     WikiText103BertHierarchical,
@@ -12,4 +18,5 @@ DATASET_OPTIONS_BY_TASK: dict[ExperimentTask, list[type]] = {
         WikiText103BertHierarchical,
         WikiText2BertHierarchical,
     ],
+    ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [MixedImageClassification],
 }

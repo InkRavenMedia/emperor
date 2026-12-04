@@ -19,6 +19,7 @@ from emperor.datasets.image.classification import (
     FashionMNIST,
     JointImageClassification,
     JointImageClassificationWithSVHN,
+    MixedImageClassification,
     Mnist,
 )
 from emperor.datasets.text.bert_pretraining import (
@@ -69,6 +70,7 @@ BERT_OFFLINE_TEXT_SPLITS = {
 DATASET_TASKS = {
     JointImageClassification: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
     JointImageClassificationWithSVHN: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
+    MixedImageClassification: ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
     Mnist: ExperimentTask.IMAGE_CLASSIFICATION,
     FashionMNIST: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar10: ExperimentTask.IMAGE_CLASSIFICATION,

@@ -68,7 +68,7 @@ _model = Section(("Model",))
 INPUT_DIM: Annotated[int, _model] = 28**2
 HIDDEN_DIM: Annotated[int, _model] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _model] = (
-    positive_runtime_fields("HIDDEN_DIM")
+    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
 )
 OUTPUT_DIM: Annotated[int, _model] = 10
 
@@ -165,3 +165,6 @@ RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 _recurrent_variants.declare_variant_options(
     globals(), _recurrent_variants.ParametricRecurrentOptions
 )
+
+_mixed_output = Section(("Output Head", "Mixed Image Classification"))
+OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

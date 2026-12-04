@@ -12,6 +12,7 @@ from lightning.pytorch.loggers import TensorBoardLogger
 
 from emperor.config import BaseOptions
 from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments.classifier import MixedImageClassifier
 from model_runtime.packages import ModelPackage, RuntimeDefaultsSpec
 from model_runtime.runs._handoff import (
     TrainingExecutionRequest,
@@ -27,6 +28,8 @@ from model_runtime.runs._progress_events import (
     TrainingErrorEvent,
 )
 from model_runtime.runs._terminal_checkpoint import (
+    MixedMacroCheckpoint,
+    MixedMacroEarlyStopping,
     TrainEndModelCheckpoint,
     save_terminal_last_checkpoint,
 )
@@ -102,8 +105,8 @@ class ExperimentBase:
     ) -> TrainerSettings:
         runtime_defaults = self.model_package.runtime_defaults_spec
         config_overrides = config_overrides or {}
-        if self.experiment_task is ExperimentTask.JOINT_IMAGE_CLASSIFICATION:
-            # A joint run saves all heads and the encoder in one checkpoint.
+        if self.experiment_task.uses_image_bundle:
+            # Save the entire multi-source model together.
             checkpoint_enabled = config_overrides.get(
                 "trainer_enable_checkpointing",
                 config_overrides.get("callback_checkpoint_flag", True),
@@ -161,7 +164,9 @@ class ExperimentBase:
         if early_stopping_patience <= 0:
             return None
         metric, mode = self._monitor_policy(runtime_defaults, config_overrides)
-        return EarlyStopping(
+        mixed_macro = self._monitors_mixed_macro(metric)
+        callback_type = MixedMacroEarlyStopping if mixed_macro else EarlyStopping
+        return callback_type(
             monitor=metric,
             patience=early_stopping_patience,
             min_delta=self._trainer_config_value(
@@ -183,6 +188,7 @@ class ExperimentBase:
                 True,
             ),
             mode=mode,
+            check_on_train_epoch_end=False if mixed_macro else None,
         )
 
     def _checkpoint_callback(
@@ -201,14 +207,24 @@ class ExperimentBase:
         metric, mode = self._monitor_policy(runtime_defaults, config_overrides)
         checkpoint_type = (
             TrainEndModelCheckpoint
-            if self.experiment_task is ExperimentTask.JOINT_IMAGE_CLASSIFICATION
+            if self.experiment_task.uses_image_bundle
             else ModelCheckpoint
         )
+        mixed_macro = self._monitors_mixed_macro(metric)
+        if mixed_macro:
+            checkpoint_type = MixedMacroCheckpoint
         return checkpoint_type(
             monitor=metric,
             save_top_k=1,
             save_last=True,
             mode=mode,
+            save_on_train_epoch_end=False if mixed_macro else None,
+        )
+
+    def _monitors_mixed_macro(self, metric: str) -> bool:
+        return (
+            self.experiment_task is ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+            and metric in MixedImageClassifier.validation_macro_metrics
         )
 
     def _monitor_policy(
@@ -478,8 +494,7 @@ class ExperimentBase:
     ) -> Trainer:
         trainer_args: dict[str, Any] = dict(runtime.trainer_config["trainer_args"])
         if (
-            state.training_run.experiment_task
-            is ExperimentTask.JOINT_IMAGE_CLASSIFICATION
+            state.training_run.experiment_task.uses_image_bundle
             and isinstance(trainer_args.get("devices"), int)
             and trainer_args["devices"] != 1
         ):
@@ -514,10 +529,7 @@ class ExperimentBase:
         if runtime.terminal_checkpoint_callback is not None:
             save_terminal_last_checkpoint(trainer, runtime.terminal_checkpoint_callback)
         if runtime.runtime_config["run_test_after_fit"]:
-            if (
-                state.training_run.experiment_task
-                is ExperimentTask.JOINT_IMAGE_CLASSIFICATION
-            ):
+            if state.training_run.experiment_task.uses_image_bundle:
                 # Lightning clears validation scores when it starts the test loop.
                 state.fit_metrics = dict(trainer.callback_metrics)
             trainer.test(runtime.model, datamodule=runtime.dataset)

@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from emperor.experiments import ExperimentTask
 from model_runtime.packages import ModelPackage, RuntimeDefaultsError, dataset_name
 from model_runtime.runs._search_parsing import ParsedSearch, SearchValue, parse_search
 from model_runtime.runs.errors import InvalidRunPlan, InvalidRunRequest, PlanTooLarge
@@ -127,10 +126,7 @@ def _resolve_task_and_datasets(
 ) -> tuple[str, tuple[type[Any], ...]]:
     try:
         experiment_task = package.resolve_experiment_task(request.experiment_task)
-        if (
-            not request.datasets
-            and experiment_task is not ExperimentTask.JOINT_IMAGE_CLASSIFICATION
-        ):
+        if not request.datasets and not experiment_task.uses_image_bundle:
             raise InvalidRunRequest("Training requires at least one selected dataset.")
         datasets = tuple(
             package.resolve_datasets(list(request.datasets), experiment_task)
