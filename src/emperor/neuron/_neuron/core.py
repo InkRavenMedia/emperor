@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
-from emperor.layers import LayerState
+from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.nn import Module
 from emperor.transformer import TransformerEncoderLayerState
@@ -34,7 +34,19 @@ class Neuron(Module):
         self.__register_coordinate_embedding()
 
     def __initialize_components(self) -> None:
-        self.nucleus = self.cfg.nucleus_config.build()
+        nucleus_config = self.cfg.nucleus_config
+        compression = self.cfg.sequence_compression_config
+        self.sequence_compressor = None
+        if compression is not None:
+            width = self.cfg.terminal_config.input_dim
+            compression = compression.with_processing_scorer(
+                nucleus_config.model_config, width
+            )
+            self.sequence_compressor = compression.build(
+                RecurrentCompressionConfig(input_dim=width)
+            )
+            nucleus_config = self.sequence_compressor.configure_block(nucleus_config)
+        self.nucleus = nucleus_config.build()
         self.axons = self.cfg.axons_config.build()
         self.terminal = self.cfg.terminal_config.build()
         residual = self.cfg.sequence_residual_config
@@ -134,6 +146,10 @@ class Neuron(Module):
     def __signal_input(self, input: Tensor) -> Tensor:
         self.VALIDATOR.validate_forward_input(input)
         self.VALIDATOR.validate_feature_dimension(self, input)
+        if self.sequence_compressor is not None:
+            raise ValueError(
+                "Neuron sequence compression requires whole-sequence input."
+            )
         if self.training:
             self.batch_counter += 1
         return self.__inject_coordinate_embedding(input)
@@ -151,7 +167,10 @@ class Neuron(Module):
             residual_state=None,
             halting_state=None,
         )
-        result = self.nucleus(local)
+        if self.sequence_compressor is None:
+            result = self.nucleus(local)
+        else:
+            result = self.sequence_compressor(self.nucleus, local)
         hidden = self.axons.process_sequence(result.hidden, result.key_padding_mask)
         loss = result.loss
         if state.loss is not None:

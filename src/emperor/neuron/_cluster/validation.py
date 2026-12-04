@@ -72,6 +72,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     @staticmethod
     def validate_sequence_routing(cfg: "NeuronClusterConfig") -> None:
         if cfg.sequence_routing_mode is None:
+            if cfg.neuron_config.sequence_compression_config is not None:
+                raise ValueError(
+                    "Neuron sequence compression requires whole-sequence routing."
+                )
             return
         if cfg.beam_width not in (None, 1):
             raise ValueError("Whole-sequence top-K routing requires beam_width=1.")

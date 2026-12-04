@@ -8,6 +8,7 @@ from emperor.layers import (
     LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
+    RecurrentCompressionConfig,
 )
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
@@ -103,6 +104,13 @@ def build_cluster_config(
     neuron_config = NeuronConfig(
         nucleus_config=nucleus_config,
         axons_config=axons_config,
+        sequence_compression_config=(
+            RecurrentCompressionConfig(
+                input_dim=width, max_slots=options.nucleus_compression_slots
+            )
+            if options.nucleus_compression_flag
+            else None
+        ),
         sequence_residual_config=sequence_residual_config,
         terminal_config=terminal_config,
     )
