@@ -6,15 +6,21 @@ import pytest
 import torch
 from torch import nn
 
-from emperor.augmentations.adaptive_parameters import LowRankDynamicWeightConfig
+from emperor.augmentations.adaptive_parameters import (
+    LowRankDynamicWeightConfig,
+    MatrixWeightsMixtureConfig,
+)
 from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
+    MixedImageClassification,
     Mnist,
 )
+from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterMonitorCallback
 from emperor.transformer import SequenceExpansion, TransformerEncoderLayerState
 from models.catalog import model_package
 from models.project_cli.main import run_experiment
+from tests.model_packages.test_soft_moe_cli import cli_values
 from tests.support.dataset_metadata import offline_dataset_metadata
 
 BASE = model_package("vit/expert_linear_adaptive")
@@ -56,6 +62,71 @@ def test_inherits_vit_options_presets_and_tasks():
     assert {"CLUSTER_ROUTING_MODE", "CLUSTER_ATTENTION_RESIDUAL_FLAG"} <= set(
         defaults.ordered_configuration_keys()
     )
+
+
+def test_mixed_image_cli_builds_adaptive_cluster_routers():
+    options = cli_values(
+        CLUSTER,
+        """
+        --image-patch-size 16 --stack-num-layers 1 --num-experts 3
+        --attention-soft-moe-flag true --soft-moe-flag true
+        --attn-chunk-size 3 --attn-grouping-input-order SEQUENCE_FIRST
+        --attn-grouping-method SumGroupingConfig --attn-grouping-scope SEQUENCE
+        --attn-grouping-sequence-length 12
+        --weight-option-flag true --weight-option MatrixWeightsMixtureConfig
+        --weight-mixture-num-experts 24
+        --cluster-routing-mode LEARNED --cluster-adaptive-router-flag true
+        --cluster-x-axis-total-neurons 7 --cluster-y-axis-total-neurons 7
+        --cluster-z-axis-total-neurons 1 --cluster-terminal-top-k 2
+        --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 32
+        --recurrent-flag true --recurrent-compression-slots 12
+        """.split(),
+    )
+    config = CLUSTER.build_configuration(
+        dataset=MixedImageClassification, config_overrides=options
+    )
+    classifier = CLUSTER.build_model(config).eval()
+    cluster = classifier.encoder.transformer
+    neurons = list(cluster.cluster.values())
+    assert len(neurons) == 49
+    assert neurons[0].sequence_compressor.max_slots == 32
+    assert neurons[0].nucleus.model.step.compressor.max_slots == 12
+
+    mixture_type = MatrixWeightsMixtureConfig().registry_owner()
+    width = config.hidden_dim
+    summary = torch.randn(2, width)
+    banks = []
+    for sampler, outputs in (
+        (cluster.entry_sampler, 49),
+        *((neuron.terminal.sampler, 27) for neuron in neurons),
+    ):
+        projection = sampler.router.model.layers[0].model
+        mixture = projection.adaptive_behaviour.weight_model
+        assert isinstance(mixture, mixture_type)
+        assert mixture.parameter_bank.shape == (24, width, outputs)
+        assert sampler.sampler_config.top_k == 2
+        assert sampler.sampler_config.normalize_probabilities_flag is True
+        banks.append(mixture.parameter_bank)
+    assert len({bank.data_ptr() for bank in banks}) == 50
+    with torch.no_grad():
+        entry = cluster.entry_sampler.router
+        terminal = neurons[0].terminal.sampler.router
+        assert entry.compute_logit_scores(summary).shape == (2, 49)
+        assert terminal.compute_logit_scores(summary).shape == (2, 27)
+
+
+def test_cluster_defaults_to_linear_routers_and_adaptive_flag_requires_matrix_weights():
+    baseline = model()
+    cluster = baseline.transformer
+    terminal_sampler = next(iter(cluster.cluster.values())).terminal.sampler
+    for sampler in (cluster.entry_sampler, terminal_sampler):
+        assert (
+            type(sampler.router.model.layers[0].layer_model_config) is LinearLayerConfig
+        )
+
+    options = cli_values(CLUSTER, ["--cluster-adaptive-router-flag", "true"])
+    with pytest.raises(ValueError, match="requires MatrixWeightsMixtureConfig"):
+        CLUSTER.build_configuration(dataset=Mnist, config_overrides=options)
 
 
 @pytest.mark.parametrize(
