@@ -47,7 +47,7 @@ export type LogScalarLegendEntry = {
   latest: ScalarLinePoint | undefined;
   marker:
     | { kind: "dot" }
-    | { kind: "line"; style: "solid" | "dashed" };
+    | { kind: "line"; style: "solid" | "dashed" | "dotted" };
 };
 
 type DisplayedScalarPoint = {
@@ -507,11 +507,8 @@ export function LogScalarChartCard({
                 />
               ) : (
                 <span
-                  className={cn(
-                    "h-0 w-4 border-t-2",
-                    entry.marker.style === "dashed" && "border-dashed",
-                  )}
-                  style={{ borderColor: entry.color }}
+                  className="h-0 w-4 border-t-2"
+                  style={{ borderColor: entry.color, borderTopStyle: entry.marker.style }}
                   aria-hidden
                 />
               )}

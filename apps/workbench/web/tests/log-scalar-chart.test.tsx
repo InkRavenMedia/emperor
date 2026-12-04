@@ -110,6 +110,32 @@ function renderTrainValidationChart({
 }
 
 describe("Logs scalar rendering", () => {
+  it("keeps a source's color and distinguishes selected runs by their stroke", () => {
+    const tag = "train/mnist/pair_accuracy";
+    const runs = ["first", "second", "third"].map((id) => logRun({ id, runName: id, timestamp: null }));
+    render(
+      <LogScalarChart
+        tag={tag}
+        series={runs.map((run) => scalarSeries({ runId: run.id, tag }))}
+        runsById={new Map(runs.map((run) => [run.id, run]))}
+        checkpointsByRunId={new Map()}
+        runOrder={runs.map((run) => run.id)}
+        onSelectRun={vi.fn()}
+      />,
+    );
+    const { series } = chartMocks.options.at(-1) as {
+      series: { lineStyle: { color: string; type: string } }[];
+    };
+    expect(new Set(series.map((line) => line.lineStyle.color)).size).toBe(1);
+    expect(series.map((line) => line.lineStyle.type)).toEqual(["solid", "dashed", "dotted"]);
+    for (const [index, run] of runs.entries()) {
+      const legend = screen.getByText(`MNIST · ${formatRunLabel(run)}`).closest("button");
+      expect(legend?.querySelector("[aria-hidden]")).toHaveStyle({
+        borderTopStyle: series[index].lineStyle.type,
+      });
+    }
+  });
+
   describe("train-validation line Adapter", () => {
   it("builds train-validation comparison lines with phase labels and stable ids", () => {
     const run = logRun();

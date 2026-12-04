@@ -36,6 +36,7 @@ import {
   type ScalarChartGridMode,
 } from "@/features/workbench/providers/logs-workspace-provider";
 import { formatDecimal } from "@/lib/format";
+import { groupSourceCurves } from "@/features/workbench/state/logs/mixed-image-plots";
 import { cn, errorMessage } from "@/lib/utils";
 
 const LazyLogScalarChart = dynamic(
@@ -646,10 +647,11 @@ export function LogsChartPanel({ charts }: { charts: LogsCharts }) {
     const selectedPlotTags = plotSelectorGroup
       ? selectedGroupTags.filter((tag) => availablePlotTagSet?.has(tag))
       : selectedGroupTags;
-    const visibleMetrics = metrics.slice(0, LOG_METRIC_GROUP_RENDER_LIMIT);
+    const plots = groupSourceCurves(metrics);
+    const visibleMetrics = plots.slice(0, LOG_METRIC_GROUP_RENDER_LIMIT);
     const hiddenMetricCount = Math.max(
       0,
-      metrics.length - visibleMetrics.length,
+      plots.length - visibleMetrics.length,
     );
     const fullSpanClass = SCALAR_CHART_GRID_FULL_SPAN_CLASSES[metricGridMode];
     const plotSelectorOptions = plotSelectorGroup
@@ -728,12 +730,14 @@ export function LogsChartPanel({ charts }: { charts: LogsCharts }) {
                   </InlineStatus>
                 )}
               {!hasNoSelectedPlots &&
-                visibleMetrics.map(({ tag, series }) => {
-                  const tagQueryState = scalarTagQueryStates.get(tag);
+                visibleMetrics.map(({ title, tags, series }) => {
+                  const states = tags.map((tag) => scalarTagQueryStates.get(tag));
+                  const error = states.find((state) => state?.isError);
                   return (
                     <LazyLogScalarChart
-                      key={tag}
-                      tag={tag}
+                      key={tags.join("|")}
+                      tag={tags[0]}
+                      title={title}
                       series={series}
                       runsById={runsById}
                       checkpointsByRunId={checkpointsByRunId}
@@ -747,22 +751,18 @@ export function LogsChartPanel({ charts }: { charts: LogsCharts }) {
                       xMode={xMode}
                       yScale={yScale}
                       smoothing={smoothing}
-                      hasRequested={tagQueryState?.hasRequested ?? false}
-                      isLoading={
-                        tagQueryState?.isInitialLoading ||
-                        tagQueryState?.isFetching ||
-                        false
-                      }
-                      isError={tagQueryState?.isError ?? false}
-                      error={tagQueryState?.error}
-                      onVisible={onScalarChartVisible}
+                      hasRequested={states.every((state) => state?.hasRequested)}
+                      isLoading={states.some((state) => state?.isInitialLoading || state?.isFetching)}
+                      isError={!!error}
+                      error={error?.error}
+                      onVisible={tags.length === 1 ? onScalarChartVisible : () => tags.forEach(onScalarChartVisible)}
                     />
                   );
                 })}
             </div>
             {hiddenMetricCount > 0 && (
               <div className="rounded-control border border-line-soft bg-white/[0.018] px-3 py-3 text-center text-xs text-ink-faint">
-                Showing {visibleMetrics.length} of {metrics.length} charts in
+                Showing {visibleMetrics.length} of {plots.length} charts in
                 this group. Narrow selected tags to inspect the rest.
               </div>
             )}
