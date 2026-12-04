@@ -2,6 +2,7 @@ import random
 from collections.abc import Sequence
 from pathlib import Path
 
+from emperor.experiments import resolve_experiment_task
 from model_runtime.packages import dataset_name, serialize_config_value
 from model_runtime.runs import (
     CheckpointContinuation,
@@ -70,11 +71,9 @@ def _checkpoint_continuation(args) -> CheckpointContinuation | None:
             "--presets and --all-presets are not supported."
         )
     datasets = getattr(args, "datasets", None) or ()
-    fixed_joint_input = (
-        getattr(args, "experiment_task", None) == "joint-image-classification"
-        and not datasets
-    )
-    if len(datasets) != 1 and not fixed_joint_input:
+    task = resolve_experiment_task(getattr(args, "experiment_task", None))
+    default_bundle = not datasets and task is not None and task.uses_image_bundle
+    if len(datasets) != 1 and not default_bundle:
         raise InvalidCheckpointContinuation(
             "--resume-checkpoint requires exactly one explicitly selected --dataset."
         )

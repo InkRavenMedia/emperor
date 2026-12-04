@@ -114,7 +114,7 @@ _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
-    positive_runtime_fields("HIDDEN_DIM")
+    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
 BATCH_SIZE: Annotated[int, _general] = 64
@@ -1560,3 +1560,6 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
+
+_mixed_output = Section(("Output Head", "Mixed Image Classification"))
+OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

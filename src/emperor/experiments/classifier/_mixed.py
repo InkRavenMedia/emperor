@@ -1,0 +1,337 @@
+"""Image-only predictions of the source dataset and its local class."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields, replace
+from typing import ClassVar
+
+import torch
+from lightning import LightningModule
+from torch import Tensor
+from torch.nn import functional as F
+
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdaptiveParameterAugmentationConfig,
+    MatrixWeightsMixtureConfig,
+)
+from emperor.config import ConfigBase, ModelConfig
+from emperor.datasets.image.classification import MixedImageClassification
+from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.layers import (
+    ActivationOptions,
+    LastLayerBiasOptions,
+    LayerConfig,
+    LayerNormPositionOptions,
+    LayerStackConfig,
+)
+from emperor.linears import LinearLayerConfig
+
+
+@dataclass
+class MixedImageClassifierConfig(ModelConfig):
+    """An image backbone with a single dataset-and-class output projection."""
+
+    DEFAULT_NUM_EXPERTS: ClassVar[int] = 12
+
+    @staticmethod
+    def validate_bank_size(num_experts: int) -> None:
+        if type(num_experts) is not int or num_experts < 1:
+            raise ValueError(
+                "output_weight_mixture_num_experts must be a positive integer."
+            )
+
+    @classmethod
+    def from_backbone(
+        cls, config: ModelConfig, num_experts: int = DEFAULT_NUM_EXPERTS
+    ) -> MixedImageClassifierConfig:
+        cls.validate_bank_size(num_experts)
+        stages = config.experiment_config
+        if stages is None or config.hidden_dim is None:
+            raise ValueError(
+                "Mixed image classification requires classifier stages and a hidden dimension."
+            )
+        # Patch-based backbones name their readout output_config. Flattened
+        # backbones name the same boundary output_model_config.
+        field_name = (
+            "output_config"
+            if hasattr(stages, "output_config")
+            else "output_model_config"
+        )
+        head = getattr(stages, field_name, None)
+        if not isinstance(head, ConfigBase):
+            raise ValueError(
+                "Mixed image classification requires an output projection."
+            )
+        output_dim = MixedImageClassification.num_classes
+        template = LayerConfig.find_processing_linear_template(head)
+        router_layer = LayerConfig(
+            activation=ActivationOptions.DISABLED,
+            dropout_probability=0.0,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+            layer_model_config=LinearLayerConfig(bias_flag=True),
+        )
+        router = LayerStackConfig(
+            num_layers=1,
+            hidden_dim=config.hidden_dim,
+            apply_output_postprocessing_flag=False,
+            last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
+            layer_config=router_layer,
+        )
+        projection = AdaptiveLinearLayerConfig(
+            input_dim=config.hidden_dim,
+            output_dim=output_dim,
+            bias_flag=template is None or template.bias_flag is not False,
+            adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+                weight_config=MatrixWeightsMixtureConfig(
+                    num_experts=num_experts, model_config=router
+                )
+            ),
+        )
+        # Expert ViTs consume tensors directly. The remaining packages use
+        # LayerState for their readout, preserving auxiliary losses in the backbone.
+        output = (
+            projection
+            if isinstance(head, LinearLayerConfig)
+            else replace(
+                router_layer,
+                input_dim=config.hidden_dim,
+                output_dim=output_dim,
+                layer_model_config=projection,
+            )
+        )
+        backbone = replace(
+            config,
+            output_dim=output_dim,
+            experiment_config=replace(stages, **{field_name: output}),
+        )
+        return cls(
+            **{
+                field.name: getattr(backbone, field.name)
+                for field in fields(ModelConfig)
+            }
+        )
+
+
+_SOURCES = MixedImageClassification.sources
+_ACCURACIES = ("dataset_accuracy", "class_accuracy", "pair_accuracy")
+_MixedBatch = tuple[Tensor, Tensor, Tensor]
+
+
+class MixedImageClassifier(LightningModule):
+    """Predict the source dataset and local class from one shared image projection."""
+
+    dataset_logit_count = len(_SOURCES)
+    local_class_logit_count = MixedImageClassification.num_classes - dataset_logit_count
+    validation_macro_metrics = frozenset(
+        ("validation/accuracy", *(f"validation/macro_{name}" for name in _ACCURACIES))
+    )
+
+    def __init__(self, encoder):
+        super().__init__()
+        self.encoder = encoder
+        self.cfg = encoder.cfg
+        self._auxiliary_loss = AuxiliaryLoss("Mixed image classification")
+        self.register_buffer(
+            "_class_counts",
+            torch.tensor([source.num_classes for source in _SOURCES.values()]),
+            persistent=False,
+        )
+        # Local accumulators stay outside DDP's buffer broadcast between batches.
+        self._train_totals: Tensor | None = None
+        self._restored_train_metrics: dict[str, Tensor] = {}
+        self.validation_has_partial_coverage = False
+
+    def forward(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
+        return self.encoder(images)
+
+    def configure_optimizers(self):
+        return torch.optim.Adam(self.parameters(), lr=self.encoder.learning_rate)
+
+    def _new_totals(self) -> Tensor:
+        dtype = torch.float32 if self.device.type == "mps" else torch.float64
+        return torch.zeros(len(_SOURCES), 8, device=self.device, dtype=dtype)
+
+    def _step(self, batch: _MixedBatch, totals: Tensor) -> Tensor:
+        images, dataset_ids, labels = batch
+        count = labels.numel()
+        # An empty distributed tail still visits every parameter for backward.
+        inputs = images if count else images.new_zeros((1, *images.shape[1:]))
+        output = self(inputs)
+        logits, auxiliary = output if isinstance(output, tuple) else (output, None)
+        auxiliary_loss = self._auxiliary_loss.resolve(auxiliary, reference=logits)
+        if not count:
+            return (logits.sum() + auxiliary_loss) * 0
+
+        dataset_scores = logits[:, : self.dataset_logit_count]
+        class_scores = logits[:, self.dataset_logit_count :]
+        dataset_losses = F.cross_entropy(dataset_scores, dataset_ids, reduction="none")
+        class_losses = F.cross_entropy(class_scores, labels, reduction="none")
+        with torch.no_grad():
+            predicted_sources = dataset_scores.argmax(1)
+            predicted_classes = class_scores.argmax(1)
+            source_hits = predicted_sources == dataset_ids
+            class_hits = predicted_classes == labels
+            invalid_pairs = predicted_classes >= self._class_counts[predicted_sources]
+            observations = torch.stack(
+                (
+                    torch.ones_like(labels),
+                    source_hits,
+                    class_hits,
+                    source_hits & class_hits,
+                    invalid_pairs,
+                    dataset_losses,
+                    class_losses,
+                    auxiliary_loss.expand_as(labels),
+                ),
+                dim=1,
+            )
+            totals.index_add_(0, dataset_ids, observations.to(totals.dtype))
+        return dataset_losses.mean() + class_losses.mean() + auxiliary_loss
+
+    @staticmethod
+    def _metrics(totals: Tensor, stage: str) -> dict[str, float]:
+        if torch.distributed.is_initialized():
+            torch.distributed.all_reduce(totals)
+        # Transfer once per logging interval, after combining all ranks.
+        totals = totals.cpu()
+        metrics = {}
+        macro = dict.fromkeys(_ACCURACIES, 0.0)
+        source_count = 0
+        for name, row in zip(_SOURCES, totals.tolist(), strict=True):
+            (
+                count,
+                source_hits,
+                class_hits,
+                pair_hits,
+                _,
+                dataset_loss,
+                class_loss,
+                _,
+            ) = row
+            if not count:
+                continue
+            source_count += 1
+            for metric, hits in zip(
+                _ACCURACIES, (source_hits, class_hits, pair_hits), strict=True
+            ):
+                accuracy = hits / count
+                metrics[f"{stage}/{name}/{metric}"] = accuracy
+                macro[metric] += accuracy
+            metrics[f"{stage}/{name}/loss"] = (dataset_loss + class_loss) / count
+        if source_count == len(_SOURCES):
+            for metric, total in macro.items():
+                metrics[f"{stage}/macro_{metric}"] = total / source_count
+            metrics[f"{stage}/accuracy"] = metrics[f"{stage}/macro_pair_accuracy"]
+
+        count, _, _, _, invalid, dataset_loss, class_loss, auxiliary = totals.sum(
+            0
+        ).tolist()
+        if count:
+            metrics[f"{stage}/dataset_loss"] = dataset_loss / count
+            metrics[f"{stage}/class_loss"] = class_loss / count
+            metrics[f"{stage}/auxiliary_loss"] = auxiliary / count
+            metrics[f"{stage}/loss"] = (dataset_loss + class_loss + auxiliary) / count
+            metrics[f"{stage}/invalid_pair_rate"] = invalid / count
+        return metrics
+
+    def training_step(self, batch: _MixedBatch, batch_idx: int) -> Tensor:
+        if self._train_totals is None:
+            self._train_totals = self._new_totals()
+        loss = self._step(batch, self._train_totals)
+        if torch.distributed.is_initialized():
+            local_count = batch[1].numel()
+            global_count = batch[1].new_tensor(local_count)
+            torch.distributed.all_reduce(global_count)
+            loss = loss * (
+                local_count * torch.distributed.get_world_size() / global_count
+            )
+        return loss
+
+    def _publish_training_interval(self, step: int) -> None:
+        if self._train_totals is None:
+            return
+        self._train_epoch_totals += self._train_totals
+        metrics = self._metrics(self._train_totals, "train")
+        self._train_totals = None
+        # Log sparse source series at their actual optimizer step. Lightning's
+        # step cache would otherwise replay an absent source's previous value.
+        if self.trainer.is_global_zero:
+            for logger in self.loggers:
+                logger.log_metrics(metrics, step=step)
+
+    def on_before_optimizer_step(self, optimizer) -> None:
+        step = self.global_step + 1
+        interval = self.trainer.log_every_n_steps
+        if interval and step % interval == 0:
+            self._publish_training_interval(step)
+
+    def on_save_checkpoint(self, checkpoint: dict) -> None:
+        if not hasattr(self, "_train_epoch_totals"):
+            return
+        saved = {}
+        for name, totals in (
+            ("epoch", self._train_epoch_totals),
+            ("interval", self._train_totals),
+        ):
+            if totals is not None:
+                combined = totals.clone()
+                if torch.distributed.is_initialized():
+                    torch.distributed.all_reduce(combined)
+                saved[name] = combined.cpu()
+        checkpoint["mixed_image_training_metrics"] = saved
+
+    def on_load_checkpoint(self, checkpoint: dict) -> None:
+        self._restored_train_metrics = checkpoint.get(
+            "mixed_image_training_metrics", {}
+        )
+
+    def on_train_start(self) -> None:
+        # A mid-epoch restart skips on_train_epoch_start. Give the saved global
+        # sums to rank zero only so the next reduction counts them once.
+        self._train_epoch_totals = self._new_totals()
+        self._train_totals = None
+        if "epoch" in self._restored_train_metrics and self.trainer.is_global_zero:
+            self._train_epoch_totals.copy_(self._restored_train_metrics["epoch"])
+        if "interval" in self._restored_train_metrics:
+            self._train_totals = self._new_totals()
+            if self.trainer.is_global_zero:
+                self._train_totals.copy_(self._restored_train_metrics["interval"])
+        self._restored_train_metrics = {}
+
+    def on_train_epoch_start(self) -> None:
+        self._train_epoch_totals = self._new_totals()
+        self._train_totals = None
+
+    def on_train_epoch_end(self) -> None:
+        self._publish_training_interval(self.global_step)
+        # Expose full-epoch summaries to result receipts and callbacks. Only
+        # the interval measurements above belong on the training curves.
+        self.log_dict(
+            self._metrics(self._train_epoch_totals.clone(), "train"),
+            logger=False,
+            batch_size=1,
+        )
+
+    def on_validation_epoch_start(self) -> None:
+        self._evaluation_totals = self._new_totals()
+
+    def on_test_epoch_start(self) -> None:
+        self._evaluation_totals = self._new_totals()
+
+    def validation_step(self, batch: _MixedBatch, batch_idx: int) -> Tensor:
+        return self._step(batch, self._evaluation_totals)
+
+    def test_step(self, batch: _MixedBatch, batch_idx: int) -> Tensor:
+        return self._step(batch, self._evaluation_totals)
+
+    def on_validation_epoch_end(self) -> None:
+        metrics = self._metrics(self._evaluation_totals, "validation")
+        # _metrics has combined the observation counts across all devices.
+        self.validation_has_partial_coverage = bool(
+            (self._evaluation_totals[:, 0] == 0).any()
+        )
+        self.log_dict(metrics, batch_size=1)
+
+    def on_test_epoch_end(self) -> None:
+        self.log_dict(self._metrics(self._evaluation_totals, "test"), batch_size=1)

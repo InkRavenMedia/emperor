@@ -7,6 +7,14 @@ class ExperimentTask(BaseOptions):
     TEXT_TRANSLATION = 3
     CAUSAL_LANGUAGE_MODELING = 4
     JOINT_IMAGE_CLASSIFICATION = 5
+    MIXED_IMAGE_CLASSIFICATION = 6
+
+    @property
+    def uses_image_bundle(self) -> bool:
+        return self in (
+            self.JOINT_IMAGE_CLASSIFICATION,
+            self.MIXED_IMAGE_CLASSIFICATION,
+        )
 
 
 def experiment_task_name(task: ExperimentTask) -> str:

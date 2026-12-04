@@ -7,7 +7,11 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from emperor.config import ModelConfig
-from emperor.datasets.image.classification import JointImageClassification, Mnist
+from emperor.datasets.image.classification import (
+    JointImageClassification,
+    MixedImageClassification,
+    Mnist,
+)
 from model_runtime.packages.configuration import (
     config_key_to_model_param,
     require_finite_learning_rate,
@@ -313,27 +317,38 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
             model_config_overrides,
         )
         if self.dataset_validator is not None:
-            self.dataset_validator(model_config_preset, dataset_type, model_config_overrides)
+            self.dataset_validator(
+                model_config_preset, dataset_type, model_config_overrides
+            )
         dataset_config = self._dataset_config(dataset_type)
         base_config = {
             **dataset_config,
             **model_config_overrides,
         }
         if issubclass(dataset_type, JointImageClassification):
+            for key in ("input_dim", "image_height", "input_channels", "output_dim"):
+                if key in dataset_config and base_config[key] != dataset_config[key]:
+                    raise ValueError(
+                        f"{dataset_type.__name__} fixes {key}={dataset_config[key]}."
+                    )
+        return [self._build_for_dataset(dataset_type, base_config, preset_callback)]
+
+    def _build_for_dataset(
+        self,
+        dataset: type[Any],
+        values: dict[str, Any],
+        build: Callable[..., ModelConfig],
+    ) -> ModelConfig:
+        if issubclass(dataset, MixedImageClassification):
+            raise ValueError(
+                f"{self._builder_type.__name__} does not support mixed image classification."
+            )
+        configuration = build(**values)
+        if issubclass(dataset, JointImageClassification):
             from emperor.experiments.classifier import JointImageClassifierConfig
 
-            for key in ("input_dim", "image_height", "input_channels", "output_dim"):
-                if base_config[key] != dataset_config[key]:
-                    raise ValueError(
-                        f"Joint image classification fixes {key}={dataset_config[key]} "
-                        "for its 32×32 RGB inputs and dataset-specific heads."
-                    )
-            return [
-                JointImageClassifierConfig.from_backbone(
-                    preset_callback(**base_config), dataset_type
-                )
-            ]
-        return [preset_callback(**base_config)]
+            return JointImageClassifierConfig.from_backbone(configuration, dataset)
+        return configuration
 
     def _normalize_model_config_preset(
         self,
@@ -366,9 +381,34 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
         return self._builder_type(**kwargs).build()
 
 
+class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
+    """Apply the shared mixed-image readout to an image package's native backbone."""
+
+    def _build_for_dataset(
+        self,
+        dataset: type[Any],
+        values: dict[str, Any],
+        build: Callable[..., ModelConfig],
+    ) -> ModelConfig:
+        from emperor.experiments.classifier import MixedImageClassifierConfig
+
+        # The same saved settings can be replayed for another task on this package.
+        bank_size = values.pop(
+            "output_weight_mixture_num_experts",
+            MixedImageClassifierConfig.DEFAULT_NUM_EXPERTS,
+        )
+        if issubclass(dataset, MixedImageClassification):
+            return MixedImageClassifierConfig.from_backbone(
+                build(**values), num_experts=bank_size
+            )
+        MixedImageClassifierConfig.validate_bank_size(bank_size)
+        return super()._build_for_dataset(dataset, values, build)
+
+
 __all__ = [
     "BuilderBackedExperimentPresetsBase",
     "ExperimentPresetsBase",
+    "ImageClassifierPresetsBase",
     "PresetDefinition",
     "PresetLock",
 ]

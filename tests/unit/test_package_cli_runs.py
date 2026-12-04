@@ -179,6 +179,26 @@ class PackageCliRunsTests(unittest.TestCase):
         )
         self.assertNotIn("checkpoint_admission", execute.call_args.kwargs)
 
+    def test_mixed_checkpoint_continuation_selects_its_default_bundle(self) -> None:
+        checkpoint = Path("relative/checkpoints/last.ckpt")
+        with patch("models.package_cli.execute_runs") as execute:
+            run_model_package_cli(
+                "vit/expert_linear_adaptive",
+                [
+                    "--experiment-task",
+                    "mixed-image-classification",
+                    "--preset",
+                    "baseline",
+                    "--resume-checkpoint",
+                    str(checkpoint),
+                ],
+            )
+        (run,) = execute.call_args.args[1].runs
+        self.assertEqual(run.dataset, "MixedImageClassification")
+        self.assertEqual(
+            execute.call_args.kwargs["continuation"], CheckpointContinuation(checkpoint)
+        )
+
     def test_checkpoint_continuation_requires_explicit_dataset(self) -> None:
         args = SimpleNamespace(
             all_presets=False,

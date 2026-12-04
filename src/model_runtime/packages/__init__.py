@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from model_runtime.packages.presets import (
         BuilderBackedExperimentPresetsBase,
         ExperimentPresetsBase,
+        ImageClassifierPresetsBase,
         PresetDefinition,
         PresetLock,
     )
@@ -59,6 +60,7 @@ __all__ = [
     "BuilderBackedExperimentPresetsBase",
     "ConfigValueError",
     "ExperimentPresetsBase",
+    "ImageClassifierPresetsBase",
     "InspectionConstructionLimits",
     "InspectionFieldProductLimit",
     "ModelIdentity",
@@ -135,6 +137,7 @@ _METADATA_EXPORTS = {
 _PRESET_EXPORTS = {
     "BuilderBackedExperimentPresetsBase",
     "ExperimentPresetsBase",
+    "ImageClassifierPresetsBase",
     "PresetDefinition",
     "PresetLock",
 }

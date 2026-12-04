@@ -169,6 +169,14 @@ class ModelPackage:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
+            # The mixed task builds its output projection after binding the backbone.
+            if (
+                "output_weight_mixture_num_experts" in runtime_values
+                and "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS"
+                in self.runtime_defaults_spec.supported_keys
+            ):
+                runtime_values = dict(runtime_values)
+                runtime_values.pop("output_weight_mixture_num_experts")
         runtime = self._adapter.bind_runtime_defaults(runtime_values)
         if type(runtime) is not self.runtime_options_type:
             raise TypeError(
@@ -240,8 +248,12 @@ class ModelPackage:
         dataset: type[Any] | None = None,
         **kwargs: Any,
     ) -> ModelConfig:
+        from emperor.datasets.image.classification import MixedImageClassification
+
         selected_preset = self.default_preset if preset is None else preset
         selected_dataset = self.resolve_dataset(None) if dataset is None else dataset
+        if issubclass(selected_dataset, MixedImageClassification):
+            self.resolve_experiment_task(ExperimentTask.MIXED_IMAGE_CLASSIFICATION)
         return self._adapter.build_configuration(
             self.presets,
             selected_preset,
@@ -253,9 +265,13 @@ class ModelPackage:
         from emperor.experiments.classifier import (
             JointImageClassifier,
             JointImageClassifierConfig,
+            MixedImageClassifier,
+            MixedImageClassifierConfig,
         )
 
         model = self._adapter.build_model(configuration)
+        if isinstance(configuration, MixedImageClassifierConfig):
+            return MixedImageClassifier(model)
         if isinstance(configuration, JointImageClassifierConfig):
             return JointImageClassifier(model, configuration.head_sizes)
         return model

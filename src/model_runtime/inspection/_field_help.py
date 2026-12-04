@@ -89,6 +89,10 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Defines the number of output logits produced by the model. For "
         "classification runs this should match the selected dataset class count."
     ),
+    "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS": (
+        "Sets how many learned matrices the mixed image classifier combines for "
+        "each image's dataset and class predictions."
+    ),
     "RECURRENT_GRADIENT_TRANSITION_COUNT": (
         "Sets how many final active recurrent transitions track gradients. Earlier "
         "transitions run without gradients. A positive value with smooth growth "
