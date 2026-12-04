@@ -64,7 +64,7 @@ INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[
     runtime_values.RuntimeValueConstraints, _general
-] = runtime_values.positive_runtime_fields("HIDDEN_DIM")
+] = runtime_values.positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
 OUTPUT_DIM: Annotated[int, _general] = 10
 LEARNING_RATE: Annotated[float, _general] = 1e-3
 NUM_EPOCHS: Annotated[int, _general] = 10
@@ -1203,3 +1203,6 @@ TOKEN_MIXER_SOURCE_MEMORY_MODEL_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals())
+
+_mixed_output = Section(("Output Head", "Mixed Image Classification"))
+OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

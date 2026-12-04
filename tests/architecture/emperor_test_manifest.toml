@@ -892,7 +892,10 @@ focused_tests = [
   "tests/unit/test_spatial_dataset_targets.py",
   "tests/contract/test_translation_manifest.py",
 ]
-integration_tests = ["tests/integration/datasets/test_dataset_downloads.py"]
+integration_tests = [
+  "tests/integration/datasets/test_dataset_downloads.py",
+  "tests/model_packages/vit/test_mixed_image_run.py",
+]
 mutation_scope = ["src/emperor/datasets/*"]
 environment = ["cpu", "float32", "filesystem", "network-opt-in"]
 coverage_evidence = ""
@@ -991,6 +994,8 @@ modules = [
 status = "pending"
 focused_tests = [
   "tests/model_packages/vit/test_joint_image_classification.py",
+  "tests/model_packages/vit/test_mixed_image_classifier.py",
+  "tests/model_packages/vit/test_mixed_image_projection.py",
   "tests/model_packages/test_bert_adaptive_feature_parity.py",
   "tests/model_packages/test_bert_hierarchical_soft_moe.py",
   "tests/integration/test_hat_v2_fidelity.py",
@@ -1002,7 +1007,10 @@ focused_tests = [
   "tests/unit/test_sequence_classifier.py",
   "tests/unit/test_translation_experiment.py",
 ]
-integration_tests = ["tests/unit/test_transformer_translation_integration.py"]
+integration_tests = [
+  "tests/unit/test_transformer_translation_integration.py",
+  "tests/model_packages/vit/test_mixed_image_run.py",
+]
 mutation_scope = ["src/emperor/experiments/*"]
 environment = ["cpu", "float32", "lightning-trainer"]
 coverage_evidence = ""
@@ -1028,6 +1036,7 @@ modules = [
   "src/emperor/experiments/classifier/_experiment.py",
   "src/emperor/experiments/classifier/_joint.py",
   "src/emperor/experiments/classifier/_metrics.py",
+  "src/emperor/experiments/classifier/_mixed.py",
   "src/emperor/experiments/classifier/_records.py",
   "src/emperor/experiments/classifier/_validation_examples.py",
   "src/emperor/experiments/language_model/__init__.py",

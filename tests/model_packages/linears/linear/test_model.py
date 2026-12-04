@@ -17,7 +17,13 @@ import models.linears.linear.config as config
 import models.linears.linear.dataset_options as dataset_options
 import models.linears.linear.search_space as search_space
 from emperor.config import BaseOptions
-from emperor.datasets.image.classification import Cifar10, Cifar100, FashionMNIST, Mnist
+from emperor.datasets.image.classification import (
+    Cifar10,
+    Cifar100,
+    FashionMNIST,
+    MixedImageClassification,
+    Mnist,
+)
 from emperor.experiments import ExperimentTask
 from emperor.halting import (
     HaltingMonitorCallback,
@@ -451,6 +457,7 @@ class TestLinearRuntimeDefaults(unittest.TestCase):
             DEFAULT_RUNTIME.hidden_dim = 64
 
     def test_every_supported_model_config_key_resolves_and_builds(self):
+        package = model_package("linears/linear")
         model_keys = [
             key
             for key in iter_supported_config_keys(config)
@@ -464,7 +471,7 @@ class TestLinearRuntimeDefaults(unittest.TestCase):
         for key in model_keys:
             with self.subTest(key=key):
                 flat_key = config_key_to_model_param(key)
-                runtime = runtime_from_flat({flat_key: getattr(config, key)})
+                runtime = package.bind_runtime_defaults({flat_key: getattr(config, key)})
                 LinearConfigBuilder(runtime=runtime).build()
 
     def test_canonical_runtime_fields_bind_to_typed_options(self):
@@ -1506,7 +1513,8 @@ class TestLinearPresetsAndMetadata(unittest.TestCase):
                     FashionMNIST,
                     Cifar10,
                     Cifar100,
-                ]
+                ],
+                ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [MixedImageClassification],
             },
         )
 

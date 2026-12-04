@@ -1,0 +1,135 @@
+import pytest
+import torch
+from torch.nn.functional import cross_entropy
+
+from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
+from emperor.datasets.image.classification import (
+    Cifar10,
+    JointImageClassificationWithSVHN,
+    MixedImageClassification,
+)
+from emperor.linears import LinearLayerConfig
+from model_runtime.inspection import configuration_schema
+from models.catalog import model_package
+from tests.model_packages.test_soft_moe_cli import cli_values
+
+
+@pytest.mark.parametrize("name", ["bert/linear", "gpt/linear", "transformer/linear"])
+def test_language_packages_reject_the_mixed_image_task(name):
+    package = model_package(name)
+    with pytest.raises(ValueError, match="Unknown experiment task"):
+        package.resolve_experiment_task("mixed-image-classification")
+    with pytest.raises(ValueError, match="Unknown experiment task"):
+        package.build_configuration(dataset=MixedImageClassification)
+    with pytest.raises(
+        (ValueError, TypeError), match="output_weight_mixture_num_experts"
+    ):
+        package.build_configuration(
+            config_overrides={"output_weight_mixture_num_experts": 3}
+        )
+
+
+@pytest.mark.parametrize("output_bank_size", [12, 3])
+def test_mixed_projection_uses_independent_image_conditioned_matrices(output_bank_size):
+    torch.manual_seed(29)
+    package = model_package("vit/expert_linear_adaptive")
+    options = cli_values(
+        package,
+        [
+            "--weight-option-flag",
+            "true",
+            "--weight-option",
+            "MatrixWeightsMixtureConfig",
+            "--weight-mixture-num-experts",
+            "64",
+            "--output-weight-mixture-num-experts",
+            str(output_bank_size),
+            "--image-patch-size",
+            "16",
+            "--stack-num-layers",
+            "1",
+        ],
+    )
+    config = package.build_configuration(
+        dataset=MixedImageClassification, config_overrides=options
+    )
+    model = package.build_model(config).eval()
+    mixture_type = MatrixWeightsMixtureConfig().registry_owner()
+    output_mixture = model.encoder.output.adaptive_behaviour.weight_model
+    assert isinstance(output_mixture, mixture_type)
+    assert output_mixture.parameter_bank.shape == (
+        output_bank_size,
+        config.hidden_dim,
+        105,
+    )
+    encoder_banks = [
+        module
+        for module in model.encoder.transformer.modules()
+        if isinstance(module, mixture_type)
+    ]
+    assert {module.num_experts for module in encoder_banks} == {64}
+
+    captured = []
+    hook = output_mixture.register_forward_hook(
+        lambda _, inputs, result: captured.append((*inputs, result))
+    )
+    output = model(torch.randn(2, 3, 32, 32))
+    hook.remove()
+    logits = output[0] if isinstance(output, tuple) else output
+    assert logits.shape == (2, 105)
+    ((base, image_context, weights),) = captured
+    assert image_context.shape == (2, config.hidden_dim)
+    probabilities = output_mixture.model.forward_hidden(image_context).softmax(-1)
+    assert not torch.equal(probabilities[0], probabilities[1])
+    expected_update = torch.einsum(
+        "bk,kdc->bdc", probabilities, output_mixture.parameter_bank
+    )
+    torch.testing.assert_close(weights, base + expected_update)
+    loss = cross_entropy(logits[:, :5], torch.tensor([0, 3])) + cross_entropy(
+        logits[:, 5:], torch.tensor([4, 99])
+    )
+    loss.backward()
+    assert torch.count_nonzero(output_mixture.parameter_bank.grad)
+    assert any(torch.count_nonzero(p.grad) for p in output_mixture.model.parameters())
+
+
+def test_mixed_default_output():
+    package = model_package("vit/expert_linear_adaptive")
+    field = next(
+        field
+        for field in configuration_schema(package).fields
+        if field.key == "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS"
+    )
+    assert field.default == 12
+    assert field.section_path == ("Output Head", "Mixed Image Classification")
+    assert field.applicable_when == ()
+    mixed = package.build_configuration(dataset=MixedImageClassification)
+    head = mixed.experiment_config.output_config
+    assert head.output_dim == 105
+    assert head.adaptive_augmentation_config.weight_config.num_experts == 12
+
+
+@pytest.mark.parametrize("dataset", [JointImageClassificationWithSVHN, Cifar10])
+@pytest.mark.parametrize("saved_count", [12, 7])
+def test_legacy_config_replay_keeps_plain_output(dataset, saved_count):
+    package = model_package("vit/expert_linear_adaptive")
+    options = cli_values(
+        package,
+        [
+            "--output-bias-flag",
+            "false",
+            "--output-weight-mixture-num-experts",
+            str(saved_count),
+        ],
+    )
+    legacy = package.build_configuration(dataset=dataset, config_overrides=options)
+    assert type(legacy.experiment_config.output_config) is LinearLayerConfig
+    assert legacy.experiment_config.output_config.bias_flag is False
+    mixed = package.build_configuration(
+        dataset=MixedImageClassification, config_overrides=options
+    )
+    mixed_head = mixed.experiment_config.output_config
+    assert mixed_head.bias_flag is False
+    assert (
+        mixed_head.adaptive_augmentation_config.weight_config.num_experts == saved_count
+    )

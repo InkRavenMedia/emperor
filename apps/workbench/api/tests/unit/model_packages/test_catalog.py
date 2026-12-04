@@ -77,7 +77,10 @@ class InspectorDiscoveryTests(unittest.TestCase):
     def test_dataset_discovery_for_linear(self) -> None:
         payload = list_model_datasets("linears/linear")
         self.assertEqual(payload["defaultExperimentTask"], "image-classification")
-        self.assertEqual(len(payload["datasetGroups"]), 1)
+        self.assertEqual(
+            [group["experimentTask"] for group in payload["datasetGroups"]],
+            ["image-classification", "mixed-image-classification"],
+        )
 
         group = payload["datasetGroups"][0]
         self.assertEqual(group["experimentTask"], "image-classification")
@@ -129,6 +132,35 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 "OpenWebText",
                 "WikiText103Hierarchical",
             ],
+        )
+
+    def test_vit_exposes_mixed_task_and_single_output_projection(self) -> None:
+        package = "vit/expert_linear_adaptive"
+        task = "mixed-image-classification"
+        payload = list_model_datasets(package)
+        group = next(
+            group
+            for group in payload["datasetGroups"]
+            if group["experimentTask"] == task
+        )
+        (dataset,) = group["datasets"]
+        self.assertEqual(
+            (dataset["name"], dataset["inputDim"], dataset["outputDim"]),
+            ("MixedImageClassification", 3 * 32 * 32, 105),
+        )
+        inspected = inspect_model(
+            package,
+            "baseline",
+            experiment_task=task,
+            dataset=dataset["name"],
+            overrides={"output_weight_mixture_num_experts": 12},
+        )
+        self.assertTrue(
+            any(
+                node["typeName"] == "MatrixWeightsMixture"
+                and node["path"].startswith("encoder.output.")
+                for node in inspected["nodes"]
+            )
         )
 
     def test_transformer_discovery_exposes_translation_directions_and_dims(

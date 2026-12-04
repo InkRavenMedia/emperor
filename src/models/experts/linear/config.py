@@ -84,7 +84,7 @@ _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 28**2
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
-    positive_runtime_fields("HIDDEN_DIM")
+    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
 BATCH_SIZE: Annotated[int, _general] = 128
@@ -759,3 +759,6 @@ ROUTER_BIAS_FLAG: Annotated[bool, _router_stack] = STACK_BIAS_FLAG
 _recurrent_variants.declare_variant_options(
     globals(), _recurrent_variants.RecurrentResidualOptions
 )
+
+_mixed_output = Section(("Output Head", "Mixed Image Classification"))
+OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

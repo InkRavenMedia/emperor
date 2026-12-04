@@ -4,6 +4,7 @@ from emperor.datasets.image.classification import (
     FashionMNIST,
     JointImageClassification,
     JointImageClassificationWithSVHN,
+    MixedImageClassification,
     Mnist,
 )
 from emperor.experiments import ExperimentTask
@@ -15,4 +16,5 @@ DATASET_OPTIONS_BY_TASK: dict[ExperimentTask, list[type]] = {
         JointImageClassificationWithSVHN,
         JointImageClassification,
     ],
+    ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [MixedImageClassification],
 }

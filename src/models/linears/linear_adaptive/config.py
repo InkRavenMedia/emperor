@@ -129,7 +129,7 @@ NUM_EPOCHS: Annotated[int, _general] = 10
 INPUT_DIM: Annotated[int, _general] = 28**2
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
-    positive_runtime_fields("HIDDEN_DIM")
+    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
 LEARNING_RATE: Annotated[float, _general] = 1e-3
@@ -1585,3 +1585,6 @@ _component_defaults.declare_component_defaults(globals())
 _recurrent_variants.declare_variant_options(
     globals(), _recurrent_variants.RecurrentResidualOptions
 )
+
+_mixed_output = Section(("Output Head", "Mixed Image Classification"))
+OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

@@ -589,7 +589,7 @@ class RunsExecutionTests(unittest.TestCase):
                     ),
                 ),
                 "Unknown experiment task 'missing-task' for model "
-                "'linears/linear'. Valid tasks: image-classification.",
+                "'linears/linear'. Valid tasks: image-classification, mixed-image-classification.",
             ),
             (
                 replace(

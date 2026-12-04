@@ -6,7 +6,7 @@ import models.mlp_mixer.expert_linear.config as config
 from emperor.config import BaseOptions
 from emperor.layers import LayerNormPositionOptions
 from model_runtime.packages import (
-    BuilderBackedExperimentPresetsBase,
+    ImageClassifierPresetsBase,
     PresetDefinition,
 )
 from model_runtime.runs import ExperimentBase
@@ -101,7 +101,7 @@ _PRESET_DEFINITIONS = {
 }
 
 
-class ExperimentPresets(BuilderBackedExperimentPresetsBase):
+class ExperimentPresets(ImageClassifierPresetsBase):
     def __init__(self) -> None:
         super().__init__(
             _PRESET_DEFINITIONS,

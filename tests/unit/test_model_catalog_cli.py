@@ -637,6 +637,7 @@ class TestProjectCatalogCli(unittest.TestCase):
                 "  --datasets fashion-mnist",
                 "  --datasets cifar10",
                 "  --datasets cifar100",
+                "  --experiment-task mixed-image-classification --datasets mixed-image-classification",
             ],
         )
 
