@@ -36,6 +36,24 @@ class RecurrentCompressionConfig(ConfigBase):
 
         return RecurrentTokenCompressor
 
+    def with_processing_scorer(
+        self, model_config: ConfigBase, input_dim: int | None
+    ) -> RecurrentCompressionConfig:
+        from emperor.layers._config import LayerConfig
+
+        if self.scorer_config is not None:
+            return self
+        template = LayerConfig.find_processing_linear_template(model_config)
+        if template is None:
+            return self
+        scorer = replace(
+            deepcopy(template),
+            input_dim=input_dim,
+            output_dim=self.max_slots,
+            bias_flag=True if template.bias_flag is None else template.bias_flag,
+        )
+        return replace(self, scorer_config=scorer)
+
 
 @dataclass
 class RecurrentCompositionConfig(ConfigBase):
@@ -121,23 +139,9 @@ class RecurrentCompositionConfig(ConfigBase):
 
     def resolve_compression_config(self) -> RecurrentCompressionConfig | None:
         compression = self.compression_config
-        if (
-            not isinstance(compression, RecurrentCompressionConfig)
-            or compression.scorer_config is not None
-        ):
-            return compression
-        from emperor.layers._config import LayerConfig
-
-        template = LayerConfig.find_processing_linear_template(self)
-        if template is None:
-            return compression
-        scorer = replace(
-            deepcopy(template),
-            input_dim=self.output_dim,
-            output_dim=compression.max_slots,
-            bias_flag=True if template.bias_flag is None else template.bias_flag,
-        )
-        return replace(compression, scorer_config=scorer)
+        if isinstance(compression, RecurrentCompressionConfig):
+            return compression.with_processing_scorer(self, self.output_dim)
+        return compression
 
     def _transition_config_items(self) -> tuple[tuple[str, ConfigBase], ...]:
         return tuple(
