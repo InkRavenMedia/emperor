@@ -19,10 +19,13 @@ class Cifar10(DataModule):
         batch_size=64,
         resize: tuple = (32, 32),
         seed: int | None = None,
+        *,
+        image_transform=None,
     ):
         super().__init__()
         self.batch_size = batch_size
         self.resize = resize
+        self.image_transform = image_transform
         self.seed = None if seed is None else int(seed)
         if isinstance(resize, int):
             self.default_height = self.default_width = resize
@@ -46,7 +49,7 @@ class Cifar10(DataModule):
         full_train = datasets.CIFAR10(
             root=self.root,
             train=True,
-            transform=self.__get_train_transforms(),
+            transform=self.image_transform or self.__get_train_transforms(),
         )
         val_size = int(len(full_train) * self.val_split)
         train_size = len(full_train) - val_size
@@ -64,7 +67,7 @@ class Cifar10(DataModule):
         full_train = datasets.CIFAR10(
             root=self.root,
             train=True,
-            transform=self.__get_test_transforms(),
+            transform=self.image_transform or self.__get_test_transforms(),
         )
         val_size = int(len(full_train) * self.val_split)
         train_size = len(full_train) - val_size
@@ -82,7 +85,7 @@ class Cifar10(DataModule):
         self.test = datasets.CIFAR10(
             root=self.root,
             train=False,
-            transform=self.__get_test_transforms(),
+            transform=self.image_transform or self.__get_test_transforms(),
         )
 
     def __get_train_transforms(self) -> Compose:

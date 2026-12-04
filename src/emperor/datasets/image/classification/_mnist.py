@@ -22,10 +22,12 @@ class Mnist(DataModule):
         seed: int | None = None,
         *,
         padding: int = 0,
+        image_transform=None,
     ):
         super().__init__()
         self.batch_size = batch_size
         self.resize = resize
+        self.image_transform = image_transform
         if padding < 0:
             raise ValueError("Image padding must be nonnegative.")
         self.padding = padding
@@ -52,7 +54,7 @@ class Mnist(DataModule):
         full_train = datasets.MNIST(
             root=self.root,
             train=True,
-            transform=self.__get_train_transforms(),
+            transform=self.image_transform or self.__get_train_transforms(),
         )
         val_size = int(len(full_train) * self.val_split)
         train_size = len(full_train) - val_size
@@ -70,7 +72,7 @@ class Mnist(DataModule):
         full_train = datasets.MNIST(
             root=self.root,
             train=True,
-            transform=self.__get_test_transforms(),
+            transform=self.image_transform or self.__get_test_transforms(),
         )
         val_size = int(len(full_train) * self.val_split)
         train_size = len(full_train) - val_size
@@ -88,7 +90,7 @@ class Mnist(DataModule):
         self.test = datasets.MNIST(
             root=self.root,
             train=False,
-            transform=self.__get_test_transforms(),
+            transform=self.image_transform or self.__get_test_transforms(),
         )
 
     def __get_train_transforms(self) -> Compose:
