@@ -66,6 +66,16 @@ class SamplerModel(Module):
         SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)
         return output
 
+    def sample_with_routing_logits(
+        self, input_matrix: Tensor
+    ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
+        """Return the sampled routes and their full, noise-adjusted logits."""
+        self.VALIDATOR.validate_forward_inputs(input_matrix)
+        logits = self.__maybe_compute_routing(input_matrix)
+        output, routing_logits = self.sampler_model.select_with_logits(logits)
+        SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)
+        return output, routing_logits
+
     def __maybe_compute_routing(self, input_matrix: Tensor) -> Tensor:
         if self.router is not None:
             return self.router.compute_logit_scores(input_matrix)

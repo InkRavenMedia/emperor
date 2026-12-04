@@ -51,6 +51,14 @@ class SamplerBase(Module):
         router_logit_scores: Tensor,
         skip_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None, Tensor]:
+        selection, _ = self.select_with_logits(router_logit_scores, skip_mask)
+        return selection
+
+    def select_with_logits(
+        self,
+        router_logit_scores: Tensor,
+        skip_mask: Tensor | None = None,
+    ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
         self.VALIDATOR.validate_forward_inputs(self, router_logit_scores, skip_mask)
         masked_full_probabilities, masked_router_logits = (
             self.__compute_masked_probabilities(router_logit_scores, skip_mask)
@@ -80,7 +88,7 @@ class SamplerBase(Module):
             selected_expert_indices,
             updated_skip_mask,
             auxiliary_loss,
-        )
+        ), masked_router_logits
 
     def set_updated_skip_mask(self, updated_skip_mask: Tensor | None) -> None:
         self.updated_skip_mask = updated_skip_mask

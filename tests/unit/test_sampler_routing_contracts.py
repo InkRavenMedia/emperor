@@ -31,6 +31,31 @@ def build_sampler(
 
 
 class SamplerRoutingContractTests(unittest.TestCase):
+    def test_dense_logits_match_actual_noisy_selection_and_rng(self) -> None:
+        sampler = build_sampler(2, noisy_topk=True, num_topk_samples=1)
+        input_logits = torch.tensor(
+            [[0.8, 0.2, -0.4, -1.0, 0.5, 1.5]], requires_grad=True
+        )
+        with torch.random.fork_rng():
+            torch.manual_seed(101)
+            expected = sampler.sample_probabilities_and_indices(input_logits)
+            expected_rng = torch.random.get_rng_state()
+            torch.manual_seed(101)
+            with patch.object(
+                SamplerUsageTrackerManager, "maybe_record_sampler_output"
+            ) as record:
+                actual, dense_logits = sampler.sample_with_routing_logits(input_logits)
+            record.assert_called_once_with(sampler, actual)
+            torch.testing.assert_close(torch.random.get_rng_state(), expected_rng)
+        probabilities, indices, _, _ = actual
+        torch.testing.assert_close(indices, expected[1])
+        torch.testing.assert_close(probabilities, expected[0])
+        torch.testing.assert_close(
+            probabilities, dense_logits.softmax(dim=1).gather(1, indices)
+        )
+        dense_logits.softmax(dim=1)[0, 0].backward()
+        self.assertTrue(input_logits.grad[0, :3].ne(0).all())
+
     def test_probability_routing_records_usage_once(self) -> None:
         sampler = build_sampler(2)
         logits = torch.tensor([[0.1, 0.2, 0.3]])
