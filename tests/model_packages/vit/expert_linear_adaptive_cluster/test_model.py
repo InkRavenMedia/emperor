@@ -6,6 +6,7 @@ import pytest
 import torch
 from torch import nn
 
+from emperor.augmentations.adaptive_parameters import LowRankDynamicWeightConfig
 from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
     Mnist,
@@ -164,6 +165,77 @@ def test_internal_recurrence_and_history_start_fresh_at_each_visit():
         assert len(ids) == 2 and len(set(ids)) == 1
     output.hidden.square().sum().backward()
     assert all(neuron.sequence_residual.query.grad is not None for neuron in neurons)
+
+
+@pytest.mark.parametrize(
+    ("outer_enabled", "inner_slots"), [(True, None), (False, 2), (True, 2)]
+)
+def test_nucleus_and_recurrent_compression_have_independent_sequence_lengths(
+    outer_enabled, inner_slots
+):
+    outer_slots = 3
+    classifier = model(
+        preset="low-rank-expert-weight",
+        cluster_x_axis_total_neurons=2,
+        cluster_nucleus_compression_flag=outer_enabled,
+        cluster_nucleus_compression_slots=outer_slots,
+        recurrent_flag=True,
+        recurrent_max_steps=2,
+        recurrent_initial_iterations=2,
+        recurrent_stack_halting_flag=True,
+        recurrent_min_steps=2,
+        recurrent_compression_slots=inner_slots,
+    )
+    cluster = classifier.transformer
+    tokens = torch.randn(2, 5, 32, requires_grad=True)
+    padding = torch.tensor([[False] * 5, [False] * 4 + [True]])
+    caller_loss = torch.tensor(0.75, requires_grad=True)
+    nucleus_lengths, block_lengths, nucleus_losses = [], [], []
+
+    def observe_nucleus(module, args, result):
+        nucleus_lengths.append(args[0].hidden.size(1))
+        nucleus_losses.append(result.loss)
+
+    def observe_block(module, args):
+        block_lengths.append(args[0].hidden.size(1))
+
+    neurons = list(cluster.cluster.values())
+    for neuron in neurons:
+        neuron.nucleus.register_forward_hook(observe_nucleus)
+        neuron.nucleus.model.step.block_model.register_forward_pre_hook(observe_block)
+    result, trace = cluster(
+        TransformerEncoderLayerState(
+            hidden=tokens, key_padding_mask=padding, loss=caller_loss
+        ),
+        return_trace=True,
+    )
+    assert counts(trace) == [[1, 1], [2, 2]]
+    expected_nucleus_length = outer_slots if outer_enabled else 5
+    assert set(nucleus_lengths) == {expected_nucleus_length}
+    assert set(block_lengths) == {inner_slots or expected_nucleus_length}
+    assert result.hidden.shape == tokens.shape
+    torch.testing.assert_close(result.key_padding_mask, padding)
+    torch.testing.assert_close(result.loss, caller_loss + sum(nucleus_losses))
+    (result.hidden[~padding].square().mean() + result.loss).backward()
+    assert caller_loss.grad.item() == 1
+    assert torch.isfinite(tokens.grad).all()
+    if outer_enabled:
+        assert not result.hidden[padding].any()
+        assert not tokens.grad[padding].any()
+    for neuron in neurons:
+        for compressor, expected_slots in (
+            (neuron.sequence_compressor, outer_slots if outer_enabled else None),
+            (neuron.nucleus.model.step.compressor, inner_slots),
+        ):
+            if expected_slots is None:
+                assert compressor is None
+                continue
+            assert compressor.max_slots == expected_slots
+            assert isinstance(
+                compressor.scorer.weight_config, LowRankDynamicWeightConfig
+            )
+            gradient = compressor.scorer.weight_params.grad
+            assert gradient is not None and torch.isfinite(gradient).all()
 
 
 class ImageSampler(nn.Module):
