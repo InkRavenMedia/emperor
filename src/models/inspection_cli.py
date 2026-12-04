@@ -9,6 +9,8 @@ from enum import Enum
 from typing import Any
 
 from model_runtime.inspection import (
+    GraphEdge,
+    GraphNode,
     InspectionError,
     InspectionRequest,
     InspectionResult,
@@ -207,18 +209,19 @@ def _module_shape_suffix(calls) -> str:
     return f" {{{len(calls)} calls; {numbered}}}"
 
 
-def _print_tree(payload: Mapping[str, Any], module_traces=()) -> None:
-    nodes = list(payload["nodes"])
-    node_by_id = {node["id"]: node for node in nodes}
+def _print_tree(
+    nodes: Sequence[GraphNode], edges: Sequence[GraphEdge], module_traces=()
+) -> None:
+    node_by_id = {node.id: node for node in nodes}
     trace_by_node_id = {trace.node_id: trace for trace in module_traces}
     children: dict[str, list[str]] = {}
-    for edge in payload["edges"]:
-        children.setdefault(edge["source"], []).append(edge["target"])
+    for edge in edges:
+        children.setdefault(edge.source, []).append(edge.target)
     root = nodes[0]
-    root_trace = trace_by_node_id.get(root["id"])
+    root_trace = trace_by_node_id.get(root.id)
     root_shapes = _module_shape_suffix(root_trace.calls) if root_trace else ""
-    print(f"model: {root['typeName']}{_details_suffix(root['details'])}{root_shapes}")
-    expanded_node_ids = {root["id"]}
+    print(f"model: {root.type_name}{_details_suffix(_thaw(root.details))}{root_shapes}")
+    expanded_node_ids = {root.id}
 
     def walk(node_id: str, prefix: str) -> None:
         child_ids = children.get(node_id, [])
@@ -231,19 +234,19 @@ def _print_tree(payload: Mapping[str, Any], module_traces=()) -> None:
             shape_suffix = _module_shape_suffix(trace.calls) if trace else ""
             if child_id in expanded_node_ids:
                 print(
-                    f"{prefix}{branch}{child['path'].split('.')[-1]}: "
-                    f"{child['typeName']} [reference]"
+                    f"{prefix}{branch}{child.path.split('.')[-1]}: "
+                    f"{child.type_name} [reference]"
                 )
                 continue
             expanded_node_ids.add(child_id)
             print(
-                f"{prefix}{branch}{child['path'].split('.')[-1]}: "
-                f"{child['typeName']}{_details_suffix(child['details'])}"
+                f"{prefix}{branch}{child.path.split('.')[-1]}: "
+                f"{child.type_name}{_details_suffix(_thaw(child.details))}"
                 f"{shape_suffix}"
             )
             walk(child_id, next_prefix)
 
-    walk(root["id"], "")
+    walk(root.id, "")
 
 
 class _MethodTreeRenderer:
@@ -467,7 +470,6 @@ def _render_json_inspection(
 def _render_text_inspection(
     resolved: _ResolvedInspection,
     execution: _InspectionExecution,
-    payload: Mapping[str, Any],
 ) -> None:
     print("=" * 100)
     print(resolved.preset.name)
@@ -481,7 +483,9 @@ def _render_text_inspection(
             f"dataset={trace.dataset}, task={trace.experiment_task}, "
             f"batch={trace.batch_size}, mode=eval/no_grad"
         )
-    _print_tree(payload, trace.modules if trace is not None else ())
+    _print_tree(
+        execution.result.nodes, execution.result.edges, trace.modules if trace else ()
+    )
     if trace is not None and resolved.shape_trace == "variables":
         print()
         _print_method_tree(trace.methods)
@@ -491,11 +495,10 @@ def run_inspection(argv: Sequence[str]) -> int:
     try:
         resolved = _resolve_inspection_request(argv)
         execution = _execute_inspection(resolved)
-        payload = _execution_payload(execution)
         if resolved.output_format == "json":
-            _render_json_inspection(payload, resolved.request)
+            _render_json_inspection(_execution_payload(execution), resolved.request)
         else:
-            _render_text_inspection(resolved, execution, payload)
+            _render_text_inspection(resolved, execution)
         return 0
     except InspectionError as exc:
         print(str(exc), file=sys.stderr)
