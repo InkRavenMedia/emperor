@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -228,6 +229,35 @@ class NeuronClusterConfig(ConfigBase):
     sequence_routing_mode: NeuronSequenceRoutingOptions | None = optional_field(
         "Route whole encoder sequences in coordinate order or by learned terminals."
     )
+    routing_balance_loss_weight: float | None = optional_field(
+        "Weight of the auxiliary loss that balances learned routing across neurons. "
+        "Omitted or zero disables the loss."
+    )
+
+    @staticmethod
+    def validate_routing_balance_loss_weight(
+        weight: float | None,
+        mode: NeuronSequenceRoutingOptions | None,
+        *,
+        has_routing_tree: bool = False,
+    ) -> None:
+        if weight is None:
+            return
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+            raise TypeError("routing_balance_loss_weight must be a number.")
+        if not math.isfinite(weight) or weight < 0:
+            raise ValueError(
+                "routing_balance_loss_weight must be finite and non-negative."
+            )
+        if weight > 0 and mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+            raise ValueError(
+                "Positive routing_balance_loss_weight requires learned routing."
+            )
+        if weight > 0 and has_routing_tree:
+            raise ValueError(
+                "Positive routing_balance_loss_weight requires a flat terminal router. "
+                "Set routing_tree_config to None or routing_balance_loss_weight to zero."
+            )
 
     def _registry_owner(self) -> type:
         from emperor.neuron._cluster.model import NeuronCluster

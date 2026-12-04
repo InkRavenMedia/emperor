@@ -110,7 +110,9 @@ class SequenceRouting:
     ) -> tuple[TransformerEncoderLayerState, list[NeuronClusterTraceStep]]:
         tokens = SequenceTokens.from_state(state)
         history = [tokens] if self.history_enabled else []
-        probabilities, coords, loss = self.routing.route_entry_input(tokens.summary())
+        probabilities, coords, loss = self.routing.route_entry_input(
+            tokens.summary(), observe_routes=context.observe_routes
+        )
         if state.loss is not None:
             loss = loss + state.loss
         active = torch.ones(
@@ -154,7 +156,9 @@ class SequenceRouting:
                 halting_state=None,
                 loss=loss,
             )
-            routes = self.routing.collect_routes(route_state, active)
+            routes = self.routing.collect_routes(
+                route_state, active, observe_routes=context.observe_routes
+            )
             probabilities, coords, loss = (
                 routes.probabilities,
                 routes.coordinates,
@@ -164,7 +168,7 @@ class SequenceRouting:
         tokens, ponder = halting.finish(tokens, raw, escaped)
         if ponder is not None:
             loss = loss + ponder
-        return replace(tokens.state(), loss=loss), steps
+        return replace(tokens.state(), loss=context.add_routing_loss(loss)), steps
 
     def _visit(
         self,

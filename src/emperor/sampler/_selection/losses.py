@@ -116,10 +116,12 @@ class SwitchLoss(AuxiliaryLossBase):
             return
         self._is_valid_input(probabilities, self)
         self._is_valid_input(gates, self)
-        probability = torch.sum(probabilities, dim=0)
-        self._accumulate("probability_accumulation", probability)
-        frequency = torch.sum((gates > 0).float(), dim=0)
-        self._accumulate("frequency_accumulation", frequency)
+        self.accumulate_totals(probabilities.sum(dim=0), (gates > 0).float().sum(dim=0))
+
+    def accumulate_totals(self, probability_mass: Tensor, visits: Tensor) -> None:
+        """Accumulate statistics already indexed by their common destinations."""
+        self._accumulate("probability_accumulation", probability_mass)
+        self._accumulate("frequency_accumulation", visits)
 
     def _compute_loss(self) -> Tensor:
         self._is_accumulation_none(self.probability_accumulation)
