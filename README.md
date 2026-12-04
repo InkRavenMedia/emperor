@@ -361,6 +361,11 @@ mise run experiment -- \
 This run builds the `baseline` preset, trains it on `mnist` for one epoch,
 and may download the dataset on first use.
 
+To train on MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and SVHN together,
+replace `--datasets mnist` with `--experiment-task mixed-image-classification`.
+All image-classification packages accept this task, including the linear, MLP-Mixer,
+and ViT families. [Mixed-image experiment guide](src/emperor/experiments/classifier/mixed-image-classification.md)
+
 To train the decoder-only GPT baseline from scratch for one WikiText-2 epoch:
 
 ```bash
@@ -388,8 +393,9 @@ mise run experiment -- \
 ```
 
 `NUM_EPOCHS` is the total target, not the number of additional epochs.
-Continuation requires one preset and one explicitly selected dataset; it
-cannot be combined with grid or random search.
+Continuation requires one preset and one dataset. The mixed and joint image
+tasks can select their default bundle automatically. Grid and random searches
+start new runs.
 
 Use a trusted local checkpoint with the same model, preset, dataset, and a
 compatible configuration. When checkpointing is enabled, `last.ckpt` contains
