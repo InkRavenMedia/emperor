@@ -878,6 +878,7 @@ modules = [
 status = "pending"
 focused_tests = [
   "tests/model_packages/vit/test_joint_image_classification.py",
+  "tests/model_packages/vit/test_mixed_image_data.py",
   "tests/model_packages/test_bert_masked_words.py",
   "tests/unit/test_wikitext_hierarchical.py",
   "tests/unit/test_dataset*.py",
@@ -914,6 +915,7 @@ modules = [
   "src/emperor/datasets/image/classification/_cifar_100.py",
   "src/emperor/datasets/image/classification/_fashion_mnist.py",
   "src/emperor/datasets/image/classification/_joint.py",
+  "src/emperor/datasets/image/classification/_mixed.py",
   "src/emperor/datasets/image/classification/_mnist.py",
   "src/emperor/datasets/image/classification/_svhn.py",
   "src/emperor/datasets/image/detection/__init__.py",

@@ -1,0 +1,193 @@
+import torch
+from PIL import Image
+
+from emperor.datasets.image.classification import (
+    JointImageClassificationWithSVHN,
+    MixedImageClassification,
+)
+from tests.support.dataset_metadata import (
+    _OfflineVisionDataset,
+    offline_dataset_metadata,
+)
+
+
+def test_mixed_samples_and_full_pass_splits(tmp_path):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=29) as data:
+        data.batch_size = 13
+        data.setup()
+        assert tuple(data.sources) == (
+            "mnist",
+            "fashion-mnist",
+            "cifar10",
+            "cifar100",
+            "svhn",
+        )
+        assert data.resolved_metadata.num_classes == 105
+        for split, loader in (
+            (data.train, data.train_dataloader()),
+            (data.val, data.val_dataloader()),
+            (data.test, data.test_dataloader()),
+        ):
+            schedule = list(loader.sampler)
+            assert sorted(i for batch in schedule for i in batch) == list(
+                range(len(split))
+            )
+            for indices, batch in zip(schedule, loader, strict=True):
+                images, dataset_ids, labels = batch
+                assert images.shape == (len(indices), 3, 32, 32)
+                assert dataset_ids.dtype == labels.dtype == torch.long
+                for position, index in enumerate(indices):
+                    image, dataset_id, label = split[index]
+                    torch.testing.assert_close(image, images[position])
+                    assert dataset_id == dataset_ids[position].item()
+                    assert label == labels[position].item()
+            # The first sample from each source keeps its local class label.
+            for dataset_id, start in enumerate([0, *split.cumulative_sizes[:-1]]):
+                image, source_id, label = split[start]
+                source_image, source_label = split.datasets[dataset_id].images[0]
+                assert (source_id, label) == (dataset_id, source_label)
+                torch.testing.assert_close(image, source_image)
+        _, first_sources, _ = next(iter(data.train_dataloader()))
+        assert first_sources.unique().numel() > 1
+        digit_image, _, _ = data.train[0]
+        torch.testing.assert_close(digit_image[0], digit_image[2])
+        assert (digit_image[..., :2, :] == -1).all()
+        assert data.train.datasets[-1].images.datasets[-1].split == "extra"
+        assert data.test.datasets[-1].images.split == "test"
+
+
+def test_raw_image_preprocessing_matches_all_sources_and_stages(tmp_path, monkeypatch):
+    gray = Image.new("L", (28, 28), 0)
+    gray.putpixel((3, 5), 255)
+    gray_on_rgb = Image.new("RGB", (32, 32))
+    gray_on_rgb.paste(gray.convert("RGB"), (2, 2))
+    rgb = gray_on_rgb.copy()
+    rgb.putpixel((1, 0), (0, 128, 255))
+
+    preprocess = MixedImageClassification.preprocess_image
+    expected_gray = preprocess(gray)
+    expected_rgb = preprocess(rgb)
+    torch.testing.assert_close(expected_gray, preprocess(gray_on_rgb), rtol=0, atol=0)
+    assert (expected_gray[:, 7, 5] == 1).all()
+    assert (expected_gray[:, :2, :] == -1).all()
+    torch.testing.assert_close(expected_rgb[:, 0, 1], torch.tensor([-1, 1 / 255, 1]))
+
+    def sample(self, index):
+        image = gray if self.spec.mode == "L" else rgb
+        return self.transform(image), index % self.spec.num_classes
+
+    monkeypatch.setattr(_OfflineVisionDataset, "__getitem__", sample)
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=5) as data:
+        data.setup()
+        for split in (data.train, data.val, data.test):
+            for start in [0, *split.cumulative_sizes[:-1]]:
+                image, source_id, _ = split[start]
+                expected = expected_gray if source_id < 2 else expected_rgb
+                torch.testing.assert_close(image, expected, rtol=0, atol=0)
+        svhn_extra = data.train.datasets[-1].images.datasets[-1]
+        torch.testing.assert_close(svhn_extra[0][0], expected_rgb, rtol=0, atol=0)
+
+    with offline_dataset_metadata(
+        JointImageClassificationWithSVHN, tmp_path, seed=5
+    ) as legacy:
+        legacy.setup("test")
+        for name, mean, std in (
+            ("mnist", 0.1307, 0.3081),
+            ("fashion-mnist", 0.2860, 0.3530),
+        ):
+            image, _ = legacy.test.splits[name][0]
+            assert torch.allclose(image[:, :2, :], torch.tensor(-mean / std))
+
+
+def test_evaluation_cycles_sources_until_each_split_is_exhausted(tmp_path):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=29) as data:
+        # Six crosses the boundary between two rounds of the five sources.
+        data.batch_size = 6
+        data.setup()
+        for split, loader in (
+            (data.val, data.val_dataloader()),
+            (data.test, data.test_dataloader()),
+        ):
+            draws = [index for batch in loader.sampler for index in batch]
+            assert draws[:5] == [0, *split.cumulative_sizes[:-1]]
+            loader.sampler.set_epoch(3)
+            assert draws == [index for batch in loader.sampler for index in batch]
+            source_ids = [
+                source for _, sources, _ in loader for source in sources.tolist()
+            ]
+            if split is data.val:
+                # The fixture has 2 MNIST validation images and 4 from each other source.
+                assert source_ids == list(range(5)) * 2 + [1, 2, 3, 4] * 2
+            else:
+                assert source_ids == list(range(5)) * 12
+
+
+def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path):
+    with offline_dataset_metadata(
+        MixedImageClassification, tmp_path, seed=None
+    ) as data:
+        data.setup("fit")
+        sampler = data.train_dataloader().sampler
+        first = list(sampler)
+        sampler.set_epoch(1)
+        second = list(sampler)
+        assert first != second
+        resumed = MixedImageClassification(batch_size=data.batch_size)
+        resumed.root = data.root
+        resumed.setup("fit")
+        resumed.load_state_dict(data.state_dict())
+        assert [source.images.indices for source in data.val.datasets] == [
+            source.images.indices for source in resumed.val.datasets
+        ]
+        restored_sampler = resumed.train_dataloader().sampler
+        restored_sampler.set_epoch(1)
+        assert list(restored_sampler) == second
+
+
+def test_training_loader_restores_delivered_batches_with_prefetch(tmp_path):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=3) as data:
+        data.batch_size = 13
+        data.num_workers = 2
+        data.setup("fit")
+        loader = data.train_dataloader()
+        loader.sampler.set_epoch(2)
+        iterator = iter(loader)
+        next(iterator)
+        next(iterator)
+        state = loader.state_dict()
+        expected = list(iterator)
+        assert len(expected) == len(loader) - 2
+
+        resumed = data.train_dataloader()
+        resumed.load_state_dict(state)
+        assert len(resumed) == len(loader)
+        for actual, original in zip(resumed, expected, strict=True):
+            torch.testing.assert_close(actual, original, rtol=0, atol=0)
+
+        # A checkpoint at an epoch boundary starts the next epoch at its first sample.
+        completed_epoch = resumed.state_dict()
+        resumed = data.train_dataloader()
+        resumed.load_state_dict(completed_epoch)
+        resumed.sampler.set_epoch(3)
+        loader.sampler.set_epoch(3)
+        for actual, original in zip(resumed, loader, strict=True):
+            torch.testing.assert_close(actual, original, rtol=0, atol=0)
+
+
+def test_distributed_global_batches_cover_the_tail_once(tmp_path, monkeypatch):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=3) as data:
+        data.batch_size = 7
+        data.setup("validate")
+        global_batches = list(data.val_dataloader().sampler)
+        monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+        monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 5)
+        for rank in range(5):
+            monkeypatch.setattr(torch.distributed, "get_rank", lambda rank=rank: rank)
+            loader = data.val_dataloader()
+            for indices, shard, (images, sources, labels) in zip(
+                global_batches, loader.sampler, loader, strict=True
+            ):
+                assert list(shard) == list(indices[rank::5])
+                assert images.shape == (len(shard), 3, 32, 32)
+                assert sources.shape == labels.shape == (len(shard),)
+        assert len(global_batches[-1]) < 5

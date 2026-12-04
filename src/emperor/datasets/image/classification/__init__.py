@@ -8,6 +8,7 @@ from emperor.datasets.image.classification._joint import (
     JointImageClassification,
     JointImageClassificationWithSVHN,
 )
+from emperor.datasets.image.classification._mixed import MixedImageClassification
 from emperor.datasets.image.classification._mnist import Mnist
 
 __all__ = (
@@ -18,4 +19,5 @@ __all__ = (
     "JointImageBatch",
     "JointImageClassification",
     "JointImageClassificationWithSVHN",
+    "MixedImageClassification",
 )
