@@ -11,6 +11,7 @@ from emperor.datasets.image.classification import (
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import configuration_schema
 from models.catalog import model_package
+from models.project_cli.main import run_experiment
 from tests.model_packages.test_soft_moe_cli import cli_values
 
 
@@ -107,6 +108,41 @@ def test_mixed_default_output():
     head = mixed.experiment_config.output_config
     assert head.output_dim == 105
     assert head.adaptive_augmentation_config.weight_config.num_experts == 12
+
+
+def test_print_model_reports_both_score_groups_and_constructed_banks(capsys):
+    assert (
+        run_experiment(
+            [
+                "--model-type",
+                "vit",
+                "--model",
+                "expert_linear_adaptive",
+                "--experiment-task",
+                "mixed-image-classification",
+                "--preset",
+                "baseline",
+                "--print-model",
+                "--config",
+                "--weight-option-flag",
+                "true",
+                "--weight-option",
+                "MatrixWeightsMixtureConfig",
+                "--weight-mixture-num-experts",
+                "64",
+                "--output-weight-mixture-num-experts",
+                "12",
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert (
+        "model: MixedImageClassifier [outputs=5 dataset + 100 local class logits]"
+        in printed
+    )
+    assert "MatrixWeightsMixture [32->32, bank=64 (64 x 32 x 32)]" in printed
+    assert "MatrixWeightsMixture [32->105, bank=12 (12 x 32 x 105)]" in printed
 
 
 @pytest.mark.parametrize("dataset", [JointImageClassificationWithSVHN, Cifar10])

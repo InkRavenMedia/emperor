@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from emperor.experiments import ExperimentTask
 from model_runtime.inspection import (
     GraphEdge,
     GraphNode,
+    InspectionCaptureLimits,
     InspectionError,
     InspectionRequest,
     InspectionResult,
@@ -26,6 +28,21 @@ from models.catalog import model_id_from_parts, model_package
 from models.config_overrides import (
     add_config_override_arguments,
     extract_config_overrides,
+)
+
+# The 64/12 expert-adaptive ViT baseline has 57,657 registered modules. Its full Python trace
+# examines millions of local values for tensor shapes.
+_MIXED_IMAGE_PRINT_LIMITS = InspectionCaptureLimits(
+    maximum_graph_modules=65_536,
+    maximum_graph_relationships=65_536,
+    maximum_graph_nodes=65_536,
+    maximum_graph_edges=65_536,
+    maximum_module_calls=32_768,
+    maximum_methods=262_144,
+    maximum_trace_events=1_048_576,
+    maximum_variable_events=131_072,
+    maximum_tensor_observations=12_582_912,
+    maximum_output_bytes=256 * 1024**2,
 )
 
 
@@ -161,6 +178,13 @@ def _details_suffix(details: Mapping[str, Any]) -> str:
         pieces.append(f"halting={'enabled' if details['halting'] else 'off'}")
     if "dims" in details:
         pieces.append(str(details["dims"]).replace(" -> ", "->"))
+    if "datasetLogitCount" in details and "localClassLogitCount" in details:
+        pieces.append(
+            f"outputs={details['datasetLogitCount']} dataset + "
+            f"{details['localClassLogitCount']} local class logits"
+        )
+    if "numExperts" in details and "parameterBankShape" in details:
+        pieces.append(f"bank={details['numExperts']} ({details['parameterBankShape']})")
     if "dropout" in details:
         pieces.append(f"dropout={details['dropout']}")
     if "activation" in details:
@@ -415,6 +439,11 @@ def _resolve_inspection_request(argv: Sequence[str]) -> _ResolvedInspection:
         preset=package.preset_name(preset),
         dataset=dataset.__name__,
         experiment_task=package.task_name(experiment_task),
+        capture_limits=(
+            _MIXED_IMAGE_PRINT_LIMITS
+            if experiment_task is ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+            else InspectionCaptureLimits()
+        ),
         overrides=validate_typed_overrides(
             package,
             overrides,
