@@ -8,6 +8,7 @@ import {
   type ScalarYScale,
 } from "@/lib/echarts/scalar-options";
 import { formatRunLabel } from "@/features/workbench/state/logs/logs-selectors";
+import { mixedImageCurve } from "@/features/workbench/state/logs/mixed-image-plots";
 import {
   LazyLogScalarChartFrame,
   LogScalarChartCard,
@@ -35,6 +36,7 @@ type SharedScalarChartProps = {
 
 type LogScalarChartProps = SharedScalarChartProps & {
   tag: string;
+  title?: string;
   onVisible?: (tag: string) => void;
 };
 
@@ -44,6 +46,8 @@ type LogTrainValidationScalarChartProps = SharedScalarChartProps & {
   validationTag: string;
   onVisible?: (suffix: string) => void;
 };
+
+const runLineStyles = ["solid", "dashed", "dotted"] as const;
 
 export type TrainValidationScalarLine = LogScalarCardLine & {
   tag: string;
@@ -122,7 +126,7 @@ export function buildTrainValidationScalarLines({
 }
 
 export function LazyLogScalarChart(props: LogScalarChartProps) {
-  const chartLabel = `${props.tag} scalar chart`;
+  const chartLabel = `${props.title ?? props.tag} scalar chart`;
   return (
     <LazyLogScalarChartFrame
       visibilityKey={props.tag}
@@ -165,6 +169,7 @@ export function LazyLogTrainValidationScalarChart(
 
 export function LogScalarChart({
   tag,
+  title = tag,
   series,
   runsById,
   checkpointsByRunId,
@@ -182,42 +187,50 @@ export function LogScalarChart({
     () =>
       series.map((entry) => {
         const run = runsById.get(entry.runId);
+        const runLabel = run ? formatRunLabel(run) : entry.runId;
+        const curve = mixedImageCurve(entry.tag);
+        const comparingRuns = curve && runOrder.length > 1;
+        const name = comparingRuns ? `${curve.label} · ${runLabel}` : curve?.label ?? runLabel;
+        const runPosition = runIndex.get(entry.runId) ?? 0;
         return {
-          id: entry.runId,
+          id: curve ? `${entry.runId}::${entry.tag}` : entry.runId,
           runId: entry.runId,
-          name: run ? formatRunLabel(run) : entry.runId,
-          color: colorForRunIndex(runIndex, entry.runId),
+          name,
+          color: curve ? scalarSeriesColors[curve.index] : colorForRunIndex(runIndex, entry.runId),
+          lineStyle: comparingRuns ? { type: runLineStyles[runPosition % runLineStyles.length] } : undefined,
           points: entry.points,
         };
       }),
-    [runIndex, runsById, series],
+    [runIndex, runOrder.length, runsById, series],
   );
   const legendEntries = useMemo<LogScalarLegendEntry[]>(
     () =>
-      series.flatMap((entry) => {
-        const run = runsById.get(entry.runId);
+      lines.flatMap((line) => {
+        const run = runsById.get(line.runId);
         if (!run) {
           return [];
         }
         return [
           {
-            id: entry.runId,
-            runId: entry.runId,
-            label: formatRunLabel(run),
-            color: colorForRunIndex(runIndex, entry.runId),
-            latest: entry.points.at(-1),
-            marker: { kind: "dot" as const },
+            id: line.id,
+            runId: line.runId,
+            label: line.name,
+            color: line.color,
+            latest: line.points.at(-1),
+            marker: line.lineStyle?.type
+              ? { kind: "line" as const, style: line.lineStyle.type }
+              : { kind: "dot" as const },
           },
         ];
       }),
-    [runIndex, runsById, series],
+    [lines, runsById],
   );
 
   return (
     <LogScalarChartCard
-      title={tag}
+      title={title}
       infoMetricKey={tag}
-      chartLabel={`${tag} scalar chart`}
+      chartLabel={`${title} scalar chart`}
       summarySeries={series}
       lines={lines}
       legendEntries={legendEntries}
