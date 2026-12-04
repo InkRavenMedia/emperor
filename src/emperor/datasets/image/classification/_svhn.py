@@ -18,10 +18,13 @@ class SVHN(DataModule):
         self,
         batch_size,
         resize=(32, 32),
+        *,
+        image_transform=None,
     ):
         super().__init__()
         self.batch_size = batch_size
         self.resize = resize
+        self.image_transform = image_transform
 
     def prepare_data(self) -> None:
         datasets.SVHN(root=self.root, split="train", download=True)
@@ -38,7 +41,7 @@ class SVHN(DataModule):
         return datasets.SVHN(
             root=self.root,
             split=split,
-            transform=self._transforms(),
+            transform=self.image_transform or self._transforms(),
         )
 
     def _transforms(self) -> Compose:
@@ -67,8 +70,10 @@ class SVHN(DataModule):
 
 
 class _JointSVHN(SVHN):
-    def __init__(self, batch_size: int, seed: int | None = None) -> None:
-        super().__init__(batch_size)
+    def __init__(
+        self, batch_size: int, seed: int | None = None, *, image_transform=None
+    ) -> None:
+        super().__init__(batch_size, image_transform=image_transform)
         self.seed = seed
 
     def prepare_data(self) -> None:

@@ -51,10 +51,10 @@ class _SourceBatches(Dataset):
         return JointImageBatch(images, labels, name)
 
 
-class _JointBatchSampler(DistributedSampler):
-    """Draw uniformly among nonempty sources. Lightning sets the epoch on this sampler."""
+class _GlobalBatchSampler(DistributedSampler):
+    """Split each global draw across ranks and let Lightning set the epoch."""
 
-    def __init__(self, data: _SourceBatches, batch_size: int, shuffle: bool, seed: int):
+    def __init__(self, data: Dataset, batch_size: int, shuffle: bool, seed: int):
         distributed = torch.distributed.is_initialized()
         super().__init__(
             data,
@@ -63,9 +63,15 @@ class _JointBatchSampler(DistributedSampler):
             shuffle=shuffle,
             seed=seed,
         )
-        self.sizes = data.sizes
-        # Split each draw across ranks so the epoch schedule also replays across device counts.
         self.global_batch_size = batch_size
+
+
+class _JointBatchSampler(_GlobalBatchSampler):
+    """Draw uniformly among nonempty sources."""
+
+    def __init__(self, data: _SourceBatches, batch_size: int, shuffle: bool, seed: int):
+        super().__init__(data, batch_size, shuffle, seed)
+        self.sizes = data.sizes
 
     def __len__(self) -> int:
         return sum(
@@ -107,6 +113,9 @@ class JointImageClassification(DataModule):
     flattened_input_dim = num_channels * default_height * default_width
     # Upper bound for the package's scalar output-dimension metadata.
     num_classes = max(source.num_classes for source in sources.values())
+    _split_type = _SourceBatches
+    _sampler_type = _JointBatchSampler
+    _train_loader_type = DataLoader
 
     def __init__(self, batch_size: int, seed: int | None = None):
         super().__init__()
@@ -121,9 +130,11 @@ class JointImageClassification(DataModule):
             flattened_input_dim=self.flattened_input_dim, num_classes=self.num_classes
         )
 
-    def _source(self, source_type, seed):
+    def _source(self, source_type, seed, **source_options):
         padding = {"padding": 2} if source_type.num_channels == 1 else {}
-        source = source_type(batch_size=self.batch_size, seed=seed, **padding)
+        source = source_type(
+            batch_size=self.batch_size, seed=seed, **padding, **source_options
+        )
         source.root = self.root
         return source
 
@@ -163,7 +174,7 @@ class JointImageClassification(DataModule):
             for name in names:
                 splits[name][dataset_id] = getattr(source, name)
         for name in names:
-            setattr(self, name, _SourceBatches(splits[name]))
+            setattr(self, name, self._split_type(splits[name]))
 
     def _setup_fit(self) -> None:
         self._setup_splits("fit", "train", "val")
@@ -174,11 +185,12 @@ class JointImageClassification(DataModule):
     def _setup_test(self) -> None:
         self._setup_splits("test", "test")
 
-    def _loader(self, split: _SourceBatches, shuffle: bool) -> DataLoader:
-        return DataLoader(
+    def _loader(self, split: Dataset, shuffle: bool) -> DataLoader:
+        loader_type = self._train_loader_type if shuffle else DataLoader
+        return loader_type(
             split,
             batch_size=None,
-            sampler=_JointBatchSampler(
+            sampler=self._sampler_type(
                 split, self.batch_size, shuffle, self._seed_for_run()
             ),
             num_workers=self.num_workers,
