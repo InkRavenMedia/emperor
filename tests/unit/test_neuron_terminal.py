@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import torch
 from torch import Tensor
 
@@ -6,6 +8,38 @@ from unit.test_neuron import FourFieldOnlySampler, NeuronTestCase
 
 
 class TestTerminal(NeuronTestCase):
+    def test_observer_receives_same_single_router_decision_for_all_top_k_modes(self):
+        total = self.terminal_total_connections()
+        for top_k in (1, 2, total):
+            with self.subTest(top_k=top_k):
+                model = self.terminal_config(
+                    sampler_config=self.sampler_config(num_experts=total, top_k=top_k)
+                ).build()
+                inputs = torch.randn(2, self.input_dim, requires_grad=True)
+                router_hook = Mock(return_value=None)
+                model.sampler.router.register_forward_hook(router_hook)
+                observer = Mock()
+                _, _, selected, _ = model(inputs, observe_routes=observer)
+                router_hook.assert_called_once()
+                observer.assert_called_once()
+                logits, candidates, choices = observer.call_args.args
+                self.assertIs(logits, router_hook.call_args.args[2].hidden)
+                self.assertIs(choices, selected)
+                torch.testing.assert_close(candidates, model.neuron_connections)
+                if top_k == total:
+                    expected = candidates.expand(2, -1, -1)
+                else:
+                    expected = candidates[logits.topk(top_k, dim=1).indices]
+                torch.testing.assert_close(choices, expected)
+                logits[:, 0].sum().backward()
+                self.assertIsNotNone(inputs.grad)
+
+    def test_observation_rejects_sampler_without_dense_scores(self):
+        model = self.terminal_config().build()
+        model.sampler = FourFieldOnlySampler(indices=[0], probabilities=[1.0])
+        with self.assertRaisesRegex(ValueError, "dense routing logits"):
+            model(torch.randn(1, self.input_dim), observe_routes=lambda *_: None)
+
     def test_initializes_connection_math(self):
         model = self.terminal_config().build()
 
