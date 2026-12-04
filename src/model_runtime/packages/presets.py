@@ -384,6 +384,8 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
 class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
     """Apply the shared mixed-image readout to an image package's native backbone."""
 
+    _supports_mixed_output_scorer_depth = False
+
     def _build_for_dataset(
         self,
         dataset: type[Any],
@@ -397,11 +399,19 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
             "output_weight_mixture_num_experts",
             MixedImageClassifierConfig.DEFAULT_NUM_EXPERTS,
         )
+        scorer_num_layers = MixedImageClassifierConfig.DEFAULT_SCORER_NUM_LAYERS
+        if self._supports_mixed_output_scorer_depth:
+            scorer_num_layers = values.pop(
+                "output_weight_mixture_scorer_num_layers", scorer_num_layers
+            )
         if issubclass(dataset, MixedImageClassification):
             return MixedImageClassifierConfig.from_backbone(
-                build(**values), num_experts=bank_size
+                build(**values),
+                num_experts=bank_size,
+                scorer_num_layers=scorer_num_layers,
             )
         MixedImageClassifierConfig.validate_bank_size(bank_size)
+        MixedImageClassifierConfig.validate_scorer_depth(scorer_num_layers)
         return super()._build_for_dataset(dataset, values, build)
 
 

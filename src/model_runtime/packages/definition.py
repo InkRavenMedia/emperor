@@ -170,13 +170,19 @@ class ModelPackage:
         if runtime_values:
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
             # The mixed task builds its output projection after binding the backbone.
-            if (
-                "output_weight_mixture_num_experts" in runtime_values
-                and "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS"
-                in self.runtime_defaults_spec.supported_keys
-            ):
-                runtime_values = dict(runtime_values)
-                runtime_values.pop("output_weight_mixture_num_experts")
+            mixed_output_keys = {
+                key
+                for key in (
+                    "output_weight_mixture_num_experts",
+                    "output_weight_mixture_scorer_num_layers",
+                )
+                if key.upper() in self.runtime_defaults_spec.supported_keys
+            }
+            runtime_values = {
+                key: value
+                for key, value in runtime_values.items()
+                if key not in mixed_output_keys
+            }
         runtime = self._adapter.bind_runtime_defaults(runtime_values)
         if type(runtime) is not self.runtime_options_type:
             raise TypeError(

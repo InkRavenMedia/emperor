@@ -108,7 +108,11 @@ _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
-    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
+    positive_runtime_fields(
+        "HIDDEN_DIM",
+        "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS",
+        "OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS",
+    )
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
 BATCH_SIZE: Annotated[int, _general] = 64
@@ -2818,6 +2822,7 @@ FF_GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _ff_grouping] = None
 
 _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
+OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS: Annotated[int, _mixed_output] = 1
 
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
@@ -2840,6 +2845,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "INPUT_DIM",
     "OUTPUT_DIM",
     "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS",
+    "OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS",
     "BATCH_SIZE",
     "LEARNING_RATE",
     "NUM_EPOCHS",

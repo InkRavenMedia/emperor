@@ -8,6 +8,7 @@ from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
     MixedImageClassification,
 )
+from emperor.layers import ActivationOptions, LayerNormPositionOptions
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import configuration_schema
 from models.catalog import model_package
@@ -30,8 +31,12 @@ def test_language_packages_reject_the_mixed_image_task(name):
         )
 
 
-@pytest.mark.parametrize("output_bank_size", [12, 3])
-def test_mixed_projection_uses_independent_image_conditioned_matrices(output_bank_size):
+@pytest.mark.parametrize(
+    ("output_bank_size", "scorer_depth"), [(12, 1), (3, 1), (4, 3)]
+)
+def test_mixed_projection_uses_independent_image_conditioned_matrices(
+    output_bank_size, scorer_depth
+):
     torch.manual_seed(29)
     package = model_package("vit/expert_linear_adaptive")
     options = cli_values(
@@ -45,6 +50,8 @@ def test_mixed_projection_uses_independent_image_conditioned_matrices(output_ban
             "64",
             "--output-weight-mixture-num-experts",
             str(output_bank_size),
+            "--output-weight-mixture-scorer-num-layers",
+            str(scorer_depth),
             "--image-patch-size",
             "16",
             "--stack-num-layers",
@@ -63,6 +70,15 @@ def test_mixed_projection_uses_independent_image_conditioned_matrices(output_ban
         config.hidden_dim,
         105,
     )
+    width = config.hidden_dim
+    scorer = list(output_mixture.model.layers)
+    dimensions = [(width, width)] * (scorer_depth - 1) + [(width, output_bank_size)]
+    assert [(layer.input_dim, layer.output_dim) for layer in scorer] == dimensions
+    for layer in scorer[:-1]:
+        assert layer.cfg.activation is ActivationOptions.GELU
+        assert layer.cfg.layer_norm_position is LayerNormPositionOptions.BEFORE
+    assert scorer[-1].cfg.activation is ActivationOptions.DISABLED
+    assert scorer[-1].layer_model_config.bias_flag is (scorer_depth == 1)
     encoder_banks = [
         module
         for module in model.encoder.transformer.modules()
@@ -108,6 +124,7 @@ def test_mixed_default_output():
     head = mixed.experiment_config.output_config
     assert head.output_dim == 105
     assert head.adaptive_augmentation_config.weight_config.num_experts == 12
+    assert head.adaptive_augmentation_config.weight_config.model_config.num_layers == 1
 
 
 def test_print_model_reports_both_score_groups_and_constructed_banks(capsys):
@@ -156,11 +173,17 @@ def test_legacy_config_replay_keeps_plain_output(dataset, saved_count):
             "false",
             "--output-weight-mixture-num-experts",
             str(saved_count),
+            "--output-weight-mixture-scorer-num-layers",
+            "3",
         ],
     )
     legacy = package.build_configuration(dataset=dataset, config_overrides=options)
     assert type(legacy.experiment_config.output_config) is LinearLayerConfig
     assert legacy.experiment_config.output_config.bias_flag is False
+    assert (
+        package.bind_runtime_defaults({"output_weight_mixture_scorer_num_layers": 3})
+        == package.bind_runtime_defaults()
+    )
     mixed = package.build_configuration(
         dataset=MixedImageClassification, config_overrides=options
     )
@@ -168,4 +191,8 @@ def test_legacy_config_replay_keeps_plain_output(dataset, saved_count):
     assert mixed_head.bias_flag is False
     assert (
         mixed_head.adaptive_augmentation_config.weight_config.num_experts == saved_count
+    )
+    assert (
+        mixed_head.adaptive_augmentation_config.weight_config.model_config.num_layers
+        == 3
     )

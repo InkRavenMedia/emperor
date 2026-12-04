@@ -20,10 +20,12 @@ from emperor.datasets.image.classification import MixedImageClassification
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.layers import (
     ActivationOptions,
+    AdditiveResidualConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
+    NormalizationOptions,
 )
 from emperor.linears import LinearLayerConfig
 
@@ -33,6 +35,7 @@ class MixedImageClassifierConfig(ModelConfig):
     """An image backbone with a single dataset-and-class output projection."""
 
     DEFAULT_NUM_EXPERTS: ClassVar[int] = 12
+    DEFAULT_SCORER_NUM_LAYERS: ClassVar[int] = 1
 
     @staticmethod
     def validate_bank_size(num_experts: int) -> None:
@@ -41,11 +44,23 @@ class MixedImageClassifierConfig(ModelConfig):
                 "output_weight_mixture_num_experts must be a positive integer."
             )
 
+    @staticmethod
+    def validate_scorer_depth(num_layers: int) -> None:
+        if type(num_layers) is not int or num_layers < 1:
+            raise ValueError(
+                "output_weight_mixture_scorer_num_layers must be a positive integer."
+            )
+
     @classmethod
     def from_backbone(
-        cls, config: ModelConfig, num_experts: int = DEFAULT_NUM_EXPERTS
+        cls,
+        config: ModelConfig,
+        num_experts: int = DEFAULT_NUM_EXPERTS,
+        *,
+        scorer_num_layers: int = DEFAULT_SCORER_NUM_LAYERS,
     ) -> MixedImageClassifierConfig:
         cls.validate_bank_size(num_experts)
+        cls.validate_scorer_depth(scorer_num_layers)
         stages = config.experiment_config
         if stages is None or config.hidden_dim is None:
             raise ValueError(
@@ -71,12 +86,23 @@ class MixedImageClassifierConfig(ModelConfig):
             layer_norm_position=LayerNormPositionOptions.DISABLED,
             layer_model_config=LinearLayerConfig(bias_flag=True),
         )
+        scorer_layer = router_layer
+        last_layer_bias_option = LastLayerBiasOptions.DEFAULT
+        if scorer_num_layers > 1:
+            scorer_layer = replace(
+                router_layer,
+                activation=ActivationOptions.GELU,
+                layer_norm_position=LayerNormPositionOptions.BEFORE,
+                normalization=NormalizationOptions.RMS_NORM,
+                residual_config=AdditiveResidualConfig(),
+            )
+            last_layer_bias_option = LastLayerBiasOptions.DISABLED
         router = LayerStackConfig(
-            num_layers=1,
+            num_layers=scorer_num_layers,
             hidden_dim=config.hidden_dim,
             apply_output_postprocessing_flag=False,
-            last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
-            layer_config=router_layer,
+            last_layer_bias_option=last_layer_bias_option,
+            layer_config=scorer_layer,
         )
         projection = AdaptiveLinearLayerConfig(
             input_dim=config.hidden_dim,
