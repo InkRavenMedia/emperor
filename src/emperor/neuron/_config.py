@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
 from emperor.halting import HaltingConfig
-from emperor.layers import AttentionResidualConfig
+from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
 from emperor.neuron._options import (
     NeuronSequenceRoutingOptions,
     TerminalConnectionShapeOptions,
@@ -114,6 +114,10 @@ class NeuronConfig(ConfigBase):
     )
     sequence_residual_config: AttentionResidualConfig | None = optional_field(
         "Per-neuron attention residual over completed whole-sequence routing rounds."
+    )
+    sequence_compression_config: RecurrentCompressionConfig | None = optional_field(
+        "Compress each incoming sequence before the Nucleus and restore its token "
+        "positions before the Axons. Independent of compression inside the Nucleus."
     )
 
     def _registry_owner(self) -> type:

@@ -3,9 +3,11 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor._validation import ValidatorBase
+from emperor.layers import RecurrentCompressionConfig
 from emperor.neuron._axons.validation import AxonsValidator
 from emperor.neuron._terminal.validation import Validator
 from emperor.neuron._validation.common import NeuronValidationMixin
+from emperor.transformer import SequenceExpansion
 
 if TYPE_CHECKING:
     from emperor.neuron._config import NeuronConfig
@@ -16,7 +18,11 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     AXONS_VALIDATOR = AxonsValidator
     TERMINAL_VALIDATOR = Validator
 
-    OPTIONAL_FIELDS = {"coordinate_embedding_flag", "sequence_residual_config"}
+    OPTIONAL_FIELDS = {
+        "coordinate_embedding_flag",
+        "sequence_compression_config",
+        "sequence_residual_config",
+    }
 
     @classmethod
     def validate(cls, cfg: "NeuronConfig") -> None:
@@ -24,6 +30,19 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_field_types(cfg)
         cls.validate_coordinate_embedding_options(cfg)
         cls.validate_nucleus_model_dimensions(cfg)
+        compression = cfg.sequence_compression_config
+        if compression is not None:
+            if not isinstance(compression, RecurrentCompressionConfig):
+                raise TypeError(
+                    "sequence_compression_config requires RecurrentCompressionConfig."
+                )
+            if compression.input_dim not in (None, cfg.terminal_config.input_dim):
+                raise ValueError(
+                    "sequence_compression_config.input_dim must match terminal_config.input_dim."
+                )
+            SequenceExpansion.VALIDATOR.validate_fixed_token_output(
+                cfg.nucleus_config.model_config, "Neuron sequence compression"
+            )
         cls.validate_axons_memory_dimensions(cfg)
         cls.validate_terminal_composition(cfg)
 

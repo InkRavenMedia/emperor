@@ -686,6 +686,8 @@ class ClusterOptions:
     initial_x_axis_total_neurons: int | None
     initial_y_axis_total_neurons: int | None
     initial_z_axis_total_neurons: int | None
+    nucleus_compression_flag: bool = field(default=False, kw_only=True)
+    nucleus_compression_slots: int = field(default=32, kw_only=True)
     attention_residual_flag: bool
     max_steps: int
     terminal_top_k: int
@@ -704,6 +706,9 @@ class ClusterOptions:
         validation.positive_integer("x_axis_total_neurons", self.x_axis_total_neurons)
         validation.positive_integer("y_axis_total_neurons", self.y_axis_total_neurons)
         validation.positive_integer("z_axis_total_neurons", self.z_axis_total_neurons)
+        validation.positive_integer(
+            "cluster_nucleus_compression_slots", self.nucleus_compression_slots
+        )
         validation.positive_integer("max_steps", self.max_steps)
         validation.positive_integer("terminal_top_k", self.terminal_top_k)
         validation.positive_integer("halting_min_steps", self.halting_min_steps)
