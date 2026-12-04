@@ -34,6 +34,7 @@ class ClusterCapacitySettings(Protocol):
     max_steps: Final[int]
     growth_threshold: Final[int | None]
     beam_width: Final[int | None]
+    routing_balance_loss_weight: Final[float]
     growth_cooldown_steps: Final[int | None]
     max_total_growths: Final[int | None]
     growth_warmup_steps: Final[int | None]
@@ -197,6 +198,11 @@ class NeuronControlConfigFactory:
         neuron_config: NeuronConfig,
     ) -> NeuronClusterConfig:
         capacity_options = self.cluster_capacity_options
+        NeuronClusterConfig.validate_routing_balance_loss_weight(
+            capacity_options.routing_balance_loss_weight,
+            None,
+            has_routing_tree=self.terminal_options.routing_tree is not None,
+        )
         halting_config = self.__build_cluster_halting_config(hidden_dim)
         return NeuronClusterConfig(
             x_axis_total_neurons=capacity_options.x_axis_total_neurons,
@@ -214,6 +220,7 @@ class NeuronControlConfigFactory:
             entry_sampler_config=None,
             max_steps=capacity_options.max_steps,
             beam_width=capacity_options.beam_width,
+            routing_balance_loss_weight=capacity_options.routing_balance_loss_weight,
             growth_threshold=capacity_options.growth_threshold,
             growth_cooldown_steps=capacity_options.growth_cooldown_steps,
             max_total_growths=capacity_options.max_total_growths,

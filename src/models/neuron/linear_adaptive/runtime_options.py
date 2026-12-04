@@ -45,6 +45,7 @@ class NeuronClusterCapacityOptions:
     max_steps: int
     growth_threshold: int | None
     beam_width: int | None = None
+    routing_balance_loss_weight: float = field(default=0.0, kw_only=True)
     growth_cooldown_steps: int | None = None
     max_total_growths: int | None = None
     growth_warmup_steps: int | None = None

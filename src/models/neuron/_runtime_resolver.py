@@ -21,6 +21,7 @@ from emperor.neuron import TerminalRangeOptions, TerminalRoutingTreeDepthOptions
 @dataclass(frozen=True, slots=True)
 class NeuronDefaults:
     cluster_beam_width: int | None
+    cluster_routing_balance_loss_weight: float
     cluster_escape_driven_growth_flag: bool
     cluster_growth_cooldown_steps: int | None
     cluster_growth_threshold: int | None
@@ -179,6 +180,7 @@ class NeuronRuntimeResolver(ABC, Generic[_Runtime]):
         )
         max_steps = self.__read("cluster_max_steps")
         beam_width = self.__read("cluster_beam_width")
+        routing_balance_loss_weight = self.__read("cluster_routing_balance_loss_weight")
         growth_threshold = self.__read("cluster_growth_threshold")
         growth_cooldown_steps = self.__read("cluster_growth_cooldown_steps")
         max_total_growths = self.__read("cluster_max_total_growths")
@@ -197,6 +199,7 @@ class NeuronRuntimeResolver(ABC, Generic[_Runtime]):
             initial_z_axis_total_neurons=initial_z_axis_total_neurons,
             max_steps=max_steps,
             beam_width=beam_width,
+            routing_balance_loss_weight=routing_balance_loss_weight,
             growth_threshold=growth_threshold,
             growth_cooldown_steps=growth_cooldown_steps,
             max_total_growths=max_total_growths,
