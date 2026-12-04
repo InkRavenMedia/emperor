@@ -129,6 +129,37 @@ def test_cluster_defaults_to_linear_routers_and_adaptive_flag_requires_matrix_we
         CLUSTER.build_configuration(dataset=Mnist, config_overrides=options)
 
 
+def test_cluster_routing_balance_cli_reaches_the_learned_cluster():
+    defaults = CLUSTER.runtime_defaults_spec
+    assert defaults.current_value("CLUSTER_ROUTING_BALANCE_LOSS_WEIGHT") == 0.0
+    options = cli_values(
+        CLUSTER,
+        [
+            "--cluster-routing-mode",
+            "LEARNED",
+            "--cluster-routing-balance-loss-weight",
+            "0.025",
+        ],
+    )
+    configuration = CLUSTER.build_configuration(dataset=Mnist, config_overrides=options)
+    cluster = CLUSTER.build_model(configuration).transformer
+    assert cluster.cfg.routing_balance_loss_weight == 0.025
+
+
+@pytest.mark.parametrize(
+    ("mode", "weight", "message"),
+    [
+        ("SEQUENTIAL", 0.025, "requires learned routing"),
+        ("LEARNED", -0.5, "must be finite and non-negative"),
+        ("LEARNED", float("inf"), "must be finite and non-negative"),
+        ("LEARNED", float("nan"), "must be finite and non-negative"),
+    ],
+)
+def test_invalid_cluster_routing_balance_option(mode, weight, message):
+    with pytest.raises(ValueError, match=message):
+        model(cluster_routing_mode=mode, cluster_routing_balance_loss_weight=weight)
+
+
 @pytest.mark.parametrize(
     "preset",
     [

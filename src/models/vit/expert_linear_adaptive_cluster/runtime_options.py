@@ -38,7 +38,11 @@ from emperor.memory import (
     DynamicMemoryConfig,
     MemoryPositionOptions,
 )
-from emperor.neuron import NeuronSequenceRoutingOptions, TerminalRangeOptions
+from emperor.neuron import (
+    NeuronClusterConfig,
+    NeuronSequenceRoutingOptions,
+    TerminalRangeOptions,
+)
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
@@ -681,6 +685,7 @@ class RuntimeOptions(ResolvedRuntimeOptions, SequenceRecurrentOptions):
 class ClusterOptions:
     routing_mode: NeuronSequenceRoutingOptions
     adaptive_router_flag: bool = field(default=False, kw_only=True)
+    routing_balance_loss_weight: float = field(default=0.0, kw_only=True)
     x_axis_total_neurons: int
     y_axis_total_neurons: int
     z_axis_total_neurons: int
@@ -705,6 +710,9 @@ class ClusterOptions:
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         validation.positive_integer("x_axis_total_neurons", self.x_axis_total_neurons)
+        NeuronClusterConfig.validate_routing_balance_loss_weight(
+            self.routing_balance_loss_weight, self.routing_mode
+        )
         validation.positive_integer("y_axis_total_neurons", self.y_axis_total_neurons)
         validation.positive_integer("z_axis_total_neurons", self.z_axis_total_neurons)
         validation.positive_integer(
