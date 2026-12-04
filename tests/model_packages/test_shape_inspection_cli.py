@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from model_runtime.inspection import GraphEdge, GraphNode
 from models.inspection_cli import _print_tree
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -17,29 +18,35 @@ SOURCE_ROOT = REPOSITORY_ROOT / "src"
 class TestSourceModelShapeInspectionCli(unittest.TestCase):
     def test_text_tree_expands_shared_dag_nodes_only_once(self) -> None:
         layer_count = 17
-        nodes = [{"id": "root", "path": "model", "typeName": "Root", "details": {}}]
-        edges: list[dict[str, str]] = []
+
+        def node(node_id: str, type_name: str) -> GraphNode:
+            return GraphNode(
+                id=node_id,
+                type_name=type_name,
+                path=node_id,
+                description=None,
+                graph_role="architecture",
+                parameter_count=0,
+                parameter_size_bytes=0,
+                details={},
+                configuration=None,
+            )
+
+        nodes = [node("root", "Root")]
+        edges: list[GraphEdge] = []
         previous_ids = ["root"]
         for layer_index in range(layer_count):
             layer_ids = [f"layer_{layer_index}_{side}" for side in ("left", "right")]
-            nodes.extend(
-                {
-                    "id": node_id,
-                    "path": node_id,
-                    "typeName": "Shared",
-                    "details": {},
-                }
-                for node_id in layer_ids
-            )
+            nodes.extend(node(node_id, "Shared") for node_id in layer_ids)
             edges.extend(
-                {"source": parent_id, "target": child_id}
+                GraphEdge(f"{parent_id}-{child_id}", parent_id, child_id)
                 for parent_id in previous_ids
                 for child_id in layer_ids
             )
             previous_ids = layer_ids
 
         with patch("builtins.print") as output:
-            _print_tree({"nodes": nodes, "edges": edges})
+            _print_tree(nodes, edges)
 
         rendered_lines = [str(call.args[0]) for call in output.call_args_list]
         self.assertEqual(len(rendered_lines), len(edges) + 1)
