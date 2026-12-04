@@ -59,7 +59,7 @@ from models.vit.expert_linear_adaptive_cluster.runtime_options import (
     VitPatchOptions,
 )
 
-from ._cluster_config_factory import build_cluster_config
+from ._cluster_config_factory import adaptive_router_template, build_cluster_config
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -213,10 +213,7 @@ class _VitExpertLinearAdaptiveClusterConfigBuilderImplementation:
     def build(self) -> "ModelConfig":
         patch_config = self.__patch_config()
         positional_embedding_config = self.__positional_embedding_config()
-        encoder_config = self.__encoder_config()
-        neuron_cluster_config = build_cluster_config(
-            encoder_config, self.hidden_dim, self.cluster_options
-        )
+        neuron_cluster_config = self.__cluster_config()
         output_config = self.__output_config()
         encoder_output_normalization = config.ENCODER_OUTPUT_NORMALIZATION
         if self.encoder_options is not None:
@@ -278,14 +275,23 @@ class _VitExpertLinearAdaptiveClusterConfigBuilderImplementation:
             class_token_flag=True,
         )
 
-    def __encoder_config(self):
+    def __cluster_config(self):
         core_config_dependencies = self.__core_config_dependencies()
         core_config_factory = CoreConfigFactory(core_config_dependencies)
         encoder_config = core_config_factory.build_encoder_config()
-        return _sequence_expansion.with_expansion_attention_capacity(
+        router_template = None
+        if self.cluster_options.adaptive_router_flag:
+            router_template = adaptive_router_template(encoder_config)
+        encoder_config = _sequence_expansion.with_expansion_attention_capacity(
             self.runtime.configure_stack(encoder_config),
             self.sequence_length,
             passes=self.cluster_options.max_visits,
+        )
+        return build_cluster_config(
+            encoder_config,
+            self.hidden_dim,
+            self.cluster_options,
+            router_template=router_template,
         )
 
     def __core_config_dependencies(self) -> CoreConfigDependencies:
