@@ -88,6 +88,8 @@ _PRESET_DEFINITIONS[ExperimentPreset.LOW_RANK_EXPERT_WEIGHT] = _define_preset(
 
 
 class ExperimentPresets(ImageClassifierPresetsBase):
+    _supports_mixed_output_scorer_depth = True
+
     def __init__(self) -> None:
         super().__init__(
             _PRESET_DEFINITIONS,

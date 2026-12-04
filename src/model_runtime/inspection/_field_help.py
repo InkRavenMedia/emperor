@@ -93,6 +93,10 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Sets how many learned matrices the mixed image classifier combines for "
         "each image's dataset and class predictions."
     ),
+    "OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS": (
+        "Sets the depth of the mixed output head's matrix scorer. One layer "
+        "scores linearly. Deeper scorers use normalized GELU hidden layers."
+    ),
     "RECURRENT_GRADIENT_TRANSITION_COUNT": (
         "Sets how many final active recurrent transitions track gradients. Earlier "
         "transitions run without gradients. A positive value with smooth growth "
