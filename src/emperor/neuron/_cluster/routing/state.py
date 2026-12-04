@@ -12,7 +12,9 @@ from emperor.neuron._trace import NeuronClusterTrace
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
     from emperor.neuron._cluster.model import NeuronCluster
+    from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
+    from emperor.neuron._terminal.core import RouteObserver
 
 
 @dataclass
@@ -43,6 +45,18 @@ class _NeuronClusterForwardContext:
 
     called_neuron_names: set[str] = field(default_factory=set)
     processing_loss: Tensor | None = None
+    routing_balance: NeuronRoutingBalance | None = None
+
+    @property
+    def observe_routes(self) -> RouteObserver | None:
+        return (
+            self.routing_balance.observe if self.routing_balance is not None else None
+        )
+
+    def add_routing_loss(self, loss: Tensor) -> Tensor:
+        if self.routing_balance is None:
+            return loss
+        return loss + self.routing_balance.get_weighted_loss(loss.new_zeros(()))
 
 
 class RouteStateDelegate:
@@ -89,30 +103,6 @@ class RouteStateDelegate:
     ) -> tuple[Tensor, Tensor]:
         common_dtype = torch.promote_types(destination.dtype, values.dtype)
         return destination.to(dtype=common_dtype), values.to(dtype=common_dtype)
-
-    def ensure_probability_matrix(self, probabilities: Tensor) -> Tensor:
-        if probabilities.dim() == 1:
-            return probabilities.unsqueeze(-1)
-        return probabilities
-
-    def resolve_selected_indices(
-        self,
-        input: Tensor,
-        indices: Tensor | None,
-        total_routes: int,
-    ) -> Tensor:
-        if indices is not None:
-            return indices
-        return torch.arange(
-            total_routes,
-            device=input.device,
-            dtype=torch.long,
-        ).expand(input.shape[0], -1)
-
-    def ensure_index_matrix(self, indices: Tensor) -> Tensor:
-        if indices.dim() == 1:
-            return indices.unsqueeze(-1)
-        return indices
 
     def weighted_branch_candidate(
         self,

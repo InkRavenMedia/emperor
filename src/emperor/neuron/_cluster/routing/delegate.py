@@ -13,6 +13,7 @@ from emperor.neuron._cluster.routing.state import (
     _CollectedRoutes,
     _NeuronClusterForwardContext,
 )
+from emperor.neuron._terminal.core import RouteObserver, sample_coordinate_routes
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
 
 if TYPE_CHECKING:
@@ -76,7 +77,9 @@ class ClusterRoutingDelegate:
         return_trace: bool,
         forward_context: _NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
-        probabilities, selected_coords, entry_loss = self.route_entry_input(input)
+        probabilities, selected_coords, entry_loss = self.route_entry_input(
+            input, observe_routes=forward_context.observe_routes
+        )
         entry_called_mask = torch.ones(
             input.shape[0],
             dtype=torch.bool,
@@ -135,26 +138,14 @@ class ClusterRoutingDelegate:
             trace=route_trace,
         )
 
-    def route_entry_input(self, input: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-        probabilities, selected_route_indices, _, auxiliary_loss = (
-            self.__owner.entry_sampler.sample_probabilities_and_indices(input)
-        )
-        probabilities = self.__state.ensure_probability_matrix(probabilities)
-        selected_route_indices = self.__state.resolve_selected_indices(
+    def route_entry_input(
+        self, input: Tensor, *, observe_routes: RouteObserver | None = None
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        return sample_coordinate_routes(
+            self.__owner.entry_sampler,
             input,
-            selected_route_indices,
-            int(self.__owner.entry_coordinates.shape[0]),
-        )
-        selected_route_indices = self.__state.ensure_index_matrix(
-            selected_route_indices
-        )
-        entry_coordinates = self.__owner.entry_coordinates.to(
-            selected_route_indices.device
-        )[selected_route_indices]
-        return (
-            probabilities,
-            entry_coordinates,
-            auxiliary_loss,
+            self.__owner.entry_coordinates,
+            observe_routes,
         )
 
     def run_process_branches(
@@ -355,7 +346,9 @@ class ClusterRoutingDelegate:
         forward_context: _NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
         next_state = self.__initialize_recurrent_route_state(route_state)
-        collection = self.collect_routes(route_state, route_mask)
+        collection = self.collect_routes(
+            route_state, route_mask, observe_routes=forward_context.observe_routes
+        )
         next_state.loss = collection.loss
         next_state.active_mask[collection.missing_mask] = False
         next_state.final_mask[collection.missing_mask] = True
@@ -392,6 +385,8 @@ class ClusterRoutingDelegate:
         self,
         route_state: NeuronClusterRouteState,
         route_mask: Tensor,
+        *,
+        observe_routes: RouteObserver | None = None,
     ) -> _CollectedRoutes:
         called_neuron_mask = torch.zeros_like(route_mask)
         probabilities = None
@@ -412,6 +407,7 @@ class ClusterRoutingDelegate:
             route_probabilities, route_coords, neuron_loss = self.route_neuron(
                 self.__owner.cluster[neuron_name],
                 route_state.hidden.index_select(0, batch_index_tensor),
+                observe_routes=observe_routes,
             )
             probabilities, selected_coords = self.__state.ensure_route_buffers(
                 probabilities,
@@ -448,7 +444,15 @@ class ClusterRoutingDelegate:
         self,
         neuron,
         hidden: Tensor,
+        *,
+        observe_routes: RouteObserver | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
+        if observe_routes is not None:
+            if not hasattr(neuron, "route_signal"):
+                raise ValueError(
+                    "Physical routing observations require a Neuron with route_signal."
+                )
+            return neuron.route_signal(hidden, observe_routes=observe_routes)
         if hasattr(neuron, "route_signal"):
             return neuron.route_signal(hidden)
 
