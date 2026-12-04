@@ -234,6 +234,8 @@ _DETAIL_ADAPTERS: tuple[_SemanticDetailsAdapter, ...] = (
             ("num_layers", "numLayers"),
             ("source_sequence_length", "sourceSequenceLength"),
             ("target_sequence_length", "targetSequenceLength"),
+            ("dataset_logit_count", "datasetLogitCount"),
+            ("local_class_logit_count", "localClassLogitCount"),
         )
     ),
     _ExpertDetailsAdapter(),
