@@ -501,6 +501,8 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 
 
 _attention = Section(("Attention Options",))
+# Set to False to use separate Q, K, V, and output projections in self-attention.
+ATTENTION_HEAD_EXPERTS_FLAG: Annotated[bool, _attention] = True
 ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _attention] = None
 ATTN_NUM_HEADS: Annotated[int, _attention] = 4
 ATTN_ADD_KEY_VALUE_BIAS_FLAG: Annotated[bool, _attention] = False
