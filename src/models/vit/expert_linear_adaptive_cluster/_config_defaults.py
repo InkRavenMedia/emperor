@@ -105,6 +105,7 @@ def vit_encoder_options(config: ModuleType) -> TransformerEncoderOptions:
 
 def vit_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
+        head_experts_flag=config.ATTENTION_HEAD_EXPERTS_FLAG,
         attention_soft_moe_config=config.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,

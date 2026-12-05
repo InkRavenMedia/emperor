@@ -1,5 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
+from emperor.attention import (
+    MixtureOfAttentionHeadsConfig,
+    MultiHeadAttentionConfig,
+    SelfAttentionConfig,
+    SelfAttentionProjectionStrategy,
+)
 from models.vit._encoder_builder import (
     EncoderInputs,
     ExpertFactory,
@@ -84,3 +90,27 @@ class VitCoreConfigFactory(
     _halting = staticmethod(VitHaltingConfigFactory)
     _memory = staticmethod(VitMemoryConfigFactory)
     _recurrent = staticmethod(VitRecurrentConfigFactory)
+
+    def __init__(self, dependencies: CoreConfigDependencies) -> None:
+        super().__init__(dependencies)
+        self._attention_head_experts_flag = (
+            dependencies.attention_options.head_experts_flag
+        )
+
+    def _build_attention_config(
+        self,
+    ) -> SelfAttentionConfig | MixtureOfAttentionHeadsConfig:
+        attention = super()._build_attention_config()
+        if self._attention_head_experts_flag or isinstance(
+            attention, SelfAttentionConfig
+        ):
+            return attention
+
+        # Preserve the resolved K/V template and source-memory configuration.
+        return SelfAttentionConfig(
+            **{
+                field.name: getattr(attention, field.name)
+                for field in fields(MultiHeadAttentionConfig)
+            },
+            projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
+        )

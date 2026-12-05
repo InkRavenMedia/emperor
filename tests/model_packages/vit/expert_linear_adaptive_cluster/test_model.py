@@ -6,6 +6,7 @@ import pytest
 import torch
 from torch import nn
 
+from emperor.attention import MixtureOfAttentionHeadsConfig, SelfAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MatrixWeightsMixtureConfig,
@@ -15,6 +16,7 @@ from emperor.datasets.image.classification import (
     MixedImageClassification,
     Mnist,
 )
+from emperor.experts import SoftMoEConfig
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterMonitorCallback
 from emperor.transformer import SequenceExpansion, TransformerEncoderLayerState
@@ -61,6 +63,60 @@ def test_inherits_vit_options_presets_and_tasks():
     assert CLUSTER.dataset_metadata == BASE.dataset_metadata
     assert {"CLUSTER_ROUTING_MODE", "CLUSTER_ATTENTION_RESIDUAL_FLAG"} <= set(
         defaults.ordered_configuration_keys()
+    )
+
+
+def test_attention_head_experts_flag_selects_independent_adaptive_projections():
+    expert_attention = MixtureOfAttentionHeadsConfig().registry_owner()
+    self_attention = SelfAttentionConfig().registry_owner()
+    assert any(isinstance(layer, expert_attention) for layer in model().modules())
+    options = cli_values(
+        CLUSTER,
+        """
+        --attention-head-experts-flag false --soft-moe-flag true
+        --weight-option-flag true --weight-option MatrixWeightsMixtureConfig
+        --weight-mixture-num-experts 48
+        --attn-source-memory-flag true --attn-source-memory-chunk-size 2
+        --attn-source-memory-model-option ADAPTIVE_LINEAR
+        """.split(),
+    )
+    classifier = model(**options).train()
+    assert not any(
+        isinstance(layer, expert_attention) for layer in classifier.modules()
+    )
+    (attention,) = (
+        layer for layer in classifier.modules() if isinstance(layer, self_attention)
+    )
+    assert attention.cfg.num_heads == 4
+    assert attention.cfg.source_memory_flag is True
+    assert any(
+        isinstance(getattr(layer, "soft_moe_config", None), SoftMoEConfig)
+        for layer in classifier.modules()
+    )
+
+    projector = attention.projector
+    projections = (
+        projector.query_model,
+        projector.key_model,
+        projector.value_model,
+        projector.output_model,
+    )
+    banks = []
+    for projection in projections:
+        (bank,) = (
+            p
+            for name, p in projection.named_parameters()
+            if name.endswith("parameter_bank")
+        )
+        assert bank.shape == (48, 32, 32)
+        banks.append(bank)
+    assert len({bank.data_ptr() for bank in banks}) == 4
+
+    logits, _ = split(classifier(torch.randn(2, 1, 28, 28)))
+    assert torch.isfinite(logits).all()
+    logits.square().mean().backward()
+    assert all(
+        bank.grad is not None and torch.isfinite(bank.grad).all() for bank in banks
     )
 
 
