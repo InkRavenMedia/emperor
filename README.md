@@ -16,7 +16,7 @@ The focus is repeatable experimentation: build small models, measure what
 changes, and use the evidence to decide which ideas to explore next.
 
 [Research mission](#research-mission) ·
-[HyperFlex model example](#hyperflex-model-example) ·
+[Emperor model example](#emperor-model-example) ·
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
 [Experiment CLI](#running-experiments) ·
 [Results and logs](#results-and-logs)
@@ -55,228 +55,174 @@ Progress toward the goal depends on evidence: what a change improves, what it
 costs, and where it falls short. Emperor provides the tools to carry out that
 investigation; developing the model remains the long-term research objective.
 
-## HyperFlex model example
+## Emperor model example
 
-HyperFlex investigates how a compact recurrent model can adapt its
-transformations to its input and changing internal state while reusing the
-same learned parameters. The working paper explains the design and equations.
-[Hyperflex: An Input-Conditioned Recurrent Model](https://inkraven.de/en/blog/hyperflex-input-conditioned-recurrent-model/)
+This example trains an [Emperor cluster](src/models/vit/expert_linear_adaptive_cluster/)
+using the working paper's reference configuration.
 
-### Encoder configuration
+### Model features
 
-- **Input-conditioned projections.** The context of a token or token group
-  controls how each projection mixes 64 learned matrices. The mixture is added
-  to a learned base matrix whose contribution decays after warmup. A separate
-  generator supplies the bias. Projections between width-32 vectors use 32 × 32
-  matrices.
-  [HyperNetworks](https://arxiv.org/abs/1609.09106v4)
-  · [Dynamic Convolution](https://arxiv.org/abs/1912.03458)
-- **Soft mixture of experts.** Each expert receives five slots, each a weighted
-  combination of the working sequence. A second set of weights combines the
-  processed slots into an update for each working position. Multiple experts
-  can draw on the same positions without capacity-based token dropping.
-  [From Sparse to Soft Mixtures of Experts](https://arxiv.org/abs/2308.00951v2)
-- **Generated attention memory.** On each encoder pass, the model sums groups
-  of five working slots and transforms each sum with an input-conditioned
-  projection. Attention reads the six resulting memory vectors as both keys
-  and values alongside the individual working slots.
-- **Separate attention and feed-forward experts.** The attention stage and each
-  of the two feed-forward stages have their own set of 16 experts. In four-head
-  attention, each expert forms its own queries and reads shared keys and values.
-  The key and value projections each generate one map per group of three
-  working slots.
-  [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
-- **Sequence compression and reconstruction.** Each encoder pass pools 101 token
-  positions, from 100 image patches and one class token, into 30 working slots.
-  The model recomputes the pooling weights from the current state on each pass
-  and uses the processed slots to update all 101 positions.
-- **Two-state recurrent refinement.** Each answer cycle calls the same encoder
-  twice to refine a latent state while the answer stays fixed, then once to
-  propose a revised answer.
-  [Less is More: Recursive Reasoning with Tiny Networks](https://arxiv.org/abs/2510.04871v1)
-- **Attention residuals across refinement steps.** Each position attends over
-  its own current and earlier answer candidates so it can recover evidence from
-  previous cycles.
-  [Attention Residuals](https://arxiv.org/abs/2603.15031v1)
-- **Adaptive recurrent depth.** A learned stick-breaking gate lets each position
-  settle its answer at a different cycle. Settled positions remain available as
-  context, and the loop can stop when the whole batch has halted. The cycle limit
-  grows from two to ten as completed forward passes accumulate, including
-  validation passes. A computation penalty encourages earlier halting.
-  [Sparse Universal Transformer](https://aclanthology.org/2023.emnlp-main.12/)
+- **Grid of independent units.** The cluster places 49 units on a fixed
+  7 × 7 grid. Each unit has its own encoder, outgoing router, and reasoning
+  depth schedule. It reuses the same encoder parameters across reasoning cycles.
+  The full cluster has about 96 million trainable parameters.
+- **Whole-sequence routing.** The learned entry router scores all 49 units
+  from the mean of each image's tokens. Subsequent routers score 27 local
+  offsets, including a return to the same unit. Each round selects the two
+  highest-scoring destinations and combines their outputs by routing weight.
+- **Continuation and exits.** The highest-weight destination supplies the
+  next router, and the full weighted mixture continues to the next round.
+  A destination without a unit passes its share of the input through. Routing
+  ends if that destination wins. One entry round and up to two continuation
+  rounds allow at most six unit visits per image.
+- **Unit compression and routing history.** A visit compresses the incoming
+  101 tokens to 32 before the unit reasons, then reconstructs 101. Attention
+  residuals combine the restored output with the original input and mixtures
+  from earlier routing rounds.
+- **Sequence-level halting.** A learned stick-breaking gate can finish
+  routing for each image independently. The gate weights the round outputs
+  for the final readout. Training penalizes extra routing rounds as well as
+  extra reasoning cycles inside units.
+- **Image tokens.** A linear projection embeds 100 overlapping patches.
+  A learned class token and positional embeddings complete the input of
+  101 tokens with 32 features each.
+- **Data-dependent projections.** A token or token group supplies the
+  context for a weighted sum over 24 learned backbone matrices. The base
+  matrix's contribution decays after warmup, and a separate generator supplies
+  the bias where enabled. Width-preserving matrices are 32 × 32.
+- **Soft mixture of experts.** Each router has 12 experts with five slots
+  per expert. Slots pool overlapping combinations of tokens. A second set
+  of weights combines the expert outputs at each token position.
+- **Separate attention and feed-forward experts.** Attention and each
+  feed-forward stage have their own expert set. Four-head bidirectional
+  attention uses separate query and output experts. The shared key and
+  value projections are conditioned on groups of three working tokens.
+- **Generated attention memory.** Each encoder pass sums groups of working
+  tokens, up to five at a time, and projects the sums into three memory
+  vectors. Attention reads those vectors alongside its ordinary keys and
+  values.
+- **Encoder compression and reconstruction.** Each encoder call performs
+  the second level of compression, pooling the 32 unit tokens into
+  12 working tokens and reconstructing 32 before the next state update.
+- **Two-state latent-space reasoning.** Each cycle uses the same encoder
+  twice to refine a working latent state, then once to update the candidate
+  answer.
+- **Attention residuals within a unit.** Each position can retrieve
+  information from earlier candidate answers as the unit refines its output.
+- **Adaptive reasoning depth.** A stick-breaking gate lets different
+  positions finish at different cycles. Finished positions can still supply
+  context for active ones. Each unit's cycle limit starts at two and rises
+  gradually to ten as its training and validation invocations accumulate.
 
-The image classification example uses Emperor's
-[`vit/expert_linear_adaptive` package](src/models/vit/expert_linear_adaptive/).
-It has **5,789,469 trainable parameters**. One encoder learns from MNIST,
-SVHN, Fashion-MNIST, CIFAR-10, and CIFAR-100. The dataset selects which of
-five classification heads reads the shared encoder's class token.
+The package also supports coordinate-order traversal and configurable
+three-dimensional grids. Other training configurations can grow units into
+vacant coordinates, prune idle units outside the entry plane, and enable a
+routing-balance loss that encourages traffic across occupied units.
+Checkpoints preserve the current topology. The optional cluster monitor
+shows unit utilization, routing depth, early exits, and topology changes.
+
+### Training and validation
+
+One cluster trains across **MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and
+SVHN**. A shared prediction head uses the class token to mix four learned
+weight matrices and predict both the source dataset and the class within
+that dataset. Validation counts an image as correct when both predictions
+are right and gives each dataset equal weight in the aggregate.
+
+For the design and equations, see
+[*Emperor: A Routed Cluster for Adaptive Latent-Space Reasoning*](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/).
 
 ### Run the example
 
 After [CPU environment setup](#environment-setup), run this command from the
-repository root. Emperor downloads missing datasets on first use and trains
-one model on batches from all five sources. Training stops after 100 epochs
-or ten hours, whichever comes first. Validation reports each dataset's
-accuracy and the average across the five.
+repository root. It uses the configuration from the
+[paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/837e8a17b68b7d7b935a138d9d01add127b05202)
+and starts training from fresh weights. Emperor downloads missing datasets on
+first use. Training stops after 100 epochs or ten hours, whichever comes first.
 
 ```bash
 mise run experiment -- \
   --model-type vit \
-  --model expert_linear_adaptive \
-  --experiment-task joint-image-classification \
+  --model expert_linear_adaptive_cluster \
+  --experiment-task mixed-image-classification \
   --preset baseline \
-  --datasets joint-image-classification-with-svhn \
-  --logdir hyperflex-joint \
+  --datasets mixed-image-classification \
+  --logdir emperor-mixed-image-cluster \
   --config \
-  --adaptive-generator-stack-activation GELU \
-  --adaptive-generator-stack-hidden-dim 32 \
+  --adaptive-generator-stack-activation GELU --adaptive-generator-stack-hidden-dim 32 \
   --adaptive-generator-stack-last-layer-bias-option DISABLED \
   --adaptive-generator-stack-layer-norm-position BEFORE \
-  --adaptive-generator-stack-normalization RMS_NORM \
-  --adaptive-generator-stack-num-layers 3 \
+  --adaptive-generator-stack-normalization RMS_NORM --adaptive-generator-stack-num-layers 3 \
   --adaptive-generator-stack-residual-connection-option AdditiveResidualConfig \
-  --attention-soft-moe-flag true \
-  --attn-bias-flag false \
-  --attn-chunk-size 3 \
-  --attn-group-count None \
-  --attn-grouping-attention-hidden-dim None \
-  --attn-grouping-input-order SEQUENCE_FIRST \
-  --attn-grouping-method SumGroupingConfig \
-  --attn-grouping-model-bias-flag None \
-  --attn-grouping-model-config None \
-  --attn-grouping-model-option None \
-  --attn-grouping-rms-norm-epsilon None \
-  --attn-grouping-scope SEQUENCE \
-  --attn-grouping-sequence-length 30 \
-  --attn-grouping-summary-normalization None \
-  --attn-num-heads 4 \
-  --attn-source-memory-chunk-size 5 \
-  --attn-source-memory-flag true \
+  --attention-soft-moe-flag true --attn-bias-flag false --attn-chunk-size 3 --attn-group-count None \
+  --attn-grouping-attention-hidden-dim None --attn-grouping-input-order SEQUENCE_FIRST \
+  --attn-grouping-method SumGroupingConfig --attn-grouping-model-bias-flag None \
+  --attn-grouping-model-config None --attn-grouping-model-option None \
+  --attn-grouping-rms-norm-epsilon None --attn-grouping-scope SEQUENCE \
+  --attn-grouping-sequence-length 30 --attn-grouping-summary-normalization None --attn-num-heads 4 \
+  --attn-source-memory-chunk-size 5 --attn-source-memory-flag true \
   --attn-source-memory-grouping-method SumGroupingConfig \
-  --attn-source-memory-model-option ADAPTIVE_LINEAR \
-  --attn-stack-activation DISABLED \
-  --attn-stack-apply-output-postprocessing-flag false \
-  --batch-size 32 \
-  --bias-option GeneratorDynamicBiasConfig \
-  --bias-option-flag true \
-  --callback-checkpoint-flag true \
-  --callback-early-stopping-patience 0 \
-  --chunk-size None \
-  --data-num-workers 4 \
-  --diagonal-option CombinedDynamicDiagonalConfig \
-  --diagonal-option-flag false \
-  --expert-attention-use-kv-expert-models-flag false \
-  --expert-bias-flag true \
-  --expert-stack-num-layers 1 \
-  --ff-chunk-size None \
-  --ff-group-count None \
-  --ff-grouping-attention-hidden-dim None \
-  --ff-grouping-input-order None \
-  --ff-grouping-method None \
-  --ff-grouping-model-bias-flag None \
-  --ff-grouping-model-config None \
-  --ff-grouping-model-option None \
-  --ff-grouping-rms-norm-epsilon None \
-  --ff-grouping-scope None \
-  --ff-grouping-sequence-length None \
-  --ff-grouping-summary-normalization None \
-  --ff-num-layers 1 \
-  --ff-stack-apply-output-postprocessing-flag false \
-  --ff-stack-hidden-dim 32 \
-  --ff-stack-layer-norm-position DISABLED \
-  --generator-depth 5 \
-  --group-count None \
-  --grouping-attention-hidden-dim None \
-  --grouping-input-order None \
-  --grouping-method None \
-  --grouping-model-bias-flag None \
-  --grouping-model-config None \
-  --grouping-model-option None \
-  --grouping-rms-norm-epsilon None \
-  --grouping-scope None \
-  --grouping-sequence-length None \
-  --grouping-summary-normalization None \
-  --hidden-dim 32 \
-  --image-height 32 \
-  --image-patch-embedding LINEAR \
-  --image-patch-size 5 \
-  --image-patch-stride 3 \
-  --input-channels 3 \
-  --layer-norm-position AFTER \
-  --learning-rate 0.0001 \
-  --mask-option-flag false \
-  --monitor-log-every-n-steps 500 \
-  --num-epochs 100 \
-  --num-experts 16 \
-  --recurrent-answer-update-count 10 \
-  --recurrent-composition-option TinyRecursiveModelRecurrentConfig \
-  --recurrent-compression-slots 30 \
-  --recurrent-flag true \
+  --attn-source-memory-model-option ADAPTIVE_LINEAR --attn-stack-activation DISABLED \
+  --attn-stack-apply-output-postprocessing-flag false --batch-size 12 \
+  --bias-option GeneratorDynamicBiasConfig --bias-option-flag true --callback-checkpoint-flag true \
+  --callback-early-stopping-patience 0 --chunk-size None --cluster-adaptive-router-flag true \
+  --cluster-attention-residual-flag true --cluster-growth-threshold None --cluster-halting-flag true \
+  --cluster-halting-min-steps 1 --cluster-halting-ponder-cost-weight 1.0 \
+  --cluster-halting-threshold 0.999 --cluster-initial-x-axis-total-neurons 7 \
+  --cluster-initial-y-axis-total-neurons 7 --cluster-initial-z-axis-total-neurons 1 \
+  --cluster-max-steps 2 --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 32 \
+  --cluster-pruning-threshold None --cluster-routing-mode LEARNED --cluster-terminal-top-k 2 \
+  --cluster-x-axis-total-neurons 7 --cluster-y-axis-total-neurons 7 --cluster-z-axis-total-neurons 1 \
+  --data-num-workers 4 --diagonal-option CombinedDynamicDiagonalConfig --diagonal-option-flag false \
+  --expert-attention-use-kv-expert-models-flag false --expert-bias-flag true \
+  --expert-stack-num-layers 1 --ff-chunk-size None --ff-group-count None \
+  --ff-grouping-attention-hidden-dim None --ff-grouping-input-order None --ff-grouping-method None \
+  --ff-grouping-model-bias-flag None --ff-grouping-model-config None --ff-grouping-model-option None \
+  --ff-grouping-rms-norm-epsilon None --ff-grouping-scope None --ff-grouping-sequence-length None \
+  --ff-grouping-summary-normalization None --ff-num-layers 1 \
+  --ff-stack-apply-output-postprocessing-flag false --ff-stack-hidden-dim 32 \
+  --ff-stack-layer-norm-position DISABLED --generator-depth 5 --group-count None \
+  --grouping-attention-hidden-dim None --grouping-input-order None --grouping-method None \
+  --grouping-model-bias-flag None --grouping-model-config None --grouping-model-option None \
+  --grouping-rms-norm-epsilon None --grouping-scope None --grouping-sequence-length None \
+  --grouping-summary-normalization None --hidden-dim 32 --image-height 32 \
+  --image-patch-embedding LINEAR --image-patch-size 5 --image-patch-stride 3 --input-channels 3 \
+  --layer-norm-position AFTER --learning-rate 0.0001 --mask-option-flag false \
+  --monitor-log-every-n-steps 500 --num-epochs 100 --num-experts 12 \
+  --output-weight-mixture-num-experts 4 --output-weight-mixture-scorer-num-layers 3 \
+  --recurrent-answer-update-count 10 --recurrent-composition-option TinyRecursiveModelRecurrentConfig \
+  --recurrent-compression-slots 12 --recurrent-flag true \
   --recurrent-forward-calls-before-iteration-increment 20000 \
-  --recurrent-gradient-transition-count None \
-  --recurrent-halting-hidden-state-mode RAW \
-  --recurrent-halting-option StickBreakingConfig \
-  --recurrent-halting-threshold 0.999 \
-  --recurrent-initial-iterations 2 \
-  --recurrent-iteration-increment 1 \
-  --recurrent-latent-updates-per-answer-update 2 \
-  --recurrent-min-steps 2 \
-  --recurrent-no-gradient-transition-count 0 \
-  --recurrent-ponder-cost-weight 0.01 \
-  --recurrent-residual-block-size 1 \
-  --recurrent-residual-connection-option AttentionResidualConfig \
-  --recurrent-residual-rms-norm-epsilon 1e-06 \
-  --recurrent-smooth-iteration-growth-flag true \
-  --recurrent-stack-halting-flag true \
-  --router-chunk-size None \
-  --router-diagonal-option-flag false \
-  --router-group-count None \
-  --router-grouping-attention-hidden-dim None \
-  --router-grouping-input-order None \
-  --router-grouping-method None \
-  --router-grouping-model-bias-flag None \
-  --router-grouping-model-config None \
-  --router-grouping-model-option None \
-  --router-grouping-rms-norm-epsilon None \
-  --router-grouping-scope None \
-  --router-grouping-sequence-length None \
-  --router-grouping-summary-normalization None \
-  --run-test-after-fit false \
-  --sampler-switch-loss-weight 0.0 \
-  --sampler-zero-centred-loss-weight 0.0 \
-  --sequence-expansion-flag false \
-  --soft-moe-flag true \
-  --soft-moe-scoring-hidden-dim 32 \
-  --soft-moe-scoring-num-layers 2 \
-  --soft-moe-slots-per-expert 5 \
-  --stack-dropout-probability 0.1 \
-  --stack-num-layers 1 \
-  --submodule-stack-layer-norm-position AFTER \
-  --trainer-accelerator cpu \
-  --trainer-benchmark false \
-  --trainer-deterministic false \
-  --trainer-devices 1 \
-  --trainer-enable-checkpointing true \
-  --trainer-enable-model-summary false \
-  --trainer-enable-progress-bar false \
-  --trainer-gradient-clip-algorithm norm \
-  --trainer-gradient-clip-val 1.0 \
-  --trainer-limit-val-batches 1.0 \
-  --trainer-log-every-n-steps 10 \
-  --trainer-max-time 00:10:00:00 \
-  --trainer-num-sanity-val-steps 0 \
-  --trainer-precision 32-true \
-  --trainer-val-check-interval 1.0 \
-  --weight-decay-option ExponentialDecayConfig \
-  --weight-decay-rate 0.0001 \
-  --weight-decay-warmup-batches 5000 \
-  --weight-mixture-num-experts 64 \
+  --recurrent-gradient-transition-count None --recurrent-halting-hidden-state-mode RAW \
+  --recurrent-halting-option StickBreakingConfig --recurrent-halting-threshold 0.999 \
+  --recurrent-initial-iterations 2 --recurrent-iteration-increment 1 \
+  --recurrent-latent-updates-per-answer-update 2 --recurrent-min-steps 2 \
+  --recurrent-no-gradient-transition-count 0 --recurrent-ponder-cost-weight 0.01 \
+  --recurrent-residual-block-size 1 --recurrent-residual-connection-option AttentionResidualConfig \
+  --recurrent-residual-rms-norm-epsilon 1e-06 --recurrent-smooth-iteration-growth-flag true \
+  --recurrent-stack-halting-flag true --router-chunk-size None --router-diagonal-option-flag false \
+  --router-group-count None --router-grouping-attention-hidden-dim None \
+  --router-grouping-input-order None --router-grouping-method None \
+  --router-grouping-model-bias-flag None --router-grouping-model-config None \
+  --router-grouping-model-option None --router-grouping-rms-norm-epsilon None \
+  --router-grouping-scope None --router-grouping-sequence-length None \
+  --router-grouping-summary-normalization None --run-test-after-fit false \
+  --sampler-switch-loss-weight 0.0 --sampler-zero-centred-loss-weight 0.0 \
+  --sequence-expansion-flag false --soft-moe-flag true --soft-moe-scoring-hidden-dim 32 \
+  --soft-moe-scoring-num-layers 2 --soft-moe-slots-per-expert 5 --stack-dropout-probability 0.1 \
+  --stack-num-layers 1 --submodule-stack-layer-norm-position AFTER --trainer-accelerator cpu \
+  --trainer-benchmark false --trainer-deterministic false --trainer-devices 1 \
+  --trainer-enable-checkpointing true --trainer-enable-model-summary false \
+  --trainer-enable-progress-bar false --trainer-gradient-clip-algorithm norm \
+  --trainer-gradient-clip-val 1.0 --trainer-limit-train-batches 1.0 --trainer-limit-val-batches 1.0 \
+  --trainer-log-every-n-steps 10 --trainer-max-time 00:10:00:00 --trainer-num-sanity-val-steps 0 \
+  --trainer-precision 32-true --trainer-val-check-interval 1.0 \
+  --weight-decay-option ExponentialDecayConfig --weight-decay-rate 0.0001 \
+  --weight-decay-warmup-batches 5000 --weight-mixture-num-experts 24 \
   --weight-mixture-router-generator-stack-independent-flag true \
   --weight-mixture-router-generator-stack-num-layers 3 \
-  --weight-normalization-learnable-scale-flag false \
-  --weight-normalization-option DISABLED \
-  --weight-normalization-position-option DISABLED \
-  --weight-option MatrixWeightsMixtureConfig \
+  --weight-normalization-learnable-scale-flag false --weight-normalization-option DISABLED \
+  --weight-normalization-position-option DISABLED --weight-option MatrixWeightsMixtureConfig \
   --weight-option-flag true
 ```
 
