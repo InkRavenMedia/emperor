@@ -265,6 +265,7 @@ class TransformerPositionalEmbeddingOptions:
 
 @dataclass(frozen=True)
 class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
+    head_experts_flag: bool = field(default=True, kw_only=True)
     attention_soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
     num_heads: int
     num_layers: int

@@ -1337,6 +1337,7 @@ def _attention_options_from_kwargs(
         **_updates(
             kwargs,
             {
+                "attention_head_experts_flag": "head_experts_flag",
                 "attention_soft_moe_config": "attention_soft_moe_config",
                 "attn_num_heads": "num_heads",
                 "attn_num_layers": "num_layers",
@@ -1566,6 +1567,7 @@ _POSITIONAL_EMBEDDING_FLAT_KEYS = frozenset(
 )
 _ATTENTION_FLAT_KEYS = frozenset(
     {
+        "attention_head_experts_flag",
         "attention_soft_moe_config",
         "attn_num_heads",
         "attn_num_layers",
