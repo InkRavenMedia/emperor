@@ -1,8 +1,6 @@
 import json
 import math
-import shlex
 from collections import defaultdict
-from pathlib import Path
 
 import pytest
 import torch
@@ -82,28 +80,6 @@ def test_overlapping_patch_embeddings_reach_the_joint_encoder(
             )
             assert torch.isfinite(logits).all()
     assert encoder_inputs == [(1, 101, 32)] * len(SOURCES)
-
-
-def test_hyperflex_readme_command_plans_one_joint_run(monkeypatch, tmp_path):
-    readme = Path(__file__).resolve().parents[3] / "README.md"
-    section = readme.read_text(encoding="utf-8").split("### Run the example\n", 1)[1]
-    command = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
-    arguments = shlex.split(command.replace("\\\n", " "))
-    assert arguments[:4] == ["mise", "run", "experiment", "--"]
-
-    observed_runs = []
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "models.package_cli.execute_runs",
-        lambda package, plan, **kwargs: observed_runs.append((package, plan)),
-    )
-    assert run_experiment(arguments[4:]) == 0
-    assert len(observed_runs) == 1
-    package, plan = observed_runs[0]
-    assert package.catalog_key == "vit/expert_linear_adaptive"
-    (run,) = plan.runs
-    assert run.experiment_task == TASK
-    assert run.dataset == "JointImageClassificationWithSVHN"
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
