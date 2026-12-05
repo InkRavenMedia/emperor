@@ -163,6 +163,8 @@ class InspectionConstructionLimits:
     The defaults cover the shared Runtime Defaults vocabulary. A package with
     different safe operating bounds can supply ``field_maximums`` without
     teaching an Adapter about that package's identity.
+    ``matrix_bank_estimate_when_false`` names a boolean Runtime Default for an
+    architecture whose adaptive banks are budgeted separately from expert copies.
     """
 
     maximum_hidden_dimension: int = 16_384
@@ -177,6 +179,7 @@ class InspectionConstructionLimits:
         default_factory=dict[str, int | float]
     )
     field_product_limits: tuple[InspectionFieldProductLimit, ...] = ()
+    matrix_bank_estimate_when_false: str | None = None
 
     def __post_init__(self) -> None:
         _validate_positive_integer_limits(
@@ -199,6 +202,20 @@ class InspectionConstructionLimits:
                 object.__getattribute__(self, "field_product_limits")
             ),
         )
+        bank_estimate_flag = cast(object, self.matrix_bank_estimate_when_false)
+        if bank_estimate_flag is not None:
+            if (
+                not isinstance(bank_estimate_flag, str)
+                or not bank_estimate_flag.strip()
+            ):
+                raise ValueError(
+                    "Inspection matrix-bank estimate requires a Runtime Defaults flag name."
+                )
+            object.__setattr__(
+                self,
+                "matrix_bank_estimate_when_false",
+                bank_estimate_flag.strip().upper(),
+            )
 
     def maximum_for(self, config_key: str) -> int | float | None:
         """Return the explicit construction bound for one Runtime Defaults field."""
