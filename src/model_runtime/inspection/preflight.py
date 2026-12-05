@@ -20,6 +20,13 @@ from model_runtime.packages.inspection_limits import (
 _DENSE_PARAMETER_ALLOWANCE = 6
 _PARAMETER_MEMORY_SHARE_DIVISOR = 2
 _CONTEXTUAL_BYTE_FEATURE_WIDTH = 9  # Eight bits and a byte-presence mask.
+_WEIGHT_BANK_COUNT = "weight_mixture_num_experts"
+_BIAS_BANK_COUNT = "bias_mixture_num_experts"
+_BACKBONE_LAYER_FIELDS = (
+    "stack_num_layers",
+    "encoder_stack_num_layers",
+    "decoder_stack_num_layers",
+)
 _EFFECTIVE_CONFIGURATION_FIELDS = (
     ("input_dim", "INPUT_DIM"),
     ("hidden_dim", "HIDDEN_DIM"),
@@ -65,11 +72,14 @@ def _effective_values(
 def _positive_ints_ending_with(
     effective: Mapping[str, tuple[str, int | float]],
     suffixes: str | tuple[str, ...],
+    *,
+    exclude: tuple[str, ...] = (),
 ) -> tuple[int, ...]:
     return tuple(
         int(value)
         for model_param, (_, value) in effective.items()
         if model_param.endswith(suffixes)
+        and not model_param.endswith(exclude)
         and isinstance(value, int)
         and not isinstance(value, bool)
         and value > 0
@@ -114,6 +124,32 @@ class _InspectionPreflight:
         }
         self._supported_keys = {key.upper() for key in self._spec.supported_keys}
         self._memory_limit_bytes = memory_limit_bytes
+        self._separate_matrix_banks = self._uses_separate_matrix_banks(
+            overrides, preset
+        )
+
+    def _uses_separate_matrix_banks(
+        self, overrides: Mapping[str, Any], preset: Enum
+    ) -> bool:
+        flag = self._limits.matrix_bank_estimate_when_false
+        if flag is None:
+            return False
+        if flag not in self._supported_keys:
+            raise InspectionError(
+                f"Inspection matrix-bank estimate declares unknown Runtime Defaults field '{flag}'."
+            )
+        parameter = self._spec.model_parameter(flag)
+        lock = self._spec.locks_for_preset(preset).get(parameter)
+        value = (
+            lock.value
+            if lock is not None
+            else overrides.get(parameter, self._spec.current_value(flag))
+        )
+        if not isinstance(value, bool):
+            raise InspectionError(
+                f"Inspection matrix-bank estimate requires a boolean '{flag}'."
+            )
+        return value is False
 
     def validate(self) -> int:
         self._validate_maximum_declarations()
@@ -179,6 +215,46 @@ class _InspectionPreflight:
                 multiplier *= product
         return multiplier
 
+    def _parameter_bank_estimate(
+        self, hidden_dimension: int, layer_count: int, expert_count: int
+    ) -> int:
+        weight_count = max(
+            _positive_ints_ending_with(self._effective, _WEIGHT_BANK_COUNT), default=0
+        )
+        bias_count = max(
+            _positive_ints_ending_with(self._effective, _BIAS_BANK_COUNT), default=0
+        )
+        bank_parameters = hidden_dimension * (
+            hidden_dimension * weight_count + bias_count
+        )
+        if not bank_parameters:
+            return 0
+
+        backbone_depth = max(
+            1,
+            sum(
+                value
+                for key, (_, value) in self._effective.items()
+                if key in _BACKBONE_LAYER_FIELDS
+                and isinstance(value, int)
+                and value > 0
+            ),
+        )
+        expert_depth = max(
+            _positive_ints_ending_with(
+                self._effective,
+                ("expert_stack_num_layers", "ff_num_layers", "ff_stack_num_layers"),
+            ),
+            default=1,
+        )
+        # Budget the two feed-forward arms and an additional adaptive router
+        # projection per expert layer at each backbone layer.
+        expert_projections = 3 * backbone_depth * expert_count * expert_depth
+        attention_projections = 4 * backbone_depth  # Separate Q, K, V, and output.
+        return (
+            layer_count + expert_projections + attention_projections
+        ) * bank_parameters
+
     def _parameter_estimate(self, dense_multiplier: int) -> int:
         hidden_dimension = max(
             _positive_ints_ending_with(
@@ -214,7 +290,14 @@ class _InspectionPreflight:
             self._effective, "contextual_embedding_max_token_bytes"
         )
         expert_count = max(
-            (1, *_positive_ints_ending_with(self._effective, "num_experts"))
+            _positive_ints_ending_with(
+                self._effective,
+                "num_experts",
+                exclude=(_WEIGHT_BANK_COUNT, _BIAS_BANK_COUNT)
+                if self._separate_matrix_banks
+                else (),
+            ),
+            default=1,
         )
         embedding_and_io_width = sum(
             (
@@ -235,7 +318,12 @@ class _InspectionPreflight:
             * layer_count
             * expert_count
         )
-        return shared_estimate + (dense_estimate * dense_multiplier)
+        bank_estimate = (
+            self._parameter_bank_estimate(hidden_dimension, layer_count, expert_count)
+            if self._separate_matrix_banks
+            else 0
+        )
+        return shared_estimate + (dense_estimate + bank_estimate) * dense_multiplier
 
     def _maximum_parameter_estimate(self) -> tuple[int, str]:
         maximum = self._limits.maximum_parameter_estimate

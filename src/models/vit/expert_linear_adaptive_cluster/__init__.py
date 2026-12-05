@@ -17,6 +17,7 @@ class _ModelPackageAdapter(ModelPackageAdapter):
 
 
 _INSPECTION_LIMITS = InspectionConstructionLimits(
+    matrix_bank_estimate_when_false="ATTENTION_HEAD_EXPERTS_FLAG",
     field_product_limits=(
         InspectionFieldProductLimit(
             label="initial neuron count",

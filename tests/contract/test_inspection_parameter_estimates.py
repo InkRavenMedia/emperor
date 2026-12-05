@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 from emperor.config import ModelConfig
 from model_runtime.inspection import InspectionError, InspectionRequest, inspect_model
 from model_runtime.inspection.preflight import preflight_inspection_configuration
@@ -84,6 +85,53 @@ def test_dense_parameter_estimate_for_explicit_small_dimensions() -> None:
     )
     # Input/output projections plus six dense matrices per layer.
     assert estimate == 4 * (3 + 5) + 3 * 6 * 4**2
+
+
+def test_clustered_vit_estimates_matrix_banks_separately_from_experts() -> None:
+    package = model_package("vit/expert_linear_adaptive_cluster")
+    assert package is not None
+    # VIT-012 uses 49 Neurons, separate adaptive attention projections, and
+    # 12 feed-forward experts. Its 48-matrix banks are repeated parameters.
+    overrides = {
+        "adaptive_generator_stack_num_layers": 3,
+        "attention_head_experts_flag": False,
+        "cluster_x_axis_total_neurons": 7,
+        "cluster_y_axis_total_neurons": 7,
+        "expert_stack_num_layers": 1,
+        "ff_num_layers": 1,
+        "num_experts": 12,
+        "output_weight_mixture_num_experts": 8,
+        "output_weight_mixture_scorer_num_layers": 3,
+        "soft_moe_flag": True,
+        "stack_num_layers": 1,
+        "weight_mixture_num_experts": 24,
+        "weight_mixture_router_generator_stack_num_layers": 3,
+        "weight_option": MatrixWeightsMixtureConfig,
+        "weight_option_flag": True,
+    }
+    estimate = preflight_inspection_configuration(
+        package, overrides, package.default_preset
+    )
+    more_matrices = preflight_inspection_configuration(
+        package, {**overrides, "weight_mixture_num_experts": 48}, package.default_preset
+    )
+    more_experts = preflight_inspection_configuration(
+        package, {**overrides, "num_experts": 16}, package.default_preset
+    )
+
+    assert more_matrices > estimate
+    assert more_experts > estimate
+    assert more_matrices <= 268_435_456
+
+    for oversized in (
+        {"weight_mixture_num_experts": 1024},
+        {"ff_num_layers": 10},
+        {"attention_head_experts_flag": True, "weight_mixture_num_experts": 48},
+    ):
+        with pytest.raises(InspectionError, match="exceeds the Model Package limit"):
+            preflight_inspection_configuration(
+                package, {**overrides, **oversized}, package.default_preset
+            )
 
 
 def test_effective_configuration_is_an_additive_keyword_only_preflight_input() -> None:
