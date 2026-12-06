@@ -24,9 +24,7 @@ class _ModelPackageAdapter(ModelPackageAdapter):
             from ._text_model import MaskedWordModel
 
             return MaskedWordModel(configuration)
-        from .model import Model
-
-        return Model(configuration)
+        return super().build_model(configuration)
 
 
 MODEL_PACKAGE = ModelPackage(_IDENTITY, _ModelPackageAdapter())

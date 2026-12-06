@@ -1,0 +1,123 @@
+import pytest
+
+from emperor.datasets.image.classification import MixedImageClassification
+from emperor.experiments import ExperimentTask
+from emperor.experiments.classifier import MixedImageClassifierConfig
+from model_runtime.inspection.materialization import materialize_configuration
+from model_runtime.inspection.records import InspectionRequest
+from model_runtime.runs import FilesystemRunArtifacts
+from model_runtime.runs._handoff import TrainingRunRequest
+from models.catalog import model_package
+from models.linears.linear import config as linear_defaults
+from models.vit.expert_linear_adaptive_cluster.experiment_config import (
+    MaskedImageModelConfig,
+)
+
+PACKAGE = model_package("vit/expert_linear_adaptive_cluster")
+PRETRAIN = ExperimentTask.MASKED_IMAGE_PRETRAINING
+SUPERVISED = ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+
+
+def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(
+    tmp_path,
+):
+    task = PACKAGE.task_name(PRETRAIN)
+    assert task == "masked-image-pretraining"
+    assert PACKAGE.resolve_dataset(None, task) is MixedImageClassification
+    assert PACKAGE.default_experiment_task is ExperimentTask.IMAGE_CLASSIFICATION
+    assert isinstance(
+        PACKAGE.build_configuration(dataset=MixedImageClassification),
+        MixedImageClassifierConfig,
+    )
+    assert isinstance(
+        PACKAGE.build_configuration(experiment_task=SUPERVISED),
+        MixedImageClassifierConfig,
+    )
+    overrides = {"mask_ratio": 0.25, "mask_block_size": 8, "image_patch_size": 4}
+    request = InspectionRequest(
+        preset="baseline", experiment_task=task, overrides=overrides
+    )
+    inspected = materialize_configuration(PACKAGE, request).configuration
+    experiment = PACKAGE.build_experiment(
+        PACKAGE.default_preset,
+        experiment_task=PRETRAIN,
+        run_artifacts=FilesystemRunArtifacts(tmp_path),
+    )
+    run = TrainingRunRequest(
+        "run-0001",
+        1,
+        1,
+        PACKAGE.default_preset,
+        MixedImageClassification,
+        {},
+        overrides,
+    )
+    (training_run,) = experiment.materialize_training_runs([run])
+    for model_config in (inspected, training_run.config):
+        assert isinstance(model_config, MaskedImageModelConfig)
+        assert (
+            model_config.mask_ratio,
+            model_config.mask_block_size,
+            model_config.output_dim,
+        ) == (0.25, 8, 48)
+        assert model_config.experiment_config.output_config is None
+    default = PACKAGE.build_configuration(experiment_task=PRETRAIN)
+    assert (default.mask_ratio, default.mask_block_size) == (0.5, 4)
+    assert experiment._monitor_policy(PACKAGE.runtime_defaults_spec, {}) == (
+        "validation/reconstruction_loss",
+        "min",
+    )
+    assert experiment._monitor_policy(
+        PACKAGE.runtime_defaults_spec, {"callback_early_stopping_metric": "test/loss"}
+    ) == ("test/loss", "min")
+    with pytest.raises(ValueError, match="Unknown experiment task"):
+        model_package("bert/linear").build_configuration(experiment_task=PRETRAIN)
+
+
+def test_best_reconstruction_and_classification_runs_are_ranked_independently(tmp_path):
+    artifacts = FilesystemRunArtifacts(tmp_path)
+    dataset = MixedImageClassification.__name__
+
+    def record(task, metric, value):
+        return artifacts.update_best_results(
+            PACKAGE.identity,
+            task,
+            {
+                "dataset": dataset,
+                "experimentTask": PACKAGE.task_name(task),
+                "metrics": {metric: value},
+            },
+        )
+
+    supervised = record(SUPERVISED, "validation/macro_pair_accuracy", 0.8)[dataset]
+    record(PRETRAIN, "validation/reconstruction_loss", 0.4)
+    record(PRETRAIN, "validation/reconstruction_loss", 0.2)
+    merged = record(SUPERVISED, "validation/macro_pair_accuracy", 0.6)
+    assert merged[dataset][0] == supervised[0]
+    assert [
+        row["metrics"]["validation/reconstruction_loss"]
+        for row in merged[f"masked-image-pretraining/{dataset}"]
+    ] == [0.2, 0.4]
+
+
+def test_image_package_mask_settings_follow_its_runtime_defaults(monkeypatch):
+    package = model_package("linears/linear")
+    monkeypatch.setattr(linear_defaults, "MASK_RATIO", 0.25)
+    monkeypatch.setattr(linear_defaults, "MASK_BLOCK_SIZE", 7)
+    selected = package.build_configuration(experiment_task=PRETRAIN)
+    assert (selected.mask_ratio, selected.mask_block_size) == (0.25, 7)
+    overridden = package.build_configuration(
+        experiment_task=PRETRAIN, config_overrides={"mask_ratio": 0.625}
+    )
+    assert (overridden.mask_ratio, overridden.mask_block_size) == (0.625, 7)
+
+
+def test_masked_single_dataset_keeps_its_image_geometry():
+    package = model_package("mlp_mixer/linear")
+    dataset = package.resolve_dataset("Mnist", PRETRAIN)
+    with pytest.raises(ValueError, match="Mnist fixes image_height=28"):
+        package.build_configuration(
+            dataset=dataset,
+            experiment_task=PRETRAIN,
+            config_overrides={"image_height": 16},
+        )

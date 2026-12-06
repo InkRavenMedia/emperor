@@ -169,19 +169,21 @@ class ModelPackage:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
-            # The mixed task builds its output projection after binding the backbone.
-            mixed_output_keys = {
+            # Task-specific readout and masking settings are separate from the backbone.
+            task_keys = {
                 key
                 for key in (
                     "output_weight_mixture_num_experts",
                     "output_weight_mixture_scorer_num_layers",
+                    "mask_ratio",
+                    "mask_block_size",
                 )
                 if key.upper() in self.runtime_defaults_spec.supported_keys
             }
             runtime_values = {
                 key: value
                 for key, value in runtime_values.items()
-                if key not in mixed_output_keys
+                if key not in task_keys
             }
         runtime = self._adapter.bind_runtime_defaults(runtime_values)
         if type(runtime) is not self.runtime_options_type:
@@ -252,13 +254,37 @@ class ModelPackage:
         self,
         preset: Any = None,
         dataset: type[Any] | None = None,
+        *,
+        experiment_task: str | ExperimentTask | None = None,
         **kwargs: Any,
     ) -> ModelConfig:
         from emperor.datasets.image.classification import MixedImageClassification
 
         selected_preset = self.default_preset if preset is None else preset
-        selected_dataset = self.resolve_dataset(None) if dataset is None else dataset
-        if issubclass(selected_dataset, MixedImageClassification):
+        task = (
+            self.resolve_experiment_task(experiment_task)
+            if experiment_task is not None
+            else None
+        )
+        selected_dataset = (
+            self.resolve_dataset(None, task) if dataset is None else dataset
+        )
+        if task is not None and selected_dataset not in self.dataset_options_for_task(
+            task
+        ):
+            raise ValueError(
+                f"{selected_dataset.__name__} is not registered for {experiment_task_name(task)}."
+            )
+        if task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            kwargs["experiment_task"] = task
+            kwargs["config_overrides"] = {
+                "mask_ratio": self.runtime_defaults_spec.current_value("MASK_RATIO"),
+                "mask_block_size": self.runtime_defaults_spec.current_value(
+                    "MASK_BLOCK_SIZE"
+                ),
+                **(kwargs.get("config_overrides") or {}),
+            }
+        elif issubclass(selected_dataset, MixedImageClassification):
             self.resolve_experiment_task(ExperimentTask.MIXED_IMAGE_CLASSIFICATION)
         return self._adapter.build_configuration(
             self.presets,

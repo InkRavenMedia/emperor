@@ -106,7 +106,7 @@ class ExperimentBase:
         runtime_defaults = self.model_package.runtime_defaults_spec
         config_overrides = config_overrides or {}
         if self.experiment_task.uses_image_bundle:
-            # Save the entire multi-source model together.
+            # Bundle fits and masked pretraining save full checkpoints by default.
             checkpoint_enabled = config_overrides.get(
                 "trainer_enable_checkpointing",
                 config_overrides.get("callback_checkpoint_flag", True),
@@ -232,6 +232,13 @@ class ExperimentBase:
         runtime_defaults: RuntimeDefaultsSpec,
         config_overrides: dict[str, Any],
     ) -> tuple[str, Literal["min", "max"]]:
+        if self.experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            config_overrides = {
+                "callback_early_stopping_metric": experiment_task_behavior(
+                    self.experiment_task
+                ).ranking_metrics[0].key,
+                **config_overrides,
+            }
         metric = self._trainer_config_value(
             runtime_defaults,
             config_overrides,
@@ -332,25 +339,21 @@ class ExperimentBase:
                 int,
                 run_overrides.get("num_epochs", self.num_epochs),
             )
-            configs = self.preset_generator.get_config(
+            configuration = self.model_package.build_configuration(
                 preset,
                 dataset_type,
+                experiment_task=self.experiment_task,
                 config_overrides=run_overrides,
             )
-            if len(configs) != 1:
-                raise ValueError(
-                    "Accepted Run materialization must produce exactly one "
-                    f"configuration, got {len(configs)}."
-                )
             experiment_task_behavior(self.experiment_task).validate_configuration(
-                configs[0]
+                configuration
             )
             training_runs.append(
                 TrainingRun(
                     experiment_task=self.experiment_task,
                     preset=preset,
                     dataset_type=dataset_type,
-                    config=configs[0],
+                    config=configuration,
                     config_overrides=run_overrides,
                     num_epochs=run_epochs,
                     parameters=dict(run_parameters),
@@ -667,6 +670,10 @@ class ExperimentBase:
         }
         if training_run.experiment_task is ExperimentTask.BERT_PRETRAINING:
             result["rankingMetric"] = bert_validation_metric(training_run.dataset_type)
+        elif training_run.experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            result["rankingMetric"] = experiment_task_behavior(
+                training_run.experiment_task
+            ).ranking_metrics[0].key
         return result
 
 

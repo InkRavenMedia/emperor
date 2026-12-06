@@ -82,6 +82,7 @@ class ImageTokenBackbone(nn.Module):
 
 
 class VisionClassifier(ImageTokenBackbone, ClassifierExperiment):
+    masked_backbone_type = ImageTokenBackbone
     output: nn.Module
 
     def _build_image_stages(self, stages: ImageStages) -> None:

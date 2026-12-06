@@ -93,7 +93,11 @@ def package_metadata_to_wire(package: ModelPackage) -> dict[str, Any]:
                         "input_dim": int(
                             getattr(dataset, "flattened_input_dim", 0) or 0
                         ),
-                        "output_dim": int(getattr(dataset, "num_classes", 0) or 0),
+                        "output_dim": int(
+                            getattr(dataset, "flattened_input_dim", 0)
+                            if task is ExperimentTask.MASKED_IMAGE_PRETRAINING
+                            else getattr(dataset, "num_classes", 0) or 0
+                        ),
                     }
                     for dataset in datasets
                 ],

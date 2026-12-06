@@ -48,6 +48,7 @@ class NeuronImageFeatures(nn.Module):
 
 
 class NeuronClassifier(NeuronImageFeatures, ClassifierExperiment):
+    masked_backbone_type = NeuronImageFeatures
     experiment_type: ClassVar[type[ConfigBase]]
     invalid_experiment_message: ClassVar[str]
 

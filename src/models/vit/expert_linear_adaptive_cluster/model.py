@@ -20,6 +20,8 @@ class ClusteredTokenBackbone(ImageTokenBackbone):
 
 
 class Model(ClusteredTokenBackbone, VisionClassifier):
+    masked_backbone_type = ClusteredTokenBackbone
+
     def __init__(self, config: "ModelConfig"):
         experiment = config.experiment_config
         if experiment is None:

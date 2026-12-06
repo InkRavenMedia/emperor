@@ -8,12 +8,15 @@ class ExperimentTask(BaseOptions):
     CAUSAL_LANGUAGE_MODELING = 4
     JOINT_IMAGE_CLASSIFICATION = 5
     MIXED_IMAGE_CLASSIFICATION = 6
+    MASKED_IMAGE_PRETRAINING = 7
 
     @property
     def uses_image_bundle(self) -> bool:
+        """These tasks default to a bundled loader when no dataset is specified."""
         return self in (
             self.JOINT_IMAGE_CLASSIFICATION,
             self.MIXED_IMAGE_CLASSIFICATION,
+            self.MASKED_IMAGE_PRETRAINING,
         )
 
 

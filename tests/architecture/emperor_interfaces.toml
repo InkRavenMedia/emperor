@@ -313,8 +313,8 @@ owners = ["emperor.experiments.bert_pretraining._experiment"]
 [[interfaces]]
 module = "emperor.experiments.classifier"
 kind = "runtime"
-exports = ["ClassifierExperiment", "JointImageClassifier", "JointImageClassifierConfig", "MixedImageClassifier", "MixedImageClassifierConfig"]
-owners = ["emperor.experiments.classifier._experiment", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._mixed"]
+exports = ["ClassifierExperiment", "JointImageClassifier", "JointImageClassifierConfig", "MaskedImageModelConfig", "MixedImageClassifier", "MixedImageClassifierConfig"]
+owners = ["emperor.experiments.classifier._experiment", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._mixed"]
 
 [[interfaces]]
 module = "emperor.experiments.language_model"

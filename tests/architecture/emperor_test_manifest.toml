@@ -1038,6 +1038,7 @@ modules = [
   "src/emperor/experiments/classifier/_epoch_metrics.py",
   "src/emperor/experiments/classifier/_experiment.py",
   "src/emperor/experiments/classifier/_joint.py",
+  "src/emperor/experiments/classifier/_masked_image_config.py",
   "src/emperor/experiments/classifier/_metrics.py",
   "src/emperor/experiments/classifier/_mixed.py",
   "src/emperor/experiments/classifier/_records.py",
