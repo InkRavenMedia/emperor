@@ -10,9 +10,9 @@ import emperor.linears as linears
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
-    DualModelDynamicWeightConfig,
     GeneratorDynamicBiasConfig,
     MaskDimensionOptions,
+    OuterProductDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     WeightInformedScoreAxisMaskConfig,
     WeightNormalizationConfig,
@@ -72,8 +72,11 @@ def make_layer_stack_config(
     )
 
 
-def make_weight_config(input_dim: int, output_dim: int) -> DualModelDynamicWeightConfig:
-    return DualModelDynamicWeightConfig(
+def make_weight_config(
+    input_dim: int, output_dim: int
+) -> OuterProductDynamicWeightConfig:
+    return OuterProductDynamicWeightConfig(
+        share_generator_flag=False,
         generator_depth=2,
         normalization_config=WeightNormalizationConfig(
             normalization_learnable_scale_flag=False,

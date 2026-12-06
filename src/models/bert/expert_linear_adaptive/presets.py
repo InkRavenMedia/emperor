@@ -5,7 +5,7 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -235,7 +235,8 @@ _PRESET_DEFINITIONS[ExperimentPreset.SINGLE_LAYER_RECURRENT_ATTENTION_RESIDUAL] 
         recurrent_halting_hidden_state_mode=config.HaltingHiddenStateModeOptions.RAW,
         expert_bias_flag=True,
         weight_option_flag=True,
-        weight_option=SingleModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=True,
         generator_depth=5,
         weight_decay_option=ExponentialDecayConfig,
         weight_decay_rate=0.0001,

@@ -8,16 +8,15 @@ from emperor.augmentations.adaptive_parameters import (
     AntiDynamicDiagonalConfig,
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -143,7 +142,8 @@ _ADDITIVE_BIAS = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DIS
 
 
 _FULL_STACK_VALUES = PresetValues(
-    weight_option=DualModelDynamicWeightConfig,
+    weight_option=OuterProductDynamicWeightConfig,
+    weight_share_generator_flag=False,
     bias_option=_ADDITIVE_BIAS,
     diagonal_option=CombinedDynamicDiagonalConfig,
     row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -270,11 +270,13 @@ _PRESET_DEFINITIONS = {
     ),
     ExperimentPreset.SINGLE_MODEL_WEIGHT: _define_preset(
         description="Default adaptive expert config with single-model dynamic weights.",
-        weight_option=SingleModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=True,
     ),
     ExperimentPreset.DUAL_MODEL_WEIGHT: _define_preset(
         description="Default adaptive expert config with dual-model dynamic weights.",
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT: _define_preset(
         description="Default adaptive expert config with low-rank dynamic weights.",
@@ -370,7 +372,8 @@ _PRESET_DEFINITIONS = {
                 "Default adaptive expert config with single-model weights, "
                 "additive bias, and combined diagonal."
             ),
-            weight_option=SingleModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
+            weight_share_generator_flag=True,
             bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
@@ -381,7 +384,8 @@ _PRESET_DEFINITIONS = {
                 "Default adaptive expert config with dual-model weights, "
                 "additive bias, and combined diagonal."
             ),
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
+            weight_share_generator_flag=False,
             bias_option=_ADDITIVE_BIAS,
             diagonal_option=CombinedDynamicDiagonalConfig,
         )
@@ -414,7 +418,8 @@ _PRESET_DEFINITIONS = {
                 "Default adaptive expert config with single-model weights, "
                 "additive bias, and standard diagonal."
             ),
-            weight_option=SingleModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
+            weight_share_generator_flag=True,
             bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
@@ -425,7 +430,8 @@ _PRESET_DEFINITIONS = {
                 "Default adaptive expert config with dual-model weights, "
                 "additive bias, and standard diagonal."
             ),
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
+            weight_share_generator_flag=False,
             bias_option=_ADDITIVE_BIAS,
             diagonal_option=StandardDynamicDiagonalConfig,
         )
@@ -457,7 +463,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with exponentially decayed "
             "dual-model dynamic weights."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         weight_decay_option=ExponentialDecayConfig,
         weight_decay_rate=0.001,
         weight_decay_warmup_batches=500,
@@ -466,12 +473,14 @@ _PRESET_DEFINITIONS = {
         description=(
             "Default adaptive expert config with L2-scale normalized dynamic weights."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         weight_normalization_option=WeightNormalizationOptions.L2_SCALE,
     ),
     ExperimentPreset.DEEP_GENERATOR: _define_preset(
         description="Default adaptive expert config with a depth-8 weight generator.",
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         generator_depth=8,
     ),
     ExperimentPreset.FULL_STACK: _define_preset(
@@ -486,14 +495,16 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with dual-model weights and "
             "per-layer gating."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_HALTING: _define_preset(
         description=(
             "Default adaptive expert config with dual-model weights and stack halting."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_halting_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_GATING_HALTING: _define_preset(
@@ -501,7 +512,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with dual-model weights, "
             "per-layer gating, and stack halting."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
         stack_halting_flag=True,
     ),
@@ -510,7 +522,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with dual-model weights and "
             "shared stack memory."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         memory_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_GATING_MEMORY: _define_preset(
@@ -518,7 +531,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with dual-model weights, "
             "per-layer gating, and shared stack memory."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
         memory_flag=True,
     ),
@@ -527,7 +541,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive expert config with dual-model weights, "
             "stack halting, and shared stack memory."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_halting_flag=True,
         memory_flag=True,
     ),
@@ -665,7 +680,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive config with dual-model dynamic weights and shared "
             "expert routing."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         routing_initialization_mode=RoutingInitializationMode.SHARED,
     ),
     ExperimentPreset.ADAPTIVE_AFTER_WEIGHT: _define_preset(
@@ -673,7 +689,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive config with dual-model dynamic weights and expert "
             "weighting after expert outputs."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
     ),
     ExperimentPreset.ADAPTIVE_TOP1_SWITCH: _define_preset(
@@ -681,7 +698,8 @@ _PRESET_DEFINITIONS = {
             "Default adaptive config with dual-model dynamic weights, top-1 switch "
             "routing, and switch auxiliary loss enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         top_k=1,
         sampler_normalize_probabilities_flag=False,
         sampler_switch_loss_weight=0.1,

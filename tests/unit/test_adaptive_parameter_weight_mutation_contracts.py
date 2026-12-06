@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from math import expm1, log
 
 import torch
@@ -8,11 +9,10 @@ import torch.nn.functional as F
 
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
-    DualModelDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
@@ -21,9 +21,6 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
     DepthMappingLayer,
     DepthMappingLayerStack,
-)
-from emperor.augmentations.adaptive_parameters._weights.variants.dual_model import (
-    DualModelDynamicWeight,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.hypernetwork import (
     HypernetworkDynamicWeight,
@@ -34,8 +31,8 @@ from emperor.augmentations.adaptive_parameters._weights.variants.layered_weighte
 from emperor.augmentations.adaptive_parameters._weights.variants.low_rank import (
     LowRankDynamicWeight,
 )
-from emperor.augmentations.adaptive_parameters._weights.variants.single_model import (
-    SingleModelDynamicWeight,
+from emperor.augmentations.adaptive_parameters._weights.variants.outer_product import (
+    OuterProductDynamicWeight,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
@@ -58,8 +55,9 @@ def common_weight_arguments(
 
 def single_config(
     input_dim: int = 2,
-) -> SingleModelDynamicWeightConfig:
-    return SingleModelDynamicWeightConfig(
+) -> OuterProductDynamicWeightConfig:
+    return OuterProductDynamicWeightConfig(
+        share_generator_flag=True,
         **common_weight_arguments(input_dim, input_dim),
     )
 
@@ -67,8 +65,9 @@ def single_config(
 def dual_config(
     input_dim: int = 2,
     output_dim: int = 3,
-) -> DualModelDynamicWeightConfig:
-    return DualModelDynamicWeightConfig(
+) -> OuterProductDynamicWeightConfig:
+    return OuterProductDynamicWeightConfig(
+        share_generator_flag=False,
         **common_weight_arguments(input_dim, output_dim),
     )
 
@@ -78,6 +77,7 @@ def low_rank_config(
     output_dim: int = 3,
 ) -> LowRankDynamicWeightConfig:
     return LowRankDynamicWeightConfig(
+        share_generator_flag=False,
         **common_weight_arguments(input_dim, output_dim),
     )
 
@@ -132,15 +132,15 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
     def test_each_leaf_constructor_applies_explicit_overrides(self) -> None:
         cases = (
             (
-                SingleModelDynamicWeight,
+                OuterProductDynamicWeight,
                 single_config(2),
-                SingleModelDynamicWeightConfig(input_dim=3, output_dim=3),
+                OuterProductDynamicWeightConfig(input_dim=3, output_dim=3),
                 (3, 3, None),
             ),
             (
-                DualModelDynamicWeight,
+                OuterProductDynamicWeight,
                 dual_config(2, 3),
-                DualModelDynamicWeightConfig(input_dim=3, output_dim=4),
+                OuterProductDynamicWeightConfig(input_dim=3, output_dim=4),
                 (3, 4, None),
             ),
             (
@@ -178,7 +178,7 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
         )
 
         for model_type, config, overrides, expected in cases:
-            with self.subTest(model_type=model_type.__name__):
+            with self.subTest(config_type=type(config).__name__):
                 model = model_type(config, overrides)
                 actual_factor = getattr(model, "bank_expansion_factor", None)
                 self.assertEqual(
@@ -202,15 +202,23 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
         )
         identity = torch.eye(2)
 
-        single = SingleModelDynamicWeight(single_config())
+        single = single_config().build()
         assign_depth_mapping(single.model, identity, torch.zeros(2))
         single_base = base[:, :2]
         single_expected = single_base.unsqueeze(0) + torch.einsum(
             "bi,bj->bij", inputs, inputs
         )
-        self.assertTrue(torch.equal(single(single_base, inputs), single_expected))
+        generated_vectors = []
+        handle = single.model.register_forward_hook(
+            lambda _module, _inputs, output: generated_vectors.append(output)
+        )
+        try:
+            self.assertTrue(torch.equal(single(single_base, inputs), single_expected))
+        finally:
+            handle.remove()
+        self.assertEqual(len(generated_vectors), 1)
 
-        dual = DualModelDynamicWeight(dual_config())
+        dual = dual_config().build()
         assign_depth_mapping(dual.input_model, identity, torch.zeros(2))
         assign_depth_mapping(
             dual.output_model,
@@ -254,12 +262,129 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
             )
         )
 
+    def test_shared_low_rank_runs_one_generator_and_adds_the_gram_matrix(self) -> None:
+        config = replace(
+            low_rank_config(2, 2), generator_depth=2, share_generator_flag=True
+        )
+        model = config.build()
+        self.assertIs(model.share_generator_flag, True)
+        self.assertEqual(
+            tuple(model.state_dict()),
+            (
+                "model.model.layers.0.model.weight_params",
+                "model.model.layers.0.model.bias_params",
+            ),
+        )
+        mapping = model.model.model[0].model
+        with torch.no_grad():
+            mapping.weight_params.copy_(torch.stack([torch.eye(2), -torch.eye(2)]))
+            mapping.bias_params.copy_(torch.tensor([[0.0, 0.0], [3.0, 0.0]]))
+
+        inputs = torch.tensor([[1.0, 2.0]])
+        base = torch.tensor([[10.0, 20.0], [30.0, 40.0]])
+        observed_shapes = []
+        with model.model.register_forward_hook(
+            lambda _module, _args, output: observed_shapes.append(tuple(output.shape))
+        ):
+            actual = model(base, inputs)
+
+        # The depth vectors [1, 2] and [2, -2] contribute their outer products.
+        expected = base + torch.tensor([[[5.0, -2.0], [-2.0, 8.0]]])
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        self.assertEqual(observed_shapes, [(1, 2, 2)])
+
+    def test_shared_low_rank_validates_resolved_dimensions_and_flag(self) -> None:
+        config = replace(low_rank_config(2, 2), share_generator_flag=True)
+        with self.assertRaisesRegex(ValueError, "input_dim == output_dim"):
+            config.build(LowRankDynamicWeightConfig(output_dim=3))
+        for flag, error in ((None, ValueError), (0, TypeError), ("true", TypeError)):
+            with self.subTest(share_generator_flag=flag):
+                with self.assertRaisesRegex(error, "share_generator_flag"):
+                    replace(config, share_generator_flag=flag).build()
+
+    def test_outer_product_configs_restore_legacy_square_checkpoints(self) -> None:
+        identity = torch.eye(2).unsqueeze(0)
+        bias = torch.zeros(1, 2)
+        cases = (
+            (
+                single_config(),
+                {
+                    "model.model.layers.0.model.weight_params": identity,
+                    "model.model.layers.0.model.bias_params": bias,
+                },
+                torch.tensor([[[1.0, 2.0], [2.0, 4.0]]]),
+            ),
+            (
+                dual_config(2, 2),
+                {
+                    "input_model.model.layers.0.model.weight_params": identity,
+                    "input_model.model.layers.0.model.bias_params": bias,
+                    "output_model.model.layers.0.model.weight_params": torch.diag(
+                        torch.tensor([2.0, 3.0])
+                    ).unsqueeze(0),
+                    "output_model.model.layers.0.model.bias_params": bias,
+                },
+                torch.tensor([[[2.0, 6.0], [4.0, 12.0]]]),
+            ),
+        )
+        for config, state, expected in cases:
+            with self.subTest(share_generator_flag=config.share_generator_flag):
+                model = config.build()
+                self.assertIs(type(model), OuterProductDynamicWeight)
+                self.assertEqual(tuple(model.state_dict()), tuple(state))
+                self.assertEqual(tuple(dict(model.named_parameters())), tuple(state))
+                model.load_state_dict(state, strict=True)
+                actual = model(torch.zeros(2, 2), torch.tensor([[1.0, 2.0]]))
+                self.assertTrue(torch.equal(actual, expected))
+
+    def test_share_generator_flag_changes_mode_after_overrides(self) -> None:
+        shared_config = single_config()
+        separate_model = shared_config.build(
+            OuterProductDynamicWeightConfig(output_dim=3, share_generator_flag=False)
+        )
+        self.assertEqual(
+            tuple(dict(separate_model.named_children())),
+            ("input_model", "output_model"),
+        )
+        self.assertEqual(separate_model.output_dim, 3)
+        self.assertIs(separate_model.share_generator_flag, False)
+        self.assertIs(shared_config.share_generator_flag, True)
+
+        separate_config = dual_config(2, 2)
+        shared_model = separate_config.build(
+            OuterProductDynamicWeightConfig(share_generator_flag=True)
+        )
+        self.assertEqual(tuple(dict(shared_model.named_children())), ("model",))
+        self.assertIs(shared_model.share_generator_flag, True)
+        self.assertIs(separate_config.share_generator_flag, False)
+
+    def test_share_generator_flag_is_required_at_build_time(self) -> None:
+        config = OuterProductDynamicWeightConfig(**common_weight_arguments(2, 3))
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "share_generator_flag is required for OuterProductDynamicWeightConfig, received None",
+        ):
+            config.build()
+
+    def test_share_generator_flag_rejects_non_booleans(self) -> None:
+        for invalid_flag in (0, 1, "true"):
+            with self.subTest(share_generator_flag=invalid_flag):
+                overrides = OuterProductDynamicWeightConfig(
+                    share_generator_flag=invalid_flag
+                )
+                with self.assertRaisesRegex(
+                    TypeError,
+                    "share_generator_flag must be bool for OuterProductDynamicWeightConfig",
+                ):
+                    dual_config().build(overrides)
+
     def test_normalization_defaults_and_every_numeric_transform_are_exact(
         self,
     ) -> None:
-        model = SingleModelDynamicWeight(
+        model = OuterProductDynamicWeight(
             single_config(),
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
                 generator_depth=2,
                 normalization_config=WeightNormalizationConfig(
                     normalization_option=WeightNormalizationOptions.SOFTSIGN,
@@ -325,9 +450,9 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
                 )
 
     def test_unsupported_normalization_errors_are_exact(self) -> None:
-        model = SingleModelDynamicWeight(
+        model = OuterProductDynamicWeight(
             single_config(),
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
                 normalization_config=WeightNormalizationConfig(
                     normalization_option=WeightNormalizationOptions.SOFTSIGN,
                     normalization_position_option=WeightNormalizationPositionOptions.DISABLED,

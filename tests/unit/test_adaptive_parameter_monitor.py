@@ -9,10 +9,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterMonitorCallback,
     AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
@@ -236,7 +236,8 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
             input_dim=input_dim,
             output_dim=output_dim,
             grouping_config=None,
-            weight_config=DualModelDynamicWeightConfig(
+            weight_config=OuterProductDynamicWeightConfig(
+                share_generator_flag=False,
                 input_dim=input_dim,
                 output_dim=output_dim,
                 generator_depth=1,

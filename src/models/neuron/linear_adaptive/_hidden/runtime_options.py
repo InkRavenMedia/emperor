@@ -163,6 +163,7 @@ class AdaptiveWeightOptions:
     bank_expansion_factor: BankExpansionFactorOptions
     generator_stack: GeneratorStackOptions
     normalization_learnable_scale_flag: bool = False
+    share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         if self.enabled and self.option is None:
@@ -274,6 +275,7 @@ class AdaptiveProjectionOptions:
     mask_floor: float
     mask_transition_width: float
     weight_normalization_learnable_scale_flag: bool = False
+    weight_share_generator_flag: bool = False
 
     @property
     def mask(self) -> ProjectionMaskOptions:

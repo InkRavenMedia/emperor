@@ -6,8 +6,8 @@ import torch
 
 from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
     StandardDynamicDiagonalConfig,
 )
@@ -70,7 +70,7 @@ class MlpMixerLinearAdaptivePackageTests(
         runtime = runtime_from_flat(
             self._small_overrides(
                 weight_option_flag=True,
-                weight_option=DualModelDynamicWeightConfig,
+                weight_option=OuterProductDynamicWeightConfig,
                 bias_option_flag=True,
                 bias_option=AdditiveDynamicBiasConfig,
                 mask_option_flag=True,
@@ -91,7 +91,7 @@ class MlpMixerLinearAdaptivePackageTests(
             token_stack.layer_config.layer_model_config.adaptive_augmentation_config
         )
 
-        self.assertIsInstance(augmentation.weight_config, DualModelDynamicWeightConfig)
+        self.assertIsInstance(augmentation.weight_config, OuterProductDynamicWeightConfig)
         self.assertIsInstance(augmentation.bias_config, AdditiveDynamicBiasConfig)
         self.assertIsInstance(
             augmentation.diagonal_config,

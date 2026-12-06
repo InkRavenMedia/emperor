@@ -145,7 +145,8 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
             name="single weight",
             overrides={
                 "WEIGHT_OPTION_FLAG": "true",
-                "WEIGHT_OPTION": "SingleModelDynamicWeightConfig",
+                "WEIGHT_OPTION": "OuterProductDynamicWeightConfig",
+                "WEIGHT_SHARE_GENERATOR_FLAG": "true",
             },
         )
 
@@ -153,13 +154,44 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
             dict(snapshot.overrides),
             {
                 "WEIGHT_OPTION_FLAG": "true",
-                "WEIGHT_OPTION": "SingleModelDynamicWeightConfig",
+                "WEIGHT_OPTION": "OuterProductDynamicWeightConfig",
+                "WEIGHT_SHARE_GENERATOR_FLAG": "true",
             },
         )
         self.assertEqual(
             self.service.semantic_revision(snapshot),
-            "1d87dbcd56ffce6b611ef0f8ae22967aca6c86ece0e1746e5bdf8ddb2b948b13",
+            "02b4985c99d58484894d2029be3ff571918cb66545fedc8288176d6028fdec85",
         )
+
+    def test_existing_weight_snapshot_choices_keep_their_sharing_mode(self) -> None:
+        cases = (
+            ({"weight-option": "SingleModelDynamicWeightConfig"}, "true"),
+            ({"weight-option": "DualModelDynamicWeightConfig"}, "false"),
+            (
+                {
+                    "weight-option": "SingleModelDynamicWeightConfig",
+                    "weight-share-generator-flag": "false",
+                },
+                "false",
+            ),
+        )
+        for overrides, sharing in cases:
+            with self.subTest(overrides=overrides):
+                snapshot = ConfigSnapshotRecord(
+                    id="old",
+                    model="linears/linear_adaptive",
+                    preset="baseline",
+                    name="old weight snapshot",
+                    overrides={"weight-option-flag": "true", **overrides},
+                )
+                self.assertEqual(
+                    self.service.canonical_overrides(snapshot),
+                    {
+                        "WEIGHT_OPTION_FLAG": "true",
+                        "WEIGHT_OPTION": "OuterProductDynamicWeightConfig",
+                        "WEIGHT_SHARE_GENERATOR_FLAG": sharing,
+                    },
+                )
 
     def test_real_schema_create_and_update_freeze_canonical_serialization(
         self,

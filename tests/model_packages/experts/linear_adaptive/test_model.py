@@ -13,7 +13,6 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
@@ -23,9 +22,9 @@ from emperor.augmentations.adaptive_parameters import (
     MaskDimensionOptions,
     MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -203,7 +202,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
     def test_main_expert_and_router_stacks_use_adaptive_layer_configs(self):
         cfg = self.experts_preset(
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             router_weight_option=LayeredWeightedBankDynamicWeightConfig,
             expert_bias_flag=False,
             router_bias_flag=False,
@@ -223,7 +222,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         self.assertFalse(router_layer_model_cfg.bias_flag)
         self.assertIsInstance(
             expert_layer_model_cfg.adaptive_augmentation_config.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
         self.assertIsInstance(
             router_layer_model_cfg.adaptive_augmentation_config.weight_config,
@@ -383,7 +382,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         hidden_adaptive_weight_options = HiddenAdaptiveWeightOptions(
             generator_depth=4,
             option_flag=True,
-            option=DualModelDynamicWeightConfig,
+            option=OuterProductDynamicWeightConfig,
             normalization_option=WeightNormalizationOptions.RMS,
             normalization_position_option=(
                 WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT
@@ -1608,7 +1607,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
     def test_hidden_expert_adaptive_options_build_expected_config_types(self):
         cfg = self.experts_preset(
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             bias_option=AdditiveDynamicBiasConfig,
             diagonal_option=CombinedDynamicDiagonalConfig,
             row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -1618,7 +1617,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
         self.assertIsInstance(
             augmentation_config.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
         self.assertIsInstance(
             augmentation_config.bias_config,
@@ -1642,11 +1641,11 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             "weight": [
                 (
                     ExperimentPreset.SINGLE_MODEL_WEIGHT,
-                    SingleModelDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
                 ),
                 (
                     ExperimentPreset.DUAL_MODEL_WEIGHT,
-                    DualModelDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
                 ),
                 (
                     ExperimentPreset.LOW_RANK_WEIGHT,
@@ -1728,6 +1727,11 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                         value = getattr(augmentation_config, field)
                         if field == expected_field:
                             self.assertIsInstance(value, expected_type)
+                            if isinstance(value, OuterProductDynamicWeightConfig):
+                                self.assertIs(
+                                    value.share_generator_flag,
+                                    preset is ExperimentPreset.SINGLE_MODEL_WEIGHT,
+                                )
                         else:
                             self.assertIsNone(value)
 
@@ -1760,7 +1764,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                 )[0]
                 weight_config = self._expert_augmentation_config(cfg).weight_config
 
-                self.assertIsInstance(weight_config, DualModelDynamicWeightConfig)
+                self.assertIsInstance(weight_config, OuterProductDynamicWeightConfig)
                 for field, expected in expected_values.items():
                     owner = (
                         weight_config.normalization_config
@@ -1780,39 +1784,39 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_GATING,
                 "config_role": "dual weight gate",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "gate": True,
             },
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_HALTING,
                 "config_role": "dual weight halting",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "halting": True,
             },
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_GATING_HALTING,
                 "config_role": "dual weight gate halting",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "gate": True,
                 "halting": True,
             },
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_MEMORY,
                 "config_role": "dual weight memory",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "memory": True,
             },
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_GATING_MEMORY,
                 "config_role": "dual weight gate memory",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "gate": True,
                 "memory": True,
             },
             {
                 "preset": ExperimentPreset.DUAL_WEIGHT_HALTING_MEMORY,
                 "config_role": "dual weight halting memory",
-                "weight": DualModelDynamicWeightConfig,
+                "weight": OuterProductDynamicWeightConfig,
                 "halting": True,
                 "memory": True,
             },
@@ -1903,7 +1907,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
     def test_router_adaptive_options_are_independent_from_hidden_options(self):
         cfg = self.experts_preset(
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             bias_option=AdditiveDynamicBiasConfig,
             diagonal_option=CombinedDynamicDiagonalConfig,
             row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -1915,7 +1919,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
         self.assertIsInstance(
             hidden_augmentation.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
         self.assertIsInstance(
             hidden_augmentation.bias_config,
@@ -1941,7 +1945,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         cfg = self.experts_preset(
             weight_option=LowRankDynamicWeightConfig,
             router_weight_option=LayeredWeightedBankDynamicWeightConfig,
-            input_layer_weight_option=DualModelDynamicWeightConfig,
+            input_layer_weight_option=OuterProductDynamicWeightConfig,
             output_layer_bias_option=AdditiveDynamicBiasConfig,
         )
 
@@ -1960,7 +1964,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         )
         self.assertIsInstance(
             input_augmentation.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
         self.assertIsNone(input_augmentation.bias_config)
         self.assertIsNone(output_augmentation.weight_config)
@@ -1971,7 +1975,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
     def test_adaptive_generator_stack_overrides_respect_independent_flags(self):
         inherited_cfg = self.experts_preset(
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             bias_option=AdditiveDynamicBiasConfig,
             diagonal_option=CombinedDynamicDiagonalConfig,
             row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -2014,7 +2018,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             self.assertIsNone(component_config.model_config)
 
         custom_cfg = self.experts_preset(
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             bias_option=AdditiveDynamicBiasConfig,
             diagonal_option=CombinedDynamicDiagonalConfig,
             row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -2079,7 +2083,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
 
     def test_router_adaptive_generator_stacks_inherit_adaptive_defaults(self):
         inherited_cfg = self.experts_preset(
-            router_weight_option=DualModelDynamicWeightConfig,
+            router_weight_option=OuterProductDynamicWeightConfig,
             router_bias_option=AdditiveDynamicBiasConfig,
             router_diagonal_option=CombinedDynamicDiagonalConfig,
             router_row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -2125,7 +2129,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             self.assertIsNone(component_config.model_config)
 
         custom_cfg = self.experts_preset(
-            router_weight_option=DualModelDynamicWeightConfig,
+            router_weight_option=OuterProductDynamicWeightConfig,
             router_bias_option=AdditiveDynamicBiasConfig,
             router_diagonal_option=CombinedDynamicDiagonalConfig,
             router_row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -2211,13 +2215,13 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                 "config_role": "adaptive shared router",
                 "model_routing": RoutingInitializationMode.SHARED,
                 "layer_routing": RoutingInitializationMode.SHARED,
-                "expert_weight": DualModelDynamicWeightConfig,
+                "expert_weight": OuterProductDynamicWeightConfig,
             },
             {
                 "preset": ExperimentPreset.ADAPTIVE_AFTER_WEIGHT,
                 "config_role": "adaptive after weight",
                 "weighting_position": (ExpertWeightingPositionOptions.AFTER_EXPERTS),
-                "expert_weight": DualModelDynamicWeightConfig,
+                "expert_weight": OuterProductDynamicWeightConfig,
             },
             {
                 "preset": ExperimentPreset.ADAPTIVE_TOP1_SWITCH,
@@ -2225,7 +2229,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                 "top_k": 1,
                 "normalize_probabilities": False,
                 "switch_loss_weight": 0.1,
-                "expert_weight": DualModelDynamicWeightConfig,
+                "expert_weight": OuterProductDynamicWeightConfig,
             },
             {
                 "preset": ExperimentPreset.ADAPTIVE_FULL_SHARED,
@@ -2568,7 +2572,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
     def _assert_full_adaptive_augmentation(self, augmentation_config) -> None:
         self.assertIsInstance(
             augmentation_config.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
         self.assertIsInstance(
             augmentation_config.bias_config,

@@ -8,10 +8,10 @@ import torch.nn.functional as F
 from emperor.augmentations.adaptive_parameters import (
     AdditiveDynamicBiasConfig,
     BankExpansionFactorOptions,
-    DualModelDynamicWeightConfig,
     LinearDecayConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
     SoftWeightedBankDynamicWeightConfig,
     WeightNormalizationConfig,
@@ -228,7 +228,8 @@ class AdaptiveParameterMonitorMutationContractTests(unittest.TestCase):
             self.assertNotIn(forbidden_suffix, actual)
 
     def test_enabled_normalization_reports_effective_depth_scale_mean(self) -> None:
-        option = DualModelDynamicWeightConfig(
+        option = OuterProductDynamicWeightConfig(
+            share_generator_flag=False,
             input_dim=2,
             output_dim=2,
             generator_depth=2,

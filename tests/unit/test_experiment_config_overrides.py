@@ -17,6 +17,7 @@ from emperor.augmentations.adaptive_parameters import (
     DynamicBiasConfig,
     GeneratorDynamicBiasConfig,
     LowRankDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.datasets.image.classification import Mnist
 from emperor.halting import HaltingMonitorCallback
@@ -222,6 +223,23 @@ class TestExperimentConfigOverrideParsing(
             LowRankDynamicWeightConfig,
         )
         self.assertEqual(mode.search_overrides, {})
+
+    def test_outer_product_weight_flags_parse_class_and_generator_mode(self):
+        args = self.make_parser().parse_args(
+            [
+                "--preset",
+                "baseline",
+                "--weight-option",
+                "OuterProductDynamicWeightConfig",
+                "--weight-share-generator-flag",
+                "true",
+            ]
+        )
+
+        overrides = self.resolve_args(args).config_overrides
+
+        self.assertIs(overrides["weight_option"], OuterProductDynamicWeightConfig)
+        self.assertIs(overrides["weight_share_generator_flag"], True)
 
     def test_generator_dynamic_bias_config_parses_for_every_dynamic_bias_override(
         self,
@@ -879,6 +897,29 @@ class TestExperimentConfigOverrideParsing(
 
 
 class TestExperimentConfigOverrideApplication(unittest.TestCase):
+    def test_outer_product_presets_lock_generator_sharing_separately(self):
+        presets = ExperimentPresets()
+        for preset, shares_generator in (
+            (ExperimentPreset.SINGLE_MODEL_WEIGHT, True),
+            (ExperimentPreset.DUAL_MODEL_WEIGHT, False),
+        ):
+            with self.subTest(preset=preset):
+                locks = presets.locks_for_preset(preset)
+                self.assertIs(
+                    locks["weight_option"].value, OuterProductDynamicWeightConfig
+                )
+                self.assertIs(
+                    locks["weight_share_generator_flag"].value, shares_generator
+                )
+                with self.assertRaisesRegex(ValueError, "weight_share_generator_flag"):
+                    presets.get_config(
+                        preset,
+                        Mnist,
+                        config_overrides={
+                            "weight_share_generator_flag": not shares_generator
+                        },
+                    )
+
     def test_preset_lock_reasons_use_exact_backticked_field_names(self):
         locks = LinearExperimentPresets().locks_for_preset(
             LinearExperimentPreset.GATING

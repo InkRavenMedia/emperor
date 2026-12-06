@@ -327,7 +327,7 @@ const adaptiveOptionFields = [
     type: "class",
     default: null,
     nullable: true,
-    choices: ["SingleModelDynamicWeightConfig", "DualModelDynamicWeightConfig"],
+    choices: ["OuterProductDynamicWeightConfig"],
     section: "Weight Generator Options",
   }),
   field({
@@ -511,7 +511,7 @@ describe("adaptive option override helpers", () => {
       {
         flagKey: "weight_option_flag",
         optionKey: "weight_option",
-        optionValue: "SingleModelDynamicWeightConfig",
+        optionValue: "OuterProductDynamicWeightConfig",
       },
       {
         flagKey: "bias_option_flag",
@@ -557,7 +557,7 @@ describe("adaptive option override helpers", () => {
         default: null,
         nullable: true,
         choices: [
-          "DualModelDynamicWeightConfig",
+          "OuterProductDynamicWeightConfig",
           "LayeredWeightedBankDynamicWeightConfig",
         ],
         section: "Router Weight Generator Options",
@@ -570,7 +570,7 @@ describe("adaptive option override helpers", () => {
       }),
     ).toMatchObject({
       router_weight_option_flag: "true",
-      router_weight_option: "DualModelDynamicWeightConfig",
+      router_weight_option: "OuterProductDynamicWeightConfig",
     });
 
     expect(
@@ -584,7 +584,7 @@ describe("adaptive option override helpers", () => {
   it("clears only the paired adaptive option when a flag is disabled", () => {
     const normalized = runtimeDefaultsEditor.replace(adaptiveOptionFields, {
       weight_option_flag: "false",
-      weight_option: "DualModelDynamicWeightConfig",
+      weight_option: "OuterProductDynamicWeightConfig",
       hidden_dim: "128",
     });
 
@@ -619,10 +619,7 @@ describe("adaptive option override helpers", () => {
       configFieldSelectOptions(optionField, { weight_option_flag: "true" }).map(
         (option) => option.label,
       ),
-    ).toEqual([
-      "SingleModelDynamicWeightConfig",
-      "DualModelDynamicWeightConfig",
-    ]);
+    ).toEqual(["OuterProductDynamicWeightConfig"]);
   });
 });
 
@@ -2626,7 +2623,7 @@ describe("config section controls", () => {
             type: "class",
             default: null,
             nullable: true,
-            choices: ["DualModelDynamicWeightConfig"],
+            choices: ["OuterProductDynamicWeightConfig"],
             section: "Input Boundary Model Options",
           }),
           field({
@@ -2723,12 +2720,12 @@ describe("config section controls", () => {
     const enabledGroups = boundaryModelFieldGroups(
       inputSection,
       inputSection.fields,
-      { input_layer_weight_option: "DualModelDynamicWeightConfig" },
+      { input_layer_weight_option: "OuterProductDynamicWeightConfig" },
     );
     expect(enabledGroups?.[0]?.isEnabled).toBe(true);
     expect(
       disabledConfigFieldReasons(sections, {
-        input_layer_weight_option: "DualModelDynamicWeightConfig",
+        input_layer_weight_option: "OuterProductDynamicWeightConfig",
       }).has("input_layer_weight_decay_warmup_batches"),
     ).toBe(false);
 
@@ -2744,8 +2741,8 @@ describe("config section controls", () => {
     });
     expect(
       configFieldSelectOptions(inputWeightOption, {
-        input_layer_weight_option: "DualModelDynamicWeightConfig",
+        input_layer_weight_option: "OuterProductDynamicWeightConfig",
       }).map((option) => option.label),
-    ).toEqual(["DualModelDynamicWeightConfig"]);
+    ).toEqual(["OuterProductDynamicWeightConfig"]);
   });
 });

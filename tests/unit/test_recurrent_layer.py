@@ -10,7 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.config import ConfigBase, optional_field
 from emperor.experts import (
@@ -756,7 +756,8 @@ class TestRecurrentLayer(unittest.TestCase):
                 input_dim=dim,
                 output_dim=dim,
                 grouping_config=None,
-                weight_config=SingleModelDynamicWeightConfig(
+                weight_config=OuterProductDynamicWeightConfig(
+                    share_generator_flag=True,
                     input_dim=dim,
                     output_dim=dim,
                     generator_depth=1,

@@ -39,6 +39,11 @@ _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS = {
     "SigmoidGatedDynamicBiasConfig": "SIGMOID",
     "TanhGatedDynamicBiasConfig": "TANH",
 }
+_LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS = {
+    "SingleModelDynamicWeightConfig": True,
+    "DualModelDynamicWeightConfig": False,
+}
+_OUTER_PRODUCT_CONFIG_NAME = "OuterProductDynamicWeightConfig"
 
 
 class ConfigValueError(ValueError):
@@ -273,9 +278,18 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
             )
         type_name = name.rsplit(".", 1)[-1]
         legacy_gate = _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(type_name)
-        config_type = namespace.get(
-            _MULTIPLICATIVE_BIAS_CONFIG_NAME if legacy_gate else type_name
-        )
+        legacy_share_flag = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(type_name)
+        if legacy_gate is not None:
+            type_name = _MULTIPLICATIVE_BIAS_CONFIG_NAME
+        if legacy_share_flag is not None:
+            type_name = _OUTER_PRODUCT_CONFIG_NAME
+        if type_name in (
+            "BroadcastSumDynamicWeightConfig",
+            "LowRankDynamicWeightConfig",
+            "DiagonallyModulatedLowRankDynamicWeightConfig",
+        ):
+            legacy_share_flag = False
+        config_type = namespace.get(type_name)
         if not inspect.isclass(config_type):
             raise ConfigValueError(f"unknown config class '{name}'")
         if not issubclass(config_type, ConfigBase):
@@ -287,6 +301,8 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
         arguments = {
             key: _parse_config_object(namespace, value[key]) for key in supplied
         }
+        if legacy_share_flag is not None:
+            arguments.setdefault("share_generator_flag", legacy_share_flag)
         if (legacy_gate is not None or type_name in _GATED_BIAS_CONFIG_NAMES) and (
             "gate_activation" not in arguments
         ):

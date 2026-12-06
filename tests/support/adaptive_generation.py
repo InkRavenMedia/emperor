@@ -85,6 +85,7 @@ def modulated_config(**overrides):
         input_dim=3,
         output_dim=2,
         generator_depth=2,
+        share_generator_flag=False,
         normalization_config=normalization,
         decay_config=None,
         model_config=linear_stack_config(3, 2),

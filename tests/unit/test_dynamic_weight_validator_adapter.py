@@ -12,8 +12,8 @@ from emperor.augmentations.adaptive_parameters._weights.validation import (
     DynamicWeightValidator,
     WeightNormalizationValidator,
 )
-from emperor.augmentations.adaptive_parameters._weights.variants.dual_model import (
-    DualModelDynamicWeight,
+from emperor.augmentations.adaptive_parameters._weights.variants.broadcast_sum import (
+    BroadcastSumDynamicWeight,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.hypernetwork import (
     HypernetworkDynamicWeight,
@@ -24,8 +24,8 @@ from emperor.augmentations.adaptive_parameters._weights.variants.layered_weighte
 from emperor.augmentations.adaptive_parameters._weights.variants.low_rank import (
     LowRankDynamicWeight,
 )
-from emperor.augmentations.adaptive_parameters._weights.variants.single_model import (
-    SingleModelDynamicWeight,
+from emperor.augmentations.adaptive_parameters._weights.variants.outer_product import (
+    OuterProductDynamicWeight,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (
     SoftWeightedBankDynamicWeight,
@@ -36,8 +36,8 @@ class TestDynamicWeightValidatorAdapter(unittest.TestCase):
     def test_weight_modules_share_the_base_owner_adapter(self):
         module_types = (
             DynamicWeightAbstract,
-            SingleModelDynamicWeight,
-            DualModelDynamicWeight,
+            OuterProductDynamicWeight,
+            BroadcastSumDynamicWeight,
             LowRankDynamicWeight,
             HypernetworkDynamicWeight,
             LayeredWeightedBankDynamicWeight,

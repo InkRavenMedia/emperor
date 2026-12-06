@@ -559,6 +559,7 @@ class WeightValues:
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
     normalization_learnable_scale_flag: bool
+    share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions
     bank_expansion_factor: BankExpansionFactorOptions
 
@@ -573,6 +574,7 @@ class WeightFields:
     decay_warmup_batches: RuntimeField[int]
     normalization_option: RuntimeField[WeightNormalizationOptions]
     normalization_learnable_scale_flag: RuntimeField[bool]
+    share_generator_flag: RuntimeField[bool]
     normalization_position_option: RuntimeField[WeightNormalizationPositionOptions]
     bank_expansion_factor: RuntimeField[BankExpansionFactorOptions]
 
@@ -642,6 +644,7 @@ class ProjectionValues:
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_normalization_learnable_scale_flag: bool
+    weight_share_generator_flag: bool
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     bias_option: BiasOption | None
@@ -668,6 +671,7 @@ class ProjectionFields:
     weight_decay_warmup_batches: RuntimeField[int]
     weight_normalization_option: RuntimeField[WeightNormalizationOptions]
     weight_normalization_learnable_scale_flag: RuntimeField[bool]
+    weight_share_generator_flag: RuntimeField[bool]
     weight_normalization_position_option: RuntimeField[
         WeightNormalizationPositionOptions
     ]

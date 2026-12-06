@@ -12,8 +12,8 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
     CombinedDynamicDiagonalConfig,
-    DualModelDynamicWeightConfig,
     GeneratorDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     SumGroupingConfig,
 )
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
@@ -69,7 +69,7 @@ def test_grouped_expert_bert_trains_with_halting_soft_feed_forward_and_source_me
         attn_grouping_input_order=AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
         attn_grouping_method=SumGroupingConfig,
         weight_option_flag=True,
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
         bias_option_flag=True,
         bias_option=GeneratorDynamicBiasConfig,
         diagonal_option_flag=True,

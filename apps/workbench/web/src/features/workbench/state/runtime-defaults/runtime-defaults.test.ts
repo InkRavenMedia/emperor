@@ -52,10 +52,7 @@ const adaptiveOptionFields = [
     type: "class",
     default: null,
     nullable: true,
-    choices: [
-      "SingleModelDynamicWeightConfig",
-      "DualModelDynamicWeightConfig",
-    ],
+    choices: ["OuterProductDynamicWeightConfig"],
   }),
 ];
 
@@ -298,7 +295,7 @@ describe("Runtime Defaults", () => {
 
     expect(enabled).toEqual({
       weight_option_flag: "true",
-      weight_option: "SingleModelDynamicWeightConfig",
+      weight_option: "OuterProductDynamicWeightConfig",
     });
     expect(
       runtimeDefaultsEditor.clear(

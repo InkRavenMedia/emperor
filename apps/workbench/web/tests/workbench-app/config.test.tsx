@@ -953,7 +953,7 @@ function adaptiveComponentSchemaResponse() {
         false,
       ]),
       adaptiveField("weight_option", "Weight Generator Options", "class", null, [
-        "DualModelDynamicWeightConfig",
+        "OuterProductDynamicWeightConfig",
       ]),
       adaptiveField(
         "weight_generator_stack_independent_flag",
@@ -1042,7 +1042,7 @@ function boundaryModelSchemaResponse() {
         "Input Boundary Model Options",
         "class",
         null,
-        ["DualModelDynamicWeightConfig"],
+        ["OuterProductDynamicWeightConfig"],
       ),
       boundaryField(
         "input_layer_weight_decay_warmup_batches",
@@ -1082,7 +1082,7 @@ function boundaryModelSchemaResponse() {
         "Output Boundary Model Options",
         "class",
         null,
-        ["DualModelDynamicWeightConfig"],
+        ["OuterProductDynamicWeightConfig"],
       ),
       boundaryField(
         "output_layer_bias_option",
@@ -2020,19 +2020,19 @@ describe("WorkbenchApp Full Config", () => {
     expect(enabledWeightGroup).toBeEnabled();
     expect(enabledWeightGroup).toHaveAttribute("aria-expanded", "true");
     expect(inputWeightSwitch).toHaveAttribute("aria-checked", "true");
-    expect(inputWeightOption).toHaveTextContent("DualModelDynamicWeightConfig");
+    expect(inputWeightOption).toHaveTextContent("OuterProductDynamicWeightConfig");
     expect(warmupBatchesInput).toHaveAttribute("placeholder", "e.g. 128…");
     expect(decayRateInput).toHaveAttribute("placeholder", "e.g. 0.1…");
 
     await user.click(inputWeightOption);
 
     expect(
-      screen.getByRole("option", { name: /^DualModelDynamicWeightConfig$/i }),
+      screen.getByRole("option", { name: /^OuterProductDynamicWeightConfig$/i }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /^None$/i })).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("option", { name: /^DualModelDynamicWeightConfig$/i }),
+      screen.getByRole("option", { name: /^OuterProductDynamicWeightConfig$/i }),
     );
     await user.click(inputWeightSwitch);
 

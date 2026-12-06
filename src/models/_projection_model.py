@@ -12,7 +12,7 @@ from emperor.augmentations.adaptive_parameters import (
     ExponentialDecayConfig,
     LinearDecayConfig,
     MultiplicativeDecayConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.config import ConfigBase
 from emperor.layers import (
@@ -110,7 +110,8 @@ def default_adaptive_projection(
         )
     else:
         augmentation = AdaptiveParameterAugmentationConfig(
-            weight_config=SingleModelDynamicWeightConfig(
+            weight_config=OuterProductDynamicWeightConfig(
+                share_generator_flag=True,
                 generator_depth=1,
                 model_config=generator,
             ),

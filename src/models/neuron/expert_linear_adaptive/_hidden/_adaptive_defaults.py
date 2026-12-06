@@ -92,6 +92,7 @@ class AdaptiveDefaultValues:
     weight_normalization_learnable_scale_flag: bool = (
         config.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
     )
+    weight_share_generator_flag: bool = config.WEIGHT_SHARE_GENERATOR_FLAG
     weight_normalization_position_option: WeightNormalizationPositionOptions = (
         config.WEIGHT_NORMALIZATION_POSITION_OPTION
     )
@@ -282,6 +283,9 @@ class AdaptiveDefaultValues:
     input_layer_weight_normalization_learnable_scale_flag: bool = (
         config.INPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
     )
+    input_layer_weight_share_generator_flag: bool = (
+        config.INPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG
+    )
     input_layer_weight_normalization_position_option: WeightNormalizationPositionOptions = config.INPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION
     input_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
@@ -330,6 +334,9 @@ class AdaptiveDefaultValues:
     output_layer_weight_normalization_learnable_scale_flag: bool = (
         config.OUTPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
     )
+    output_layer_weight_share_generator_flag: bool = (
+        config.OUTPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG
+    )
     output_layer_weight_normalization_position_option: WeightNormalizationPositionOptions = config.OUTPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION
     output_layer_weight_bank_expansion_factor: BankExpansionFactorOptions = (
         config.OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR
@@ -372,6 +379,7 @@ class AdaptiveDefaultValues:
     router_weight_normalization_learnable_scale_flag: bool = (
         config.ROUTER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
     )
+    router_weight_share_generator_flag: bool = config.ROUTER_WEIGHT_SHARE_GENERATOR_FLAG
     router_weight_normalization_position_option: WeightNormalizationPositionOptions = (
         config.ROUTER_WEIGHT_NORMALIZATION_POSITION_OPTION
     )

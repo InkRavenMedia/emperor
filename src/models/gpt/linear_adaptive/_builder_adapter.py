@@ -1139,6 +1139,11 @@ def _merge_hidden_adaptive_weight_options(
             global_default.normalization_learnable_scale_flag,
             role_default.normalization_learnable_scale_flag,
         ),
+        share_generator_flag=_role_value(
+            base.share_generator_flag,
+            global_default.share_generator_flag,
+            role_default.share_generator_flag,
+        ),
         normalization_position_option=_role_value(
             base.normalization_position_option,
             global_default.normalization_position_option,

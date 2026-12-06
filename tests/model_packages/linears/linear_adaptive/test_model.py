@@ -11,7 +11,7 @@ import models.linears.linear_adaptive.monitor_options as monitor_options
 import models.linears.linear_adaptive.search_space as search_space
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
-    DualModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -204,7 +204,7 @@ class TestConstruction(unittest.TestCase):
                 "recurrent_stack_gate_flag": True,
                 "recurrent_stack_halting_flag": True,
                 "weight_option_flag": True,
-                "weight_option": DualModelDynamicWeightConfig,
+                "weight_option": OuterProductDynamicWeightConfig,
             }
         )
         cfg = LinearAdaptiveConfigBuilder(runtime=runtime).build()
@@ -217,7 +217,7 @@ class TestConstruction(unittest.TestCase):
         self.assertIsInstance(layer_model, AdaptiveLinearLayerConfig)
         self.assertIsInstance(
             layer_model.adaptive_augmentation_config.weight_config,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
 
     def test_input_and_output_projections_are_distinct(self):

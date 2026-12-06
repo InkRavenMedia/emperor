@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
+    DiagonallyModulatedLowRankDynamicWeightConfig,
     ExponentialDecayConfig,
     LinearDecayConfig,
     LowRankFactorSourceOptions,
@@ -35,6 +36,90 @@ def test_shared_factors_with_identity_coefficients_add_to_base():
     assert model.input_factor.grad.abs().sum() > 0
     assert model.output_factor.grad.abs().sum() > 0
     assert base.grad.abs().sum() > 0
+
+
+def test_shared_generated_factors_run_once_and_use_a_separate_coefficient_model():
+    model = modulated_config(
+        input_dim=2, output_dim=2, share_generator_flag=True
+    ).build()
+    assert model.share_generator_flag is True
+    assert model.input_factor_source is LowRankFactorSourceOptions.GENERATED
+    assert model.output_factor_source is LowRankFactorSourceOptions.GENERATED
+    assert not set(model.model.parameters()) & set(model.coefficient_model.parameters())
+    assert tuple(dict(model.named_children())) == ("model", "coefficient_model")
+    mapping = model.model.model[0].model
+    coefficient_output = model.coefficient_model[-1].model
+    with torch.no_grad():
+        mapping.weight_params.copy_(torch.stack([torch.eye(2), -torch.eye(2)]))
+        mapping.bias_params.copy_(torch.tensor([[0.0, 0.0], [3.0, 0.0]]))
+        coefficient_output.weight_params.zero_()
+        coefficient_output.bias_params.copy_(torch.tensor([3.0, -2.0]))
+
+    context = torch.tensor([[1.0, 2.0]])
+    base = torch.tensor([[10.0, 20.0], [30.0, 40.0]])
+    observed_shapes = []
+    with model.model.register_forward_hook(
+        lambda _module, _args, output: observed_shapes.append(tuple(output.shape))
+    ):
+        actual = model(base, context)
+
+    # Multiply the outer products of [1, 2] and [2, -2] by 3 and -2, respectively.
+    expected_update = torch.tensor([[[-5.0, 14.0], [14.0, 4.0]]])
+    torch.testing.assert_close(actual, base + expected_update, rtol=0, atol=0)
+    assert observed_shapes == [(1, 2, 2)]
+
+
+@pytest.mark.parametrize("sides", [("input",), ("output",), ("input", "output")])
+def test_shared_generated_factors_accept_one_or_equal_explicit_configs(sides):
+    factor_configs = {
+        f"{side}_factor_model_config": linear_stack_config(3, 5) for side in sides
+    }
+    model = modulated_config(
+        output_dim=3,
+        share_generator_flag=True,
+        model_config=None,
+        coefficient_model_config=linear_stack_config(3, 4),
+        **factor_configs,
+    ).build()
+    assert model.model.model_config.hidden_dim == 5
+    assert model.coefficient_model.hidden_dim == 4
+    assert model.coefficient_model.output_dim == 2
+
+
+def test_shared_generated_factors_reject_rectangular_resolved_dimensions():
+    config = modulated_config(output_dim=3, share_generator_flag=True)
+    with pytest.raises(ValueError, match="input_dim == output_dim"):
+        config.build(DiagonallyModulatedLowRankDynamicWeightConfig(output_dim=2))
+
+
+@pytest.mark.parametrize("flag,error", [(None, ValueError), (0, TypeError)])
+def test_modulated_low_rank_requires_a_boolean_share_generator_flag(flag, error):
+    with pytest.raises(error, match="share_generator_flag"):
+        modulated_config(share_generator_flag=flag).build()
+
+
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_shared_generated_factors_reject_learned_parameter_sources(side):
+    config = modulated_config(
+        output_dim=3,
+        share_generator_flag=True,
+        **{f"{side}_factor_source": LowRankFactorSourceOptions.SHARED_PARAMETER},
+    )
+    with pytest.raises(ValueError, match="GENERATED"):
+        config.build()
+
+
+def test_shared_generated_factors_reject_conflicting_explicit_configs():
+    config = modulated_config(
+        output_dim=3,
+        share_generator_flag=True,
+        input_factor_model_config=linear_stack_config(3, 3),
+        output_factor_model_config=linear_stack_config(3, 4),
+    )
+    with pytest.raises(
+        ValueError, match="matching input and output factor model configs"
+    ):
+        config.build()
 
 
 @pytest.mark.parametrize("input_source", list(LowRankFactorSourceOptions))
@@ -305,10 +390,7 @@ def test_coefficient_hidden_width_fallback_and_configuration_ownership():
     from copy import deepcopy
     from dataclasses import fields, replace
 
-    from emperor.augmentations.adaptive_parameters import (
-        DiagonallyModulatedLowRankDynamicWeightConfig,
-        MatrixWeightsMixtureConfig,
-    )
+    from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 
     for config_type in (
         MatrixWeightsMixtureConfig,

@@ -14,7 +14,6 @@ from emperor.augmentations.adaptive_parameters import (
     DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -28,9 +27,9 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
@@ -104,6 +103,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     diagonal_generator_stack_options: Final[_SourceCo]
     mask_generator_stack_options: Final[_SourceCo]
     weight_normalization_learnable_scale_flag: Final[bool]
+    weight_share_generator_flag: Final[bool]
 
 
 class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
@@ -181,6 +181,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
             normalization_learnable_scale_flag=options.weight_normalization_learnable_scale_flag,
+            share_generator_flag=options.weight_share_generator_flag,
             normalization_position_option=options.weight_normalization_position_option,
             bank_expansion_factor=options.weight_bank_expansion_factor,
             model_config=weight_model_config,
@@ -267,8 +268,7 @@ _WEIGHT_VARIANTS = (
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     MatrixWeightsMixtureConfig,
-    SingleModelDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     BroadcastSumDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
@@ -291,6 +291,7 @@ class _WeightInputs:
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
     normalization_learnable_scale_flag: bool
+    share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions
     bank_expansion_factor: BankExpansionFactorOptions
     model_config: LayerStackConfig | None
@@ -320,6 +321,7 @@ class _WeightInputs:
             decay_warmup_batches=self.decay_warmup_batches,
             normalization_option=self.normalization_option,
             normalization_learnable_scale_flag=self.normalization_learnable_scale_flag,
+            share_generator_flag=self.share_generator_flag,
             normalization_position_option=self.normalization_position_option,
             bank_expansion_factor=self.bank_expansion_factor,
             model_config=self.model_config,

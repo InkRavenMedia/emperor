@@ -16,7 +16,6 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
-    DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -35,10 +34,10 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
     MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
+    OuterProductDynamicWeightConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,
     SumGroupingConfig,  # noqa: F401
@@ -1283,6 +1282,9 @@ WEIGHT_NORMALIZATION_OPTION: Annotated[
     _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers,
 ] = WeightNormalizationOptions.DISABLED
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
+    bool, _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers
+] = False
+WEIGHT_SHARE_GENERATOR_FLAG: Annotated[
     bool, _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers
 ] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[

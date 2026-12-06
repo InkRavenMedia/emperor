@@ -474,6 +474,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "weight_normalization_learnable_scale_flag",
                 self.config.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
             ),
+            share_generator_flag=self._boolean_field(
+                "weight_share_generator_flag",
+                self.config.WEIGHT_SHARE_GENERATOR_FLAG,
+            ),
             normalization_position_option=self._enum_field(
                 "weight_normalization_position_option",
                 self.config.WEIGHT_NORMALIZATION_POSITION_OPTION,
@@ -582,6 +586,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "input_layer_weight_normalization_learnable_scale_flag",
                 self.config.INPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
             ),
+            weight_share_generator_flag=self._boolean_field(
+                "input_layer_weight_share_generator_flag",
+                self.config.INPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG,
+            ),
             weight_normalization_position_option=self._enum_field(
                 "input_layer_weight_normalization_position_option",
                 self.config.INPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION,
@@ -680,6 +688,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             weight_normalization_learnable_scale_flag=self._boolean_field(
                 "output_layer_weight_normalization_learnable_scale_flag",
                 self.config.OUTPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
+            ),
+            weight_share_generator_flag=self._boolean_field(
+                "output_layer_weight_share_generator_flag",
+                self.config.OUTPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG,
             ),
             weight_normalization_position_option=self._enum_field(
                 "output_layer_weight_normalization_position_option",
@@ -873,6 +885,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             normalization_learnable_scale_flag=reader.read(
                 fields.normalization_learnable_scale_flag
             ),
+            share_generator_flag=reader.read(fields.share_generator_flag),
             normalization_position_option=reader.read(
                 fields.normalization_position_option
             ),
@@ -925,6 +938,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             weight_normalization_learnable_scale_flag=reader.read(
                 fields.weight_normalization_learnable_scale_flag
             ),
+            weight_share_generator_flag=reader.read(fields.weight_share_generator_flag),
             weight_normalization_position_option=reader.read(
                 fields.weight_normalization_position_option
             ),

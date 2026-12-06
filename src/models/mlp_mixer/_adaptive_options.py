@@ -64,6 +64,7 @@ class AdaptiveSettings(Protocol):
     weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_warmup_batches: Final[int]
     weight_normalization_learnable_scale_flag: Final[bool]
+    weight_share_generator_flag: Final[bool]
     weight_normalization_option: Final[WeightNormalizationOptions]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_option: Final[type[DynamicWeightConfig] | None]
@@ -128,6 +129,7 @@ class WeightOptions:
     decay_warmup_batches: int
     normalization_option: WeightNormalizationOptions
     normalization_learnable_scale_flag: bool
+    share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions
     bank_expansion_factor: BankExpansionFactorOptions
     generator_stack: GeneratorStackSource
@@ -205,6 +207,7 @@ def adaptive_options(runtime: AdaptiveSettings) -> AdaptiveOptions:
             decay_warmup_batches=runtime.weight_decay_warmup_batches,
             normalization_option=runtime.weight_normalization_option,
             normalization_learnable_scale_flag=runtime.weight_normalization_learnable_scale_flag,
+            share_generator_flag=runtime.weight_share_generator_flag,
             normalization_position_option=(
                 runtime.weight_normalization_position_option
             ),

@@ -8,6 +8,7 @@ from emperor.augmentations.adaptive_parameters import (
     DiagonallyModulatedLowRankDynamicWeightConfig,
     ExponentialDecayConfig,
     LinearDecayConfig,
+    LowRankDynamicWeightConfig,
     LowRankFactorSourceOptions,
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
@@ -257,12 +258,23 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         ("transformer/expert_linear_adaptive", "attention_projection_adaptive_"),
     ],
 )
-def test_broadcast_sum_projection_selection_remains_local(key, prefix):
+@pytest.mark.parametrize(
+    "weight_option",
+    [
+        BroadcastSumDynamicWeightConfig,
+        LowRankDynamicWeightConfig,
+        DiagonallyModulatedLowRankDynamicWeightConfig,
+    ],
+)
+def test_shared_generator_projection_selection_remains_local(
+    key, prefix, weight_option
+):
     package = model_package(key)
     runtime = package.bind_runtime_defaults(
         {
             "weight_option": MatrixWeightsMixtureConfig,
-            prefix + "weight_option": BroadcastSumDynamicWeightConfig,
+            prefix + "weight_option": weight_option,
+            prefix + "weight_share_generator_flag": True,
             prefix + "weight_normalization_option": WeightNormalizationOptions.RMS,
             prefix + "generator_depth": 5,
             prefix + "weight_decay_option": ExponentialDecayConfig,
@@ -270,7 +282,8 @@ def test_broadcast_sum_projection_selection_remains_local(key, prefix):
         }
     )
     projection = getattr(runtime, prefix + "options")
-    assert projection.weight_option is BroadcastSumDynamicWeightConfig
+    assert projection.weight_option is weight_option
+    assert projection.weight_share_generator_flag is True
     assert projection.weight_normalization_option is WeightNormalizationOptions.RMS
     assert projection.generator_depth == 5
     assert projection.weight_decay_option is ExponentialDecayConfig
@@ -278,4 +291,8 @@ def test_broadcast_sum_projection_selection_remains_local(key, prefix):
     assert (
         runtime.encoder_feed_forward_adaptive_options.weight_option
         is MatrixWeightsMixtureConfig
+    )
+    assert (
+        runtime.encoder_feed_forward_adaptive_options.weight_share_generator_flag
+        is False
     )

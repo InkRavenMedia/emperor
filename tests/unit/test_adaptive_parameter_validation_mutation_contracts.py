@@ -17,8 +17,8 @@ from emperor.augmentations.adaptive_parameters import (
     LinearDecayConfig,
     MaskDimensionOptions,
     MultiplicativeDecayConfig,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
@@ -363,7 +363,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 )
                 setattr(model, field_name, None)
 
-        invalid_nested_model = SingleModelDynamicWeightConfig(
+        invalid_nested_model = OuterProductDynamicWeightConfig(
+            share_generator_flag=True,
             input_dim=2,
             output_dim=2,
             generator_depth=1,
@@ -385,7 +386,10 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         )
 
         missing_model_configs = (
-            ("weight_config", SingleModelDynamicWeightConfig()),
+            (
+                "weight_config",
+                OuterProductDynamicWeightConfig(share_generator_flag=False),
+            ),
             (
                 "diagonal_config",
                 StandardDynamicDiagonalConfig(
@@ -494,7 +498,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             lambda: AdaptiveGeneratorValidatorBase.validate_decay_parameters(config),
         )
 
-        weight_config = SingleModelDynamicWeightConfig(
+        weight_config = OuterProductDynamicWeightConfig(
+            share_generator_flag=True,
             input_dim=2,
             output_dim=2,
             generator_depth=1,
@@ -593,7 +598,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 mask_dimension_option=MaskDimensionOptions.ROW,
                 model_config=invalid_model_config,
             ),
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
+                share_generator_flag=True,
                 input_dim=2,
                 output_dim=2,
                 generator_depth=1,
@@ -615,14 +621,16 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
         invalid_model_config = object()
         cases = (
             (
-                SingleModelDynamicWeightConfig(
+                OuterProductDynamicWeightConfig(
+                    share_generator_flag=True,
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,
                     decay_config=None,
                     model_config=invalid_model_config,
                 ),
-                "SingleModelDynamicWeight requires input_dim == output_dim, "
+                "OuterProductDynamicWeight with share_generator_flag=True requires "
+                "input_dim == output_dim, "
                 "received input_dim=2, output_dim=3.",
             ),
             (
@@ -694,7 +702,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
             ),
             (
                 DynamicWeightValidator,
-                SingleModelDynamicWeightConfig(
+                OuterProductDynamicWeightConfig(
+                    share_generator_flag=True,
                     input_dim=2,
                     output_dim=2,
                     generator_depth=1,
@@ -870,7 +879,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                 mask_dimension_option=MaskDimensionOptions.ROW,
                 model_config=linear_stack_config(),
             ).build(),
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
+                share_generator_flag=True,
                 input_dim=2,
                 output_dim=2,
                 generator_depth=1,
@@ -907,7 +917,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
                         setattr(dimension_owner, field_name, original)
 
     def test_single_model_weight_requires_square_dimensions_exactly(self) -> None:
-        config = SingleModelDynamicWeightConfig(
+        config = OuterProductDynamicWeightConfig(
+            share_generator_flag=True,
             input_dim=2,
             output_dim=3,
             generator_depth=1,
@@ -917,7 +928,8 @@ class AdaptiveParameterValidationMutationContractTests(unittest.TestCase):
 
         self.assert_exact_error(
             ValueError,
-            "SingleModelDynamicWeight requires input_dim == output_dim, "
+            "OuterProductDynamicWeight with share_generator_flag=True requires "
+            "input_dim == output_dim, "
             "received input_dim=2, output_dim=3.",
             config.build,
         )

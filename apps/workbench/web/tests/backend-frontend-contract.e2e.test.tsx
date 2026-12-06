@@ -363,12 +363,25 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
 
       const identity = { modelType: "linears", model: "linear_adaptive" };
       const schema = await fetchConfigSchema(identity, "baseline");
+      const outerProductConfig = "OuterProductDynamicWeightConfig";
+      const broadcastSumConfig = "BroadcastSumDynamicWeightConfig";
+      const lowRankConfig = "LowRankDynamicWeightConfig";
+      const modulatedLowRankConfig = "DiagonallyModulatedLowRankDynamicWeightConfig";
       const fields = Object.fromEntries(
         schema.fields.map((field) => [field.key, field]),
       );
-      expect(fields.WEIGHT_OPTION.choices).toContain(
-        "BroadcastSumDynamicWeightConfig",
+      expect(fields.WEIGHT_OPTION.choices).toEqual(
+        expect.arrayContaining([
+          outerProductConfig,
+          broadcastSumConfig,
+          lowRankConfig,
+          modulatedLowRankConfig,
+        ]),
       );
+      expect(fields.WEIGHT_SHARE_GENERATOR_FLAG).toMatchObject({
+        type: "bool",
+        default: false,
+      });
       expect(fields.WEIGHT_NORMALIZATION_OPTION.choices).toContain("SOFTSIGN");
       expect(fields.WEIGHT_NORMALIZATION_POSITION_OPTION.choices).toContain(
         "AFTER_DEPTH_SUM",
@@ -387,17 +400,24 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         ADAPTIVE_GENERATOR_STACK_NUM_LAYERS: "1",
       };
       const cases = [
-        ["DualModelDynamicWeight", "DISABLED", "AFTER_OUTER_PRODUCT", false],
-        ["DualModelDynamicWeight", "SOFTSIGN", "BEFORE_OUTER_PRODUCT", true],
-        ["DualModelDynamicWeight", "SOFTSIGN", "AFTER_OUTER_PRODUCT", true],
-        ["DualModelDynamicWeight", "SOFTSIGN", "AFTER_DEPTH_SUM", false],
-        ["SingleModelDynamicWeight", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false],
-        ["BroadcastSumDynamicWeight", "SOFTSIGN", "DISABLED", true],
+        [outerProductConfig, "DISABLED", "AFTER_OUTER_PRODUCT", false, false],
+        [outerProductConfig, "SOFTSIGN", "BEFORE_OUTER_PRODUCT", true, false],
+        [outerProductConfig, "SOFTSIGN", "AFTER_OUTER_PRODUCT", true, false],
+        [outerProductConfig, "SOFTSIGN", "AFTER_DEPTH_SUM", false, false],
+        [outerProductConfig, "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, true],
+        [broadcastSumConfig, "SOFTSIGN", "DISABLED", true, false],
+        [broadcastSumConfig, "SOFTSIGN", "DISABLED", true, true],
+        [lowRankConfig, "SOFTSIGN", "DISABLED", true, false],
+        [lowRankConfig, "SOFTSIGN", "DISABLED", true, true],
+        [modulatedLowRankConfig, "SOFTSIGN", "DISABLED", true, false],
+        [modulatedLowRankConfig, "SOFTSIGN", "DISABLED", true, true],
       ] as const;
-      for (const [variant, method, position, learnable] of cases) {
+      for (const [weightOption, method, position, learnable, shareGenerator] of cases) {
+        const typeName = weightOption.replace(/Config$/, "");
         const overrides = {
           ...commonOverrides,
-          WEIGHT_OPTION: `${variant}Config`,
+          WEIGHT_OPTION: weightOption,
+          WEIGHT_SHARE_GENERATOR_FLAG: String(shareGenerator),
           WEIGHT_NORMALIZATION_OPTION: method,
           WEIGHT_NORMALIZATION_POSITION_OPTION: position,
           WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: String(learnable),
@@ -408,19 +428,31 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
           dataset: "Mnist",
           overrides,
         });
-        const weights = graph.nodes.filter((node) => node.typeName === variant);
+        const weights = graph.nodes.filter((node) => node.typeName === typeName);
         const policies = graph.nodes.filter(
           (node) => node.typeName === "WeightNormalizationPolicy",
         );
         expect(weights.length).toBeGreaterThan(0);
         expect(policies.length).toBe(method === "DISABLED" ? 0 : weights.length);
         for (const weight of weights) {
+          expect(weight.config?.typeName).toBe(weightOption);
+          expect(weight.config?.fields).toContainEqual(
+            expect.objectContaining({
+              key: "share_generator_flag",
+              value: shareGenerator,
+            }),
+          );
           expect(weight.config?.fields).toContainEqual(
             expect.objectContaining({
               key: "normalization_config",
               value: method === "DISABLED" ? null : "WeightNormalizationConfig",
             }),
           );
+          if (weightOption === modulatedLowRankConfig) {
+            expect(graph.nodes).toContainEqual(
+              expect.objectContaining({ path: `${weight.path}.coefficient_model` }),
+            );
+          }
         }
         for (const policy of policies) {
           const options = Object.fromEntries(
@@ -433,15 +465,18 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
             normalization_learnable_scale_flag: learnable,
           });
         }
-        if (variant === "BroadcastSumDynamicWeight") {
+        if (weightOption === broadcastSumConfig) {
           const snapshot = await createConfigSnapshot(
             {
               ...identity,
-              name: "normalized broadcast sum",
+              name: shareGenerator ? "shared broadcast sum" : "dual broadcast sum",
               preset: "baseline",
               overrides,
             },
             createMutationRequestOptions(),
+          );
+          expect(snapshot.overrides.WEIGHT_SHARE_GENERATOR_FLAG).toBe(
+            shareGenerator ? "true" : undefined,
           );
           const restored = await inspectModel({
             ...identity,
@@ -464,7 +499,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         ["SoftWeightedBankDynamicWeightConfig", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, "does not support"],
         ["MatrixWeightsMixtureConfig", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, "does not support"],
         ["BroadcastSumDynamicWeightConfig", "DISABLED", "DISABLED", false, "requires normalization_config"],
-        ["DualModelDynamicWeightConfig", "SOFTSIGN", "AFTER_DEPTH_SUM", true, "must be False for AFTER_DEPTH_SUM"],
+        ["OuterProductDynamicWeightConfig", "SOFTSIGN", "AFTER_DEPTH_SUM", true, "must be False for AFTER_DEPTH_SUM"],
       ] as const;
       for (const [variant, method, position, learnable, detail] of cases) {
         const error = await captureError(() => inspectModel({
