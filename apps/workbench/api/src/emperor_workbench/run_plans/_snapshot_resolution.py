@@ -104,7 +104,15 @@ class SnapshotResolver:
             model=model,
             failure_kind=FailureKind.CONFLICT,
         )
-        current_revisions = self.revisions(records)
+        assert self._snapshots is not None
+        projections = {
+            record.id: self._snapshots.canonical_overrides_and_revision(record)
+            for record in records
+        }
+        current_revisions = tuple(
+            ConfigSnapshotRevision(id=snapshot_id, semantic_revision=revision)
+            for snapshot_id, (_, revision) in projections.items()
+        )
         submitted_by_id = {
             revision.id: revision.semantic_revision
             for revision in plan.snapshot_revisions
@@ -117,21 +125,20 @@ class SnapshotResolver:
                     kind=FailureKind.CONFLICT,
                 )
         records_by_id = {record.id: record for record in records}
+        overlay = dict(envelope_overrides or {})
         reconciled_runs: list[SubmittedTrainingRun] = []
         for run in plan.runs:
             if run.snapshot_id is None:
                 reconciled_runs.append(run)
                 continue
             record = records_by_id[run.snapshot_id]
+            canonical_overrides, _revision = projections[record.id]
             reconciled_runs.append(
                 SubmittedTrainingRun(
                     id=run.id,
                     preset=record.preset,
                     dataset=run.dataset,
-                    overrides={
-                        **dict(record.overrides),
-                        **dict(envelope_overrides or {}),
-                    },
+                    overrides={**canonical_overrides, **overlay},
                     snapshot_id=record.id,
                     snapshot_name=record.name,
                 )

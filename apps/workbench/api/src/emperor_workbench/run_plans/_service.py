@@ -271,7 +271,6 @@ class RunPlanService:
                         id=f"snapshot-{record.id}-{dataset}-{index}",
                         preset=record.preset,
                         dataset=dataset,
-                        overrides={**dict(record.overrides), **overrides},
                         snapshot_id=record.id,
                         snapshot_name=record.name,
                     )
