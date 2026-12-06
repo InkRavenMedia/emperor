@@ -1,8 +1,9 @@
 import random
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
-from emperor.experiments import resolve_experiment_task
+from emperor.experiments import ExperimentTask, resolve_experiment_task
 from model_runtime.packages import dataset_name, serialize_config_value
 from model_runtime.runs import (
     CheckpointContinuation,
@@ -105,6 +106,20 @@ def run_model_package_cli(
         package.preset_type,
         build_monitor_callbacks=False,
     )
+    model_initializer = None
+    transfer_path = getattr(args, "transfer_backbone_checkpoint", None)
+    if transfer_path is not None:
+        if selection.experiment_task not in {
+            ExperimentTask.IMAGE_CLASSIFICATION,
+            ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
+            ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+        }:
+            parser.error(
+                "--transfer-backbone-checkpoint requires a supervised image classification task"
+            )
+        from models._masked_image_transfer import transfer_pretrained_backbone
+
+        model_initializer = partial(transfer_pretrained_backbone, Path(transfer_path))
     artifacts = FilesystemRunArtifacts(
         root=Path("logs"),
         namespace=args.logdir,
@@ -134,6 +149,7 @@ def run_model_package_cli(
         artifacts=artifacts,
         monitors=tuple(selection.monitor_names),
         continuation=continuation,
+        model_initializer=model_initializer,
     )
     return 0
 
