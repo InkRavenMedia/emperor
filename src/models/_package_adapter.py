@@ -71,7 +71,10 @@ class ModelPackageAdapter:
             return MaskedImagePretrainer(
                 configuration, model_type, package_key=self.identity.catalog_key
             )
-        return model_type(configuration)
+        model = model_type(configuration)
+        if hasattr(model_type, "masked_backbone_type"):
+            model.image_model_package = self.identity.catalog_key
+        return model
 
     def build_experiment(
         self,

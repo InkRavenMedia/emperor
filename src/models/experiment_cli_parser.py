@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from emperor.config import BaseOptions
-from emperor.experiments import experiment_task_name
+from emperor.experiments import ExperimentTask, experiment_task_name
 from model_runtime.packages import ModelPackage
 from models.config_overrides import add_config_override_arguments
 
@@ -93,13 +93,20 @@ def get_experiment_parser(
         metavar="DATASET",
         help="Restrict training to one or more catalogued dataset names.",
     )
-    parser.add_argument(
+    checkpoint_group = parser.add_mutually_exclusive_group()
+    checkpoint_group.add_argument(
         "--resume-checkpoint",
         type=str,
         default=None,
         metavar="PATH",
         help="Resume one Run from a trusted current-format checkpoint.",
     )
+    if ExperimentTask.MASKED_IMAGE_PRETRAINING in package.metadata.experiment_tasks:
+        checkpoint_group.add_argument(
+            "--transfer-backbone-checkpoint",
+            metavar="PATH",
+            help="Initialize a fresh supervised image classifier from a masked-image checkpoint of the same model package.",
+        )
     parser.add_argument(
         "--monitors",
         nargs="+",
