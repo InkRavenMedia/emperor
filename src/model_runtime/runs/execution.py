@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -269,6 +269,7 @@ class _RunExecutionOptions:
     progress_step_interval: int
     monitors: Sequence[str]
     continuation: CheckpointContinuation | None
+    model_initializer: Callable[[object], None] | None
     budget: PlanningBudget | None
     checkpoint_admission: CheckpointAdmissionPolicy
     retry: RunPlanRetry | None
@@ -446,6 +447,13 @@ class _RunExecutor:
         )
         monitor_options = _resolve_monitor_options(package, self.options.monitors)
         retry = self.options.retry
+        if (
+            self.options.model_initializer is not None
+            and self.options.continuation is not None
+        ):
+            raise InvalidRunRequest(
+                "Fresh model initialization cannot be combined with checkpoint continuation."
+            )
         if retry is not None and self.options.continuation is not None:
             raise InvalidRunRequest(
                 "Run Plan retry cannot be combined with checkpoint continuation."
@@ -589,7 +597,11 @@ class _RunExecutor:
                         progress=prepared.progress,
                         progress_step_interval=self.options.progress_step_interval,
                         ckpt_path=prepared.continuation.checkpoint_path,
-                        model_validator=prepared.continuation.strict_model_preloader,
+                        model_validator=(
+                            self.options.model_initializer
+                            if self.options.model_initializer is not None
+                            else prepared.continuation.strict_model_preloader
+                        ),
                         resumed_from=prepared.continuation.provenance,
                         outcome_observer=outcome,
                     )
@@ -625,6 +637,7 @@ def execute_runs(
     progress_step_interval: int = 1,
     monitors: Sequence[str] = (),
     continuation: CheckpointContinuation | None = None,
+    model_initializer: Callable[[object], None] | None = None,
     budget: PlanningBudget | None = None,
     checkpoint_admission: CheckpointAdmissionPolicy = (
         DEFAULT_CHECKPOINT_ADMISSION_POLICY
@@ -637,6 +650,7 @@ def execute_runs(
         progress_step_interval=progress_step_interval,
         monitors=monitors,
         continuation=continuation,
+        model_initializer=model_initializer,
         budget=budget,
         checkpoint_admission=_selected_checkpoint_admission(checkpoint_admission),
         retry=selected_retry(retry),
