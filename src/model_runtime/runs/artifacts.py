@@ -16,7 +16,7 @@ from typing import Any, Protocol, cast, runtime_checkable
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
-from emperor.experiments import ExperimentTask
+from emperor.experiments import ExperimentTask, experiment_task_name
 from model_runtime.packages.identity import ModelIdentity, model_key
 from model_runtime.runs._metrics import sanitize_metric_payload
 from model_runtime.runs.json_values import require_finite_json
@@ -299,7 +299,14 @@ class FilesystemRunArtifacts:
         with self._best_results_lock(summary_path):
             merged = self._read_json_object(summary_path)
             dataset = str(result["dataset"])
-            runs = list(merged.get(dataset, []))
+            # Existing supervised rankings keep their dataset keys. Pretraining on
+            # the same images has a separate objective and its own top five.
+            ranking_key = (
+                f"{experiment_task_name(experiment_task)}/{dataset}"
+                if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING
+                else dataset
+            )
+            runs = list(merged.get(ranking_key, []))
             artifact_id = self._artifact_id(result)
             matching = (
                 self._artifact_matches(merged, artifact_id) if artifact_id else ()
@@ -307,7 +314,7 @@ class FilesystemRunArtifacts:
             if matching:
                 normalized = self._normalized_result(result)
                 if any(
-                    candidate_dataset != dataset
+                    candidate_dataset != ranking_key
                     or self._normalized_result(candidate) != normalized
                     for candidate_dataset, candidate in matching
                 ):
@@ -328,9 +335,9 @@ class FilesystemRunArtifacts:
             ]
             if ranked != runs:
                 if ranked:
-                    merged[dataset] = ranked
+                    merged[ranking_key] = ranked
                 else:
-                    del merged[dataset]
+                    del merged[ranking_key]
                 self._write_json_atomic(summary_path, merged, trailing_newline=True)
         return merged
 

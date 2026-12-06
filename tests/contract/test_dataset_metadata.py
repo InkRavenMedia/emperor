@@ -90,19 +90,27 @@ class DatasetMetadataContractTests(unittest.TestCase):
                         self.assertIsNotNone(generator)
                         self.assertEqual(generator.initial_seed(), 0)
 
-    def test_every_declared_dataset_has_one_compatible_task_and_offline_fixture(
+    def test_every_declared_dataset_has_compatible_tasks_and_an_offline_fixture(
         self,
     ) -> None:
         actual = declared_dataset_tasks()
         expected = {
             dataset_type: {task} for dataset_type, task in DATASET_TASKS.items()
         }
+        for dataset_type, task in DATASET_TASKS.items():
+            if task in (
+                ExperimentTask.IMAGE_CLASSIFICATION,
+                ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
+                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+            ):
+                expected[dataset_type].add(ExperimentTask.MASKED_IMAGE_PRETRAINING)
 
         self.assertEqual(actual, expected)
 
     def test_every_declared_dataset_has_deterministic_one_batch_semantics(
         self,
     ) -> None:
+        dataset_tasks = declared_dataset_tasks()
         for dataset_type, task in DATASET_TASKS.items():
             with self.subTest(dataset=dataset_type.__name__, task=task.name):
                 batches = []
@@ -146,6 +154,10 @@ class DatasetMetadataContractTests(unittest.TestCase):
                         torch.testing.assert_close(first, second)
 
                 self._assert_batch_semantics(task, dataset_type, batches[0])
+                if ExperimentTask.MASKED_IMAGE_PRETRAINING in dataset_tasks[dataset_type]:
+                    self._assert_batch_semantics(
+                        ExperimentTask.MASKED_IMAGE_PRETRAINING, dataset_type, batches[0]
+                    )
 
     def _assert_batch_semantics(
         self,
@@ -153,6 +165,20 @@ class DatasetMetadataContractTests(unittest.TestCase):
         dataset_type: type,
         batch,
     ) -> None:
+        if task == ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            images = batch[0]
+            self.assertEqual(
+                images.shape,
+                (
+                    BATCH_SIZE,
+                    dataset_type.num_channels,
+                    dataset_type.default_height,
+                    dataset_type.default_width,
+                ),
+            )
+            self.assertTrue(images.is_floating_point())
+            self.assertTrue(torch.isfinite(images).all())
+            return
         if task == ExperimentTask.MIXED_IMAGE_CLASSIFICATION:
             images, sources, labels = batch
             self.assertEqual(images.shape, (BATCH_SIZE, 3, 32, 32))

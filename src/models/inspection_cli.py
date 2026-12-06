@@ -441,7 +441,11 @@ def _resolve_inspection_request(argv: Sequence[str]) -> _ResolvedInspection:
         experiment_task=package.task_name(experiment_task),
         capture_limits=(
             _MIXED_IMAGE_PRINT_LIMITS
-            if experiment_task is ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+            if experiment_task
+            in (
+                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+                ExperimentTask.MASKED_IMAGE_PRETRAINING,
+            )
             else InspectionCaptureLimits()
         ),
         overrides=validate_typed_overrides(

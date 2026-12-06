@@ -1196,3 +1196,7 @@ _recurrent_compression.declare_sequence_options(globals(), include_residual=True
 
 _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
+
+_masked_image = Section(("Masked Image Pretraining",))
+MASK_RATIO: Annotated[float, _masked_image] = 0.5
+MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
