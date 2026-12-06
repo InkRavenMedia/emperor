@@ -328,9 +328,7 @@ class AdaptiveParameterOptions:
     weight_option_flag: bool = True
     weight_option: type[DynamicWeightConfig] | None = None
     generator_depth: int = 1
-    weight_decay_option: type[DecayConfig] | None = (
-        None
-    )
+    weight_decay_option: type[DecayConfig] | None = None
     weight_decay_rate: float = 0.0
     weight_decay_warmup_batches: int = 0
     weight_normalization_option: WeightNormalizationOptions = (
@@ -344,9 +342,7 @@ class AdaptiveParameterOptions:
     )
     bias_option_flag: bool = True
     bias_option: BiasOption | None = None
-    bias_decay_option: type[DecayConfig] | None = (
-        None
-    )
+    bias_decay_option: type[DecayConfig] | None = None
     bias_decay_rate: float = 0.0
     bias_decay_warmup_batches: int = 0
     bias_bank_expansion_factor: BankExpansionFactorOptions = (
