@@ -14,6 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
+    MatrixWeightsMixtureConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
