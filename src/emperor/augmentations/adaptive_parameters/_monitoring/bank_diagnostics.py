@@ -1,5 +1,3 @@
-"""Calculate selection and utilization metrics from adaptive bank logits."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

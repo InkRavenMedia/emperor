@@ -1,5 +1,3 @@
-"""Public Interface for input-adaptive parameter configuration."""
-
 from emperor.augmentations.adaptive_parameters._biases.config import (
     AdditiveDynamicBiasConfig,
     AffineTransformDynamicBiasConfig,
