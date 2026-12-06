@@ -27,8 +27,10 @@ from models.package_cli import _search_spec
 
 from emperor_workbench.api.v1.model_packages import ConfigSchemaResponse
 from emperor_workbench.config_snapshots import (
+    ConfigSnapshotRecord,
     ConfigSnapshotService,
 )
+from emperor_workbench.config_snapshots._memory_store import InMemoryConfigSnapshotStore
 from emperor_workbench.failures import FailureKind
 from emperor_workbench.model_packages import ModelPackageCatalog, ModelPackageFailure
 from emperor_workbench.run_plans import (
@@ -305,6 +307,50 @@ class TrainingRunPlanTests(unittest.TestCase):
             )
 
         self.assertEqual(deleted.exception.kind, FailureKind.CONFLICT)
+
+    def test_snapshot_plan_applies_overrides_to_canonical_values(self) -> None:
+        store = InMemoryConfigSnapshotStore()
+        snapshot = store.create(
+            ConfigSnapshotRecord(
+                id="old-settings",
+                model="linears/linear",
+                preset="baseline",
+                name="old settings",
+                overrides={"hidden_dim": "128", "REMOVED_RUNTIME_OPTION": "true"},
+            )
+        )
+        snapshots = ConfigSnapshotService(
+            store, model_packages=ModelPackageCatalog(project_adapter_client())
+        )
+        service = _run_plan_service(config_snapshots=snapshots)
+        command = CreateTrainingRunPlanCommand(
+            model=snapshot.model,
+            preset=snapshot.preset,
+            presets=[],
+            datasets=["Mnist"],
+            overrides={"NUM_EPOCHS": "7"},
+            log_folder="canonical_settings",
+            snapshot_ids=[snapshot.id],
+        )
+
+        preview = service.preview(command)
+        materialized = service.materialize(
+            MaterializeTrainingRunPlanCommand(
+                model=command.model,
+                preset=command.preset,
+                presets=command.presets,
+                datasets=command.datasets,
+                overrides=command.overrides,
+                log_folder=command.log_folder,
+                snapshot_ids=command.snapshot_ids,
+                snapshot_revisions=preview.snapshot_revisions,
+            ),
+            validated_log_folder=command.log_folder,
+        )
+        for plan in (preview, materialized.plan):
+            self.assertEqual(
+                dict(plan.runs[0].overrides), {"HIDDEN_DIM": 128, "NUM_EPOCHS": 7}
+            )
 
     def test_snapshot_plan_rejects_an_edit_during_materialization(self) -> None:
         snapshots = _snapshot_service()
