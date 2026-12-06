@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final, Protocol, cast
 
 import torch.nn as nn
@@ -29,45 +30,38 @@ class _EncoderStages(ImageStages, Protocol):
     encoder_config: Final[ConfigBase]
 
 
-class VisionClassifier(ClassifierExperiment):
+class ImageTokenBackbone(nn.Module):
     patch: nn.Module
     positional_embedding: nn.Module
     transformer: nn.Module
-    output: nn.Module
     encoder_layer_norm: LayerNormalizationDelegate
 
-    def _build_image_stages(self, stages: ImageStages) -> None:
+    def build_backbone(self, config: ModelConfig) -> None:
+        self._build_token_stages(
+            cast(ImageStages, config.experiment_config), config.hidden_dim
+        )
+
+    def _build_token_stages(self, stages: ImageStages, hidden_dim: int) -> None:
         self.patch = stages.patch_config.build()
         self.positional_embedding = stages.positional_embedding_config.build()
         self.transformer = self._build_encoder(stages)
         self.encoder_layer_norm = LayerNormalizationDelegate(
             LayerConfig(
-                input_dim=self.cfg.hidden_dim,
-                output_dim=self.cfg.hidden_dim,
+                input_dim=hidden_dim,
+                output_dim=hidden_dim,
                 layer_norm_position=LayerNormPositionOptions.BEFORE,
                 normalization=stages.encoder_output_normalization,
             )
         )
-        self.output = stages.output_config.build()
 
     def _build_encoder(self, stages: ImageStages) -> nn.Module:
         return cast(_EncoderStages, stages).encoder_config.build()
 
-    def _classify_tokens(
-        self, encoded: TransformerEncoderLayerState
-    ) -> tuple[Tensor, Tensor | None]:
-        hidden = self.encoder_layer_norm.before_model(
-            LayerState(hidden=encoded.hidden)
-        ).hidden
-        logits = self.output(hidden[:, 0, :])
-        return logits, LayerState.module_loss(self.output)
-
-    def _classify_image(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        patches = LayerState.run_tensor_module(self.patch, images.to(self.device))
+    def encode_image(self, images: Tensor) -> TransformerEncoderLayerState:
+        patches = LayerState.run_tensor_module(self.patch, images)
         tokens = self.positional_embedding(patches.hidden)
         position_loss = LayerState.module_loss(self.positional_embedding)
         encoded = self.transformer(TransformerEncoderLayerState(hidden=tokens))
-        logits, head_loss = self._classify_tokens(encoded)
         encoder_loss = encoded.loss
         if (
             encoder_loss is not None
@@ -75,9 +69,33 @@ class VisionClassifier(ClassifierExperiment):
             and encoder_loss.detach().eq(0).item()
         ):
             encoder_loss = None
-        loss = LayerState.sum_losses(
-            patches.loss, position_loss, encoder_loss, head_loss
+        return replace(
+            encoded,
+            loss=LayerState.sum_losses(patches.loss, position_loss, encoder_loss),
         )
+
+    def forward(self, images: Tensor) -> LayerState:
+        encoded = self.encode_image(images)
+        return self.encoder_layer_norm.before_model(
+            LayerState(hidden=encoded.hidden, loss=encoded.loss)
+        )
+
+
+class VisionClassifier(ImageTokenBackbone, ClassifierExperiment):
+    output: nn.Module
+
+    def _build_image_stages(self, stages: ImageStages) -> None:
+        self._build_token_stages(stages, self.cfg.hidden_dim)
+        self.output = stages.output_config.build()
+
+    def _classify_tokens(self, features: Tensor) -> tuple[Tensor, Tensor | None]:
+        logits = self.output(features[:, 0, :])
+        return logits, LayerState.module_loss(self.output)
+
+    def _classify_image(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
+        encoded = super().forward(images.to(self.device))
+        logits, head_loss = self._classify_tokens(encoded.hidden)
+        loss = LayerState.sum_losses(encoded.loss, head_loss)
         if loss is None:
             return logits
         return logits, loss
@@ -103,12 +121,9 @@ class EncoderClassifier(VisionClassifier):
 
 
 class LayerHeadClassifier(EncoderClassifier):
-    def _classify_tokens(
-        self, encoded: TransformerEncoderLayerState
-    ) -> tuple[Tensor, Tensor | None]:
-        self.encoder_layer_norm.before_model(encoded)
+    def _classify_tokens(self, features: Tensor) -> tuple[Tensor, Tensor | None]:
         output = Layer.run_model_from_hidden(
-            cast(Module, self.output), encoded.hidden[:, 0, :]
+            cast(Module, self.output), features[:, 0, :]
         )
         return output.hidden, output.loss
 
