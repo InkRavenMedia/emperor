@@ -5,7 +5,7 @@ from torch import Tensor
 
 from emperor.neuron import NeuronClusterConfig
 from models import _attention_settings
-from models.vit._classifier import ImageStages, VisionClassifier
+from models.vit._classifier import ImageStages, ImageTokenBackbone, VisionClassifier
 
 from .experiment_config import ExperimentConfig
 
@@ -13,7 +13,13 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class Model(VisionClassifier):
+class ClusteredTokenBackbone(ImageTokenBackbone):
+    def _build_encoder(self, stages: ImageStages) -> nn.Module:
+        cluster = cast(ExperimentConfig, stages).neuron_cluster_config
+        return cast(NeuronClusterConfig, cluster).build()
+
+
+class Model(ClusteredTokenBackbone, VisionClassifier):
     def __init__(self, config: "ModelConfig"):
         experiment = config.experiment_config
         if experiment is None:
@@ -32,10 +38,6 @@ class Model(VisionClassifier):
             "output_config",
         )
         self._build_image_stages(cast(ImageStages, self.experiment_config))
-
-    def _build_encoder(self, stages: ImageStages) -> nn.Module:
-        cluster = cast(ExperimentConfig, stages).neuron_cluster_config
-        return cast(NeuronClusterConfig, cluster).build()
 
     def forward(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
         return self._classify_image(images)
