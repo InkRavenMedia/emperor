@@ -322,6 +322,7 @@ class AdaptiveParameterOptions:
     diagonal_generator_stack_options: ControllerStackOptions = ControllerStackOptions()
     mask_generator_stack_options: ControllerStackOptions = ControllerStackOptions()
     weight_normalization_learnable_scale_flag: bool = False
+    weight_share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         validation = _attention_settings.integer_compatible_validation(__package__)
@@ -454,6 +455,7 @@ class PresetValues(TypedDict, total=False):
     projection_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     projection_adaptive_row_mask_option: type[AxisMaskConfig] | None
     projection_adaptive_weight_option: type[DynamicWeightConfig] | None
+    projection_adaptive_weight_share_generator_flag: bool
     recurrent_flag: bool
     recurrent_halting_threshold: float | None
     recurrent_residual_connection_option: type[ResidualConfig] | None

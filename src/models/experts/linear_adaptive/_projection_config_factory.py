@@ -93,6 +93,7 @@ class BoundaryModelConfigFactory:
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
             normalization_learnable_scale_flag=options.weight_normalization_learnable_scale_flag,
+            share_generator_flag=options.weight_share_generator_flag,
             normalization_position_option=(
                 options.weight_normalization_position_option
             ),

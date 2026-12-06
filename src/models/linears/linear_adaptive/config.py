@@ -14,7 +14,6 @@ from emperor.augmentations.adaptive_parameters import (
     DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
-    DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -33,10 +32,10 @@ from emperor.augmentations.adaptive_parameters import (
     MeanStdGroupingConfig,  # noqa: F401
     MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
+    OuterProductDynamicWeightConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
@@ -495,6 +494,7 @@ WEIGHT_NORMALIZATION_OPTION: Annotated[
     WeightNormalizationOptions, _weight_generator
 ] = WeightNormalizationOptions.DISABLED
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _weight_generator] = False
+WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _weight_generator
 ] = WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT
@@ -705,6 +705,9 @@ INPUT_LAYER_WEIGHT_NORMALIZATION_OPTION: Annotated[
 INPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _input_boundary_model
 ] = WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
+INPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _input_boundary_model] = (
+    WEIGHT_SHARE_GENERATOR_FLAG
+)
 INPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _input_boundary_model
 ] = WEIGHT_NORMALIZATION_POSITION_OPTION
@@ -767,6 +770,9 @@ OUTPUT_LAYER_WEIGHT_NORMALIZATION_OPTION: Annotated[
 OUTPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _output_boundary_model
 ] = WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
+OUTPUT_LAYER_WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _output_boundary_model] = (
+    WEIGHT_SHARE_GENERATOR_FLAG
+)
 OUTPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _output_boundary_model
 ] = WEIGHT_NORMALIZATION_POSITION_OPTION  # noqa: E501

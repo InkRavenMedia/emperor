@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, cast
 from emperor.config import ConfigBase
 from model_runtime.packages.annotations import annotation_is_nullable
 from model_runtime.packages.configuration import (
+    _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS,
+    _OUTER_PRODUCT_CONFIG_NAME,
     abstract_config_class_error,
     config_key_to_model_param,
     normalize_key,
@@ -266,6 +268,31 @@ class RuntimeDefaultsSpec:
     def preset_locks(self, preset_name: str | None) -> dict[str, PresetLock]:
         return self.resolve_preset_locks(preset_name)[1]
 
+    def _migrate_legacy_outer_product_options(
+        self, overrides: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        raw_keys_by_config_key = {self.resolve_key(key): key for key in overrides}
+        replacements: dict[str, Any] = {}
+        for raw_key, value in overrides.items():
+            if not isinstance(value, str):
+                continue
+            flag = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(value.strip())
+            key = self.resolve_key(raw_key)
+            if flag is None or key is None or not key.endswith("WEIGHT_OPTION"):
+                continue
+            flag_key = self.resolve_key(
+                key.removesuffix("_OPTION") + "_SHARE_GENERATOR_FLAG"
+            )
+            if flag_key is None:
+                continue
+            replacements[raw_key] = _OUTER_PRODUCT_CONFIG_NAME
+            if (
+                raw_keys_by_config_key[key] == raw_key
+                and flag_key not in raw_keys_by_config_key
+            ):
+                replacements[flag_key] = flag
+        return {**overrides, **replacements} if replacements else overrides
+
     def canonicalize_overrides(
         self,
         overrides: Mapping[str, Any] | None,
@@ -275,7 +302,9 @@ class RuntimeDefaultsSpec:
         if not overrides:
             return {}
         canonical: dict[str, Any] = {}
-        for raw_key, raw_value in overrides.items():
+        for raw_key, raw_value in self._migrate_legacy_outer_product_options(
+            overrides
+        ).items():
             config_key = self.resolve_key(raw_key)
             if config_key is None:
                 self._reject_legacy_matrix_bias_override(raw_key, raw_value)
@@ -294,7 +323,9 @@ class RuntimeDefaultsSpec:
     ) -> dict[str, Any]:
         parsed: dict[str, Any] = {}
         if overrides:
-            for raw_key, raw_value in overrides.items():
+            for raw_key, raw_value in self._migrate_legacy_outer_product_options(
+                overrides
+            ).items():
                 config_key = self.resolve_key(raw_key)
                 if config_key is None:
                     self._reject_legacy_matrix_bias_override(raw_key, raw_value)

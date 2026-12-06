@@ -19,16 +19,15 @@ from emperor.augmentations.adaptive_parameters import (
     BroadcastSumDynamicWeightConfig,
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
-    DualModelDynamicWeightConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -531,6 +530,7 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
         }
         variants = (
             BroadcastSumDynamicWeightConfig(
+                share_generator_flag=False,
                 **common,
                 normalization_config=WeightNormalizationConfig(
                     normalization_learnable_scale_flag=False,
@@ -538,13 +538,16 @@ class GroupedAdaptiveLinearTests(unittest.TestCase):
                     normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
                 ),
             ),
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
+                share_generator_flag=True,
                 **square_common,
             ),
-            DualModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
+                share_generator_flag=False,
                 **common,
             ),
             LowRankDynamicWeightConfig(
+                share_generator_flag=False,
                 **common,
             ),
             HypernetworkDynamicWeightConfig(

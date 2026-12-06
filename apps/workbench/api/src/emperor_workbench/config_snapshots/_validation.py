@@ -17,6 +17,12 @@ from emperor_workbench.model_packages import (
     ModelPackageFailure,
 )
 
+_OUTER_PRODUCT_WEIGHT_OPTION = "OuterProductDynamicWeightConfig"
+_LEGACY_WEIGHT_SHARING = {
+    "SingleModelDynamicWeightConfig": "true",
+    "DualModelDynamicWeightConfig": "false",
+}
+
 
 def configuration_schema(
     model_packages: ModelPackageCatalog,
@@ -169,6 +175,22 @@ def _canonical_override_values(
         canonical[field.key] = (
             "" if field.nullable and normalized == "null" else normalized
         )
+
+    for field_key, value in tuple(canonical.items()):
+        sharing = _LEGACY_WEIGHT_SHARING.get(value)
+        if sharing is None:
+            continue
+        key = normalize_key(field_key)
+        if not key.endswith("weight_option"):
+            continue
+        share_key = f"{key.removesuffix('_option')}_share_generator_flag"
+        share_field = fields_by_key.get(share_key)
+        if (
+            share_field is not None
+            and _OUTER_PRODUCT_WEIGHT_OPTION in fields_by_key[key].choices
+        ):
+            canonical[field_key] = _OUTER_PRODUCT_WEIGHT_OPTION
+            canonical.setdefault(share_field.key, sharing)
     return canonical
 
 

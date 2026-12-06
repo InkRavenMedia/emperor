@@ -7,8 +7,8 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
     MaskDimensionOptions,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
     StandardDynamicDiagonalConfig,
 )
@@ -100,7 +100,8 @@ def combined_linear():
             output_dim=3,
             bias_flag=True,
             adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
-                weight_config=DualModelDynamicWeightConfig(
+                weight_config=OuterProductDynamicWeightConfig(
+                    share_generator_flag=False,
                     input_dim=2,
                     output_dim=3,
                     generator_depth=1,

@@ -6,7 +6,7 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     LinearDecayConfig,
     MaskDimensionOptions,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
@@ -223,7 +223,8 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
                 f"{prefix}grouping_sequence_length": 4,
                 f"{prefix}grouping_input_order": AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
                 f"{prefix}group_count": 2,
-                f"{prefix}weight_option": SingleModelDynamicWeightConfig,
+                f"{prefix}weight_option": OuterProductDynamicWeightConfig,
+                f"{prefix}weight_share_generator_flag": True,
                 f"{prefix}generator_depth": 3,
                 f"{prefix}weight_decay_option": (LinearDecayConfig),
                 f"{prefix}weight_decay_rate": 0.2,
@@ -313,8 +314,9 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
                 self.assertEqual(cross_augmentation.model_config.hidden_dim, 29)
                 self.assertIsInstance(
                     augmentation.weight_config,
-                    SingleModelDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
                 )
+                self.assertTrue(augmentation.weight_config.share_generator_flag)
                 self.assertIs(
                     augmentation.weight_config.generator_depth,
                     3,
@@ -371,9 +373,11 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
             "decoder_ff_stack_hidden_dim": 8,
             "dropout_probability": 0.0,
             "expert_attention_use_kv_expert_models_flag": False,
-            "encoder_attn_adaptive_weight_option": (SingleModelDynamicWeightConfig),
+            "encoder_attn_adaptive_weight_option": OuterProductDynamicWeightConfig,
+            "encoder_attn_adaptive_weight_share_generator_flag": True,
             "encoder_attn_adaptive_generator_stack_hidden_dim": 27,
-            "router_adaptive_weight_option": SingleModelDynamicWeightConfig,
+            "router_adaptive_weight_option": OuterProductDynamicWeightConfig,
+            "router_adaptive_weight_share_generator_flag": True,
             "router_adaptive_generator_stack_hidden_dim": 33,
         }
         package = model_package("transformer/expert_linear_adaptive")
@@ -397,14 +401,16 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
         self.assertEqual(projection_augmentation.model_config.hidden_dim, 27)
         self.assertIsInstance(
             projection_augmentation.weight_config,
-            SingleModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
+        self.assertTrue(projection_augmentation.weight_config.share_generator_flag)
         self.assertIsNone(router_augmentation.grouping_config)
         self.assertEqual(router_augmentation.model_config.hidden_dim, 33)
         self.assertIsInstance(
             router_augmentation.weight_config,
-            SingleModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
+        self.assertTrue(router_augmentation.weight_config.share_generator_flag)
 
 
 if __name__ == "__main__":

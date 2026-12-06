@@ -9,8 +9,8 @@ from emperor.attention import MixtureOfAttentionHeadsConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
-    DualModelDynamicWeightConfig,
     GeneratorDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.experts import MixtureOfExpertsConfig, SoftMoEConfig
 from emperor.experts._routing.soft import SoftMoERouter
@@ -46,7 +46,7 @@ def test_shared_adaptive_routers_inherit_expert_generators_with_independent_para
         attn_source_memory_flag=True,
         attn_source_memory_chunk_size=2,
         weight_option_flag=True,
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
         bias_option_flag=True,
         bias_option=GeneratorDynamicBiasConfig,
         diagonal_option_flag=True,

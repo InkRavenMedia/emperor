@@ -129,9 +129,11 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
                     "residual_stack_hidden_dim": 19,
                     "weight_option_flag": True,
                     "weight_option": config_module.LowRankDynamicWeightConfig,
+                    "weight_share_generator_flag": True,
                     "input_layer_mask_threshold": 0.25,
                     "router_weight_option_flag": True,
                     "router_weight_option": config_module.LowRankDynamicWeightConfig,
+                    "router_weight_share_generator_flag": False,
                 }
             )
 
@@ -152,8 +154,14 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
                     19,
                 )
                 self.assertTrue(runtime.hidden_adaptive_weight_options.option_flag)
+                self.assertIs(
+                    runtime.hidden_adaptive_weight_options.share_generator_flag, True
+                )
                 self.assertEqual(runtime.input_boundary_options.mask_threshold, 0.25)
                 self.assertTrue(runtime.router_adaptive_weight_options.option_flag)
+                self.assertIs(
+                    runtime.router_adaptive_weight_options.share_generator_flag, False
+                )
 
     def test_expert_controller_flat_updates_reach_the_named_stack(
         self,

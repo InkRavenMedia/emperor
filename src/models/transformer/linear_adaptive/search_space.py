@@ -7,7 +7,6 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
     GeneratorDynamicBiasConfig,
@@ -16,9 +15,9 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MatrixWeightsMixtureConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -55,21 +54,22 @@ SEARCH_SPACE_PROJECTION_ADAPTIVE_WEIGHT_OPTION: list[
     type[DynamicWeightConfig] | None
 ] = [
     None,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     BroadcastSumDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
 ]
+
+SEARCH_SPACE_PROJECTION_ADAPTIVE_WEIGHT_SHARE_GENERATOR_FLAG: list[bool] = [False, True]
 SEARCH_SPACE_FEED_FORWARD_ADAPTIVE_WEIGHT_OPTION: list[
     type[DynamicWeightConfig] | None
 ] = [
     None,
     BroadcastSumDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,

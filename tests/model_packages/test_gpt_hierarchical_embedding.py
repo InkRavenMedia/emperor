@@ -14,9 +14,9 @@ from emperor.attention import MixtureOfAttentionHeadsConfig, SelfAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
@@ -147,7 +147,7 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
     def test_encoder_reuses_adaptive_layers_with_decay_without_experts(self):
         config = configuration(
             weight_option_flag=True,
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             weight_decay_option=ExponentialDecayConfig,
             weight_decay_rate=1e-4,
             diagonal_option_flag=True,
@@ -171,7 +171,7 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
             self.assertIsInstance(adaptive, AdaptiveLinearLayerConfig)
             augmentation = adaptive.adaptive_augmentation_config
             self.assertIsInstance(
-                augmentation.weight_config, DualModelDynamicWeightConfig
+                augmentation.weight_config, OuterProductDynamicWeightConfig
             )
             self.assertIsInstance(augmentation.bias_config, GeneratorDynamicBiasConfig)
             self.assertIsInstance(

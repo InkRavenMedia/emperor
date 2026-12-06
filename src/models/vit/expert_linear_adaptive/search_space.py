@@ -21,15 +21,16 @@ SEARCH_SPACE_ATTN_NUM_HEADS: list = [1, 2, 4]
 
 SEARCH_SPACE_WEIGHT_OPTION: list = [
     None,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     BroadcastSumDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
 ]
+
+SEARCH_SPACE_WEIGHT_SHARE_GENERATOR_FLAG: list[bool] = [False, True]
 SEARCH_SPACE_GENERATOR_DEPTH: list = [
     1,
     2,
@@ -133,6 +134,10 @@ SEARCH_SPACE_ADAPTIVE_GENERATOR_STACK_LAYER_NORM_POSITION: list = [
 SEARCH_SPACE_ADAPTIVE_GENERATOR_STACK_NORMALIZATION: list = list(NormalizationOptions)
 
 SEARCH_SPACE_ROUTER_WEIGHT_OPTION: list = SEARCH_SPACE_WEIGHT_OPTION
+
+SEARCH_SPACE_ROUTER_WEIGHT_SHARE_GENERATOR_FLAG: list[bool] = (
+    SEARCH_SPACE_WEIGHT_SHARE_GENERATOR_FLAG
+)
 SEARCH_SPACE_ROUTER_BIAS_OPTION: list = SEARCH_SPACE_BIAS_OPTION
 SEARCH_SPACE_ROUTER_DIAGONAL_OPTION: list = SEARCH_SPACE_DIAGONAL_OPTION
 SEARCH_SPACE_ROUTER_ROW_MASK_OPTION: list = SEARCH_SPACE_ROW_MASK_OPTION

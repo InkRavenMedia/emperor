@@ -7,7 +7,7 @@ from importlib import import_module
 
 import torch
 
-from emperor.augmentations.adaptive_parameters import SingleModelDynamicWeightConfig
+from emperor.augmentations.adaptive_parameters import OuterProductDynamicWeightConfig
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
@@ -499,7 +499,8 @@ class TestResidualModelFlagCatalogContract(unittest.TestCase):
                 "linears/linear_adaptive",
                 {
                     "weight_option_flag": True,
-                    "weight_option": SingleModelDynamicWeightConfig,
+                    "weight_option": OuterProductDynamicWeightConfig,
+                    "weight_share_generator_flag": True,
                     "adaptive_generator_stack_residual_connection_option": (
                         WeightedBlendResidualConfig
                     ),

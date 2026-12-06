@@ -6,8 +6,7 @@ import torch
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     SumGroupingConfig,
 )
 from emperor.layers import LayerConfig, LayerStackConfig
@@ -62,7 +61,7 @@ def test_named_adaptive_memory_uses_separate_trainable_generator(name):
         overrides.update(
             {
                 scope + "weight_option_flag": True,
-                scope + "weight_option": DualModelDynamicWeightConfig,
+                scope + "weight_option": OuterProductDynamicWeightConfig,
                 scope + "generator_depth": 3,
             }
         )
@@ -94,7 +93,9 @@ def test_named_adaptive_memory_uses_separate_trainable_generator(name):
         assert isinstance(memory.model.cfg, AdaptiveLinearLayerConfig)
         augmentation = memory.model.cfg.adaptive_augmentation_config
         if "adaptive" in name:
-            assert isinstance(augmentation.weight_config, DualModelDynamicWeightConfig)
+            assert isinstance(
+                augmentation.weight_config, OuterProductDynamicWeightConfig
+            )
             depths.append(augmentation.weight_config.generator_depth)
         else:
             assert isinstance(augmentation.bias_config, AdditiveDynamicBiasConfig)
@@ -127,7 +128,9 @@ def test_grouped_expert_keeps_its_grouping_and_memory_keeps_its_chunk_boundaries
     from emperor.experts import MixtureOfExpertsConfig
 
     original = AdaptiveParameterAugmentationConfig(
-        weight_config=DualModelDynamicWeightConfig(generator_depth=4),
+        weight_config=OuterProductDynamicWeightConfig(
+            generator_depth=4, share_generator_flag=False
+        ),
         grouping_config=SumGroupingConfig(chunk_size=7),
     )
     expert = AdaptiveLinearLayerConfig(
@@ -230,8 +233,9 @@ def test_plain_vit_can_use_bias_free_adaptive_memory():
     assert memory.cfg.bias_flag is False
     assert isinstance(
         memory.cfg.adaptive_augmentation_config.weight_config,
-        SingleModelDynamicWeightConfig,
+        OuterProductDynamicWeightConfig,
     )
+    assert memory.cfg.adaptive_augmentation_config.weight_config.share_generator_flag
     run_model(model, name, inputs_for(name))[0].square().mean().backward()
     assert any(
         p.grad is not None and p.grad.abs().sum() > 0

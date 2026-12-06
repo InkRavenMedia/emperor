@@ -383,6 +383,9 @@ def adaptive_options_from_config(
         weight_normalization_learnable_scale_flag=getattr(
             config_module, f"{prefix}_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG"
         ),
+        weight_share_generator_flag=getattr(
+            config_module, f"{prefix}_WEIGHT_SHARE_GENERATOR_FLAG"
+        ),
         weight_normalization_position_option=getattr(
             config_module,
             f"{prefix}_WEIGHT_NORMALIZATION_POSITION_OPTION",

@@ -1622,13 +1622,20 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
         package = model_package("linears/linear_adaptive")
         assert package is not None
 
+        fields = {field.key: field for field in configuration_schema(package).fields}
+        self.assertEqual(fields["WEIGHT_SHARE_GENERATOR_FLAG"].value_type, "bool")
+        self.assertIn(
+            "OuterProductDynamicWeightConfig", fields["WEIGHT_OPTION"].choices
+        )
+
         validate_configuration(
             package,
             InspectionRequest(
                 preset="baseline",
                 overrides={
                     "weight_option_flag": "true",
-                    "weight_option": "SingleModelDynamicWeightConfig",
+                    "weight_option": "OuterProductDynamicWeightConfig",
+                    "weight_share_generator_flag": "true",
                 },
             ),
         )

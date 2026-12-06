@@ -17,7 +17,6 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -36,10 +35,10 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
     MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
+    OuterProductDynamicWeightConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
@@ -913,6 +912,7 @@ WEIGHT_NORMALIZATION_OPTION: Annotated[
     WeightNormalizationOptions, _adaptive_parameter
 ] = WeightNormalizationOptions.DISABLED
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _adaptive_parameter] = False
+WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _adaptive_parameter] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _adaptive_parameter
 ] = WeightNormalizationPositionOptions.DISABLED
@@ -1048,6 +1048,7 @@ _ADAPTIVE_DEFAULT_NAMES: Annotated[dict[str, str], _adaptive_parameter] = {
     "WEIGHT_DECAY_WARMUP_BATCHES": "WEIGHT_DECAY_WARMUP_BATCHES",
     "WEIGHT_NORMALIZATION_OPTION": "WEIGHT_NORMALIZATION_OPTION",
     "WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG": "WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG",
+    "WEIGHT_SHARE_GENERATOR_FLAG": "WEIGHT_SHARE_GENERATOR_FLAG",
     "WEIGHT_NORMALIZATION_POSITION_OPTION": ("WEIGHT_NORMALIZATION_POSITION_OPTION"),
     "WEIGHT_BANK_EXPANSION_FACTOR": "WEIGHT_BANK_EXPANSION_FACTOR",
     "BIAS_OPTION_FLAG": "BIAS_OPTION_FLAG",

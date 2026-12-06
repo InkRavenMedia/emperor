@@ -219,7 +219,7 @@ const adaptiveConfigFields = [
     type: "class",
     default: null,
     nullable: true,
-    choices: ["SingleModelDynamicWeightConfig", "DualModelDynamicWeightConfig"],
+    choices: ["OuterProductDynamicWeightConfig"],
     section: "Weight Generator Options",
   }),
   configField({
@@ -1138,7 +1138,7 @@ describe("useModelPackageInspectionState", () => {
 
     expect(result.current.contexts.model.runtimeDefaults.active).toEqual({
       weight_option_flag: "true",
-      weight_option: "SingleModelDynamicWeightConfig",
+      weight_option: "OuterProductDynamicWeightConfig",
     });
 
     act(() => {
@@ -1185,7 +1185,7 @@ describe("useModelPackageInspectionState", () => {
 
     expect(result.current.contexts.model.runtimeDefaults.active).toEqual({
       weight_option_flag: "true",
-      weight_option: "SingleModelDynamicWeightConfig",
+      weight_option: "OuterProductDynamicWeightConfig",
     });
     expect(mocks.requestPreview).toHaveBeenLastCalledWith({
       modelType: "linears",
@@ -1195,7 +1195,7 @@ describe("useModelPackageInspectionState", () => {
       dataset: "Mnist",
       overrides: {
         weight_option_flag: "true",
-        weight_option: "SingleModelDynamicWeightConfig",
+        weight_option: "OuterProductDynamicWeightConfig",
       },
       targetMode: "snapshot",
       targetId: "snapshot-old-adaptive",

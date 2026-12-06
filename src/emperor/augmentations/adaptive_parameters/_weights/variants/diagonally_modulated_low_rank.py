@@ -34,14 +34,15 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
         config = self.__resolve_config(config)
         super().__init__(config)
         self.rank = self.generator_depth
+        self.share_generator_flag: bool = self.cfg.share_generator_flag
         self.model_config = self.cfg.model_config
         self.input_factor_source = self.cfg.input_factor_source
         self.output_factor_source = self.cfg.output_factor_source
         self.input_factor_model_config = self.cfg.input_factor_model_config
         self.output_factor_model_config = self.cfg.output_factor_model_config
         self.coefficient_model_config = self.cfg.coefficient_model_config
-        self.input_model = self.__init_input_model()
-        self.output_model = self.__init_output_model()
+        self.__init_input_model()
+        self.__maybe_init_output_model()
         self.__build_input_factor()
         self.__build_output_factor()
         self.coefficient_model = self.__init_coefficient_model()
@@ -66,22 +67,35 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
             coefficient_model_config=coefficient_model_config,
         )
 
-    def __init_input_model(self) -> DepthMappingLayerStack | None:
+    def __init_input_model(self) -> None:
         if self.input_factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
-            return None
+            self.input_model = None
+            return
         model_config = self.input_factor_model_config
-        if model_config is None:
+        if self.share_generator_flag:
+            model_config = self.VALIDATOR.resolve_shared_factor_model_config(self.cfg)
+        elif model_config is None:
             model_config = self.model_config
         input_depth_mapping_config = DepthMappingHandlerConfig(
             input_dim=self.input_dim,
             output_dim=self.input_dim,
             model_config=model_config,
         )
-        return self._init_model(input_depth_mapping_config)
+        input_model = self._init_model(input_depth_mapping_config)
+        self.__register_input_model(input_model)
 
-    def __init_output_model(self) -> DepthMappingLayerStack | None:
+    def __register_input_model(self, input_model: DepthMappingLayerStack) -> None:
+        if self.share_generator_flag:
+            self.model = input_model
+        else:
+            self.input_model = input_model
+
+    def __maybe_init_output_model(self) -> None:
+        if self.share_generator_flag:
+            return
         if self.output_factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
-            return None
+            self.output_model = None
+            return
         model_config = self.output_factor_model_config
         if model_config is None:
             model_config = self.model_config
@@ -90,18 +104,18 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
             output_dim=self.output_dim,
             model_config=model_config,
         )
-        return self._init_model(output_depth_mapping_config)
+        self.output_model = self._init_model(output_depth_mapping_config)
 
     def __build_input_factor(self) -> None:
         input_factor = None
-        if self.input_model is None:
+        if self.input_factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
             input_factor_shape = (self.input_dim, self.rank)
             input_factor = self._init_parameter_bank(input_factor_shape)
         self.register_parameter("input_factor", input_factor)
 
     def __build_output_factor(self) -> None:
         output_factor = None
-        if self.output_model is None:
+        if self.output_factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
             output_factor_shape = (self.rank, self.output_dim)
             output_factor = self._init_parameter_bank(output_factor_shape)
         self.register_parameter("output_factor", output_factor)
@@ -121,8 +135,7 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
 
     def forward(self, weight_params: Tensor, context: Tensor) -> Tensor:
         self.VALIDATOR.validate_forward_inputs(self, weight_params, context)
-        input_vectors = self.__get_input_vectors(context)
-        output_vectors = self.__get_output_vectors(context)
+        input_vectors, output_vectors = self.__generate_vectors(context)
         input_components = self._apply_normalization_transform(input_vectors)
         output_components = self._apply_normalization_transform(output_vectors)
         coefficients = self.__get_coefficients(context)
@@ -133,6 +146,12 @@ class DiagonallyModulatedLowRankDynamicWeight(DynamicWeightAbstract):
         )
         update = torch.matmul(coefficient_scaled_input_components, output_components)
         return self._maybe_apply_weight_decay(weight_params) + update
+
+    def __generate_vectors(self, context: Tensor) -> tuple[Tensor, Tensor]:
+        if self.share_generator_flag:
+            vectors = self.model(context)
+            return vectors, vectors
+        return self.__get_input_vectors(context), self.__get_output_vectors(context)
 
     def __get_input_vectors(self, context: Tensor) -> Tensor:
         if self.input_model is not None:

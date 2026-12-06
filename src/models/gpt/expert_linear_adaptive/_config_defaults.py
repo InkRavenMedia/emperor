@@ -195,6 +195,7 @@ def hidden_adaptive_weight_options(
             option=config.WEIGHT_OPTION,
             normalization_option=config.WEIGHT_NORMALIZATION_OPTION,
             normalization_learnable_scale_flag=config.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
+            share_generator_flag=config.WEIGHT_SHARE_GENERATOR_FLAG,
             normalization_position_option=config.WEIGHT_NORMALIZATION_POSITION_OPTION,
             decay_option=config.WEIGHT_DECAY_OPTION,
             decay_rate=config.WEIGHT_DECAY_RATE,
@@ -309,6 +310,7 @@ def router_adaptive_weight_options(
         option=config.ROUTER_WEIGHT_OPTION,
         normalization_option=config.ROUTER_WEIGHT_NORMALIZATION_OPTION,
         normalization_learnable_scale_flag=config.ROUTER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG,
+        share_generator_flag=config.ROUTER_WEIGHT_SHARE_GENERATOR_FLAG,
         normalization_position_option=(
             config.ROUTER_WEIGHT_NORMALIZATION_POSITION_OPTION
         ),

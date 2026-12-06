@@ -163,6 +163,7 @@ class PresetValues(TypedDict, total=False):
     recurrent_stack_gate_flag: bool
     recurrent_stack_halting_flag: bool
     router_weight_option: type[DynamicWeightConfig] | None
+    router_weight_share_generator_flag: bool
     routing_initialization_mode: RoutingInitializationMode
     row_mask_option: type[AxisMaskConfig] | None
     sampler_normalize_probabilities_flag: bool
@@ -176,4 +177,5 @@ class PresetValues(TypedDict, total=False):
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_option: type[DynamicWeightConfig] | None
+    weight_share_generator_flag: bool
     weighting_position_option: ExpertWeightingPositionOptions

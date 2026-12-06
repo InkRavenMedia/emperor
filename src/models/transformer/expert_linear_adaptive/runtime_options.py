@@ -368,6 +368,7 @@ class AdaptiveParameterOptions:
     diagonal_generator_stack_options: ControllerStackOptions = ControllerStackOptions()
     mask_generator_stack_options: ControllerStackOptions = ControllerStackOptions()
     weight_normalization_learnable_scale_flag: bool = False
+    weight_share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         validation = _attention_settings.integer_compatible_validation(__package__)
@@ -506,10 +507,12 @@ class PresetValues(TypedDict, total=False):
     attention_expert_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     attention_expert_adaptive_row_mask_option: type[AxisMaskConfig] | None
     attention_expert_adaptive_weight_option: type[DynamicWeightConfig] | None
+    attention_expert_adaptive_weight_share_generator_flag: bool
     attention_projection_adaptive_bias_option: BiasOption | None
     attention_projection_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     attention_projection_adaptive_row_mask_option: type[AxisMaskConfig] | None
     attention_projection_adaptive_weight_option: type[DynamicWeightConfig] | None
+    attention_projection_adaptive_weight_share_generator_flag: bool
     attn_add_key_value_bias_flag: bool
     attn_bias_flag: bool
     decoder_layer_norm_position: LayerNormPositionOptions
@@ -518,6 +521,7 @@ class PresetValues(TypedDict, total=False):
     feed_forward_adaptive_diagonal_option: type[DynamicDiagonalConfig] | None
     feed_forward_adaptive_row_mask_option: type[AxisMaskConfig] | None
     feed_forward_adaptive_weight_option: type[DynamicWeightConfig] | None
+    feed_forward_adaptive_weight_share_generator_flag: bool
     halting_threshold: float | None
     memory_flag: bool
     normalize_probabilities_flag: bool

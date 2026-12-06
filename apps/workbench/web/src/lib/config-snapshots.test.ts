@@ -112,7 +112,7 @@ const adaptiveFields: ConfigField[] = withSectionPaths([
     type: "class",
     default: null,
     nullable: true,
-    choices: ["SingleModelDynamicWeightConfig"],
+    choices: ["OuterProductDynamicWeightConfig"],
     locked: false,
   },
   {
@@ -473,7 +473,7 @@ describe("config snapshots", () => {
       {
         flagKey: "weight_option_flag",
         optionKey: "weight_option",
-        optionValue: "SingleModelDynamicWeightConfig",
+        optionValue: "OuterProductDynamicWeightConfig",
       },
       {
         flagKey: "bias_option_flag",

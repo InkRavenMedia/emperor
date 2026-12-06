@@ -62,6 +62,7 @@ class AdaptiveWeightOptions(Protocol):
     bank_expansion_factor: Final[BankExpansionFactorOptions]
     generator_stack: Final[GeneratorStackOptions]
     normalization_learnable_scale_flag: Final[bool]
+    share_generator_flag: Final[bool]
 
 
 class AdaptiveBiasOptions(Protocol):
@@ -114,6 +115,7 @@ class AdaptiveProjectionOptions(Protocol):
     diagonal_option: Final[type[DynamicDiagonalConfig] | None]
     diagonal_output_activation: Final[ActivationOptions]
     weight_normalization_learnable_scale_flag: Final[bool]
+    weight_share_generator_flag: Final[bool]
 
     @property
     def mask(self) -> ProjectionMaskOptions: ...
@@ -168,6 +170,7 @@ class AdaptiveParameterConfigFactory:
             decay_warmup_batches=options.weight_decay_warmup_batches,
             normalization_option=options.weight_normalization_option,
             normalization_learnable_scale_flag=options.weight_normalization_learnable_scale_flag,
+            share_generator_flag=options.weight_share_generator_flag,
             normalization_position_option=(
                 options.weight_normalization_position_option
             ),
@@ -218,6 +221,7 @@ class AdaptiveParameterConfigFactory:
             decay_warmup_batches=options.decay_warmup_batches,
             normalization_option=options.normalization_option,
             normalization_learnable_scale_flag=options.normalization_learnable_scale_flag,
+            share_generator_flag=options.share_generator_flag,
             normalization_position_option=options.normalization_position_option,
             bank_expansion_factor=options.bank_expansion_factor,
             model_config=generator,
