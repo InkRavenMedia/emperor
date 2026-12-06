@@ -1,5 +1,3 @@
-"""Layout and splitting delegate for validated grouping configurations."""
-
 from dataclasses import replace
 
 import torch

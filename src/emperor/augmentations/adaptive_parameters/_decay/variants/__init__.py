@@ -1,1 +1,0 @@
-"""Private decay factor implementations."""

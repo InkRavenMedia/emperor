@@ -1,5 +1,3 @@
-"""A named tensor ready for adaptive parameter monitor emission."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
