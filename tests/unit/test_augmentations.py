@@ -15,7 +15,6 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     DecayConfig,
     DiagonalAxisMaskConfig,
-    DualModelDynamicWeightConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -25,9 +24,9 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MaskDimensionOptions,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -85,8 +84,7 @@ ADAPTIVE_PARAMETER_PUBLIC_EXPORTS = (
     "AdaptiveParameterInputOrderOptions",
     "AdaptiveLinearLayerConfig",
     "DynamicWeightConfig",
-    "SingleModelDynamicWeightConfig",
-    "DualModelDynamicWeightConfig",
+    "OuterProductDynamicWeightConfig",
     "BroadcastSumDynamicWeightConfig",
     "LowRankDynamicWeightConfig",
     "HypernetworkDynamicWeightConfig",
@@ -142,7 +140,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
 
     def _make_weight_config(
         self,
-        config_cls: type[DynamicWeightConfig] = DualModelDynamicWeightConfig,
+        config_cls: type[DynamicWeightConfig] = OuterProductDynamicWeightConfig,
         input_dim: int = 12,
         output_dim: int = 24,
         normalization_option: WeightNormalizationOptions = (
@@ -157,6 +155,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
         model_config: LayerStackConfig | None = None,
+        share_generator_flag: bool | None = False,
     ) -> DynamicWeightConfig:
         if model_config is None:
             model_config = self._make_layer_stack_config(
@@ -169,12 +168,10 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             decay_config=(decay_option(decay_rate, decay_warmup_batches) if decay_option is not None else None),
             model_config=model_config,
         )
-        if config_cls in {
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
-        }:
+        if config_cls is OuterProductDynamicWeightConfig:
             return config_cls(
                 **common_kwargs,
+                share_generator_flag=share_generator_flag,
                 normalization_config=(
                     None
                     if normalization_option is WeightNormalizationOptions.DISABLED
@@ -189,6 +186,8 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             LowRankDynamicWeightConfig,
             HypernetworkDynamicWeightConfig,
         }:
+            if config_cls is LowRankDynamicWeightConfig:
+                common_kwargs["share_generator_flag"] = share_generator_flag
             return config_cls(
                 **common_kwargs,
                 normalization_config=(
@@ -213,23 +212,32 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
 
     def _weight_cases(
         self,
-    ) -> list[tuple[type[DynamicWeightConfig], int, BankExpansionFactorOptions | None]]:
+    ) -> list[
+        tuple[
+            type[DynamicWeightConfig],
+            int,
+            BankExpansionFactorOptions | None,
+            bool | None,
+        ]
+    ]:
         input_dim = 12
         output_dim = 24
         return [
-            (SingleModelDynamicWeightConfig, input_dim, None),
-            (DualModelDynamicWeightConfig, output_dim, None),
-            (LowRankDynamicWeightConfig, output_dim, None),
-            (HypernetworkDynamicWeightConfig, output_dim, None),
+            (OuterProductDynamicWeightConfig, input_dim, None, True),
+            (OuterProductDynamicWeightConfig, output_dim, None, False),
+            (LowRankDynamicWeightConfig, output_dim, None, False),
+            (HypernetworkDynamicWeightConfig, output_dim, None, None),
             (
                 LayeredWeightedBankDynamicWeightConfig,
                 output_dim,
                 BankExpansionFactorOptions.FACTOR_OF_TWO,
+                None,
             ),
             (
                 SoftWeightedBankDynamicWeightConfig,
                 output_dim,
                 BankExpansionFactorOptions.FACTOR_OF_TWO,
+                None,
             ),
         ]
 
@@ -468,8 +476,15 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         self.assertEqual(overridden_model.output_dim, 5)
 
     def test_init_with_weight_config(self):
-        for config_cls, output_dim, bank_factor in self._weight_cases():
-            with self.subTest(weight=config_cls.__name__):
+        for (
+            config_cls,
+            output_dim,
+            bank_factor,
+            share_generator_flag,
+        ) in self._weight_cases():
+            with self.subTest(
+                weight=config_cls.__name__, share_generator_flag=share_generator_flag
+            ):
                 input_dim = 12
                 cfg = self.preset(
                     input_dim=input_dim,
@@ -479,6 +494,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                         input_dim=input_dim,
                         output_dim=output_dim,
                         bank_expansion_factor=bank_factor,
+                        share_generator_flag=share_generator_flag,
                     ),
                 )
                 model = AdaptiveParameterAugmentation(cfg)
@@ -521,8 +537,15 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
     def test_forward_with_each_weight_option(self):
         batch_size = 2
         input_dim = 12
-        for config_cls, output_dim, bank_factor in self._weight_cases():
-            with self.subTest(weight=config_cls.__name__):
+        for (
+            config_cls,
+            output_dim,
+            bank_factor,
+            share_generator_flag,
+        ) in self._weight_cases():
+            with self.subTest(
+                weight=config_cls.__name__, share_generator_flag=share_generator_flag
+            ):
                 cfg = self.preset(
                     input_dim=input_dim,
                     output_dim=output_dim,
@@ -531,6 +554,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                         input_dim=input_dim,
                         output_dim=output_dim,
                         bank_expansion_factor=bank_factor,
+                        share_generator_flag=share_generator_flag,
                     ),
                 )
                 model = AdaptiveParameterAugmentation(cfg)
@@ -759,7 +783,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             {"model_config": LinearLayerConfig(bias_flag=True)},
             {
                 "weight_config": self._make_weight_config(
-                    config_cls=DualModelDynamicWeightConfig,
+                    config_cls=OuterProductDynamicWeightConfig,
                     model_config=LinearLayerConfig(bias_flag=True),
                 )
             },
@@ -848,6 +872,11 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
     def test_init_raises_on_missing_model_config_for_all_enabled_sub_configs(self):
         def make_sub_config(name, option):
             if name == "weight":
+                if option in (
+                    LowRankDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
+                ):
+                    return option(share_generator_flag=False)
                 return option()
             if name == "diagonal":
                 return option(output_activation=ActivationOptions.DISABLED)
@@ -868,8 +897,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             (
                 "weight",
                 [
-                    SingleModelDynamicWeightConfig,
-                    DualModelDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
                     LowRankDynamicWeightConfig,
                     HypernetworkDynamicWeightConfig,
                     LayeredWeightedBankDynamicWeightConfig,
@@ -917,8 +945,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             (
                 "weight",
                 [
-                    SingleModelDynamicWeightConfig,
-                    DualModelDynamicWeightConfig,
+                    OuterProductDynamicWeightConfig,
                     LowRankDynamicWeightConfig,
                     HypernetworkDynamicWeightConfig,
                     LayeredWeightedBankDynamicWeightConfig,
@@ -968,13 +995,11 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             abstract_cls,
             model_attr,
         ) in sub_config_options:
-            for option in option_enum:
-                output_dim = (
-                    input_dim
-                    if config_name == "weight"
-                    and option == SingleModelDynamicWeightConfig
-                    else base_output_dim
-                )
+            cases = [(option, False) for option in option_enum]
+            if config_name == "weight":
+                cases.insert(0, (OuterProductDynamicWeightConfig, True))
+            for option, share_generator_flag in cases:
+                output_dim = input_dim if share_generator_flag else base_output_dim
                 bank_expansion_factor = None
                 if config_name == "weight" and option in {
                     LayeredWeightedBankDynamicWeightConfig,
@@ -984,7 +1009,11 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                 if config_name == "bias" and option == WeightedBankDynamicBiasConfig:
                     bank_expansion_factor = BankExpansionFactorOptions.FACTOR_OF_FOUR
 
-                with self.subTest(config=config_name, option=option):
+                with self.subTest(
+                    config=config_name,
+                    option=option,
+                    share_generator_flag=share_generator_flag,
+                ):
                     parent_model_config = self._make_layer_stack_config(
                         input_dim=input_dim,
                         output_dim=output_dim,
@@ -995,6 +1024,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                             input_dim=input_dim,
                             output_dim=output_dim,
                             bank_expansion_factor=bank_expansion_factor,
+                            share_generator_flag=share_generator_flag,
                         )
                     elif config_name == "diagonal":
                         sub_config = make_config(
@@ -1068,8 +1098,15 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
     def test_gradients_flow_with_weight(self):
         batch_size = 2
         input_dim = 12
-        for config_cls, output_dim, bank_factor in self._weight_cases():
-            with self.subTest(weight=config_cls.__name__):
+        for (
+            config_cls,
+            output_dim,
+            bank_factor,
+            share_generator_flag,
+        ) in self._weight_cases():
+            with self.subTest(
+                weight=config_cls.__name__, share_generator_flag=share_generator_flag
+            ):
                 cfg = self.preset(
                     input_dim=input_dim,
                     output_dim=output_dim,
@@ -1078,6 +1115,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                         input_dim=input_dim,
                         output_dim=output_dim,
                         bank_expansion_factor=bank_factor,
+                        share_generator_flag=share_generator_flag,
                     ),
                 )
                 model = AdaptiveParameterAugmentation(cfg)
@@ -1228,12 +1266,18 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
     def test_forward_full_pipeline(self):
         batch_size = 2
         input_dim = 12
-        for weight_config_cls, output_dim, weight_bank_factor in self._weight_cases():
+        for (
+            weight_config_cls,
+            output_dim,
+            weight_bank_factor,
+            share_generator_flag,
+        ) in self._weight_cases():
             for diagonal_config_cls in self._diagonal_cases():
                 for bias_config_cls, bias_bank_factor in self._bias_cases():
                     for mask_config_cls in self._mask_cases():
                         msg = (
                             f"weight={weight_config_cls.__name__}, "
+                            f"share_generator_flag={share_generator_flag}, "
                             f"diagonal={diagonal_config_cls.__name__}, "
                             f"bias={bias_config_cls.__name__}, "
                             f"mask={mask_config_cls.__name__}"
@@ -1247,6 +1291,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                                     input_dim=input_dim,
                                     output_dim=output_dim,
                                     bank_expansion_factor=weight_bank_factor,
+                                    share_generator_flag=share_generator_flag,
                                 ),
                                 diagonal_config=self._make_diagonal_config(
                                     config_cls=diagonal_config_cls,

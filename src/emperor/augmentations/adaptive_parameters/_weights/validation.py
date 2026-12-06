@@ -201,11 +201,25 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @classmethod
     def validate_variant_config(cls, model: "DynamicWeightAbstract") -> None:
+        from .config import (
+            BroadcastSumDynamicWeightConfig,
+            LowRankDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
+        )
         from .variants.layered_weighted_bank import LayeredWeightedBankDynamicWeight
-        from .variants.single_model import SingleModelDynamicWeight
         from .variants.soft_weighted_bank import SoftWeightedBankDynamicWeight
 
-        if isinstance(model, SingleModelDynamicWeight):
+        if (
+            isinstance(
+                model.cfg,
+                (
+                    OuterProductDynamicWeightConfig,
+                    BroadcastSumDynamicWeightConfig,
+                    LowRankDynamicWeightConfig,
+                ),
+            )
+            and model.cfg.share_generator_flag
+        ):
             cls.validate_square_dimensions(model)
         if isinstance(
             model,
@@ -220,7 +234,8 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     def validate_square_dimensions(model: "DynamicWeightAbstract") -> None:
         if model.cfg.input_dim != model.cfg.output_dim:
             raise ValueError(
-                f"{type(model).__name__} requires input_dim == output_dim, "
+                f"{type(model).__name__} with share_generator_flag=True "
+                "requires input_dim == output_dim, "
                 f"received input_dim={model.cfg.input_dim}, "
                 f"output_dim={model.cfg.output_dim}."
             )
@@ -244,6 +259,7 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
     def validate(cls, model) -> None:
         cls.validate_supported_fields(model.cfg)
         cls.validate_initialization_fields(model)
+        cls.validate_variant_config(model)
         cls.validate_active_models(model.cfg)
 
     @classmethod
@@ -255,6 +271,7 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
         default_model = cfg.model_config
         if default_model is None:
             default_model = fallback
+        share_generator = cfg.share_generator_flag is True
         for side in ("input", "output"):
             source = getattr(cfg, f"{side}_factor_source")
             if source is None:
@@ -265,18 +282,46 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
                 )
             factor_model_config = getattr(cfg, f"{side}_factor_model_config")
             if source is LowRankFactorSourceOptions.SHARED_PARAMETER:
+                if share_generator:
+                    raise ValueError(
+                        "share_generator_flag=True requires both factor sources to be GENERATED."
+                    )
                 if factor_model_config is not None:
                     raise ValueError(
                         f"{side}_factor_model_config is invalid for SHARED_PARAMETER."
                     )
                 continue
-            if factor_model_config is None:
-                factor_model_config = default_model
-            cls.validate_generator_stack(factor_model_config)
+            if not share_generator:
+                if factor_model_config is None:
+                    factor_model_config = default_model
+                cls.validate_generator_stack(factor_model_config)
+        if share_generator:
+            cls.validate_generator_stack(
+                cls.resolve_shared_factor_model_config(cfg, fallback)
+            )
         coefficient_model_config = cfg.coefficient_model_config
         if coefficient_model_config is None:
             coefficient_model_config = default_model
         cls.validate_generator_stack(coefficient_model_config)
+
+    @staticmethod
+    def resolve_shared_factor_model_config(cfg, fallback=None):
+        input_config = cfg.input_factor_model_config
+        output_config = cfg.output_factor_model_config
+        if (
+            input_config is not None
+            and output_config is not None
+            and input_config != output_config
+        ):
+            raise ValueError(
+                "share_generator_flag=True requires matching input and output "
+                "factor model configs when both are supplied."
+            )
+        if input_config is not None:
+            return input_config
+        if output_config is not None:
+            return output_config
+        return cfg.model_config if cfg.model_config is not None else fallback
 
     @classmethod
     def validate_forward_inputs(cls, model, weight_params, context) -> None:

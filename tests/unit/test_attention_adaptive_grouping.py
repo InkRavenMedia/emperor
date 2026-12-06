@@ -14,8 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdditiveDynamicBiasConfig,
-    DualModelDynamicWeightConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterInputOrderOptions as Order,
@@ -89,7 +88,8 @@ def grouped_weight_projection_model_config(group_count: int = 2) -> LayerStackCo
                         group_count,
                         input_order="SEQUENCE_FIRST",
                     ),
-                    weight_config=DualModelDynamicWeightConfig(
+                    weight_config=OuterProductDynamicWeightConfig(
+                        share_generator_flag=False,
                         generator_depth=1,
                         decay_config=None,
                         model_config=make_projection_model_config(),
@@ -106,7 +106,8 @@ def grouped_single_weight_projection_model_config(
     config = grouped_weight_projection_model_config(group_count)
     adaptive_config = config.layer_config.layer_model_config
     adaptive_config.adaptive_augmentation_config.weight_config = (
-        SingleModelDynamicWeightConfig(
+        OuterProductDynamicWeightConfig(
+            share_generator_flag=True,
             generator_depth=1,
             decay_config=None,
             model_config=make_projection_model_config(),

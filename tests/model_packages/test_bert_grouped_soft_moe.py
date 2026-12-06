@@ -12,8 +12,8 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
     CombinedDynamicDiagonalConfig,
-    DualModelDynamicWeightConfig,
     GeneratorDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     SumGroupingConfig,
 )
 from emperor.halting import StickBreakingConfig
@@ -53,7 +53,7 @@ def grouped_model():
         recurrent_halting_option=StickBreakingConfig,
         recurrent_ponder_cost_weight=0.01,
         weight_option_flag=True,
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
         bias_option_flag=True,
         bias_option=GeneratorDynamicBiasConfig,
         diagonal_option_flag=True,

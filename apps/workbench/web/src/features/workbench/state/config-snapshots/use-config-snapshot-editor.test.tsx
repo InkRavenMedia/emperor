@@ -239,7 +239,7 @@ describe("Config Snapshot editor session", () => {
         type: "class",
         default: null,
         nullable: true,
-        choices: ["SingleModelDynamicWeightConfig"],
+        choices: ["OuterProductDynamicWeightConfig"],
       }),
     ];
     const record = snapshot({
@@ -255,7 +255,7 @@ describe("Config Snapshot editor session", () => {
     await waitFor(() => {
       expect(result.current.session.draft).toEqual({
         weight_option_flag: "true",
-        weight_option: "SingleModelDynamicWeightConfig",
+        weight_option: "OuterProductDynamicWeightConfig",
       });
     });
 
@@ -268,7 +268,7 @@ describe("Config Snapshot editor session", () => {
         name: "Adaptive edited",
         overrides: {
           weight_option_flag: "true",
-          weight_option: "SingleModelDynamicWeightConfig",
+          weight_option: "OuterProductDynamicWeightConfig",
         },
       },
     });

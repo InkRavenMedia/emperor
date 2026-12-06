@@ -32,6 +32,7 @@ def test_expert_style_adaptive_generator_parses_for_every_source_memory_package(
             "type": "AdaptiveParameterAugmentationConfig",
             "weight_config": {
                 "type": "BroadcastSumDynamicWeightConfig",
+                "share_generator_flag": False,
                 "generator_depth": 5,
                 "decay_config": {
                     "type": "ExponentialDecayConfig",

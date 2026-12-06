@@ -355,6 +355,7 @@ class HiddenAdaptiveWeightOptions:
     bank_expansion_factor: BankExpansionFactorOptions
     generator_stack_source: _generation.AdaptiveGeneratorStackSource
     normalization_learnable_scale_flag: bool = False
+    share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         if self.option_flag and self.option is None:
@@ -445,6 +446,7 @@ class AdaptiveBoundaryModelOptions:
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_normalization_learnable_scale_flag: bool
+    weight_share_generator_flag: bool = field(default=False, kw_only=True)
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     bias_option: BiasOption | None

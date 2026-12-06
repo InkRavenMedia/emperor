@@ -17,7 +17,6 @@ from emperor.augmentations.adaptive_parameters import (
     DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401
     DiagonallyModulatedLowRankDynamicWeightConfig,  # noqa: F401
-    DualModelDynamicWeightConfig,  # noqa: F401
     DynamicBiasConfig,  # noqa: F401
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -36,10 +35,10 @@ from emperor.augmentations.adaptive_parameters import (
     MeanStdGroupingConfig,  # noqa: F401
     MultiplicativeDecayConfig,  # noqa: F401
     MultiplicativeDynamicBiasConfig,  # noqa: F401
+    OuterProductDynamicWeightConfig,  # noqa: F401
     OuterProductMaskConfig,  # noqa: F401
     PerAxisScoreMaskConfig,  # noqa: F401
     RMSGroupingConfig,  # noqa: F401
-    SingleModelDynamicWeightConfig,  # noqa: F401
     SoftWeightedBankDynamicWeightConfig,  # noqa: F401
     StandardDynamicDiagonalConfig,  # noqa: F401
     SumGroupingConfig,  # noqa: F401
@@ -259,6 +258,7 @@ WEIGHT_NORMALIZATION_OPTION: Annotated[
     WeightNormalizationOptions, _weight_generator
 ] = WeightNormalizationOptions.DISABLED
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _weight_generator] = False
+WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _weight_generator
 ] = WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT
@@ -769,6 +769,9 @@ ATTN_WEIGHT_NORMALIZATION_OPTION: Annotated[
 ATTN_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _attention_projection_adaptive_weight
 ] = WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
+ATTN_WEIGHT_SHARE_GENERATOR_FLAG: Annotated[
+    bool, _attention_projection_adaptive_weight
+] = WEIGHT_SHARE_GENERATOR_FLAG
 ATTN_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _attention_projection_adaptive_weight
 ] = WEIGHT_NORMALIZATION_POSITION_OPTION
@@ -1418,6 +1421,9 @@ FF_WEIGHT_NORMALIZATION_OPTION: Annotated[
 FF_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _feed_forward_adaptive_weight
 ] = WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG
+FF_WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _feed_forward_adaptive_weight] = (
+    WEIGHT_SHARE_GENERATOR_FLAG
+)
 FF_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
     WeightNormalizationPositionOptions, _feed_forward_adaptive_weight
 ] = WEIGHT_NORMALIZATION_POSITION_OPTION

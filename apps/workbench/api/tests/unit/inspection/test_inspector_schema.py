@@ -1515,7 +1515,7 @@ class InspectorSchemaTests(unittest.TestCase):
 
         self.assertNotIn("DynamicWeightConfig", fields["weight_option"]["choices"])
         self.assertIn(
-            "SingleModelDynamicWeightConfig",
+            "OuterProductDynamicWeightConfig",
             fields["weight_option"]["choices"],
         )
         self.assertNotIn("DynamicBiasConfig", fields["bias_option"]["choices"])
@@ -1543,7 +1543,7 @@ class InspectorSchemaTests(unittest.TestCase):
 
         self.assertEqual(
             fields["weight_option"]["choices"][0],
-            "SingleModelDynamicWeightConfig",
+            "OuterProductDynamicWeightConfig",
         )
         self.assertEqual(
             fields["bias_option"]["choices"][0],
@@ -1563,6 +1563,7 @@ class InspectorSchemaTests(unittest.TestCase):
 
         expected_flags = {
             "weight_option_flag": "Weight Generator Options",
+            "weight_share_generator_flag": "Weight Generator Options",
             "bias_option_flag": "Bias Generator Options",
             "diagonal_option_flag": "Diagonal Generator Options",
             "mask_option_flag": "Mask Options",
@@ -1589,7 +1590,7 @@ class InspectorSchemaTests(unittest.TestCase):
 
         self.assertEqual(fields["weight_option"]["type"], "class")
         self.assertIn(
-            "SingleModelDynamicWeightConfig",
+            "OuterProductDynamicWeightConfig",
             fields["weight_option"]["choices"],
         )
         self.assertEqual(fields["bias_option"]["type"], "class")
@@ -2003,7 +2004,7 @@ class InspectorSchemaTests(unittest.TestCase):
 
         expected_locked_fields = {
             "weight_option_flag": True,
-            "weight_option": "DualModelDynamicWeightConfig",
+            "weight_option": "OuterProductDynamicWeightConfig",
             "bias_option_flag": True,
             "bias_option": "AdditiveDynamicBiasConfig",
             "diagonal_option_flag": True,
@@ -2090,8 +2091,10 @@ class InspectorSchemaTests(unittest.TestCase):
         )
         self.assertEqual(
             axes["weight_option"]["lockedValue"],
-            "SingleModelDynamicWeightConfig",
+            "OuterProductDynamicWeightConfig",
         )
+        self.assertTrue(axes["weight_share_generator_flag"]["locked"])
+        self.assertEqual(axes["weight_share_generator_flag"]["lockedValue"], True)
         self.assertTrue(axes["bias_option"]["locked"])
         self.assertEqual(
             axes["bias_option"]["lockedByPresets"],

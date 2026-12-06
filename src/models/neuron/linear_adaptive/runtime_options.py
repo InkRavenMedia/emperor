@@ -164,3 +164,4 @@ class PresetValues(TypedDict, total=False):
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_option: type[DynamicWeightConfig] | None
+    weight_share_generator_flag: bool

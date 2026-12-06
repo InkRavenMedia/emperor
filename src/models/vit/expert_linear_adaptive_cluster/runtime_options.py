@@ -603,6 +603,7 @@ class HiddenAdaptiveWeightOptions:
     bank_expansion_factor: BankExpansionFactorOptions
     generator_stack_source: _generation.AdaptiveGeneratorStackSource
     normalization_learnable_scale_flag: bool = False
+    share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
@@ -751,4 +752,5 @@ class PresetValues(TypedDict, total=False):
     stack_num_layers: int
     top_k: int
     weight_option: type[DynamicWeightConfig] | None
+    weight_share_generator_flag: bool
     weight_option_flag: bool

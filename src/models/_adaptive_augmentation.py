@@ -57,6 +57,7 @@ class WeightOptions(_DecaySettings, Protocol):
     normalization_option: Final[WeightNormalizationOptions]
     normalization_position_option: Final[WeightNormalizationPositionOptions]
     normalization_learnable_scale_flag: Final[bool]
+    share_generator_flag: Final[bool]
 
 
 class BiasOptions(_DecaySettings, Protocol):
@@ -139,6 +140,7 @@ class AdaptiveAugmentationFactory:
             decay_warmup_batches=(options.decay_warmup_batches),
             normalization_option=(options.normalization_option),
             normalization_learnable_scale_flag=options.normalization_learnable_scale_flag,
+            share_generator_flag=options.share_generator_flag,
             normalization_position_option=(options.normalization_position_option),
             bank_expansion_factor=(options.bank_expansion_factor),
             model_config=model_config,

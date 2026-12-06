@@ -165,6 +165,7 @@ class AdaptiveWeightOptions:
     bank_expansion_factor: BankExpansionFactorOptions
     generator_stack: GeneratorStackOptions
     normalization_learnable_scale_flag: bool = False
+    share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         if self.enabled and self.option is None:
@@ -276,6 +277,7 @@ class AdaptiveProjectionOptions:
     mask_floor: float
     mask_transition_width: float
     weight_normalization_learnable_scale_flag: bool = False
+    weight_share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         SETTINGS_VALIDATION.nonnegative_float(
@@ -366,3 +368,4 @@ class PresetValues(TypedDict, total=False):
     weight_decay_warmup_batches: int
     weight_normalization_option: WeightNormalizationOptions
     weight_option: type[DynamicWeightConfig] | None
+    weight_share_generator_flag: bool

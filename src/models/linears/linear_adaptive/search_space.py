@@ -7,7 +7,6 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
@@ -17,9 +16,9 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,  # noqa: F401
     MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     TopSliceAxisMaskConfig,
@@ -54,15 +53,16 @@ SEARCH_SPACE_STACK_ACTIVATION: list = [
 ]
 SEARCH_SPACE_WEIGHT_OPTION: list = [
     None,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     BroadcastSumDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
 ]
+
+SEARCH_SPACE_WEIGHT_SHARE_GENERATOR_FLAG: list[bool] = [False, True]
 SEARCH_SPACE_GENERATOR_DEPTH: list = [
     1,
     2,

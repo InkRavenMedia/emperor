@@ -35,6 +35,13 @@ from tests.model_packages.test_memory_expert_parity import (
 from tests.model_packages.test_soft_moe_cli import cli_values
 from tests.unit.test_recurrent_compression import adaptive_scorer
 
+SHAREABLE_WEIGHT_CONFIGS = (
+    adaptive_parameters.OuterProductDynamicWeightConfig,
+    adaptive_parameters.BroadcastSumDynamicWeightConfig,
+    adaptive_parameters.LowRankDynamicWeightConfig,
+    adaptive_parameters.DiagonallyModulatedLowRankDynamicWeightConfig,
+)
+
 
 def adaptive_generator_cases():
     options = (
@@ -51,15 +58,21 @@ def adaptive_generator_cases():
                 and issubclass(variant, base)
                 and variant is not base
             ):
-                yield pytest.param(component, option, variant, id=name)
+                yield pytest.param(component, option, variant, False, id=name)
+                if variant in SHAREABLE_WEIGHT_CONFIGS:
+                    yield pytest.param(
+                        component, option, variant, True, id=f"{name}-shared"
+                    )
 
 
-@pytest.mark.parametrize(("component", "option", "variant"), adaptive_generator_cases())
-def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, variant):
+@pytest.mark.parametrize(
+    ("component", "option", "variant", "share_generator"), adaptive_generator_cases()
+)
+def test_recurrent_scorer_inherits_each_adaptive_generator(
+    component, option, variant, share_generator
+):
     width = 4
-    slots = (
-        width if variant is adaptive_parameters.SingleModelDynamicWeightConfig else 3
-    )
+    slots = width if share_generator else 3
     options = {
         "recurrent_flag": True,
         "hidden_dim": width,
@@ -69,6 +82,8 @@ def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, va
         f"{component}_option_flag": True,
         option: variant,
     }
+    if variant in SHAREABLE_WEIGHT_CONFIGS:
+        options["weight_share_generator_flag"] = share_generator
     if variant is adaptive_parameters.BroadcastSumDynamicWeightConfig:
         options["weight_normalization_option"] = (
             adaptive_parameters.WeightNormalizationOptions.SOFTSIGN
@@ -93,6 +108,8 @@ def test_recurrent_scorer_inherits_each_adaptive_generator(component, option, va
     scorer = recurrent.step.compressor.scorer
     variant_config = getattr(scorer.adaptive_cfg, f"{component}_config")
     assert isinstance(variant_config, variant)
+    if isinstance(variant_config, SHAREABLE_WEIGHT_CONFIGS):
+        assert variant_config.share_generator_flag is share_generator
     if isinstance(variant_config, MultiplicativeDynamicBiasConfig):
         assert variant_config.gate_activation is ActivationOptions.DISABLED
     assert (
@@ -229,12 +246,15 @@ def test_encoder_and_decoder_inherit_their_own_feed_forward_options(package_name
             recurrent_compression_slots=3,
             model_dim=8,
             weight_option=adaptive_parameters.HypernetworkDynamicWeightConfig,
-            encoder_ff_adaptive_weight_option=adaptive_parameters.DualModelDynamicWeightConfig,
+            encoder_ff_adaptive_weight_option=adaptive_parameters.OuterProductDynamicWeightConfig,
             decoder_ff_adaptive_weight_option=LowRankDynamicWeightConfig,
         )
     ).experiment_config
     for owner, expected in (
-        (experiment.encoder_config, adaptive_parameters.DualModelDynamicWeightConfig),
+        (
+            experiment.encoder_config,
+            adaptive_parameters.OuterProductDynamicWeightConfig,
+        ),
         (experiment.decoder_config, LowRankDynamicWeightConfig),
     ):
         scorer = owner.resolve_compression_config().scorer_config
@@ -290,6 +310,87 @@ def test_package_schema_and_roundtrip():
             ).recurrent_compression_config
             == compression
         )
+
+
+@pytest.mark.parametrize(
+    ("weight_type_name", "saved_share_flag", "expected_type", "share_generator"),
+    [
+        pytest.param(
+            "SingleModelDynamicWeightConfig",
+            None,
+            adaptive_parameters.OuterProductDynamicWeightConfig,
+            True,
+            id="legacy-outer-product",
+        ),
+        pytest.param(
+            "BroadcastSumDynamicWeightConfig",
+            None,
+            adaptive_parameters.BroadcastSumDynamicWeightConfig,
+            False,
+            id="legacy-broadcast-sum",
+        ),
+        pytest.param(
+            "BroadcastSumDynamicWeightConfig",
+            True,
+            adaptive_parameters.BroadcastSumDynamicWeightConfig,
+            True,
+            id="authored-shared-broadcast-sum",
+        ),
+        pytest.param(
+            "LowRankDynamicWeightConfig",
+            None,
+            adaptive_parameters.LowRankDynamicWeightConfig,
+            False,
+            id="legacy-low-rank",
+        ),
+        pytest.param(
+            "LowRankDynamicWeightConfig",
+            True,
+            adaptive_parameters.LowRankDynamicWeightConfig,
+            True,
+            id="authored-shared-low-rank",
+        ),
+        pytest.param(
+            "DiagonallyModulatedLowRankDynamicWeightConfig",
+            None,
+            adaptive_parameters.DiagonallyModulatedLowRankDynamicWeightConfig,
+            False,
+            id="legacy-modulated-low-rank",
+        ),
+        pytest.param(
+            "DiagonallyModulatedLowRankDynamicWeightConfig",
+            True,
+            adaptive_parameters.DiagonallyModulatedLowRankDynamicWeightConfig,
+            True,
+            id="authored-shared-modulated-low-rank",
+        ),
+    ],
+)
+def test_nested_scorer_config_round_trips_generator_mode(
+    weight_type_name, saved_share_flag, expected_type, share_generator
+):
+    spec = model_package("gpt/linear_adaptive").runtime_defaults_spec
+    scorer = adaptive_scorer(4, 4, grouped=True)
+    payload = json.loads(
+        serialize_config_value(
+            RecurrentCompressionConfig(max_slots=4, scorer_config=scorer)
+        )
+    )
+    saved_weight = {
+        "type": weight_type_name,
+        "generator_depth": 2,
+    }
+    if saved_share_flag is not None:
+        saved_weight["share_generator_flag"] = saved_share_flag
+    payload["scorer_config"]["adaptive_augmentation_config"]["weight_config"] = (
+        saved_weight
+    )
+    decoded = spec.parse_value("RECURRENT_COMPRESSION_CONFIG", json.dumps(payload))
+    assert decoded.scorer_config.adaptive_augmentation_config.weight_config == (
+        expected_type(generator_depth=2, share_generator_flag=share_generator)
+    )
+    serialized = serialize_config_value(decoded)
+    assert spec.parse_value("RECURRENT_COMPRESSION_CONFIG", serialized) == decoded
 
 
 @pytest.mark.parametrize(

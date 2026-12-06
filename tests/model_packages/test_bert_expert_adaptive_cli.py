@@ -34,7 +34,8 @@ def grouped_bert_configuration(**overrides):
         hierarchical_masked_word_flag=False,
         diagonal_option_flag=True,
         diagonal_option="CombinedDynamicDiagonalConfig",
-        weight_option="DualModelDynamicWeightConfig",
+        weight_option="OuterProductDynamicWeightConfig",
+        weight_share_generator_flag=False,
         weight_normalization_option="SOFT_CLAMP",
         weight_normalization_position_option="BEFORE_OUTER_PRODUCT",
     )

@@ -132,13 +132,16 @@ def extract_config_overrides(
 ) -> tuple[dict[str, Any], dict[str, list[Any]]]:
     if not isinstance(package, ModelPackage):
         raise TypeError("CLI overrides require a selected ModelPackage.")
-    overrides: dict[str, Any] = {}
-    for dest, key in dest_to_key.items():
-        value = getattr(args, dest, None)
-        if value is not None:
-            overrides[_config_key_to_model_param(key)] = (
-                package.runtime_defaults_spec.parse_value(key, value)
-            )
+    runtime_defaults = package.runtime_defaults_spec
+    raw_overrides = {
+        key: value
+        for dest, key in dest_to_key.items()
+        if (value := getattr(args, dest, None)) is not None
+    }
+    overrides = {
+        _config_key_to_model_param(key): runtime_defaults.parse_value(key, value)
+        for key, value in runtime_defaults.canonicalize_overrides(raw_overrides).items()
+    }
 
     search_overrides: dict[str, list[Any]] = {}
     for raw_search_set in getattr(args, "search_set", []) or []:

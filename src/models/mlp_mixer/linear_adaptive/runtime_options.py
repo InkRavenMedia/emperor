@@ -929,6 +929,7 @@ class RuntimeOptions(
     mask_generator_stack_apply_output_postprocessing_flag: bool | None
     mask_generator_stack_bias_flag: bool | None
     weight_normalization_learnable_scale_flag: bool = False
+    weight_share_generator_flag: bool = False
 
     def __post_init__(self) -> None:
         SETTINGS_VALIDATION.dimensions(self)

@@ -352,6 +352,58 @@ class TrainingRunPlanTests(unittest.TestCase):
                 dict(plan.runs[0].overrides), {"HIDDEN_DIM": 128, "NUM_EPOCHS": 7}
             )
 
+    def test_snapshot_plan_keeps_legacy_sharing_with_weight_overlay(self) -> None:
+        store = InMemoryConfigSnapshotStore()
+        snapshot = store.create(
+            ConfigSnapshotRecord(
+                id="legacy-shared",
+                model="linears/linear_adaptive",
+                preset="baseline",
+                name="shared weights",
+                overrides={
+                    "WEIGHT_OPTION_FLAG": "true",
+                    "WEIGHT_OPTION": "SingleModelDynamicWeightConfig",
+                },
+            )
+        )
+        snapshots = ConfigSnapshotService(
+            store, model_packages=ModelPackageCatalog(project_adapter_client())
+        )
+        service = _run_plan_service(config_snapshots=snapshots)
+        command = CreateTrainingRunPlanCommand(
+            model=snapshot.model,
+            preset=snapshot.preset,
+            presets=[],
+            datasets=["Mnist"],
+            overrides={"WEIGHT_OPTION": "LowRankDynamicWeightConfig"},
+            log_folder="legacy_sharing",
+            snapshot_ids=[snapshot.id],
+        )
+
+        preview = service.preview(command)
+        materialized = service.materialize(
+            MaterializeTrainingRunPlanCommand(
+                model=command.model,
+                preset=command.preset,
+                presets=command.presets,
+                datasets=command.datasets,
+                overrides=command.overrides,
+                log_folder=command.log_folder,
+                snapshot_ids=command.snapshot_ids,
+                snapshot_revisions=preview.snapshot_revisions,
+            ),
+            validated_log_folder=command.log_folder,
+        )
+        for plan in (preview, materialized.plan):
+            self.assertEqual(
+                dict(plan.runs[0].overrides),
+                {
+                    "WEIGHT_OPTION_FLAG": True,
+                    "WEIGHT_OPTION": "LowRankDynamicWeightConfig",
+                    "WEIGHT_SHARE_GENERATOR_FLAG": True,
+                },
+            )
+
     def test_snapshot_plan_rejects_an_edit_during_materialization(self) -> None:
         snapshots = _snapshot_service()
         snapshot = snapshots.create_snapshot(

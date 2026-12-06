@@ -19,7 +19,6 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
     DecayConfig,
-    DualModelDynamicWeightConfig,
     DynamicBiasConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
@@ -29,7 +28,7 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     WeightedBankDynamicBiasConfig,
     WeightNormalizationConfig,
@@ -93,8 +92,9 @@ def single_weight_config(
     *,
     rate: float,
     warmup_batches: int,
-) -> SingleModelDynamicWeightConfig:
-    return SingleModelDynamicWeightConfig(
+) -> OuterProductDynamicWeightConfig:
+    return OuterProductDynamicWeightConfig(
+        share_generator_flag=True,
         input_dim=2,
         output_dim=2,
         generator_depth=1,
@@ -118,6 +118,7 @@ def weight_configs() -> tuple:
     }
     return (
         BroadcastSumDynamicWeightConfig(
+            share_generator_flag=False,
             **common,
             normalization_config=WeightNormalizationConfig(
                 normalization_learnable_scale_flag=False,
@@ -125,13 +126,16 @@ def weight_configs() -> tuple:
                 normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
             ),
         ),
-        SingleModelDynamicWeightConfig(
+        OuterProductDynamicWeightConfig(
+            share_generator_flag=True,
             **square_common,
         ),
-        DualModelDynamicWeightConfig(
+        OuterProductDynamicWeightConfig(
+            share_generator_flag=False,
             **common,
         ),
         LowRankDynamicWeightConfig(
+            share_generator_flag=False,
             **common,
         ),
         HypernetworkDynamicWeightConfig(
@@ -275,7 +279,7 @@ def test_active_owner_config_and_state_round_trip():
 
 def test_flat_decay_fields_are_rejected():
     with pytest.raises(TypeError, match="decay_schedule"):
-        SingleModelDynamicWeightConfig(decay_schedule="LINEAR")
+        OuterProductDynamicWeightConfig(decay_schedule="LINEAR")
 
 
 class AdaptiveParameterDecayTests(unittest.TestCase):
@@ -563,7 +567,7 @@ class AdaptiveParameterDecayTests(unittest.TestCase):
             rate=0.1,
             warmup_batches=4,
         ).build(
-            SingleModelDynamicWeightConfig(
+            OuterProductDynamicWeightConfig(
                 decay_config=LinearDecayConfig(0.2, 2),
             )
         )

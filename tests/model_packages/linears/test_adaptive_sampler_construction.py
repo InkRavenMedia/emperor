@@ -3,10 +3,10 @@ import argparse
 import pytest
 
 from emperor.augmentations.adaptive_parameters import (
-    DualModelDynamicWeightConfig,
     MatrixBiasMixture,
     MatrixBiasMixtureConfig,
     MultiplicativeDecayConfig,
+    OuterProductDynamicWeightConfig,
 )
 from model_runtime.inspection import configuration_schema
 from model_runtime.packages import RuntimeDefaultsError
@@ -81,13 +81,13 @@ def test_package_default_decay_leaves_adaptive_owners_without_modules_or_buffers
     package = model_package("linears/linear_adaptive")
     configuration = package.build_configuration(
         config_overrides={
-            "input_layer_weight_option": DualModelDynamicWeightConfig,
+            "input_layer_weight_option": OuterProductDynamicWeightConfig,
             "input_layer_bias_option": MatrixBiasMixtureConfig,
             "input_layer_bias_mixture_num_experts": 3,
         }
     )
     model = package.build_model(configuration)
-    for config_type in (DualModelDynamicWeightConfig, MatrixBiasMixtureConfig):
+    for config_type in (OuterProductDynamicWeightConfig, MatrixBiasMixtureConfig):
         owner_type = config_type().registry_owner()
         (owner,) = (
             module for module in model.modules() if isinstance(module, owner_type)

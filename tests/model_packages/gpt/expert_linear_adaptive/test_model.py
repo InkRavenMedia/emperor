@@ -19,7 +19,7 @@ from emperor.augmentations.adaptive_parameters import (
     CombinedDynamicDiagonalConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
@@ -604,8 +604,9 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
         self.assertTrue(expert_layer.bias_flag)
         self.assertIsInstance(
             adaptive_config.weight_config,
-            SingleModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
         )
+        self.assertTrue(adaptive_config.weight_config.share_generator_flag)
         self.assertEqual(
             adaptive_config.weight_config.generator_depth,
             5,

@@ -11,7 +11,6 @@ from emperor.augmentations.adaptive_parameters import (
     DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     DynamicBiasConfig,
     DynamicDiagonalConfig,
     DynamicWeightConfig,
@@ -23,8 +22,8 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixBiasMixtureConfig,
     MatrixWeightsMixtureConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
@@ -121,6 +120,7 @@ def build_weight_config(
     decay_warmup_batches: int,
     normalization_option: WeightNormalizationOptions,
     normalization_learnable_scale_flag: bool = False,
+    share_generator_flag: bool | None = None,
     normalization_position_option: WeightNormalizationPositionOptions,
     bank_expansion_factor: BankExpansionFactorOptions,
     model_config: LayerStackConfig | None = None,
@@ -176,6 +176,7 @@ def build_weight_config(
             decay_config=decay_config,
             model_config=model_config,
             normalization_config=normalization_config,
+            share_generator_flag=share_generator_flag,
             input_factor_source=generation.input_factor_source,
             output_factor_source=generation.output_factor_source,
             input_factor_model_config=generation.input_factor_model_config,
@@ -183,20 +184,29 @@ def build_weight_config(
             coefficient_model_config=generation.coefficient_model_config,
         )
     if weight_option in (
+        OuterProductDynamicWeightConfig,
         BroadcastSumDynamicWeightConfig,
-        SingleModelDynamicWeightConfig,
-        DualModelDynamicWeightConfig,
         LowRankDynamicWeightConfig,
-        HypernetworkDynamicWeightConfig,
     ):
-        position = WeightNormalizationPositionOptions.DISABLED
-        if weight_option in (
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
-        ):
-            position = normalization_position_option
+        normalization_position = (
+            normalization_position_option
+            if weight_option is OuterProductDynamicWeightConfig
+            else WeightNormalizationPositionOptions.DISABLED
+        )
+        return weight_option(
+            generator_depth=generator_depth,
+            decay_config=decay_config,
+            model_config=model_config,
+            normalization_config=_normalization_config(
+                normalization_option,
+                normalization_learnable_scale_flag,
+                normalization_position,
+            ),
+            share_generator_flag=share_generator_flag,
+        )
+    if weight_option is HypernetworkDynamicWeightConfig:
         normalization_config = _normalization_config(
-            normalization_option, normalization_learnable_scale_flag, position
+            normalization_option, normalization_learnable_scale_flag
         )
         return weight_option(
             generator_depth=generator_depth,

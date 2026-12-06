@@ -61,27 +61,25 @@ class DynamicWeightConfig(ConfigBase):
 
 
 @dataclass
-class SingleModelDynamicWeightConfig(DynamicWeightConfig):
+class OuterProductDynamicWeightConfig(DynamicWeightConfig):
+    share_generator_flag: bool | None = optional_field(
+        "Required boolean. True shares one generator and requires square weights. "
+        "False uses two independent generators."
+    )
+
     def _registry_owner(self) -> type:
-        from emperor.augmentations.adaptive_parameters._weights.variants.single_model import (
-            SingleModelDynamicWeight,
-        )
+        from .variants.outer_product import OuterProductDynamicWeight
 
-        return SingleModelDynamicWeight
-
-
-@dataclass
-class DualModelDynamicWeightConfig(DynamicWeightConfig):
-    def _registry_owner(self) -> type:
-        from emperor.augmentations.adaptive_parameters._weights.variants.dual_model import (
-            DualModelDynamicWeight,
-        )
-
-        return DualModelDynamicWeight
+        return OuterProductDynamicWeight
 
 
 @dataclass
 class BroadcastSumDynamicWeightConfig(DynamicWeightConfig):
+    share_generator_flag: bool | None = optional_field(
+        "Required boolean. True shares one generator and requires square weights. "
+        "False uses two independent generators."
+    )
+
     def _registry_owner(self) -> type:
         from .variants.broadcast_sum import BroadcastSumDynamicWeight
 
@@ -90,6 +88,11 @@ class BroadcastSumDynamicWeightConfig(DynamicWeightConfig):
 
 @dataclass
 class LowRankDynamicWeightConfig(DynamicWeightConfig):
+    share_generator_flag: bool | None = optional_field(
+        "Required boolean. True uses one generator for both factors and requires "
+        "square weights. False configures the factors independently."
+    )
+
     def _registry_owner(self) -> type:
         from emperor.augmentations.adaptive_parameters._weights.variants.low_rank import (
             LowRankDynamicWeight,
@@ -107,10 +110,10 @@ class DiagonallyModulatedLowRankDynamicWeightConfig(LowRankDynamicWeightConfig):
         "Source of V rank components. None selects GENERATED."
     )
     input_factor_model_config: "LayerStackConfig | None" = optional_field(
-        "Independent U generator; None inherits model_config. Invalid for shared U."
+        "Generator config for U or the shared generator. Invalid for SHARED_PARAMETER."
     )
     output_factor_model_config: "LayerStackConfig | None" = optional_field(
-        "Independent V generator; None inherits model_config. Invalid for shared V."
+        "Generator config for V or the shared generator. Invalid for SHARED_PARAMETER."
     )
     coefficient_model_config: "LayerStackConfig | None" = optional_field(
         "Rank coefficient trunk; None inherits model_config."

@@ -9,13 +9,13 @@ from emperor.augmentations.adaptive_parameters import (
     AntiDynamicDiagonalConfig,
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
-    DualModelDynamicWeightConfig,
     ExponentialDecayConfig,
     GeneratorDynamicBiasConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
     SoftWeightedBankDynamicWeightConfig,
@@ -144,7 +144,8 @@ _ADDITIVE_BIAS = AdditiveDynamicBiasConfig(gate_activation=ActivationOptions.DIS
 
 
 _FULL_STACK_VALUES = PresetValues(
-    weight_option=DualModelDynamicWeightConfig,
+    weight_option=OuterProductDynamicWeightConfig,
+    weight_share_generator_flag=False,
     bias_option=_ADDITIVE_BIAS,
     diagonal_option=CombinedDynamicDiagonalConfig,
     row_mask_option=WeightInformedScoreAxisMaskConfig,
@@ -287,14 +288,16 @@ _PRESET_DEFINITIONS = {
             "single-model preset family on eligible encoder attention and feed-forward "
             "linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
     ),
     ExperimentPreset.DUAL_MODEL_WEIGHT: _define_preset(
         description=(
             "Default config with dual-model dynamic weights on eligible encoder "
             "attention and feed-forward linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
     ),
     ExperimentPreset.LOW_RANK_WEIGHT: _define_preset(
         description=(
@@ -441,7 +444,8 @@ _PRESET_DEFINITIONS = {
             "and combined dynamic diagonal for the single-model preset family on eligible "
             "encoder linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
@@ -450,7 +454,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights, additive bias, and "
             "combined dynamic diagonal on eligible encoder linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         bias_option=_ADDITIVE_BIAS,
         diagonal_option=CombinedDynamicDiagonalConfig,
     ),
@@ -478,7 +483,8 @@ _PRESET_DEFINITIONS = {
             "and standard dynamic diagonal for the single-model preset family on eligible "
             "encoder linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
@@ -487,7 +493,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights, additive bias, and "
             "standard dynamic diagonal on eligible encoder linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         bias_option=_ADDITIVE_BIAS,
         diagonal_option=StandardDynamicDiagonalConfig,
     ),
@@ -514,7 +521,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights decaying "
             "exponentially toward static encoder linear layers."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         weight_decay_option=ExponentialDecayConfig,
         weight_decay_rate=0.001,
         weight_decay_warmup_batches=500,
@@ -524,7 +532,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights and L2-scale weight "
             "normalization on eligible encoder linear stacks."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         weight_normalization_option=WeightNormalizationOptions.L2_SCALE,
     ),
     ExperimentPreset.DEEP_GENERATOR: _define_preset(
@@ -532,7 +541,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights produced by a "
             "depth-8 generator network."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         generator_depth=8,
     ),
     ExperimentPreset.FULL_STACK: _define_preset(
@@ -548,7 +558,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights and per-layer "
             "encoder gating enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_HALTING: _define_preset(
@@ -556,7 +567,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights and encoder stack "
             "halting enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_halting_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_GATING_HALTING: _define_preset(
@@ -564,7 +576,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights, per-layer encoder "
             "gating, and encoder stack halting enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
         stack_halting_flag=True,
     ),
@@ -573,7 +586,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights and shared encoder "
             "stack memory enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         memory_flag=True,
     ),
     ExperimentPreset.DUAL_WEIGHT_GATING_MEMORY: _define_preset(
@@ -581,7 +595,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights, per-layer encoder "
             "gating, and shared encoder stack memory enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_gate_flag=True,
         memory_flag=True,
     ),
@@ -590,7 +605,8 @@ _PRESET_DEFINITIONS = {
             "Default config with dual-model dynamic weights, encoder stack "
             "halting, and shared memory enabled."
         ),
-        weight_option=DualModelDynamicWeightConfig,
+        weight_option=OuterProductDynamicWeightConfig,
+        weight_share_generator_flag=False,
         stack_halting_flag=True,
         memory_flag=True,
     ),

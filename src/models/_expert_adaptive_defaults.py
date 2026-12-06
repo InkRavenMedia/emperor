@@ -53,6 +53,7 @@ class AdaptiveSettings(Protocol):
     weight_option: Final[type[DynamicWeightConfig] | None]
     weight_normalization_option: Final[WeightNormalizationOptions]
     weight_normalization_learnable_scale_flag: Final[bool]
+    weight_share_generator_flag: Final[bool]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_rate: Final[float]
@@ -91,6 +92,7 @@ class AdaptiveSettings(Protocol):
     input_layer_weight_decay_warmup_batches: Final[int]
     input_layer_weight_normalization_option: Final[WeightNormalizationOptions]
     input_layer_weight_normalization_learnable_scale_flag: Final[bool]
+    input_layer_weight_share_generator_flag: Final[bool]
     input_layer_weight_normalization_position_option: Final[
         WeightNormalizationPositionOptions
     ]
@@ -115,6 +117,7 @@ class AdaptiveSettings(Protocol):
     output_layer_weight_decay_warmup_batches: Final[int]
     output_layer_weight_normalization_option: Final[WeightNormalizationOptions]
     output_layer_weight_normalization_learnable_scale_flag: Final[bool]
+    output_layer_weight_share_generator_flag: Final[bool]
     output_layer_weight_normalization_position_option: Final[
         WeightNormalizationPositionOptions
     ]
@@ -137,6 +140,7 @@ class AdaptiveSettings(Protocol):
     router_generator_depth: Final[int]
     router_weight_normalization_option: Final[WeightNormalizationOptions]
     router_weight_normalization_learnable_scale_flag: Final[bool]
+    router_weight_share_generator_flag: Final[bool]
     router_weight_normalization_position_option: Final[
         WeightNormalizationPositionOptions
     ]
@@ -273,6 +277,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 option=values.weight_option,
                 normalization_option=values.weight_normalization_option,
                 normalization_learnable_scale_flag=values.weight_normalization_learnable_scale_flag,
+                share_generator_flag=values.weight_share_generator_flag,
                 normalization_position_option=values.weight_normalization_position_option,
                 decay_option=values.weight_decay_option,
                 decay_rate=values.weight_decay_rate,
@@ -347,6 +352,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             weight_decay_warmup_batches=values.input_layer_weight_decay_warmup_batches,
             weight_normalization_option=values.input_layer_weight_normalization_option,
             weight_normalization_learnable_scale_flag=values.input_layer_weight_normalization_learnable_scale_flag,
+            weight_share_generator_flag=values.input_layer_weight_share_generator_flag,
             weight_normalization_position_option=values.input_layer_weight_normalization_position_option,
             weight_bank_expansion_factor=values.input_layer_weight_bank_expansion_factor,
             bias_option=values.input_layer_bias_option,
@@ -371,6 +377,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
             weight_decay_warmup_batches=values.output_layer_weight_decay_warmup_batches,
             weight_normalization_option=values.output_layer_weight_normalization_option,
             weight_normalization_learnable_scale_flag=values.output_layer_weight_normalization_learnable_scale_flag,
+            weight_share_generator_flag=values.output_layer_weight_share_generator_flag,
             weight_normalization_position_option=values.output_layer_weight_normalization_position_option,
             weight_bank_expansion_factor=values.output_layer_weight_bank_expansion_factor,
             bias_option=values.output_layer_bias_option,
@@ -410,6 +417,7 @@ class ExpertAdaptiveDefaults(Generic[_Result]):
                 option=values.router_weight_option,
                 normalization_option=values.router_weight_normalization_option,
                 normalization_learnable_scale_flag=values.router_weight_normalization_learnable_scale_flag,
+                share_generator_flag=values.router_weight_share_generator_flag,
                 normalization_position_option=values.router_weight_normalization_position_option,
                 decay_option=values.router_weight_decay_option,
                 decay_rate=values.router_weight_decay_rate,

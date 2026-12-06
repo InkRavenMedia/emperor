@@ -40,6 +40,7 @@ def broadcast_config(**overrides):
                 input_dim=2,
                 output_dim=3,
                 generator_depth=2,
+                share_generator_flag=False,
                 normalization_config=normalization,
                 decay_config=None,
                 model_config=linear_stack_config(2, 3),
@@ -68,6 +69,7 @@ def test_missing_normalization_is_rejected(options):
         input_dim=2,
         output_dim=3,
         generator_depth=2,
+        share_generator_flag=False,
         decay_config=None,
         model_config=linear_stack_config(2, 3),
         **options,
@@ -89,6 +91,38 @@ def test_dimension_overrides_preserve_selected_normalization():
     )
     assert model(torch.zeros(3, 4), torch.ones(1, 3)).shape == (1, 3, 4)
     assert config.input_dim == 2 and config.output_dim == 3
+
+
+def test_shared_mode_requires_square_dimensions_after_overrides():
+    config = broadcast_config(output_dim=2, share_generator_flag=True)
+    with pytest.raises(
+        ValueError,
+        match=(
+            "BroadcastSumDynamicWeight with share_generator_flag=True requires "
+            "input_dim == output_dim, received input_dim=2, output_dim=3"
+        ),
+    ):
+        config.build(BroadcastSumDynamicWeightConfig(output_dim=3))
+
+    model = config.build(
+        BroadcastSumDynamicWeightConfig(output_dim=3, share_generator_flag=False)
+    )
+    assert model.share_generator_flag is False
+    assert model(torch.zeros(2, 3), torch.ones(1, 2)).shape == (1, 2, 3)
+    assert config.share_generator_flag is True and config.output_dim == 2
+
+
+@pytest.mark.parametrize(
+    "flag,error,match",
+    [
+        (None, ValueError, "share_generator_flag is required"),
+        (0, TypeError, "share_generator_flag must be bool"),
+        ("true", TypeError, "share_generator_flag must be bool"),
+    ],
+)
+def test_share_generator_flag_requires_a_boolean(flag, error, match):
+    with pytest.raises(error, match=match):
+        broadcast_config(share_generator_flag=flag).build()
 
 
 @pytest.mark.parametrize(
@@ -197,6 +231,15 @@ def test_disabled_normalization_and_configurable_placement_are_rejected():
 
 def test_signed_rectangular_updates_are_hand_calculated_softsign_sums():
     model = broadcast_config().build()
+    assert model.share_generator_flag is False
+    assert tuple(model.state_dict()) == (
+        "normalization_policy.raw_scale",
+        "normalization_policy.clamp_limit",
+        "input_model.model.layers.0.model.weight_params",
+        "input_model.model.layers.0.model.bias_params",
+        "output_model.model.layers.0.model.weight_params",
+        "output_model.model.layers.0.model.bias_params",
+    )
     assign_two_depth_generators(model)
     inputs = torch.tensor([[1.0, 2.0], [-1.0, 1.0]])
     base = torch.tensor([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]])
@@ -212,6 +255,33 @@ def test_signed_rectangular_updates_are_hand_calculated_softsign_sums():
     changed = inputs.clone()
     changed[1] += 10
     torch.testing.assert_close(model(base, changed)[0], expected[0])
+
+
+def test_shared_generator_runs_once_and_normalizes_each_broadcast_sum():
+    model = broadcast_config(
+        output_dim=2,
+        share_generator_flag=True,
+        normalization_learnable_scale_flag=False,
+    ).build()
+    assert model.share_generator_flag is True
+    assert tuple(dict(model.named_children())) == ("normalization_policy", "model")
+    mapping = model.model.model[0].model
+    with torch.no_grad():
+        mapping.weight_params.copy_(torch.stack([torch.eye(2), -torch.eye(2)]))
+        mapping.bias_params.copy_(torch.tensor([[0.0, 0.0], [3.0, 1.0]]))
+
+    inputs = torch.tensor([[1.0, 2.0]])
+    base = torch.tensor([[10.0, 20.0], [30.0, 40.0]])
+    observed_shapes = []
+    with model.model.register_forward_hook(
+        lambda _module, _args, output: observed_shapes.append(tuple(output.shape))
+    ):
+        output = model(base, inputs)
+
+    # Native depth vectors are [1, 2] and [2, -1]. Normalize each v_i + v_j.
+    expected_update = torch.tensor([[[22 / 15, 5 / 4], [5 / 4, 2 / 15]]])
+    torch.testing.assert_close(output, base + expected_update)
+    assert observed_shapes == [(1, 2, 2)]
 
 
 def test_softsign_precedes_depth_reduction_and_preserves_depth_contributions():

@@ -10,7 +10,6 @@ import torch.nn.functional as F
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     DecayConfig,
-    DualModelDynamicWeightConfig,
     DynamicWeightConfig,
     ExponentialDecayConfig,
     HypernetworkDynamicWeightConfig,
@@ -18,7 +17,7 @@ from emperor.augmentations.adaptive_parameters import (
     LinearDecayConfig,
     LowRankDynamicWeightConfig,
     MultiplicativeDecayConfig,
-    SingleModelDynamicWeightConfig,
+    OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     WeightNormalizationConfig,
     WeightNormalizationOptions,
@@ -29,9 +28,6 @@ from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
     DepthMappingHandlerConfig,
     DepthMappingLayerStack,
 )
-from emperor.augmentations.adaptive_parameters._weights.variants.dual_model import (
-    DualModelDynamicWeight,
-)
 from emperor.augmentations.adaptive_parameters._weights.variants.hypernetwork import (
     HypernetworkDynamicWeight,
 )
@@ -41,8 +37,8 @@ from emperor.augmentations.adaptive_parameters._weights.variants.layered_weighte
 from emperor.augmentations.adaptive_parameters._weights.variants.low_rank import (
     LowRankDynamicWeight,
 )
-from emperor.augmentations.adaptive_parameters._weights.variants.single_model import (
-    SingleModelDynamicWeight,
+from emperor.augmentations.adaptive_parameters._weights.variants.outer_product import (
+    OuterProductDynamicWeight,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
@@ -222,7 +218,7 @@ def test_depth_sum_scale_restriction_validates_merged_overrides():
 class TestWeightHandlerForward(unittest.TestCase):
     def preset(
         self,
-        config_cls: type[DynamicWeightConfig] = DualModelDynamicWeightConfig,
+        config_cls: type[DynamicWeightConfig] = OuterProductDynamicWeightConfig,
         input_dim: int = 12,
         hidden_dim: int = 36,
         output_dim: int = 24,
@@ -243,6 +239,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         decay_option: type[DecayConfig] | None = None,
         decay_rate: float = 0.0,
         decay_warmup_batches: int = 0,
+        share_generator_flag: bool | None = False,
     ) -> DynamicWeightConfig:
         common_kwargs = dict(
             input_dim=input_dim,
@@ -273,9 +270,10 @@ class TestWeightHandlerForward(unittest.TestCase):
                 ),
             ),
         )
+        if config_cls in (LowRankDynamicWeightConfig, OuterProductDynamicWeightConfig):
+            common_kwargs["share_generator_flag"] = share_generator_flag
         if config_cls in {
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
             LowRankDynamicWeightConfig,
             HypernetworkDynamicWeightConfig,
         }:
@@ -307,45 +305,49 @@ class TestWeightHandlerForward(unittest.TestCase):
         return config_cls(**common_kwargs)
 
     def weight_cases(
-        self,
-    ) -> list[tuple[type[DynamicWeightConfig], type, int]]:
-        input_dim = 12
-        output_dim = 24
+        self, input_dim: int = 12, output_dim: int = 24
+    ) -> list[tuple[type[DynamicWeightConfig], type, int, bool | None]]:
         return [
             (
-                SingleModelDynamicWeightConfig,
-                SingleModelDynamicWeight,
+                OuterProductDynamicWeightConfig,
+                OuterProductDynamicWeight,
                 input_dim,
+                True,
             ),
             (
-                DualModelDynamicWeightConfig,
-                DualModelDynamicWeight,
+                OuterProductDynamicWeightConfig,
+                OuterProductDynamicWeight,
                 output_dim,
+                False,
             ),
             (
                 LowRankDynamicWeightConfig,
                 LowRankDynamicWeight,
                 output_dim,
+                False,
             ),
             (
                 HypernetworkDynamicWeightConfig,
                 HypernetworkDynamicWeight,
                 output_dim,
+                None,
             ),
             (
                 LayeredWeightedBankDynamicWeightConfig,
                 LayeredWeightedBankDynamicWeight,
                 output_dim,
+                None,
             ),
             (
                 SoftWeightedBankDynamicWeightConfig,
                 SoftWeightedBankDynamicWeight,
                 output_dim,
+                None,
             ),
         ]
 
     def test_disabled_method_has_no_policy_parameters_or_checkpoint_state(self):
-        for config_type, _, _ in self.weight_cases():
+        for config_type, _, _, share_generator_flag in self.weight_cases():
             with self.subTest(config_type=config_type):
                 is_bank = config_type in (
                     LayeredWeightedBankDynamicWeightConfig,
@@ -353,6 +355,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 )
                 model = self.preset(
                     config_cls=config_type,
+                    share_generator_flag=share_generator_flag,
                     input_dim=3,
                     output_dim=3,
                     generator_depth=2,
@@ -507,13 +510,13 @@ class TestWeightHandlerForward(unittest.TestCase):
         batch_size = 2
         dim = 12
         cfg = self.preset(
-            config_cls=SingleModelDynamicWeightConfig,
+            share_generator_flag=True,
             input_dim=dim,
             output_dim=dim,
         )
         weight_params = Module()._init_parameter_bank((dim, dim))
         input_tensor = torch.randn(batch_size, dim)
-        model = SingleModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         output = model(weight_params, input_tensor)
         self.assertEqual(output.shape, (batch_size, dim, dim))
         self.assertIsInstance(output, torch.Tensor)
@@ -524,13 +527,12 @@ class TestWeightHandlerForward(unittest.TestCase):
         input_dim = 12
         output_dim = 24
         cfg = self.preset(
-            config_cls=DualModelDynamicWeightConfig,
             input_dim=input_dim,
             output_dim=output_dim,
         )
         weight_params = Module()._init_parameter_bank((input_dim, output_dim))
         input_tensor = torch.randn(batch_size, input_dim)
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         output = model(weight_params, input_tensor)
         self.assertEqual(output.shape, (batch_size, input_dim, output_dim))
         self.assertIsInstance(output, torch.Tensor)
@@ -616,7 +618,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         input_dim = 4
         output_dim = 5
         cfg = self.preset(input_dim=input_dim, output_dim=output_dim)
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         input_vectors = torch.randn(batch_size, generator_depth, input_dim)
         output_vectors = torch.randn(batch_size, generator_depth, output_dim)
         result = model._compute_raw_outer_product(input_vectors, output_vectors)
@@ -640,7 +642,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         output_dim = 5
         outer_product = torch.randn(batch_size, generator_depth, input_dim, output_dim)
         cfg = self.preset(input_dim=input_dim, output_dim=output_dim)
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         result = model._compute_dynamic_weights(outer_product)
         expected = outer_product.sum(dim=1)
         self.assertEqual(result.shape, (batch_size, input_dim, output_dim))
@@ -657,7 +659,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             normalization_option=WeightNormalizationOptions.L2_SCALE,
             normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
         )
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         model.normalization_policy.normalization_position_option = "invalid_position"
         input_vectors = torch.randn(batch_size, generator_depth, input_dim)
         output_vectors = torch.randn(batch_size, generator_depth, output_dim)
@@ -686,7 +688,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     normalization_option=normalization,
                     normalization_position_option=WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT,
                 )
-                model = DualModelDynamicWeight(cfg)
+                model = OuterProductDynamicWeight(cfg)
                 input_vectors = torch.randn(batch_size, generator_depth, input_dim)
                 output_vectors = torch.randn(batch_size, generator_depth, output_dim)
                 result = model._compute_outer_product(input_vectors, output_vectors)
@@ -716,7 +718,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     normalization_option=normalization,
                     normalization_position_option=WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT,
                 )
-                model = DualModelDynamicWeight(cfg)
+                model = OuterProductDynamicWeight(cfg)
                 input_vectors = torch.randn(batch_size, generator_depth, input_dim)
                 output_vectors = torch.randn(batch_size, generator_depth, output_dim)
                 result = model._compute_outer_product(input_vectors, output_vectors)
@@ -738,7 +740,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             normalization_option=WeightNormalizationOptions.L2_SCALE,
             normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
         )
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         input_vectors = torch.randn(batch_size, generator_depth, input_dim)
         output_vectors = torch.randn(batch_size, generator_depth, output_dim)
         result = model._compute_outer_product(input_vectors, output_vectors)
@@ -748,20 +750,17 @@ class TestWeightHandlerForward(unittest.TestCase):
     def test_normalization_placement_matches_explicit_outer_products_and_gradients(
         self,
     ):
-        for config_type in (
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
-        ):
+        for share_generator_flag in (True, False):
             for position in WeightNormalizationPositionOptions:
                 for normalization in WeightNormalizationOptions:
                     with self.subTest(
-                        config_type=config_type,
+                        share_generator_flag=share_generator_flag,
                         position=position,
                         normalization=normalization,
                     ):
                         model = (
                             self.preset(
-                                config_cls=config_type,
+                                share_generator_flag=share_generator_flag,
                                 input_dim=3,
                                 output_dim=3,
                                 normalization_option=normalization,
@@ -796,7 +795,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                             dtype=torch.float64,
                             requires_grad=True,
                         )
-                        if config_type is SingleModelDynamicWeightConfig:
+                        if share_generator_flag:
                             output_vectors = input_vectors
                             differentiated_vectors = (input_vectors,)
                         else:
@@ -917,13 +916,10 @@ class TestWeightHandlerForward(unittest.TestCase):
                                 self.assertTrue(torch.isfinite(actual_gradient).all())
 
     def test_after_depth_sum_normalizes_once_before_adding_decayed_base(self):
-        for config_type, output_dim in (
-            (SingleModelDynamicWeightConfig, 2),
-            (DualModelDynamicWeightConfig, 3),
-        ):
-            with self.subTest(config_type=config_type):
+        for share_generator_flag, output_dim in ((True, 2), (False, 3)):
+            with self.subTest(share_generator_flag=share_generator_flag):
                 config = self.preset(
-                    config_cls=config_type,
+                    share_generator_flag=share_generator_flag,
                     input_dim=2,
                     output_dim=output_dim,
                     generator_depth=2,
@@ -940,7 +936,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 model = config.build().double().eval()
                 generators = (
                     (model.model,)
-                    if config_type is SingleModelDynamicWeightConfig
+                    if share_generator_flag
                     else (model.input_model, model.output_model)
                 )
                 with torch.no_grad():
@@ -984,19 +980,19 @@ class TestWeightHandlerForward(unittest.TestCase):
                     self.assertGreater(gradient.abs().sum().item(), 0)
 
     def test_outer_product_generators_reject_learnable_scales_after_depth_sum(self):
-        for config_type in (
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
-        ):
+        for share_generator_flag in (True, False):
             for normalization in WeightNormalizationOptions:
                 if normalization is WeightNormalizationOptions.DISABLED:
                     continue
-                with self.subTest(config_type=config_type, normalization=normalization):
+                with self.subTest(
+                    share_generator_flag=share_generator_flag,
+                    normalization=normalization,
+                ):
                     with self.assertRaisesRegex(
                         ValueError, "must be False for AFTER_DEPTH_SUM"
                     ):
                         self.preset(
-                            config_cls=config_type,
+                            share_generator_flag=share_generator_flag,
                             input_dim=3,
                             output_dim=3,
                             normalization_option=normalization,
@@ -1159,8 +1155,16 @@ class TestWeightHandlerForward(unittest.TestCase):
 
     def test_build_creates_model_for_each_leaf_config(self):
         input_dim = 12
-        for config_cls, model_cls, effective_output_dim in self.weight_cases():
-            with self.subTest(config_cls=config_cls.__name__):
+        for (
+            config_cls,
+            model_cls,
+            effective_output_dim,
+            share_generator_flag,
+        ) in self.weight_cases():
+            with self.subTest(
+                config_cls=config_cls.__name__,
+                share_generator_flag=share_generator_flag,
+            ):
                 bank_factor = (
                     BankExpansionFactorOptions.FACTOR_OF_TWO
                     if config_cls
@@ -1172,6 +1176,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 )
                 cfg = self.preset(
                     config_cls=config_cls,
+                    share_generator_flag=share_generator_flag,
                     input_dim=input_dim,
                     output_dim=effective_output_dim,
                     bank_expansion_factor=bank_factor,
@@ -1198,8 +1203,16 @@ class TestWeightHandlerForward(unittest.TestCase):
     def test_gradients_flow(self):
         batch_size = 2
         input_dim = 12
-        for config_cls, _, effective_output_dim in self.weight_cases():
-            with self.subTest(config_cls=config_cls.__name__):
+        for (
+            config_cls,
+            _,
+            effective_output_dim,
+            share_generator_flag,
+        ) in self.weight_cases():
+            with self.subTest(
+                config_cls=config_cls.__name__,
+                share_generator_flag=share_generator_flag,
+            ):
                 effective_weight_params = Module()._init_parameter_bank(
                     (input_dim, effective_output_dim)
                 )
@@ -1215,6 +1228,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 )
                 cfg = self.preset(
                     config_cls=config_cls,
+                    share_generator_flag=share_generator_flag,
                     input_dim=input_dim,
                     output_dim=effective_output_dim,
                     bank_expansion_factor=bank_factor,
@@ -1231,25 +1245,13 @@ class TestWeightHandlerForward(unittest.TestCase):
     def test_each_leaf_preserves_float64_and_backpropagates_to_both_inputs(self):
         input_dim = 2
         batch_size = 3
-        cases = (
-            (SingleModelDynamicWeightConfig, SingleModelDynamicWeight, input_dim),
-            (DualModelDynamicWeightConfig, DualModelDynamicWeight, 3),
-            (LowRankDynamicWeightConfig, LowRankDynamicWeight, 3),
-            (HypernetworkDynamicWeightConfig, HypernetworkDynamicWeight, 3),
-            (
-                LayeredWeightedBankDynamicWeightConfig,
-                LayeredWeightedBankDynamicWeight,
-                3,
-            ),
-            (
-                SoftWeightedBankDynamicWeightConfig,
-                SoftWeightedBankDynamicWeight,
-                3,
-            ),
-        )
+        cases = self.weight_cases(input_dim=input_dim, output_dim=3)
 
-        for config_type, model_type, output_dim in cases:
-            with self.subTest(model_type=model_type.__name__):
+        for config_type, model_type, output_dim, share_generator_flag in cases:
+            with self.subTest(
+                config_type=config_type.__name__,
+                share_generator_flag=share_generator_flag,
+            ):
                 torch.manual_seed(17)
                 is_bank = config_type in {
                     LayeredWeightedBankDynamicWeightConfig,
@@ -1257,6 +1259,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 }
                 config = self.preset(
                     config_cls=config_type,
+                    share_generator_flag=share_generator_flag,
                     input_dim=input_dim,
                     hidden_dim=4,
                     output_dim=output_dim,
@@ -1325,7 +1328,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             output_dim=4,
             normalization_option=WeightNormalizationOptions.SIGMOID_SCALE,
         )
-        model = DualModelDynamicWeight(config).double()
+        model = OuterProductDynamicWeight(config).double()
         vectors = torch.tensor(
             [[[-3.0, -0.5, 1.5], [0.25, 2.0, -4.0]]],
             dtype=torch.float64,
@@ -1362,17 +1365,13 @@ class TestWeightHandlerForward(unittest.TestCase):
     @pytest.mark.training
     def test_each_leaf_strictly_restores_model_and_adam_state(self):
         input_dim = 2
-        cases = (
-            (SingleModelDynamicWeightConfig, input_dim),
-            (DualModelDynamicWeightConfig, 3),
-            (LowRankDynamicWeightConfig, 3),
-            (HypernetworkDynamicWeightConfig, 3),
-            (LayeredWeightedBankDynamicWeightConfig, 3),
-            (SoftWeightedBankDynamicWeightConfig, 3),
-        )
+        cases = self.weight_cases(input_dim=input_dim, output_dim=3)
 
-        for config_type, output_dim in cases:
-            with self.subTest(config_type=config_type.__name__):
+        for config_type, _, output_dim, share_generator_flag in cases:
+            with self.subTest(
+                config_type=config_type.__name__,
+                share_generator_flag=share_generator_flag,
+            ):
                 torch.manual_seed(23)
                 is_bank = config_type in {
                     LayeredWeightedBankDynamicWeightConfig,
@@ -1380,6 +1379,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 }
                 config = self.preset(
                     config_cls=config_type,
+                    share_generator_flag=share_generator_flag,
                     input_dim=input_dim,
                     hidden_dim=4,
                     output_dim=output_dim,
@@ -1503,7 +1503,12 @@ class TestWeightHandlerForward(unittest.TestCase):
     def test_positive_integer_generator_depths(self):
         batch_size = 2
         input_dim = 12
-        for config_cls, _, effective_output_dim in self.weight_cases():
+        for (
+            config_cls,
+            _,
+            effective_output_dim,
+            share_generator_flag,
+        ) in self.weight_cases():
             is_bank_type = config_cls in {
                 LayeredWeightedBankDynamicWeightConfig,
                 SoftWeightedBankDynamicWeightConfig,
@@ -1519,6 +1524,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 with self.subTest(msg=msg):
                     cfg = self.preset(
                         config_cls=config_cls,
+                        share_generator_flag=share_generator_flag,
                         input_dim=input_dim,
                         output_dim=effective_output_dim,
                         generator_depth=depth,
@@ -1565,8 +1571,7 @@ class TestWeightHandlerForward(unittest.TestCase):
 
     def test_bank_expansion_factor_field_absent_on_non_bank_leaves(self):
         non_bank_leaf_classes = [
-            SingleModelDynamicWeightConfig,
-            DualModelDynamicWeightConfig,
+            OuterProductDynamicWeightConfig,
             LowRankDynamicWeightConfig,
             HypernetworkDynamicWeightConfig,
         ]
@@ -1917,7 +1922,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     generator_depth=generator_depth,
                     normalization_option=normalization,
                 )
-                model = DualModelDynamicWeight(cfg)
+                model = OuterProductDynamicWeight(cfg)
                 result = model._apply_normalization_transform(vectors)
                 self.assertEqual(result.shape, vectors.shape)
                 if normalization == WeightNormalizationOptions.DISABLED:
@@ -1939,7 +1944,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     cfg = self.preset(
                         generator_depth=1, normalization_option=normalization
                     )
-                    model = DualModelDynamicWeight(cfg).to(dtype=dtype)
+                    model = OuterProductDynamicWeight(cfg).to(dtype=dtype)
                     vectors = torch.zeros(
                         1,
                         1,
@@ -1977,7 +1982,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     cfg = self.preset(
                         generator_depth=1, normalization_option=normalization
                     )
-                    model = DualModelDynamicWeight(cfg).to(dtype=dtype)
+                    model = OuterProductDynamicWeight(cfg).to(dtype=dtype)
                     vectors = torch.full(
                         (1, 1, 2),
                         maximum_finite_value / 2,
@@ -2005,7 +2010,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     cfg = self.preset(
                         normalization_option=WeightNormalizationOptions.SOFT_CLAMP,
                     )
-                    model = DualModelDynamicWeight(cfg).to(dtype=dtype)
+                    model = OuterProductDynamicWeight(cfg).to(dtype=dtype)
                     model.normalization_policy.clamp_limit.data.fill_(clamp_limit)
                     vectors = torch.tensor(
                         [[[0.0, 1.0, -1.0]]],
@@ -2028,7 +2033,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         cfg = self.preset(
             normalization_option=WeightNormalizationOptions.CLAMP,
         )
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         model.normalization_policy.clamp_limit.data.fill_(-1.0)
         vectors = torch.tensor([[[-3.0, 0.0, 3.0]]])
 
@@ -2042,7 +2047,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             generator_depth=1,
             normalization_option=WeightNormalizationOptions.SOFTSIGN,
         )
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         vectors = torch.tensor([[[-2.0, -0.5, 0.5, 2.0]]])
         model.normalization_policy.raw_scale.data.fill_(log(expm1(1.9)))
         model.normalization_policy.clamp_limit.data.fill_(1.0)
@@ -2193,11 +2198,11 @@ class TestWeightHandlerForward(unittest.TestCase):
         for flag in (False, True):
             config = self.preset(normalization_learnable_scale_flag=flag)
             model = config.build(
-                DualModelDynamicWeightConfig(input_dim=3, output_dim=4)
+                OuterProductDynamicWeightConfig(input_dim=3, output_dim=4)
             )
             self.assertIs(model.normalization_policy.raw_scale.requires_grad, flag)
             changed = config.build(
-                DualModelDynamicWeightConfig(
+                OuterProductDynamicWeightConfig(
                     normalization_config=replace(
                         config.normalization_config,
                         normalization_learnable_scale_flag=not flag,
@@ -2217,7 +2222,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         input_dim = 12
         output_dim = 24
         cfg = self.preset(input_dim=input_dim, output_dim=output_dim)
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
         model.normalization_policy.normalization_option = "invalid_normalization"
         vectors = torch.randn(batch_size, generator_depth, input_dim)
         with self.assertRaises(ValueError):
@@ -2225,14 +2230,14 @@ class TestWeightHandlerForward(unittest.TestCase):
 
     def test_normalization_submodule_owns_config_parameters_and_module_lifecycle(self):
         config = self.preset(normalization_option=WeightNormalizationOptions.DISABLED)
-        overrides = DualModelDynamicWeightConfig(
+        overrides = OuterProductDynamicWeightConfig(
             normalization_config=WeightNormalizationConfig(
                 normalization_option=WeightNormalizationOptions.SIGMOID_SCALE,
                 normalization_position_option=WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT,
                 normalization_learnable_scale_flag=True,
             ),
         )
-        model = DualModelDynamicWeight(config, overrides).double()
+        model = OuterProductDynamicWeight(config, overrides).double()
         policy = model.normalization_policy
         self.assertIsInstance(policy, WeightNormalizationPolicy)
         self.assertIs(model.get_submodule("normalization_policy"), policy)
@@ -2297,7 +2302,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             handle.remove()
 
     def test_normalization_uses_current_parameters_after_state_assignment(self):
-        model = DualModelDynamicWeight(self.preset()).double()
+        model = OuterProductDynamicWeight(self.preset()).double()
         state = copy.deepcopy(model.state_dict())
         state["normalization_policy.raw_scale"].copy_(torch.tensor([2.5, 0.5]))
         state["normalization_policy.clamp_limit"].fill_(1.5)
@@ -2349,7 +2354,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         input_dim = 12
         output_dim = 24
         cfg = self.preset(input_dim=input_dim, output_dim=output_dim)
-        model = DualModelDynamicWeight(cfg)
+        model = OuterProductDynamicWeight(cfg)
 
         overrides = DepthMappingHandlerConfig(
             input_dim=input_dim,
@@ -2405,7 +2410,15 @@ class TestWeightHandlerForward(unittest.TestCase):
                     "FACTOR_OF_TWO, FACTOR_OF_THREE, or FACTOR_OF_FOUR.",
                 )
 
-    def test_single_model_raises_when_dims_not_square(self):
-        cfg = self.preset(input_dim=12, output_dim=24)
-        with self.assertRaises(ValueError):
-            SingleModelDynamicWeight(cfg)
+    def test_shared_generator_raises_when_overrides_make_dimensions_rectangular(self):
+        cfg = self.preset(
+            share_generator_flag=True,
+            input_dim=12,
+            output_dim=12,
+        )
+        overrides = OuterProductDynamicWeightConfig(output_dim=24)
+        with self.assertRaisesRegex(
+            ValueError,
+            "requires input_dim == output_dim, received input_dim=12, output_dim=24",
+        ):
+            cfg.build(overrides)

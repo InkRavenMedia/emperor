@@ -17,7 +17,6 @@ from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
-    DualModelDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
     LowRankDynamicWeightConfig,
@@ -27,8 +26,8 @@ from emperor.augmentations.adaptive_parameters import (
     MeanGroupingConfig,
     MeanStdGroupingConfig,
     MultiplicativeDynamicBiasConfig,
+    OuterProductDynamicWeightConfig,
     RMSGroupingConfig,
-    SingleModelDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
     SumGroupingConfig,
     TopSliceAxisMaskConfig,
@@ -455,11 +454,13 @@ def test_grouping_summaries_can_generate_mixture_parameters(package_name, method
     assert inputs.grad is not None and torch.isfinite(inputs.grad).all()
 
 
-@pytest.mark.parametrize("package_name", PACKAGES)
+@pytest.mark.parametrize(
+    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
+)
 def test_new_options_are_visible_in_configuration_schema(package_name):
+    package = model_package(package_name)
     schema = {
-        field.key.lower(): field
-        for field in configuration_schema(model_package(package_name)).fields
+        field.key.lower(): field for field in configuration_schema(package).fields
     }
     assert not any(
         key.endswith(
@@ -469,6 +470,7 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
     )
     for key in (
         "weight_mixture_num_experts",
+        "weight_share_generator_flag",
         "bias_mixture_num_experts",
         "bias_mixture_router_generator_stack_hidden_dim",
         "weight_input_factor_source",
@@ -506,14 +508,62 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
         serialized = serialize_config_value(value)
         assert serialized in schema[key].choices
         assert parse_config_value(config_module, key.upper(), serialized) is value
-    serialized = serialize_config_value(BroadcastSumDynamicWeightConfig)
     for key, field in schema.items():
-        if key == "weight_option" or key.endswith("_weight_option"):
+        if not (key == "weight_option" or key.endswith("_weight_option")):
+            continue
+        for weight_type in (
+            BroadcastSumDynamicWeightConfig,
+            DiagonallyModulatedLowRankDynamicWeightConfig,
+            HypernetworkDynamicWeightConfig,
+            LayeredWeightedBankDynamicWeightConfig,
+            LowRankDynamicWeightConfig,
+            MatrixWeightsMixtureConfig,
+            OuterProductDynamicWeightConfig,
+            SoftWeightedBankDynamicWeightConfig,
+        ):
+            serialized = serialize_config_value(weight_type)
             assert serialized in field.choices, key
             assert (
                 parse_config_value(config_module, key.upper(), serialized)
-                is BroadcastSumDynamicWeightConfig
+                is weight_type
             )
+            assert parse_search_set(package, f"{key}={serialized}") == (
+                key,
+                [weight_type],
+            )
+        share_flag_key = key.removesuffix("_option") + "_share_generator_flag"
+        assert share_flag_key in schema
+        assert parse_config_value(config_module, share_flag_key.upper(), "true") is True
+        assert (
+            parse_config_value(config_module, share_flag_key.upper(), "false") is False
+        )
+        assert parse_search_set(package, f"{share_flag_key}=false,true") == (
+            share_flag_key,
+            [False, True],
+        )
+
+
+@pytest.mark.parametrize(
+    "legacy_option, share_generator",
+    [
+        ("SingleModelDynamicWeightConfig", True),
+        ("DualModelDynamicWeightConfig", False),
+    ],
+)
+def test_legacy_weight_overrides_resolve_to_one_option(legacy_option, share_generator):
+    spec = model_package("transformer/linear_adaptive").runtime_defaults_spec
+    option = "encoder_attn_adaptive_weight_option"
+    flag = "encoder_attn_adaptive_weight_share_generator_flag"
+    assert spec.parse_overrides({option: legacy_option}) == {
+        option: OuterProductDynamicWeightConfig,
+        flag: share_generator,
+    }
+    assert spec.serialize_overrides(
+        {option: legacy_option, flag: not share_generator}
+    ) == {
+        option.upper(): "OuterProductDynamicWeightConfig",
+        flag.upper(): not share_generator,
+    }
 
 
 @pytest.mark.parametrize("package_name", PACKAGES)
@@ -522,7 +572,7 @@ def test_after_depth_sum_reaches_native_adaptive_layers(package_name, learnable)
     configuration = model_package(package_name).build_configuration(
         config_overrides=dict(
             weight_option_flag=True,
-            weight_option=DualModelDynamicWeightConfig,
+            weight_option=OuterProductDynamicWeightConfig,
             weight_normalization_option=WeightNormalizationOptions.SOFTSIGN,
             weight_normalization_position_option=WeightNormalizationPositionOptions.AFTER_DEPTH_SUM,
             weight_normalization_learnable_scale_flag=learnable,
@@ -534,7 +584,7 @@ def test_after_depth_sum_reaches_native_adaptive_layers(package_name, learnable)
     augmentations = [
         a
         for a in _augmentations(configuration)
-        if isinstance(a.weight_config, DualModelDynamicWeightConfig)
+        if isinstance(a.weight_config, OuterProductDynamicWeightConfig)
     ]
     assert augmentations
     assert all(
@@ -573,21 +623,26 @@ def test_after_depth_sum_reaches_native_adaptive_layers(package_name, learnable)
     assert inputs.grad is not None and torch.isfinite(inputs.grad).all()
 
 
-@pytest.mark.parametrize("package_name", PACKAGES)
 @pytest.mark.parametrize(
-    "weight_option",
+    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
+)
+@pytest.mark.parametrize(
+    ("weight_option", "share_generator"),
     [
-        SingleModelDynamicWeightConfig,
-        DualModelDynamicWeightConfig,
-        BroadcastSumDynamicWeightConfig,
-        LowRankDynamicWeightConfig,
-        DiagonallyModulatedLowRankDynamicWeightConfig,
-        HypernetworkDynamicWeightConfig,
+        (OuterProductDynamicWeightConfig, True),
+        (OuterProductDynamicWeightConfig, False),
+        (BroadcastSumDynamicWeightConfig, True),
+        (BroadcastSumDynamicWeightConfig, False),
+        (LowRankDynamicWeightConfig, True),
+        (LowRankDynamicWeightConfig, False),
+        (DiagonallyModulatedLowRankDynamicWeightConfig, True),
+        (DiagonallyModulatedLowRankDynamicWeightConfig, False),
+        (HypernetworkDynamicWeightConfig, False),
     ],
 )
 @pytest.mark.parametrize("learnable", [None, False, True])
 def test_normalization_scale_flag_reaches_native_layers(
-    package_name, weight_option, learnable
+    package_name, weight_option, share_generator, learnable
 ):
     overrides = dict(
         weight_option_flag=True,
@@ -598,6 +653,24 @@ def test_normalization_scale_flag_reaches_native_layers(
         adaptive_generator_stack_hidden_dim=4,
         adaptive_generator_stack_num_layers=1,
     )
+    supports_sharing = weight_option in (
+        OuterProductDynamicWeightConfig,
+        BroadcastSumDynamicWeightConfig,
+        LowRankDynamicWeightConfig,
+        DiagonallyModulatedLowRankDynamicWeightConfig,
+    )
+    if supports_sharing:
+        overrides["weight_share_generator_flag"] = share_generator
+    if weight_option is DiagonallyModulatedLowRankDynamicWeightConfig:
+        overrides.update(
+            weight_coefficient_generator_stack_independent_flag=True,
+            weight_coefficient_generator_stack_hidden_dim=5,
+        )
+        if share_generator:
+            overrides.update(
+                weight_output_factor_generator_stack_independent_flag=True,
+                weight_output_factor_generator_stack_hidden_dim=7,
+            )
     if learnable is not None:
         overrides["weight_normalization_learnable_scale_flag"] = learnable
     configuration = model_package(package_name).build_configuration(
@@ -609,6 +682,11 @@ def test_normalization_scale_flag_reaches_native_layers(
         if isinstance(a.weight_config, weight_option)
     ]
     assert augmentations
+    if supports_sharing:
+        assert all(
+            a.weight_config.share_generator_flag is share_generator
+            for a in augmentations
+        )
     enabled = learnable is True
     assert all(
         a.weight_config.normalization_config.normalization_learnable_scale_flag
@@ -618,14 +696,37 @@ def test_normalization_scale_flag_reaches_native_layers(
     template = import_module(
         "models." + package_name.replace("/", ".") + "._adaptive_linear_template"
     ).AdaptiveLinearLayerTemplateConfig
-    output_dim = 3 if weight_option is SingleModelDynamicWeightConfig else 4
+    output_dim = 3 if share_generator else 4
     layer = template(
         input_dim=3,
         output_dim=output_dim,
         bias_flag=False,
         adaptive_augmentation_config=deepcopy(augmentations[0]),
     ).build()
-    policy = layer.adaptive_behaviour.weight_model.normalization_policy
+    weight_model = layer.adaptive_behaviour.weight_model
+    if weight_option in (BroadcastSumDynamicWeightConfig, LowRankDynamicWeightConfig):
+        assert (
+            weight_model.cfg.normalization_config.normalization_position_option
+            is WeightNormalizationPositionOptions.DISABLED
+        )
+        if share_generator:
+            assert weight_model.model.output_dim == 3
+        else:
+            assert weight_model.input_model is not weight_model.output_model
+            assert weight_model.input_model.output_dim == 3
+            assert weight_model.output_model.output_dim == 4
+    elif weight_option is DiagonallyModulatedLowRankDynamicWeightConfig:
+        assert (
+            weight_model.input_factor_source
+            is weight_model.output_factor_source
+            is LowRankFactorSourceOptions.GENERATED
+        )
+        assert weight_model.coefficient_model.output_dim == weight_model.rank
+        assert weight_model.coefficient_model.hidden_dim == 5
+        if share_generator:
+            assert weight_model.model.model_config.hidden_dim == 7
+            assert weight_model.model.model is not weight_model.coefficient_model
+    policy = weight_model.normalization_policy
     assert policy.raw_scale.shape == (
         layer.adaptive_behaviour.weight_model.generator_depth,
     )
@@ -633,6 +734,7 @@ def test_normalization_scale_flag_reaches_native_layers(
     assert policy.raw_scale.requires_grad is enabled
     assert policy.clamp_limit.requires_grad is enabled
     output = layer(torch.randn(2, 3, requires_grad=True))
+    assert output.shape == (2, output_dim)
     output.square().sum().backward()
     if enabled:
         assert (
@@ -774,6 +876,8 @@ def test_role_generation_and_grouping_overrides_remain_local(
     )
     if prefix not in ("input_layer_", "output_layer_"):
         overrides[prefix + "weight_option_flag"] = True
+    if weight_option is BroadcastSumDynamicWeightConfig:
+        overrides[prefix + "weight_share_generator_flag"] = True
     configuration = model_package(package_name).build_configuration(
         config_overrides=overrides
     )
@@ -806,6 +910,8 @@ def test_role_generation_and_grouping_overrides_remain_local(
     assert inherited
     assert all(augmentation.grouping_config is None for augmentation in inherited)
     if weight_option is BroadcastSumDynamicWeightConfig:
+        assert all(a.weight_config.share_generator_flag is True for a in selected)
+        assert all(a.weight_config.share_generator_flag is False for a in inherited)
         assert all(
             a.weight_config.normalization_config.normalization_learnable_scale_flag
             is False
