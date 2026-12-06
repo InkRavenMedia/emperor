@@ -14,6 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     LinearDecayConfig,
     LowRankDynamicWeightConfig,
     MaskDimensionOptions,
+    MatrixWeightsMixtureConfig,  # noqa: F401
     MultiplicativeDecayConfig,
     MultiplicativeDynamicBiasConfig,
     OuterProductMaskConfig,

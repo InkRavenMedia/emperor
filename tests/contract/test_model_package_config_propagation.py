@@ -5,10 +5,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from importlib import import_module
 
+from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 from emperor.halting import SoftHaltingConfig
 from emperor.layers import GateConfig
 from emperor.neuron import NeuronClusterConfig
 from models.catalog import discover_model_packages, model_package
+from models.config_overrides import parse_search_set
 
 
 def _contains_instance(root: object, expected_type: type) -> bool:
@@ -52,6 +54,25 @@ def _find_instance(root: object, expected_type: type):
 
 
 class ModelPackageConfigPropagationContractTests(unittest.TestCase):
+    def test_adaptive_weight_search_accepts_matrix_mixtures(self) -> None:
+        cases = (
+            ("linears/linear_adaptive", "weight_option"),
+            ("experts/linear_adaptive", "weight_option"),
+            ("transformer/linear_adaptive", "projection_adaptive_weight_option"),
+            (
+                "transformer/expert_linear_adaptive",
+                "attention_projection_adaptive_weight_option",
+            ),
+        )
+        for catalog_key, option in cases:
+            with self.subTest(model_package=catalog_key):
+                package = model_package(catalog_key)
+                assert package is not None
+                self.assertEqual(
+                    parse_search_set(package, f"{option}=MatrixWeightsMixtureConfig"),
+                    (option, [MatrixWeightsMixtureConfig]),
+                )
+
     def test_neuron_outer_runtime_resolvers_accept_one_flat_mapping(self) -> None:
         overrides = {
             "cluster_x_axis_total_neurons": 7,
