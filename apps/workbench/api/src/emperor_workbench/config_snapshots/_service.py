@@ -215,10 +215,17 @@ class ConfigSnapshotService:
             return snapshot.overrides
 
     def semantic_revision(self, snapshot: ConfigSnapshotRecord) -> str:
+        return self.canonical_overrides_and_revision(snapshot)[1]
+
+    def canonical_overrides_and_revision(
+        self, snapshot: ConfigSnapshotRecord
+    ) -> tuple[Mapping[str, str], str]:
+        """Return the canonical values used to compute the semantic revision."""
+        overrides = self.canonical_overrides(snapshot)
         semantic = {
             "model": snapshot.model,
             "preset": snapshot.preset,
-            "overrides": dict(self.canonical_overrides(snapshot)),
+            "overrides": dict(overrides),
         }
         encoded = json.dumps(
             semantic,
@@ -226,7 +233,7 @@ class ConfigSnapshotService:
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        return overrides, hashlib.sha256(encoded).hexdigest()
 
 
 def _validated_snapshot_name(name: str) -> str:
