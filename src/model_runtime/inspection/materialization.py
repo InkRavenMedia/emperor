@@ -79,6 +79,7 @@ def materialize_configuration(
         configuration = package.build_configuration(
             preset,
             dataset,
+            experiment_task=experiment_task,
             config_overrides=dict(parsed_overrides.values),
         )
         preflight_inspection_configuration(

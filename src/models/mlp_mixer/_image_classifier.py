@@ -78,6 +78,8 @@ class MixerImageFeatures(nn.Module):
 
 
 class MixerImageClassifier(MixerImageFeatures, ClassifierExperiment):
+    masked_backbone_type = MixerImageFeatures
+
     def __init__(self, config: ModelConfig) -> None:
         super().__init__(config)
         self.build_backbone(config)

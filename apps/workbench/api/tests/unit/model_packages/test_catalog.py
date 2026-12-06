@@ -79,8 +79,30 @@ class InspectorDiscoveryTests(unittest.TestCase):
         self.assertEqual(payload["defaultExperimentTask"], "image-classification")
         self.assertEqual(
             [group["experimentTask"] for group in payload["datasetGroups"]],
-            ["image-classification", "mixed-image-classification"],
+            [
+                "image-classification",
+                "mixed-image-classification",
+                "masked-image-pretraining",
+            ],
         )
+        self.assertEqual(
+            [dataset["name"] for dataset in payload["datasetGroups"][2]["datasets"]],
+            [
+                "MixedImageClassification",
+                "Mnist",
+                "FashionMNIST",
+                "Cifar10",
+                "Cifar100",
+                "JointImageClassificationWithSVHN",
+                "JointImageClassification",
+            ],
+        )
+        reconstructed = {
+            dataset["name"]: dataset["outputDim"]
+            for dataset in payload["datasetGroups"][2]["datasets"]
+        }
+        self.assertEqual(reconstructed["Mnist"], 784)
+        self.assertEqual(reconstructed["MixedImageClassification"], 3 * 32 * 32)
 
         group = payload["datasetGroups"][0]
         self.assertEqual(group["experimentTask"], "image-classification")

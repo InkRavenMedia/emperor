@@ -54,11 +54,24 @@ class ModelPackageAdapter:
         dataset: type[Any],
         **kwargs: Any,
     ) -> ModelConfig:
-        return presets.get_config(preset, dataset, **kwargs)[0]
+        configs = presets.get_config(preset, dataset, **kwargs)
+        if len(configs) != 1:
+            raise ValueError(
+                f"Run materialization must produce exactly one configuration, got {len(configs)}."
+            )
+        return configs[0]
 
     def build_model(self, configuration: ModelConfig) -> Module:
-        model = import_module(".model", self.package_name)
-        return model.Model(configuration)
+        from emperor.experiments.classifier import MaskedImageModelConfig
+
+        model_type = import_module(".model", self.package_name).Model
+        if isinstance(configuration, MaskedImageModelConfig):
+            from models._masked_image import MaskedImagePretrainer
+
+            return MaskedImagePretrainer(
+                configuration, model_type, package_key=self.identity.catalog_key
+            )
+        return model_type(configuration)
 
     def build_experiment(
         self,

@@ -49,6 +49,7 @@ class ParametricImageFeatures(nn.Module):
 
 
 class ParametricClassifier(ParametricImageFeatures, ClassifierExperiment):
+    masked_backbone_type = ParametricImageFeatures
     experiment_type: ClassVar[type[ConfigBase]]
     invalid_experiment_message: ClassVar[str]
 

@@ -61,6 +61,8 @@ class ThreeStageFeatures(nn.Module):
 
 
 class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
+    masked_backbone_type = ThreeStageFeatures
+
     def __init__(self, config: ModelConfig):
         super().__init__(config)
         self.build_backbone(config)

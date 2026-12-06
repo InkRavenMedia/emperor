@@ -12,6 +12,7 @@ from emperor.datasets.image.classification import (
     MixedImageClassification,
     Mnist,
 )
+from emperor.experiments import ExperimentTask
 from model_runtime.packages.configuration import (
     config_key_to_model_param,
     require_finite_learning_rate,
@@ -303,6 +304,7 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
         dataset: type[Any] | object = _DEFAULT_DATASET,
         *,
         config_overrides: dict[str, Any] | None = None,
+        experiment_task: ExperimentTask | None = None,
     ) -> list[ModelConfig]:
         if model_config_preset is _DEFAULT_MODEL_CONFIG_PRESET:
             model_config_preset = self._default_preset
@@ -325,19 +327,30 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
             **dataset_config,
             **model_config_overrides,
         }
-        if issubclass(dataset_type, JointImageClassification):
+        if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING or issubclass(
+            dataset_type, JointImageClassification
+        ):
             for key in ("input_dim", "image_height", "input_channels", "output_dim"):
                 if key in dataset_config and base_config[key] != dataset_config[key]:
                     raise ValueError(
                         f"{dataset_type.__name__} fixes {key}={dataset_config[key]}."
                     )
-        return [self._build_for_dataset(dataset_type, base_config, preset_callback)]
+        return [
+            self._build_for_dataset(
+                dataset_type,
+                base_config,
+                preset_callback,
+                experiment_task=experiment_task,
+            )
+        ]
 
     def _build_for_dataset(
         self,
         dataset: type[Any],
         values: dict[str, Any],
         build: Callable[..., ModelConfig],
+        *,
+        experiment_task: ExperimentTask | None = None,
     ) -> ModelConfig:
         if issubclass(dataset, MixedImageClassification):
             raise ValueError(
@@ -391,8 +404,13 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
         dataset: type[Any],
         values: dict[str, Any],
         build: Callable[..., ModelConfig],
+        *,
+        experiment_task: ExperimentTask | None = None,
     ) -> ModelConfig:
-        from emperor.experiments.classifier import MixedImageClassifierConfig
+        from emperor.experiments.classifier import (
+            MaskedImageModelConfig,
+            MixedImageClassifierConfig,
+        )
 
         # The same saved settings can be replayed for another task on this package.
         bank_size = values.pop(
@@ -403,6 +421,14 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
         if self._supports_mixed_output_scorer_depth:
             scorer_num_layers = values.pop(
                 "output_weight_mixture_scorer_num_layers", scorer_num_layers
+            )
+        ratio = values.pop("mask_ratio", MaskedImageModelConfig.mask_ratio)
+        block_size = values.pop(
+            "mask_block_size", MaskedImageModelConfig.mask_block_size
+        )
+        if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            return MaskedImageModelConfig.from_backbone(
+                build(**values), ratio, block_size, dataset=dataset
             )
         if issubclass(dataset, MixedImageClassification):
             return MixedImageClassifierConfig.from_backbone(

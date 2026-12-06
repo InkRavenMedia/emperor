@@ -3,6 +3,29 @@ from __future__ import annotations
 import re
 
 
+def masked_image_datasets() -> list[type]:
+    """Image loaders that supply pixel targets for masked reconstruction."""
+    from emperor.datasets.image.classification import (
+        Cifar10,
+        Cifar100,
+        FashionMNIST,
+        JointImageClassification,
+        JointImageClassificationWithSVHN,
+        MixedImageClassification,
+        Mnist,
+    )
+
+    return [
+        MixedImageClassification,
+        Mnist,
+        FashionMNIST,
+        Cifar10,
+        Cifar100,
+        JointImageClassificationWithSVHN,
+        JointImageClassification,
+    ]
+
+
 def dataset_name(dataset: type) -> str:
     return dataset.__name__
 
@@ -31,5 +54,6 @@ __all__ = [
     "dataset_cli_name",
     "dataset_label",
     "dataset_name",
+    "masked_image_datasets",
     "normalize_dataset_name",
 ]

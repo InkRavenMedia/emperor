@@ -2,6 +2,9 @@ from dataclasses import dataclass, field
 
 from emperor.config import ConfigBase, optional_field
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
+from emperor.experiments.classifier import (
+    MaskedImageModelConfig as MaskedImageModelConfig,
+)
 from emperor.layers import NormalizationOptions
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig

@@ -421,6 +421,15 @@ _DECLARED_BEHAVIORS = (
         ),
     ),
     ExperimentTaskBehavior(
+        task=ExperimentTask.MASKED_IMAGE_PRETRAINING,
+        synthetic_input_builder=_image_inputs,
+        dataset_arguments=(_BATCH_SIZE,),
+        ranking_metrics=(RankingMetric(1.0, "validation/reconstruction_loss", -1.0),),
+        core_result_metric_keys=_stage_metric_keys(
+            "reconstruction_loss", "loss", "auxiliary_loss"
+        ),
+    ),
+    ExperimentTaskBehavior(
         task=ExperimentTask.BERT_PRETRAINING,
         synthetic_input_builder=_token_inputs,
         dataset_arguments=(_BATCH_SIZE, _SEQUENCE_LENGTH),

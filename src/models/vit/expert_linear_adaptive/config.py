@@ -2824,6 +2824,10 @@ _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS: Annotated[int, _mixed_output] = 1
 
+_masked_image = Section(("Masked Image Pretraining",))
+MASK_RATIO: Annotated[float, _masked_image] = 0.5
+MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
+
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
 # Construction defaults remain available to flat CLI adapters and presets. The
