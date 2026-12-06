@@ -425,9 +425,7 @@ class AdaptiveDefaultValues:
     )
     router_bias_option_flag: bool | None = None
     router_bias_option: BiasOption | None = config.ROUTER_BIAS_OPTION
-    router_bias_decay_option: type[DecayConfig] | None = (
-        config.ROUTER_BIAS_DECAY_OPTION
-    )
+    router_bias_decay_option: type[DecayConfig] | None = config.ROUTER_BIAS_DECAY_OPTION
     router_bias_decay_rate: float = config.ROUTER_BIAS_DECAY_RATE
     router_bias_decay_warmup_batches: int = config.ROUTER_BIAS_DECAY_WARMUP_BATCHES
     router_bias_bank_expansion_factor: BankExpansionFactorOptions = (
