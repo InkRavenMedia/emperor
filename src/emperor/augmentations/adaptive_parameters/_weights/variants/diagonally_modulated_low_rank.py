@@ -1,5 +1,3 @@
-"""Rank-space modulation with independently owned input and output factors."""
-
 from dataclasses import replace
 
 import torch

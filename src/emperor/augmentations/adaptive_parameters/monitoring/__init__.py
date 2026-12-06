@@ -1,5 +1,3 @@
-"""Public Interface for adaptive-parameter monitoring."""
-
 from emperor.augmentations.adaptive_parameters._monitoring.adaptive_parameters import (
     AdaptiveParameterMonitorCallback,
 )

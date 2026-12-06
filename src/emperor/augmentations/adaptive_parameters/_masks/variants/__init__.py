@@ -1,1 +1,0 @@
-"""Private adaptive-mask variants."""

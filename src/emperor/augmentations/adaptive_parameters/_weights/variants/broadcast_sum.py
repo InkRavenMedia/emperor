@@ -1,5 +1,3 @@
-"""Normalize each depth's broadcast sum before combining weights."""
-
 from torch import Tensor
 
 from emperor.augmentations.adaptive_parameters._weights.base import (
