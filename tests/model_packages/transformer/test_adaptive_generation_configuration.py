@@ -122,7 +122,9 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
         assert weights.cfg.decay_config == LinearDecayConfig(0.25, 2)
         assert biases.cfg.decay_config == MultiplicativeDecayConfig(0.5, 1)
         assert type(weights._decay_policy) is LinearDecayConfig().registry_owner()
-        assert type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
+        assert (
+            type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
+        )
         assert layer.weight_params is not None and layer.bias_params is not None
         output = layer(torch.randn(2, layer.input_dim))
         assert output.shape == (2, layer.output_dim)
@@ -202,7 +204,9 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         assert weights.cfg.decay_config == LinearDecayConfig(0.25, 2)
         assert biases.cfg.decay_config == MultiplicativeDecayConfig(0.5, 1)
         assert type(weights._decay_policy) is LinearDecayConfig().registry_owner()
-        assert type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
+        assert (
+            type(biases._decay_policy) is MultiplicativeDecayConfig().registry_owner()
+        )
     assert all(
         isinstance(
             m.adaptive_behaviour.weight_model,
