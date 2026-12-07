@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Unpack
 
 import models.vit.expert_linear_adaptive_cluster.config as config
@@ -104,6 +105,12 @@ class ExperimentPresets(ImageClassifierPresetsBase):
             default_preset=ExperimentPreset.BASELINE,
             runtime_factory=runtime_from_flat,
         )
+        self.dataset_validator = self._validate_dataset
+
+    def _validate_dataset(
+        self, _preset: object, dataset: type, overrides: Mapping[str, object]
+    ) -> None:
+        self._mixed_source_names(dataset, overrides.get("mixed_image_sources"))
 
     def _dataset_config(self, dataset: type) -> dict:
         return {

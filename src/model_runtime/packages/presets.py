@@ -399,6 +399,19 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
 
     _supports_mixed_output_scorer_depth = False
 
+    @staticmethod
+    def _mixed_source_names(
+        dataset: type[Any], selection: object
+    ) -> tuple[str, ...] | None:
+        if selection is None:
+            return None
+        if not issubclass(dataset, MixedImageClassification):
+            raise ValueError("mixed_image_sources requires a mixed image dataset.")
+        if not isinstance(selection, str):
+            raise ValueError("mixed_image_sources must be a comma-separated list.")
+        names = tuple(name.strip() for name in selection.split(","))
+        return tuple(dataset.selected_sources(names))
+
     def _build_for_dataset(
         self,
         dataset: type[Any],
@@ -426,15 +439,24 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
         block_size = values.pop(
             "mask_block_size", MaskedImageModelConfig.mask_block_size
         )
+        source_names = self._mixed_source_names(
+            dataset, values.pop("mixed_image_sources", None)
+        )
         if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
             return MaskedImageModelConfig.from_backbone(
-                build(**values), ratio, block_size, dataset=dataset
+                build(**values),
+                ratio,
+                block_size,
+                dataset=dataset,
+                source_names=source_names,
             )
         if issubclass(dataset, MixedImageClassification):
             return MixedImageClassifierConfig.from_backbone(
                 build(**values),
                 num_experts=bank_size,
                 scorer_num_layers=scorer_num_layers,
+                dataset=dataset,
+                source_names=source_names,
             )
         MixedImageClassifierConfig.validate_bank_size(bank_size)
         MixedImageClassifierConfig.validate_scorer_depth(scorer_num_layers)

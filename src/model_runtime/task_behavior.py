@@ -111,6 +111,13 @@ class ExperimentTaskBehavior:
             decoder = getattr(experiment, "masked_word_decoder_config", None)
             if decoder is not None:
                 arguments["max_token_bytes"] = decoder.max_token_bytes
+        if self.task in (
+            ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+            ExperimentTask.MASKED_IMAGE_PRETRAINING,
+        ):
+            source_names = getattr(configuration, "source_names", None)
+            if source_names is not None:
+                arguments["source_names"] = source_names
         return arguments
 
     def ranking_score(self, result: Mapping[str, Any]) -> tuple[float, float] | None:

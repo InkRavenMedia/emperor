@@ -2,6 +2,7 @@ import pytest
 
 from emperor.datasets.image.classification import (
     STL10,
+    Cifar10,
     ImageNet32,
     MixedImageClassification,
     Mnist,
@@ -11,7 +12,12 @@ from emperor.experiments import ExperimentTask
 from emperor.experiments.classifier import MixedImageClassifierConfig
 from model_runtime.inspection.materialization import materialize_configuration
 from model_runtime.inspection.records import InspectionRequest
-from model_runtime.runs import FilesystemRunArtifacts
+from model_runtime.runs import (
+    FilesystemRunArtifacts,
+    InvalidRunRequest,
+    RunRequest,
+    plan_runs,
+)
 from model_runtime.runs._handoff import TrainingRunRequest
 from models.catalog import model_package
 from models.linears.linear import config as linear_defaults
@@ -127,6 +133,52 @@ def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(
     ) == ("test/loss", "min")
     with pytest.raises(ValueError, match="Unknown experiment task"):
         model_package("bert/linear").build_configuration(experiment_task=PRETRAIN)
+
+
+@pytest.mark.parametrize("task", (SUPERVISED, PRETRAIN))
+def test_source_list_is_shared_by_the_model_and_the_data_module(task, tmp_path):
+    request = RunRequest(
+        presets=("baseline",),
+        datasets=(),
+        experiment_task=PACKAGE.task_name(task),
+        overrides={"mixed_image_sources": "cifar10, mnist"},
+    )
+    (planned,) = plan_runs(PACKAGE, request).runs
+    experiment = PACKAGE.build_experiment(
+        PACKAGE.default_preset,
+        experiment_task=task,
+        run_artifacts=FilesystemRunArtifacts(tmp_path),
+    )
+    run = TrainingRunRequest(
+        planned.id,
+        1,
+        1,
+        PACKAGE.default_preset,
+        PACKAGE.resolve_dataset(planned.dataset, task),
+        planned.overrides,
+        PACKAGE.runtime_defaults_spec.parse_overrides(planned.overrides),
+    )
+    (training_run,) = experiment.materialize_training_runs([run])
+    dataset = experiment._build_dataset(training_run)
+    assert (
+        training_run.config.source_names == tuple(dataset.sources) == ("mnist", "cifar10")
+    )
+    assert dataset.sources["cifar10"] is Cifar10
+    if task is SUPERVISED:
+        assert training_run.config.output_dim == dataset.num_classes == 12
+
+
+def test_plan_rejects_an_unknown_mixed_source():
+    with pytest.raises(InvalidRunRequest, match="unknown-source"):
+        plan_runs(
+            PACKAGE,
+            RunRequest(
+                presets=("baseline",),
+                datasets=(),
+                experiment_task=PACKAGE.task_name(SUPERVISED),
+                overrides={"mixed_image_sources": "mnist,unknown-source"},
+            ),
+        )
 
 
 def test_best_reconstruction_and_classification_runs_are_ranked_independently(tmp_path):
