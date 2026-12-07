@@ -132,6 +132,7 @@ class TestLayer(unittest.TestCase):
             "HierarchicalReasoningModelRecurrentConfig",
             "InnerThinkingRecurrentConfig",
             "RecurrentCompositionConfig",
+            "RecurrentCompressionConfig",
             "RecurrentLayerConfig",
             "TinyRecursiveModelRecurrentConfig",
             "ResidualConfig",
