@@ -546,6 +546,16 @@ class TestExperimentTraining(unittest.TestCase):
             FakeTrainer.instances[0].fit_datamodule,
         )
 
+    def test_run_test_after_fit_skips_datasets_without_a_test_stage(self):
+        experiment = FakeExperiment(
+            FakeOption.BASELINE, model_package=self.model_package
+        )
+
+        with patch.object(FakeDatasetA, "supports_test", False, create=True):
+            self._execute_run(experiment)
+
+        self.assertFalse(hasattr(FakeTrainer.instances[0], "test_datamodule"))
+
     def test_run_execution_instantiates_model_with_materialized_config(self):
         experiment = FakeExperiment(
             FakeOption.BASELINE, model_package=self.model_package

@@ -531,7 +531,9 @@ class ExperimentBase:
             )
         if runtime.terminal_checkpoint_callback is not None:
             save_terminal_last_checkpoint(trainer, runtime.terminal_checkpoint_callback)
-        if runtime.runtime_config["run_test_after_fit"]:
+        if runtime.runtime_config["run_test_after_fit"] and getattr(
+            runtime.dataset, "supports_test", True
+        ):
             if state.training_run.experiment_task.uses_image_bundle:
                 # Lightning clears validation scores when it starts the test loop.
                 state.fit_metrics = dict(trainer.callback_metrics)
