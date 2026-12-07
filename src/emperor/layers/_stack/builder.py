@@ -71,30 +71,27 @@ class LayerStackBuilder:
         output_dim: int,
         is_last_layer: bool,
     ) -> LayerConfig:
-        dimension_overrides = self.__resolve_config_overrides(
-            self.layer_config, input_dim, output_dim
+        layer_template = cast(LayerConfig, self.layer_config)
+        dimension_overrides = type(layer_template)(
+            input_dim=input_dim, output_dim=output_dim
         )
         if is_last_layer:
             output_layer_overrides = self.__resolve_output_layer_overrides()
             dimension_overrides = self.__override_config(
                 dimension_overrides, output_layer_overrides
             )
-        resolved_layer_config = self.__override_config(
-            self.layer_config, dimension_overrides
-        )
-        return resolved_layer_config
+        return self.__override_config(layer_template, dimension_overrides)
 
     def __resolve_output_layer_overrides(self) -> LayerConfig | None:
-        output_layer_overrides: LayerConfig | None = None
-        if not self.apply_output_postprocessing_flag:
-            output_layer_overrides = LayerConfig(
-                activation=ActivationOptions.DISABLED,
-                dropout_probability=0.0,
-                layer_norm_position=LayerNormPositionOptions.DISABLED,
-            )
-        last_layer_bias_override = self.__resolve_last_layer_bias_override()
-        return self.__merge_layer_override(
-            output_layer_overrides, last_layer_bias_override
+        if self.apply_output_postprocessing_flag:
+            return self.__resolve_last_layer_bias_override()
+        postprocessing_overrides = LayerConfig(
+            activation=ActivationOptions.DISABLED,
+            dropout_probability=0.0,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+        )
+        return self.__override_config(
+            postprocessing_overrides, self.__resolve_last_layer_bias_override()
         )
 
     def __resolve_last_layer_bias_override(self) -> LayerConfig | None:
@@ -116,20 +113,6 @@ class LayerStackBuilder:
                 )
         return LayerConfig(
             layer_model_config=cast(ConfigBase, last_layer_model_config),
-        )
-
-    @staticmethod
-    def __merge_layer_override(
-        base_override: LayerConfig | None,
-        additional_override: LayerConfig | None,
-    ) -> LayerConfig | None:
-        if additional_override is None:
-            return base_override
-        if base_override is None:
-            return additional_override
-        return LayerStackBuilder.__override_config(
-            base_override,
-            additional_override,
         )
 
     def __apply_compatibility_overrides(
@@ -156,14 +139,6 @@ class LayerStackBuilder:
             output_layer_postprocessing_is_disabled
             or layer_dimensions_do_not_support_residual
         )
-
-    @staticmethod
-    def __resolve_config_overrides(
-        config: LayerConfig,
-        input_dim: int,
-        output_dim: int,
-    ) -> LayerConfig:
-        return type(config)(input_dim=input_dim, output_dim=output_dim)
 
     @staticmethod
     def __override_config(
