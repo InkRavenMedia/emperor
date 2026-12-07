@@ -3,6 +3,8 @@ import unittest
 from emperor.augmentations.adaptive_parameters import (
     BankExpansionFactorOptions,
     MaskDimensionOptions,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )

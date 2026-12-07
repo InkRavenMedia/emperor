@@ -34,6 +34,13 @@ def unsupported_config_fields(cfg) -> set[str]:
     return vars(cfg).keys() - {field.name for field in fields(cfg)} - {"_passed_args"}
 
 
+def _validate_generator_depth(generator_depth: object) -> None:
+    if type(generator_depth) is not int or generator_depth <= 0:
+        raise ValueError(
+            f"generator_depth must be a positive integer, received {generator_depth}."
+        )
+
+
 class AdaptiveLinearValidator(ValidatorBase):
     OPTIONAL_FIELDS = {"override_config"}
 

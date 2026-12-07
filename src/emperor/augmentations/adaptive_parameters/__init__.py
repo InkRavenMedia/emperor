@@ -45,14 +45,22 @@ from emperor.augmentations.adaptive_parameters._masks.config import (
     TopSliceAxisMaskConfig,
     WeightInformedScoreAxisMaskConfig,
 )
+from emperor.augmentations.adaptive_parameters._normalization.base import (
+    WeightNormalizationPolicy,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
+    WeightNormalizationPositionOptions,
+)
 from emperor.augmentations.adaptive_parameters._options import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
     BankExpansionFactorOptions,
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._weights.config import (
     BroadcastSumDynamicWeightConfig,
@@ -64,14 +72,10 @@ from emperor.augmentations.adaptive_parameters._weights.config import (
     MatrixWeightsMixtureConfig,
     OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightNormalizationConfig,
 )
 from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
     DepthMappingHandlerConfig,
     DepthMappingLayerStack,
-)
-from emperor.augmentations.adaptive_parameters._weights.normalization import (
-    WeightNormalizationPolicy,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.matrix_mixture import (
     MatrixWeightsMixture,

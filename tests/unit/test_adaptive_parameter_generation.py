@@ -9,6 +9,8 @@ from emperor.augmentations.adaptive_parameters import (
     LinearDecayConfig,
     LowRankFactorSourceOptions,
     MultiplicativeDecayConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationOptions,
 )
 from emperor.layers import Layer, LayerStack

@@ -15,12 +15,16 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductDynamicWeightConfig,
     StandardDynamicDiagonalConfig,
     WeightInformedScoreAxisMaskConfig,
-    WeightNormalizationConfig,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._linear_adapter import (
     AdaptiveLinearLayer,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
+    WeightNormalizationPositionOptions,
 )
 from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
 from emperor.layers import (
