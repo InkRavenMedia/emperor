@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, overload
 
-from torch.nn import Sequential
+from torch.nn import Module, Sequential
 
 from emperor.layers._config import LayerStackConfig
 from emperor.layers._layer import Layer
@@ -26,7 +27,7 @@ class LayerStack(LayerModuleBase):
         self,
         cfg: LayerStackConfig,
         overrides: LayerStackConfig | None = None,
-    ):
+    ) -> None:
         if not isinstance(cfg, LayerStackConfig):
             raise TypeError("LayerStack requires a LayerStackConfig.")
         super().__init__()
@@ -54,10 +55,16 @@ class LayerStack(LayerModuleBase):
             supports_rectangular_gate=self._supports_rectangular_gate,
         )
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Module]:
         return iter(self.layers)
 
-    def __getitem__(self, index: int) -> Layer:
+    @overload
+    def __getitem__(self, index: int) -> Layer: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequential: ...
+
+    def __getitem__(self, index: int | slice) -> Module:
         return self.layers[index]
 
     def __len__(self) -> int:
