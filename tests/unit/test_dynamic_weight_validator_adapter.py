@@ -2,15 +2,21 @@ import unittest
 
 from emperor.augmentations.adaptive_parameters import (
     DynamicWeightConfig,
-    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.base import (
     WeightNormalizationPolicy,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.validation import (
+    WeightNormalizationValidator,
 )
 from emperor.augmentations.adaptive_parameters._weights.base import (
     DynamicWeightAbstract,
 )
 from emperor.augmentations.adaptive_parameters._weights.validation import (
     DynamicWeightValidator,
-    WeightNormalizationValidator,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.broadcast_sum import (
     BroadcastSumDynamicWeight,

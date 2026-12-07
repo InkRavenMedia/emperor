@@ -2,17 +2,19 @@ import torch
 from torch import Tensor
 
 from emperor.augmentations.adaptive_parameters._decay.base import DecayAbstract
+from emperor.augmentations.adaptive_parameters._normalization.base import (
+    WeightNormalizationPolicy,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
 from emperor.augmentations.adaptive_parameters._weights.config import (
     DynamicWeightConfig,
     MatrixWeightsMixtureConfig,
-    WeightNormalizationConfig,
 )
 from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
     DepthMappingHandlerConfig,
     DepthMappingLayerStack,
-)
-from emperor.augmentations.adaptive_parameters._weights.normalization import (
-    WeightNormalizationPolicy,
 )
 from emperor.augmentations.adaptive_parameters._weights.validation import (
     DynamicWeightValidator,
@@ -31,9 +33,11 @@ class DynamicWeightAbstract(Module):
         super().__init__()
         self.cfg: DynamicWeightConfig = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
-        self.input_dim = self.cfg.input_dim
-        self.output_dim = self.cfg.output_dim
-        self.normalization_config = self.cfg.normalization_config
+        self.input_dim: int = self.cfg.input_dim
+        self.output_dim: int = self.cfg.output_dim
+        self.normalization_config: WeightNormalizationConfig | None = (
+            self.cfg.normalization_config
+        )
         self._decay_policy = self.__init_decay_policy()
         self.__init_depth_and_normalization()
 
@@ -45,7 +49,7 @@ class DynamicWeightAbstract(Module):
 
     def __init_depth_and_normalization(self) -> None:
         if not isinstance(self.cfg, MatrixWeightsMixtureConfig):
-            self.generator_depth = self.cfg.generator_depth
+            self.generator_depth: int = self.cfg.generator_depth
             self.normalization_policy = self.__init_normalization_policy()
 
     def __init_normalization_policy(self) -> WeightNormalizationPolicy | None:

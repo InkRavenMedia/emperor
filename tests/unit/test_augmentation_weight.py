@@ -19,9 +19,15 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDecayConfig,
     OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightNormalizationConfig,
-    WeightNormalizationOptions,
+)
+from emperor.augmentations.adaptive_parameters._normalization.base import (
     WeightNormalizationPolicy,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (

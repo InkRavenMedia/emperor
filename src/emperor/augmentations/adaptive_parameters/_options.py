@@ -16,16 +16,6 @@ class AdaptiveParameterInputOrderOptions(Enum):
     SEQUENCE_FIRST = 1
 
 
-class WeightNormalizationOptions(Enum):
-    DISABLED = 0
-    CLAMP = 1
-    L2_SCALE = 2
-    SOFT_CLAMP = 3
-    RMS = 4
-    SIGMOID_SCALE = 5
-    SOFTSIGN = 6
-
-
 class BankExpansionFactorOptions(Enum):
     DISABLED = 0
     FACTOR_OF_ONE = 1
@@ -37,10 +27,3 @@ class BankExpansionFactorOptions(Enum):
 class MaskDimensionOptions(Enum):
     ROW = 0
     COLUMN = 1
-
-
-class WeightNormalizationPositionOptions(Enum):
-    DISABLED = 0
-    BEFORE_OUTER_PRODUCT = 1
-    AFTER_OUTER_PRODUCT = 2
-    AFTER_DEPTH_SUM = 3
