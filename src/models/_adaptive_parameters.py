@@ -49,8 +49,7 @@ class MixtureGeneration:
 
 @dataclass(frozen=True, slots=True)
 class WeightGeneration:
-    input_factor_source: LowRankFactorSourceOptions | None = None
-    output_factor_source: LowRankFactorSourceOptions | None = None
+    factor_source: LowRankFactorSourceOptions | None = None
     input_factor_model_config: LayerStackConfig | None = None
     output_factor_model_config: LayerStackConfig | None = None
     coefficient_model_config: LayerStackConfig | None = None
@@ -64,8 +63,7 @@ class _Mixture(Protocol):
 
 
 class _Generation(Protocol):
-    input_factor_source: Final[LowRankFactorSourceOptions | None]
-    output_factor_source: Final[LowRankFactorSourceOptions | None]
+    factor_source: Final[LowRankFactorSourceOptions | None]
     input_factor_model_config: Final[LayerStackConfig | None]
     output_factor_model_config: Final[LayerStackConfig | None]
     coefficient_model_config: Final[LayerStackConfig | None]
@@ -124,6 +122,7 @@ def build_weight_config(
     normalization_position_option: WeightNormalizationPositionOptions,
     bank_expansion_factor: BankExpansionFactorOptions,
     model_config: LayerStackConfig | None = None,
+    shared_model_config: LayerStackConfig | None = None,
 ) -> DynamicWeightConfig | None:
     if weight_option is None:
         return None
@@ -171,17 +170,22 @@ def build_weight_config(
         normalization_config = _normalization_config(
             normalization_option, normalization_learnable_scale_flag
         )
+        factor_source = generation.factor_source
+        if factor_source is None:
+            factor_source = LowRankFactorSourceOptions.GENERATED
+        coefficient_model_config = generation.coefficient_model_config
+        if coefficient_model_config is None:
+            coefficient_model_config = model_config or shared_model_config
         return DiagonallyModulatedLowRankDynamicWeightConfig(
             generator_depth=generator_depth,
             decay_config=decay_config,
             model_config=model_config,
             normalization_config=normalization_config,
             share_generator_flag=share_generator_flag,
-            input_factor_source=generation.input_factor_source,
-            output_factor_source=generation.output_factor_source,
+            factor_source=factor_source,
             input_factor_model_config=generation.input_factor_model_config,
             output_factor_model_config=generation.output_factor_model_config,
-            coefficient_model_config=generation.coefficient_model_config,
+            coefficient_model_config=coefficient_model_config,
         )
     if weight_option in (
         OuterProductDynamicWeightConfig,

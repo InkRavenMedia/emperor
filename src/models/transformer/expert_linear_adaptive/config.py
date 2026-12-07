@@ -894,10 +894,7 @@ GROUPING_MODEL_CONFIG: Annotated[ConfigBase | None, _adaptive_parameter] = None
 GROUPING_ATTENTION_HIDDEN_DIM: Annotated[int | None, _adaptive_parameter] = None
 # RMS_NORM epsilon. None uses 1e-6 when summary normalization is selected.
 GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _adaptive_parameter] = None
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _adaptive_parameter
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _adaptive_parameter
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _adaptive_parameter] = None
@@ -1026,8 +1023,7 @@ for _component in (
 
 
 _ADAPTIVE_DEFAULT_NAMES: Annotated[dict[str, str], _adaptive_parameter] = {
-    "WEIGHT_INPUT_FACTOR_SOURCE": "WEIGHT_INPUT_FACTOR_SOURCE",
-    "WEIGHT_OUTPUT_FACTOR_SOURCE": "WEIGHT_OUTPUT_FACTOR_SOURCE",
+    "WEIGHT_FACTOR_SOURCE": "WEIGHT_FACTOR_SOURCE",
     "WEIGHT_MIXTURE_NUM_EXPERTS": "WEIGHT_MIXTURE_NUM_EXPERTS",
     "BIAS_MIXTURE_NUM_EXPERTS": "BIAS_MIXTURE_NUM_EXPERTS",
     "GROUPING_SCOPE": "GROUPING_SCOPE",

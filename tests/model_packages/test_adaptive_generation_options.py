@@ -303,8 +303,9 @@ def test_generation_settings_reach_executable_adaptive_layers(
             weight_mixture_router_generator_stack_hidden_dim=7,
             bias_mixture_router_generator_stack_independent_flag=True,
             bias_mixture_router_generator_stack_hidden_dim=9,
-            weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
-            weight_output_factor_source=LowRankFactorSourceOptions.GENERATED,
+            weight_factor_source=LowRankFactorSourceOptions.GENERATED,
+            weight_input_factor_generator_stack_independent_flag=True,
+            weight_input_factor_generator_stack_hidden_dim=6,
             weight_output_factor_generator_stack_independent_flag=True,
             weight_output_factor_generator_stack_hidden_dim=7,
             weight_coefficient_generator_stack_independent_flag=True,
@@ -332,11 +333,8 @@ def test_generation_settings_reach_executable_adaptive_layers(
         elif weight_option is DiagonallyModulatedLowRankDynamicWeightConfig:
             assert type(weights.generator_depth) is int
             assert weights.generator_depth == 32
-            assert (
-                weights.input_factor_source
-                is LowRankFactorSourceOptions.SHARED_PARAMETER
-            )
-            assert weights.input_factor_model_config is None
+            assert weights.factor_source is LowRankFactorSourceOptions.GENERATED
+            assert weights.input_factor_model_config.hidden_dim == 6
             assert weights.output_factor_model_config.hidden_dim == 7
             assert weights.coefficient_model_config.hidden_dim == 5
         else:
@@ -464,7 +462,12 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
     }
     assert not any(
         key.endswith(
-            ("bias_mixture_top_k", "bias_mixture_normalize_probabilities_flag")
+            (
+                "bias_mixture_top_k",
+                "bias_mixture_normalize_probabilities_flag",
+                "weight_input_factor_source",
+                "weight_output_factor_source",
+            )
         )
         for key in schema
     )
@@ -473,8 +476,7 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
         "weight_share_generator_flag",
         "bias_mixture_num_experts",
         "bias_mixture_router_generator_stack_hidden_dim",
-        "weight_input_factor_source",
-        "weight_output_factor_source",
+        "weight_factor_source",
         "weight_coefficient_generator_stack_independent_flag",
         "grouping_scope",
         "chunk_size",
@@ -501,7 +503,7 @@ def test_new_options_are_visible_in_configuration_schema(package_name):
             WeightNormalizationPositionOptions.AFTER_DEPTH_SUM,
         ),
         ("bias_option", MatrixBiasMixtureConfig),
-        ("weight_input_factor_source", LowRankFactorSourceOptions.SHARED_PARAMETER),
+        ("weight_factor_source", LowRankFactorSourceOptions.SHARED_PARAMETER),
         ("grouping_method", AttentionGroupingConfig),
         ("grouping_model_option", GroupingModelOptions.LINEAR),
     ):
@@ -716,11 +718,7 @@ def test_normalization_scale_flag_reaches_native_layers(
             assert weight_model.input_model.output_dim == 3
             assert weight_model.output_model.output_dim == 4
     elif weight_option is DiagonallyModulatedLowRankDynamicWeightConfig:
-        assert (
-            weight_model.input_factor_source
-            is weight_model.output_factor_source
-            is LowRankFactorSourceOptions.GENERATED
-        )
+        assert weight_model.factor_source is LowRankFactorSourceOptions.GENERATED
         assert weight_model.coefficient_model.output_dim == weight_model.rank
         assert weight_model.coefficient_model.hidden_dim == 5
         if share_generator:
@@ -743,6 +741,44 @@ def test_normalization_scale_flag_reaches_native_layers(
         )
     else:
         assert policy.raw_scale.grad is None
+
+
+@pytest.mark.parametrize(
+    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
+)
+@pytest.mark.parametrize("independent_weight_stack", (False, True))
+def test_modulated_low_rank_packages_author_required_generator_settings(
+    package_name, independent_weight_stack
+):
+    configuration = model_package(package_name).build_configuration(
+        config_overrides=dict(
+            weight_option_flag=True,
+            weight_option=DiagonallyModulatedLowRankDynamicWeightConfig,
+            adaptive_generator_stack_hidden_dim=5,
+            weight_generator_stack_independent_flag=independent_weight_stack,
+            weight_generator_stack_hidden_dim=7,
+        )
+    )
+    augmentations = [
+        augmentation
+        for augmentation in _augmentations(configuration)
+        if isinstance(
+            augmentation.weight_config, DiagonallyModulatedLowRankDynamicWeightConfig
+        )
+    ]
+    assert augmentations
+    for augmentation in augmentations:
+        weights = augmentation.weight_config
+        assert weights.factor_source is LowRankFactorSourceOptions.GENERATED
+        expected_generator = (
+            weights.model_config
+            if independent_weight_stack
+            else augmentation.model_config
+        )
+        assert weights.coefficient_model_config == expected_generator
+        assert weights.coefficient_model_config.hidden_dim == (
+            7 if independent_weight_stack else 5
+        )
 
 
 @pytest.mark.parametrize("package_name", PACKAGES)
@@ -1024,7 +1060,7 @@ def test_complete_models_run_with_new_parameter_generators(
         bias_option=MatrixBiasMixtureConfig,
         weight_mixture_num_experts=3,
         bias_mixture_num_experts=3,
-        weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+        weight_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         adaptive_generator_stack_hidden_dim=8,
         adaptive_generator_stack_num_layers=1,
         weight_coefficient_generator_stack_independent_flag=True,

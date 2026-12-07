@@ -22,6 +22,10 @@ _LEGACY_WEIGHT_SHARING = {
     "SingleModelDynamicWeightConfig": "true",
     "DualModelDynamicWeightConfig": "false",
 }
+_LEGACY_FACTOR_SOURCE_SUFFIXES = (
+    "weight_input_factor_source",
+    "weight_output_factor_source",
+)
 
 
 def configuration_schema(
@@ -65,6 +69,7 @@ def validated_overrides(
     overrides: Mapping[str, str],
 ) -> dict[str, str]:
     fields = configuration_schema(model_packages, model, preset).fields
+    overrides = _migrate_factor_sources(model_packages, model, fields, overrides)
     entries, locked_fields = _override_entries(fields, overrides)
     if locked_fields:
         locked_names = ", ".join(_field_label(field) for field in locked_fields[:3])
@@ -86,15 +91,7 @@ def _serialized_override_values(
     entries: list[dict[str, str]],
 ) -> dict[str, str]:
     overrides = {entry["key"]: entry["value"] for entry in entries}
-    try:
-        serialized = model_packages.select(model).serialize_overrides(overrides)
-    except ModelPackageFailure as exc:
-        if exc.kind != FailureKind.INVALID:
-            raise ConfigSnapshotFailure(exc.detail, kind=exc.kind) from exc
-        raise ConfigSnapshotFailure(
-            f"Invalid config snapshot overrides: {_snapshot_config_error_detail(exc)}"
-        ) from exc
-
+    serialized = _serialize_overrides(model_packages, model, overrides)
     fields_by_key = {field.key: field for field in fields}
     canonical: dict[str, str] = {}
     for entry in entries:
@@ -110,6 +107,62 @@ def _serialized_override_values(
     return canonical
 
 
+def _serialize_overrides(
+    model_packages: ModelPackageCatalog,
+    model: str,
+    overrides: Mapping[str, str],
+) -> dict[str, Any]:
+    try:
+        return model_packages.select(model).serialize_overrides(overrides)
+    except ModelPackageFailure as exc:
+        if exc.kind != FailureKind.INVALID:
+            raise ConfigSnapshotFailure(exc.detail, kind=exc.kind) from exc
+        raise ConfigSnapshotFailure(
+            f"Invalid config snapshot overrides: {_snapshot_config_error_detail(exc)}"
+        ) from exc
+
+
+def _migrate_factor_sources(
+    model_packages: ModelPackageCatalog,
+    model: str,
+    fields: tuple[ConfigurationField, ...],
+    overrides: Mapping[str, str],
+) -> Mapping[str, str]:
+    legacy_sources = {
+        key: normalize_key(key).rpartition("weight_")[0] + "weight_factor_source"
+        for key in overrides
+        if normalize_key(key).endswith(_LEGACY_FACTOR_SOURCE_SUFFIXES)
+    }
+    if not legacy_sources:
+        return overrides
+    supported_fields = {normalize_key(field.key) for field in fields}
+    supported_legacy_keys = {
+        key
+        for key, modern_key in legacy_sources.items()
+        if modern_key in supported_fields
+    }
+    if not supported_legacy_keys:
+        return overrides
+
+    factor_sources = {
+        key: value
+        for key, value in overrides.items()
+        if key in supported_legacy_keys
+        or (
+            normalize_key(key).endswith("weight_factor_source")
+            and normalize_key(key) in supported_fields
+        )
+    }
+    serialized_sources = _serialize_overrides(model_packages, model, factor_sources)
+    return {
+        **{key: value for key, value in overrides.items() if key not in factor_sources},
+        **{
+            key: str(value) if value is not None else ""
+            for key, value in serialized_sources.items()
+        },
+    }
+
+
 def canonical_overrides(
     model_packages: ModelPackageCatalog,
     *,
@@ -118,7 +171,8 @@ def canonical_overrides(
     overrides: Mapping[str, str],
 ) -> dict[str, str]:
     fields = configuration_schema(model_packages, model, preset).fields
-    return _canonical_override_values(fields, overrides)
+    migrated = _migrate_factor_sources(model_packages, model, fields, overrides)
+    return _canonical_override_values(fields, migrated)
 
 
 def _snapshot_config_error_detail(exc: Exception) -> str:

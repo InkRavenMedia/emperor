@@ -293,6 +293,71 @@ class RuntimeDefaultsSpec:
                 replacements[flag_key] = flag
         return {**overrides, **replacements} if replacements else overrides
 
+    def _migrate_legacy_factor_sources(
+        self, overrides: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        legacy_keys: set[str] = set()
+        sources_by_key: dict[str, dict[str, Any]] = {}
+        for raw_key, value in overrides.items():
+            prefix, marker, field = normalize_key(raw_key).rpartition("weight_")
+            if not marker or field not in (
+                "input_factor_source",
+                "output_factor_source",
+            ):
+                continue
+            key = self.resolve_key(prefix + "weight_factor_source")
+            if key is None:
+                continue
+            legacy_keys.add(raw_key)
+            sources_by_key.setdefault(key, {})[field] = self._parse_override_value(
+                key, raw_key, value.strip() if isinstance(value, str) else value
+            )
+        if not legacy_keys:
+            return overrides
+
+        remaining = {
+            key: value for key, value in overrides.items() if key not in legacy_keys
+        }
+        modern = {
+            self.resolve_key(key): (key, value) for key, value in remaining.items()
+        }
+        for key, sources in sources_by_key.items():
+            input_source = sources.get("input_factor_source")
+            output_source = sources.get("output_factor_source")
+            default_source = None
+            if key == "WEIGHT_FACTOR_SOURCE":
+                # Scoped legacy inputs may inherit a source from another override.
+                default_source = self.parse_value(key, "GENERATED")
+            input_source = default_source if input_source is None else input_source
+            output_source = default_source if output_source is None else output_source
+            if input_source != output_source or (
+                default_source is None and len(sources) < 2
+            ):
+                raise RuntimeDefaultsError(
+                    f"Legacy factor sources for {key} are mixed or incomplete. "
+                    f"Remove the per-factor overrides and set {key} to "
+                    "GENERATED or SHARED_PARAMETER."
+                )
+            if key in modern:
+                raw_key, value = modern[key]
+                modern_source = self._parse_override_value(key, raw_key, value)
+                if modern_source is None:
+                    modern_source = default_source
+                if modern_source != input_source:
+                    raise RuntimeDefaultsError(
+                        f"Legacy factor sources disagree with {key}. "
+                        f"Remove the per-factor overrides and set {key} to the desired source."
+                    )
+            else:
+                remaining[key] = self.serialize_value(input_source)
+        return remaining
+
+    def _migrate_legacy_overrides(
+        self, overrides: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        overrides = self._migrate_legacy_outer_product_options(overrides)
+        return self._migrate_legacy_factor_sources(overrides)
+
     def canonicalize_overrides(
         self,
         overrides: Mapping[str, Any] | None,
@@ -302,9 +367,7 @@ class RuntimeDefaultsSpec:
         if not overrides:
             return {}
         canonical: dict[str, Any] = {}
-        for raw_key, raw_value in self._migrate_legacy_outer_product_options(
-            overrides
-        ).items():
+        for raw_key, raw_value in self._migrate_legacy_overrides(overrides).items():
             config_key = self.resolve_key(raw_key)
             if config_key is None:
                 self._reject_legacy_matrix_bias_override(raw_key, raw_value)
@@ -323,9 +386,7 @@ class RuntimeDefaultsSpec:
     ) -> dict[str, Any]:
         parsed: dict[str, Any] = {}
         if overrides:
-            for raw_key, raw_value in self._migrate_legacy_outer_product_options(
-                overrides
-            ).items():
+            for raw_key, raw_value in self._migrate_legacy_overrides(overrides).items():
                 config_key = self.resolve_key(raw_key)
                 if config_key is None:
                     self._reject_legacy_matrix_bias_override(raw_key, raw_value)

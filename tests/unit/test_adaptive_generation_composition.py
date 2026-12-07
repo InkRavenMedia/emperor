@@ -238,10 +238,7 @@ def test_inspection_reports_owned_banks_and_factors_and_unique_parameter_count()
     assert bank.details["parameter_bank_shape"] == "3 x 3 x 2"
     assert bias.details["parameter_bank_shape"] == "3 x 2"
     assert bank.parameter_count == 30 and bias.parameter_count == 18
-    low_rank = modulated_config(
-        input_factor_source=Source.SHARED_PARAMETER,
-        output_factor_source=Source.SHARED_PARAMETER,
-    ).build()
+    low_rank = modulated_config(factor_source=Source.SHARED_PARAMETER).build()
     factors = inspect_model_graph(low_rank).nodes[0]
     assert factors.details["input_factor_shape"] == "3 x 2"
     assert factors.details["output_factor_shape"] == "2 x 2"

@@ -39,8 +39,7 @@ class GeneratorStackOptions(Protocol):
 
 
 class AdaptiveGenerationOptions(Protocol):
-    weight_input_factor_source: Final[LowRankFactorSourceOptions | None]
-    weight_output_factor_source: Final[LowRankFactorSourceOptions | None]
+    weight_factor_source: Final[LowRankFactorSourceOptions | None]
     weight_mixture_num_experts: Final[int | None]
     bias_mixture_num_experts: Final[int | None]
     weight_input_factor_generator_stack: Final[GeneratorStackOptions | None]
@@ -137,14 +136,14 @@ class AdaptiveParameterConfigFactory:
         self._build_settings = runtime
 
     def build_hidden_config(self) -> AdaptiveParameterAugmentationConfig:
-        weight_config = self.__build_hidden_weight()
-        bias_config = self.__build_hidden_bias()
-        diagonal_config = self.__build_hidden_diagonal()
-        mask_config = self.__build_hidden_mask()
         generator_config = build_generator_stack(
             self._build_settings.adaptive_generator_stack,
             self._build_settings.residual_stack,
         )
+        weight_config = self.__build_hidden_weight(generator_config)
+        bias_config = self.__build_hidden_bias()
+        diagonal_config = self.__build_hidden_diagonal()
+        mask_config = self.__build_hidden_mask()
         return AdaptiveParameterAugmentationConfig(
             grouping_config=self._build_settings.grouping_config,
             weight_config=weight_config,
@@ -158,6 +157,10 @@ class AdaptiveParameterConfigFactory:
         self,
         options: AdaptiveProjectionOptions,
     ) -> AdaptiveParameterAugmentationConfig:
+        generator_config = build_generator_stack(
+            self._build_settings.adaptive_generator_stack,
+            self._build_settings.residual_stack,
+        )
         weight_option = options.weight_option
         weight_config = build_weight_config(
             weight_option,
@@ -175,6 +178,7 @@ class AdaptiveParameterConfigFactory:
                 options.weight_normalization_position_option
             ),
             bank_expansion_factor=options.weight_bank_expansion_factor,
+            shared_model_config=generator_config,
         )
         bias_config = build_bias_config(
             options.bias_option,
@@ -189,10 +193,6 @@ class AdaptiveParameterConfigFactory:
             output_activation=options.diagonal_output_activation,
         )
         mask_config = self.__mask_config(options.mask)
-        generator_config = build_generator_stack(
-            self._build_settings.adaptive_generator_stack,
-            self._build_settings.residual_stack,
-        )
         return AdaptiveParameterAugmentationConfig(
             grouping_config=options.grouping_config,
             weight_config=weight_config,
@@ -202,7 +202,9 @@ class AdaptiveParameterConfigFactory:
             model_config=generator_config,
         )
 
-    def __build_hidden_weight(self) -> DynamicWeightConfig | None:
+    def __build_hidden_weight(
+        self, shared_model_config: LayerStackConfig
+    ) -> DynamicWeightConfig | None:
         options = self._build_settings.weight
         if not options.enabled:
             return None
@@ -225,6 +227,7 @@ class AdaptiveParameterConfigFactory:
             normalization_position_option=options.normalization_position_option,
             bank_expansion_factor=options.bank_expansion_factor,
             model_config=generator,
+            shared_model_config=shared_model_config,
         )
 
     def __build_hidden_bias(self) -> DynamicBiasConfig | None:
@@ -297,8 +300,7 @@ class AdaptiveParameterConfigFactory:
             options.weight_coefficient_generator_stack
         )
         return WeightGeneration(
-            input_factor_source=options.weight_input_factor_source,
-            output_factor_source=options.weight_output_factor_source,
+            factor_source=options.weight_factor_source,
             input_factor_model_config=input_factor,
             output_factor_model_config=output_factor,
             coefficient_model_config=coefficients,

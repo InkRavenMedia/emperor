@@ -9,6 +9,9 @@ from emperor.augmentations.adaptive_parameters._normalization.config import (
 from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationPositionOptions,
 )
+from emperor.augmentations.adaptive_parameters._options import (
+    LowRankFactorSourceOptions,
+)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
     _validate_generator_depth,
@@ -160,64 +163,65 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
 
     @classmethod
     def validate_active_models(cls, cfg, fallback=None) -> None:
-        from emperor.augmentations.adaptive_parameters._options import (
-            LowRankFactorSourceOptions,
-        )
+        if cfg.factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
+            cls.validate_learned_factor_config(cfg)
+        else:
+            cls.validate_generated_factor_configs(cfg, fallback)
+        cls.validate_generator_stack(cfg.coefficient_model_config)
+        if cfg.coefficient_model_config.hidden_dim is None:
+            raise ValueError(
+                "coefficient_model_config.hidden_dim is required, received None"
+            )
 
+    @staticmethod
+    def validate_learned_factor_config(cfg) -> None:
+        if cfg.share_generator_flag:
+            raise ValueError(
+                "share_generator_flag=True requires factor_source=GENERATED."
+            )
+        for field in ("input_factor_model_config", "output_factor_model_config"):
+            if getattr(cfg, field) is not None:
+                raise ValueError(f"{field} is invalid for SHARED_PARAMETER.")
+
+    @classmethod
+    def validate_generated_factor_configs(cls, cfg, fallback) -> None:
         default_model = cfg.model_config
         if default_model is None:
             default_model = fallback
-        share_generator = cfg.share_generator_flag is True
-        for side in ("input", "output"):
-            source = getattr(cfg, f"{side}_factor_source")
-            if source is None:
-                source = LowRankFactorSourceOptions.GENERATED
-            if not isinstance(source, LowRankFactorSourceOptions):
-                raise TypeError(
-                    f"{side}_factor_source must be a LowRankFactorSourceOptions."
-                )
-            factor_model_config = getattr(cfg, f"{side}_factor_model_config")
-            if source is LowRankFactorSourceOptions.SHARED_PARAMETER:
-                if share_generator:
-                    raise ValueError(
-                        "share_generator_flag=True requires both factor sources to be GENERATED."
-                    )
-                if factor_model_config is not None:
-                    raise ValueError(
-                        f"{side}_factor_model_config is invalid for SHARED_PARAMETER."
-                    )
-                continue
-            if not share_generator:
-                if factor_model_config is None:
-                    factor_model_config = default_model
-                cls.validate_generator_stack(factor_model_config)
-        if share_generator:
-            cls.validate_generator_stack(
-                cls.resolve_shared_factor_model_config(cfg, fallback)
-            )
-        coefficient_model_config = cfg.coefficient_model_config
-        if coefficient_model_config is None:
-            coefficient_model_config = default_model
-        cls.validate_generator_stack(coefficient_model_config)
+        if cfg.share_generator_flag:
+            cls.validate_shared_factor_model_configs(cfg, default_model)
+            return
+        for factor_config in (
+            cfg.input_factor_model_config,
+            cfg.output_factor_model_config,
+        ):
+            if factor_config is None:
+                factor_config = default_model
+            cls.validate_generator_stack(factor_config)
 
-    @staticmethod
-    def resolve_shared_factor_model_config(cfg, fallback=None):
-        input_config = cfg.input_factor_model_config
-        output_config = cfg.output_factor_model_config
+    @classmethod
+    def validate_shared_factor_model_configs(cls, cfg, default_model) -> None:
         if (
-            input_config is not None
-            and output_config is not None
-            and input_config != output_config
+            cfg.input_factor_model_config is not None
+            and cfg.output_factor_model_config is not None
+            and cfg.input_factor_model_config != cfg.output_factor_model_config
         ):
             raise ValueError(
                 "share_generator_flag=True requires matching input and output "
                 "factor model configs when both are supplied."
             )
-        if input_config is not None:
-            return input_config
-        if output_config is not None:
-            return output_config
-        return cfg.model_config if cfg.model_config is not None else fallback
+        if (
+            cfg.input_factor_model_config is None
+            and cfg.output_factor_model_config is None
+        ):
+            cls.validate_generator_stack(default_model)
+            return
+        for factor_config in (
+            cfg.input_factor_model_config,
+            cfg.output_factor_model_config,
+        ):
+            if factor_config is not None:
+                cls.validate_generator_stack(factor_config)
 
     @classmethod
     def validate_forward_inputs(cls, model, weight_params, context) -> None:

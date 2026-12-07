@@ -815,10 +815,7 @@ OUTPUT_LAYER_MASK_DIMENSION_OPTION: Annotated[
 ] = MASK_DIMENSION_OPTION
 
 # Contextual rank modulation and complete parameter sets hidden
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _output_boundary_model
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _output_boundary_model
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _output_boundary_model] = None
@@ -1035,10 +1032,7 @@ BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 # Contextual rank modulation and complete parameter sets INPUT_LAYER_
-INPUT_LAYER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _output_boundary_model
-] = None
-INPUT_LAYER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+INPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _output_boundary_model
 ] = None
 INPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
@@ -1259,10 +1253,7 @@ INPUT_LAYER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 # Contextual rank modulation and complete parameter sets OUTPUT_LAYER_
-OUTPUT_LAYER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _output_boundary_model
-] = None
-OUTPUT_LAYER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+OUTPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _output_boundary_model
 ] = None
 OUTPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[

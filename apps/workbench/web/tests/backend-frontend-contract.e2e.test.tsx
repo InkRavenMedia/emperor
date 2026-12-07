@@ -382,6 +382,10 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         type: "bool",
         default: false,
       });
+      expect(fields.WEIGHT_FACTOR_SOURCE).toMatchObject({
+        type: "enum",
+        choices: ["GENERATED", "SHARED_PARAMETER"],
+      });
       expect(fields.WEIGHT_NORMALIZATION_OPTION).toMatchObject({
         type: "enum",
         default: null,
@@ -418,13 +422,15 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         [lowRankConfig, "SOFTSIGN", "DISABLED", true, true],
         [modulatedLowRankConfig, "SOFTSIGN", "DISABLED", true, false],
         [modulatedLowRankConfig, "SOFTSIGN", "DISABLED", true, true],
+        [modulatedLowRankConfig, "SOFTSIGN", "DISABLED", true, false, "SHARED_PARAMETER"],
       ] as const;
-      for (const [weightOption, method, position, learnable, shareGenerator] of cases) {
+      for (const [weightOption, method, position, learnable, shareGenerator, factorSource] of cases) {
         const typeName = weightOption.replace(/Config$/, "");
         const overrides = {
           ...commonOverrides,
           WEIGHT_OPTION: weightOption,
           WEIGHT_SHARE_GENERATOR_FLAG: String(shareGenerator),
+          ...(factorSource ? { WEIGHT_FACTOR_SOURCE: factorSource } : {}),
           WEIGHT_NORMALIZATION_OPTION: method ?? "",
           WEIGHT_NORMALIZATION_POSITION_OPTION: position,
           WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: String(learnable),
@@ -456,6 +462,13 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
             }),
           );
           if (weightOption === modulatedLowRankConfig) {
+            const generation = Object.fromEntries(
+              (weight.config?.fields ?? []).map((field) => [field.key, field.value]),
+            );
+            expect(generation).toMatchObject({
+              factor_source: factorSource ?? "GENERATED",
+              coefficient_model_config: "LayerStackConfig",
+            });
             expect(graph.nodes).toContainEqual(
               expect.objectContaining({ path: `${weight.path}.coefficient_model` }),
             );

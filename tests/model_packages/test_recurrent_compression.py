@@ -382,15 +382,77 @@ def test_nested_scorer_config_round_trips_generator_mode(
     }
     if saved_share_flag is not None:
         saved_weight["share_generator_flag"] = saved_share_flag
+    expected_weight = expected_type(
+        generator_depth=2, share_generator_flag=share_generator
+    )
+    authored_modulated_weight = (
+        expected_type
+        is adaptive_parameters.DiagonallyModulatedLowRankDynamicWeightConfig
+        and saved_share_flag is True
+    )
+    if authored_modulated_weight:
+        generator = scorer.adaptive_augmentation_config.bias_config.model_config
+        generated = adaptive_parameters.LowRankFactorSourceOptions.GENERATED
+        expected_weight = replace(
+            expected_weight,
+            model_config=generator,
+            factor_source=generated,
+            coefficient_model_config=generator,
+        )
+        saved_weight = json.loads(serialize_config_value(expected_weight))
     payload["scorer_config"]["adaptive_augmentation_config"]["weight_config"] = (
         saved_weight
     )
     decoded = spec.parse_value("RECURRENT_COMPRESSION_CONFIG", json.dumps(payload))
-    assert decoded.scorer_config.adaptive_augmentation_config.weight_config == (
-        expected_type(generator_depth=2, share_generator_flag=share_generator)
+    assert (
+        decoded.scorer_config.adaptive_augmentation_config.weight_config
+        == expected_weight
     )
     serialized = serialize_config_value(decoded)
     assert spec.parse_value("RECURRENT_COMPRESSION_CONFIG", serialized) == decoded
+    if authored_modulated_weight:
+        compression = decoded.build(RecurrentCompressionConfig(input_dim=4))
+        assert isinstance(compression.scorer.weight_config, expected_type)
+
+
+def test_nested_scorer_config_migrates_matching_legacy_factor_sources():
+    spec = model_package("gpt/linear_adaptive").runtime_defaults_spec
+    scorer = adaptive_scorer(4, 4, grouped=True)
+    payload = json.loads(
+        serialize_config_value(
+            RecurrentCompressionConfig(max_slots=4, scorer_config=scorer)
+        )
+    )
+    source = adaptive_parameters.LowRankFactorSourceOptions.SHARED_PARAMETER
+    selected_weight = adaptive_parameters.DiagonallyModulatedLowRankDynamicWeightConfig(
+        generator_depth=2,
+        share_generator_flag=False,
+        factor_source=source,
+        coefficient_model_config=scorer.adaptive_augmentation_config.bias_config.model_config,
+    )
+    saved_weight = json.loads(serialize_config_value(selected_weight))
+    legacy_source = saved_weight.pop("factor_source")
+    saved_weight["input_factor_source"] = legacy_source
+    saved_weight["output_factor_source"] = legacy_source
+    payload["scorer_config"]["adaptive_augmentation_config"]["weight_config"] = (
+        saved_weight
+    )
+
+    decoded = spec.parse_value("RECURRENT_COMPRESSION_CONFIG", json.dumps(payload))
+    assert (
+        decoded.scorer_config.adaptive_augmentation_config.weight_config
+        == selected_weight
+    )
+    assert (
+        spec.parse_value(
+            "RECURRENT_COMPRESSION_CONFIG", serialize_config_value(decoded)
+        )
+        == decoded
+    )
+
+    saved_weight["output_factor_source"] = "LowRankFactorSourceOptions.GENERATED"
+    with pytest.raises(ValueError, match="Legacy low-rank factor sources disagree"):
+        spec.parse_value("RECURRENT_COMPRESSION_CONFIG", json.dumps(payload))
 
 
 @pytest.mark.parametrize(
