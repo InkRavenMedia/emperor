@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from emperor.datasets.image.classification import (
@@ -15,11 +17,13 @@ from model_runtime.inspection.materialization import materialize_configuration
 from model_runtime.inspection.records import InspectionRequest
 from model_runtime.runs import (
     FilesystemRunArtifacts,
+    InvalidCheckpointContinuation,
     InvalidRunRequest,
     RunRequest,
     plan_runs,
 )
 from model_runtime.runs._handoff import TrainingRunRequest
+from model_runtime.runs._terminal_checkpoint import MixedImageBundleCheckpointCheck
 from models.catalog import model_package
 from models.linears.linear import config as linear_defaults
 from models.vit.expert_linear_adaptive_cluster.experiment_config import (
@@ -232,6 +236,16 @@ def test_plan_rejects_an_unknown_mixed_source():
                 overrides={"mixed_image_sources": "mnist,unknown-source"},
             ),
         )
+
+
+def test_legacy_masked_checkpoint_requires_its_five_source_bundle():
+    checkpoint = {"MixedImageClassification": {"run_seed": 23}}
+    check = MixedImageBundleCheckpointCheck()
+    trainer = SimpleNamespace(datamodule=MixedImagePretrainingExtended(batch_size=64))
+    with pytest.raises(InvalidCheckpointContinuation, match="MixedImageClassification"):
+        check.on_load_checkpoint(trainer, None, checkpoint)
+    trainer.datamodule = MixedImageClassification(batch_size=64)
+    check.on_load_checkpoint(trainer, None, checkpoint)
 
 
 def test_best_reconstruction_and_classification_runs_are_ranked_independently(tmp_path):
