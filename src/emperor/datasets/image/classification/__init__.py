@@ -11,6 +11,7 @@ from emperor.datasets.image.classification._joint import (
 )
 from emperor.datasets.image.classification._mixed import MixedImageClassification
 from emperor.datasets.image.classification._mnist import Mnist
+from emperor.datasets.image.classification._stl10 import STL10, STL10Unlabeled
 
 __all__ = (
     "Mnist",
@@ -18,6 +19,8 @@ __all__ = (
     "Cifar10",
     "Cifar100",
     "ImageNet32",
+    "STL10",
+    "STL10Unlabeled",
     "JointImageBatch",
     "JointImageClassification",
     "JointImageClassificationWithSVHN",

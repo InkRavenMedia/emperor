@@ -9,7 +9,7 @@ from pathlib import Path
 
 import torch
 
-from emperor.datasets.image.classification import JointImageBatch
+from emperor.datasets.image.classification import STL10, JointImageBatch
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
 from emperor.datasets.text.language_modeling import (
     OpenWebText,
@@ -98,6 +98,8 @@ class DatasetMetadataContractTests(unittest.TestCase):
             dataset_type: {task} for dataset_type, task in DATASET_TASKS.items()
         }
         for dataset_type, task in DATASET_TASKS.items():
+            if dataset_type is STL10:
+                continue
             if task in (
                 ExperimentTask.IMAGE_CLASSIFICATION,
                 ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
@@ -154,9 +156,15 @@ class DatasetMetadataContractTests(unittest.TestCase):
                         torch.testing.assert_close(first, second)
 
                 self._assert_batch_semantics(task, dataset_type, batches[0])
-                if ExperimentTask.MASKED_IMAGE_PRETRAINING in dataset_tasks[dataset_type]:
+                if (
+                    task != ExperimentTask.MASKED_IMAGE_PRETRAINING
+                    and ExperimentTask.MASKED_IMAGE_PRETRAINING
+                    in dataset_tasks[dataset_type]
+                ):
                     self._assert_batch_semantics(
-                        ExperimentTask.MASKED_IMAGE_PRETRAINING, dataset_type, batches[0]
+                        ExperimentTask.MASKED_IMAGE_PRETRAINING,
+                        dataset_type,
+                        batches[0],
                     )
 
     def _assert_batch_semantics(
