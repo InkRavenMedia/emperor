@@ -56,8 +56,6 @@ class AdaptiveLinearLayer(LinearAbstract):
         self,
         X: Tensor,
     ) -> Tensor:
-        # A compressed transition may call a row model with batched slots.
-        # Keep sequence axes visible to its controllers while generating parameters on rows.
         if (
             isinstance(X, Tensor)
             and X.ndim > 2

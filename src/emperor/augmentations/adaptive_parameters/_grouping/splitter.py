@@ -44,7 +44,6 @@ class GroupSplitter:
         self.VALIDATOR.validate_flat_input(input_rows, layout.cfg)
         tokens, order = layout.__prepare_grouping_input(input_rows)
         batch_size, token_count, width = tokens.shape
-        # Short recurrent inputs can have fewer tokens than the configured group count.
         groups = min(token_count, self.group_count)
         quotient, remainder = divmod(token_count, groups)
         group = torch.arange(groups, device=tokens.device)
