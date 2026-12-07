@@ -944,8 +944,8 @@ WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _adaptive_parameter] = 
 WEIGHT_DECAY_RATE: Annotated[float, _adaptive_parameter] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _adaptive_parameter] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _adaptive_parameter
-] = WeightNormalizationOptions.DISABLED
+    WeightNormalizationOptions | None, _adaptive_parameter
+] = None
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _adaptive_parameter] = False
 WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _adaptive_parameter] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[

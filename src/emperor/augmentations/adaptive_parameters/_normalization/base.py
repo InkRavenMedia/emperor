@@ -114,8 +114,6 @@ class WeightNormalizationPolicy(Module):
     def forward(self, vectors: Tensor) -> Tensor:
         self.VALIDATOR.validate_forward_options(self)
         option = self.normalization_option
-        if option is WeightNormalizationOptions.DISABLED:
-            return vectors
         variant = self._variants[option.name]
         normalized_vectors = variant(vectors, self.clamp_limit)
         if option in (

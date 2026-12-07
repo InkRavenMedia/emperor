@@ -147,7 +147,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
         config_cls: type[DynamicWeightConfig] = OuterProductDynamicWeightConfig,
         input_dim: int = 12,
         output_dim: int = 24,
-        normalization_option: WeightNormalizationOptions = (
+        normalization_option: WeightNormalizationOptions | None = (
             WeightNormalizationOptions.L2_SCALE
         ),
         normalization_position_option: WeightNormalizationPositionOptions = (
@@ -178,7 +178,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                 share_generator_flag=share_generator_flag,
                 normalization_config=(
                     None
-                    if normalization_option is WeightNormalizationOptions.DISABLED
+                    if normalization_option is None
                     else WeightNormalizationConfig(
                         normalization_option=normalization_option,
                         normalization_position_option=normalization_position_option,
@@ -196,7 +196,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
                 **common_kwargs,
                 normalization_config=(
                     None
-                    if normalization_option is WeightNormalizationOptions.DISABLED
+                    if normalization_option is None
                     else WeightNormalizationConfig(
                         normalization_option=normalization_option,
                         normalization_position_option=WeightNormalizationPositionOptions.DISABLED,

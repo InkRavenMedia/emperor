@@ -11,7 +11,7 @@ class WeightNormalizationConfig(ConfigBase):
         "Required positive generator depth; scales are per depth before the depth sum."
     )
     normalization_option: WeightNormalizationOptions | None = optional_field(
-        "Required enabled weight normalization method; DISABLED is invalid."
+        "Required weight normalization method. Omit the policy config for no normalization."
     )
     normalization_position_option: WeightNormalizationPositionOptions | None = (
         optional_field("Required normalization position, including explicit DISABLED.")

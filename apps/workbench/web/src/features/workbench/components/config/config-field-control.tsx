@@ -7,7 +7,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SelectOnlyDropdown } from "@/features/workbench/components/screen/select-only-dropdown";
 import { HoverTooltip } from "@/features/workbench/components/shared/hover-tooltip";
 import { type RuntimeDefaultsFieldPresentation } from "@/features/workbench/state/runtime-defaults/runtime-defaults-presentation";
-import { isPresentConfigOptionValue } from "@/lib/config";
+import {
+  SCOPED_WEIGHT_NORMALIZATION_DEFAULT,
+  isPresentConfigOptionValue,
+  isScopedWeightNormalization,
+} from "@/lib/config";
 import { cn } from "@/lib/utils";
 
 type ConfigFieldControlDensity = "comfortable" | "compact";
@@ -260,7 +264,16 @@ export function ConfigFieldValueEditor({
           value={value}
           options={presentation.selectOptions}
           disabled={isControlDisabled}
-          onChange={(nextValue) => onChange(field.key, nextValue)}
+          onChange={(nextValue) => {
+            if (
+              nextValue === SCOPED_WEIGHT_NORMALIZATION_DEFAULT &&
+              isScopedWeightNormalization(field)
+            ) {
+              onReset(field.key);
+            } else {
+              onChange(field.key, nextValue);
+            }
+          }}
           placeholder="None"
           triggerClassName={selectTriggerClassName}
         />

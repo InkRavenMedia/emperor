@@ -76,7 +76,7 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
             weight_normalization_option=(
                 WeightNormalizationOptions.SOFTSIGN
                 if weight_option is BroadcastSumDynamicWeightConfig
-                else WeightNormalizationOptions.DISABLED
+                else None
             ),
             weight_mixture_num_experts=3,
             weight_decay_option=LinearDecayConfig,
@@ -177,7 +177,7 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         weight_normalization_option=(
             WeightNormalizationOptions.SOFTSIGN
             if weight_option is BroadcastSumDynamicWeightConfig
-            else WeightNormalizationOptions.DISABLED
+            else None
         ),
         weight_mixture_num_experts=3,
         weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
@@ -266,16 +266,18 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
         DiagonallyModulatedLowRankDynamicWeightConfig,
     ],
 )
+@pytest.mark.parametrize("scoped_normalization", (None, WeightNormalizationOptions.RMS))
 def test_shared_generator_projection_selection_remains_local(
-    key, prefix, weight_option
+    key, prefix, weight_option, scoped_normalization
 ):
     package = model_package(key)
     runtime = package.bind_runtime_defaults(
         {
-            "weight_option": MatrixWeightsMixtureConfig,
+            "weight_option": LowRankDynamicWeightConfig,
+            "weight_normalization_option": WeightNormalizationOptions.SOFTSIGN,
             prefix + "weight_option": weight_option,
             prefix + "weight_share_generator_flag": True,
-            prefix + "weight_normalization_option": WeightNormalizationOptions.RMS,
+            prefix + "weight_normalization_option": scoped_normalization,
             prefix + "generator_depth": 5,
             prefix + "weight_decay_option": ExponentialDecayConfig,
             prefix + "weight_decay_rate": 0.1,
@@ -284,15 +286,40 @@ def test_shared_generator_projection_selection_remains_local(
     projection = getattr(runtime, prefix + "options")
     assert projection.weight_option is weight_option
     assert projection.weight_share_generator_flag is True
-    assert projection.weight_normalization_option is WeightNormalizationOptions.RMS
+    assert projection.weight_normalization_option is scoped_normalization
     assert projection.generator_depth == 5
     assert projection.weight_decay_option is ExponentialDecayConfig
     assert projection.weight_decay_rate == 0.1
     assert (
         runtime.encoder_feed_forward_adaptive_options.weight_option
-        is MatrixWeightsMixtureConfig
+        is LowRankDynamicWeightConfig
+    )
+    assert (
+        runtime.encoder_feed_forward_adaptive_options.weight_normalization_option
+        is WeightNormalizationOptions.SOFTSIGN
     )
     assert (
         runtime.encoder_feed_forward_adaptive_options.weight_share_generator_flag
         is False
+    )
+
+
+def test_encoder_attention_expert_can_disable_inherited_weight_normalization():
+    package = model_package("transformer/expert_linear_adaptive")
+    runtime = package.bind_runtime_defaults(
+        {
+            "attention_expert_adaptive_weight_normalization_option": (
+                WeightNormalizationOptions.SOFTSIGN
+            ),
+            "encoder_attn_expert_adaptive_weight_normalization_option": None,
+        }
+    )
+
+    assert (
+        runtime.encoder_attention_expert_adaptive_options.weight_normalization_option
+        is None
+    )
+    assert (
+        runtime.decoder_self_attention_expert_adaptive_options.weight_normalization_option
+        is WeightNormalizationOptions.SOFTSIGN
     )

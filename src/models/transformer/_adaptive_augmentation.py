@@ -78,7 +78,7 @@ class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
     weight_decay_option: Final[type[DecayConfig] | None]
     weight_decay_rate: Final[float]
     weight_decay_warmup_batches: Final[int]
-    weight_normalization_option: Final[WeightNormalizationOptions]
+    weight_normalization_option: Final[WeightNormalizationOptions | None]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_bank_expansion_factor: Final[BankExpansionFactorOptions]
     bias_option_flag: Final[bool]
@@ -289,7 +289,7 @@ class _WeightInputs:
     decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_learnable_scale_flag: bool
     share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions

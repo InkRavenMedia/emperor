@@ -3,7 +3,6 @@
 from emperor.augmentations.adaptive_parameters import (
     DiagonallyModulatedLowRankDynamicWeightConfig,
     WeightNormalizationConfig,
-    WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
 from emperor.sampler import RouterConfig, SamplerConfig
@@ -70,11 +69,11 @@ def bias_mixture_config(**overrides):
 
 
 def modulated_config(**overrides):
-    method = overrides.pop("normalization_option", WeightNormalizationOptions.DISABLED)
+    method = overrides.pop("normalization_option", None)
     learnable = overrides.pop("normalization_learnable_scale_flag", True)
     normalization = (
         None
-        if method is WeightNormalizationOptions.DISABLED
+        if method is None
         else WeightNormalizationConfig(
             normalization_option=method,
             normalization_learnable_scale_flag=learnable,

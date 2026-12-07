@@ -84,7 +84,7 @@ class AdaptiveDefaultValues:
     weight_generator_stack_bias_flag: bool | None = (
         config.WEIGHT_GENERATOR_STACK_BIAS_FLAG
     )
-    weight_normalization_option: WeightNormalizationOptions = (
+    weight_normalization_option: WeightNormalizationOptions | None = (
         config.WEIGHT_NORMALIZATION_OPTION
     )
     weight_normalization_learnable_scale_flag: bool = (
@@ -275,7 +275,7 @@ class AdaptiveDefaultValues:
     input_layer_weight_decay_warmup_batches: int = (
         config.INPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES
     )
-    input_layer_weight_normalization_option: WeightNormalizationOptions = (
+    input_layer_weight_normalization_option: WeightNormalizationOptions | None = (
         config.INPUT_LAYER_WEIGHT_NORMALIZATION_OPTION
     )
     input_layer_weight_normalization_learnable_scale_flag: bool = (
@@ -326,7 +326,7 @@ class AdaptiveDefaultValues:
     output_layer_weight_decay_warmup_batches: int = (
         config.OUTPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES
     )
-    output_layer_weight_normalization_option: WeightNormalizationOptions = (
+    output_layer_weight_normalization_option: WeightNormalizationOptions | None = (
         config.OUTPUT_LAYER_WEIGHT_NORMALIZATION_OPTION
     )
     output_layer_weight_normalization_learnable_scale_flag: bool = (
@@ -371,7 +371,7 @@ class AdaptiveDefaultValues:
     router_weight_option_flag: bool | None = None
     router_weight_option: type[DynamicWeightConfig] | None = config.ROUTER_WEIGHT_OPTION
     router_generator_depth: int = config.ROUTER_GENERATOR_DEPTH
-    router_weight_normalization_option: WeightNormalizationOptions = (
+    router_weight_normalization_option: WeightNormalizationOptions | None = (
         config.ROUTER_WEIGHT_NORMALIZATION_OPTION
     )
     router_weight_normalization_learnable_scale_flag: bool = (

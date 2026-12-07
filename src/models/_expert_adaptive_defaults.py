@@ -51,7 +51,7 @@ class AdaptiveSettings(Protocol):
     bias_option: Final[BiasOption | None]
     bias_option_flag: Final[bool | None]
     weight_option: Final[type[DynamicWeightConfig] | None]
-    weight_normalization_option: Final[WeightNormalizationOptions]
+    weight_normalization_option: Final[WeightNormalizationOptions | None]
     weight_normalization_learnable_scale_flag: Final[bool]
     weight_share_generator_flag: Final[bool]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
@@ -90,7 +90,7 @@ class AdaptiveSettings(Protocol):
     input_layer_weight_decay_option: Final[type[DecayConfig] | None]
     input_layer_weight_decay_rate: Final[float]
     input_layer_weight_decay_warmup_batches: Final[int]
-    input_layer_weight_normalization_option: Final[WeightNormalizationOptions]
+    input_layer_weight_normalization_option: Final[WeightNormalizationOptions | None]
     input_layer_weight_normalization_learnable_scale_flag: Final[bool]
     input_layer_weight_share_generator_flag: Final[bool]
     input_layer_weight_normalization_position_option: Final[
@@ -115,7 +115,7 @@ class AdaptiveSettings(Protocol):
     output_layer_weight_decay_option: Final[type[DecayConfig] | None]
     output_layer_weight_decay_rate: Final[float]
     output_layer_weight_decay_warmup_batches: Final[int]
-    output_layer_weight_normalization_option: Final[WeightNormalizationOptions]
+    output_layer_weight_normalization_option: Final[WeightNormalizationOptions | None]
     output_layer_weight_normalization_learnable_scale_flag: Final[bool]
     output_layer_weight_share_generator_flag: Final[bool]
     output_layer_weight_normalization_position_option: Final[
@@ -138,7 +138,7 @@ class AdaptiveSettings(Protocol):
     router_weight_option_flag: Final[bool | None]
     router_weight_option: Final[type[DynamicWeightConfig] | None]
     router_generator_depth: Final[int]
-    router_weight_normalization_option: Final[WeightNormalizationOptions]
+    router_weight_normalization_option: Final[WeightNormalizationOptions | None]
     router_weight_normalization_learnable_scale_flag: Final[bool]
     router_weight_share_generator_flag: Final[bool]
     router_weight_normalization_position_option: Final[

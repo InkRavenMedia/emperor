@@ -2,7 +2,6 @@ from enum import Enum
 
 
 class WeightNormalizationOptions(Enum):
-    DISABLED = 0
     CLAMP = 1
     L2_SCALE = 2
     SOFT_CLAMP = 3

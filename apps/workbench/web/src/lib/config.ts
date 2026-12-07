@@ -620,6 +620,21 @@ export function defaultConfigFieldValue(field: ConfigField) {
   return normalizeConfigFieldValue(field, field.default);
 }
 
+export const SCOPED_WEIGHT_NORMALIZATION_DEFAULT = "use-default";
+
+export function isScopedWeightNormalization(field: ConfigField) {
+  return (
+    field.nullable && configKeyToken(field.key).endsWith("_weight_normalization_option")
+  );
+}
+
+export function isRedundantConfigOverride(field: ConfigField, value: ConfigValue | string) {
+  return (
+    !isScopedWeightNormalization(field) &&
+    normalizeConfigFieldValue(field, value) === defaultConfigFieldValue(field)
+  );
+}
+
 export function overrideValueForConfigField(
   field: ConfigField,
   value: ConfigValue | string,
@@ -732,6 +747,9 @@ export function configFieldSelectOptions(
 ) {
   const includeNone = field.nullable && !isAdaptiveOptionNoneSuppressed(field, overrides);
   return [
+    ...(isScopedWeightNormalization(field)
+      ? [{ value: SCOPED_WEIGHT_NORMALIZATION_DEFAULT, label: "Default" }]
+      : []),
     ...(includeNone ? [{ value: "", label: "None" }] : []),
     ...field.choices.map((choice) => ({
       value: String(choice),

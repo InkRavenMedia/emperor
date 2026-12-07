@@ -1278,9 +1278,9 @@ WEIGHT_DECAY_WARMUP_BATCHES: Annotated[
     int, _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers
 ] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions,
+    WeightNormalizationOptions | None,
     _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers,
-] = WeightNormalizationOptions.DISABLED
+] = None
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _adaptive_expert_parameters_these_options_apply_inside_experts_only_routers
 ] = False

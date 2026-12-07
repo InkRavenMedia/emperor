@@ -4,6 +4,7 @@ import {
   type ConfigSection,
   type InheritedStackSectionHint,
   type OverrideValues,
+  SCOPED_WEIGHT_NORMALIZATION_DEFAULT,
   boundaryModelFieldGroups,
   configFieldSelectOptions,
   configKeyToken,
@@ -27,6 +28,7 @@ import {
   inheritedStackSectionHint,
   isEnabledConfigValue,
   isPresentConfigOptionValue,
+  isScopedWeightNormalization,
   overrideValue,
   sectionElementId,
 } from "@/lib/config";
@@ -150,14 +152,17 @@ function presentField(
   label: string,
   disabledReason?: string,
 ): RuntimeDefaultsFieldPresentation {
-  const value = fieldValue(field, overrides);
+  const isModified = hasOverride(overrides, field.key);
+  const value = isScopedWeightNormalization(field) && !field.locked && !isModified
+    ? SCOPED_WEIGHT_NORMALIZATION_DEFAULT
+    : fieldValue(field, overrides);
   return {
     schema: field,
     key: field.key,
     label,
     value,
     selectOptions: configFieldSelectOptions(field, overrides),
-    isModified: hasOverride(overrides, field.key),
+    isModified,
     isPresetOwned: field.locked === true,
     isEnabledValue: isEnabledConfigValue(value),
     modeLabel: attentionModeValueLabel(field, value),

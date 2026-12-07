@@ -465,7 +465,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             decay_warmup_batches=self._integer_field(
                 "weight_decay_warmup_batches", self.config.WEIGHT_DECAY_WARMUP_BATCHES
             ),
-            normalization_option=self._enum_field(
+            normalization_option=self._optional_enum_field(
                 "weight_normalization_option",
                 self.config.WEIGHT_NORMALIZATION_OPTION,
                 WeightNormalizationOptions,
@@ -577,7 +577,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "input_layer_weight_decay_warmup_batches",
                 self.config.INPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES,
             ),
-            weight_normalization_option=self._enum_field(
+            weight_normalization_option=self._optional_enum_field(
                 "input_layer_weight_normalization_option",
                 self.config.INPUT_LAYER_WEIGHT_NORMALIZATION_OPTION,
                 WeightNormalizationOptions,
@@ -680,7 +680,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "output_layer_weight_decay_warmup_batches",
                 self.config.OUTPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES,
             ),
-            weight_normalization_option=self._enum_field(
+            weight_normalization_option=self._optional_enum_field(
                 "output_layer_weight_normalization_option",
                 self.config.OUTPUT_LAYER_WEIGHT_NORMALIZATION_OPTION,
                 WeightNormalizationOptions,

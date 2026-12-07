@@ -557,7 +557,7 @@ class WeightValues:
     decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_learnable_scale_flag: bool
     share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions
@@ -572,7 +572,7 @@ class WeightFields:
     decay_option: RuntimeField[type[DecayConfig] | None]
     decay_rate: RuntimeField[float]
     decay_warmup_batches: RuntimeField[int]
-    normalization_option: RuntimeField[WeightNormalizationOptions]
+    normalization_option: RuntimeField[WeightNormalizationOptions | None]
     normalization_learnable_scale_flag: RuntimeField[bool]
     share_generator_flag: RuntimeField[bool]
     normalization_position_option: RuntimeField[WeightNormalizationPositionOptions]
@@ -642,7 +642,7 @@ class ProjectionValues:
     weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
-    weight_normalization_option: WeightNormalizationOptions
+    weight_normalization_option: WeightNormalizationOptions | None
     weight_normalization_learnable_scale_flag: bool
     weight_share_generator_flag: bool
     weight_normalization_position_option: WeightNormalizationPositionOptions
@@ -669,7 +669,7 @@ class ProjectionFields:
     weight_decay_option: RuntimeField[type[DecayConfig] | None]
     weight_decay_rate: RuntimeField[float]
     weight_decay_warmup_batches: RuntimeField[int]
-    weight_normalization_option: RuntimeField[WeightNormalizationOptions]
+    weight_normalization_option: RuntimeField[WeightNormalizationOptions | None]
     weight_normalization_learnable_scale_flag: RuntimeField[bool]
     weight_share_generator_flag: RuntimeField[bool]
     weight_normalization_position_option: RuntimeField[

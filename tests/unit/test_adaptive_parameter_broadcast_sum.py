@@ -153,11 +153,7 @@ def test_explicit_normalization_override_is_used_before_validation(
 
 @pytest.mark.parametrize(
     "normalization",
-    [
-        option
-        for option in WeightNormalizationOptions
-        if option is not WeightNormalizationOptions.DISABLED
-    ],
+    list(WeightNormalizationOptions),
 )
 def test_selected_normalization_transforms_each_matrix_before_depth_sum(normalization):
     model = broadcast_config(normalization_option=normalization).build().double()
@@ -215,11 +211,9 @@ def test_selected_normalization_transforms_each_matrix_before_depth_sum(normaliz
         assert scale_gradient[0] != scale_gradient[1]
 
 
-def test_disabled_normalization_and_configurable_placement_are_rejected():
-    with pytest.raises(ValueError, match="requires an enabled normalization_option"):
-        broadcast_config(
-            normalization_option=WeightNormalizationOptions.DISABLED
-        ).build()
+def test_missing_method_and_configurable_placement_are_rejected():
+    with pytest.raises(ValueError, match="normalization_option is required"):
+        broadcast_config(normalization_option=None).build()
     config = broadcast_config()
     for position in WeightNormalizationPositionOptions:
         if position is WeightNormalizationPositionOptions.DISABLED:

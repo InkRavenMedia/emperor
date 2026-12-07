@@ -1287,9 +1287,9 @@ WEIGHT_DECAY_WARMUP_BATCHES: Annotated[
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
 ] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions,
+    WeightNormalizationOptions | None,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
-] = WeightNormalizationOptions.DISABLED
+] = None
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
