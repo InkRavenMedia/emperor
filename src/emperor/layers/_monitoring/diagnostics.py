@@ -88,10 +88,7 @@ class _RecurrentDiagnostics:
     def calculate(
         observation: _RecurrentObservation,
     ) -> _RecurrentDiagnosticMetrics | None:
-        step_deltas = [
-            step_delta.detach().float().reshape(-1)
-            for step_delta in observation.step_deltas
-        ]
+        step_deltas = _flatten_observations(observation.step_deltas)
         if not step_deltas:
             return None
         step_delta_means = torch.stack(
@@ -101,12 +98,7 @@ class _RecurrentDiagnostics:
             [step_delta.max() for step_delta in step_deltas]
         ).max()
         gate_values = (
-            torch.cat(
-                [
-                    gate_value.detach().float().reshape(-1)
-                    for gate_value in observation.gate_values
-                ]
-            )
+            torch.cat(_flatten_observations(observation.gate_values))
             if observation.gate_values
             else None
         )
@@ -117,3 +109,7 @@ class _RecurrentDiagnostics:
             flattened_step_deltas=torch.cat(step_deltas),
             gate_values=gate_values,
         )
+
+
+def _flatten_observations(values: list[Tensor]) -> list[Tensor]:
+    return [value.detach().float().reshape(-1) for value in values]
