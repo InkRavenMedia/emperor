@@ -258,21 +258,27 @@ class LayerControllerMonitorCallback(Callback):
         ) -> None:
             if not self.__should_sample(pl_module):
                 return
-            if (
-                not inputs
-                or not torch.is_tensor(inputs[0])
-                or not torch.is_tensor(output)
-            ):
+            observed_values = self.__capture_input_output(inputs, output)
+            if observed_values is None:
                 return
+            input_values, output_values = observed_values
             context = _LayerDropoutTrackingContext(
                 pl_module=pl_module,
                 module_name=module_name,
-                input_values=inputs[0].detach().float(),
-                output_values=output.detach().float(),
+                input_values=input_values,
+                output_values=output_values,
             )
             self.__track_dropout_diagnostics(context)
 
         return log_dropout_output
+
+    @staticmethod
+    def __capture_input_output(
+        inputs: tuple[object, ...], output: object
+    ) -> tuple[Tensor, Tensor] | None:
+        if not inputs or not torch.is_tensor(inputs[0]) or not torch.is_tensor(output):
+            return None
+        return inputs[0].detach().float(), output.detach().float()
 
     def __track_dropout_diagnostics(
         self,
@@ -314,17 +320,15 @@ class LayerControllerMonitorCallback(Callback):
         ) -> None:
             if not self.__should_sample(pl_module):
                 return
-            if (
-                not inputs
-                or not torch.is_tensor(inputs[0])
-                or not torch.is_tensor(output)
-            ):
+            observed_values = self.__capture_input_output(inputs, output)
+            if observed_values is None:
                 return
+            input_values, output_values = observed_values
             context = _LayerNormTrackingContext(
                 pl_module=pl_module,
                 module_name=module_name,
-                input_values=inputs[0].detach().float(),
-                output_values=output.detach().float(),
+                input_values=input_values,
+                output_values=output_values,
             )
             self.__track_layer_norm_diagnostics(context)
 
