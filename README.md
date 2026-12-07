@@ -221,7 +221,7 @@ mise run experiment -- \
   --weight-decay-warmup-batches 5000 --weight-mixture-num-experts 24 \
   --weight-mixture-router-generator-stack-independent-flag true \
   --weight-mixture-router-generator-stack-num-layers 3 \
-  --weight-normalization-learnable-scale-flag false --weight-normalization-option DISABLED \
+  --weight-normalization-learnable-scale-flag false \
   --weight-normalization-position-option DISABLED --weight-option MatrixWeightsMixtureConfig \
   --weight-option-flag true
 ```
