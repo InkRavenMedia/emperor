@@ -150,26 +150,12 @@ class LayerGateValidator(ValidatorBase):
                 "Configured gate stacks must be tensor-only controllers and must "
                 "not depend on caller LayerState fields."
             )
-        if layer_config.gate_config is not None:
-            cls.validate_layer_gate_config(
-                layer_config.gate_config,
-                owner_name=f"{field_path}.layer_config.gate_config",
-            )
-        if cls.is_gate_config_active(layer_config.gate_config):
-            raise ValueError(
-                f"{field_path}.layer_config.gate_config must be inactive, "
-                "nested gates are not allowed"
-            )
-        if gate_model_config.shared_gate_config is not None:
-            cls.validate_layer_gate_config(
-                gate_model_config.shared_gate_config,
-                owner_name=f"{field_path}.shared_gate_config",
-            )
-        if cls.is_gate_config_active(gate_model_config.shared_gate_config):
-            raise ValueError(
-                f"{field_path}.shared_gate_config must be inactive, "
-                "nested gates are not allowed"
-            )
+        cls.__validate_nested_gate(
+            layer_config.gate_config, f"{field_path}.layer_config.gate_config"
+        )
+        cls.__validate_nested_gate(
+            gate_model_config.shared_gate_config, f"{field_path}.shared_gate_config"
+        )
         if layer_config.halting_config is not None:
             raise ValueError(
                 f"{field_path}.layer_config.halting_config must be None, "
@@ -179,6 +165,17 @@ class LayerGateValidator(ValidatorBase):
             raise ValueError(
                 f"{field_path}.shared_halting_config must be None, "
                 "halting is not allowed in gates"
+            )
+
+    @classmethod
+    def __validate_nested_gate(
+        cls, gate_config: GateConfig | None, field_path: str
+    ) -> None:
+        if gate_config is not None:
+            cls.validate_layer_gate_config(gate_config, owner_name=field_path)
+        if cls.is_gate_config_active(gate_config):
+            raise ValueError(
+                f"{field_path} must be inactive, nested gates are not allowed"
             )
 
     @classmethod
