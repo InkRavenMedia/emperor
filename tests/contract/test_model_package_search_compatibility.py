@@ -4,12 +4,14 @@ import argparse
 import unittest
 
 from emperor.augmentations.adaptive_parameters import (
+    BroadcastSumMaskConfig,
+    OuterProductMaskConfig,
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
 from model_runtime.inspection import configuration_schema, search_space_schema
 from model_runtime.packages import ConfigValueError, RuntimeDefaultsError
-from models.catalog import model_package
+from models.catalog import MODEL_CATALOG, model_package
 from models.config_overrides import (
     add_config_override_arguments,
     extract_config_overrides,
@@ -25,6 +27,31 @@ _MLP_MIXER_PACKAGES = (
 
 
 class ModelPackageSearchCompatibilityContractTests(unittest.TestCase):
+    def test_broadcast_sum_mask_is_selectable_where_outer_product_mask_is_available(
+        self,
+    ) -> None:
+        for package in MODEL_CATALOG.values():
+            spec = package.runtime_defaults_spec
+            if OuterProductMaskConfig not in spec.configuration_values():
+                continue
+            with self.subTest(package=package.catalog_key):
+                choices = {
+                    field.key: field.choices
+                    for field in configuration_schema(package).fields
+                    if "OuterProductMaskConfig" in field.choices
+                }
+                self.assertIn("ROW_MASK_OPTION", choices)
+                for key, available in choices.items():
+                    self.assertIn("BroadcastSumMaskConfig", available)
+                    self.assertIs(
+                        spec.parse_value(key, "BroadcastSumMaskConfig"),
+                        BroadcastSumMaskConfig,
+                    )
+                self.assertEqual(
+                    parse_search_set(package, "row_mask_option=BroadcastSumMaskConfig"),
+                    ("row_mask_option", [BroadcastSumMaskConfig]),
+                )
+
     def test_weight_normalization_has_nullable_method_and_retains_placement(
         self,
     ) -> None:

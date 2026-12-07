@@ -93,6 +93,19 @@ class OuterProductMaskConfig(AxisMaskConfig):
 
 
 @dataclass
+class BroadcastSumMaskConfig(AxisMaskConfig):
+    share_generator_flag: bool | None = optional_field(
+        "Use one generator for both axes. True requires square weights. "
+        "False or None uses separate generators."
+    )
+
+    def _registry_owner(self) -> type:
+        from .variants.broadcast_sum import BroadcastSumMask
+
+        return BroadcastSumMask
+
+
+@dataclass
 class DiagonalAxisMaskConfig(AxisMaskConfig):
     mask_transition_width: float | None = optional_field(
         "Smooth transition width for diagonal masking."

@@ -41,6 +41,7 @@ from emperor.augmentations.adaptive_parameters._grouping.options import (
 )
 from emperor.augmentations.adaptive_parameters._masks.config import (
     AxisMaskConfig,
+    BroadcastSumMaskConfig,
     DiagonalAxisMaskConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
@@ -136,6 +137,7 @@ __all__ = (
     "PerAxisScoreMaskConfig",
     "TopSliceAxisMaskConfig",
     "OuterProductMaskConfig",
+    "BroadcastSumMaskConfig",
     "DiagonalAxisMaskConfig",
     "BankExpansionFactorOptions",
     "MaskDimensionOptions",
