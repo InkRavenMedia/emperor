@@ -17,7 +17,11 @@ from emperor.augmentations.adaptive_parameters import (
     LinearDecayConfig,
     MeanGroupingConfig,
     MultiplicativeDecayConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
     WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )

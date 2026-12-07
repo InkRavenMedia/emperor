@@ -1,11 +1,23 @@
+import importlib
 import json
 import subprocess
 import sys
 import unittest
 
+from emperor.augmentations import adaptive_parameters
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.base import (
+    WeightNormalizationPolicy,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
+    WeightNormalizationPositionOptions,
 )
 
 EXPECTED_EXPORTS = (
@@ -82,6 +94,9 @@ expected_eager_modules = (
     "emperor.augmentations.adaptive_parameters._biases.config",
     "emperor.augmentations.adaptive_parameters._diagonals.config",
     "emperor.augmentations.adaptive_parameters._masks.config",
+    "emperor.augmentations.adaptive_parameters._normalization.base",
+    "emperor.augmentations.adaptive_parameters._normalization.config",
+    "emperor.augmentations.adaptive_parameters._normalization.options",
     "emperor.augmentations.adaptive_parameters._weights.config",
 )
 heavy_modules = (
@@ -240,6 +255,29 @@ print(json.dumps({
                 )
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn("ImportError", completed.stderr)
+
+    def test_normalization_exports_use_canonical_owners(self):
+        for owner in (
+            WeightNormalizationConfig,
+            WeightNormalizationPolicy,
+            WeightNormalizationOptions,
+            WeightNormalizationPositionOptions,
+        ):
+            self.assertIs(getattr(adaptive_parameters, owner.__name__), owner)
+
+        prefix = adaptive_parameters.__name__
+        with self.assertRaises(ModuleNotFoundError):
+            importlib.import_module(f"{prefix}._weights.normalization")
+        for module, name in (
+            ("_weights.config", "WeightNormalizationConfig"),
+            ("_weights.validation", "WeightNormalizationValidator"),
+            ("_options", "WeightNormalizationOptions"),
+            ("_options", "WeightNormalizationPositionOptions"),
+        ):
+            with self.subTest(module=module, name=name):
+                self.assertFalse(
+                    hasattr(importlib.import_module(f"{prefix}.{module}"), name)
+                )
 
     def test_configs_build_the_private_implementations(self):
         augmentation_config = AdaptiveParameterAugmentationConfig(

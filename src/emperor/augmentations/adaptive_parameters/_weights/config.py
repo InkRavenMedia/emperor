@@ -2,38 +2,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
+from emperor.augmentations.adaptive_parameters._normalization import (
+    config as normalization,
+)
 from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
     LowRankFactorSourceOptions,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.config import ConfigBase, optional_field
 
 if TYPE_CHECKING:
     from emperor.layers import LayerStackConfig
-
-
-@dataclass
-class WeightNormalizationConfig(ConfigBase):
-    generator_depth: int | None = optional_field(
-        "Required positive generator depth; scales are per depth before the depth sum."
-    )
-    normalization_option: WeightNormalizationOptions | None = optional_field(
-        "Required enabled weight normalization method; DISABLED is invalid."
-    )
-    normalization_position_option: WeightNormalizationPositionOptions | None = (
-        optional_field("Required normalization position, including explicit DISABLED.")
-    )
-    normalization_learnable_scale_flag: bool | None = optional_field(
-        "Required boolean controlling normalization scales and clamp limits; "
-        "must be False for AFTER_DEPTH_SUM."
-    )
-
-    def _registry_owner(self) -> type:
-        from .normalization import WeightNormalizationPolicy
-
-        return WeightNormalizationPolicy
 
 
 @dataclass
@@ -46,8 +25,10 @@ class DynamicWeightConfig(ConfigBase):
     model_config: "LayerStackConfig | None" = optional_field(
         "Internal generator network config."
     )
-    normalization_config: WeightNormalizationConfig | None = optional_field(
-        "Optional normalization policy config; None disables weight normalization."
+    normalization_config: normalization.WeightNormalizationConfig | None = (
+        optional_field(
+            "Optional normalization policy config; None disables weight normalization."
+        )
     )
     decay_config: DecayConfig | None = optional_field(
         "Optional decay config for the base parameter."

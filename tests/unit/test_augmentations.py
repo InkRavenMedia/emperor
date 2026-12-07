@@ -32,9 +32,6 @@ from emperor.augmentations.adaptive_parameters import (
     TopSliceAxisMaskConfig,
     WeightedBankDynamicBiasConfig,
     WeightInformedScoreAxisMaskConfig,
-    WeightNormalizationConfig,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -44,6 +41,13 @@ from emperor.augmentations.adaptive_parameters._diagonals.base import (
     DynamicDiagonalAbstract,
 )
 from emperor.augmentations.adaptive_parameters._masks.base import AxisMaskAbstract
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
+    WeightNormalizationPositionOptions,
+)
 from emperor.augmentations.adaptive_parameters._weights.base import (
     DynamicWeightAbstract,
 )

@@ -14,9 +14,6 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
     SoftWeightedBankDynamicWeightConfig,
-    WeightNormalizationConfig,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._biases.variants.additive import (
     AdditiveDynamicBias,
@@ -35,6 +32,13 @@ from emperor.augmentations.adaptive_parameters._monitoring.parameter_diagnostics
     _AdaptiveParameterDiagnosticFacts,
     _AdaptiveParameterObservation,
     _collect_parameter_metrics,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
+    WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
+    WeightNormalizationOptions,
+    WeightNormalizationPositionOptions,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,

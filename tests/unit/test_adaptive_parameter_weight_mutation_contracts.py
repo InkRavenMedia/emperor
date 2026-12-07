@@ -14,7 +14,11 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     OuterProductDynamicWeightConfig,
     SoftWeightedBankDynamicWeightConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.config import (
     WeightNormalizationConfig,
+)
+from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
