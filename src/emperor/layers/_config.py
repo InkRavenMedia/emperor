@@ -101,13 +101,14 @@ class LayerConfig(ConfigBase):
     def find_processing_linear_template(
         cls, config: ConfigBase
     ) -> "LinearLayerConfig | None":
-        first_linear = None
-        for template, is_expert in cls.__processing_templates(config):
-            if is_expert:
+        """Prefer the first expert template, falling back to the first processing linear."""
+        fallback_template = None
+        for template, inside_expert in cls.__processing_templates(config):
+            if inside_expert:
                 return template
-            if first_linear is None:
-                first_linear = template
-        return first_linear
+            if fallback_template is None:
+                fallback_template = template
+        return fallback_template
 
     @classmethod
     def __processing_templates(
