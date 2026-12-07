@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from emperor.datasets.image.classification import ImageNet32
 from emperor.datasets.text.language_modeling import OpenWebText
 from emperor.experiments import ExperimentTask
 from support.dataset_metadata import DATASET_TASKS
@@ -25,6 +26,8 @@ class DatasetDownloadIntegrationTests(unittest.TestCase):
             root = Path(temporary)
             for dataset_type, task in DATASET_TASKS.items():
                 with self.subTest(dataset=dataset_type.__name__, task=task.name):
+                    if dataset_type is ImageNet32:
+                        self.skipTest("ImageNet-32 requires manually extracted files")
                     if dataset_type is OpenWebText and not RUN_LARGE_DOWNLOAD_TESTS:
                         self.skipTest(
                             "set EMPEROR_RUN_LARGE_DATASET_DOWNLOAD_TESTS=1 "
