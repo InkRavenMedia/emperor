@@ -4,11 +4,11 @@ from dataclasses import dataclass
 
 from torch import Tensor
 
+from emperor.augmentations.adaptive_parameters._grouping.options import (
+    AdaptiveParameterInputOrderOptions,
+)
 from emperor.augmentations.adaptive_parameters._grouping.validation import (
     GroupingValidator,
-)
-from emperor.augmentations.adaptive_parameters._options import (
-    AdaptiveParameterInputOrderOptions,
 )
 
 

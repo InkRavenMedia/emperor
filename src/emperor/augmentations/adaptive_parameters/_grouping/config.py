@@ -2,11 +2,9 @@ from dataclasses import dataclass, replace
 
 from emperor._validation import current_recurrent_length
 from emperor.augmentations.adaptive_parameters._grouping.options import (
-    SummaryNormalizationOptions,
-)
-from emperor.augmentations.adaptive_parameters._options import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
+    SummaryNormalizationOptions,
 )
 from emperor.config import ConfigBase, optional_field
 

@@ -2,10 +2,12 @@ import torch
 from torch import Tensor
 
 from emperor.augmentations.adaptive_parameters._masks.config import AxisMaskConfig
+from emperor.augmentations.adaptive_parameters._masks.options import (
+    MaskDimensionOptions,
+)
 from emperor.augmentations.adaptive_parameters._masks.validation import (
     AxisMaskValidator,
 )
-from emperor.augmentations.adaptive_parameters._options import MaskDimensionOptions
 from emperor.layers import Layer, LayerStack, LayerStackConfig
 from emperor.nn import Module
 
