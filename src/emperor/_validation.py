@@ -111,9 +111,17 @@ def _adaptive_grouping_visits(
     config: object, *, root: str
 ) -> Iterator[_ConfigurationVisit]:
     for visit in _configuration_visits(config, root):
-        enabled = getattr(_config_validator(visit.config), "grouping_is_enabled", None)
-        if callable(enabled) and enabled(visit.config):
-            yield visit
+        candidate = visit.config
+        if "grouping_config" not in candidate.__dataclass_fields__:
+            continue
+        validate_grouping = getattr(
+            _config_validator(candidate), "validate_grouping_configuration", None
+        )
+        if callable(validate_grouping):
+            # Report local configuration errors before checking owner restrictions.
+            validate_grouping(candidate)
+            if candidate.grouping_config is not None:
+                yield visit
 
 
 def _adaptive_grouping_configs(
