@@ -192,8 +192,8 @@ class OutputOnlyBlockConfig(ConfigBase):
 
 class _GroupingProbeValidator:
     @staticmethod
-    def grouping_is_enabled(config) -> bool:
-        return config.grouping_enabled
+    def validate_grouping_configuration(config) -> None:
+        pass
 
 
 class _GroupingProbeOwner:
@@ -202,7 +202,7 @@ class _GroupingProbeOwner:
 
 @dataclass
 class GroupingProbeConfig(ConfigBase):
-    grouping_enabled: bool = False
+    grouping_config: str | None = None
     nested: object = optional_field("Nested grouping probe value.")
 
     def _registry_owner(self) -> type:
@@ -552,7 +552,7 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
         mapping["config_cycle"] = root
         mapping["mapping_cycle"] = mapping
         sequence.append(sequence)
-        sequence.append(GroupingProbeConfig(grouping_enabled=True))
+        sequence.append(GroupingProbeConfig(grouping_config="mean"))
 
         with self.assertRaises(ValueError) as error:
             _validate_no_grouping_with_context_controllers(

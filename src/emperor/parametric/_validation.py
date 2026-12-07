@@ -233,16 +233,14 @@ class ParametricLayerValidator(ValidatorBase):
                 "ParametricLayer does not support adaptive MatrixBiasMixtureConfig; "
                 "use its parametric bias_mixture_config instead."
             )
-        if augmentation_validator.grouping_is_enabled(
+        augmentation_validator.validate_grouping_configuration(
             model.adaptive_augmentation_config
-        ):
+        )
+        if model.adaptive_augmentation_config.grouping_config is not None:
             raise ValueError(
                 "ParametricLayer does not support adaptive parameter grouping: "
                 "its primary parameters are already generated per input row."
             )
-        augmentation_validator.validate_grouping_configuration(
-            model.adaptive_augmentation_config
-        )
         if model.bias_mixture_config is None:
             return
         if model.adaptive_augmentation_config.bias_config is not None:

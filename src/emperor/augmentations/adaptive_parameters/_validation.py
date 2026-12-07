@@ -461,13 +461,6 @@ class AdaptiveParameterAugmentationValidator(
             )
 
     @classmethod
-    def grouping_is_enabled(cls, config: "AdaptiveParameterAugmentationConfig") -> bool:
-        # Discovery validates only this local contract, before owner restrictions can
-        # obscure malformed grouping diagnostics. Dimension overrides are unresolved.
-        cls.validate_grouping_configuration(config)
-        return config.grouping_config is not None
-
-    @classmethod
     def validate_grouping_expert_input(cls, config, *, path: str) -> None:
         from emperor.augmentations.adaptive_parameters._options import (
             AdaptiveParameterGroupingScopeOptions,

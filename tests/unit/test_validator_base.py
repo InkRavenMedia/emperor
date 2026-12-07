@@ -40,8 +40,8 @@ class ValidatorWithOptionalFirst(ValidatorBase):
 
 class _GroupingProbeValidator:
     @staticmethod
-    def grouping_is_enabled(config) -> bool:
-        return config.grouping_enabled
+    def validate_grouping_configuration(config) -> None:
+        pass
 
 
 class _GroupingProbeOwner:
@@ -54,7 +54,7 @@ class _GroupingOwnerWithoutValidator:
 
 @dataclass
 class _GroupingProbeConfig(ConfigBase):
-    grouping_enabled: bool = False
+    grouping_config: str | None = None
     scope: str = ""
     nested: object = None
 
@@ -75,6 +75,7 @@ class _UnsupportedGroupingOwnerConfig(ConfigBase):
 
 @dataclass
 class _GroupingConfigWithoutValidator(ConfigBase):
+    grouping_config: str = "mean"
     nested: object = None
 
     def _registry_owner(self) -> type:
@@ -197,11 +198,11 @@ class TestValidatorBase(unittest.TestCase):
         self,
     ) -> None:
         first = _GroupingProbeConfig(
-            grouping_enabled=True,
+            grouping_config="mean",
             scope="sequence",
         )
         second = _GroupingProbeConfig(
-            grouping_enabled=True,
+            grouping_config="mean",
             scope="rows",
         )
         root = _GroupingProbeConfig()
@@ -241,7 +242,7 @@ class TestValidatorBase(unittest.TestCase):
     ) -> None:
         root = _GroupingProbeConfig(
             nested=[
-                _GroupingProbeConfig(grouping_enabled=True),
+                _GroupingProbeConfig(grouping_config="mean"),
                 _ExplodingGroupingConfig(),
             ]
         )
@@ -254,7 +255,7 @@ class TestValidatorBase(unittest.TestCase):
     def test_adaptive_grouping_discovery_tolerates_unsupported_registry_owners(
         self,
     ) -> None:
-        enabled = _GroupingProbeConfig(grouping_enabled=True)
+        enabled = _GroupingProbeConfig(grouping_config="mean")
         cases = (
             (
                 _UnsupportedGroupingOwnerConfig(nested=enabled),
