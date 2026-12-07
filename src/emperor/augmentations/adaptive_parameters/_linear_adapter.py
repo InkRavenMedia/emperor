@@ -56,15 +56,23 @@ class AdaptiveLinearLayer(LinearAbstract):
         self,
         X: Tensor,
     ) -> Tensor:
-        if (
+        if self.__is_batched_recurrent_input(X):
+            return self.__transform_batched_recurrent_input(X)
+        return self.__transform_rows(X)
+
+    def __is_batched_recurrent_input(self, X: object) -> bool:
+        return (
             isinstance(X, Tensor)
             and X.ndim > 2
             and current_recurrent_length() is not None
-        ):
-            return self.__transform_rows(X.reshape(-1, X.size(-1))).reshape(
-                *X.shape[:-1], self.output_dim
-            )
-        return self.__transform_rows(X)
+        )
+
+    def __transform_batched_recurrent_input(self, X: Tensor) -> Tensor:
+        input_feature_dim = X.size(-1)
+        input_rows = X.reshape(-1, input_feature_dim)
+        output_rows = self.__transform_rows(input_rows)
+        output_shape = (*X.shape[:-1], self.output_dim)
+        return output_rows.reshape(*output_shape)
 
     def __transform_rows(self, X: Tensor) -> Tensor:
         self.VALIDATOR.validate_input_is_2d(X)
