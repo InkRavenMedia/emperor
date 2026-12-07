@@ -3223,6 +3223,27 @@ class TestRecurrentLayer(unittest.TestCase):
         torch.testing.assert_close(stable_target_result.hidden, endpoint_result.hidden)
         self.assertEqual(model.block_model.model.call_count, 3)
 
+    def test_handoff_stops_reading_halting_state_at_the_target_depth(self):
+        model = self.recurrent_config(
+            dim=2,
+            max_steps=3,
+            initial_iterations=2,
+            no_gradient_transition_count=0,
+            forward_calls_before_iteration_increment=4,
+            smooth_iteration_growth_flag=True,
+            block_config=self.trainable_scale_block_config(dim=2, scale=0.5),
+        ).build()
+        model.recurrent_iteration_schedule.forward_call_progress.fill_(4)
+
+        def read_state_field(state, name):
+            if name == "all_items_halted":
+                self.assertLess(state.transition_index, model.max_steps)
+            return object.__getattribute__(state, name)
+
+        with patch.object(StandardRecurrentState, "__getattribute__", read_state_field):
+            model(LayerState(torch.ones(1, 2)))
+        self.assertEqual(len(model.block_model.model.grad_modes), model.max_steps)
+
     def test_full_gradient_smooth_growth_matches_one_nested_chain_oracle(self):
         dim = 2
         model = RecurrentLayer(

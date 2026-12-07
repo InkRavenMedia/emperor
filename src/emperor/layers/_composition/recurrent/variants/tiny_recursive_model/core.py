@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING
 
-import torch
 from torch import Tensor
 
 from emperor.layers._composition.recurrent.base import RecurrentCompositionAbstract
 from emperor.layers._composition.recurrent.runtime.handoff import RecurrentDepthHandoff
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
     RecurrentIterationSchedule,
+    gradient_context_for_step,
 )
 from emperor.layers._composition.recurrent.validation import (
     TinyRecursiveModelRecurrentValidator,
@@ -98,7 +97,7 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
         while self.__has_remaining_steps_and_active_items(recurrent_state):
             recurrent_state = self.__maybe_detach_recurrent_state(recurrent_state)
             tracks_gradients = self.__should_track_gradients(recurrent_state)
-            with self.__gradient_context_for_step(tracks_gradients):
+            with gradient_context_for_step(tracks_gradients):
                 recurrent_state = self.step(recurrent_state, tracks_gradients)
         output_state = self.step.finalize(recurrent_state)
         return self.__update_state_from_output(state, output_state)
@@ -135,13 +134,6 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
             recurrent_state.transition_index
             >= self.recurrent_iteration_schedule.no_gradient_transition_count
         )
-
-    def __gradient_context_for_step(
-        self, tracks_gradients: bool
-    ) -> AbstractContextManager[None]:
-        if tracks_gradients:
-            return nullcontext()
-        return torch.no_grad()
 
     def __update_state_from_output(
         self, state: LayerState, output_state: LayerState
