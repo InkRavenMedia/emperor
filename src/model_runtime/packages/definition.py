@@ -177,6 +177,7 @@ class ModelPackage:
                     "output_weight_mixture_scorer_num_layers",
                     "mask_ratio",
                     "mask_block_size",
+                    "mixed_image_sources",
                 )
                 if key.upper() in self.runtime_defaults_spec.supported_keys
             }

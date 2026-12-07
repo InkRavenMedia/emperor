@@ -29,6 +29,12 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 
+_DEFAULT_SOURCE_CLASSES = tuple(
+    (name, source.num_classes)
+    for name, source in MixedImageClassification.sources.items()
+)
+_DEFAULT_TEST_SOURCES = tuple(MixedImageClassification.sources)
+
 
 @dataclass
 class MixedImageClassifierConfig(ModelConfig):
@@ -36,6 +42,13 @@ class MixedImageClassifierConfig(ModelConfig):
 
     DEFAULT_NUM_EXPERTS: ClassVar[int] = 12
     DEFAULT_SCORER_NUM_LAYERS: ClassVar[int] = 1
+
+    source_classes: tuple[tuple[str, int], ...] = _DEFAULT_SOURCE_CLASSES
+    test_sources: tuple[str, ...] = _DEFAULT_TEST_SOURCES
+
+    @property
+    def source_names(self) -> tuple[str, ...]:
+        return tuple(name for name, _ in self.source_classes)
 
     @staticmethod
     def validate_bank_size(num_experts: int) -> None:
@@ -58,6 +71,8 @@ class MixedImageClassifierConfig(ModelConfig):
         num_experts: int = DEFAULT_NUM_EXPERTS,
         *,
         scorer_num_layers: int = DEFAULT_SCORER_NUM_LAYERS,
+        dataset: type[MixedImageClassification] = MixedImageClassification,
+        source_names: tuple[str, ...] | None = None,
     ) -> MixedImageClassifierConfig:
         cls.validate_bank_size(num_experts)
         cls.validate_scorer_depth(scorer_num_layers)
@@ -78,7 +93,10 @@ class MixedImageClassifierConfig(ModelConfig):
             raise ValueError(
                 "Mixed image classification requires an output projection."
             )
-        output_dim = MixedImageClassification.num_classes
+        sources = dataset.selected_sources(source_names)
+        output_dim = len(sources) + max(
+            source.num_classes for source in sources.values()
+        )
         template = LayerConfig.find_processing_linear_template(head)
         router_layer = LayerConfig(
             activation=ActivationOptions.DISABLED,
@@ -132,14 +150,19 @@ class MixedImageClassifierConfig(ModelConfig):
             experiment_config=replace(stages, **{field_name: output}),
         )
         return cls(
+            source_classes=tuple(
+                (name, source.num_classes) for name, source in sources.items()
+            ),
+            test_sources=tuple(
+                name for name in dataset.test_sources if name in sources
+            ),
             **{
                 field.name: getattr(backbone, field.name)
                 for field in fields(ModelConfig)
-            }
+            },
         )
 
 
-_SOURCES = MixedImageClassification.sources
 _ACCURACIES = ("dataset_accuracy", "class_accuracy", "pair_accuracy")
 _MixedBatch = tuple[Tensor, Tensor, Tensor]
 
@@ -147,7 +170,7 @@ _MixedBatch = tuple[Tensor, Tensor, Tensor]
 class MixedImageClassifier(LightningModule):
     """Predict the source dataset and local class from one shared image projection."""
 
-    dataset_logit_count = len(_SOURCES)
+    dataset_logit_count = len(_DEFAULT_SOURCE_CLASSES)
     local_class_logit_count = MixedImageClassification.num_classes - dataset_logit_count
     validation_macro_metrics = frozenset(
         ("validation/accuracy", *(f"validation/macro_{name}" for name in _ACCURACIES))
@@ -157,10 +180,18 @@ class MixedImageClassifier(LightningModule):
         super().__init__()
         self.encoder = encoder
         self.cfg = encoder.cfg
+        source_classes = _DEFAULT_SOURCE_CLASSES
+        self._test_sources = _DEFAULT_TEST_SOURCES
+        if isinstance(self.cfg, MixedImageClassifierConfig):
+            source_classes = self.cfg.source_classes
+            self._test_sources = self.cfg.test_sources
+        self._source_names = tuple(name for name, _ in source_classes)
+        self.dataset_logit_count = len(source_classes)
+        self.local_class_logit_count = max(count for _, count in source_classes)
         self._auxiliary_loss = AuxiliaryLoss("Mixed image classification")
         self.register_buffer(
             "_class_counts",
-            torch.tensor([source.num_classes for source in _SOURCES.values()]),
+            torch.tensor([count for _, count in source_classes]),
             persistent=False,
         )
         # Local accumulators stay outside DDP's buffer broadcast between batches.
@@ -176,7 +207,7 @@ class MixedImageClassifier(LightningModule):
 
     def _new_totals(self) -> Tensor:
         dtype = torch.float32 if self.device.type == "mps" else torch.float64
-        return torch.zeros(len(_SOURCES), 8, device=self.device, dtype=dtype)
+        return torch.zeros(self.dataset_logit_count, 8, device=self.device, dtype=dtype)
 
     def _step(self, batch: _MixedBatch, totals: Tensor) -> Tensor:
         images, dataset_ids, labels = batch
@@ -215,16 +246,16 @@ class MixedImageClassifier(LightningModule):
             totals.index_add_(0, dataset_ids, observations.to(totals.dtype))
         return dataset_losses.mean() + class_losses.mean() + auxiliary_loss
 
-    @staticmethod
-    def _metrics(totals: Tensor, stage: str) -> dict[str, float]:
+    def _metrics(self, totals: Tensor, stage: str) -> dict[str, float]:
         if torch.distributed.is_initialized():
             torch.distributed.all_reduce(totals)
         # Transfer once per logging interval, after combining all ranks.
         totals = totals.cpu()
         metrics = {}
         macro = dict.fromkeys(_ACCURACIES, 0.0)
+        expected_sources = self._test_sources if stage == "test" else self._source_names
         source_count = 0
-        for name, row in zip(_SOURCES, totals.tolist(), strict=True):
+        for name, row in zip(self._source_names, totals.tolist(), strict=True):
             (
                 count,
                 source_hits,
@@ -235,7 +266,7 @@ class MixedImageClassifier(LightningModule):
                 class_loss,
                 _,
             ) = row
-            if not count:
+            if not count or name not in expected_sources:
                 continue
             source_count += 1
             for metric, hits in zip(
@@ -245,7 +276,7 @@ class MixedImageClassifier(LightningModule):
                 metrics[f"{stage}/{name}/{metric}"] = accuracy
                 macro[metric] += accuracy
             metrics[f"{stage}/{name}/loss"] = (dataset_loss + class_loss) / count
-        if source_count == len(_SOURCES):
+        if source_count and source_count == len(expected_sources):
             for metric, total in macro.items():
                 metrics[f"{stage}/macro_{metric}"] = total / source_count
             metrics[f"{stage}/accuracy"] = metrics[f"{stage}/macro_pair_accuracy"]

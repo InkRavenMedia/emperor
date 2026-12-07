@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Sequence
 from itertools import islice, pairwise, zip_longest
+from typing import Any
 
 import torch
 from PIL import Image
@@ -111,6 +112,7 @@ class _MixedTrainLoader(DataLoader):
 class MixedImageClassification(JointImageClassificationWithSVHN):
     """Five shared source scores followed by 100 shared local-class scores."""
 
+    test_sources: tuple[str, ...] = tuple(JointImageClassificationWithSVHN.sources)
     _split_type = _MixedImages
     _sampler_type = _MixedBatchSampler
     _train_loader_type = _MixedTrainLoader
@@ -118,6 +120,59 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         len(JointImageClassificationWithSVHN.sources)
         + JointImageClassificationWithSVHN.num_classes
     )
+
+    def __init__(
+        self,
+        batch_size: int,
+        seed: int | None = None,
+        *,
+        source_names: tuple[str, ...] | None = None,
+    ) -> None:
+        self.sources = self.selected_sources(source_names)
+        self.test_sources = tuple(
+            name for name in self.test_sources if name in self.sources
+        )
+        self.num_classes = len(self.sources) + max(
+            source.num_classes for source in self.sources.values()
+        )
+        super().__init__(batch_size, seed)
+
+    @classmethod
+    def selected_sources(cls, source_names: tuple[str, ...] | None) -> dict[str, type]:
+        if source_names is None:
+            return dict(cls.sources)
+        if not source_names:
+            raise ValueError("Select at least one mixed image source.")
+        requested = set(source_names)
+        if len(requested) != len(source_names):
+            raise ValueError("Mixed image source names must not contain duplicates.")
+        unknown = requested.difference(cls.sources)
+        if unknown:
+            raise ValueError(
+                f"Unknown mixed image sources {', '.join(sorted(unknown))}. "
+                f"Choose from {', '.join(cls.sources)}."
+            )
+        return {
+            name: source for name, source in cls.sources.items() if name in requested
+        }
+
+    def _supported_stages(self) -> frozenset[str]:
+        stages = super()._supported_stages()
+        return stages if self.test_sources else stages.difference(("test",))
+
+    def state_dict(self) -> dict[str, Any]:
+        return {**super().state_dict(), "source_names": tuple(self.sources)}
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        if "source_names" in state_dict or "run_seed" in state_dict:
+            saved_sources = state_dict.get("source_names", tuple(type(self).sources))
+            active_sources = tuple(self.sources)
+            if saved_sources != active_sources:
+                raise ValueError(
+                    f"Mixed image checkpoint sources {saved_sources!r} do not match "
+                    f"the selected sources {active_sources!r}."
+                )
+        super().load_state_dict(state_dict)
 
     @staticmethod
     def preprocess_image(image: Image.Image) -> Tensor:

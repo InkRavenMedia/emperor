@@ -151,6 +151,7 @@ _run = Section(("Run",))
 DATA_NUM_WORKERS: Annotated[int, _run] = 4
 RUN_TEST_AFTER_FIT: Annotated[bool, _run] = True
 SEED: Annotated[int | None, _run] = None
+MIXED_IMAGE_SOURCES: Annotated[str | None, _run] = None
 
 _callback = Section(("Callback",))
 CALLBACK_EARLY_STOPPING_PATIENCE: Annotated[int, _callback] = 0
