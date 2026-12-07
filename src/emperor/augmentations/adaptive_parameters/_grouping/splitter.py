@@ -35,6 +35,30 @@ class GroupSplitter:
         return self.__split_by_group_count(canonical, input_order)
 
     def split_balanced_groups(self, input_rows: Tensor, length: int) -> GroupPlan:
+        canonical, input_order = self.__prepare_balanced_group_input(input_rows, length)
+        batch_size, token_count, feature_dim = canonical.shape
+        groups_per_sequence = min(token_count, self.group_count)
+        member_positions, sequence_valid_members = self.__balanced_member_layout(
+            token_count, groups_per_sequence, canonical.device
+        )
+        grouped_members = canonical[:, member_positions].masked_fill(
+            ~sequence_valid_members[..., None], 0
+        )
+        context_count = batch_size * groups_per_sequence
+        grouped_members = grouped_members.reshape(context_count, -1, feature_dim)
+        valid_members = sequence_valid_members.expand(batch_size, -1, -1).reshape(
+            context_count, -1
+        )
+        return GroupPlan(
+            grouped_members=grouped_members,
+            valid_members=valid_members,
+            canonical_shape=(batch_size, token_count),
+            input_order=input_order,
+        )
+
+    def __prepare_balanced_group_input(
+        self, input_rows: Tensor, length: int
+    ) -> tuple[Tensor, AdaptiveParameterInputOrderOptions]:
         sequence_length = None
         if self.scope is AdaptiveParameterGroupingScopeOptions.SEQUENCE:
             sequence_length = length
@@ -42,25 +66,24 @@ class GroupSplitter:
             replace(self.cfg, sequence_length=sequence_length, group_count=1)
         )
         self.VALIDATOR.validate_flat_input(input_rows, layout.cfg)
-        tokens, order = layout.__prepare_grouping_input(input_rows)
-        batch_size, token_count, width = tokens.shape
-        groups = min(token_count, self.group_count)
-        quotient, remainder = divmod(token_count, groups)
-        group = torch.arange(groups, device=tokens.device)
-        sizes = quotient + (group < remainder)
-        starts = sizes.cumsum(0) - sizes
-        offsets = torch.arange(quotient + bool(remainder), device=tokens.device)
-        valid = offsets < sizes[:, None]
-        positions = (starts[:, None] + offsets).clamp_max(token_count - 1)
-        members = tokens[:, positions].masked_fill(~valid[..., None], 0)
-        return GroupPlan(
-            grouped_members=members.reshape(batch_size * groups, -1, width),
-            valid_members=valid.expand(batch_size, -1, -1).reshape(
-                batch_size * groups, -1
-            ),
-            canonical_shape=(batch_size, token_count),
-            input_order=order,
+        return layout.__prepare_grouping_input(input_rows)
+
+    @staticmethod
+    def __balanced_member_layout(
+        token_count: int, groups_per_sequence: int, device: torch.device
+    ) -> tuple[Tensor, Tensor]:
+        members_per_group, larger_group_count = divmod(token_count, groups_per_sequence)
+        group_indices = torch.arange(groups_per_sequence, device=device)
+        group_sizes = members_per_group + (group_indices < larger_group_count)
+        group_starts = group_sizes.cumsum(0) - group_sizes
+        member_offsets = torch.arange(
+            members_per_group + bool(larger_group_count), device=device
         )
+        valid_members = member_offsets < group_sizes[:, None]
+        member_positions = (group_starts[:, None] + member_offsets).clamp_max(
+            token_count - 1
+        )
+        return member_positions, valid_members
 
     def __prepare_grouping_input(
         self, input_rows: Tensor
