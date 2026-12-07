@@ -1,4 +1,5 @@
 from emperor.datasets.image.classification import (
+    STL10,
     Cifar10,
     Cifar100,
     FashionMNIST,
@@ -7,6 +8,7 @@ from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
     MixedImageClassification,
     Mnist,
+    STL10Unlabeled,
 )
 from emperor.experiments import ExperimentTask
 from model_runtime.packages.datasets import masked_image_datasets
@@ -19,11 +21,16 @@ DATASET_OPTIONS_BY_TASK: dict[ExperimentTask, list[type]] = {
         Cifar10,
         Cifar100,
         ImageNet32,
+        STL10,
     ],
     ExperimentTask.JOINT_IMAGE_CLASSIFICATION: [
         JointImageClassificationWithSVHN,
         JointImageClassification,
     ],
     ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [MixedImageClassification],
-    ExperimentTask.MASKED_IMAGE_PRETRAINING: [*masked_image_datasets(), ImageNet32],
+    ExperimentTask.MASKED_IMAGE_PRETRAINING: [
+        *masked_image_datasets(),
+        ImageNet32,
+        STL10Unlabeled,
+    ],
 }

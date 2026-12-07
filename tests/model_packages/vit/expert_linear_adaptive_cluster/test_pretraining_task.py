@@ -1,9 +1,11 @@
 import pytest
 
 from emperor.datasets.image.classification import (
+    STL10,
     ImageNet32,
     MixedImageClassification,
     Mnist,
+    STL10Unlabeled,
 )
 from emperor.experiments import ExperimentTask
 from emperor.experiments.classifier import MixedImageClassifierConfig
@@ -44,6 +46,31 @@ def test_imagenet32_is_opt_in_for_classification_and_masked_pretraining():
         pretrainer.image_width,
     ) == (3, 32, 32)
     assert pretrainer.experiment_config.output_config is None
+
+
+def test_stl10_selects_labeled_and_unlabeled_data_by_task():
+    classification = ExperimentTask.IMAGE_CLASSIFICATION
+    assert PACKAGE.resolve_dataset("stl10", classification) is STL10
+    assert PACKAGE.resolve_dataset("stl10-unlabeled", PRETRAIN) is STL10Unlabeled
+    with pytest.raises(ValueError, match="Unknown dataset"):
+        PACKAGE.resolve_dataset("stl10-unlabeled", classification)
+    with pytest.raises(ValueError, match="Unknown dataset"):
+        PACKAGE.resolve_dataset("stl10", PRETRAIN)
+
+    classifier = PACKAGE.build_configuration(
+        dataset=STL10, experiment_task=classification
+    )
+    assert classifier.input_dim == 3 * 32 * 32
+    assert classifier.output_dim == 10
+    pretrainer = PACKAGE.build_configuration(
+        dataset=STL10Unlabeled, experiment_task=PRETRAIN
+    )
+    assert isinstance(pretrainer, MaskedImageModelConfig)
+    assert (
+        pretrainer.image_channels,
+        pretrainer.image_height,
+        pretrainer.image_width,
+    ) == (3, 32, 32)
 
 
 def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(

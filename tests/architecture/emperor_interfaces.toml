@@ -283,8 +283,8 @@ owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.
 [[interfaces]]
 module = "emperor.datasets.image.classification"
 kind = "runtime"
-exports = ["Mnist", "FashionMNIST", "Cifar10", "Cifar100", "ImageNet32", "JointImageBatch", "JointImageClassification", "JointImageClassificationWithSVHN", "MixedImageClassification"]
-owners = ["emperor.datasets.image.classification._mnist", "emperor.datasets.image.classification._fashion_mnist", "emperor.datasets.image.classification._cifar_10", "emperor.datasets.image.classification._cifar_100", "emperor.datasets.image.classification._imagenet32", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._mixed"]
+exports = ["Mnist", "FashionMNIST", "Cifar10", "Cifar100", "ImageNet32", "STL10", "STL10Unlabeled", "JointImageBatch", "JointImageClassification", "JointImageClassificationWithSVHN", "MixedImageClassification"]
+owners = ["emperor.datasets.image.classification._mnist", "emperor.datasets.image.classification._fashion_mnist", "emperor.datasets.image.classification._cifar_10", "emperor.datasets.image.classification._cifar_100", "emperor.datasets.image.classification._imagenet32", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._mixed"]
 
 [[interfaces]]
 module = "emperor.datasets.text.bert_pretraining"

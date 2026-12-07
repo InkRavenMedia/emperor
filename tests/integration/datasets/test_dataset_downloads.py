@@ -46,7 +46,12 @@ class DatasetDownloadIntegrationTests(unittest.TestCase):
         elif task == ExperimentTask.TEXT_TRANSLATION:
             kwargs.update(root=root, num_workers=0)
         dataset = dataset_type(**kwargs)
-        if task == ExperimentTask.IMAGE_CLASSIFICATION:
+        if task in {
+            ExperimentTask.IMAGE_CLASSIFICATION,
+            ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
+            ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+            ExperimentTask.MASKED_IMAGE_PRETRAINING,
+        }:
             dataset.root = str(root)
             dataset.num_workers = 0
         return dataset

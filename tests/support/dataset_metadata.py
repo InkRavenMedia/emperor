@@ -16,6 +16,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from emperor.datasets.image.classification import (
+    STL10,
     Cifar10,
     Cifar100,
     FashionMNIST,
@@ -24,6 +25,7 @@ from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
     MixedImageClassification,
     Mnist,
+    STL10Unlabeled,
 )
 from emperor.datasets.text.bert_pretraining import (
     PennTreebankBertPretraining,
@@ -79,6 +81,8 @@ DATASET_TASKS = {
     Cifar10: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar100: ExperimentTask.IMAGE_CLASSIFICATION,
     ImageNet32: ExperimentTask.IMAGE_CLASSIFICATION,
+    STL10: ExperimentTask.IMAGE_CLASSIFICATION,
+    STL10Unlabeled: ExperimentTask.MASKED_IMAGE_PRETRAINING,
     PennTreebankBertPretraining: ExperimentTask.BERT_PRETRAINING,
     WikiText2BertPretraining: ExperimentTask.BERT_PRETRAINING,
     WikiText103BertHierarchical: ExperimentTask.BERT_PRETRAINING,
@@ -118,6 +122,12 @@ class _Multi30kFile:
         return self.filename.removesuffix(".gz")
 
 
+_STL10_SPEC = _VisionSpec(
+    "emperor.datasets.image.classification._stl10.datasets.STL10",
+    "RGB",
+    (96, 96),
+    10,
+)
 _VISION_SPECS = {
     Mnist: _VisionSpec(
         "emperor.datasets.image.classification._mnist.datasets.MNIST",
@@ -143,6 +153,8 @@ _VISION_SPECS = {
         (32, 32),
         100,
     ),
+    STL10: _STL10_SPEC,
+    STL10Unlabeled: _STL10_SPEC,
     JointImageClassificationWithSVHN.sources["svhn"]: _VisionSpec(
         "emperor.datasets.image.classification._svhn.datasets.SVHN",
         "RGB",
@@ -166,7 +178,9 @@ class _OfflineVisionDataset(Dataset):
         self.train = self.split == "train"
         self.transform = transform
         self.spec = spec
-        self.length = {"train": 40, "test": 12, "extra": 23}[self.split]
+        self.length = {"train": 40, "test": 12, "extra": 23, "unlabeled": 50}[
+            self.split
+        ]
 
     def __len__(self) -> int:
         return self.length
@@ -177,7 +191,7 @@ class _OfflineVisionDataset(Dataset):
         image = Image.new(self.spec.mode, self.spec.size, color=color)
         if self.transform is not None:
             image = self.transform(image)
-        return image, index % self.spec.num_classes
+        return image, -1 if self.split == "unlabeled" else index % self.spec.num_classes
 
 
 @dataclass
