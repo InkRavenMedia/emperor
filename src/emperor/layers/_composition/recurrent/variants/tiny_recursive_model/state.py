@@ -9,11 +9,10 @@ from emperor.layers._composition.recurrent.state import (
     RecurrentState,
     append_auxiliary_loss,
 )
-from emperor.layers._state import are_all_items_halted
+from emperor.layers._state import LayerState, are_all_items_halted
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
-    from emperor.layers._state import LayerState
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -29,14 +28,7 @@ class TinyRecursiveModelState(RecurrentState):
 
     @property
     def branch_loss(self) -> Tensor | None:
-        accumulated_loss = self.initial_loss
-        for auxiliary_loss in self.auxiliary_losses:
-            accumulated_loss = (
-                auxiliary_loss
-                if accumulated_loss is None
-                else accumulated_loss + auxiliary_loss
-            )
-        return accumulated_loss
+        return LayerState.sum_losses(self.initial_loss, *self.auxiliary_losses)
 
     def next_state_from_output(
         self,
