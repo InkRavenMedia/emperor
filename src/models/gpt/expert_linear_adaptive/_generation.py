@@ -57,8 +57,7 @@ class AdaptiveGeneratorStackSource:
 
 @dataclass(frozen=True)
 class WeightGenerationOptions:
-    input_factor_source: LowRankFactorSourceOptions | None = None
-    output_factor_source: LowRankFactorSourceOptions | None = None
+    factor_source: LowRankFactorSourceOptions | None = None
     mixture_num_experts: int | None = None
     input_factor_generator_stack: AdaptiveGeneratorStackSource | None = None
     output_factor_generator_stack: AdaptiveGeneratorStackSource | None = None
@@ -80,8 +79,7 @@ class MixtureGenerationConfig:
 
 @dataclass(frozen=True, slots=True)
 class WeightGenerationConfig:
-    input_factor_source: LowRankFactorSourceOptions | None = None
-    output_factor_source: LowRankFactorSourceOptions | None = None
+    factor_source: LowRankFactorSourceOptions | None = None
     input_factor_model_config: LayerStackConfig | None = None
     output_factor_model_config: LayerStackConfig | None = None
     coefficient_model_config: LayerStackConfig | None = None

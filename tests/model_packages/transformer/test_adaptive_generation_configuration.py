@@ -26,8 +26,8 @@ def test_transformer_generation_options_preserve_path_precedence(package_name):
     package = model_package(package_name)
     overrides = dict(
         weight_option=DiagonallyModulatedLowRankDynamicWeightConfig,
-        weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
-        encoder_ff_adaptive_weight_output_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+        weight_factor_source=LowRankFactorSourceOptions.GENERATED,
+        encoder_ff_adaptive_weight_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         encoder_ff_adaptive_bias_option=MatrixBiasMixtureConfig,
         encoder_ff_adaptive_bias_mixture_num_experts=3,
         encoder_ff_adaptive_weight_coefficient_generator_stack_independent_flag=True,
@@ -35,13 +35,10 @@ def test_transformer_generation_options_preserve_path_precedence(package_name):
     )
     runtime = package.bind_runtime_defaults(overrides)
     options = runtime.encoder_feed_forward_adaptive_options
+    assert options.weight_factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER
     assert (
-        options.weight_input_factor_source
-        is LowRankFactorSourceOptions.SHARED_PARAMETER
-    )
-    assert (
-        options.weight_output_factor_source
-        is LowRankFactorSourceOptions.SHARED_PARAMETER
+        runtime.decoder_feed_forward_adaptive_options.weight_factor_source
+        is LowRankFactorSourceOptions.GENERATED
     )
     assert options.bias_mixture_num_experts == 3
     assert options.weight_coefficient_generator_stack_options.hidden_dim == 5
@@ -55,7 +52,7 @@ def test_transformer_generation_options_preserve_path_precedence(package_name):
         BroadcastSumDynamicWeightConfig,
     ],
 )
-def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
+def test_linear_package_builds_bank_and_learned_factors_from_scalars(
     weight_option,
 ):
     from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
@@ -85,7 +82,7 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
             bias_decay_option=MultiplicativeDecayConfig,
             bias_decay_rate=0.5,
             bias_decay_warmup_batches=1,
-            weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+            weight_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
             bias_option=MatrixBiasMixtureConfig,
             bias_option_flag=True,
             bias_mixture_num_experts=3,
@@ -116,7 +113,10 @@ def test_linear_package_builds_bank_and_mixed_factor_sources_from_scalars(
             continue
         weights = layer.adaptive_behaviour.weight_model
         if weight_option is DiagonallyModulatedLowRankDynamicWeightConfig:
-            assert weights.input_factor is not None and weights.output_factor is None
+            assert weights.factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER
+            assert (
+                weights.input_factor is not None and weights.output_factor is not None
+            )
             assert weights.coefficient_model.hidden_dim == 5
             assert weights.coefficient_model.output_dim == weights.rank
         biases = layer.adaptive_behaviour.bias_model
@@ -180,7 +180,7 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
             else None
         ),
         weight_mixture_num_experts=3,
-        weight_input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+        weight_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         bias_option=MatrixBiasMixtureConfig,
         bias_option_flag=True,
         bias_mixture_num_experts=2,
@@ -243,7 +243,7 @@ def test_transformer_generators_build_forward_backward_inspection(key, weight_op
     )
     schema = {field.key: field for field in configuration_schema(package).fields}
     for field, value in [
-        ("WEIGHT_INPUT_FACTOR_SOURCE", LowRankFactorSourceOptions.SHARED_PARAMETER),
+        ("WEIGHT_FACTOR_SOURCE", LowRankFactorSourceOptions.SHARED_PARAMETER),
         ("BIAS_OPTION", MatrixBiasMixtureConfig),
     ]:
         encoded = serialize_config_value(value)

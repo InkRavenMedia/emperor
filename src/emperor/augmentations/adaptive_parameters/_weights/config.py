@@ -84,11 +84,9 @@ class LowRankDynamicWeightConfig(DynamicWeightConfig):
 
 @dataclass
 class DiagonallyModulatedLowRankDynamicWeightConfig(LowRankDynamicWeightConfig):
-    input_factor_source: LowRankFactorSourceOptions | None = optional_field(
-        "Source of U rank components. None selects GENERATED."
-    )
-    output_factor_source: LowRankFactorSourceOptions | None = optional_field(
-        "Source of V rank components. None selects GENERATED."
+    factor_source: LowRankFactorSourceOptions | None = optional_field(
+        "Required source for both rank factors. GENERATED uses generators. "
+        "SHARED_PARAMETER learns both factors directly."
     )
     input_factor_model_config: "LayerStackConfig | None" = optional_field(
         "Generator config for U or the shared generator. Invalid for SHARED_PARAMETER."
@@ -97,7 +95,7 @@ class DiagonallyModulatedLowRankDynamicWeightConfig(LowRankDynamicWeightConfig):
         "Generator config for V or the shared generator. Invalid for SHARED_PARAMETER."
     )
     coefficient_model_config: "LayerStackConfig | None" = optional_field(
-        "Rank coefficient trunk; None inherits model_config."
+        "Required model config for the rank coefficients with an explicit hidden_dim."
     )
 
     def _registry_owner(self) -> type:

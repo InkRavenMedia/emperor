@@ -100,6 +100,7 @@ class BoundaryModelConfigFactory:
                 options.weight_normalization_position_option
             ),
             bank_expansion_factor=options.weight_bank_expansion_factor,
+            shared_model_config=self.shared_adaptive_generator_stack_config,
         )
         bias_generation = (
             build_mixture_generation_config(

@@ -34,12 +34,13 @@ def build_weight_config(
     normalization_position_option: WeightNormalizationPositionOptions,
     bank_expansion_factor: BankExpansionFactorOptions,
     model_config: LayerStackConfig | None = None,
+    shared_model_config: LayerStackConfig | None = None,
 ) -> DynamicWeightConfig | None:
     if (
         weight_option is DiagonallyModulatedLowRankDynamicWeightConfig
         and generation is None
     ):
-        raise KeyError("input_factor_source")
+        raise KeyError("factor_source")
     return _adaptive_parameters.build_weight_config(
         weight_option,
         generation=generation,
@@ -53,4 +54,5 @@ def build_weight_config(
         normalization_position_option=normalization_position_option,
         bank_expansion_factor=bank_expansion_factor,
         model_config=model_config,
+        shared_model_config=shared_model_config,
     )

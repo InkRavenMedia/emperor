@@ -319,12 +319,7 @@ def adaptive_options_from_config(
     config_module: ModuleType,
     prefix: str,
 ) -> AdaptiveParameterOptions:
-    weight_input_factor_source = getattr(
-        config_module, f"{prefix}_WEIGHT_INPUT_FACTOR_SOURCE"
-    )
-    weight_output_factor_source = getattr(
-        config_module, f"{prefix}_WEIGHT_OUTPUT_FACTOR_SOURCE"
-    )
+    weight_factor_source = getattr(config_module, f"{prefix}_WEIGHT_FACTOR_SOURCE")
     weight_mixture_num_experts = getattr(
         config_module, f"{prefix}_WEIGHT_MIXTURE_NUM_EXPERTS"
     )
@@ -354,8 +349,7 @@ def adaptive_options_from_config(
         prefix=prefix,
     )
     return AdaptiveParameterOptions(
-        weight_input_factor_source=weight_input_factor_source,
-        weight_output_factor_source=weight_output_factor_source,
+        weight_factor_source=weight_factor_source,
         weight_mixture_num_experts=weight_mixture_num_experts,
         bias_mixture_num_experts=bias_mixture_num_experts,
         weight_input_factor_generator_stack_options=weight_input_factor_generator_stack_options,

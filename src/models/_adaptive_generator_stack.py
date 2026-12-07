@@ -157,8 +157,7 @@ _GenerationCo = TypeVar("_GenerationCo", covariant=True)
 
 
 class _FactorSources(Protocol[_SourceCo]):
-    input_factor_source: Final[LowRankFactorSourceOptions | None]
-    output_factor_source: Final[LowRankFactorSourceOptions | None]
+    factor_source: Final[LowRankFactorSourceOptions | None]
     input_factor_generator_stack: Final[_SourceCo | None]
     output_factor_generator_stack: Final[_SourceCo | None]
     coefficient_generator_stack: Final[_SourceCo | None]
@@ -168,8 +167,7 @@ class _BuildFactors(Protocol[_GenerationCo]):
     def __call__(
         self,
         *,
-        input_factor_source: LowRankFactorSourceOptions | None,
-        output_factor_source: LowRankFactorSourceOptions | None,
+        factor_source: LowRankFactorSourceOptions | None,
         input_factor_model_config: LayerStackConfig | None,
         output_factor_model_config: LayerStackConfig | None,
         coefficient_model_config: LayerStackConfig | None,
@@ -185,8 +183,7 @@ def build_factor_generation(
     output_factor = build_stack(options.output_factor_generator_stack)
     coefficient = build_stack(options.coefficient_generator_stack)
     return result_type(
-        input_factor_source=options.input_factor_source,
-        output_factor_source=options.output_factor_source,
+        factor_source=options.factor_source,
         input_factor_model_config=input_factor,
         output_factor_model_config=output_factor,
         coefficient_model_config=coefficient,
@@ -230,8 +227,7 @@ class _BuildWeight(Protocol[_GenerationCo]):
     def __call__(
         self,
         *,
-        input_factor_source: LowRankFactorSourceOptions | None = ...,
-        output_factor_source: LowRankFactorSourceOptions | None = ...,
+        factor_source: LowRankFactorSourceOptions | None = ...,
         input_factor_model_config: LayerStackConfig | None = ...,
         output_factor_model_config: LayerStackConfig | None = ...,
         coefficient_model_config: LayerStackConfig | None = ...,

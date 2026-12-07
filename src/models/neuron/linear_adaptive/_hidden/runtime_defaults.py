@@ -363,8 +363,7 @@ def _resolve_generation(
                 f"{name}_generator_stack_dropout_probability", stack.dropout_probability
             )
     return AdaptiveGenerationOptions(
-        weight_input_factor_source=values.weight_input_factor_source,
-        weight_output_factor_source=values.weight_output_factor_source,
+        weight_factor_source=values.weight_factor_source,
         weight_mixture_num_experts=values.weight_mixture_num_experts,
         bias_mixture_num_experts=values.bias_mixture_num_experts,
         weight_input_factor_generator_stack=_generator_stack(

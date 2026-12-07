@@ -14,7 +14,7 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.layers import ActivationOptions
+from emperor.layers import ActivationOptions, LayerStackConfig
 from models._adaptive_generator_stack import (
     GeneratorStackSource,
     MixtureGenerationSettings,
@@ -95,11 +95,11 @@ class AdaptiveAugmentationFactory:
         diagonal: DiagonalOptions,
         mask: MaskOptions,
     ) -> AdaptiveParameterAugmentationConfig:
-        weight_config = self.__build_weight_config(weight)
+        model_config = self.generators.build_shared_config()
+        weight_config = self.__build_weight_config(weight, model_config)
         bias_config = self.__build_bias_config(bias)
         diagonal_config = self.__build_diagonal_config(diagonal)
         mask_config = self.__build_mask_config(mask)
-        model_config = self.generators.build_shared_config()
         return AdaptiveParameterAugmentationConfig(
             grouping_config=grouping,
             weight_config=weight_config,
@@ -110,7 +110,7 @@ class AdaptiveAugmentationFactory:
         )
 
     def __build_weight_config(
-        self, options: WeightOptions
+        self, options: WeightOptions, shared_model_config: LayerStackConfig
     ) -> DynamicWeightConfig | None:
         weight_option = resolve_enabled_adaptive_parameter_option(
             option_flag=options.option_flag,
@@ -144,6 +144,7 @@ class AdaptiveAugmentationFactory:
             normalization_position_option=(options.normalization_position_option),
             bank_expansion_factor=(options.bank_expansion_factor),
             model_config=model_config,
+            shared_model_config=shared_model_config,
         )
         return weight_config
 

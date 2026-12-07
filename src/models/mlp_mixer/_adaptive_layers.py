@@ -40,8 +40,7 @@ from ._control_options import StackOptions
 
 
 class _Settings(AdaptiveSettings, Protocol):
-    weight_input_factor_source: Final[LowRankFactorSourceOptions | None]
-    weight_output_factor_source: Final[LowRankFactorSourceOptions | None]
+    weight_factor_source: Final[LowRankFactorSourceOptions | None]
     weight_mixture_num_experts: Final[int | None]
     bias_mixture_num_experts: Final[int | None]
 
@@ -67,9 +66,9 @@ class AdaptiveLayerFactory:
             self._runtime, grouping_prefix
         )
         diagonal = self.__diagonal()
-        weight = self.__weight()
-        mask = self.__mask()
         generator = self._build_generator(self._options.generator_stack)
+        weight = self.__weight(generator)
+        mask = self.__mask()
         augmentation = AdaptiveParameterAugmentationConfig(
             grouping_config=grouping,
             diagonal_config=diagonal,
@@ -91,7 +90,9 @@ class AdaptiveLayerFactory:
             return None
         return self._build_generator(options)
 
-    def __weight(self) -> DynamicWeightConfig | None:
+    def __weight(
+        self, shared_model_config: LayerStackConfig
+    ) -> DynamicWeightConfig | None:
         options = self._options.weight
         if not options.enabled:
             return None
@@ -116,6 +117,7 @@ class AdaptiveLayerFactory:
             normalization_position_option=options.normalization_position_option,
             bank_expansion_factor=options.bank_expansion_factor,
             model_config=generator,
+            shared_model_config=shared_model_config,
         )
 
     def __weight_generation(
@@ -144,8 +146,7 @@ class AdaptiveLayerFactory:
             weight_coefficient_generator_stack_source(runtime), defaults
         )
         return WeightGeneration(
-            input_factor_source=runtime.weight_input_factor_source,
-            output_factor_source=runtime.weight_output_factor_source,
+            factor_source=runtime.weight_factor_source,
             input_factor_model_config=input_factor,
             output_factor_model_config=output_factor,
             coefficient_model_config=coefficient,

@@ -964,19 +964,10 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
         self, reader: RuntimeOverrideReader, prefix: str = ""
     ) -> GenerationValues:
         return self.generation_values_type(
-            weight_input_factor_source=reader.read(
+            weight_factor_source=reader.read(
                 self._optional_enum_field(
-                    f"{prefix}weight_input_factor_source",
-                    getattr(self.config, f"{prefix.upper()}WEIGHT_INPUT_FACTOR_SOURCE"),
-                    LowRankFactorSourceOptions,
-                )
-            ),
-            weight_output_factor_source=reader.read(
-                self._optional_enum_field(
-                    f"{prefix}weight_output_factor_source",
-                    getattr(
-                        self.config, f"{prefix.upper()}WEIGHT_OUTPUT_FACTOR_SOURCE"
-                    ),
+                    f"{prefix}weight_factor_source",
+                    getattr(self.config, f"{prefix.upper()}WEIGHT_FACTOR_SOURCE"),
                     LowRankFactorSourceOptions,
                 )
             ),

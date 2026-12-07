@@ -2,6 +2,7 @@
 
 from emperor.augmentations.adaptive_parameters import (
     DiagonallyModulatedLowRankDynamicWeightConfig,
+    LowRankFactorSourceOptions,
     WeightNormalizationConfig,
     WeightNormalizationPositionOptions,
 )
@@ -85,8 +86,11 @@ def modulated_config(**overrides):
         output_dim=2,
         generator_depth=2,
         share_generator_flag=False,
+        factor_source=LowRankFactorSourceOptions.GENERATED,
         normalization_config=normalization,
         decay_config=None,
         model_config=linear_stack_config(3, 2),
     )
-    return DiagonallyModulatedLowRankDynamicWeightConfig(**(values | overrides))
+    values.update(overrides)
+    values.setdefault("coefficient_model_config", values["model_config"])
+    return DiagonallyModulatedLowRankDynamicWeightConfig(**values)

@@ -1985,10 +1985,7 @@ FF_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 # ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
 # ==============================================================================
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _main_adaptive_generation
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None
@@ -2226,10 +2223,7 @@ GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _main_grouping] = None
 # ==============================================================================
 _ff_adaptive_generation = Section(("Ff Adaptive Generation",))
 # ==============================================================================
-FF_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _ff_adaptive_generation
-] = None
-FF_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+FF_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _ff_adaptive_generation
 ] = None
 FF_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _ff_adaptive_generation] = None
@@ -2467,10 +2461,7 @@ FF_GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _ff_grouping] = None
 # ==============================================================================
 _attn_adaptive_generation = Section(("Attn Adaptive Generation",))
 # ==============================================================================
-ATTN_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _attn_adaptive_generation
-] = None
-ATTN_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+ATTN_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _attn_adaptive_generation
 ] = None
 ATTN_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _attn_adaptive_generation] = None

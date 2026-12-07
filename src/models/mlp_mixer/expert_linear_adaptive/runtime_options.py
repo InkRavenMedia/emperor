@@ -86,8 +86,7 @@ class RuntimeOptions(
     channel_mixer_grouping_model_bias_flag: bool | None
     channel_mixer_grouping_attention_hidden_dim: int | None
     channel_mixer_grouping_rms_norm_epsilon: float | None
-    weight_input_factor_source: LowRankFactorSourceOptions | None
-    weight_output_factor_source: LowRankFactorSourceOptions | None
+    weight_factor_source: LowRankFactorSourceOptions | None
     weight_mixture_num_experts: int | None
     bias_mixture_num_experts: int | None
     weight_input_factor_generator_stack_independent_flag: bool

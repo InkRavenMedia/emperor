@@ -235,6 +235,75 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
                     },
                 )
 
+    def test_existing_weight_factor_sources_project_to_one_override(self) -> None:
+        cases = (
+            (
+                {
+                    "weight-input-factor-source": "SHARED_PARAMETER",
+                    "weight-output-factor-source": "SHARED_PARAMETER",
+                },
+                {"WEIGHT_FACTOR_SOURCE": "SHARED_PARAMETER"},
+            ),
+            (
+                {"weight-input-factor-source": "GENERATED"},
+                {"WEIGHT_FACTOR_SOURCE": "GENERATED"},
+            ),
+            (
+                {
+                    "output-layer-weight-input-factor-source": "GENERATED",
+                    "output-layer-weight-output-factor-source": "GENERATED",
+                },
+                {"OUTPUT_LAYER_WEIGHT_FACTOR_SOURCE": "GENERATED"},
+            ),
+        )
+        for overrides, expected in cases:
+            with self.subTest(overrides=overrides):
+                snapshot = ConfigSnapshotRecord(
+                    id="old-factors",
+                    model="linears/linear_adaptive",
+                    preset="baseline",
+                    name="old factor snapshot",
+                    overrides=overrides,
+                )
+                self.assertEqual(self.service.canonical_overrides(snapshot), expected)
+
+    def test_mixed_legacy_factor_sources_remain_unusable(self) -> None:
+        overrides = {
+            "WEIGHT_OPTION_FLAG": "true",
+            "WEIGHT_OPTION": "DiagonallyModulatedLowRankDynamicWeightConfig",
+            "WEIGHT_INPUT_FACTOR_SOURCE": "GENERATED",
+            "WEIGHT_OUTPUT_FACTOR_SOURCE": "SHARED_PARAMETER",
+        }
+        detail = "Remove the per-factor overrides and set WEIGHT_FACTOR_SOURCE"
+        with self.assertRaisesRegex(ConfigSnapshotFailure, detail):
+            self.service.create_snapshot(
+                model="linears/linear_adaptive",
+                preset="baseline",
+                name="mixed legacy factors",
+                overrides=overrides,
+            )
+        snapshot = ConfigSnapshotRecord(
+            id="old-mixed-factors",
+            model="linears/linear_adaptive",
+            preset="baseline",
+            name="mixed legacy factors",
+            overrides=overrides,
+        )
+        projected = self.service.canonical_overrides(snapshot)
+        self.assertEqual(projected, overrides)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        with self.assertRaisesRegex(ModelPackageFailure, detail):
+            package.parse_overrides(projected)
+        with self.assertRaisesRegex(ModelPackageFailure, detail):
+            package.parse_overrides({**projected, "WEIGHT_FACTOR_SOURCE": "GENERATED"})
+        with self.assertRaisesRegex(
+            ModelPackageFailure,
+            "set OUTPUT_LAYER_WEIGHT_FACTOR_SOURCE",
+        ):
+            package.parse_overrides(
+                {"OUTPUT_LAYER_WEIGHT_INPUT_FACTOR_SOURCE": "GENERATED"}
+            )
+
     def test_real_schema_create_and_update_freeze_canonical_serialization(
         self,
     ) -> None:

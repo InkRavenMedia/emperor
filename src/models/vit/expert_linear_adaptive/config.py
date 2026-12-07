@@ -2303,10 +2303,7 @@ ROUTER_MASK_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _router_mask_stack
 # ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
 # ==============================================================================
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _main_adaptive_generation
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None
@@ -2544,10 +2541,7 @@ GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _main_grouping] = None
 # ==============================================================================
 _router_adaptive_generation = Section(("Router Adaptive Generation",))
 # ==============================================================================
-ROUTER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _router_adaptive_generation
-] = None
-ROUTER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+ROUTER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _router_adaptive_generation
 ] = None
 ROUTER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
