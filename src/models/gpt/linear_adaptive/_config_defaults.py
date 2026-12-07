@@ -1203,7 +1203,7 @@ def _adaptive_weight_options(
     generator_depth: int,
     option_flag: bool,
     option: type[DynamicWeightConfig] | None,
-    normalization_option: WeightNormalizationOptions,
+    normalization_option: WeightNormalizationOptions | None,
     normalization_learnable_scale_flag: bool,
     share_generator_flag: bool,
     normalization_position_option: WeightNormalizationPositionOptions,

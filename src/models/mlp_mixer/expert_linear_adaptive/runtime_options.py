@@ -836,7 +836,7 @@ class RuntimeOptions(
     weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
-    weight_normalization_option: WeightNormalizationOptions
+    weight_normalization_option: WeightNormalizationOptions | None
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     weight_generator_stack_independent_flag: bool

@@ -155,7 +155,7 @@ class AdaptiveWeightOptions:
     enabled: bool
     option: type[DynamicWeightConfig] | None
     generator_depth: int
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_position_option: WeightNormalizationPositionOptions
     decay_option: type[DecayConfig] | None
     decay_rate: float
@@ -256,7 +256,7 @@ class AdaptiveProjectionOptions:
     weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
-    weight_normalization_option: WeightNormalizationOptions
+    weight_normalization_option: WeightNormalizationOptions | None
     weight_normalization_position_option: WeightNormalizationPositionOptions
     weight_bank_expansion_factor: BankExpansionFactorOptions
     bias_option: BiasOption | None

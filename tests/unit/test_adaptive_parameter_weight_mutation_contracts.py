@@ -439,10 +439,6 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
                 WeightNormalizationOptions.SOFTSIGN,
                 vectors / (1 + vectors.abs()) * 1.5,
             ),
-            (
-                WeightNormalizationOptions.DISABLED,
-                vectors,
-            ),
         )
 
         for option, expected in cases:
@@ -465,6 +461,14 @@ class AdaptiveParameterWeightMutationContractTests(unittest.TestCase):
             ),
         )
         vectors = torch.ones(1, 1, 2)
+
+        model.normalization_policy.normalization_option = "DISABLED"
+        with self.assertRaises(ValueError) as disabled_error:
+            model.normalization_policy(vectors)
+        self.assertEqual(
+            str(disabled_error.exception),
+            "Unsupported normalization_option value: 'DISABLED'.",
+        )
 
         model.normalization_policy.normalization_position_option = "invalid"
         with self.assertRaises(ValueError) as position_error:

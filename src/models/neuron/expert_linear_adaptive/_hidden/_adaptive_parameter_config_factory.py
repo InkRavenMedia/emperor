@@ -28,7 +28,7 @@ def build_weight_config(
     decay_option: type[DecayConfig] | None,
     decay_rate: float,
     decay_warmup_batches: int,
-    normalization_option: WeightNormalizationOptions,
+    normalization_option: WeightNormalizationOptions | None,
     normalization_learnable_scale_flag: bool = False,
     share_generator_flag: bool | None = None,
     normalization_position_option: WeightNormalizationPositionOptions,

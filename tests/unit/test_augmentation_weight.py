@@ -232,7 +232,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         generator_depth: int = 2,
         last_layer_bias_option: LastLayerBiasOptions = LastLayerBiasOptions.DEFAULT,
         apply_output_postprocessing_flag: bool = True,
-        normalization_option: WeightNormalizationOptions = (
+        normalization_option: WeightNormalizationOptions | None = (
             WeightNormalizationOptions.L2_SCALE
         ),
         normalization_position_option: WeightNormalizationPositionOptions = (
@@ -284,7 +284,7 @@ class TestWeightHandlerForward(unittest.TestCase):
             HypernetworkDynamicWeightConfig,
         }:
             normalization_config = None
-            if normalization_option is not WeightNormalizationOptions.DISABLED:
+            if normalization_option is not None:
                 position = normalization_position_option
                 if config_cls in (
                     LowRankDynamicWeightConfig,
@@ -365,7 +365,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     input_dim=3,
                     output_dim=3,
                     generator_depth=2,
-                    normalization_option=WeightNormalizationOptions.DISABLED,
+                    normalization_option=None,
                     bank_expansion_factor=(
                         BankExpansionFactorOptions.FACTOR_OF_TWO if is_bank else None
                     ),
@@ -399,7 +399,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 ):
                     torch.testing.assert_close(actual_gradient, expected_gradient)
 
-    def test_disabled_method_override_omits_policy_without_mutating_config(self):
+    def test_removing_normalization_config_omits_policy_without_mutating_config(self):
         config = self.preset(normalization_option=WeightNormalizationOptions.SOFTSIGN)
         model = replace(config, normalization_config=None).build()
         self.assertIsNone(model.normalization_policy)
@@ -436,12 +436,12 @@ class TestWeightHandlerForward(unittest.TestCase):
                 for name in disabled.state_dict()
             )
         )
-        with self.assertRaisesRegex(ValueError, "normalization_config=None"):
+        with self.assertRaisesRegex(ValueError, "normalization_option is required"):
             replace(
                 config,
                 normalization_config=replace(
                     normalization,
-                    normalization_option=WeightNormalizationOptions.DISABLED,
+                    normalization_option=None,
                 ),
             ).build()
         with self.assertRaisesRegex(TypeError, "normalization_config"):
@@ -758,7 +758,7 @@ class TestWeightHandlerForward(unittest.TestCase):
     ):
         for share_generator_flag in (True, False):
             for position in WeightNormalizationPositionOptions:
-                for normalization in WeightNormalizationOptions:
+                for normalization in (None, *WeightNormalizationOptions):
                     with self.subTest(
                         share_generator_flag=share_generator_flag,
                         position=position,
@@ -780,7 +780,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                             .double()
                         )
                         policy = model.normalization_policy
-                        if normalization is WeightNormalizationOptions.DISABLED:
+                        if normalization is None:
                             self.assertIsNone(policy)
                             matrices = torch.randn(2, 2, 3, 3, dtype=torch.float64)
                             torch.testing.assert_close(
@@ -834,8 +834,6 @@ class TestWeightHandlerForward(unittest.TestCase):
                             parameter=parameter,
                             scales=scales,
                         ):
-                            if normalization is WeightNormalizationOptions.DISABLED:
-                                return values
                             if normalization is WeightNormalizationOptions.CLAMP:
                                 return values.clamp(-parameter.abs(), parameter.abs())
                             if normalization is WeightNormalizationOptions.SOFT_CLAMP:
@@ -988,8 +986,6 @@ class TestWeightHandlerForward(unittest.TestCase):
     def test_outer_product_generators_reject_learnable_scales_after_depth_sum(self):
         for share_generator_flag in (True, False):
             for normalization in WeightNormalizationOptions:
-                if normalization is WeightNormalizationOptions.DISABLED:
-                    continue
                 with self.subTest(
                     share_generator_flag=share_generator_flag,
                     normalization=normalization,
@@ -1271,7 +1267,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     output_dim=output_dim,
                     generator_depth=1,
                     apply_output_postprocessing_flag=False,
-                    normalization_option=WeightNormalizationOptions.DISABLED,
+                    normalization_option=None,
                     normalization_position_option=(
                         WeightNormalizationPositionOptions.DISABLED
                     ),
@@ -1392,9 +1388,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                     generator_depth=2,
                     apply_output_postprocessing_flag=False,
                     normalization_option=(
-                        WeightNormalizationOptions.DISABLED
-                        if is_bank
-                        else WeightNormalizationOptions.SOFTSIGN
+                        None if is_bank else WeightNormalizationOptions.SOFTSIGN
                     ),
                     normalization_position_option=(
                         WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT
@@ -1919,7 +1913,7 @@ class TestWeightHandlerForward(unittest.TestCase):
         output_dim = 24
         vectors = torch.randn(batch_size, generator_depth, input_dim)
 
-        for normalization in WeightNormalizationOptions:
+        for normalization in (None, *WeightNormalizationOptions):
             message = f"normalization={normalization}"
             with self.subTest(msg=message):
                 cfg = self.preset(
@@ -1931,7 +1925,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                 model = OuterProductDynamicWeight(cfg)
                 result = model._apply_normalization_transform(vectors)
                 self.assertEqual(result.shape, vectors.shape)
-                if normalization == WeightNormalizationOptions.DISABLED:
+                if normalization is None:
                     self.assertTrue(torch.equal(result, vectors))
 
     def test_l2_and_rms_normalization_remain_finite_at_zero(self):
@@ -2069,7 +2063,6 @@ class TestWeightHandlerForward(unittest.TestCase):
                 torch.sigmoid(vectors) * 2.0 - 1.0
             )
             * 2.0,
-            WeightNormalizationOptions.DISABLED: vectors,
             WeightNormalizationOptions.SOFTSIGN: vectors / (1 + vectors.abs()) * 2.0,
         }
 
@@ -2157,12 +2150,6 @@ class TestWeightHandlerForward(unittest.TestCase):
                         normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
                         normalization_learnable_scale_flag=flag,
                     )
-                    if option is WeightNormalizationOptions.DISABLED:
-                        with self.assertRaisesRegex(
-                            ValueError, "normalization_config=None"
-                        ):
-                            config.build()
-                        continue
                     policy = WeightNormalizationPolicy(config).double()
                     expected_learnable = flag is True
                     self.assertIs(policy.raw_scale.requires_grad, expected_learnable)
@@ -2180,10 +2167,7 @@ class TestWeightHandlerForward(unittest.TestCase):
                         )
                         else policy.raw_scale
                     )
-                    if (
-                        expected_learnable
-                        and option is not WeightNormalizationOptions.DISABLED
-                    ):
+                    if expected_learnable:
                         self.assertIsNotNone(active.grad)
                         self.assertGreater(active.grad.abs().item(), 0)
                     else:
@@ -2222,20 +2206,24 @@ class TestWeightHandlerForward(unittest.TestCase):
                 config.normalization_config.normalization_learnable_scale_flag, flag
             )
 
-    def test_apply_normalization_transform_raises_on_unknown_option(self):
+    def test_apply_normalization_transform_raises_on_invalid_option(self):
         batch_size = 2
         generator_depth = 1
         input_dim = 12
         output_dim = 24
         cfg = self.preset(input_dim=input_dim, output_dim=output_dim)
         model = OuterProductDynamicWeight(cfg)
-        model.normalization_policy.normalization_option = "invalid_normalization"
         vectors = torch.randn(batch_size, generator_depth, input_dim)
-        with self.assertRaises(ValueError):
-            model._apply_normalization_transform(vectors)
+        for option in ("invalid_normalization", "DISABLED", None):
+            with self.subTest(option=option):
+                model.normalization_policy.normalization_option = option
+                with self.assertRaisesRegex(
+                    ValueError, "Unsupported normalization_option"
+                ):
+                    model._apply_normalization_transform(vectors)
 
     def test_normalization_submodule_owns_config_parameters_and_module_lifecycle(self):
-        config = self.preset(normalization_option=WeightNormalizationOptions.DISABLED)
+        config = self.preset(normalization_option=None)
         overrides = OuterProductDynamicWeightConfig(
             normalization_config=WeightNormalizationConfig(
                 normalization_option=WeightNormalizationOptions.SIGMOID_SCALE,

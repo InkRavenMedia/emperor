@@ -2,9 +2,8 @@ import type { ConfigField } from "@/lib/api/models";
 import {
   ADAPTIVE_OPTION_PAIRS,
   configKeyToken,
-  defaultConfigFieldValue,
   hasOverride,
-  normalizeConfigFieldValue,
+  isRedundantConfigOverride,
   overrideDigest,
   overrideValue,
   overrideValueForConfigField,
@@ -66,11 +65,10 @@ export function configSnapshotOverrideEntries(
     if (field.locked) {
       lockedFields.push(field);
     }
-    const normalizedValue = normalizeConfigFieldValue(field, rawValue);
-    if (normalizedValue === defaultConfigFieldValue(field)) {
+    if (isRedundantConfigOverride(field, rawValue)) {
       continue;
     }
-    const value = overrideValueForConfigField(field, normalizedValue);
+    const value = overrideValueForConfigField(field, rawValue);
     entries.push({
       key: field.key,
       label: field.label,

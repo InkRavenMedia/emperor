@@ -202,8 +202,6 @@ def normalize_reference(values, option, raw_scale, limit):
     scale = (0.1 + torch.logaddexp(raw_scale, raw_scale.new_zeros(()))).reshape(
         1, -1, 1
     )
-    if option is WeightNormalizationOptions.DISABLED:
-        return values
     if option is WeightNormalizationOptions.CLAMP:
         return values.clamp(-limit.abs(), limit.abs())
     if option is WeightNormalizationOptions.L2_SCALE:
@@ -225,7 +223,7 @@ def normalize_reference(values, option, raw_scale, limit):
     "sources",
     [(a, b) for a in LowRankFactorSourceOptions for b in LowRankFactorSourceOptions],
 )
-@pytest.mark.parametrize("normalization", list(WeightNormalizationOptions))
+@pytest.mark.parametrize("normalization", (None, *WeightNormalizationOptions))
 @pytest.mark.parametrize("rank,contexts", [(1, 1), (2, 3)])
 def test_normalization_precedes_rank_coefficients_on_feature_axes(
     sources, normalization, rank, contexts
@@ -262,7 +260,7 @@ def test_normalization_precedes_rank_coefficients_on_feature_axes(
         if model.output_model is not None
         else model.output_factor.expand(contexts, -1, -1)
     )
-    if normalization is WeightNormalizationOptions.DISABLED:
+    if normalization is None:
         assert model.normalization_policy is None
     else:
         u = normalize_reference(
@@ -295,8 +293,11 @@ def test_normalization_precedes_rank_coefficients_on_feature_axes(
         torch.testing.assert_close(actual_gradient, expected_gradient)
 
 
-@pytest.mark.parametrize("schedule", (None, ExponentialDecayConfig, LinearDecayConfig, MultiplicativeDecayConfig))
-@pytest.mark.parametrize("normalization", list(WeightNormalizationOptions))
+@pytest.mark.parametrize(
+    "schedule",
+    (None, ExponentialDecayConfig, LinearDecayConfig, MultiplicativeDecayConfig),
+)
+@pytest.mark.parametrize("normalization", (None, *WeightNormalizationOptions))
 def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
     schedule, normalization
 ):
@@ -305,7 +306,8 @@ def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
     from emperor.augmentations.adaptive_parameters import LowRankDynamicWeightConfig
 
     config = modulated_config(
-        normalization_option=normalization, decay_config=(schedule(0.1) if schedule is not None else None)
+        normalization_option=normalization,
+        decay_config=(schedule(0.1) if schedule is not None else None),
     )
     current = config.build().double()
     with torch.no_grad():

@@ -4,11 +4,11 @@ import {
   concreteConfigOptionChoice,
   configFieldByKey,
   configKeyToken,
-  defaultConfigFieldValue,
   fieldValue,
   hasOverride,
   isEnabledConfigValue,
   isPresentConfigOptionValue,
+  isRedundantConfigOverride,
   normalizeConfigFieldValue,
   overrideValue,
   type OverrideValues,
@@ -205,10 +205,7 @@ export const runtimeDefaultsEditor = {
       (overrideKey) => configKeyToken(overrideKey) === token,
     );
     const withoutExisting = withoutOverride(current, key);
-    const isDefaultValue =
-      field &&
-      normalizeConfigFieldValue(field, value) === defaultConfigFieldValue(field);
-    const edited = isDefaultValue
+    const edited = field && isRedundantConfigOverride(field, value)
       ? withoutExisting
       : {
           ...withoutExisting,

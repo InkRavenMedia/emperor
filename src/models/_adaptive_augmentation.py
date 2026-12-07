@@ -54,7 +54,7 @@ class WeightOptions(_DecaySettings, Protocol):
     option: Final[type[DynamicWeightConfig] | None]
     generation: Final[WeightGenerationSettings]
     generator_depth: Final[int]
-    normalization_option: Final[WeightNormalizationOptions]
+    normalization_option: Final[WeightNormalizationOptions | None]
     normalization_position_option: Final[WeightNormalizationPositionOptions]
     normalization_learnable_scale_flag: Final[bool]
     share_generator_flag: Final[bool]
