@@ -37,8 +37,6 @@ class GroupingConfig(ConfigBase):
         "Positive RMS_NORM epsilon. None resolves to 1e-6 when selected."
     )
 
-    # Building expert-slot and other fixed layouts with dataclasses.replace
-    # deliberately drops this forward-local binding.
     __slots__ = ("_uses_recurrent_slots",)
 
     def for_recurrent_slots(self):
