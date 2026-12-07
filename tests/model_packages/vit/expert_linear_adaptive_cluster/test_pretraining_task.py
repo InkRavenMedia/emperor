@@ -2,9 +2,10 @@ import pytest
 
 from emperor.datasets.image.classification import (
     STL10,
-    Cifar10,
     ImageNet32,
     MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
     Mnist,
     STL10Unlabeled,
 )
@@ -28,6 +29,58 @@ from models.vit.expert_linear_adaptive_cluster.experiment_config import (
 PACKAGE = model_package("vit/expert_linear_adaptive_cluster")
 PRETRAIN = ExperimentTask.MASKED_IMAGE_PRETRAINING
 SUPERVISED = ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+
+
+def test_extended_bundles_are_default_and_use_task_specific_configs():
+    assert PACKAGE.resolve_datasets(None, SUPERVISED) == [
+        MixedImageClassificationExtended
+    ]
+    assert PACKAGE.resolve_datasets(None, PRETRAIN) == [MixedImagePretrainingExtended]
+    assert (
+        PACKAGE.resolve_dataset("mixed-image-classification", SUPERVISED)
+        is MixedImageClassification
+    )
+    assert (
+        PACKAGE.resolve_dataset("mixed-image-classification", PRETRAIN)
+        is MixedImageClassification
+    )
+    assert (
+        PACKAGE.resolve_dataset("mixed-image-classification-extended", SUPERVISED)
+        is MixedImageClassificationExtended
+    )
+    assert (
+        PACKAGE.resolve_dataset("mixed-image-pretraining-extended", PRETRAIN)
+        is MixedImagePretrainingExtended
+    )
+
+    configuration = PACKAGE.build_configuration(
+        dataset=MixedImageClassificationExtended, experiment_task=SUPERVISED
+    )
+    assert isinstance(configuration, MixedImageClassifierConfig)
+    assert configuration.output_dim == 1_007
+    assert configuration.source_classes[-2:] == (("image-net32", 1_000), ("stl10", 10))
+    classifier = PACKAGE.build_model(configuration)
+    assert (classifier.dataset_logit_count, classifier.local_class_logit_count) == (
+        7,
+        1_000,
+    )
+    totals = classifier._new_totals()
+    totals[[0, 1, 2, 3, 4, 6], 0] = 1
+    totals[6, 3] = 1
+    test_metrics = classifier._metrics(totals, "test")
+    assert test_metrics["test/stl10/pair_accuracy"] == 1.0
+    assert test_metrics["test/macro_pair_accuracy"] == pytest.approx(1 / 6)
+
+    pretrainer = PACKAGE.build_configuration(
+        dataset=MixedImagePretrainingExtended, experiment_task=PRETRAIN
+    )
+    assert isinstance(pretrainer, MaskedImageModelConfig)
+    assert (
+        pretrainer.image_channels,
+        pretrainer.image_height,
+        pretrainer.image_width,
+    ) == (3, 32, 32)
+    assert pretrainer.experiment_config.output_config is None
 
 
 def test_imagenet32_is_opt_in_for_classification_and_masked_pretraining():
@@ -84,7 +137,7 @@ def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(
 ):
     task = PACKAGE.task_name(PRETRAIN)
     assert task == "masked-image-pretraining"
-    assert PACKAGE.resolve_dataset(None, task) is MixedImageClassification
+    assert PACKAGE.resolve_dataset(None, task) is MixedImagePretrainingExtended
     assert PACKAGE.default_experiment_task is ExperimentTask.IMAGE_CLASSIFICATION
     assert isinstance(
         PACKAGE.build_configuration(dataset=MixedImageClassification),
@@ -109,7 +162,7 @@ def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(
         1,
         1,
         PACKAGE.default_preset,
-        MixedImageClassification,
+        MixedImagePretrainingExtended,
         {},
         overrides,
     )
@@ -141,7 +194,7 @@ def test_source_list_is_shared_by_the_model_and_the_data_module(task, tmp_path):
         presets=("baseline",),
         datasets=(),
         experiment_task=PACKAGE.task_name(task),
-        overrides={"mixed_image_sources": "cifar10, mnist"},
+        overrides={"mixed_image_sources": "stl10, mnist"},
     )
     (planned,) = plan_runs(PACKAGE, request).runs
     experiment = PACKAGE.build_experiment(
@@ -161,9 +214,9 @@ def test_source_list_is_shared_by_the_model_and_the_data_module(task, tmp_path):
     (training_run,) = experiment.materialize_training_runs([run])
     dataset = experiment._build_dataset(training_run)
     assert (
-        training_run.config.source_names == tuple(dataset.sources) == ("mnist", "cifar10")
+        training_run.config.source_names == tuple(dataset.sources) == ("mnist", "stl10")
     )
-    assert dataset.sources["cifar10"] is Cifar10
+    assert dataset.sources["stl10"] is (STL10 if task is SUPERVISED else STL10Unlabeled)
     if task is SUPERVISED:
         assert training_run.config.output_dim == dataset.num_classes == 12
 
