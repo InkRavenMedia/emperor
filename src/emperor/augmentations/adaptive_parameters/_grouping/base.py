@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import TypeGuard
 
 import torch
 from torch import Tensor, nn
@@ -8,6 +9,7 @@ from emperor.augmentations.adaptive_parameters._grouping.config import (
     GroupingConfig,
 )
 from emperor.augmentations.adaptive_parameters._grouping.options import (
+    AdaptiveParameterGroupingScopeOptions,
     SummaryNormalizationOptions,
 )
 from emperor.augmentations.adaptive_parameters._grouping.plan import GroupPlan
@@ -35,6 +37,11 @@ class GrouperAbstract(Module):
         feature_dim = self.cfg.feature_dim
         self.VALIDATOR.validate_feature_dim(feature_dim)
         self.feature_dim = feature_dim
+        self.scope = self.cfg.scope
+        self.group_count = self.cfg.group_count
+        self.sequence_length = self.cfg.sequence_length
+        self.summary_normalization = self.cfg.summary_normalization
+        self.rms_norm_epsilon = self.cfg.rms_norm_epsilon
         self.splitter = GroupSplitter(self.cfg)
 
     def __resolve_normalization_defaults(self, cfg: GroupingConfig) -> GroupingConfig:
@@ -62,10 +69,10 @@ class GrouperAbstract(Module):
         return model
 
     def _init_normalizer(self) -> nn.Module:
-        if self.cfg.summary_normalization is SummaryNormalizationOptions.RMS_NORM:
+        if self.summary_normalization is SummaryNormalizationOptions.RMS_NORM:
             return nn.RMSNorm(
                 self.feature_dim,
-                eps=self.cfg.rms_norm_epsilon,
+                eps=self.rms_norm_epsilon,
                 elementwise_affine=True,
             )
         return nn.Identity()
@@ -78,21 +85,33 @@ class GrouperAbstract(Module):
     def split(
         self, input_rows: Tensor, *, sequence_length: int | None = None
     ) -> GroupPlan:
-        if sequence_length is None:
-            sequence_length = self.input_layout.effective_sequence_length()
-            if (
-                sequence_length is not None
-                and self.cfg.group_count is not None
-                and sequence_length % self.cfg.group_count
-            ):
-                return self.splitter.split_balanced_groups(input_rows, sequence_length)
-            if self.cfg.scope.name == "ROWS":
-                sequence_length = None
-        if sequence_length == self.cfg.sequence_length:
+        if sequence_length is not None:
+            return self.__split_at_sequence_length(input_rows, sequence_length)
+        return self.__split_from_input_layout(input_rows)
+
+    def __split_from_input_layout(self, input_rows: Tensor) -> GroupPlan:
+        sequence_length = self.input_layout.effective_sequence_length()
+        if self.__needs_balanced_groups(sequence_length):
+            return self.splitter.split_balanced_groups(input_rows, sequence_length)
+        if self.scope is AdaptiveParameterGroupingScopeOptions.ROWS:
+            sequence_length = None
+        return self.__split_at_sequence_length(input_rows, sequence_length)
+
+    def __split_at_sequence_length(
+        self, input_rows: Tensor, sequence_length: int | None
+    ) -> GroupPlan:
+        if sequence_length == self.sequence_length:
             return self.splitter.split(input_rows)
         config = replace(self.cfg, sequence_length=sequence_length)
         self.VALIDATOR.validate_grouping_value(config)
         return GroupSplitter(config).split(input_rows)
+
+    def __needs_balanced_groups(self, sequence_length: int | None) -> TypeGuard[int]:
+        return (
+            sequence_length is not None
+            and self.group_count is not None
+            and sequence_length % self.group_count != 0
+        )
 
     def summarize(self, X: Tensor, valid_members: Tensor | None = None) -> Tensor:
         grouped_tokens = X
@@ -108,7 +127,7 @@ class GrouperAbstract(Module):
         raise NotImplementedError(f"{type(self).__name__} must implement _reduce().")
 
     def __normalize_summary(self, summary: Tensor) -> Tensor:
-        if self.cfg.summary_normalization is SummaryNormalizationOptions.DISABLED:
+        if self.summary_normalization is SummaryNormalizationOptions.DISABLED:
             return summary
         accumulator = self._accumulation_input(summary)
         return F.rms_norm(
