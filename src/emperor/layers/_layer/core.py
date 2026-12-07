@@ -7,7 +7,11 @@ from torch import Tensor
 from emperor.layers._config import LayerConfig
 from emperor.layers._layer.validation import LayerValidator
 from emperor.layers._pipeline import LayerProcessingPipeline
-from emperor.layers._state import LayerState, _MaskedInputLayerState
+from emperor.layers._state import (
+    LayerState,
+    _MaskedInputLayerState,
+    get_module_auxiliary_loss,
+)
 from emperor.layers._support import LayerModuleBase
 
 if TYPE_CHECKING:
@@ -94,13 +98,11 @@ class Layer(LayerModuleBase):
     ) -> LayerState:
         model_input = self.__prepare_model_input(state)
         state.hidden = self.model(model_input)
-        get_auxiliary_loss = getattr(self.model, "get_auxiliary_loss", None)
-        if callable(get_auxiliary_loss):
-            auxiliary_loss = get_auxiliary_loss()
-            if auxiliary_loss is not None:
-                state.loss = self._accumulate_auxiliary_loss(
-                    state.loss, self._reduce_auxiliary_loss(auxiliary_loss)
-                )
+        auxiliary_loss = get_module_auxiliary_loss(self.model)
+        if auxiliary_loss is not None:
+            state.loss = self._accumulate_auxiliary_loss(
+                state.loss, self._reduce_auxiliary_loss(auxiliary_loss)
+            )
         return state
 
     def __prepare_model_input(self, state: LayerState) -> Tensor:
