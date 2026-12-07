@@ -71,15 +71,12 @@ class AttentionResidual(ResidualConnectionAbstract):
         state: LayerState,
         previous: Tensor,
     ) -> LayerState:
-        if state.residual_state is not None:
-            return super().apply_to_layer_state(state, previous)
-
-        created_residual_state = self.new_state(previous)
-        self.VALIDATOR.validate_created_attention_state(
-            self,
-            created_residual_state,
-        )
-        state.residual_state = created_residual_state
+        if state.residual_state is None:
+            created_residual_state = self.new_state(previous)
+            self.VALIDATOR.validate_created_attention_state(
+                self, created_residual_state
+            )
+            state.residual_state = created_residual_state
         return super().apply_to_layer_state(state, previous)
 
     def forward(
