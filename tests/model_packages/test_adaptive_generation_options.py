@@ -16,6 +16,7 @@ from emperor.augmentations.adaptive_parameters import (
     AttentionGroupingConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
+    BroadcastSumMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     HypernetworkDynamicWeightConfig,
     LayeredWeightedBankDynamicWeightConfig,
@@ -232,6 +233,46 @@ def test_custom_mask_preserves_package_constructor_defaults(
     for mask in masks:
         assert mask.mask_floor == 0.25
         assert mask.mask_transition_width == expected_width
+
+
+@pytest.mark.parametrize(
+    "package_name",
+    (
+        "linears/linear_adaptive",
+        "transformer/linear_adaptive",
+        "transformer/expert_linear_adaptive",
+    ),
+)
+def test_broadcast_sum_mask_builds_an_executable_adaptive_layer(package_name):
+    package = model_package(package_name)
+    overrides = package.runtime_defaults_spec.parse_overrides(
+        {
+            "mask_option_flag": True,
+            "row_mask_option": "BroadcastSumMaskConfig",
+            "mask_floor": 0.25,
+        }
+    )
+    configuration = package.build_configuration(config_overrides=overrides)
+    augmentation = next(
+        augmentation
+        for augmentation in _augmentations(configuration)
+        if isinstance(augmentation.mask_config, BroadcastSumMaskConfig)
+    )
+    assert augmentation.mask_config.mask_floor == 0.25
+    layer = AdaptiveLinearLayerConfig(
+        input_dim=3,
+        output_dim=2,
+        bias_flag=True,
+        adaptive_augmentation_config=augmentation,
+    ).build()
+    assert isinstance(
+        layer.adaptive_behaviour.mask_model, BroadcastSumMaskConfig().registry_owner()
+    )
+    inputs = torch.randn(4, 3, requires_grad=True)
+    outputs = layer(inputs)
+    assert outputs.shape == (4, 2)
+    outputs.square().sum().backward()
+    assert inputs.grad is not None and torch.isfinite(inputs.grad).all()
 
 
 @pytest.mark.parametrize("package_name", PACKAGES)

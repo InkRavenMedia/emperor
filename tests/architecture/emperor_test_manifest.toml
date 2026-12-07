@@ -487,6 +487,7 @@ modules = [
   "src/emperor/augmentations/adaptive_parameters/_masks/base.py",
   "src/emperor/augmentations/adaptive_parameters/_masks/config.py",
   "src/emperor/augmentations/adaptive_parameters/_masks/options.py",
+  "src/emperor/augmentations/adaptive_parameters/_masks/variants/broadcast_sum.py",
   "src/emperor/augmentations/adaptive_parameters/_masks/variants/diagonal.py",
   "src/emperor/augmentations/adaptive_parameters/_masks/variants/outer_product.py",
   "src/emperor/augmentations/adaptive_parameters/_masks/variants/per_axis.py",

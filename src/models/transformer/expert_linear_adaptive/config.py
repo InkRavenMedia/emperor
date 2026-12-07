@@ -13,6 +13,7 @@ from emperor.augmentations.adaptive_parameters import (  # noqa: F401
     AxisMaskConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,  # noqa: F401
+    BroadcastSumMaskConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,  # noqa: F401
     DecayConfig,
     DiagonalAxisMaskConfig,  # noqa: F401

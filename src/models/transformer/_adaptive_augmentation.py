@@ -11,6 +11,7 @@ from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
+    BroadcastSumMaskConfig,
     DecayConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
@@ -401,6 +402,7 @@ class _MaskInputs:
             WeightInformedScoreAxisMaskConfig,
             AxisMaskConfig,
             OuterProductMaskConfig,
+            BroadcastSumMaskConfig,
         ):
             return _custom_parameter_config(option, self)
         build_mask = axis_mask_constructor(option, self)

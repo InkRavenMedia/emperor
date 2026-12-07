@@ -66,6 +66,7 @@ EXPECTED_EXPORTS = (
     "PerAxisScoreMaskConfig",
     "TopSliceAxisMaskConfig",
     "OuterProductMaskConfig",
+    "BroadcastSumMaskConfig",
     "DiagonalAxisMaskConfig",
     "BankExpansionFactorOptions",
     "MaskDimensionOptions",
@@ -130,6 +131,7 @@ heavy_modules = (
     "emperor.augmentations.adaptive_parameters._diagonals.validation",
     "emperor.augmentations.adaptive_parameters._masks.variants",
     "emperor.augmentations.adaptive_parameters._masks.base",
+    "emperor.augmentations.adaptive_parameters._masks.variants.broadcast_sum",
     "emperor.augmentations.adaptive_parameters._masks.variants.diagonal",
     "emperor.augmentations.adaptive_parameters._masks.variants.outer_product",
     "emperor.augmentations.adaptive_parameters._masks.variants.per_axis",
@@ -162,6 +164,7 @@ print(json.dumps({
         for name in (
             "AdaptiveLinearLayer",
             "AdaptiveParameterAugmentation",
+            "BroadcastSumMask",
             "AdaptiveParameterMonitorCallback",
             "WeightBankUtilizationMonitorCallback",
         )

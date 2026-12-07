@@ -8,6 +8,7 @@ import emperor.augmentations.adaptive_parameters._options as options
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AxisMaskConfig,
+    BroadcastSumMaskConfig,
     DiagonalAxisMaskConfig,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
@@ -17,6 +18,9 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.augmentations.adaptive_parameters._masks.base import AxisMaskAbstract
 from emperor.augmentations.adaptive_parameters._masks.options import (
     MaskDimensionOptions,
+)
+from emperor.augmentations.adaptive_parameters._masks.variants.broadcast_sum import (
+    BroadcastSumMask,
 )
 from emperor.augmentations.adaptive_parameters._masks.variants.diagonal import (
     DiagonalAxisMask,
@@ -75,6 +79,7 @@ class TestAxisMaskHandlers(unittest.TestCase):
             (PerAxisScoreMaskConfig, PerAxisScoreMask),
             (TopSliceAxisMaskConfig, TopSliceAxisMask),
             (OuterProductMaskConfig, OuterProductMask),
+            (BroadcastSumMaskConfig, BroadcastSumMask),
             (DiagonalAxisMaskConfig, DiagonalAxisMask),
         ]
 
@@ -1836,8 +1841,12 @@ class TestAxisMaskHandlers(unittest.TestCase):
                     "received None",
                 )
 
-    def test_mask_dimension_field_absent_on_outer_product_and_diagonal(self):
-        for config_cls in (OuterProductMaskConfig, DiagonalAxisMaskConfig):
+    def test_mask_dimension_field_absent_on_full_matrix_masks(self):
+        for config_cls in (
+            OuterProductMaskConfig,
+            BroadcastSumMaskConfig,
+            DiagonalAxisMaskConfig,
+        ):
             with self.subTest(config_cls=config_cls.__name__):
                 with self.assertRaises(TypeError):
                     config_cls(
@@ -1855,6 +1864,7 @@ class TestAxisMaskHandlers(unittest.TestCase):
             WeightInformedScoreAxisMaskConfig,
             PerAxisScoreMaskConfig,
             OuterProductMaskConfig,
+            BroadcastSumMaskConfig,
         ):
             with self.subTest(config_cls=config_cls.__name__):
                 with self.assertRaises(TypeError):
@@ -2231,9 +2241,33 @@ class TestOuterProductMask(unittest.TestCase):
 
 
 class TestPairedAxisMasks(unittest.TestCase):
-    def test_outer_product_mask_builds_and_calls_one_shared_generator(self):
+    def test_broadcast_sum_masks_rectangular_weights_before_applying_the_floor(self):
+        mask_config = TestAxisMaskHandlers().preset(
+            config_cls=BroadcastSumMaskConfig,
+            input_dim=2,
+            output_dim=3,
+            mask_threshold=0.55,
+            mask_surrogate_scale=0.0,
+            mask_floor=0.25,
+        )
+        model = mask_config.build()
+        model.input_model = ConstantGenerator(torch.tensor([[1.0, -1.0]]))
+        model.output_model = ConstantGenerator(torch.tensor([[2.0, -1.0, -2.0]]))
+        weights = torch.arange(1.0, 7.0).reshape(2, 3)
+        expected_scores = torch.sigmoid(
+            torch.tensor([[[3.0, 0.0, -1.0], [1.0, -2.0, -3.0]]])
+        )
+        expected_gate = torch.tensor([[[1.0, 0.25, 0.25], [1.0, 0.25, 0.25]]])
+
+        torch.testing.assert_close(
+            model(weights, torch.zeros(1, 2)),
+            weights * expected_scores * expected_gate,
+        )
+
+    def test_both_paired_masks_build_and_call_one_shared_generator(self):
         test_cases = (
             (OuterProductMaskConfig, [[4.0, -2.0], [-2.0, 1.0]]),
+            (BroadcastSumMaskConfig, [[4.0, 1.0], [1.0, -2.0]]),
         )
         for config_cls, scores in test_cases:
             with self.subTest(config_cls=config_cls.__name__):
@@ -2272,7 +2306,7 @@ class TestPairedAxisMasks(unittest.TestCase):
                 )
 
     def test_shared_generators_require_square_dimensions_and_a_boolean_flag(self):
-        for config_cls in (OuterProductMaskConfig,):
+        for config_cls in (OuterProductMaskConfig, BroadcastSumMaskConfig):
             with self.subTest(config_cls=config_cls.__name__):
                 rectangular = TestAxisMaskHandlers().preset(config_cls=config_cls)
                 shared = replace(rectangular, share_generator_flag=True)

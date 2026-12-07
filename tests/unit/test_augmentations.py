@@ -12,6 +12,7 @@ from emperor.augmentations.adaptive_parameters import (
     AntiDynamicDiagonalConfig,
     AxisMaskConfig,
     BankExpansionFactorOptions,
+    BroadcastSumMaskConfig,
     CombinedDynamicDiagonalConfig,
     DecayConfig,
     DiagonalAxisMaskConfig,
@@ -109,6 +110,7 @@ ADAPTIVE_PARAMETER_PUBLIC_EXPORTS = (
     "PerAxisScoreMaskConfig",
     "TopSliceAxisMaskConfig",
     "OuterProductMaskConfig",
+    "BroadcastSumMaskConfig",
     "DiagonalAxisMaskConfig",
     "BankExpansionFactorOptions",
     "MaskDimensionOptions",
@@ -356,6 +358,7 @@ class TestAdaptiveParameterAugmentation(unittest.TestCase):
             PerAxisScoreMaskConfig,
             TopSliceAxisMaskConfig,
             OuterProductMaskConfig,
+            BroadcastSumMaskConfig,
             DiagonalAxisMaskConfig,
         ]
 
