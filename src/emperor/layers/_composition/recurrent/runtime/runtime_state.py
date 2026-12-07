@@ -54,6 +54,32 @@ class _ModuleBufferSnapshot:
     buffers: tuple[_NamedBufferSnapshot, ...]
     non_persistent_buffer_names: frozenset[str]
 
+    @classmethod
+    def capture(cls, module: nn.Module) -> _ModuleBufferSnapshot:
+        buffers: list[_NamedBufferSnapshot] = []
+        for name, buffer in module._buffers.items():
+            buffer_snapshot = (
+                None
+                if buffer is None
+                else _BufferSnapshot(buffer, buffer.detach().clone())
+            )
+            buffers.append(_NamedBufferSnapshot(name, buffer_snapshot))
+        return cls(
+            module, tuple(buffers), frozenset(module._non_persistent_buffers_set)
+        )
+
+    def restore(self) -> None:
+        self.module._buffers.clear()
+        self.module._non_persistent_buffers_set.clear()
+        self.module._non_persistent_buffers_set.update(self.non_persistent_buffer_names)
+        for named_buffer in self.buffers:
+            snapshot = named_buffer.snapshot
+            if snapshot is None:
+                self.module._buffers[named_buffer.name] = None
+            else:
+                snapshot.restore()
+                self.module._buffers[named_buffer.name] = snapshot.buffer
+
 
 @dataclass(frozen=True)
 class _RecurrentRuntimeStateSnapshot:
@@ -61,38 +87,19 @@ class _RecurrentRuntimeStateSnapshot:
     cpu_rng_state: Tensor
     cuda_rng_states: tuple[Tensor, ...] | None
 
-
-class RecurrentRuntimeStateGuard:
-    @contextmanager
-    def isolate_provisional_branch(
-        self,
-        recurrent_module: nn.Module | Iterable[nn.Module],
-    ) -> Generator[None, None, None]:
-        runtime_state_snapshot = self.__snapshot_runtime_state(recurrent_module)
-        try:
-            with preserve_forward_schedule_updates():
-                yield
-        finally:
-            self.__restore_runtime_state(runtime_state_snapshot)
-
-    @contextmanager
-    def rollback_handoff_on_failure(
-        self,
-        recurrent_module: nn.Module | Iterable[nn.Module],
-    ) -> Generator[None, None, None]:
-        runtime_state_snapshot = self.__snapshot_runtime_state(recurrent_module)
-        try:
-            yield
-        except BaseException:
-            self.__restore_runtime_state(runtime_state_snapshot)
-            raise
-
-    def __snapshot_runtime_state(
-        self,
-        recurrent_module: nn.Module | Iterable[nn.Module],
+    @classmethod
+    def capture(
+        cls, recurrent_module: nn.Module | Iterable[nn.Module]
     ) -> _RecurrentRuntimeStateSnapshot:
-        return _RecurrentRuntimeStateSnapshot(
-            module_buffers=self.__snapshot_module_buffers(recurrent_module),
+        modules = (
+            recurrent_module.modules()
+            if isinstance(recurrent_module, nn.Module)
+            else recurrent_module
+        )
+        return cls(
+            module_buffers=tuple(
+                _ModuleBufferSnapshot.capture(module) for module in modules
+            ),
             cpu_rng_state=torch.get_rng_state(),
             cuda_rng_states=(
                 tuple(torch.cuda.get_rng_state_all())
@@ -101,62 +108,39 @@ class RecurrentRuntimeStateGuard:
             ),
         )
 
-    @staticmethod
-    def __restore_runtime_state(snapshot: _RecurrentRuntimeStateSnapshot) -> None:
-        RecurrentRuntimeStateGuard.__restore_module_buffers(snapshot.module_buffers)
-        torch.set_rng_state(snapshot.cpu_rng_state)
-        if snapshot.cuda_rng_states is not None:
-            torch.cuda.set_rng_state_all(list(snapshot.cuda_rng_states))
+    def restore(self) -> None:
+        for module_buffers in self.module_buffers:
+            module_buffers.restore()
+        torch.set_rng_state(self.cpu_rng_state)
+        if self.cuda_rng_states is not None:
+            torch.cuda.set_rng_state_all(list(self.cuda_rng_states))
 
-    @staticmethod
-    def __snapshot_module_buffers(
+
+class RecurrentRuntimeStateGuard:
+    @contextmanager
+    def isolate_provisional_branch(
+        self,
         recurrent_module: nn.Module | Iterable[nn.Module],
-    ) -> tuple[_ModuleBufferSnapshot, ...]:
-        modules = (
-            recurrent_module.modules()
-            if isinstance(recurrent_module, nn.Module)
-            else recurrent_module
+    ) -> Generator[None, None, None]:
+        runtime_state_snapshot = _RecurrentRuntimeStateSnapshot.capture(
+            recurrent_module
         )
-        return tuple(
-            _ModuleBufferSnapshot(
-                module=module,
-                buffers=tuple(
-                    _NamedBufferSnapshot(
-                        name=name,
-                        snapshot=(
-                            None
-                            if buffer is None
-                            else _BufferSnapshot(
-                                buffer=buffer,
-                                value=buffer.detach().clone(),
-                            )
-                        ),
-                    )
-                    for name, buffer in module._buffers.items()
-                ),
-                non_persistent_buffer_names=frozenset(
-                    module._non_persistent_buffers_set
-                ),
-            )
-            for module in modules
-        )
+        try:
+            with preserve_forward_schedule_updates():
+                yield
+        finally:
+            runtime_state_snapshot.restore()
 
-    @staticmethod
-    def __restore_module_buffers(
-        snapshots: tuple[_ModuleBufferSnapshot, ...],
-    ) -> None:
-        for snapshot in snapshots:
-            snapshot.module._buffers.clear()
-            snapshot.module._non_persistent_buffers_set.clear()
-            snapshot.module._non_persistent_buffers_set.update(
-                snapshot.non_persistent_buffer_names
-            )
-            for named_buffer_snapshot in snapshot.buffers:
-                buffer_snapshot = named_buffer_snapshot.snapshot
-                if buffer_snapshot is None:
-                    snapshot.module._buffers[named_buffer_snapshot.name] = None
-                else:
-                    buffer_snapshot.restore()
-                    snapshot.module._buffers[named_buffer_snapshot.name] = (
-                        buffer_snapshot.buffer
-                    )
+    @contextmanager
+    def rollback_handoff_on_failure(
+        self,
+        recurrent_module: nn.Module | Iterable[nn.Module],
+    ) -> Generator[None, None, None]:
+        runtime_state_snapshot = _RecurrentRuntimeStateSnapshot.capture(
+            recurrent_module
+        )
+        try:
+            yield
+        except BaseException:
+            runtime_state_snapshot.restore()
+            raise
