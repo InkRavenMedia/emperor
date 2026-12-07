@@ -28,6 +28,7 @@ from model_runtime.runs._progress_events import (
     TrainingErrorEvent,
 )
 from model_runtime.runs._terminal_checkpoint import (
+    MixedImageBundleCheckpointCheck,
     MixedMacroCheckpoint,
     MixedMacroEarlyStopping,
     TrainEndModelCheckpoint,
@@ -503,14 +504,24 @@ class ExperimentBase:
         ):
             # Spawn inside fit/test so each worker operates on the same reserved run.
             trainer_args["strategy"] = "ddp_spawn_find_unused_parameters_true"
+        callbacks = [
+            *runtime.trainer_config["callbacks"],
+            *state.options.callbacks,
+            *started.progress_callbacks,
+        ]
+        if (
+            state.options.ckpt_path is not None
+            and state.training_run.experiment_task
+            in (
+                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+                ExperimentTask.MASKED_IMAGE_PRETRAINING,
+            )
+        ):
+            callbacks.append(MixedImageBundleCheckpointCheck())
         return Trainer(
             max_epochs=state.training_run.num_epochs,
             logger=started.logger,
-            callbacks=[
-                *runtime.trainer_config["callbacks"],
-                *state.options.callbacks,
-                *started.progress_callbacks,
-            ],
+            callbacks=callbacks,
             **trainer_args,
         )
 

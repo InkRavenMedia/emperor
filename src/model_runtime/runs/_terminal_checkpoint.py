@@ -1,12 +1,38 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from lightning import LightningModule, Trainer
-from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+from lightning.pytorch.callbacks import Callback, EarlyStopping, ModelCheckpoint
 
+from emperor.datasets.image.classification import (
+    MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
+)
 from emperor.experiments.classifier import MixedImageClassifier
+from model_runtime.runs.errors import InvalidCheckpointContinuation
+
+
+class MixedImageBundleCheckpointCheck(Callback):
+    """Detect bundle changes that Lightning's class-specific state lookup would miss."""
+
+    def on_load_checkpoint(
+        self, trainer: Trainer, pl_module: LightningModule, checkpoint: dict[str, Any]
+    ) -> None:
+        selected = type(trainer.datamodule).__qualname__
+        for bundle in (
+            MixedImageClassification,
+            MixedImageClassificationExtended,
+            MixedImagePretrainingExtended,
+        ):
+            name = bundle.__qualname__
+            if name in checkpoint and name != selected:
+                raise InvalidCheckpointContinuation(
+                    f"Checkpoint uses {name}, but this run selected {selected}. "
+                    "Select the checkpoint's dataset and source list to continue."
+                )
 
 
 class _CheckpointWriter(ModelCheckpoint):
