@@ -52,19 +52,25 @@ class AdaptiveParameterAugmentation(Module):
         return self.grouping_config is not None
 
     def get_auxiliary_loss(self) -> Tensor | None:
-        auxiliary_loss = None
-        for model in (self.weight_model, self.bias_model):
-            get_loss = getattr(model, "get_auxiliary_loss", None)
-            if not callable(get_loss):
-                continue
-            model_loss = get_loss()
-            if model_loss is not None:
-                auxiliary_loss = (
-                    model_loss
-                    if auxiliary_loss is None
-                    else auxiliary_loss + model_loss
-                )
-        return auxiliary_loss
+        weight_model, bias_model = self.weight_model, self.bias_model
+        weight_loss = self.__get_model_auxiliary_loss(weight_model)
+        bias_loss = self.__get_model_auxiliary_loss(bias_model)
+        return self.__combine_auxiliary_losses(weight_loss, bias_loss)
+
+    def __get_model_auxiliary_loss(self, model: Module | None) -> Tensor | None:
+        get_loss = getattr(model, "get_auxiliary_loss", None)
+        if not callable(get_loss):
+            return None
+        return get_loss()
+
+    def __combine_auxiliary_losses(
+        self, weight_loss: Tensor | None, bias_loss: Tensor | None
+    ) -> Tensor | None:
+        if bias_loss is None:
+            return weight_loss
+        if weight_loss is None:
+            return bias_loss
+        return weight_loss + bias_loss
 
     def __build_grouper(self) -> "GrouperAbstract | None":
         if self.grouping_config is None:
