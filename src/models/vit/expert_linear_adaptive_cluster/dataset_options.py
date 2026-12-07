@@ -7,6 +7,8 @@ from emperor.datasets.image.classification import (
     JointImageClassification,
     JointImageClassificationWithSVHN,
     MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
     Mnist,
     STL10Unlabeled,
 )
@@ -27,8 +29,12 @@ DATASET_OPTIONS_BY_TASK: dict[ExperimentTask, list[type]] = {
         JointImageClassificationWithSVHN,
         JointImageClassification,
     ],
-    ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [MixedImageClassification],
+    ExperimentTask.MIXED_IMAGE_CLASSIFICATION: [
+        MixedImageClassificationExtended,
+        MixedImageClassification,
+    ],
     ExperimentTask.MASKED_IMAGE_PRETRAINING: [
+        MixedImagePretrainingExtended,
         *masked_image_datasets(),
         ImageNet32,
         STL10Unlabeled,

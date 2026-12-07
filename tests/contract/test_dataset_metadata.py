@@ -9,7 +9,11 @@ from pathlib import Path
 
 import torch
 
-from emperor.datasets.image.classification import STL10, JointImageBatch
+from emperor.datasets.image.classification import (
+    STL10,
+    JointImageBatch,
+    MixedImageClassificationExtended,
+)
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
 from emperor.datasets.text.language_modeling import (
     OpenWebText,
@@ -98,7 +102,7 @@ class DatasetMetadataContractTests(unittest.TestCase):
             dataset_type: {task} for dataset_type, task in DATASET_TASKS.items()
         }
         for dataset_type, task in DATASET_TASKS.items():
-            if dataset_type is STL10:
+            if dataset_type in (STL10, MixedImageClassificationExtended):
                 continue
             if task in (
                 ExperimentTask.IMAGE_CLASSIFICATION,

@@ -71,7 +71,19 @@ def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name):
         for group in metadata["dataset_groups"]
         if group["experiment_task"] == _MIXED_TASK
     )
-    (dataset,) = group["datasets"]
+    datasets = group["datasets"]
+    if name == "vit/expert_linear_adaptive_cluster":
+        assert [entry["name"] for entry in datasets] == [
+            "MixedImageClassificationExtended",
+            "MixedImageClassification",
+        ]
+        assert (datasets[0]["input_dim"], datasets[0]["output_dim"]) == (
+            3 * 32 * 32,
+            1007,
+        )
+        dataset = datasets[1]
+    else:
+        (dataset,) = datasets
     assert (dataset["name"], dataset["input_dim"], dataset["output_dim"]) == (
         "MixedImageClassification",
         3 * 32 * 32,

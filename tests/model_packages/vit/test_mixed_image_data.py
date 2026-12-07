@@ -3,8 +3,11 @@ import torch
 from PIL import Image
 
 from emperor.datasets.image.classification import (
+    ImageNet32,
     JointImageClassificationWithSVHN,
     MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
 )
 from tests.support.dataset_metadata import (
     _OfflineVisionDataset,
@@ -55,6 +58,107 @@ def test_mixed_samples_and_full_pass_splits(tmp_path):
         assert (digit_image[..., :2, :] == -1).all()
         assert data.train.datasets[-1].images.datasets[-1].split == "extra"
         assert data.test.datasets[-1].images.split == "test"
+
+
+@pytest.mark.parametrize(
+    ("dataset_type", "stl_split", "stl_size"),
+    [
+        (MixedImageClassificationExtended, "train", 40),
+        (MixedImagePretrainingExtended, "unlabeled", 50),
+    ],
+)
+def test_extended_mix_preserves_source_ids_and_splits(
+    tmp_path, dataset_type, stl_split, stl_size
+):
+    with offline_dataset_metadata(dataset_type, tmp_path, seed=29) as data:
+        data.setup()
+        assert tuple(data.sources) == (
+            *MixedImageClassification.sources,
+            "image-net32",
+            "stl10",
+        )
+        assert data.resolved_metadata.num_classes == 1007
+
+        assert len(data.train.datasets[5]) == 20
+        validation = data.val.datasets[5]
+        assert len(validation) == 2
+        image, source_id, label = validation[0]
+        assert (source_id, label) == (5, 999)
+        torch.testing.assert_close(
+            image[:, 1, 2], torch.tensor([31, 127, 255]) * (2 / 255) - 1
+        )
+
+        training_stl = data.train.datasets[6].images
+        validation_stl = data.val.datasets[6].images
+        assert training_stl.dataset.split == validation_stl.dataset.split == stl_split
+        assert set(training_stl.indices).isdisjoint(validation_stl.indices)
+        assert set(training_stl.indices) | set(validation_stl.indices) == set(
+            range(stl_size)
+        )
+        image, source_id, label = data.val.datasets[6][0]
+        assert image.shape == (3, 32, 32)
+        assert ((-1 <= image) & (image <= 1)).all()
+        assert source_id == 6
+
+        if dataset_type is MixedImageClassificationExtended:
+            assert 0 <= label < 10
+            assert data.test_sources == (
+                *MixedImageClassification.test_sources,
+                "stl10",
+            )
+            samples = [batch for _, batch, _ in data.test_dataloader()]
+            assert torch.cat(samples).unique().tolist() == [0, 1, 2, 3, 4, 6]
+            assert data.test.datasets[-1].images.split == "test"
+        else:
+            assert label == -1
+            assert not data.supports_test
+            with pytest.raises(NotImplementedError, match="test"):
+                data.setup("test")
+
+
+@pytest.mark.parametrize(
+    ("dataset_type", "test_sources"),
+    [
+        (MixedImageClassificationExtended, ("mnist", "stl10")),
+        (MixedImagePretrainingExtended, ()),
+    ],
+)
+def test_source_subset_uses_canonical_order_across_splits(
+    tmp_path, dataset_type, test_sources
+):
+    with offline_dataset_metadata(dataset_type, tmp_path, seed=29) as fixture:
+        requested = ("stl10", "image-net32", "mnist")
+        data = dataset_type(batch_size=3, seed=29, source_names=requested)
+        data.root = fixture.root
+        data.num_workers = fixture.num_workers
+        data.setup()
+
+        assert tuple(data.sources) == ("mnist", "image-net32", "stl10")
+        assert data.test_sources == test_sources
+        assert data.resolved_metadata.num_classes == 1003
+        for split in (data.train, data.val):
+            assert [dataset.dataset_id for dataset in split.datasets] == [0, 1, 2]
+        if test_sources:
+            assert [dataset.dataset_id for dataset in data.test.datasets] == [0, 2]
+        else:
+            assert not data.supports_test
+
+
+def test_imagenet_only_subset_has_no_test_stage(tmp_path):
+    with offline_dataset_metadata(ImageNet32, tmp_path, seed=29) as fixture:
+        data = MixedImageClassificationExtended(
+            batch_size=2, source_names=("image-net32",)
+        )
+        data.root = fixture.root
+        data.num_workers = fixture.num_workers
+        data.setup()
+
+        assert len(data.train) == 20
+        assert len(data.val) == 2
+        assert data.resolved_metadata.num_classes == 1001
+        assert not data.supports_test
+        with pytest.raises(NotImplementedError, match="test"):
+            data.setup("test")
 
 
 @pytest.mark.parametrize(

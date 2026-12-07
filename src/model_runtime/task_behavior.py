@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
 from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
-    MixedImageClassification,
+    MixedImageClassificationExtended,
 )
 from emperor.experiments import ExperimentTask
 
@@ -417,7 +417,7 @@ _DECLARED_BEHAVIORS = (
             "macro_pair_accuracy",
             *(
                 f"{name}/{metric}"
-                for name in MixedImageClassification.sources
+                for name in MixedImageClassificationExtended.sources
                 for metric in (
                     "loss",
                     "dataset_accuracy",
