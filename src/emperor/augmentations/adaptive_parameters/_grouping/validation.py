@@ -11,6 +11,8 @@ from emperor.augmentations.adaptive_parameters._grouping.config import (
     MeanStdGroupingConfig,
 )
 from emperor.augmentations.adaptive_parameters._grouping.options import (
+    AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterInputOrderOptions,
     SummaryNormalizationOptions,
 )
 from emperor.config import ConfigBase
@@ -19,11 +21,6 @@ from emperor.config import ConfigBase
 class GroupingValidator:
     @classmethod
     def validate_grouping_value(cls, grouping: object) -> None:
-        from emperor.augmentations.adaptive_parameters._options import (
-            AdaptiveParameterGroupingScopeOptions,
-            AdaptiveParameterInputOrderOptions,
-        )
-
         cls.validate_grouping_config(grouping)
         if not isinstance(grouping.scope, AdaptiveParameterGroupingScopeOptions):
             raise TypeError(
@@ -221,10 +218,6 @@ class GroupingValidator:
 
     @staticmethod
     def validate_flat_input(input_rows: object, cfg: GroupingConfig) -> None:
-        from emperor.augmentations.adaptive_parameters._options import (
-            AdaptiveParameterGroupingScopeOptions,
-        )
-
         if not isinstance(input_rows, Tensor) or not input_rows.is_floating_point():
             raise TypeError("input_rows must be a floating-point Tensor.")
         if input_rows.dim() != 2:

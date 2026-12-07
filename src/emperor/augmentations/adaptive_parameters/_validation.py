@@ -472,7 +472,7 @@ class AdaptiveParameterAugmentationValidator(
 
     @classmethod
     def validate_grouping_expert_input(cls, config, *, path: str) -> None:
-        from emperor.augmentations.adaptive_parameters._options import (
+        from emperor.augmentations.adaptive_parameters._grouping.options import (
             AdaptiveParameterGroupingScopeOptions,
         )
 

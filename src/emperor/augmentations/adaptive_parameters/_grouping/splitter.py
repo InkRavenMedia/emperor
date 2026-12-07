@@ -5,13 +5,13 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from emperor.augmentations.adaptive_parameters._grouping.config import GroupingConfig
+from emperor.augmentations.adaptive_parameters._grouping.options import (
+    AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterInputOrderOptions,
+)
 from emperor.augmentations.adaptive_parameters._grouping.plan import GroupPlan
 from emperor.augmentations.adaptive_parameters._grouping.validation import (
     GroupingValidator,
-)
-from emperor.augmentations.adaptive_parameters._options import (
-    AdaptiveParameterGroupingScopeOptions,
-    AdaptiveParameterInputOrderOptions,
 )
 
 

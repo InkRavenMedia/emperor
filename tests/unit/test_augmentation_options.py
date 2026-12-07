@@ -1,18 +1,40 @@
 import unittest
 
-from emperor.augmentations.adaptive_parameters import (
-    BankExpansionFactorOptions,
+from emperor.augmentations import adaptive_parameters
+from emperor.augmentations.adaptive_parameters._grouping.options import (
+    AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterInputOrderOptions,
+)
+from emperor.augmentations.adaptive_parameters._masks.options import (
     MaskDimensionOptions,
 )
 from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
+from emperor.augmentations.adaptive_parameters._options import (
+    BankExpansionFactorOptions,
+)
+from emperor.augmentations.adaptive_parameters._weights.options import (
+    LowRankFactorSourceOptions,
+)
 
 
 class TestAdaptiveParameterOptions(unittest.TestCase):
     def test_public_option_names_and_serialized_values_are_stable(self):
         expected_members = {
+            AdaptiveParameterGroupingScopeOptions: (
+                ("ROWS", 1),
+                ("SEQUENCE", 2),
+            ),
+            AdaptiveParameterInputOrderOptions: (
+                ("BATCH_FIRST", 0),
+                ("SEQUENCE_FIRST", 1),
+            ),
+            LowRankFactorSourceOptions: (
+                ("GENERATED", 1),
+                ("SHARED_PARAMETER", 2),
+            ),
             WeightNormalizationOptions: (
                 ("CLAMP", 1),
                 ("L2_SCALE", 2),
@@ -42,6 +64,9 @@ class TestAdaptiveParameterOptions(unittest.TestCase):
 
         for option_type, expected in expected_members.items():
             with self.subTest(option_type=option_type.__name__):
+                self.assertIs(
+                    getattr(adaptive_parameters, option_type.__name__), option_type
+                )
                 self.assertEqual(
                     tuple(
                         (name, option.value)
