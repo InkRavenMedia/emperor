@@ -307,10 +307,10 @@ mise run experiment -- \
 This run builds the `baseline` preset, trains it on `mnist` for one epoch,
 and may download the dataset on first use.
 
-To train on MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and SVHN together,
-replace `--datasets mnist` with `--experiment-task mixed-image-classification`.
-All image-classification packages accept this task, including the linear, MLP-Mixer,
-and ViT families. [Mixed-image experiment guide](src/emperor/experiments/classifier/mixed-image-classification.md)
+To train this baseline on MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and SVHN
+together, replace `--datasets mnist` with `--experiment-task mixed-image-classification`.
+The clustered ViT package defaults to seven sources. To use a subset, pass
+`--config --mixed-image-sources` followed by a comma-separated source list.
 
 To train the decoder-only GPT baseline from scratch for one WikiText-2 epoch:
 
@@ -406,8 +406,8 @@ Use `--logdir comparison_run` to group runs under a custom log folder.
 
 Important scaling rules:
 
-- Without `--datasets`, a command trains once for every dataset listed by the
-  model's `dataset_options.py`.
+- Without `--datasets`, a command uses the default dataset for the selected
+  model and task.
 - Without `--config --num-epochs 1`, a command uses the model's configured epoch
   count.
 - `--config` marks the following flags as model-config overrides.
@@ -434,6 +434,10 @@ Available datasets depend on the selected model and task. BERT pretraining
 uses `penn-treebank-bert-pretraining` or `wiki-text2-bert-pretraining`; GPT
 supports `penn-treebank`, `wiki-text2`, `wiki-text103`, and `open-web-text`.
 Datasets may be downloaded on first use and are cached locally.
+
+The clustered ViT package accepts `image-net32` and `stl10` for classification.
+For ImageNet-32, place the extracted `train_data_batch_1` through
+`train_data_batch_10` files and `val_data` in `data/imagenet32/`.
 
 List available datasets for a model:
 
