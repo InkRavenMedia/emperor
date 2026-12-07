@@ -20,7 +20,7 @@ class LayeredWeightedBankDynamicWeight(DynamicWeightAbstract):
         overrides: LayeredWeightedBankDynamicWeightConfig | None = None,
     ):
         super().__init__(cfg, overrides)
-        self.bank_expansion_factor = self.cfg.bank_expansion_factor.value
+        self.bank_expansion_factor: int = self.cfg.bank_expansion_factor.value
         weight_bank_shape = self.__get_weight_bank_shape()
         self.weight_bank = self._init_parameter_bank(weight_bank_shape)
         self.model = self._init_model()
@@ -47,16 +47,20 @@ class LayeredWeightedBankDynamicWeight(DynamicWeightAbstract):
         X: Tensor,
     ) -> Tensor:
         bank_logits = self.model(X)
-        bank_distribution = torch.softmax(bank_logits, dim=-1)
-        bank_distribution_reshaped = bank_distribution.unsqueeze(dim=-1)
-        batched_weighted_bank = self.weight_bank * bank_distribution_reshaped
-        split_weights_by_factor_shape = self.__get_split_weights_by_factor_shape()
-        split_weights_by_factor = batched_weighted_bank.view(
-            split_weights_by_factor_shape
-        )
-        depth_and_expansion_reduced_weights = split_weights_by_factor.sum(dim=(1, 3))
+        weighted_bank = self.__apply_bank_distribution(bank_logits)
+        weight_update = self.__reduce_weighted_bank(weighted_bank)
         decayed_weight_params = self._maybe_apply_weight_decay(weight_params)
-        return decayed_weight_params + depth_and_expansion_reduced_weights
+        return decayed_weight_params + weight_update
+
+    def __apply_bank_distribution(self, bank_logits: Tensor) -> Tensor:
+        bank_distribution = torch.softmax(bank_logits, dim=-1)
+        broadcast_bank_distribution = bank_distribution.unsqueeze(dim=-1)
+        return self.weight_bank * broadcast_bank_distribution
+
+    def __reduce_weighted_bank(self, weighted_bank: Tensor) -> Tensor:
+        split_weights_by_factor_shape = self.__get_split_weights_by_factor_shape()
+        split_weights_by_factor = weighted_bank.view(split_weights_by_factor_shape)
+        return split_weights_by_factor.sum(dim=(1, 3))
 
     def __get_split_weights_by_factor_shape(self) -> tuple[int, int, int, int, int]:
         return (
