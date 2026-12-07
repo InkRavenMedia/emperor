@@ -9,13 +9,13 @@ from emperor.augmentations.adaptive_parameters._normalization.config import (
 from emperor.augmentations.adaptive_parameters._normalization.options import (
     WeightNormalizationPositionOptions,
 )
-from emperor.augmentations.adaptive_parameters._options import (
-    LowRankFactorSourceOptions,
-)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
     _validate_generator_depth,
     unsupported_config_fields,
+)
+from emperor.augmentations.adaptive_parameters._weights.options import (
+    LowRankFactorSourceOptions,
 )
 
 if TYPE_CHECKING:

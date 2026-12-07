@@ -94,10 +94,12 @@ expected_eager_modules = (
     "emperor.augmentations.adaptive_parameters._biases.config",
     "emperor.augmentations.adaptive_parameters._diagonals.config",
     "emperor.augmentations.adaptive_parameters._masks.config",
+    "emperor.augmentations.adaptive_parameters._masks.options",
     "emperor.augmentations.adaptive_parameters._normalization.base",
     "emperor.augmentations.adaptive_parameters._normalization.config",
     "emperor.augmentations.adaptive_parameters._normalization.options",
     "emperor.augmentations.adaptive_parameters._weights.config",
+    "emperor.augmentations.adaptive_parameters._weights.options",
 )
 heavy_modules = (
     "emperor.augmentations.adaptive_parameters._grouping.base",

@@ -3,9 +3,6 @@ from dataclasses import replace
 import torch
 from torch import Tensor
 
-from emperor.augmentations.adaptive_parameters._options import (
-    LowRankFactorSourceOptions,
-)
 from emperor.augmentations.adaptive_parameters._weights.base import (
     DynamicWeightAbstract,
 )
@@ -15,6 +12,9 @@ from emperor.augmentations.adaptive_parameters._weights.config import (
 from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
     DepthMappingHandlerConfig,
     DepthMappingLayerStack,
+)
+from emperor.augmentations.adaptive_parameters._weights.options import (
+    LowRankFactorSourceOptions,
 )
 from emperor.augmentations.adaptive_parameters._weights.validation import (
     ModulatedLowRankValidator,

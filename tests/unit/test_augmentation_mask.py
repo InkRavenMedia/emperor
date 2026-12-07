@@ -7,13 +7,15 @@ import emperor.augmentations.adaptive_parameters._options as options
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     DiagonalAxisMaskConfig,
-    MaskDimensionOptions,
     OuterProductMaskConfig,
     PerAxisScoreMaskConfig,
     TopSliceAxisMaskConfig,
     WeightInformedScoreAxisMaskConfig,
 )
 from emperor.augmentations.adaptive_parameters._masks.base import AxisMaskAbstract
+from emperor.augmentations.adaptive_parameters._masks.options import (
+    MaskDimensionOptions,
+)
 from emperor.augmentations.adaptive_parameters._masks.variants.diagonal import (
     DiagonalAxisMask,
 )

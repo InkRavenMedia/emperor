@@ -7,6 +7,8 @@ from emperor.augmentations.adaptive_parameters._normalization import (
 )
 from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
+)
+from emperor.augmentations.adaptive_parameters._weights.options import (
     LowRankFactorSourceOptions,
 )
 from emperor.config import ConfigBase, optional_field
