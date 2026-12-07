@@ -1,10 +1,12 @@
 import unittest
+from dataclasses import replace
 
 import torch
 import torch.nn as nn
 
 import emperor.augmentations.adaptive_parameters._options as options
 from emperor.augmentations.adaptive_parameters import (
+    AdaptiveParameterAugmentationConfig,
     AxisMaskConfig,
     DiagonalAxisMaskConfig,
     OuterProductMaskConfig,
@@ -2226,3 +2228,58 @@ class TestOuterProductMask(unittest.TestCase):
         self.assertTrue(any(grad is not None for grad in input_grads))
         self.assertTrue(any(grad is not None for grad in output_grads))
         self.assertIsNotNone(weight_params.grad)
+
+
+class TestPairedAxisMasks(unittest.TestCase):
+    def test_outer_product_mask_builds_and_calls_one_shared_generator(self):
+        test_cases = (
+            (OuterProductMaskConfig, [[4.0, -2.0], [-2.0, 1.0]]),
+        )
+        for config_cls, scores in test_cases:
+            with self.subTest(config_cls=config_cls.__name__):
+                dual_config = TestAxisMaskHandlers().preset(
+                    config_cls=config_cls,
+                    input_dim=2,
+                    output_dim=2,
+                    mask_threshold=0.0,
+                    mask_surrogate_scale=0.0,
+                )
+                shared_config = replace(dual_config, share_generator_flag=True)
+                augmentation = AdaptiveParameterAugmentationConfig(
+                    input_dim=2, output_dim=2, mask_config=shared_config
+                ).build()
+                model = augmentation.mask_model
+                self.assertEqual(list(model._modules), ["model"])
+
+                dual = shared_config.build(config_cls(share_generator_flag=False))
+                self.assertEqual(list(dual._modules), ["input_model", "output_model"])
+                self.assertEqual(
+                    tuple(dual.state_dict()), tuple(dual_config.build().state_dict())
+                )
+                self.assertTrue(shared_config.share_generator_flag)
+
+                model.model = ConstantGenerator(torch.tensor([[2.0, -1.0]]))
+                generator_calls = []
+                with model.model.register_forward_hook(
+                    lambda *_, generator_calls=generator_calls: generator_calls.append(
+                        True
+                    )
+                ):
+                    masked = model(torch.ones(2, 2), torch.zeros(1, 2))
+                self.assertEqual(generator_calls, [True])
+                torch.testing.assert_close(
+                    masked, torch.sigmoid(torch.tensor([scores]))
+                )
+
+    def test_shared_generators_require_square_dimensions_and_a_boolean_flag(self):
+        for config_cls in (OuterProductMaskConfig,):
+            with self.subTest(config_cls=config_cls.__name__):
+                rectangular = TestAxisMaskHandlers().preset(config_cls=config_cls)
+                shared = replace(rectangular, share_generator_flag=True)
+                with self.assertRaisesRegex(ValueError, "matching input and output"):
+                    shared.build()
+                invalid = replace(rectangular, share_generator_flag=1)
+                with self.assertRaisesRegex(
+                    TypeError, "share_generator_flag must be bool"
+                ):
+                    invalid.build()
