@@ -11,15 +11,9 @@ def accumulate_caller_loss_once(
     caller_loss: torch.Tensor | None,
     recurrent_result: LayerState,
 ) -> LayerState:
-    if recurrent_result.loss is None:
-        return replace(recurrent_result, loss=caller_loss)
     return replace(
         recurrent_result,
-        loss=(
-            recurrent_result.loss
-            if caller_loss is None
-            else caller_loss + recurrent_result.loss
-        ),
+        loss=LayerState.sum_losses(caller_loss, recurrent_result.loss),
     )
 
 
