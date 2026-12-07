@@ -79,6 +79,11 @@ class TopSliceAxisMaskConfig(AxisMaskConfig):
 
 @dataclass
 class OuterProductMaskConfig(AxisMaskConfig):
+    share_generator_flag: bool | None = optional_field(
+        "Use one generator for both axes. True requires square weights. "
+        "False or None uses separate generators."
+    )
+
     def _registry_owner(self) -> type:
         from emperor.augmentations.adaptive_parameters._masks.variants.outer_product import (
             OuterProductMask,

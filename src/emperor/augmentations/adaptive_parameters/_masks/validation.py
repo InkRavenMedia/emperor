@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._masks.config import (
     DiagonalAxisMaskConfig,
+    OuterProductMaskConfig,
     TopSliceAxisMaskConfig,
 )
 from emperor.augmentations.adaptive_parameters._validation import (
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
-    OPTIONAL_FIELDS = {"mask_transition_width"}
+    OPTIONAL_FIELDS = {"mask_transition_width", "share_generator_flag"}
 
     @classmethod
     def validate(cls, model: "AxisMaskAbstract") -> None:
@@ -29,6 +30,8 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         cls._validate_mask_threshold(cfg.mask_threshold)
         cls._validate_mask_surrogate_scale(cfg.mask_surrogate_scale)
         cls._validate_mask_floor(cfg.mask_floor)
+        if isinstance(cfg, OuterProductMaskConfig):
+            cls._validate_generator_sharing(cfg)
         if not isinstance(cfg, (TopSliceAxisMaskConfig, DiagonalAxisMaskConfig)):
             return
         mask_transition_width = cfg.mask_transition_width
@@ -40,6 +43,23 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
                 f"{type(mask_transition_width).__name__}"
             )
         cls._validate_mask_transition_width(mask_transition_width)
+
+    @staticmethod
+    def _validate_generator_sharing(
+        cfg: OuterProductMaskConfig,
+    ) -> None:
+        flag = cfg.share_generator_flag
+        if flag is not None and not isinstance(flag, bool):
+            raise TypeError(
+                f"share_generator_flag must be bool for {type(cfg).__name__}, "
+                f"got {type(flag).__name__}."
+            )
+        if flag and cfg.input_dim != cfg.output_dim:
+            raise ValueError(
+                f"{type(cfg).__name__} with share_generator_flag=True requires "
+                f"matching input and output dimensions, received "
+                f"input_dim={cfg.input_dim} and output_dim={cfg.output_dim}."
+            )
 
     @staticmethod
     def _validate_mask_threshold(mask_threshold: float) -> None:
