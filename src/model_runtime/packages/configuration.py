@@ -294,6 +294,8 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
             raise ConfigValueError(f"unknown config class '{name}'")
         if not issubclass(config_type, ConfigBase):
             raise ConfigValueError(f"{name} is not a configuration class.")
+        if type_name == "DiagonallyModulatedLowRankDynamicWeightConfig":
+            value = _migrate_legacy_config_factor_sources(value)
         supplied = value.keys() - {"type"}
         unknown = supplied - {field.name for field in fields(config_type)}
         if unknown:
@@ -318,6 +320,31 @@ def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> ob
         if inspect.isclass(enum_type) and issubclass(enum_type, Enum):
             return _enum_lookup(enum_type, member)
     return value
+
+
+def _migrate_legacy_config_factor_sources(
+    value: dict[str, _ConfigJson],
+) -> dict[str, _ConfigJson]:
+    legacy_keys = ("input_factor_source", "output_factor_source")
+    if value.keys().isdisjoint(legacy_keys):
+        return value
+
+    default_source = "LowRankFactorSourceOptions.GENERATED"
+    sources = [value.get(key) for key in legacy_keys]
+    input_source, output_source = (
+        default_source if source is None else source for source in sources
+    )
+    if (
+        input_source != output_source
+        or value.get("factor_source", input_source) != input_source
+    ):
+        raise ConfigValueError(
+            "Legacy low-rank factor sources disagree. Remove the per-factor settings "
+            "and set factor_source to GENERATED or SHARED_PARAMETER."
+        )
+    migrated = {key: item for key, item in value.items() if key not in legacy_keys}
+    migrated["factor_source"] = input_source
+    return migrated
 
 
 def _config_json_value(value: object) -> object:

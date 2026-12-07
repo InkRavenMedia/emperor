@@ -1853,10 +1853,7 @@ EXPERT_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _experts] = Non
 # ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
 # ==============================================================================
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _main_adaptive_generation
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None

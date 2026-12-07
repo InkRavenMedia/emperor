@@ -693,8 +693,7 @@ class ProjectionFields:
 
 @dataclass(frozen=True, slots=True)
 class GenerationValues:
-    weight_input_factor_source: LowRankFactorSourceOptions | None
-    weight_output_factor_source: LowRankFactorSourceOptions | None
+    weight_factor_source: LowRankFactorSourceOptions | None
     weight_mixture_num_experts: int | None
     bias_mixture_num_experts: int | None
     weight_input_factor_generator_stack: OptionalStackValues

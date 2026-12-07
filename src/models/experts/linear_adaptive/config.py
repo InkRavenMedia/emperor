@@ -1833,10 +1833,7 @@ OUTPUT_LAYER_GROUPING_RMS_NORM_EPSILON: Annotated[
 # ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
 # ==============================================================================
-WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _main_adaptive_generation
-] = None
-WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
 WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int | None, _main_adaptive_generation] = None
@@ -2056,10 +2053,7 @@ BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 # ==============================================================================
 _router_adaptive_generation = Section(("Router Adaptive Generation",))
 # ==============================================================================
-ROUTER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _router_adaptive_generation
-] = None
-ROUTER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+ROUTER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _router_adaptive_generation
 ] = None
 ROUTER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
@@ -2283,10 +2277,7 @@ ROUTER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 # ==============================================================================
 _input_layer_adaptive_generation = Section(("Input Layer Adaptive Generation",))
 # ==============================================================================
-INPUT_LAYER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _input_layer_adaptive_generation
-] = None
-INPUT_LAYER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+INPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _input_layer_adaptive_generation
 ] = None
 INPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[
@@ -2510,10 +2501,7 @@ INPUT_LAYER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 # ==============================================================================
 _output_layer_adaptive_generation = Section(("Output Layer Adaptive Generation",))
 # ==============================================================================
-OUTPUT_LAYER_WEIGHT_INPUT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _output_layer_adaptive_generation
-] = None
-OUTPUT_LAYER_WEIGHT_OUTPUT_FACTOR_SOURCE: Annotated[
+OUTPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _output_layer_adaptive_generation
 ] = None
 OUTPUT_LAYER_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[

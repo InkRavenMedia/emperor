@@ -259,8 +259,7 @@ class TransformerFeedForwardOptions:
 
 @dataclass(frozen=True)
 class AdaptiveParameterOptions:
-    weight_input_factor_source: LowRankFactorSourceOptions | None = None
-    weight_output_factor_source: LowRankFactorSourceOptions | None = None
+    weight_factor_source: LowRankFactorSourceOptions | None = None
     weight_mixture_num_experts: int | None = None
     bias_mixture_num_experts: int | None = None
     weight_input_factor_generator_stack_options: ControllerStackOptions = (

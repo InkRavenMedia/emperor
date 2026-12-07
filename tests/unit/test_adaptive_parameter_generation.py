@@ -1,9 +1,12 @@
 """Numerical contracts for contextual rank modulation and complete parameter sets."""
 
+from dataclasses import fields
+
 import pytest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
+    AdaptiveParameterAugmentationConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,
     ExponentialDecayConfig,
     LinearDecayConfig,
@@ -20,11 +23,7 @@ from support.adaptive_grouping import linear_stack_config
 
 def test_shared_factors_with_identity_coefficients_add_to_base():
     shared = LowRankFactorSourceOptions.SHARED_PARAMETER
-    model = (
-        modulated_config(input_factor_source=shared, output_factor_source=shared)
-        .build()
-        .double()
-    )
+    model = modulated_config(factor_source=shared).build().double()
     with torch.no_grad():
         coefficient_output = model.coefficient_model[-1].model
         coefficient_output.weight_params.zero_()
@@ -45,8 +44,7 @@ def test_shared_generated_factors_run_once_and_use_a_separate_coefficient_model(
         input_dim=2, output_dim=2, share_generator_flag=True
     ).build()
     assert model.share_generator_flag is True
-    assert model.input_factor_source is LowRankFactorSourceOptions.GENERATED
-    assert model.output_factor_source is LowRankFactorSourceOptions.GENERATED
+    assert model.factor_source is LowRankFactorSourceOptions.GENERATED
     assert not set(model.model.parameters()) & set(model.coefficient_model.parameters())
     assert tuple(dict(model.named_children())) == ("model", "coefficient_model")
     mapping = model.model.model[0].model
@@ -100,12 +98,64 @@ def test_modulated_low_rank_requires_a_boolean_share_generator_flag(flag, error)
         modulated_config(share_generator_flag=flag).build()
 
 
-@pytest.mark.parametrize("side", ["input", "output"])
-def test_shared_generated_factors_reject_learned_parameter_sources(side):
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+@pytest.mark.parametrize("explicit_none", [False, True], ids=["omitted", "none"])
+@pytest.mark.parametrize(
+    "required_field",
+    ["factor_source", "coefficient_model_config"],
+)
+def test_modulated_low_rank_requires_factor_source_and_coefficient_config(
+    required_field, explicit_none, nested
+):
+    valid = modulated_config()
+    values = {
+        field.name: getattr(valid, field.name)
+        for field in fields(valid)
+        if field.name != required_field
+    }
+    if explicit_none:
+        values[required_field] = None
+    if nested:
+        parent_generator = values.pop("model_config")
+        values.pop("input_dim")
+        values.pop("output_dim")
+        config = AdaptiveParameterAugmentationConfig(
+            input_dim=3,
+            output_dim=2,
+            grouping_config=None,
+            model_config=parent_generator,
+            weight_config=DiagonallyModulatedLowRankDynamicWeightConfig(**values),
+        )
+    else:
+        config = DiagonallyModulatedLowRankDynamicWeightConfig(**values)
+
+    with pytest.raises(ValueError) as error:
+        config.build()
+    assert str(error.value) == (
+        f"{required_field} is required for DiagonallyModulatedLowRankDynamicWeightConfig, "
+        "received None"
+    )
+
+
+def test_modulated_low_rank_keeps_required_values_through_partial_overrides():
+    config = modulated_config()
+    model = config.build(
+        DiagonallyModulatedLowRankDynamicWeightConfig(generator_depth=3)
+    )
+
+    assert model.rank == model.coefficient_model.output_dim == 3
+    assert model.cfg.factor_source is config.factor_source
+    assert model.cfg.coefficient_model_config == config.coefficient_model_config
+    assert model.cfg.input_factor_model_config is None
+    assert model.cfg.output_factor_model_config is None
+    assert config.generator_depth == 2
+
+
+def test_shared_generator_rejects_learned_parameters():
     config = modulated_config(
         output_dim=3,
         share_generator_flag=True,
-        **{f"{side}_factor_source": LowRankFactorSourceOptions.SHARED_PARAMETER},
+        factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
     )
     with pytest.raises(ValueError, match="GENERATED"):
         config.build()
@@ -124,18 +174,9 @@ def test_shared_generated_factors_reject_conflicting_explicit_configs():
         config.build()
 
 
-@pytest.mark.parametrize("input_source", list(LowRankFactorSourceOptions))
-@pytest.mark.parametrize("output_source", list(LowRankFactorSourceOptions))
-def test_all_factor_sources_match_dense_diagonal_and_propagate_gradients(
-    input_source, output_source
-):
-    model = (
-        modulated_config(
-            input_factor_source=input_source, output_factor_source=output_source
-        )
-        .build()
-        .double()
-    )
+@pytest.mark.parametrize("factor_source", list(LowRankFactorSourceOptions))
+def test_factor_sources_match_dense_diagonal_and_propagate_gradients(factor_source):
+    model = modulated_config(factor_source=factor_source).build().double()
     with torch.no_grad():
         coefficient_output = model.coefficient_model[-1].model
         coefficient_output.weight_params.fill_(0.17)
@@ -190,12 +231,9 @@ def test_all_factor_sources_match_dense_diagonal_and_propagate_gradients(
         assert parameter.grad is not None, name
         assert torch.isfinite(parameter.grad).all(), name
         assert parameter.grad.abs().sum() > 0, name
-    assert (model.input_factor is None) == (
-        input_source is LowRankFactorSourceOptions.GENERATED
-    )
-    assert (model.output_factor is None) == (
-        output_source is LowRankFactorSourceOptions.GENERATED
-    )
+    generated = factor_source is LowRankFactorSourceOptions.GENERATED
+    assert (model.input_factor is None) is generated
+    assert (model.output_factor is None) is generated
 
 
 def normalize_reference(values, option, raw_scale, limit):
@@ -219,19 +257,15 @@ def normalize_reference(values, option, raw_scale, limit):
     raise AssertionError(f"Missing normalization reference for {option!r}")
 
 
-@pytest.mark.parametrize(
-    "sources",
-    [(a, b) for a in LowRankFactorSourceOptions for b in LowRankFactorSourceOptions],
-)
+@pytest.mark.parametrize("factor_source", list(LowRankFactorSourceOptions))
 @pytest.mark.parametrize("normalization", (None, *WeightNormalizationOptions))
 @pytest.mark.parametrize("rank,contexts", [(1, 1), (2, 3)])
 def test_normalization_precedes_rank_coefficients_on_feature_axes(
-    sources, normalization, rank, contexts
+    factor_source, normalization, rank, contexts
 ):
     model = (
         modulated_config(
-            input_factor_source=sources[0],
-            output_factor_source=sources[1],
+            factor_source=factor_source,
             normalization_option=normalization,
             generator_depth=rank,
         )
@@ -301,8 +335,6 @@ def test_normalization_precedes_rank_coefficients_on_feature_axes(
 def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
     schedule, normalization
 ):
-    from dataclasses import fields
-
     from emperor.augmentations.adaptive_parameters import LowRankDynamicWeightConfig
 
     config = modulated_config(
@@ -342,14 +374,9 @@ def test_identity_coefficients_match_original_low_rank_outputs_and_gradients(
             torch.testing.assert_close(actual_grad, expected_grad)
 
 
-@pytest.mark.parametrize(
-    "sources",
-    [(a, b) for a in LowRankFactorSourceOptions for b in LowRankFactorSourceOptions],
-)
-def test_state_roundtrip_and_context_isolation(sources):
-    cfg = modulated_config(
-        input_factor_source=sources[0], output_factor_source=sources[1]
-    )
+@pytest.mark.parametrize("factor_source", list(LowRankFactorSourceOptions))
+def test_state_roundtrip_and_context_isolation(factor_source):
+    cfg = modulated_config(factor_source=factor_source)
     model = cfg.build().double().eval()
     with torch.no_grad():
         model.coefficient_model[-1].model.weight_params.fill_(0.3)
@@ -372,11 +399,7 @@ def test_state_roundtrip_and_context_isolation(sources):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"input_factor_source": True},
-        {
-            "input_factor_source": LowRankFactorSourceOptions.SHARED_PARAMETER,
-            "input_factor_model_config": linear_stack_config(3, 2),
-        },
+        {"factor_source": True},
         {"generator_depth": 0},
         {"coefficient_model_config": object()},
     ],
@@ -390,9 +413,41 @@ def test_invalid_modulated_sources_and_trunks_fail_before_parameter_initializati
     torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
 
 
-def test_coefficient_hidden_width_fallback_and_configuration_ownership():
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_learned_factors_reject_side_specific_generator_configs(side):
+    config = modulated_config(
+        factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+        **{f"{side}_factor_model_config": linear_stack_config(3, 2)},
+    )
+    rng = torch.get_rng_state().clone()
+    with pytest.raises(ValueError, match="SHARED_PARAMETER"):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+def test_coefficient_hidden_width_is_required_before_parameter_initialization(nested):
+    coefficient_config = linear_stack_config(3, 2)
+    coefficient_config.hidden_dim = None
+    weight_config = modulated_config(coefficient_model_config=coefficient_config)
+    config = (
+        AdaptiveParameterAugmentationConfig(
+            input_dim=3, output_dim=2, weight_config=weight_config
+        )
+        if nested
+        else weight_config
+    )
+
+    rng = torch.get_rng_state().clone()
+    with pytest.raises(
+        ValueError, match=r"coefficient_model_config\.hidden_dim is required"
+    ):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
+
+
+def test_coefficient_stack_preserves_supplied_configuration():
     from copy import deepcopy
-    from dataclasses import fields, replace
 
     from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 
@@ -404,16 +459,15 @@ def test_coefficient_hidden_width_fallback_and_configuration_ownership():
             field.default is None and field.metadata["help"]
             for field in fields(config_type)
         )
-    coefficient_config = replace(linear_stack_config(3, 2), hidden_dim=None)
+    coefficient_config = linear_stack_config(3, 2)
     config = modulated_config(
         model_config=None,
         coefficient_model_config=coefficient_config,
-        input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
-        output_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+        factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
     )
     before = deepcopy(config)
     model = config.build().double()
-    assert config == before and coefficient_config.hidden_dim is None
+    assert config == before
     assert model.coefficient_model.hidden_dim == 3
     assert model.coefficient_model.output_dim == 2
     assert model.input_model is None and model.output_model is None
@@ -453,8 +507,7 @@ def test_coefficient_stack_directly_outputs_rank_using_configured_layers(
     model = (
         modulated_config(
             coefficient_model_config=coefficient_config,
-            input_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
-            output_factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
+            factor_source=LowRankFactorSourceOptions.SHARED_PARAMETER,
         )
         .build()
         .double()
@@ -463,6 +516,7 @@ def test_coefficient_stack_directly_outputs_rank_using_configured_layers(
     assert isinstance(generator, LayerStack)
     assert coefficient_config == original
     assert len(generator) == num_layers
+    assert generator.hidden_dim == coefficient_config.hidden_dim
     assert generator.output_dim == model.rank
     assert not hasattr(generator, "readout")
 

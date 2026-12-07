@@ -62,8 +62,7 @@ _StackCo = TypeVar("_StackCo", bound=StackDefaults, covariant=True)
 
 
 class _ParameterSettings(Protocol[_SourceCo, _StackCo]):
-    weight_input_factor_source: Final[LowRankFactorSourceOptions | None]
-    weight_output_factor_source: Final[LowRankFactorSourceOptions | None]
+    weight_factor_source: Final[LowRankFactorSourceOptions | None]
     weight_mixture_num_experts: Final[int | None]
     bias_mixture_num_experts: Final[int | None]
     weight_input_factor_generator_stack_options: Final[_SourceCo]
@@ -122,7 +121,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             options.generator_stack_options,
             self.__residual_stack,
         )
-        weight = self.__weight(options)
+        weight = self.__weight(options, generator)
         bias = self.__bias(options)
         diagonal = self.__diagonal(options)
         mask = self.__mask(options)
@@ -136,7 +135,9 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
         )
 
     def __weight(
-        self, options: _ParameterSettings[_Source, _Stack]
+        self,
+        options: _ParameterSettings[_Source, _Stack],
+        shared_model_config: LayerStackConfig,
     ) -> DynamicWeightConfig | None:
         weight_stack_options = self.__resolve_stack(
             options.weight_generator_stack_options, options.generator_stack_options
@@ -171,8 +172,7 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             num_experts=options.weight_mixture_num_experts,
             router_model_config=router_model_config,
             generator_depth=options.generator_depth,
-            input_factor_source=options.weight_input_factor_source,
-            output_factor_source=options.weight_output_factor_source,
+            factor_source=options.weight_factor_source,
             input_factor_model_config=weight_input_factor_model_config,
             output_factor_model_config=weight_output_factor_model_config,
             coefficient_model_config=weight_coefficient_model_config,
@@ -186,7 +186,9 @@ class AdaptiveAugmentationFactory(Generic[_Source, _Stack]):
             bank_expansion_factor=options.weight_bank_expansion_factor,
             model_config=weight_model_config,
         )
-        return weight_inputs.build(weight_option)
+        return weight_inputs.build(
+            weight_option, shared_model_config=shared_model_config
+        )
 
     def __bias(
         self, options: _ParameterSettings[_Source, _Stack]
@@ -281,8 +283,7 @@ class _WeightInputs:
     num_experts: int | None
     router_model_config: LayerStackConfig | None
     generator_depth: int
-    input_factor_source: LowRankFactorSourceOptions | None
-    output_factor_source: LowRankFactorSourceOptions | None
+    factor_source: LowRankFactorSourceOptions | None
     input_factor_model_config: LayerStackConfig | None
     output_factor_model_config: LayerStackConfig | None
     coefficient_model_config: LayerStackConfig | None
@@ -297,15 +298,17 @@ class _WeightInputs:
     model_config: LayerStackConfig | None
 
     def build(
-        self, option: type[DynamicWeightConfig] | None
+        self,
+        option: type[DynamicWeightConfig] | None,
+        *,
+        shared_model_config: LayerStackConfig,
     ) -> DynamicWeightConfig | None:
         if option is None:
             return None
         if option is not DynamicWeightConfig and option not in _WEIGHT_VARIANTS:
             return _custom_parameter_config(option, self)
         generation = WeightGeneration(
-            input_factor_source=self.input_factor_source,
-            output_factor_source=self.output_factor_source,
+            factor_source=self.factor_source,
             input_factor_model_config=self.input_factor_model_config,
             output_factor_model_config=self.output_factor_model_config,
             coefficient_model_config=self.coefficient_model_config,
@@ -325,6 +328,7 @@ class _WeightInputs:
             normalization_position_option=self.normalization_position_option,
             bank_expansion_factor=self.bank_expansion_factor,
             model_config=self.model_config,
+            shared_model_config=shared_model_config,
         )
 
 

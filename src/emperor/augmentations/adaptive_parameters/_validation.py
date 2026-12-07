@@ -429,9 +429,12 @@ class AdaptiveParameterAugmentationValidator(
             ):
                 continue
             if isinstance(config, DiagonallyModulatedLowRankDynamicWeightConfig):
-                config.registry_owner().VALIDATOR.validate_active_models(
-                    config, model.model_config
-                )
+                weight_config = copy(config)
+                weight_config.input_dim = model.input_dim
+                weight_config.output_dim = model.output_dim
+                validator = weight_config.registry_owner().VALIDATOR
+                validator.validate_generator_config_fields(weight_config)
+                validator.validate_active_models(weight_config, model.model_config)
                 continue
             cls._validate_model_config(f"{name}.model_config", config.model_config)
             if config.model_config is None and model.model_config is None:

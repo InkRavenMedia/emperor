@@ -20,7 +20,11 @@ def generation_keys(config_module: ModuleType) -> set[str]:
     return {
         name.lower()
         for name in vars(config_module)
-        if name.isupper() and any(part in name.lower() for part in prefixes)
+        if name.isupper()
+        and (
+            name.endswith("WEIGHT_FACTOR_SOURCE")
+            or any(part in name.lower() for part in prefixes)
+        )
     }
 
 
@@ -38,8 +42,7 @@ class GenerationSettingsReader(Generic[_WeightOptions, _BiasOptions]):
 
     def weight_options(self) -> _WeightOptions:
         return self.weight_options_type(
-            input_factor_source=self.__value("weight_input_factor_source"),
-            output_factor_source=self.__value("weight_output_factor_source"),
+            factor_source=self.__value("weight_factor_source"),
             mixture_num_experts=self.__value("weight_mixture_num_experts"),
             input_factor_generator_stack=self.__stack_source(
                 "weight_input_factor_generator_stack"
