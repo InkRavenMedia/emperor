@@ -29,6 +29,10 @@ class DataModule(LightningDataModule):
     def resolved_metadata(self) -> _ResolvedDatasetMetadata:
         return self._resolved_metadata
 
+    @property
+    def supports_test(self) -> bool:
+        return "test" in self._supported_stages()
+
     def _resolve_metadata(
         self,
         *,
