@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
+from typing import cast
 
 import torch
 from torch import Tensor, nn
@@ -153,19 +154,25 @@ class RecurrentTokenCompressor(Module):
         super().__init__()
         if not isinstance(config, RecurrentCompressionConfig):
             raise TypeError("compression_config must be a RecurrentCompressionConfig.")
-        self.cfg = config = self._override_config(config, overrides)
-        feature_dim = config.input_dim
+        self.cfg = cast(
+            RecurrentCompressionConfig, self._override_config(config, overrides)
+        )
+        feature_dim = self.cfg.input_dim
         if type(feature_dim) is not int or feature_dim <= 0:
             raise ValueError("Compression input_dim must be a positive feature width.")
-        if type(config.max_slots) is not int or config.max_slots <= 0:
+        if type(self.cfg.max_slots) is not int or self.cfg.max_slots <= 0:
             raise ValueError(
                 "Recurrent compression max_slots must be a positive integer."
             )
-        self.max_slots = config.max_slots
-        scorer = config.scorer_config
-        if scorer is None:
-            scorer = LinearLayerConfig(bias_flag=True)
-        if not isinstance(scorer, LinearLayerConfig):
+        self.max_slots = self.cfg.max_slots
+        self.scorer = self.__build_scorer(self.cfg.scorer_config, feature_dim)
+
+    def __build_scorer(
+        self, scorer_config: LinearLayerConfig | None, feature_dim: int
+    ) -> nn.Module:
+        if scorer_config is None:
+            scorer_config = LinearLayerConfig(bias_flag=True)
+        if not isinstance(scorer_config, LinearLayerConfig):
             raise TypeError(
                 "Compression scorer_config must be a linear or adaptive linear config."
             )
@@ -173,13 +180,15 @@ class RecurrentTokenCompressor(Module):
             ("input_dim", feature_dim),
             ("output_dim", self.max_slots),
         ):
-            value = getattr(scorer, name)
+            value = getattr(scorer_config, name)
             if value is not None and value != expected:
                 raise ValueError(
                     f"Compression scorer {name} must be {expected}, got {value}."
                 )
-        scorer = self.configure_block(scorer, include_row_groups=True)
-        self.scorer = scorer.build(
+        slot_scorer_config = self.configure_block(
+            scorer_config, include_row_groups=True
+        )
+        return slot_scorer_config.build(
             LinearLayerConfig(input_dim=feature_dim, output_dim=self.max_slots)
         )
 
@@ -215,37 +224,49 @@ class RecurrentTokenCompressor(Module):
         sequence_first = not batch_first and state.hidden.ndim >= 3
         if sequence_first and state.hidden.ndim > 3:
             raise ValueError("Sequence-first attention expects one batch dimension.")
-        hidden = state.hidden.transpose(0, 1) if sequence_first else state.hidden
-        canonical = replace(state, hidden=hidden)
+        batch_first_hidden = (
+            state.hidden.transpose(0, 1) if sequence_first else state.hidden
+        )
+        batch_state = self.__prepare_sequence_batch(
+            state, batch_first_hidden, sequence_first
+        )
+
+        def transition(inputs: LayerState) -> LayerState:
+            return self._process_sequences(block, inputs, sequence_first)
+
+        if batch_state.hidden.size(-2) == 0:
+            return state
+        if not complete_prefix and requires_prefixes(batch_state, implicit_causal):
+            result = run_prefixes(batch_state, transition)
+        else:
+            result = transition(batch_state)
+        restored = result.hidden.reshape_as(batch_first_hidden)
+        if sequence_first:
+            restored = restored.transpose(0, 1)
+        return replace(state, hidden=restored, loss=result.loss)
+
+    @staticmethod
+    def __prepare_sequence_batch(
+        state: LayerState, batch_first_hidden: Tensor, sequence_first: bool
+    ) -> LayerState:
+        batch_state = replace(state, hidden=batch_first_hidden)
         for key in ("input_mask", "skip_mask"):
             mask = getattr(state, key, None)
             if sequence_first and mask is not None:
-                setattr(canonical, key, mask.transpose(0, 1))
-        if hidden.ndim > 3:
-            canonical.hidden = hidden.flatten(0, -3)
+                setattr(batch_state, key, mask.transpose(0, 1))
+        if batch_first_hidden.ndim > 3:
+            batch_state.hidden = batch_first_hidden.flatten(0, -3)
+            last_batch_axis = batch_first_hidden.ndim - 3
             for key in (
                 "target_key_padding_mask",
                 "key_padding_mask",
                 "input_mask",
                 "skip_mask",
             ):
-                mask = getattr(canonical, key, None)
+                mask = getattr(batch_state, key, None)
                 if mask is not None:
-                    setattr(canonical, key, mask.flatten(0, hidden.ndim - 3))
-
-        def transition(inputs: LayerState) -> LayerState:
-            return self._process_sequences(block, inputs, sequence_first)
-
-        if canonical.hidden.size(-2) == 0:
-            return state
-        if not complete_prefix and requires_prefixes(canonical, implicit_causal):
-            result = run_prefixes(canonical, transition)
-        else:
-            result = transition(canonical)
-        restored = result.hidden.reshape_as(hidden)
-        if sequence_first:
-            restored = restored.transpose(0, 1)
-        return replace(state, hidden=restored, loss=result.loss)
+                    setattr(batch_state, key, mask.flatten(0, last_batch_axis))
+        return batch_state
 
     def _process_sequences(
         self, block: nn.Module, state: LayerState, sequence_first: bool
@@ -312,6 +333,18 @@ class RecurrentTokenCompressor(Module):
         )
         with recurrent_slot_layout(slot_count, batch_first=not sequence_first):
             result = block(slot_state)
+        self.__validate_slot_output(result, slot_hidden)
+        processed_slots = result.hidden
+        if unbatched:
+            processed_slots = processed_slots.unsqueeze(0)
+        elif sequence_first:
+            processed_slots = processed_slots.transpose(0, 1)
+        return routing.decompress_slots(processed_slots), LayerState.sum_losses(
+            scored.loss, result.loss
+        )
+
+    @staticmethod
+    def __validate_slot_output(result: object, slot_hidden: Tensor) -> None:
         if (
             not isinstance(result, LayerState)
             or not isinstance(result.hidden, Tensor)
@@ -331,30 +364,23 @@ class RecurrentTokenCompressor(Module):
             raise ValueError(
                 "Sequence expansion inside a compressed recurrent block has no token mapping."
             )
-        processed = result.hidden
-        if unbatched:
-            processed = processed.unsqueeze(0)
-        elif sequence_first:
-            processed = processed.transpose(0, 1)
-        return routing.decompress_slots(processed), LayerState.sum_losses(
-            scored.loss, result.loss
-        )
 
     def _score(self, features: Tensor) -> LayerState:
         # Adaptive generators may share context or route rows. Keep examples independent.
         if getattr(self.scorer, "adaptive_cfg", None) is not None:
             with recurrent_slot_layout(features.size(1)):
-                rows = [
+                example_scores = [
                     LayerState.run_tensor_module(self.scorer, example)
                     for example in features
                 ]
             return LayerState(
-                torch.stack([row.hidden for row in rows]),
-                LayerState.sum_losses(*(row.loss for row in rows)),
+                torch.stack([scores.hidden for scores in example_scores]),
+                LayerState.sum_losses(*(scores.loss for scores in example_scores)),
             )
-        rows = LayerState.run_tensor_module(self.scorer, features.flatten(0, 1))
+        flat_scores = LayerState.run_tensor_module(self.scorer, features.flatten(0, 1))
         return replace(
-            rows, hidden=rows.hidden.reshape(*features.shape[:2], self.max_slots)
+            flat_scores,
+            hidden=flat_scores.hidden.reshape(*features.shape[:2], self.max_slots),
         )
 
     @staticmethod
