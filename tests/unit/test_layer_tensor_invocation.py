@@ -287,6 +287,34 @@ class LayerTensorInvocationTests(unittest.TestCase):
             Layer.run_model_from_hidden(layer, inputs).hidden, inputs + 1
         )
 
+    def test_layer_reduces_the_wrapped_models_loss_after_forward(self):
+        class SumLossLayer(Layer):
+            def _reduce_auxiliary_loss(self, loss):
+                return loss.sum()
+
+        class ModelWithPenalty(nn.Module):
+            def forward(self, inputs):
+                self.penalty = inputs.square()
+                return inputs
+
+            def get_auxiliary_loss(self):
+                return self.penalty
+
+        layer = SumLossLayer(linear_stack_config().layer_config)
+        layer.model = ModelWithPenalty()
+        inputs = torch.tensor([[2.0, -3.0]], requires_grad=True)
+        initial_loss = torch.tensor(1.0, requires_grad=True)
+        state = LayerState(inputs, loss=initial_loss)
+
+        self.assertIs(layer(state), state)
+        torch.testing.assert_close(state.loss, torch.tensor(14.0))
+        torch.testing.assert_close(
+            LayerState.module_loss(layer.model), torch.tensor(6.5)
+        )
+        state.loss.backward()
+        torch.testing.assert_close(inputs.grad, 2 * inputs)
+        torch.testing.assert_close(initial_loss.grad, torch.tensor(1.0))
+
     def test_grouped_residual_coefficients_receive_each_current_group_context(self):
         layer = plain_layer(residual_config=grouped_residual_config())
         with torch.no_grad():

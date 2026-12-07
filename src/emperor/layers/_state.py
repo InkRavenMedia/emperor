@@ -14,6 +14,13 @@ if TYPE_CHECKING:
     from emperor.layers._composition.residual.base import ResidualState
 
 
+def get_module_auxiliary_loss(module: Module) -> Tensor | None:
+    get_loss = getattr(module, "get_auxiliary_loss", None)
+    if not callable(get_loss):
+        return None
+    return cast("Tensor | None", get_loss())
+
+
 @dataclass
 class LayerState:
     hidden: Tensor
@@ -47,10 +54,7 @@ class LayerState:
 
     @staticmethod
     def module_loss(module: Module) -> Tensor | None:
-        get_loss = getattr(module, "get_auxiliary_loss", None)
-        if not callable(get_loss):
-            return None
-        loss = cast("Tensor | None", get_loss())
+        loss = get_module_auxiliary_loss(module)
         if loss is None or loss.ndim == 0:
             return loss
         return loss.mean()
