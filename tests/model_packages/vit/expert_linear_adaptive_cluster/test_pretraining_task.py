@@ -1,6 +1,10 @@
 import pytest
 
-from emperor.datasets.image.classification import MixedImageClassification
+from emperor.datasets.image.classification import (
+    ImageNet32,
+    MixedImageClassification,
+    Mnist,
+)
 from emperor.experiments import ExperimentTask
 from emperor.experiments.classifier import MixedImageClassifierConfig
 from model_runtime.inspection.materialization import materialize_configuration
@@ -16,6 +20,30 @@ from models.vit.expert_linear_adaptive_cluster.experiment_config import (
 PACKAGE = model_package("vit/expert_linear_adaptive_cluster")
 PRETRAIN = ExperimentTask.MASKED_IMAGE_PRETRAINING
 SUPERVISED = ExperimentTask.MIXED_IMAGE_CLASSIFICATION
+
+
+def test_imagenet32_is_opt_in_for_classification_and_masked_pretraining():
+    classification = ExperimentTask.IMAGE_CLASSIFICATION
+    assert PACKAGE.resolve_datasets(None, classification) == [Mnist]
+    for task in (classification, PRETRAIN):
+        assert PACKAGE.resolve_dataset("image-net32", task) is ImageNet32
+
+    classifier = PACKAGE.build_configuration(
+        dataset=ImageNet32, experiment_task=classification
+    )
+    assert classifier.output_dim == 1_000
+    assert classifier.experiment_config.patch_config.num_input_channels == 3
+
+    pretrainer = PACKAGE.build_configuration(
+        dataset=ImageNet32, experiment_task=PRETRAIN
+    )
+    assert isinstance(pretrainer, MaskedImageModelConfig)
+    assert (
+        pretrainer.image_channels,
+        pretrainer.image_height,
+        pretrainer.image_width,
+    ) == (3, 32, 32)
+    assert pretrainer.experiment_config.output_config is None
 
 
 def test_pretraining_task_uses_the_mixed_bundle_across_inspection_and_training(

@@ -933,6 +933,7 @@ modules = [
   "src/emperor/datasets/image/classification/_cifar_10.py",
   "src/emperor/datasets/image/classification/_cifar_100.py",
   "src/emperor/datasets/image/classification/_fashion_mnist.py",
+  "src/emperor/datasets/image/classification/_imagenet32.py",
   "src/emperor/datasets/image/classification/_joint.py",
   "src/emperor/datasets/image/classification/_mixed.py",
   "src/emperor/datasets/image/classification/_mnist.py",

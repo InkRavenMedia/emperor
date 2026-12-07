@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import pickle
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset
 
@@ -17,6 +19,7 @@ from emperor.datasets.image.classification import (
     Cifar10,
     Cifar100,
     FashionMNIST,
+    ImageNet32,
     JointImageClassification,
     JointImageClassificationWithSVHN,
     MixedImageClassification,
@@ -75,6 +78,7 @@ DATASET_TASKS = {
     FashionMNIST: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar10: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar100: ExperimentTask.IMAGE_CLASSIFICATION,
+    ImageNet32: ExperimentTask.IMAGE_CLASSIFICATION,
     PennTreebankBertPretraining: ExperimentTask.BERT_PRETRAINING,
     WikiText2BertPretraining: ExperimentTask.BERT_PRETRAINING,
     WikiText103BertHierarchical: ExperimentTask.BERT_PRETRAINING,
@@ -250,6 +254,20 @@ def _translation_archives() -> tuple[dict[str, bytes], tuple[_Multi30kFile, ...]
     return archives, files
 
 
+def write_imagenet32_fixture(root: Path) -> None:
+    directory = root / "imagenet32"
+    directory.mkdir(parents=True)
+    pixels = np.zeros((2, 3, 32, 32), dtype=np.uint8)
+    pixels[0, :, 1, 2] = [31, 127, 255]
+    pixels[1, :, 2, 1] = [4, 8, 16]
+    data = pixels.reshape(2, 3072)
+    for index in range(1, 11):
+        with (directory / f"train_data_batch_{index}").open("wb") as file:
+            pickle.dump({"data": data, "labels": [index, index + 10]}, file)
+    with (directory / "val_data").open("wb") as file:
+        pickle.dump({"data": data, "labels": [1000, 1]}, file)
+
+
 @contextmanager
 def offline_dataset_metadata(
     dataset_type: type,
@@ -279,6 +297,11 @@ def offline_dataset_metadata(
             dataset.root = str(root)
             dataset.num_workers = 0
             yield dataset
+        return
+
+    if dataset_type is ImageNet32:
+        write_imagenet32_fixture(root)
+        yield ImageNet32(batch_size=2, seed=seed, root=root, num_workers=0)
         return
 
     if dataset_type in (PennTreebank, WikiText2, WikiText103, OpenWebText):
@@ -361,4 +384,4 @@ def offline_dataset_metadata(
     )
 
 
-__all__ = ["DATASET_TASKS", "offline_dataset_metadata"]
+__all__ = ["DATASET_TASKS", "offline_dataset_metadata", "write_imagenet32_fixture"]
