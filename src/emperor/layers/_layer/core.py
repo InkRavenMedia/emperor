@@ -92,10 +92,7 @@ class Layer(LayerModuleBase):
         self,
         state: LayerState,
     ) -> LayerState:
-        model_input = state.hidden
-        if isinstance(state, _MaskedInputLayerState):
-            self.VALIDATOR.validate_input_mask(model_input, state.input_mask)
-            model_input = model_input.masked_fill(~state.input_mask, 0)
+        model_input = self.__prepare_model_input(state)
         state.hidden = self.model(model_input)
         get_auxiliary_loss = getattr(self.model, "get_auxiliary_loss", None)
         if callable(get_auxiliary_loss):
@@ -105,6 +102,13 @@ class Layer(LayerModuleBase):
                     state.loss, self._reduce_auxiliary_loss(auxiliary_loss)
                 )
         return state
+
+    def __prepare_model_input(self, state: LayerState) -> Tensor:
+        model_input = state.hidden
+        if isinstance(state, _MaskedInputLayerState):
+            self.VALIDATOR.validate_input_mask(model_input, state.input_mask)
+            model_input = model_input.masked_fill(~state.input_mask, 0)
+        return model_input
 
     def _handle_layer_output(self, state: LayerState) -> LayerState:
         return state
