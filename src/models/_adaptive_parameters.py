@@ -118,7 +118,7 @@ def build_weight_config(
     decay_option: type[DecayConfig] | None,
     decay_rate: float,
     decay_warmup_batches: int,
-    normalization_option: WeightNormalizationOptions,
+    normalization_option: WeightNormalizationOptions | None,
     normalization_learnable_scale_flag: bool = False,
     share_generator_flag: bool | None = None,
     normalization_position_option: WeightNormalizationPositionOptions,
@@ -134,7 +134,7 @@ def build_weight_config(
             SoftWeightedBankDynamicWeightConfig,
             MatrixWeightsMixtureConfig,
         )
-        and normalization_option is not WeightNormalizationOptions.DISABLED
+        and normalization_option is not None
     ):
         raise ValueError(
             f"{weight_option.__name__} does not support weight normalization; "
@@ -348,11 +348,11 @@ def axis_mask_constructor(
 
 
 def _normalization_config(
-    method: WeightNormalizationOptions,
+    method: WeightNormalizationOptions | None,
     learnable_scale: bool,
     position: WeightNormalizationPositionOptions = WeightNormalizationPositionOptions.DISABLED,
 ) -> WeightNormalizationConfig | None:
-    if method is WeightNormalizationOptions.DISABLED:
+    if method is None:
         return None
     return WeightNormalizationConfig(
         normalization_option=method,

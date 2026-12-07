@@ -349,7 +349,7 @@ class HiddenAdaptiveWeightOptions:
     generator_depth: int
     option_flag: bool
     option: type[DynamicWeightConfig] | None
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_position_option: WeightNormalizationPositionOptions
     decay_option: type[DecayConfig] | None
     decay_rate: float
@@ -446,7 +446,7 @@ class AdaptiveBoundaryModelOptions:
     weight_decay_option: type[DecayConfig] | None
     weight_decay_rate: float
     weight_decay_warmup_batches: int
-    weight_normalization_option: WeightNormalizationOptions
+    weight_normalization_option: WeightNormalizationOptions | None
     weight_normalization_learnable_scale_flag: bool
     weight_share_generator_flag: bool = field(default=False, kw_only=True)
     weight_normalization_position_option: WeightNormalizationPositionOptions
@@ -562,7 +562,7 @@ class PresetValues(TypedDict, total=False):
     weight_decay_rate: float
     weight_decay_option: type[DecayConfig] | None
     weight_decay_warmup_batches: int
-    weight_normalization_option: WeightNormalizationOptions
+    weight_normalization_option: WeightNormalizationOptions | None
     weight_option: type[DynamicWeightConfig] | None
     weight_share_generator_flag: bool
     weighting_position_option: ExpertWeightingPositionOptions

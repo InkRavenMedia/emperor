@@ -154,7 +154,14 @@ def _override_entries(
             config_field,
             canonical.get(config_field.key, ""),
         )
-        if normalized == _default_value_for_field(config_field):
+        # A scoped normalization value can inherit a method when omitted.
+        scoped_normalization = config_field.nullable and normalize_key(
+            config_field.key
+        ).endswith("_weight_normalization_option")
+        if (
+            normalized == _default_value_for_field(config_field)
+            and not scoped_normalization
+        ):
             continue
         value = "" if config_field.nullable and normalized == "null" else normalized
         entries.append({"key": config_field.key, "value": value})

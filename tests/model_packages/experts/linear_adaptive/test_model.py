@@ -434,7 +434,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             generator_depth=3,
             option_flag=True,
             option=LayeredWeightedBankDynamicWeightConfig,
-            normalization_option=WeightNormalizationOptions.DISABLED,
+            normalization_option=None,
             normalization_position_option=(
                 WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT
             ),

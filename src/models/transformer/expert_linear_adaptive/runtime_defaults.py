@@ -653,7 +653,11 @@ def _pop_adaptive_options(
         key = f"{prefix}{field_name}"
         if key in values:
             value = values.pop(key)
-            if value is not None or not inherit_none:
+            if (
+                value is not None
+                or not inherit_none
+                or field_name == "weight_normalization_option"
+            ):
                 updates[field_name] = value
 
     generator = current.generator_stack_options

@@ -22,7 +22,7 @@ from emperor_workbench.config_snapshots._memory_store import (
     InMemoryConfigSnapshotStore,
 )
 from emperor_workbench.config_snapshots._store import ConfigSnapshotStore
-from emperor_workbench.model_packages import ModelPackageCatalog
+from emperor_workbench.model_packages import ModelPackageCatalog, ModelPackageFailure
 from tests.support import API_ROOT
 from tests.support.model_packages import project_adapter_client
 
@@ -162,6 +162,48 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
             self.service.semantic_revision(snapshot),
             "02b4985c99d58484894d2029be3ff571918cb66545fedc8288176d6028fdec85",
         )
+
+    def test_snapshot_preserves_explicit_scoped_normalization_null(self) -> None:
+        overrides = {
+            "WEIGHT_OPTION_FLAG": "true",
+            "WEIGHT_OPTION": "OuterProductDynamicWeightConfig",
+            "WEIGHT_NORMALIZATION_OPTION": "SOFTSIGN",
+            "OUTPUT_LAYER_WEIGHT_OPTION": "OuterProductDynamicWeightConfig",
+            "OUTPUT_LAYER_WEIGHT_NORMALIZATION_OPTION": "",
+        }
+        snapshot = self.service.create_snapshot(
+            model="linears/linear_adaptive",
+            preset="baseline",
+            name="unnormalized output",
+            overrides=overrides,
+        )
+        self.assertEqual(self.service.canonical_overrides(snapshot), overrides)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        parsed = package.parse_overrides(snapshot.overrides).values
+        self.assertIn("output_layer_weight_normalization_option", parsed)
+        self.assertIsNone(parsed["output_layer_weight_normalization_option"])
+
+    def test_disabled_weight_normalization_method_is_rejected(self) -> None:
+        overrides = {"WEIGHT_NORMALIZATION_OPTION": "DISABLED"}
+        with self.assertRaisesRegex(
+            ConfigSnapshotFailure, "WEIGHT_NORMALIZATION_OPTION"
+        ):
+            self.service.create_snapshot(
+                model="linears/linear_adaptive",
+                preset="baseline",
+                name="invalid normalization",
+                overrides=overrides,
+            )
+        snapshot = ConfigSnapshotRecord(
+            id="old-normalization",
+            model="linears/linear_adaptive",
+            preset="baseline",
+            name="invalid saved normalization",
+            overrides=overrides,
+        )
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        with self.assertRaisesRegex(ModelPackageFailure, "WEIGHT_NORMALIZATION_OPTION"):
+            package.parse_overrides(self.service.canonical_overrides(snapshot))
 
     def test_existing_weight_snapshot_choices_keep_their_sharing_mode(self) -> None:
         cases = (

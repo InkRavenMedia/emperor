@@ -589,7 +589,7 @@ class HiddenAdaptiveWeightOptions:
     generator_depth: int
     option_flag: bool
     option: type[DynamicWeightConfig] | None
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_position_option: WeightNormalizationPositionOptions
     decay_option: type[DecayConfig] | None
     decay_rate: float

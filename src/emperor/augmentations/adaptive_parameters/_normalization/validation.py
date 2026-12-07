@@ -28,17 +28,12 @@ class WeightNormalizationValidator(ValidatorBase):
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         _validate_generator_depth(cfg.generator_depth)
-        cls.validate_normalization_option(cfg.normalization_option)
         cls.validate_normalization_position_option(cfg.normalization_position_option)
         cls.validate_normalization_learnable_scale_flag(
             cfg.normalization_learnable_scale_flag
         )
         cls.validate_learnable_scale_position(cfg)
-        if cfg.normalization_option is WeightNormalizationOptions.DISABLED:
-            raise ValueError(
-                "Use normalization_config=None to disable normalization; "
-                "a supplied config requires an enabled normalization_option."
-            )
+        cls.validate_normalization_option(cfg.normalization_option)
 
     @staticmethod
     def validate_learnable_scale_position(cfg) -> None:

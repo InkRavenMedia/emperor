@@ -331,9 +331,7 @@ class AdaptiveParameterOptions:
     weight_decay_option: type[DecayConfig] | None = None
     weight_decay_rate: float = 0.0
     weight_decay_warmup_batches: int = 0
-    weight_normalization_option: WeightNormalizationOptions = (
-        WeightNormalizationOptions.DISABLED
-    )
+    weight_normalization_option: WeightNormalizationOptions | None = None
     weight_normalization_position_option: WeightNormalizationPositionOptions = (
         WeightNormalizationPositionOptions.DISABLED
     )

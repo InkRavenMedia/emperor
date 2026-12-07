@@ -298,8 +298,8 @@ WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _weight_generator] = No
 WEIGHT_DECAY_RATE: Annotated[float, _weight_generator] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _weight_generator] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _weight_generator
-] = WeightNormalizationOptions.DISABLED
+    WeightNormalizationOptions | None, _weight_generator
+] = None
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
@@ -807,7 +807,7 @@ ATTN_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[
     int, _attention_projection_adaptive_weight
 ] = WEIGHT_DECAY_WARMUP_BATCHES
 ATTN_WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _attention_projection_adaptive_weight
+    WeightNormalizationOptions | None, _attention_projection_adaptive_weight
 ] = WEIGHT_NORMALIZATION_OPTION
 ATTN_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _attention_projection_adaptive_weight
@@ -1459,7 +1459,7 @@ FF_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _feed_forward_adaptive_weight] = 
     WEIGHT_DECAY_WARMUP_BATCHES
 )
 FF_WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _feed_forward_adaptive_weight
+    WeightNormalizationOptions | None, _feed_forward_adaptive_weight
 ] = WEIGHT_NORMALIZATION_OPTION
 FF_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _feed_forward_adaptive_weight

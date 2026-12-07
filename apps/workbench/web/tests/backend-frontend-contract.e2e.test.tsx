@@ -382,9 +382,16 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         type: "bool",
         default: false,
       });
-      expect(fields.WEIGHT_NORMALIZATION_OPTION.choices).toContain("SOFTSIGN");
-      expect(fields.WEIGHT_NORMALIZATION_POSITION_OPTION.choices).toContain(
-        "AFTER_DEPTH_SUM",
+      expect(fields.WEIGHT_NORMALIZATION_OPTION).toMatchObject({
+        type: "enum",
+        default: null,
+        nullable: true,
+        choices: [
+          "CLAMP", "L2_SCALE", "SOFT_CLAMP", "RMS", "SIGMOID_SCALE", "SOFTSIGN",
+        ],
+      });
+      expect(fields.WEIGHT_NORMALIZATION_POSITION_OPTION.choices).toEqual(
+        expect.arrayContaining(["DISABLED", "AFTER_DEPTH_SUM"]),
       );
       expect(fields.WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG).toMatchObject({
         type: "bool",
@@ -400,7 +407,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         ADAPTIVE_GENERATOR_STACK_NUM_LAYERS: "1",
       };
       const cases = [
-        [outerProductConfig, "DISABLED", "AFTER_OUTER_PRODUCT", false, false],
+        [outerProductConfig, null, "AFTER_OUTER_PRODUCT", false, false],
         [outerProductConfig, "SOFTSIGN", "BEFORE_OUTER_PRODUCT", true, false],
         [outerProductConfig, "SOFTSIGN", "AFTER_OUTER_PRODUCT", true, false],
         [outerProductConfig, "SOFTSIGN", "AFTER_DEPTH_SUM", false, false],
@@ -418,7 +425,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
           ...commonOverrides,
           WEIGHT_OPTION: weightOption,
           WEIGHT_SHARE_GENERATOR_FLAG: String(shareGenerator),
-          WEIGHT_NORMALIZATION_OPTION: method,
+          WEIGHT_NORMALIZATION_OPTION: method ?? "",
           WEIGHT_NORMALIZATION_POSITION_OPTION: position,
           WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: String(learnable),
         };
@@ -433,7 +440,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
           (node) => node.typeName === "WeightNormalizationPolicy",
         );
         expect(weights.length).toBeGreaterThan(0);
-        expect(policies.length).toBe(method === "DISABLED" ? 0 : weights.length);
+        expect(policies.length).toBe(method === null ? 0 : weights.length);
         for (const weight of weights) {
           expect(weight.config?.typeName).toBe(weightOption);
           expect(weight.config?.fields).toContainEqual(
@@ -445,7 +452,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
           expect(weight.config?.fields).toContainEqual(
             expect.objectContaining({
               key: "normalization_config",
-              value: method === "DISABLED" ? null : "WeightNormalizationConfig",
+              value: method === null ? null : "WeightNormalizationConfig",
             }),
           );
           if (weightOption === modulatedLowRankConfig) {
@@ -498,7 +505,8 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         ["LayeredWeightedBankDynamicWeightConfig", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, "does not support"],
         ["SoftWeightedBankDynamicWeightConfig", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, "does not support"],
         ["MatrixWeightsMixtureConfig", "SOFTSIGN", "AFTER_OUTER_PRODUCT", false, "does not support"],
-        ["BroadcastSumDynamicWeightConfig", "DISABLED", "DISABLED", false, "requires normalization_config"],
+        ["BroadcastSumDynamicWeightConfig", null, "DISABLED", false, "requires normalization_config"],
+        ["OuterProductDynamicWeightConfig", "DISABLED", "AFTER_OUTER_PRODUCT", false, "WEIGHT_NORMALIZATION_OPTION"],
         ["OuterProductDynamicWeightConfig", "SOFTSIGN", "AFTER_DEPTH_SUM", true, "must be False for AFTER_DEPTH_SUM"],
       ] as const;
       for (const [variant, method, position, learnable, detail] of cases) {
@@ -512,7 +520,7 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
             STACK_NUM_LAYERS: "1",
             WEIGHT_OPTION_FLAG: "true",
             WEIGHT_OPTION: variant,
-            WEIGHT_NORMALIZATION_OPTION: method,
+            WEIGHT_NORMALIZATION_OPTION: method ?? "",
             WEIGHT_NORMALIZATION_POSITION_OPTION: position,
             WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: String(learnable),
           },

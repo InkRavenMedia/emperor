@@ -185,7 +185,7 @@ def test_callable_generation_records_keep_their_selected_mixture():
         decay_option=None,
         decay_rate=0.0,
         decay_warmup_batches=0,
-        normalization_option=WeightNormalizationOptions.DISABLED,
+        normalization_option=None,
         normalization_position_option=WeightNormalizationPositionOptions.DISABLED,
         bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_ONE,
     )
@@ -243,7 +243,7 @@ def test_custom_mask_preserves_package_constructor_defaults(
         MatrixWeightsMixtureConfig,
     ],
 )
-@pytest.mark.parametrize("normalization", list(WeightNormalizationOptions))
+@pytest.mark.parametrize("normalization", [None, *WeightNormalizationOptions])
 def test_unsupported_weight_normalization_is_rejected_by_package_builders(
     package_name, weight_option, normalization
 ):
@@ -255,7 +255,7 @@ def test_unsupported_weight_normalization_is_rejected_by_package_builders(
         weight_bank_expansion_factor=BankExpansionFactorOptions.FACTOR_OF_ONE,
         weight_mixture_num_experts=3,
     )
-    if normalization is WeightNormalizationOptions.DISABLED:
+    if normalization is None:
         configuration = package.build_configuration(config_overrides=overrides)
         weights = [
             a.weight_config
@@ -292,7 +292,7 @@ def test_generation_settings_reach_executable_adaptive_layers(
             weight_normalization_option=(
                 WeightNormalizationOptions.SOFTSIGN
                 if weight_option is BroadcastSumDynamicWeightConfig
-                else WeightNormalizationOptions.DISABLED
+                else None
             ),
             generator_depth=32,
             bias_option_flag=True,
@@ -746,12 +746,12 @@ def test_normalization_scale_flag_reaches_native_layers(
 
 
 @pytest.mark.parametrize("package_name", PACKAGES)
-def test_broadcast_sum_rejects_explicit_disabled_package_normalization(package_name):
+def test_broadcast_sum_requires_package_normalization(package_name):
     configuration = model_package(package_name).build_configuration(
         config_overrides=dict(
             weight_option_flag=True,
             weight_option=BroadcastSumDynamicWeightConfig,
-            weight_normalization_option=WeightNormalizationOptions.DISABLED,
+            weight_normalization_option=None,
         )
     )
     augmentation = next(
@@ -819,6 +819,7 @@ def test_independent_coefficients_inherit_the_weight_generator_defaults(package_
             (f"{family}/expert_linear_adaptive", "router_")
             for family in ("bert", "gpt", "vit", "neuron")
         ),
+        ("vit/expert_linear_adaptive_cluster", "router_"),
         *(
             ("experts/linear_adaptive", prefix)
             for prefix in ("router_", "input_layer_", "output_layer_")
@@ -838,18 +839,23 @@ def test_independent_coefficients_inherit_the_weight_generator_defaults(package_
     ],
 )
 @pytest.mark.parametrize(
-    "weight_option", [MatrixWeightsMixtureConfig, BroadcastSumDynamicWeightConfig]
+    "weight_option,scoped_normalization",
+    [
+        (MatrixWeightsMixtureConfig, None),
+        (BroadcastSumDynamicWeightConfig, WeightNormalizationOptions.RMS),
+        (LowRankDynamicWeightConfig, None),
+    ],
 )
 def test_role_generation_and_grouping_overrides_remain_local(
-    package_name, prefix, weight_option
+    package_name, prefix, weight_option, scoped_normalization
 ):
     overrides = dict(
         weight_option_flag=True,
         weight_option=weight_option,
         weight_normalization_option=(
             WeightNormalizationOptions.SOFTSIGN
-            if weight_option is BroadcastSumDynamicWeightConfig
-            else WeightNormalizationOptions.DISABLED
+            if weight_option is not MatrixWeightsMixtureConfig
+            else None
         ),
         weight_normalization_learnable_scale_flag=True,
         generator_depth=2,
@@ -860,11 +866,7 @@ def test_role_generation_and_grouping_overrides_remain_local(
             prefix + key: value
             for key, value in dict(
                 weight_option=weight_option,
-                weight_normalization_option=(
-                    WeightNormalizationOptions.RMS
-                    if weight_option is BroadcastSumDynamicWeightConfig
-                    else WeightNormalizationOptions.DISABLED
-                ),
+                weight_normalization_option=scoped_normalization,
                 weight_normalization_learnable_scale_flag=False,
                 generator_depth=5,
                 weight_mixture_num_experts=5,
@@ -876,7 +878,7 @@ def test_role_generation_and_grouping_overrides_remain_local(
     )
     if prefix not in ("input_layer_", "output_layer_"):
         overrides[prefix + "weight_option_flag"] = True
-    if weight_option is BroadcastSumDynamicWeightConfig:
+    if weight_option is not MatrixWeightsMixtureConfig:
         overrides[prefix + "weight_share_generator_flag"] = True
     configuration = model_package(package_name).build_configuration(
         config_overrides=overrides
@@ -909,23 +911,26 @@ def test_role_generation_and_grouping_overrides_remain_local(
     ]
     assert inherited
     assert all(augmentation.grouping_config is None for augmentation in inherited)
-    if weight_option is BroadcastSumDynamicWeightConfig:
+    if weight_option is not MatrixWeightsMixtureConfig:
         assert all(a.weight_config.share_generator_flag is True for a in selected)
         assert all(a.weight_config.share_generator_flag is False for a in inherited)
-        assert all(
-            a.weight_config.normalization_config.normalization_learnable_scale_flag
-            is False
-            for a in selected
-        )
+        if scoped_normalization is None:
+            assert all(a.weight_config.normalization_config is None for a in selected)
+        else:
+            assert all(
+                a.weight_config.normalization_config.normalization_learnable_scale_flag
+                is False
+                for a in selected
+            )
+            assert all(
+                a.weight_config.normalization_config.normalization_option
+                is scoped_normalization
+                for a in selected
+            )
         assert all(
             a.weight_config.normalization_config.normalization_learnable_scale_flag
             is True
             for a in inherited
-        )
-        assert all(
-            a.weight_config.normalization_config.normalization_option
-            is WeightNormalizationOptions.RMS
-            for a in selected
         )
         assert all(
             a.weight_config.normalization_config.normalization_option
@@ -1013,7 +1018,7 @@ def test_complete_models_run_with_new_parameter_generators(
         weight_normalization_option=(
             WeightNormalizationOptions.SOFTSIGN
             if weight_option is BroadcastSumDynamicWeightConfig
-            else WeightNormalizationOptions.DISABLED
+            else None
         ),
         bias_option_flag=True,
         bias_option=MatrixBiasMixtureConfig,

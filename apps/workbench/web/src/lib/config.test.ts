@@ -16,6 +16,7 @@ import {
   overrideValueForConfigField,
   type ConfigSection,
 } from "@/lib/config";
+import { configSnapshotOverrideEntries } from "@/lib/config-snapshots";
 import type { ConfigField } from "@/lib/api/models";
 import {
   runtimeDefaultsEditor,
@@ -456,6 +457,27 @@ describe("config field value normalization", () => {
       ),
     ).toEqual({});
     expect(overrideValueForConfigField(nullableField, "")).toBe("");
+  });
+
+  it("keeps a scoped normalization override when its value is None", () => {
+    const scopedMethod = field({
+      key: "output_layer_weight_normalization_option",
+      type: "enum",
+      default: null,
+      nullable: true,
+      choices: ["SOFTSIGN"],
+    });
+    expect(configFieldSelectOptions(scopedMethod, {})).toEqual([
+      { value: "use-default", label: "Default" },
+      { value: "", label: "None" },
+      { value: "SOFTSIGN", label: "SOFTSIGN" },
+    ]);
+    const overrides = runtimeDefaultsEditor.edit([scopedMethod], {}, scopedMethod.key, "");
+    expect(overrides).toEqual({ [scopedMethod.key]: "" });
+    expect(configSnapshotOverrideEntries([scopedMethod], overrides).entries).toEqual([
+      expect.objectContaining({ key: scopedMethod.key, value: "", displayValue: "None" }),
+    ]);
+    expect(runtimeDefaultsEditor.clear([scopedMethod], overrides, scopedMethod.key)).toEqual({});
   });
 });
 

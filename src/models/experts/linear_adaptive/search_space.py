@@ -92,7 +92,7 @@ SEARCH_SPACE_WEIGHT_DECAY_RATE: list = [1e-5, 1e-4, 1e-3, 1e-2]
 SEARCH_SPACE_WEIGHT_DECAY_WARMUP_BATCHES: list = [0, 100, 500, 1000]
 
 SEARCH_SPACE_WEIGHT_NORMALIZATION_OPTION: list = [
-    WeightNormalizationOptions.DISABLED,
+    None,
     WeightNormalizationOptions.CLAMP,
     WeightNormalizationOptions.L2_SCALE,
     WeightNormalizationOptions.SOFT_CLAMP,

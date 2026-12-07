@@ -491,8 +491,8 @@ WEIGHT_DECAY_OPTION: Annotated[type[DecayConfig] | None, _weight_generator] = No
 WEIGHT_DECAY_RATE: Annotated[float, _weight_generator] = 0.0
 WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _weight_generator] = 0
 WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _weight_generator
-] = WeightNormalizationOptions.DISABLED
+    WeightNormalizationOptions | None, _weight_generator
+] = None
 WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
@@ -700,7 +700,7 @@ INPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _input_boundary_model] =
     WEIGHT_DECAY_WARMUP_BATCHES
 )
 INPUT_LAYER_WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _input_boundary_model
+    WeightNormalizationOptions | None, _input_boundary_model
 ] = WEIGHT_NORMALIZATION_OPTION
 INPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _input_boundary_model
@@ -765,7 +765,7 @@ OUTPUT_LAYER_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _output_boundary_model]
     WEIGHT_DECAY_WARMUP_BATCHES
 )
 OUTPUT_LAYER_WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions, _output_boundary_model
+    WeightNormalizationOptions | None, _output_boundary_model
 ] = WEIGHT_NORMALIZATION_OPTION
 OUTPUT_LAYER_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
     bool, _output_boundary_model

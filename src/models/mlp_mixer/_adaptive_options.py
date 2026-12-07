@@ -65,7 +65,7 @@ class AdaptiveSettings(Protocol):
     weight_decay_warmup_batches: Final[int]
     weight_normalization_learnable_scale_flag: Final[bool]
     weight_share_generator_flag: Final[bool]
-    weight_normalization_option: Final[WeightNormalizationOptions]
+    weight_normalization_option: Final[WeightNormalizationOptions | None]
     weight_normalization_position_option: Final[WeightNormalizationPositionOptions]
     weight_option: Final[type[DynamicWeightConfig] | None]
     weight_option_flag: Final[bool]
@@ -127,7 +127,7 @@ class WeightOptions:
     decay_option: type[DecayConfig] | None
     decay_rate: float
     decay_warmup_batches: int
-    normalization_option: WeightNormalizationOptions
+    normalization_option: WeightNormalizationOptions | None
     normalization_learnable_scale_flag: bool
     share_generator_flag: bool
     normalization_position_option: WeightNormalizationPositionOptions
