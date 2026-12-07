@@ -117,6 +117,10 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Disable this for quick smoke tests when you only need to verify training "
         "and validation."
     ),
+    "MIXED_IMAGE_SOURCES": (
+        "Set a comma-separated list of sources for a mixed image dataset. "
+        "Leave it unset to use every source in the selected bundle."
+    ),
     "TRAINER_ACCELERATOR": (
         "Selects the hardware backend used by PyTorch Lightning, such as CPU, "
         "GPU, or auto-detection. Use this when forcing a run onto specific "

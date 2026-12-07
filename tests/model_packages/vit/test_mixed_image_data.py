@@ -1,3 +1,4 @@
+import pytest
 import torch
 from PIL import Image
 
@@ -54,6 +55,34 @@ def test_mixed_samples_and_full_pass_splits(tmp_path):
         assert (digit_image[..., :2, :] == -1).all()
         assert data.train.datasets[-1].images.datasets[-1].split == "extra"
         assert data.test.datasets[-1].images.split == "test"
+
+
+@pytest.mark.parametrize(
+    ("source_names", "message"),
+    [
+        ((), "at least one"),
+        (("mnist", "mnist"), "duplicates"),
+        (("stl10",), "Unknown mixed image sources stl10"),
+    ],
+)
+def test_invalid_source_subset_is_rejected(source_names, message):
+    with pytest.raises(ValueError, match=message):
+        MixedImageClassification(batch_size=2, source_names=source_names)
+
+
+def test_checkpoint_rejects_replacing_sources_with_same_width():
+    data = MixedImageClassification(batch_size=2, source_names=("mnist", "cifar10"))
+    resumed = MixedImageClassification(
+        batch_size=2, source_names=("fashion-mnist", "cifar10")
+    )
+    assert data.num_classes == resumed.num_classes == 12
+    resumable_state = data.state_dict()
+    assert resumable_state["source_names"] == ("mnist", "cifar10")
+    with pytest.raises(ValueError, match="checkpoint sources"):
+        resumed.load_state_dict(resumable_state)
+    with pytest.raises(ValueError, match="checkpoint sources"):
+        resumed.load_state_dict({"run_seed": 29})
+    resumed.load_state_dict({})
 
 
 def test_raw_image_preprocessing_matches_all_sources_and_stages(tmp_path, monkeypatch):
@@ -122,7 +151,8 @@ def test_evaluation_cycles_sources_until_each_split_is_exhausted(tmp_path):
                 assert source_ids == list(range(5)) * 12
 
 
-def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path):
+@pytest.mark.parametrize("legacy_checkpoint", [False, True])
+def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path, legacy_checkpoint):
     with offline_dataset_metadata(
         MixedImageClassification, tmp_path, seed=None
     ) as data:
@@ -135,7 +165,10 @@ def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path):
         resumed = MixedImageClassification(batch_size=data.batch_size)
         resumed.root = data.root
         resumed.setup("fit")
-        resumed.load_state_dict(data.state_dict())
+        state = data.state_dict()
+        if legacy_checkpoint:
+            del state["source_names"]
+        resumed.load_state_dict(state)
         assert [source.images.indices for source in data.val.datasets] == [
             source.images.indices for source in resumed.val.datasets
         ]

@@ -17,6 +17,7 @@ class MaskedImageModelConfig(ModelConfig):
     image_channels: int = 3
     image_height: int = 32
     image_width: int = 32
+    source_names: tuple[str, ...] | None = None
 
     @classmethod
     def from_backbone(
@@ -26,6 +27,7 @@ class MaskedImageModelConfig(ModelConfig):
         mask_block_size: object,
         *,
         dataset: type[Any] = MixedImageClassification,
+        source_names: tuple[str, ...] | None = None,
     ) -> MaskedImageModelConfig:
         if (
             isinstance(mask_ratio, bool)
@@ -73,4 +75,5 @@ class MaskedImageModelConfig(ModelConfig):
             image_channels=channels,
             image_height=height,
             image_width=width,
+            source_names=source_names,
         )
