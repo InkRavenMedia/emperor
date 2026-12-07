@@ -20,7 +20,7 @@ class SoftWeightedBankDynamicWeight(DynamicWeightAbstract):
         overrides: SoftWeightedBankDynamicWeightConfig | None = None,
     ):
         super().__init__(cfg, overrides)
-        self.bank_expansion_factor = self.cfg.bank_expansion_factor.value
+        self.bank_expansion_factor: int = self.cfg.bank_expansion_factor.value
         self.expanded_bank_row_count = self.input_dim * self.bank_expansion_factor
         weight_bank_shape = self.__get_weight_bank_shape()
         self.weight_bank = self._init_parameter_bank(weight_bank_shape)
@@ -47,23 +47,16 @@ class SoftWeightedBankDynamicWeight(DynamicWeightAbstract):
         X: Tensor,
     ) -> Tensor:
         flattened_weight_bank_mixture_logits = self.model(X)
-        weight_bank_mixture_logits = (
-            self.__reshape_logits_into_per_input_weight_bank_mixtures(
-                flattened_weight_bank_mixture_logits
-            )
+        weight_bank_mixture_logits = self.__reshape_mixture_logits(
+            flattened_weight_bank_mixture_logits
         )
-
-        weight_bank_mixture_weights = torch.softmax(weight_bank_mixture_logits, dim=-1)
-        weight_bank_mixing_equation = "bdim,dmo->bdio"
-        per_depth_weight_updates = torch.einsum(
-            weight_bank_mixing_equation, weight_bank_mixture_weights, self.weight_bank
-        )
+        per_depth_weight_updates = self.__mix_weight_bank(weight_bank_mixture_logits)
 
         decayed_weight_params = self._maybe_apply_weight_decay(weight_params)
         combined_weight_update = per_depth_weight_updates.sum(dim=1)
         return decayed_weight_params + combined_weight_update
 
-    def __reshape_logits_into_per_input_weight_bank_mixtures(
+    def __reshape_mixture_logits(
         self,
         flattened_weight_bank_mixture_logits: Tensor,
     ) -> Tensor:
@@ -75,4 +68,11 @@ class SoftWeightedBankDynamicWeight(DynamicWeightAbstract):
         )
         return flattened_weight_bank_mixture_logits.view(
             per_input_weight_bank_mixture_shape
+        )
+
+    def __mix_weight_bank(self, weight_bank_mixture_logits: Tensor) -> Tensor:
+        weight_bank_mixture_weights = torch.softmax(weight_bank_mixture_logits, dim=-1)
+        weight_bank_mixing_equation = "bdim,dmo->bdio"
+        return torch.einsum(
+            weight_bank_mixing_equation, weight_bank_mixture_weights, self.weight_bank
         )
