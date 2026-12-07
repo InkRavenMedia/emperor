@@ -42,6 +42,12 @@ class RecurrentIterationScheduleSnapshot:
     transition_weight: float
 
 
+def gradient_context_for_step(tracks_gradients: bool) -> AbstractContextManager[None]:
+    if tracks_gradients:
+        return nullcontext()
+    return torch.no_grad()
+
+
 @dataclass(frozen=True)
 class RecurrentBranchExecutionPlan:
     transition_count: int
@@ -58,9 +64,7 @@ class RecurrentBranchExecutionPlan:
         return has_no_gradient_prefix and is_first_gradient_step
 
     def gradient_context(self, transition_index: int) -> AbstractContextManager[None]:
-        if self.tracks_gradients(transition_index):
-            return nullcontext()
-        return torch.no_grad()
+        return gradient_context_for_step(self.tracks_gradients(transition_index))
 
     def tracks_gradients(self, transition_index: int) -> bool:
         return transition_index >= self.no_gradient_transition_count
@@ -91,6 +95,12 @@ class _RecurrentIterationRuntime:
     active_transition_count: int
     no_gradient_transition_count: int
     complete: bool
+
+    def branch_plan(self) -> RecurrentBranchExecutionPlan:
+        return RecurrentBranchExecutionPlan(
+            transition_count=self.active_transition_count,
+            no_gradient_transition_count=self.no_gradient_transition_count,
+        )
 
 
 @dataclass(frozen=True)
@@ -272,10 +282,7 @@ class RecurrentIterationSchedule(nn.Module):
 
     @property
     def stable_branch(self) -> RecurrentBranchExecutionPlan:
-        runtime = self.__current_runtime()
-        return RecurrentBranchExecutionPlan(
-            runtime.active_transition_count, runtime.no_gradient_transition_count
-        )
+        return self.__current_runtime().branch_plan()
 
     @property
     def active_transition_count(self) -> int:
@@ -345,42 +352,29 @@ class RecurrentIterationSchedule(nn.Module):
 
     def execution_plan(self) -> RecurrentIterationExecutionPlan:
         runtime = self.__current_runtime()
+        target_branch = runtime.branch_plan()
         if not isinstance(runtime, _RecurrentSmoothHandoffRuntime):
-            return RecurrentIterationExecutionPlan(
-                target_branch=RecurrentBranchExecutionPlan(
-                    transition_count=runtime.active_transition_count,
-                    no_gradient_transition_count=(runtime.no_gradient_transition_count),
-                ),
-            )
+            return RecurrentIterationExecutionPlan(target_branch=target_branch)
 
         source_transition_count = (
             runtime.source_iterations * self.transitions_per_iteration
         )
-        source_no_gradient_count = self.__no_gradient_transition_count(
-            source_transition_count
+        source_branch = RecurrentBranchExecutionPlan(
+            transition_count=source_transition_count,
+            no_gradient_transition_count=self.__no_gradient_transition_count(
+                source_transition_count
+            ),
         )
         if self.__full_gradient_smooth_handoff:
             return RecurrentNestedSmoothHandoffExecutionPlan(
-                source_branch=RecurrentBranchExecutionPlan(
-                    transition_count=source_transition_count,
-                    no_gradient_transition_count=source_no_gradient_count,
-                ),
-                target_branch=RecurrentBranchExecutionPlan(
-                    transition_count=runtime.active_transition_count,
-                    no_gradient_transition_count=runtime.no_gradient_transition_count,
-                ),
+                source_branch=source_branch,
+                target_branch=target_branch,
                 transition_weight=runtime.transition_weight,
             )
         return RecurrentSmoothHandoffExecutionPlan(
-            common_prefix_transition_count=source_no_gradient_count,
-            source_branch=RecurrentBranchExecutionPlan(
-                transition_count=source_transition_count,
-                no_gradient_transition_count=source_no_gradient_count,
-            ),
-            target_branch=RecurrentBranchExecutionPlan(
-                transition_count=runtime.active_transition_count,
-                no_gradient_transition_count=runtime.no_gradient_transition_count,
-            ),
+            common_prefix_transition_count=source_branch.no_gradient_transition_count,
+            source_branch=source_branch,
+            target_branch=target_branch,
             transition_weight=runtime.transition_weight,
         )
 

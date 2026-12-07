@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic
-
-import torch
 
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
     accumulate_caller_loss_once,
@@ -12,8 +9,10 @@ from emperor.layers._composition.recurrent.runtime.handoff.results import (
     blend_recurrent_branch_losses,
 )
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+    RecurrentBranchExecutionPlan,
     RecurrentNestedSmoothHandoffExecutionPlan,
     RecurrentSmoothHandoffExecutionPlan,
+    gradient_context_for_step,
 )
 from emperor.layers._composition.recurrent.runtime.runtime_state import (
     RecurrentRuntimeStateGuard,
@@ -83,64 +82,34 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
     def __run_steps(
         self,
         recurrent_state: RecurrentStateT,
-        step_limit: int,
-        no_gradient_steps: int,
+        branch: RecurrentBranchExecutionPlan,
         observe_transitions: bool = True,
     ) -> RecurrentStateT:
-        while self.__has_remaining_steps_and_active_items(recurrent_state, step_limit):
-            if self.__is_first_step_after_no_gradient_prefix(
-                recurrent_state, no_gradient_steps
-            ):
+        while (
+            recurrent_state.transition_index < branch.transition_count
+            and not recurrent_state.all_items_halted
+        ):
+            if branch.starts_gradient_suffix(recurrent_state.transition_index):
                 recurrent_state = recurrent_state.detach()
-            tracks_gradients = recurrent_state.transition_index >= no_gradient_steps
-            with self.__gradient_context_for_step(tracks_gradients):
+            transition_index = recurrent_state.transition_index
+            tracks_gradients = branch.tracks_gradients(transition_index)
+            with gradient_context_for_step(tracks_gradients):
                 recurrent_state = self.step(
                     recurrent_state, tracks_gradients, observe_transitions
                 )
         return recurrent_state
-
-    def __has_remaining_steps_and_active_items(
-        self, recurrent_state: RecurrentStateT, step_limit: int
-    ) -> bool:
-        return (
-            recurrent_state.transition_index < step_limit
-            and not recurrent_state.all_items_halted
-        )
-
-    def __is_first_step_after_no_gradient_prefix(
-        self, recurrent_state: RecurrentStateT, no_gradient_steps: int
-    ) -> bool:
-        return (
-            no_gradient_steps > 0
-            and recurrent_state.transition_index == no_gradient_steps
-        )
-
-    def __gradient_context_for_step(
-        self, tracks_gradients: bool
-    ) -> AbstractContextManager[None]:
-        if tracks_gradients:
-            return nullcontext()
-        return torch.no_grad()
 
     def __run_nested_depths(
         self,
         recurrent_state: RecurrentStateT,
         plan: RecurrentNestedSmoothHandoffExecutionPlan,
     ) -> LayerState:
-        recurrent_state = self.__run_steps(
-            recurrent_state,
-            plan.source_branch.transition_count,
-            plan.source_branch.no_gradient_transition_count,
-        )
+        recurrent_state = self.__run_steps(recurrent_state, plan.source_branch)
         source_result = self.step.finalize(recurrent_state)
         if recurrent_state.all_items_halted:
             return source_result
         source_transition_index = recurrent_state.transition_index
-        recurrent_state = self.__run_steps(
-            recurrent_state,
-            plan.target_branch.transition_count,
-            plan.target_branch.no_gradient_transition_count,
-        )
+        recurrent_state = self.__run_steps(recurrent_state, plan.target_branch)
         if recurrent_state.transition_index == source_transition_index:
             return source_result
         target_result = self.step.finalize(recurrent_state)
@@ -163,19 +132,15 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         plan: RecurrentSmoothHandoffExecutionPlan,
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> LayerState:
-        common_state = self.__run_steps(
-            recurrent_state,
-            plan.common_prefix_transition_count,
-            plan.common_prefix_transition_count,
+        common_prefix = RecurrentBranchExecutionPlan(
+            transition_count=plan.common_prefix_transition_count,
+            no_gradient_transition_count=plan.common_prefix_transition_count,
         )
+        common_state = self.__run_steps(recurrent_state, common_prefix)
         source_result, target_state = self.__run_shared_boundary(
             common_state, plan, runtime_modules
         )
-        target_state = self.__run_steps(
-            target_state,
-            plan.target_branch.transition_count,
-            plan.target_branch.no_gradient_transition_count,
-        )
+        target_state = self.__run_steps(target_state, plan.target_branch)
         target_result = self.step.finalize(target_state)
         return replace(
             source_result if plan.transition_weight == 0 else target_result,
@@ -196,13 +161,12 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         plan: RecurrentSmoothHandoffExecutionPlan,
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> tuple[LayerState, RecurrentStateT]:
-        no_gradient_steps = plan.source_branch.no_gradient_transition_count
-        if self.__is_first_step_after_no_gradient_prefix(
-            recurrent_state, no_gradient_steps
-        ):
+        source_branch = plan.source_branch
+        if source_branch.starts_gradient_suffix(recurrent_state.transition_index):
             recurrent_state = recurrent_state.detach()
-        tracks_gradients = recurrent_state.transition_index >= no_gradient_steps
-        with self.__gradient_context_for_step(tracks_gradients):
+        transition_index = recurrent_state.transition_index
+        tracks_gradients = source_branch.tracks_gradients(transition_index)
+        with gradient_context_for_step(tracks_gradients):
             target_state = self.step.fork(recurrent_state)
             output_state = self.step.compute_output(
                 recurrent_state, target_state=target_state
@@ -219,8 +183,7 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 source_state = self.step.fork(source_state)
                 source_state = self.__run_steps(
                     source_state,
-                    plan.source_branch.transition_count,
-                    no_gradient_steps,
+                    source_branch,
                     observe_transitions=False,
                 )
                 source_result = self.step.finalize(source_state)
