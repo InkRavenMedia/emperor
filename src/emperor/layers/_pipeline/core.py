@@ -94,12 +94,9 @@ class LayerProcessingPipeline(Module):
         if not halting_already_checked and self.halting.should_skip(state):
             return state
         input_hidden = state.hidden
-        state = self.normalization.before_model(state)
-        state = self.memory.before_model(state)
+        state = self.__prepare_model_input(state)
         state = run_model(state)
-        state = self.memory.after_model(state)
-        state = self.normalization.after_model(state)
-        state = self.postprocessing.process(state)
+        state = self.__postprocess_model_output(state)
         state = self.residual.apply_residual(state, input_hidden)
         state = self.normalization.after_residual(state)
         return self.halting.apply_halting(state)
@@ -114,13 +111,9 @@ class LayerProcessingPipeline(Module):
         target_state: RecurrentState | None = None,
         residual_step_index: int | None = None,
     ) -> LayerState:
-        state = self.normalization.before_model(state)
-        state = self.memory.before_model(state)
+        state = self.__prepare_model_input(state)
         output_state = run_model(state)
-        state = replace(output_state)
-        state = self.memory.after_model(state)
-        state = self.normalization.after_model(state)
-        state = self.postprocessing.process(state)
+        state = self.__postprocess_model_output(replace(output_state))
         residual_input = state.hidden
         if residual_step_index is None:
             residual_step_index = recurrent_state.transition_index
@@ -146,6 +139,15 @@ class LayerProcessingPipeline(Module):
                 schedule=self.residual_schedule,
             )
         return state
+
+    def __prepare_model_input(self, state: LayerState) -> LayerState:
+        state = self.normalization.before_model(state)
+        return self.memory.before_model(state)
+
+    def __postprocess_model_output(self, state: LayerState) -> LayerState:
+        state = self.memory.after_model(state)
+        state = self.normalization.after_model(state)
+        return self.postprocessing.process(state)
 
     def new_recurrent_residual_state(
         self, initial_hidden: Tensor
