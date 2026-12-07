@@ -7,26 +7,18 @@ from emperor.experiments import ExperimentTask
 from model_runtime.runs import FilesystemRunArtifacts
 from model_runtime.runs._handoff import TrainingRunRequest
 from models.catalog import discover_model_packages
-from support.dataset_metadata import DATASET_TASKS, offline_dataset_metadata
+from support.dataset_metadata import offline_dataset_metadata
 
-_IMAGE_PACKAGES = tuple(
-    package
+_IMAGE_PACKAGE_DATASETS = [
+    pytest.param(package, dataset, id=f"{package.catalog_key}-{dataset.__name__}")
     for package in discover_model_packages()
-    if ExperimentTask.IMAGE_CLASSIFICATION in package.dataset_metadata
-)
-_IMAGE_DATASETS = tuple(
-    dataset
-    for dataset, task in DATASET_TASKS.items()
-    if task
-    in (
-        ExperimentTask.IMAGE_CLASSIFICATION,
-        ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
-        ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+    for dataset in package.dataset_metadata.get(
+        ExperimentTask.MASKED_IMAGE_PRETRAINING, []
     )
-)
+]
 
 
-@pytest.fixture(scope="module", params=_IMAGE_DATASETS, ids=lambda item: item.__name__)
+@pytest.fixture(scope="module")
 def image_batches(request, tmp_path_factory):
     dataset_type = request.param
     root = tmp_path_factory.mktemp(dataset_type.__name__)
@@ -39,7 +31,9 @@ def image_batches(request, tmp_path_factory):
         )
 
 
-@pytest.mark.parametrize("package", _IMAGE_PACKAGES, ids=lambda item: item.catalog_key)
+@pytest.mark.parametrize(
+    ("package", "image_batches"), _IMAGE_PACKAGE_DATASETS, indirect=["image_batches"]
+)
 @pytest.mark.training
 def test_native_masked_fit_and_validation(
     package, image_batches, tmp_path, monkeypatch
