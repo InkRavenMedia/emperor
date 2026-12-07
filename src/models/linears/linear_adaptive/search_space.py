@@ -4,6 +4,7 @@ from emperor.augmentations.adaptive_parameters import (
     AntiDynamicDiagonalConfig,
     BankExpansionFactorOptions,
     BroadcastSumDynamicWeightConfig,
+    BroadcastSumMaskConfig,  # noqa: F401
     CombinedDynamicDiagonalConfig,
     DiagonalAxisMaskConfig,
     DiagonallyModulatedLowRankDynamicWeightConfig,

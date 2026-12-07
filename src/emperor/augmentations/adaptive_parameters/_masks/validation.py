@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._masks.config import (
+    BroadcastSumMaskConfig,
     DiagonalAxisMaskConfig,
     OuterProductMaskConfig,
     TopSliceAxisMaskConfig,
@@ -30,7 +31,7 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         cls._validate_mask_threshold(cfg.mask_threshold)
         cls._validate_mask_surrogate_scale(cfg.mask_surrogate_scale)
         cls._validate_mask_floor(cfg.mask_floor)
-        if isinstance(cfg, OuterProductMaskConfig):
+        if isinstance(cfg, (OuterProductMaskConfig, BroadcastSumMaskConfig)):
             cls._validate_generator_sharing(cfg)
         if not isinstance(cfg, (TopSliceAxisMaskConfig, DiagonalAxisMaskConfig)):
             return
@@ -46,7 +47,7 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @staticmethod
     def _validate_generator_sharing(
-        cfg: OuterProductMaskConfig,
+        cfg: OuterProductMaskConfig | BroadcastSumMaskConfig,
     ) -> None:
         flag = cfg.share_generator_flag
         if flag is not None and not isinstance(flag, bool):
