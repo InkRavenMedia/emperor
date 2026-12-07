@@ -19,7 +19,9 @@ from torch.utils.data import (
 )
 from torchvision.transforms import functional as TF
 
+from ._imagenet32 import ImageNet32
 from ._joint import JointImageClassificationWithSVHN, _GlobalBatchSampler
+from ._stl10 import STL10, STL10Unlabeled
 
 
 class _TaggedImages(Dataset):
@@ -36,10 +38,14 @@ class _TaggedImages(Dataset):
 
 
 class _MixedImages(ConcatDataset):
-    def __init__(self, splits: dict[str, Dataset]):
+    def __init__(
+        self, splits: dict[str, Dataset], source_names: Sequence[str] | None = None
+    ):
+        ordered_sources = tuple(splits) if source_names is None else source_names
         super().__init__(
-            _TaggedImages(split, dataset_id)
-            for dataset_id, split in enumerate(splits.values())
+            _TaggedImages(splits[name], dataset_id)
+            for dataset_id, name in enumerate(ordered_sources)
+            if name in splits
         )
 
     def evaluation_indices(self) -> Iterator[int]:
@@ -175,14 +181,43 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         super().load_state_dict(state_dict)
 
     @staticmethod
-    def preprocess_image(image: Image.Image) -> Tensor:
+    def preprocess_image(image: Image.Image | Tensor) -> Tensor:
         """Convert a raw image to 3×32×32 using the same fixed scale for all sources."""
-        image = image.convert("RGB")
-        if image.size == (28, 28):
-            image = TF.pad(image, 2, fill=0)
-        elif image.size != (32, 32):
-            image = TF.resize(image, [32, 32])
-        return TF.normalize(TF.to_tensor(image), mean=(0.5,) * 3, std=(0.5,) * 3)
+        if isinstance(image, Image.Image):
+            image = image.convert("RGB")
+            if image.size == (28, 28):
+                image = TF.pad(image, 2, fill=0)
+            elif image.size != (32, 32):
+                image = TF.resize(image, [32, 32])
+            image = TF.to_tensor(image)
+        return TF.normalize(image, mean=(0.5,) * 3, std=(0.5,) * 3)
 
     def _source(self, source_type, seed):
         return super()._source(source_type, seed, image_transform=self.preprocess_image)
+
+
+class MixedImageClassificationExtended(MixedImageClassification):
+    """Seven labeled image sources with the original five source IDs preserved."""
+
+    sources = {
+        **MixedImageClassification.sources,
+        "image-net32": ImageNet32,
+        "stl10": STL10,
+    }
+    test_sources = (*MixedImageClassification.test_sources, "stl10")
+    num_classes = len(sources) + max(source.num_classes for source in sources.values())
+
+    def _setup_test(self) -> None:
+        splits = {}
+        for name in self.test_sources:
+            source = self._source(self.sources[name], self._seed_for_run())
+            source.setup("test")
+            splits[name] = source.test
+        self.test = self._split_type(splits, tuple(self.sources))
+
+
+class MixedImagePretrainingExtended(MixedImageClassificationExtended):
+    """The extended image mix with STL-10's official unlabeled split."""
+
+    sources = {**MixedImageClassificationExtended.sources, "stl10": STL10Unlabeled}
+    test_sources = ()

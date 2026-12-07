@@ -24,6 +24,8 @@ from emperor.datasets.image.classification import (
     JointImageClassification,
     JointImageClassificationWithSVHN,
     MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
     Mnist,
     STL10Unlabeled,
 )
@@ -76,6 +78,8 @@ DATASET_TASKS = {
     JointImageClassification: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
     JointImageClassificationWithSVHN: ExperimentTask.JOINT_IMAGE_CLASSIFICATION,
     MixedImageClassification: ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+    MixedImageClassificationExtended: ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+    MixedImagePretrainingExtended: ExperimentTask.MASKED_IMAGE_PRETRAINING,
     Mnist: ExperimentTask.IMAGE_CLASSIFICATION,
     FashionMNIST: ExperimentTask.IMAGE_CLASSIFICATION,
     Cifar10: ExperimentTask.IMAGE_CLASSIFICATION,
@@ -300,6 +304,9 @@ def offline_dataset_metadata(
         )
         with ExitStack() as patches:
             for source_type in sources:
+                if source_type is ImageNet32:
+                    write_imagenet32_fixture(root)
+                    continue
                 spec = _VISION_SPECS[source_type]
                 patches.enter_context(
                     patch(

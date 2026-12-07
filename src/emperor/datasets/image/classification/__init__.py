@@ -9,7 +9,11 @@ from emperor.datasets.image.classification._joint import (
     JointImageClassification,
     JointImageClassificationWithSVHN,
 )
-from emperor.datasets.image.classification._mixed import MixedImageClassification
+from emperor.datasets.image.classification._mixed import (
+    MixedImageClassification,
+    MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
+)
 from emperor.datasets.image.classification._mnist import Mnist
 from emperor.datasets.image.classification._stl10 import STL10, STL10Unlabeled
 
@@ -25,4 +29,6 @@ __all__ = (
     "JointImageClassification",
     "JointImageClassificationWithSVHN",
     "MixedImageClassification",
+    "MixedImageClassificationExtended",
+    "MixedImagePretrainingExtended",
 )
