@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import fields
 from enum import Enum
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from emperor.config import ModelConfig
+from emperor.config import ConfigBase, ModelConfig
 from model_runtime.inspection.errors import InspectionError
 from model_runtime.inspection.runtime_defaults import (
     RuntimeDefaultsSpec,
@@ -16,6 +17,14 @@ from model_runtime.packages.inspection_limits import (
     ESTIMATED_PARAMETER_RESIDENCY_BYTES,
     InspectionFieldProductLimit,
 )
+
+if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterAugmentationConfig,
+    )
+    from emperor.experiments.classifier import (
+        MaskedImageModelConfig,
+    )
 
 _DENSE_PARAMETER_ALLOWANCE = 6
 _PARAMETER_MEMORY_SHARE_DIVISOR = 2
@@ -39,6 +48,34 @@ def _numeric(value: Any) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value
+
+
+def _nested_config_sizes(config: ConfigBase) -> Iterator[tuple[str, int]]:
+    for field in fields(config):
+        value = getattr(config, field.name)
+        if isinstance(value, ConfigBase):
+            yield from _nested_config_sizes(value)
+        elif isinstance(value, (tuple, list)):
+            for item in value:
+                if isinstance(item, ConfigBase):
+                    yield from _nested_config_sizes(item)
+        elif type(value) is int and value > 0:
+            yield field.name, value
+
+
+def _adaptive_reconstruction_head_configuration(
+    configuration: ModelConfig | None,
+) -> MaskedImageModelConfig | None:
+    if configuration is None:
+        return None
+    from emperor.experiments.classifier import ImageHeadOptions, MaskedImageModelConfig
+
+    if (
+        isinstance(configuration, MaskedImageModelConfig)
+        and configuration.reconstruction_head_option is ImageHeadOptions.ADAPTIVE_LINEAR
+    ):
+        return configuration
+    return None
 
 
 def _effective_values(
@@ -126,6 +163,9 @@ class _InspectionPreflight:
         self._memory_limit_bytes = memory_limit_bytes
         self._overrides = overrides
         self._preset = preset
+        self._reconstruction_head_config = _adaptive_reconstruction_head_configuration(
+            effective_configuration
+        )
         self._separate_matrix_banks = self._uses_separate_matrix_banks()
         self._estimate_values = self._effective
         if "CLUSTER_FLAG" in self._supported_keys and not self._runtime_flag(
@@ -182,7 +222,13 @@ class _InspectionPreflight:
             )
 
     def _validate_field_values(self) -> None:
+        reconstruction = self._reconstruction_head_config
         for config_key, value in self._effective.values():
+            if config_key.startswith("RECONSTRUCTION_HEAD_") and (
+                reconstruction is None
+                or reconstruction.reconstruction_head_adaptive_config is not None
+            ):
+                continue
             maximum = self._limits.maximum_for(config_key)
             if maximum is not None and value > maximum:
                 raise InspectionError(
@@ -338,7 +384,137 @@ class _InspectionPreflight:
             if self._separate_matrix_banks
             else 0
         )
-        return shared_estimate + (dense_estimate + bank_estimate) * dense_multiplier
+        return (
+            shared_estimate
+            + (dense_estimate + bank_estimate) * dense_multiplier
+            + self._reconstruction_head_estimate()
+        )
+
+    def _reconstruction_head_estimate(self) -> int:
+        config = self._reconstruction_head_config
+        if config is None:
+            return 0
+        if config.reconstruction_head_adaptive_config is not None:
+            return self._configured_adaptive_head_estimate(
+                config.reconstruction_head_adaptive_config,
+                config.hidden_dim or 0,
+                config.output_dim or 0,
+            )
+        from emperor.experiments.classifier import ReconstructionHeadBiasOptions
+
+        bank_size = config.reconstruction_head_bank_size
+        if bank_size is None:
+            attention_counts = _positive_ints_ending_with(
+                self._effective, "attn_weight_mixture_num_experts"
+            )
+            bank_size = max(
+                (config.DEFAULT_RECONSTRUCTION_HEAD_BANK_SIZE, *attention_counts)
+            )
+        hidden_dim = config.hidden_dim or 0
+        output_dim = config.output_dim or 0
+        generator_widths = _positive_ints_ending_with(
+            self._effective,
+            (
+                "adaptive_generator_stack_hidden_dim",
+                "weight_generator_stack_hidden_dim",
+                "weight_mixture_router_generator_stack_hidden_dim",
+                "bias_generator_stack_hidden_dim",
+            ),
+        )
+        generator_width = max((hidden_dim, *generator_widths))
+        scorer_depth = config.reconstruction_head_matrix_scorer_depth or 1
+        bias_depth = config.reconstruction_head_bias_generator_depth or 1
+        if config.reconstruction_head_bias_option in (
+            ReconstructionHeadBiasOptions.DISABLED,
+            ReconstructionHeadBiasOptions.STATIC,
+        ):
+            bias_depth = 1
+        additional_hidden_layers = (scorer_depth - 1) + (bias_depth - 1)
+        return (
+            bank_size * hidden_dim * output_dim
+            + additional_hidden_layers * generator_width**2
+        )
+
+    def _configured_adaptive_head_estimate(
+        self, config: AdaptiveParameterAugmentationConfig, inputs: int, outputs: int
+    ) -> int:
+        from emperor.augmentations.adaptive_parameters import (
+            HypernetworkDynamicWeightConfig,
+            LayeredWeightedBankDynamicWeightConfig,
+            MatrixBiasMixtureConfig,
+            MatrixWeightsMixtureConfig,
+            SoftWeightedBankDynamicWeightConfig,
+            WeightedBankDynamicBiasConfig,
+        )
+
+        generator_width = inputs
+        layers = 0
+        depth_copies = 1
+        for field, value in _nested_config_sizes(config):
+            maximum = self._limits.maximum_for(field)
+            if field == "generator_depth":
+                maximum = self._limits.maximum_layer_count
+                depth_copies = max(depth_copies, value)
+            elif field in {"group_count", "chunk_size"}:
+                maximum = self._limits.maximum_sequence_length
+            if maximum is not None and value > maximum:
+                raise InspectionError(
+                    f"Adaptive head field '{field}' value {value} exceeds "
+                    f"the Inspection maximum of {maximum}."
+                )
+            if field in {"hidden_dim", "model_dim", "embedding_dim"}:
+                generator_width = max(generator_width, value)
+            elif field == "num_layers":
+                layers += value
+
+        bank_parameters = 0
+        generated_width = 0
+        weight = config.weight_config
+        if isinstance(weight, MatrixWeightsMixtureConfig):
+            experts = weight.num_experts or 0
+            bank_parameters += experts * inputs * outputs
+            generated_width += experts
+        elif isinstance(weight, HypernetworkDynamicWeightConfig):
+            generated_width += (weight.generator_depth or 1) * inputs * outputs
+        elif isinstance(
+            weight,
+            (
+                LayeredWeightedBankDynamicWeightConfig,
+                SoftWeightedBankDynamicWeightConfig,
+            ),
+        ):
+            factor = getattr(weight.bank_expansion_factor, "value", 1)
+            bank_rows = (weight.generator_depth or 1) * factor * inputs
+            bank_parameters += bank_rows * outputs
+            generated_width += bank_rows * (
+                inputs if isinstance(weight, SoftWeightedBankDynamicWeightConfig) else 1
+            )
+        elif weight is not None:
+            generated_width += (weight.generator_depth or 1) * (inputs + outputs)
+
+        bias = config.bias_config
+        if isinstance(bias, MatrixBiasMixtureConfig):
+            experts = bias.num_experts or 0
+            bank_parameters += experts * outputs
+            generated_width += experts
+        elif isinstance(bias, WeightedBankDynamicBiasConfig):
+            factor = getattr(bias.bank_expansion_factor, "value", 1)
+            bank_parameters += factor * outputs
+            generated_width += factor
+        elif bias is not None:
+            generated_width += outputs
+
+        if config.diagonal_config is not None:
+            generated_width += inputs + outputs
+        if config.mask_config is not None:
+            generated_width += inputs + outputs
+        if config.grouping_config is not None:
+            generated_width += 2 * inputs
+        generator_parameters = (generator_width + 1) * (
+            generated_width
+            + _DENSE_PARAMETER_ALLOWANCE * layers * depth_copies * generator_width
+        )
+        return bank_parameters + generator_parameters
 
     def _maximum_parameter_estimate(self) -> tuple[int, str]:
         maximum = self._limits.maximum_parameter_estimate

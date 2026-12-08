@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from inspect import Parameter, signature
 from unittest.mock import patch
 
@@ -215,6 +216,54 @@ def test_dataset_effective_preflight_rejects_before_model_allocation(
                     preset="baseline",
                     dataset=dataset_name,
                     memory_limit_bytes=memory_limit_bytes,
+                ),
+            )
+
+    build_model.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("task", "dataset", "head_prefix"),
+    (("masked-image-pretraining", "Cifar10", "reconstruction_head"),),
+)
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    (
+        ("bank_size", 512, "exceeds the memory-derived maximum"),
+        (
+            "adaptive_config",
+            json.dumps(
+                {
+                    "type": "AdaptiveParameterAugmentationConfig",
+                    "weight_config": {
+                        "type": "MatrixWeightsMixtureConfig",
+                        "num_experts": 100_000,
+                    },
+                }
+            ),
+            "Adaptive head field 'num_experts' value 100000 exceeds the Inspection maximum",
+        ),
+    ),
+)
+def test_image_task_head_bank_is_budgeted_before_model_allocation(
+    task: str, dataset: str, head_prefix: str, field: str, value: int | str, error: str
+) -> None:
+    package = model_package("linears/linear")
+    assert package is not None
+
+    with patch.object(ModelPackage, "build_model") as build_model:
+        with pytest.raises(InspectionError, match=error):
+            inspect_model(
+                package,
+                InspectionRequest(
+                    preset="baseline",
+                    dataset=dataset,
+                    experiment_task=task,
+                    overrides={
+                        f"{head_prefix}_option": "ADAPTIVE_LINEAR",
+                        f"{head_prefix}_{field}": value,
+                    },
+                    memory_limit_bytes=16_000_000,
                 ),
             )
 

@@ -9,7 +9,9 @@ import torch.nn.functional as F
 from lightning import LightningModule
 from torch import Tensor, nn
 
+from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
 from emperor.patch import ConvPatchEmbeddingConfig, LinearPatchEmbeddingConfig
+from models._masked_image_decoder import resolve_reconstruction_head
 
 if TYPE_CHECKING:
     from emperor.experiments.classifier import MaskedImageModelConfig
@@ -31,22 +33,40 @@ class MaskedImagePretrainer(LightningModule):
         self.mask_block_size = config.mask_block_size
         self.encoder = model_class.masked_backbone_type()
         self.encoder.build_backbone(config)
-        self.decoder = nn.Linear(config.hidden_dim, config.output_dim)
         patch = getattr(config.experiment_config, "patch_config", None)
         self.patch_size = patch.patch_size if patch is not None else None
-        if patch is None:
-            return
-        self.prefix_tokens = int(patch.class_token_flag is not False)
-        if isinstance(patch, ConvPatchEmbeddingConfig):
-            geometry = patch.conv_stack_config.layer_config.layer_model_config
-        elif isinstance(patch, LinearPatchEmbeddingConfig):
-            geometry = patch
+        if patch is not None:
+            self.prefix_tokens = int(patch.class_token_flag is not False)
+            if isinstance(patch, ConvPatchEmbeddingConfig):
+                geometry = patch.conv_stack_config.layer_config.layer_model_config
+            elif isinstance(patch, LinearPatchEmbeddingConfig):
+                geometry = patch
+            else:
+                raise TypeError(
+                    "Masked image reconstruction requires an image patch embedding."
+                )
+            self.stride = geometry.stride
+            self.padding = geometry.padding
+        rows_per_image = (
+            1
+            if self.patch_size is None
+            else math.prod(self._patch_grid(config.image_height, config.image_width))
+        )
+        head = resolve_reconstruction_head(config, rows_per_image=rows_per_image)
+        self.grouped_rows_per_image = None
+        if isinstance(head, AdaptiveLinearLayerConfig):
+            self.decoder = head.build()
+            if head.adaptive_augmentation_config.grouping_config is not None:
+                self.grouped_rows_per_image = rows_per_image
         else:
-            raise TypeError(
-                "Masked image reconstruction requires an image patch embedding."
+            self.decoder = nn.Linear(
+                head.input_dim, head.output_dim, bias=head.bias_flag
             )
-        self.stride = geometry.stride
-        self.padding = geometry.padding
+
+    def _patch_grid(self, height: int, width: int) -> tuple[int, int]:
+        rows = (height + 2 * self.padding - self.patch_size) // self.stride + 1
+        columns = (width + 2 * self.padding - self.patch_size) // self.stride + 1
+        return rows, columns
 
     def spatial_mask(self, images: Tensor, *, deterministic: bool) -> Tensor:
         """Return one boolean mask per image, shared across channels and overlapping patches."""
@@ -97,14 +117,25 @@ class MaskedImagePretrainer(LightningModule):
         encoded = self.encoder(images.masked_fill(mask, 0))
         if self.patch_size is None:
             return self.decoder(encoded.hidden).reshape_as(images), encoded.loss
-        rows = (height + 2 * self.padding - self.patch_size) // self.stride + 1
-        columns = (width + 2 * self.padding - self.patch_size) // self.stride + 1
+        rows, columns = self._patch_grid(height, width)
         tokens = encoded.hidden[:, self.prefix_tokens :]
         if tokens.size(1) != rows * columns:
             raise ValueError(
                 "Reconstruction requires one encoded token per original image patch."
             )
-        patches = self.decoder(tokens).transpose(1, 2)
+        if isinstance(self.decoder, nn.Linear):
+            decoded = self.decoder(tokens)
+        else:
+            if (
+                self.grouped_rows_per_image is not None
+                and tokens.size(1) != self.grouped_rows_per_image
+            ):
+                raise ValueError(
+                    "Reconstruction grouping requires the configured patch count per image."
+                )
+            decoded_rows = self.decoder(tokens.flatten(0, 1))
+            decoded = decoded_rows.unflatten(0, tokens.shape[:2])
+        patches = decoded.transpose(1, 2)
         geometry = dict(
             output_size=(height, width),
             kernel_size=self.patch_size,

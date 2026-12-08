@@ -70,6 +70,7 @@ from model_runtime.packages.runtime_values import (
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
 from models._cluster_config import declare_cluster_defaults
+from models._image_head_defaults import declare_reconstruction_head_defaults
 from models._image_patches import ImagePatchEmbedding
 
 _trainer = Section(("Trainer",))
@@ -1569,3 +1570,4 @@ OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 _masked_image = Section(("Masked Image Pretraining",))
 MASK_RATIO: Annotated[float, _masked_image] = 0.5
 MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
+declare_reconstruction_head_defaults(globals(), _masked_image)

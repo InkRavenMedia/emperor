@@ -35,6 +35,19 @@ _FIELD_MAXIMUM_RULES: tuple[
     ),
     ("NUM_LAYERS", "maximum_layer_count", None),
     ("NUM_EXPERTS", "maximum_expert_count", None),
+    (
+        (
+            "RECONSTRUCTION_HEAD_MATRIX_SCORER_DEPTH",
+            "RECONSTRUCTION_HEAD_BIAS_GENERATOR_DEPTH",
+        ),
+        "maximum_layer_count",
+        None,
+    ),
+    (
+        "RECONSTRUCTION_HEAD_BANK_SIZE",
+        "maximum_expert_count",
+        None,
+    ),
     ("NUM_HEADS", "maximum_attention_head_count", None),
     ("MAX_STEPS", "maximum_recurrent_steps", "TRAINER_"),
     ("NUM_INNER_STEPS", "maximum_recurrent_steps", None),

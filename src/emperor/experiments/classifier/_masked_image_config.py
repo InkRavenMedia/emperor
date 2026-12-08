@@ -1,16 +1,45 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import Any, ClassVar
 
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveParameterAugmentationConfig,
+)
 from emperor.config import ModelConfig
 from emperor.datasets.image.classification import MixedImageClassification
+from emperor.experiments.classifier._image_head import (
+    ImageHeadBiasOptions as ReconstructionHeadBiasOptions,
+)
+from emperor.experiments.classifier._image_head import (
+    ImageHeadOptions as ReconstructionHeadOptions,
+)
+from emperor.experiments.classifier._image_head import (
+    ImageHeadResidualOptions as ReconstructionHeadResidualOptions,
+)
 from emperor.patch import PatchConfig
+
+RECONSTRUCTION_HEAD_FIELDS = (
+    "reconstruction_head_option",
+    "reconstruction_head_bank_size",
+    "reconstruction_head_matrix_scorer_depth",
+    "reconstruction_head_bias_generator_depth",
+    "reconstruction_head_residual_option",
+    "reconstruction_head_bias_option",
+    "reconstruction_head_adaptive_config",
+)
+MASKED_IMAGE_TASK_FIELDS = (
+    "mask_ratio",
+    "mask_block_size",
+    *RECONSTRUCTION_HEAD_FIELDS,
+)
 
 
 @dataclass
 class MaskedImageModelConfig(ModelConfig):
     """Image geometry and native encoder stages for masked pixel reconstruction."""
+
+    DEFAULT_RECONSTRUCTION_HEAD_BANK_SIZE: ClassVar[int] = 4
 
     mask_ratio: float = 0.5
     mask_block_size: int = 4
@@ -18,6 +47,28 @@ class MaskedImageModelConfig(ModelConfig):
     image_height: int = 32
     image_width: int = 32
     source_names: tuple[str, ...] | None = None
+    reconstruction_head_option: ReconstructionHeadOptions = (
+        ReconstructionHeadOptions.LINEAR
+    )
+    reconstruction_head_bank_size: int | None = None
+    reconstruction_head_matrix_scorer_depth: int | None = None
+    reconstruction_head_bias_generator_depth: int | None = None
+    reconstruction_head_residual_option: ReconstructionHeadResidualOptions | None = None
+    reconstruction_head_bias_option: ReconstructionHeadBiasOptions | None = None
+    reconstruction_head_adaptive_config: AdaptiveParameterAugmentationConfig | None = (
+        None
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for field in (
+            "reconstruction_head_bank_size",
+            "reconstruction_head_matrix_scorer_depth",
+            "reconstruction_head_bias_generator_depth",
+        ):
+            value = getattr(self, field)
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError(f"{field} must be a positive integer when set.")
 
     @classmethod
     def from_backbone(
@@ -28,6 +79,7 @@ class MaskedImageModelConfig(ModelConfig):
         *,
         dataset: type[Any] = MixedImageClassification,
         source_names: tuple[str, ...] | None = None,
+        **reconstruction_head_settings: Any,
     ) -> MaskedImageModelConfig:
         if (
             isinstance(mask_ratio, bool)
@@ -76,4 +128,5 @@ class MaskedImageModelConfig(ModelConfig):
             image_height=height,
             image_width=width,
             source_names=source_names,
+            **reconstruction_head_settings,
         )
