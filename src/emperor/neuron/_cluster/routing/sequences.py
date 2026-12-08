@@ -389,10 +389,19 @@ class SequenceRouting:
         for name, selections in groups.items():
             rows, slots = torch.tensor(selections, device=coords.device).unbind(dim=1)
             neuron = self.owner.cluster[name]
-            context.called_neuron_names.add(name)
             incoming = tokens.rows(rows)
-            result = neuron(incoming.state())
-            if self.owner.growth_warmup_steps is not None:
+            with self.routing.routed_processing_context():
+                result = neuron(incoming.state())
+            if self.routing.local_maturity_enabled:
+                result = replace(
+                    result,
+                    hidden=self.routing.blend_birth_parent_output(
+                        neuron,
+                        result.hidden,
+                        lambda parent, source=incoming: parent(source.state()).hidden,
+                    ),
+                )
+            elif self.owner.growth_warmup_steps is not None:
                 result = replace(
                     result,
                     hidden=self.routing.blend_warming_up_neuron_output(
@@ -413,6 +422,8 @@ class SequenceRouting:
             )
             if result.loss is not None:
                 loss = result.loss if loss is None else loss + result.loss
+            self.routing.record_routed_training_call(neuron)
+            context.called_neuron_names.add(name)
         return branches, valid, escapes, loss
 
     def _visit(

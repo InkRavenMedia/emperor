@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -10,6 +10,11 @@ from emperor.nn import Module
 from emperor.parametric import ParametricLayerState
 from models._classifier_stages import build_stage
 from models._cluster_config import ClusterOptions, build_cluster_config
+
+if TYPE_CHECKING:
+    from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+        RecurrentIterationSchedule,
+    )
 
 
 @dataclass
@@ -39,6 +44,10 @@ class _TensorNucleus(Module):
             output_dim=config.output_dim,
         )
         self.state_type = ParametricLayerState if config.parametric else LayerState
+
+    @property
+    def recurrent_iteration_schedule(self) -> "RecurrentIterationSchedule | None":
+        return getattr(self.body, "recurrent_iteration_schedule", None)
 
     def forward(self, tensor: Tensor) -> Tensor:
         state = self.body(self.state_type(hidden=tensor))

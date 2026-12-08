@@ -5,7 +5,7 @@ from unittest.mock import patch
 import torch
 from torch import nn
 
-from emperor.neuron import NeuronCluster
+from emperor.neuron import NeuronCluster, NeuronClusterConfig
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
 from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
@@ -130,6 +130,7 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
     def test_forward_passes_the_captured_baseline_to_growth(self) -> None:
         model = NeuronCluster.__new__(NeuronCluster)
         nn.Module.__init__(model)
+        model.cfg = NeuronClusterConfig()
         model.beam_width = 1
         model.input_dim = 2
         model.train()

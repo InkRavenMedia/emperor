@@ -3,8 +3,10 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib")
 
@@ -137,6 +139,78 @@ class _OptimizerStateIdentityProbe(Callback):
 
 
 class NeuronCheckpointContinuationIntegrationTests(NeuronTestCase):
+    @pytest.mark.training
+    def test_mid_warmup_late_restore_reproduces_the_next_routed_update(self) -> None:
+        config = replace(
+            self.build_config(),
+            growth_local_maturity_flag=True,
+            growth_warmup_steps=3,
+        )
+        source = _GrowingNeuronModule(config)
+        source_optimizer = source.configure_optimizers()
+        source_trainer = SimpleNamespace(optimizers=[source_optimizer])
+        source_callback = NeuronClusterOptimizerSyncCallback()
+        source_callback.on_fit_start(source_trainer, source)
+        inputs = torch.ones(3, self.input_dim)
+        child_name = "neuron_2_1_1"
+
+        def train_on_input(module, trainer, callback):
+            optimizer = trainer.optimizers[0]
+            optimizer.zero_grad()
+            output, loss = module.cluster(inputs)
+            callback.sync_optimizers(trainer, module)
+            (output.square().mean() + loss).backward()
+            optimizer.step()
+            return output.detach(), loss.detach()
+
+        for _ in range(2):
+            train_on_input(source, source_trainer, source_callback)
+        source_child = source.cluster.cluster[child_name]
+        self.assertEqual(int(source_child.routed_training_calls), 1)
+        self.assertEqual(int(source_child.warmup_remaining_steps), 2)
+        torch.testing.assert_close(
+            source_child.growth_parent_coordinate, torch.tensor([1, 1, 1])
+        )
+        checkpoint = {
+            "state_dict": deepcopy(source.state_dict()),
+            "optimizer_states": [deepcopy(source_optimizer.state_dict())],
+            "lr_schedulers": [],
+        }
+        source_callback.on_save_checkpoint(source_trainer, source, checkpoint)
+
+        target = _GrowingNeuronModule(config)
+        target_optimizer = target.configure_optimizers()
+        target_trainer = SimpleNamespace(optimizers=[target_optimizer])
+        target_callback = NeuronClusterOptimizerSyncCallback()
+        target_callback.on_fit_start(target_trainer, target)
+        target.load_state_dict(checkpoint["state_dict"], strict=True)
+        target_callback.on_load_checkpoint(target_trainer, target, checkpoint)
+        target_optimizer.load_state_dict(checkpoint["optimizer_states"][0])
+        target_callback.on_train_start(target_trainer, target)
+
+        self.assertEqual(tuple(target.cluster.cluster), tuple(source.cluster.cluster))
+        target_child = target.cluster.cluster[child_name]
+        self.assertEqual(int(target_child.routed_training_calls), 1)
+        self.assertEqual(int(target_child.warmup_remaining_steps), 2)
+        torch.testing.assert_close(
+            target_child.growth_parent_coordinate, source_child.growth_parent_coordinate
+        )
+        expected = train_on_input(source, source_trainer, source_callback)
+        actual = train_on_input(target, target_trainer, target_callback)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        self.assertEqual(int(target_child.routed_training_calls), 2)
+        self.assertEqual(int(target_child.warmup_remaining_steps), 1)
+        source_weight = source_child.nucleus.model.weight
+        target_weight = target_child.nucleus.model.weight
+        torch.testing.assert_close(target_weight, source_weight, rtol=0, atol=0)
+        torch.testing.assert_close(
+            target_optimizer.state[target_weight],
+            source_optimizer.state[source_weight],
+            rtol=0,
+            atol=0,
+        )
+        self.assertEqual(int(target_optimizer.state[target_weight]["step"]), 2)
+
     @pytest.mark.training
     def test_reused_trainer_continues_adam_with_early_and_delayed_restore(self) -> None:
         for delayed in (False, True):

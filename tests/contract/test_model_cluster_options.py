@@ -22,6 +22,7 @@ def test_regular_model_packages_expose_optional_neuron_clustering(package):
         "--cluster-terminal-routing-tree-depth",
         "--cluster-terminal-router-model-config",
         "--cluster-entry-router-model-config",
+        "--cluster-growth-local-maturity-flag",
         "--cluster-max-total-growths",
         "--cluster-halting-option",
     }

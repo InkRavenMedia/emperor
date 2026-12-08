@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import torch
 from torch import Tensor
 
 from emperor.layers import LayerState
+from emperor.layers._composition.recurrent.runtime.runtime_state import (
+    RecurrentRuntimeStateGuard,
+)
 from emperor.neuron._cluster.routing.beam import BeamRoutingDelegate
 from emperor.neuron._cluster.routing.state import (
     NeuronClusterRouteState,
@@ -15,8 +19,12 @@ from emperor.neuron._cluster.routing.state import (
 )
 from emperor.neuron._terminal.core import RouteObserver, sample_coordinate_routes
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
+from emperor.nn import freeze_forward_schedules
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
     from torch.nn import Module
 
     from emperor.halting import HaltingStateBase
@@ -39,6 +47,7 @@ class ClusterRoutingDelegate:
         self.__plasticity = plasticity
         self.__state = RouteStateDelegate(owner, topology)
         self.__beam_routes = BeamRoutingDelegate(owner, self.__state, self)
+        self.__reference_state = RecurrentRuntimeStateGuard()
 
     def propagate(
         self,
@@ -173,8 +182,9 @@ class ClusterRoutingDelegate:
                 topk_indices,
                 source_hidden.device,
             )
+            neuron = self.__owner.cluster[neuron_name]
             processed_branch_output = self.process_neuron(
-                self.__owner.cluster[neuron_name],
+                neuron,
                 source_hidden.index_select(0, batch_index_tensor),
                 forward_context,
             )
@@ -186,6 +196,7 @@ class ClusterRoutingDelegate:
             branch_outputs[batch_index_tensor, topk_index_tensor] = (
                 processed_branch_output
             )
+            self.record_routed_training_call(neuron)
             if self.__owner.training:
                 forward_context.called_neuron_names.add(neuron_name)
 
@@ -229,14 +240,32 @@ class ClusterRoutingDelegate:
         hidden: Tensor,
         forward_context: _NeuronClusterForwardContext | None = None,
     ) -> Tensor:
+        with self.routed_processing_context():
+            processed_output = self.__process_tensor(neuron, hidden, forward_context)
+        if self.local_maturity_enabled:
+            return self.blend_birth_parent_output(
+                neuron,
+                processed_output,
+                lambda parent: self.__process_tensor(parent, hidden, reference=True),
+            )
+        return self.blend_warming_up_neuron_output(neuron, hidden, processed_output)
+
+    @staticmethod
+    def __process_tensor(
+        neuron: Module,
+        hidden: Tensor,
+        forward_context: _NeuronClusterForwardContext | None = None,
+        *,
+        reference: bool = False,
+    ) -> Tensor:
         run_with_state = getattr(neuron, "process_signal_state", None)
         process_signal = getattr(neuron, "process_signal", None)
-        if forward_context is not None and callable(run_with_state):
+        if callable(run_with_state) and (forward_context is not None or reference):
             state = run_with_state(hidden)
             if not isinstance(state, LayerState):
                 raise TypeError("process_signal_state must return LayerState")
             processed_output = state.hidden
-            if state.loss is not None:
+            if forward_context is not None and state.loss is not None:
                 forward_context.processing_loss = LayerState.sum_losses(
                     forward_context.processing_loss, state.loss
                 )
@@ -246,11 +275,48 @@ class ClusterRoutingDelegate:
                 raise TypeError("process_signal must return a tensor")
         else:
             processed_output, _, _, _ = neuron(hidden)
-        return self.blend_warming_up_neuron_output(
-            neuron,
-            hidden,
-            processed_output,
-        )
+        return processed_output
+
+    @property
+    def local_maturity_enabled(self) -> bool:
+        return getattr(self.__owner, "growth_local_maturity_flag", False)
+
+    def routed_processing_context(self) -> AbstractContextManager[None]:
+        if self.local_maturity_enabled and not self.__owner.training:
+            return freeze_forward_schedules()
+        return nullcontext()
+
+    def record_routed_training_call(self, neuron: Module) -> None:
+        if self.local_maturity_enabled and self.__owner.training:
+            neuron.routed_training_calls.add_(1)
+
+    def blend_birth_parent_output(
+        self,
+        neuron: Module,
+        output: Tensor,
+        process_parent: Callable[[Module], Tensor],
+    ) -> Tensor:
+        warmup_steps = self.__owner.growth_warmup_steps
+        parent_coordinate = getattr(neuron, "growth_parent_coordinate", None)
+        if warmup_steps is None or parent_coordinate is None:
+            return output
+        child_weight = (int(neuron.routed_training_calls.item()) + 1) / warmup_steps
+        if child_weight >= 1.0:
+            return output
+
+        coordinate = self.__topology.coordinate_from_row(parent_coordinate.tolist())
+        parent = self.__owner.cluster[self.__topology.neuron_name(*coordinate)]
+        with (
+            torch.no_grad(),
+            freeze_forward_schedules(),
+            self.__reference_state.isolate_reference_forward(parent),
+        ):
+            parent_output = process_parent(parent).detach()
+        if parent_output.shape != output.shape:
+            raise ValueError(
+                "Birth parent and warming child must return matching shapes."
+            )
+        return (1.0 - child_weight) * parent_output + child_weight * output
 
     def blend_warming_up_neuron_output(
         self,
