@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     )
     from emperor.experiments.classifier import (
         MaskedImageModelConfig,
+        MixedImageClassifierConfig,
     )
 
 _DENSE_PARAMETER_ALLOWANCE = 6
@@ -63,19 +64,28 @@ def _nested_config_sizes(config: ConfigBase) -> Iterator[tuple[str, int]]:
             yield field.name, value
 
 
-def _adaptive_reconstruction_head_configuration(
+def _adaptive_image_head_configurations(
     configuration: ModelConfig | None,
-) -> MaskedImageModelConfig | None:
+) -> tuple[MaskedImageModelConfig | None, MixedImageClassifierConfig | None]:
     if configuration is None:
-        return None
-    from emperor.experiments.classifier import ImageHeadOptions, MaskedImageModelConfig
+        return None, None
+    from emperor.experiments.classifier import (
+        ImageHeadOptions,
+        MaskedImageModelConfig,
+        MixedImageClassifierConfig,
+    )
 
     if (
         isinstance(configuration, MaskedImageModelConfig)
         and configuration.reconstruction_head_option is ImageHeadOptions.ADAPTIVE_LINEAR
     ):
-        return configuration
-    return None
+        return configuration, None
+    if (
+        isinstance(configuration, MixedImageClassifierConfig)
+        and configuration.mixed_image_head_option is ImageHeadOptions.ADAPTIVE_LINEAR
+    ):
+        return None, configuration
+    return None, None
 
 
 def _effective_values(
@@ -163,8 +173,8 @@ class _InspectionPreflight:
         self._memory_limit_bytes = memory_limit_bytes
         self._overrides = overrides
         self._preset = preset
-        self._reconstruction_head_config = _adaptive_reconstruction_head_configuration(
-            effective_configuration
+        self._reconstruction_head_config, self._mixed_image_head_config = (
+            _adaptive_image_head_configurations(effective_configuration)
         )
         self._separate_matrix_banks = self._uses_separate_matrix_banks()
         self._estimate_values = self._effective
@@ -223,10 +233,19 @@ class _InspectionPreflight:
 
     def _validate_field_values(self) -> None:
         reconstruction = self._reconstruction_head_config
+        mixed = self._mixed_image_head_config
         for config_key, value in self._effective.values():
-            if config_key.startswith("RECONSTRUCTION_HEAD_") and (
-                reconstruction is None
-                or reconstruction.reconstruction_head_adaptive_config is not None
+            if (
+                config_key.startswith("RECONSTRUCTION_HEAD_")
+                and (
+                    reconstruction is None
+                    or reconstruction.reconstruction_head_adaptive_config is not None
+                )
+            ) or (
+                config_key.startswith("MIXED_IMAGE_HEAD_")
+                and (
+                    mixed is None or mixed.mixed_image_head_adaptive_config is not None
+                )
             ):
                 continue
             maximum = self._limits.maximum_for(config_key)
@@ -388,6 +407,7 @@ class _InspectionPreflight:
             shared_estimate
             + (dense_estimate + bank_estimate) * dense_multiplier
             + self._reconstruction_head_estimate()
+            + self._mixed_image_head_estimate()
         )
 
     def _reconstruction_head_estimate(self) -> int:
@@ -433,6 +453,37 @@ class _InspectionPreflight:
         return (
             bank_size * hidden_dim * output_dim
             + additional_hidden_layers * generator_width**2
+        )
+
+    def _mixed_image_head_estimate(self) -> int:
+        config = self._mixed_image_head_config
+        if config is None:
+            return 0
+        if config.mixed_image_head_adaptive_config is not None:
+            return self._configured_adaptive_head_estimate(
+                config.mixed_image_head_adaptive_config,
+                config.hidden_dim or 0,
+                config.output_dim or 0,
+            )
+        from emperor.experiments.classifier import ImageHeadBiasOptions
+
+        bank_size = config.mixed_image_head_bank_size or config.DEFAULT_NUM_EXPERTS
+        scorer_depth = (
+            config.mixed_image_head_matrix_scorer_depth
+            or config.DEFAULT_SCORER_NUM_LAYERS
+        )
+        hidden_dim = config.hidden_dim or 0
+        output_dim = config.output_dim or 0
+        generator_output_widths = (scorer_depth - 1) * hidden_dim + bank_size
+        bias_option = config.mixed_image_head_bias_option
+        bias_depth = config.mixed_image_head_bias_generator_depth
+        if bias_option is ImageHeadBiasOptions.GENERATED or (
+            bias_option is None and bias_depth is not None
+        ):
+            generator_output_widths += ((bias_depth or 1) - 1) * hidden_dim + output_dim
+        return (
+            bank_size * hidden_dim * output_dim
+            + (hidden_dim + 1) * generator_output_widths
         )
 
     def _configured_adaptive_head_estimate(

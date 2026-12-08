@@ -11,13 +11,20 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from emperor.augmentations.adaptive_parameters import (
-    AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
+    GeneratorDynamicBiasConfig,
     MatrixWeightsMixtureConfig,
 )
 from emperor.config import ConfigBase, ModelConfig
 from emperor.datasets.image.classification import MixedImageClassification
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments.classifier._image_head import (
+    ImageHeadBiasOptions,
+    ImageHeadOptions,
+    ImageHeadResidualOptions,
+    build_image_head_projection_config,
+    configure_image_head_generator,
+)
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
@@ -34,6 +41,15 @@ _DEFAULT_SOURCE_CLASSES = tuple(
     for name, source in MixedImageClassification.sources.items()
 )
 _DEFAULT_TEST_SOURCES = tuple(MixedImageClassification.sources)
+MIXED_IMAGE_HEAD_FIELDS = (
+    "mixed_image_head_option",
+    "mixed_image_head_bank_size",
+    "mixed_image_head_matrix_scorer_depth",
+    "mixed_image_head_bias_generator_depth",
+    "mixed_image_head_residual_option",
+    "mixed_image_head_bias_option",
+    "mixed_image_head_adaptive_config",
+)
 
 
 @dataclass
@@ -45,6 +61,24 @@ class MixedImageClassifierConfig(ModelConfig):
 
     source_classes: tuple[tuple[str, int], ...] = _DEFAULT_SOURCE_CLASSES
     test_sources: tuple[str, ...] = _DEFAULT_TEST_SOURCES
+    mixed_image_head_option: ImageHeadOptions = ImageHeadOptions.ADAPTIVE_LINEAR
+    mixed_image_head_bank_size: int | None = None
+    mixed_image_head_matrix_scorer_depth: int | None = None
+    mixed_image_head_bias_generator_depth: int | None = None
+    mixed_image_head_residual_option: ImageHeadResidualOptions | None = None
+    mixed_image_head_bias_option: ImageHeadBiasOptions | None = None
+    mixed_image_head_adaptive_config: AdaptiveParameterAugmentationConfig | None = None
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for field in (
+            "mixed_image_head_bank_size",
+            "mixed_image_head_matrix_scorer_depth",
+            "mixed_image_head_bias_generator_depth",
+        ):
+            value = getattr(self, field)
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError(f"{field} must be a positive integer when set.")
 
     @property
     def source_names(self) -> tuple[str, ...]:
@@ -73,6 +107,14 @@ class MixedImageClassifierConfig(ModelConfig):
         scorer_num_layers: int = DEFAULT_SCORER_NUM_LAYERS,
         dataset: type[MixedImageClassification] = MixedImageClassification,
         source_names: tuple[str, ...] | None = None,
+        mixed_image_head_option: ImageHeadOptions = ImageHeadOptions.ADAPTIVE_LINEAR,
+        mixed_image_head_bank_size: int | None = None,
+        mixed_image_head_matrix_scorer_depth: int | None = None,
+        mixed_image_head_bias_generator_depth: int | None = None,
+        mixed_image_head_residual_option: ImageHeadResidualOptions | None = None,
+        mixed_image_head_bias_option: ImageHeadBiasOptions | None = None,
+        mixed_image_head_adaptive_config: AdaptiveParameterAugmentationConfig
+        | None = None,
     ) -> MixedImageClassifierConfig:
         cls.validate_bank_size(num_experts)
         cls.validate_scorer_depth(scorer_num_layers)
@@ -97,69 +139,131 @@ class MixedImageClassifierConfig(ModelConfig):
         output_dim = len(sources) + max(
             source.num_classes for source in sources.values()
         )
-        template = LayerConfig.find_processing_linear_template(head)
-        router_layer = LayerConfig(
-            activation=ActivationOptions.DISABLED,
-            dropout_probability=0.0,
-            layer_norm_position=LayerNormPositionOptions.DISABLED,
-            layer_model_config=LinearLayerConfig(bias_flag=True),
-        )
-        scorer_layer = router_layer
-        last_layer_bias_option = LastLayerBiasOptions.DEFAULT
-        if scorer_num_layers > 1:
-            scorer_layer = replace(
-                router_layer,
-                activation=ActivationOptions.GELU,
-                layer_norm_position=LayerNormPositionOptions.BEFORE,
-                normalization=NormalizationOptions.RMS_NORM,
-                residual_config=AdditiveResidualConfig(),
-            )
-            last_layer_bias_option = LastLayerBiasOptions.DISABLED
-        router = LayerStackConfig(
-            num_layers=scorer_num_layers,
-            hidden_dim=config.hidden_dim,
-            apply_output_postprocessing_flag=False,
-            last_layer_bias_option=last_layer_bias_option,
-            layer_config=scorer_layer,
-        )
-        projection = AdaptiveLinearLayerConfig(
-            input_dim=config.hidden_dim,
-            output_dim=output_dim,
-            bias_flag=template is None or template.bias_flag is not False,
-            adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
-                weight_config=MatrixWeightsMixtureConfig(
-                    num_experts=num_experts, model_config=router
-                )
-            ),
-        )
-        # Expert ViTs consume tensors directly. The remaining packages use
-        # LayerState for their readout, preserving auxiliary losses in the backbone.
-        output = (
-            projection
-            if isinstance(head, LinearLayerConfig)
-            else replace(
-                router_layer,
-                input_dim=config.hidden_dim,
-                output_dim=output_dim,
-                layer_model_config=projection,
-            )
-        )
-        backbone = replace(
-            config,
-            output_dim=output_dim,
-            experiment_config=replace(stages, **{field_name: output}),
-        )
-        return cls(
+        values = {
+            field.name: getattr(config, field.name) for field in fields(ModelConfig)
+        }
+        values["output_dim"] = output_dim
+        mixed = cls(
+            **values,
             source_classes=tuple(
                 (name, source.num_classes) for name, source in sources.items()
             ),
             test_sources=tuple(
                 name for name in dataset.test_sources if name in sources
             ),
-            **{
-                field.name: getattr(backbone, field.name)
-                for field in fields(ModelConfig)
-            },
+            mixed_image_head_option=mixed_image_head_option,
+            mixed_image_head_bank_size=(
+                num_experts
+                if mixed_image_head_bank_size is None
+                else mixed_image_head_bank_size
+            ),
+            mixed_image_head_matrix_scorer_depth=(
+                scorer_num_layers
+                if mixed_image_head_matrix_scorer_depth is None
+                else mixed_image_head_matrix_scorer_depth
+            ),
+            mixed_image_head_bias_generator_depth=mixed_image_head_bias_generator_depth,
+            mixed_image_head_residual_option=mixed_image_head_residual_option,
+            mixed_image_head_bias_option=mixed_image_head_bias_option,
+            mixed_image_head_adaptive_config=mixed_image_head_adaptive_config,
+        )
+        return replace(
+            mixed,
+            experiment_config=replace(
+                stages, **{field_name: mixed._build_output(head)}
+            ),
+        )
+
+    def _build_output(self, head: ConfigBase) -> LayerConfig | LinearLayerConfig:
+        template = LayerConfig.find_processing_linear_template(head)
+        bias_flag = template is None or template.bias_flag is not False
+        router_layer = LayerConfig(
+            activation=ActivationOptions.DISABLED,
+            dropout_probability=0.0,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+            layer_model_config=LinearLayerConfig(bias_flag=True),
+        )
+        adaptive = self.mixed_image_head_adaptive_config
+        bias_option = (
+            self.mixed_image_head_bias_option if adaptive is not None else None
+        )
+        if (
+            self.mixed_image_head_option is ImageHeadOptions.ADAPTIVE_LINEAR
+            and adaptive is None
+        ):
+            bias_flag, adaptive = self._default_adaptive_augmentation(
+                router_layer, bias_flag
+            )
+        projection = build_image_head_projection_config(
+            self.mixed_image_head_option,
+            LinearLayerConfig(
+                input_dim=self.hidden_dim,
+                output_dim=self.output_dim,
+                bias_flag=bias_flag,
+            ),
+            adaptive,
+            bias_option=bias_option,
+        )
+        # Expert ViTs consume tensors directly. The remaining packages use
+        # LayerState for their readout, preserving auxiliary losses in the backbone.
+        return (
+            projection
+            if isinstance(head, LinearLayerConfig)
+            else replace(
+                router_layer,
+                input_dim=self.hidden_dim,
+                output_dim=self.output_dim,
+                layer_model_config=projection,
+            )
+        )
+
+    def _default_adaptive_augmentation(
+        self, router_layer: LayerConfig, bias_flag: bool
+    ) -> tuple[bool, AdaptiveParameterAugmentationConfig]:
+        scorer = self._generator_stack(
+            router_layer,
+            self.mixed_image_head_matrix_scorer_depth or self.DEFAULT_SCORER_NUM_LAYERS,
+        )
+        bias_option = self.mixed_image_head_bias_option
+        bias_depth = self.mixed_image_head_bias_generator_depth
+        bias = None
+        if bias_option is ImageHeadBiasOptions.DISABLED:
+            bias_flag = False
+        elif bias_option is ImageHeadBiasOptions.STATIC:
+            bias_flag = True
+        elif bias_option is ImageHeadBiasOptions.GENERATED or bias_depth is not None:
+            bias_flag = True
+            bias = GeneratorDynamicBiasConfig(
+                model_config=self._generator_stack(router_layer, bias_depth or 1)
+            )
+        return bias_flag, AdaptiveParameterAugmentationConfig(
+            weight_config=MatrixWeightsMixtureConfig(
+                num_experts=self.mixed_image_head_bank_size or self.DEFAULT_NUM_EXPERTS,
+                model_config=scorer,
+            ),
+            bias_config=bias,
+        )
+
+    def _generator_stack(self, layer: LayerConfig, depth: int) -> LayerStackConfig:
+        last_layer_bias_option = LastLayerBiasOptions.DEFAULT
+        if depth > 1:
+            layer = replace(
+                layer,
+                activation=ActivationOptions.GELU,
+                layer_norm_position=LayerNormPositionOptions.BEFORE,
+                normalization=NormalizationOptions.RMS_NORM,
+                residual_config=AdditiveResidualConfig(),
+            )
+            last_layer_bias_option = LastLayerBiasOptions.DISABLED
+        return configure_image_head_generator(
+            LayerStackConfig(
+                num_layers=depth,
+                hidden_dim=self.hidden_dim,
+                apply_output_postprocessing_flag=False,
+                last_layer_bias_option=last_layer_bias_option,
+                layer_config=layer,
+            ),
+            residual_option=self.mixed_image_head_residual_option,
         )
 
 

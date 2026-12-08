@@ -97,6 +97,35 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Sets the depth of the mixed output head's matrix scorer. One layer "
         "scores linearly. Deeper scorers use normalized GELU hidden layers."
     ),
+    "MIXED_IMAGE_HEAD_OPTION": (
+        "Selects a linear or adaptive linear head for mixed-image classification. "
+        "The head predicts the dataset and its local class from one image."
+    ),
+    "MIXED_IMAGE_HEAD_BANK_SIZE": (
+        "Sets the number of learned matrices in the adaptive head. Leave unset "
+        "to use OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS."
+    ),
+    "MIXED_IMAGE_HEAD_MATRIX_SCORER_DEPTH": (
+        "Sets the number of layers in the scorer that produces the matrix mixing "
+        "coefficients. The default uses the legacy scorer depth where supported."
+    ),
+    "MIXED_IMAGE_HEAD_BIAS_GENERATOR_DEPTH": (
+        "Sets the number of layers in the generated bias network. Setting a depth "
+        "enables generated bias when the bias option is unset."
+    ),
+    "MIXED_IMAGE_HEAD_RESIDUAL_OPTION": (
+        "Sets the residual connections in the matrix scorer and bias generator. "
+        "WEIGHTED learns one scalar weight per hidden layer."
+    ),
+    "MIXED_IMAGE_HEAD_BIAS_OPTION": (
+        "Selects DISABLED, STATIC, or GENERATED bias for the adaptive head. "
+        "With no bias override, the head uses the backbone's bias setting."
+    ),
+    "MIXED_IMAGE_HEAD_ADAPTIVE_CONFIG": (
+        "Set the native AdaptiveParameterAugmentationConfig as JSON for the "
+        "adaptive mixed-image head. Select and configure weight and bias "
+        "generators, normalization, decay, grouping, diagonals, and masks here."
+    ),
     "RECONSTRUCTION_HEAD_OPTION": (
         "Selects the linear or adaptive linear reconstruction head for masked-image "
         "pretraining."
