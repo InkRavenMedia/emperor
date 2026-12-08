@@ -171,8 +171,9 @@ class NeuronClusterConfig(ConfigBase):
     growth_threshold: int | None = optional_field(
         "Neuron process_signal call count that triggers growth. Counted in "
         "training mode only and includes speculative top-k branch "
-        "evaluations, so neurons in popular neighborhoods accrue pressure "
-        "without being chosen. Training with dynamic growth or pruning must "
+        "evaluations. With growth_local_maturity_flag, this is a lifetime "
+        "minimum for every occupied coordinate in the parent's terminal reach "
+        "and for the parent itself. Training with dynamic growth or pruning must "
         "install NeuronClusterOptimizerSyncCallback (as the Neuron Model "
         "Packages do) or provide equivalent optimizer and distributed "
         "synchronization. Set to None to disable."
@@ -188,13 +189,13 @@ class NeuronClusterConfig(ConfigBase):
         "growth_threshold. Set to None for unlimited growth."
     )
     growth_warmup_steps: int | None = optional_field(
-        "Number of training forwards over which a grown neuron's process "
-        "output fades in linearly. While warming up the neuron returns "
-        "weight * output + (1 - weight) * input with weight ramping from "
-        "1/growth_warmup_steps to 1, so a fresh neuron starts near-identity "
-        "and gradually becomes itself. The countdown advances once per "
-        "training forward whether or not the neuron is routed, and persists "
-        "in checkpoints. Requires growth_threshold. Set to None to disable."
+        "Length of the linear ramp from 1/growth_warmup_steps to 1 for a "
+        "grown neuron's output weight. With growth_local_maturity_flag, "
+        "warmup blends the birth parent's output with the grown neuron's "
+        "output and advances only on its routed training calls. Otherwise, "
+        "warmup blends the input with its output and advances on every "
+        "training cluster forward. Progress persists in checkpoints. "
+        "Requires growth_threshold. Set to None to disable."
     )
     pruning_threshold: int | None = optional_field(
         "Synchronized atrophy count that triggers pruning of an idle neuron. "
@@ -235,6 +236,12 @@ class NeuronClusterConfig(ConfigBase):
     routing_balance_loss_weight: float | None = optional_field(
         "Weight of the auxiliary loss that balances learned routing across neurons. "
         "Omitted or zero disables the loss."
+    )
+    growth_local_maturity_flag: bool | None = optional_field(
+        "Require the growth parent and occupied neurons it can reach directly "
+        "to reach the growth threshold in lifetime routed training calls and "
+        "settle at full Nucleus processing depth. Requires growth_threshold. "
+        "Defaults to False."
     )
 
     @staticmethod

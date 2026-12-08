@@ -118,6 +118,43 @@ class _RecurrentRuntimeStateSnapshot:
 
 class RecurrentRuntimeStateGuard:
     @contextmanager
+    def isolate_reference_forward(
+        self, module: nn.Module
+    ) -> Generator[None, None, None]:
+        """Run with private copies of buffers that earlier forwards may have saved."""
+        registries = tuple(
+            (child, child._buffers, child._non_persistent_buffers_set)
+            for child in module.modules()
+        )
+        buffer_copies: dict[int, Tensor] = {}
+
+        def clone_buffer(buffer: Tensor | None) -> Tensor | None:
+            if buffer is None:
+                return None
+            buffer_id = id(buffer)
+            if buffer_id not in buffer_copies:
+                buffer_copies[buffer_id] = buffer.detach().clone()
+            return buffer_copies[buffer_id]
+
+        cuda_devices = (
+            list(range(torch.cuda.device_count()))
+            if torch.cuda.is_initialized()
+            else []
+        )
+        try:
+            with torch.random.fork_rng(devices=cuda_devices):
+                for child, buffers, non_persistent in registries:
+                    child._buffers = {
+                        name: clone_buffer(buffer) for name, buffer in buffers.items()
+                    }
+                    child._non_persistent_buffers_set = non_persistent.copy()
+                yield
+        finally:
+            for child, buffers, non_persistent in registries:
+                child._buffers = buffers
+                child._non_persistent_buffers_set = non_persistent
+
+    @contextmanager
     def isolate_provisional_branch(
         self,
         recurrent_module: nn.Module | Iterable[nn.Module],

@@ -496,6 +496,11 @@ class TestNeuronCompositionValidation(NeuronTestCase):
     def test_growth_flag_and_abstract_halting_config_fail_before_rng(self) -> None:
         cases = (
             (
+                self.cluster_config(growth_local_maturity_flag=True),
+                ValueError,
+                "growth_local_maturity_flag requires growth_threshold to be set",
+            ),
+            (
                 self.cluster_config(
                     growth_threshold=1,
                     escape_driven_growth_flag=1,

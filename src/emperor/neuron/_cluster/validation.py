@@ -25,6 +25,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         "entry_sampler_config",
         "escape_driven_growth_flag",
         "growth_cooldown_steps",
+        "growth_local_maturity_flag",
         "growth_threshold",
         "growth_warmup_steps",
         "max_total_growths",
@@ -319,6 +320,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     @staticmethod
     def validate_growth_placement_options(cfg: "NeuronClusterConfig") -> None:
         growth_flag_fields = (
+            ("growth_local_maturity_flag", cfg.growth_local_maturity_flag),
             ("escape_driven_growth_flag", cfg.escape_driven_growth_flag),
             ("mitosis_initialization_flag", cfg.mitosis_initialization_flag),
         )

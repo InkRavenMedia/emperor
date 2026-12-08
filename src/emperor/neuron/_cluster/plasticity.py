@@ -7,9 +7,11 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
-from emperor.nn import Module
+from emperor.nn import ForwardScheduleCounterOptions, Module
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
@@ -19,6 +21,7 @@ class _GrowthCounterBaseline:
     neuron_names: tuple[str, ...]
     batch_counters: Tensor
     escape_counts: Tensor | None
+    maturity_counters: Tensor | None = None
 
 
 class ClusterPlasticityDelegate:
@@ -46,6 +49,12 @@ class ClusterPlasticityDelegate:
                 if self.__owner.escape_counts is None
                 else self.__owner.escape_counts.clone()
             ),
+            maturity_counters=(
+                self.__stack_maturity_counters(neuron_names)
+                if self.__uses_local_maturity()
+                and self.__is_distributed_training_initialized()
+                else None
+            ),
         )
 
     def mark_growth_counters_global_after_load(self, _module, _incompatible_keys):
@@ -68,17 +77,28 @@ class ClusterPlasticityDelegate:
         if self.__is_distributed_training_initialized():
             self.__owner._growth_counters_are_global = True
 
+        if self.__uses_local_maturity():
+            self.__synchronize_maturity_across_ranks(growth_counter_baseline)
+            self.__refresh_routed_warmup()
+
         if self.__has_exhausted_growth_budget():
             return
         if self.__is_within_growth_cooldown_after_counting_forward():
             return
 
+        locally_mature_neurons = (
+            self.__mature_neuron_names() if self.__uses_local_maturity() else None
+        )
         for (
             saturated_neuron_name,
             saturated_neuron,
         ) in self.__saturated_neurons_by_descending_counter(
-            synchronized_batch_counters
+            synchronized_batch_counters, locally_mature_neurons
         ):
+            if locally_mature_neurons is not None and not self.__neighborhood_is_mature(
+                saturated_neuron, locally_mature_neurons
+            ):
+                continue
             growth_position = self.__find_closest_empty_connection(
                 saturated_neuron_name,
                 synchronized_escape_counts,
@@ -88,10 +108,92 @@ class ClusterPlasticityDelegate:
 
             self.__grow_neuron_at_position(
                 growth_position,
+                saturated_neuron_name,
                 saturated_neuron,
                 forward_context,
             )
             return
+
+    def __uses_local_maturity(self) -> bool:
+        return bool(getattr(self.__owner, "growth_local_maturity_flag", False))
+
+    def __stack_maturity_counters(self, neuron_names: tuple[str, ...]) -> Tensor:
+        counters = []
+        for name in neuron_names:
+            neuron = self.__owner.cluster[name]
+            calls = neuron.routed_training_calls
+            schedule = neuron.nucleus.processing_iteration_schedule
+            progress = (
+                calls.new_zeros(())
+                if schedule is None
+                else schedule.schedule.value(
+                    ForwardScheduleCounterOptions.FORWARD_CALL_PROGRESS
+                )
+            )
+            counters.append(torch.stack((calls, progress)))
+        return torch.stack(counters)
+
+    def __synchronize_maturity_across_ranks(
+        self, baseline: _GrowthCounterBaseline | None
+    ) -> None:
+        if not self.__is_distributed_training_initialized():
+            return
+        names = tuple(sorted(self.__owner.cluster.keys()))
+        if (
+            baseline is None
+            or baseline.maturity_counters is None
+            or baseline.neuron_names != names
+        ):
+            raise RuntimeError(
+                "Distributed Neuron maturity requires a matching forward baseline."
+            )
+        local_counters = self.__stack_maturity_counters(names)
+        # Ranks start the forward from the same maturity and warmup progress.
+        global_deltas = local_counters - baseline.maturity_counters
+        torch.distributed.all_reduce(global_deltas, op=torch.distributed.ReduceOp.SUM)
+        global_calls = baseline.maturity_counters[:, 0] + global_deltas[:, 0]
+        remote_progress = (
+            global_deltas[:, 1]
+            + baseline.maturity_counters[:, 1]
+            - local_counters[:, 1]
+        ).tolist()
+        for name, calls, progress in zip(
+            names, global_calls, remote_progress, strict=True
+        ):
+            neuron = self.__owner.cluster[name]
+            neuron.routed_training_calls.copy_(calls)
+            if progress > 0:
+                neuron.nucleus.processing_iteration_schedule.record_successful_forward(
+                    progress
+                )
+
+    def __refresh_routed_warmup(self) -> None:
+        warmup_steps = self.__owner.growth_warmup_steps
+        if warmup_steps is None:
+            return
+        for neuron in self.__owner.cluster.values():
+            remaining = getattr(neuron, "warmup_remaining_steps", None)
+            if remaining is not None:
+                remaining.copy_(
+                    (warmup_steps - neuron.routed_training_calls).clamp_min(0)
+                )
+
+    def __mature_neuron_names(self) -> set[str]:
+        ready = set()
+        for name, neuron in self.__owner.cluster.items():
+            if int(neuron.routed_training_calls) < self.__owner.growth_threshold:
+                continue
+            schedule = neuron.nucleus.processing_iteration_schedule
+            if schedule is None or schedule.complete:
+                ready.add(name)
+        return ready
+
+    def __neighborhood_is_mature(self, parent: Module, ready: set[str]) -> bool:
+        for position in self.__connection_positions(parent):
+            neighbor = self.__topology.neuron_name(*position)
+            if neighbor in self.__owner.cluster and neighbor not in ready:
+                return False
+        return True
 
     def __synchronize_batch_counters_across_ranks(
         self,
@@ -209,11 +311,17 @@ class ClusterPlasticityDelegate:
     def __saturated_neurons_by_descending_counter(
         self,
         synchronized_batch_counters: dict[str, int],
+        mature_neurons: set[str] | None = None,
     ) -> list[tuple[str, Module]]:
         saturated_neurons = [
             (neuron_name, neuron)
             for neuron_name, neuron in self.__owner.cluster.items()
-            if synchronized_batch_counters[neuron_name] >= self.__owner.growth_threshold
+            if (
+                synchronized_batch_counters[neuron_name]
+                >= self.__owner.growth_threshold
+                if mature_neurons is None
+                else neuron_name in mature_neurons
+            )
         ]
         return sorted(
             saturated_neurons,
@@ -227,21 +335,13 @@ class ClusterPlasticityDelegate:
         synchronized_escape_counts: Tensor | None,
     ) -> tuple[int, int, int] | None:
         neuron = self.__owner.cluster[neuron_name]
-        connection_coordinate_rows = (
-            neuron.terminal.neuron_connections.detach().cpu().tolist()
-        )
         origin_x, origin_y, origin_z = self.__topology.parse_neuron_name(neuron_name)
 
-        empty_connection_positions = []
-        for connection_coordinate_row in connection_coordinate_rows:
-            connection_position = self.__topology.coordinate_from_row(
-                connection_coordinate_row
-            )
-            if not self.__topology.is_within_grid_capacity(connection_position):
-                continue
-            candidate_neuron_name = self.__topology.neuron_name(*connection_position)
-            if candidate_neuron_name not in self.__owner.cluster:
-                empty_connection_positions.append(connection_position)
+        empty_connection_positions = [
+            position
+            for position in self.__connection_positions(neuron)
+            if self.__topology.neuron_name(*position) not in self.__owner.cluster
+        ]
 
         if not empty_connection_positions:
             return None
@@ -261,6 +361,12 @@ class ClusterPlasticityDelegate:
                 + abs(candidate_position[2] - origin_z)
             ),
         )
+
+    def __connection_positions(self, neuron: Module) -> Iterator[tuple[int, int, int]]:
+        for row in neuron.terminal.neuron_connections.detach().cpu().tolist():
+            position = self.__topology.coordinate_from_row(row)
+            if self.__topology.is_within_grid_capacity(position):
+                yield position
 
     def __most_escaped_position(
         self,
@@ -282,22 +388,24 @@ class ClusterPlasticityDelegate:
     def __grow_neuron_at_position(
         self,
         growth_position: tuple[int, int, int],
+        parent_name: str,
         saturated_neuron: Module,
         forward_context: _NeuronClusterForwardContext,
     ) -> None:
         x, y, z = growth_position
         grown_neuron_name = self.__topology.neuron_name(x, y, z)
-        self.__owner._add_neuron(
-            self.__owner.cluster,
-            grown_neuron_name,
-            self.__initialize_grown_neuron_with_synchronized_rng(
-                x,
-                y,
-                z,
-                saturated_neuron,
-            ),
+        grown_neuron = self.__initialize_grown_neuron_with_synchronized_rng(
+            x, y, z, saturated_neuron
         )
-        self.__start_grown_neuron_warmup(self.__owner.cluster[grown_neuron_name])
+        if self.__uses_local_maturity():
+            grown_neuron.register_buffer(
+                "growth_parent_coordinate",
+                grown_neuron.routed_training_calls.new_tensor(
+                    self.__topology.parse_neuron_name(parent_name)
+                ),
+            )
+        self.__owner._add_neuron(self.__owner.cluster, grown_neuron_name, grown_neuron)
+        self.__start_grown_neuron_warmup(grown_neuron)
         self.__reset_escape_count(growth_position)
         self.__record_successful_growth()
         forward_context.called_neuron_names.add(grown_neuron_name)
@@ -433,7 +541,7 @@ class ClusterPlasticityDelegate:
             self.__owner.total_growth_count += 1
 
     def advance_grown_neuron_warmup(self) -> None:
-        if self.__owner.growth_warmup_steps is None:
+        if self.__owner.growth_warmup_steps is None or self.__uses_local_maturity():
             return
         for neuron in self.__owner.cluster.values():
             warmup_remaining_steps = getattr(
@@ -535,11 +643,23 @@ class ClusterPlasticityDelegate:
         self,
         synchronized_atrophy_counters: dict[str, int],
     ) -> str | None:
-        entry_plane_neuron_names = self.__entry_plane_neuron_names()
+        protected_neuron_names = self.__entry_plane_neuron_names()
+        warmup_steps = self.__owner.growth_warmup_steps
+        if self.__uses_local_maturity() and warmup_steps is not None:
+            for neuron in self.__owner.cluster.values():
+                parent_coordinate = getattr(neuron, "growth_parent_coordinate", None)
+                if (
+                    parent_coordinate is not None
+                    and int(neuron.routed_training_calls) + 1 < warmup_steps
+                ):
+                    position = self.__topology.coordinate_from_row(
+                        parent_coordinate.tolist()
+                    )
+                    protected_neuron_names.add(self.__topology.neuron_name(*position))
         prunable_neuron_names = [
             neuron_name
             for neuron_name in self.__owner.cluster.keys()
-            if neuron_name not in entry_plane_neuron_names
+            if neuron_name not in protected_neuron_names
             and synchronized_atrophy_counters[neuron_name]
             >= self.__owner.pruning_threshold
         ]

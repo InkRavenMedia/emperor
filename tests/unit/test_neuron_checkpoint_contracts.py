@@ -1,6 +1,6 @@
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -342,6 +342,123 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             observed_countdown.append(int(restored_warmup))
 
         self.assertEqual(observed_countdown, [2, 1, 0, 0])
+
+    def test_local_maturity_loads_a_legacy_initial_grid_but_rejects_legacy_births(
+        self,
+    ) -> None:
+        legacy_config = NeuronClusterConfig(
+            x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            initial_x_axis_total_neurons=1,
+            initial_y_axis_total_neurons=1,
+            initial_z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=3,
+            growth_warmup_steps=3,
+            neuron_config=self.full_sampler_neuron_config(),
+        )
+        source = legacy_config.build()
+        local_config = replace(legacy_config, growth_local_maturity_flag=True)
+        target = local_config.build()
+        inputs = torch.ones(self.batch_size, self.input_dim)
+        source(inputs)
+        parent = source.cluster["neuron_1_1_1"]
+        self.assertEqual(int(parent.batch_counter), 2)
+
+        target.load_state_dict(source.state_dict(), strict=True)
+
+        loaded_parent = target.cluster["neuron_1_1_1"]
+        self.assertEqual(int(loaded_parent.batch_counter), 2)
+        self.assertEqual(int(loaded_parent.routed_training_calls), 0)
+        source(inputs)
+        self.assertEqual(int(source.cluster["neuron_2_1_1"].warmup_remaining_steps), 3)
+
+        with pytest.raises(
+            RuntimeError, match="cannot resume a legacy grown checkpoint"
+        ):
+            target.load_state_dict(source.state_dict(), strict=True)
+
+        self.assertEqual(tuple(target.cluster), ("neuron_1_1_1",))
+        legacy_target = legacy_config.build()
+        legacy_target.load_state_dict(source.state_dict(), strict=True)
+        self.assertEqual(
+            int(legacy_target.cluster["neuron_2_1_1"].warmup_remaining_steps), 3
+        )
+
+    def build_warming_local_maturity_cluster(self):
+        config = NeuronClusterConfig(
+            x_axis_total_neurons=3,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            initial_x_axis_total_neurons=1,
+            initial_y_axis_total_neurons=1,
+            initial_z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=1,
+            growth_local_maturity_flag=True,
+            growth_warmup_steps=4,
+            max_total_growths=1,
+            neuron_config=self.full_sampler_neuron_config(),
+        )
+        source = config.build()
+        inputs = torch.ones(self.batch_size, self.input_dim)
+        source(inputs)
+        source(inputs)
+        _, child_name = source.cluster.keys()
+        self.assertEqual(int(source.cluster[child_name].routed_training_calls), 1)
+        return config, source, child_name
+
+    def test_local_warmup_restores_from_age_and_target_length(self) -> None:
+        config, source, child_name = self.build_warming_local_maturity_cluster()
+        warmup_key = f"cluster.{child_name}.warmup_remaining_steps"
+        for saved_countdown, warmup_steps, expected_remaining in (
+            (None, 4, 3),
+            (torch.tensor(-1), 2, 1),
+            (torch.tensor([30]), None, 0),
+        ):
+            with self.subTest(warmup_steps=warmup_steps):
+                state = source.state_dict()
+                if saved_countdown is None:
+                    del state[warmup_key]
+                else:
+                    state[warmup_key] = saved_countdown
+                target = replace(config, growth_warmup_steps=warmup_steps).build()
+
+                target.load_state_dict(state, strict=True)
+
+                self.assertEqual(
+                    int(target.cluster[child_name].warmup_remaining_steps),
+                    expected_remaining,
+                )
+
+    def test_local_warmup_requires_a_live_parent_only_while_used(self) -> None:
+        config, source, child_name = self.build_warming_local_maturity_cluster()
+        state = source.state_dict()
+        absent_x = 3 if child_name == "neuron_1_1_1" else 1
+        state[f"cluster.{child_name}.growth_parent_coordinate"] = torch.tensor(
+            [absent_x, 1, 1]
+        )
+        del state[f"cluster.{child_name}.warmup_remaining_steps"]
+
+        target = config.build()
+        with pytest.raises(RuntimeError, match="invalid growth parent"):
+            target.load_state_dict(state, strict=True)
+
+        target = replace(config, growth_warmup_steps=2).build()
+        target.load_state_dict(state, strict=True)
+        self.assertIn(child_name, target.cluster)
+
+    def test_local_maturity_rejects_invalid_routed_training_ages(self) -> None:
+        config, source, child_name = self.build_warming_local_maturity_cluster()
+        for age in (torch.tensor(-1), torch.tensor(1.0), torch.tensor([1])):
+            with self.subTest(age=age):
+                state = source.state_dict()
+                state[f"cluster.{child_name}.routed_training_calls"] = age
+                target = config.build()
+
+                with pytest.raises(RuntimeError, match="invalid routed training age"):
+                    target.load_state_dict(state, strict=True)
 
     def test_dynamic_strict_load_inherits_template_context_by_role(self) -> None:
         base_neuron_config = self.neuron_config()
