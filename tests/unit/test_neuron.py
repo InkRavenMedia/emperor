@@ -44,11 +44,14 @@ from emperor.neuron import (
 from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
 from emperor.nn import Module
 from emperor.sampler import RouterConfig, SamplerConfig
-from emperor.transformer import TransformerDecoderLayerState
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 # Re-exported for numerical-contract tests that consume this fixture module.
 from unit.test_memory import make_memory_config as make_memory_config
-from unit.test_transformer import decoder_stack
+from unit.test_transformer import decoder_stack, encoder_stack
 
 ROUTER_CONFIG_UNSET = object()
 
@@ -754,6 +757,42 @@ class TestNeuronConfigs(NeuronTestCase):
 
 
 class TestSequenceNeuronCluster(NeuronTestCase):
+    def test_learned_beams_preserve_padded_positions_with_soft_halting(self):
+        cluster = NeuronClusterConfig(
+            x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=2,
+            beam_width=2,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            sequence_preserve_positions=True,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+            ),
+            halting_config=SoftHaltingConfig(
+                threshold=0.999,
+                ponder_cost_weight=1.0,
+                min_steps=1,
+                dropout_probability=0.0,
+                hidden_state_mode=HaltingHiddenStateModeOptions.RAW,
+            ),
+        ).build()
+        padding = torch.tensor([[False, True, False], [False, False, True]])
+        hidden = torch.randn(2, 3, self.input_dim, requires_grad=True)
+        state = TransformerEncoderLayerState(hidden, key_padding_mask=padding)
+
+        result = cluster(state)
+
+        torch.testing.assert_close(result.key_padding_mask, padding)
+        torch.testing.assert_close(
+            result.hidden[padding], torch.zeros_like(hidden[padding])
+        )
+        self.assertTrue(torch.isfinite(result.loss))
+        (result.hidden.square().mean() + result.loss).backward()
+        self.assertTrue(torch.isfinite(hidden.grad).all())
+        with self.assertRaisesRegex(NotImplementedError, "beam_width"):
+            cluster(state, return_trace=True)
+
     def test_sequential_decoder_visits_preserve_causal_prefix(self):
         cluster = (
             NeuronClusterConfig(

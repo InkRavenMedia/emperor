@@ -19,6 +19,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
     OPTIONAL_FIELDS = {
         "sequence_routing_mode",
+        "sequence_preserve_positions",
         "routing_balance_loss_weight",
         "beam_width",
         "entry_sampler_config",
@@ -84,14 +85,14 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                     "Neuron sequence compression requires whole-sequence routing."
                 )
             return
-        if cfg.beam_width not in (None, 1):
-            raise ValueError("Whole-sequence top-K routing requires beam_width=1.")
         residual = cfg.neuron_config.sequence_residual_config
         if residual is not None and residual.block_size != 1:
             raise ValueError(
                 "Between-neuron residual history stores one source per round (block_size=1)."
             )
         if cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+            if cfg.beam_width not in (None, 1):
+                raise ValueError("Multi-route sequence beams require learned routing.")
             if any(
                 value is not None
                 for value in (
@@ -104,11 +105,13 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                     "Sequential routing requires fixed membership and completes every neuron visit; use learned routing for growth, pruning or cluster halting."
                 )
         elif cfg.halting_config is not None:
-            from emperor.halting import StickBreakingConfig
+            from emperor.halting import SoftHaltingConfig, StickBreakingConfig
 
-            if not isinstance(cfg.halting_config, StickBreakingConfig):
+            if not isinstance(
+                cfg.halting_config, (StickBreakingConfig, SoftHaltingConfig)
+            ):
                 raise ValueError(
-                    "Whole-sequence outer halting requires StickBreakingConfig."
+                    "Whole-sequence outer halting requires stick-breaking or soft halting."
                 )
             if (cfg.halting_config.min_steps or 1) > cfg.max_steps + 1:
                 raise ValueError(

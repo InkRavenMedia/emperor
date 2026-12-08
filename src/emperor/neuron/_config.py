@@ -229,6 +229,9 @@ class NeuronClusterConfig(ConfigBase):
     sequence_routing_mode: NeuronSequenceRoutingOptions | None = optional_field(
         "Route whole encoder sequences in coordinate order or by learned terminals."
     )
+    sequence_preserve_positions: bool | None = optional_field(
+        "Keep padding slots at their original positions during sequence routing."
+    )
     routing_balance_loss_weight: float | None = optional_field(
         "Weight of the auxiliary loss that balances learned routing across neurons. "
         "Omitted or zero disables the loss."

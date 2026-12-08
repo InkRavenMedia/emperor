@@ -28,6 +28,129 @@ class _BeamSelection:
     path_probabilities: Tensor
 
 
+def top_beam_slots(probabilities: Tensor, beam_width: int) -> tuple[Tensor, Tensor]:
+    slot_count = min(beam_width, probabilities.shape[1])
+    slot_probabilities, slot_branch_indices = probabilities.topk(slot_count, dim=1)
+    usable_slot_mask = torch.isfinite(slot_probabilities) & (slot_probabilities > 0)
+    slot_probabilities = torch.where(
+        usable_slot_mask,
+        slot_probabilities,
+        torch.zeros_like(slot_probabilities),
+    )
+    padding_count = beam_width - slot_count
+    if padding_count == 0:
+        return slot_probabilities, slot_branch_indices
+    padding_probabilities = slot_probabilities.new_zeros(
+        (slot_probabilities.shape[0], padding_count)
+    )
+    padding_branch_indices = slot_branch_indices.new_zeros(
+        (slot_branch_indices.shape[0], padding_count)
+    )
+    return (
+        torch.cat([slot_probabilities, padding_probabilities], dim=1),
+        torch.cat([slot_branch_indices, padding_branch_indices], dim=1),
+    )
+
+
+def select_next_beams(
+    path_probabilities: Tensor,
+    probabilities: Tensor,
+    called_neuron_mask: Tensor,
+    batch_size: int,
+    beam_width: int,
+) -> _BeamSelection:
+    candidate_pool, top_k, expansion_candidate_count = _build_beam_candidate_pool(
+        path_probabilities,
+        probabilities,
+        called_neuron_mask,
+        batch_size,
+        beam_width,
+    )
+    selected_path_probabilities, selected_pool_indices = candidate_pool.topk(
+        beam_width,
+        dim=1,
+    )
+    usable_slot_mask = torch.isfinite(selected_path_probabilities) & (
+        selected_path_probabilities > 0
+    )
+    selected_path_probabilities = torch.where(
+        usable_slot_mask,
+        selected_path_probabilities,
+        torch.zeros_like(selected_path_probabilities),
+    )
+
+    expansion_candidate_mask = (
+        selected_pool_indices < expansion_candidate_count
+    ) & usable_slot_mask
+    parent_beam_indices = torch.where(
+        selected_pool_indices < expansion_candidate_count,
+        selected_pool_indices // top_k,
+        selected_pool_indices - expansion_candidate_count,
+    )
+    branch_indices = torch.where(
+        selected_pool_indices < expansion_candidate_count,
+        selected_pool_indices % top_k,
+        torch.zeros_like(selected_pool_indices),
+    )
+    sample_beam_offsets = (
+        torch.arange(batch_size, device=probabilities.device) * beam_width
+    ).unsqueeze(1)
+    parent_rows = (sample_beam_offsets + parent_beam_indices).reshape(-1)
+
+    flattened_expansion_mask = expansion_candidate_mask.reshape(-1)
+    flattened_usable_mask = usable_slot_mask.reshape(-1)
+    flattened_branch_indices = branch_indices.reshape(-1)
+    flattened_path_probabilities = selected_path_probabilities.reshape(-1)
+    return _BeamSelection(
+        parent_rows=parent_rows,
+        branch_indices=flattened_branch_indices,
+        expansion_mask=flattened_expansion_mask,
+        usable_mask=flattened_usable_mask,
+        path_probabilities=flattened_path_probabilities,
+    )
+
+
+def _build_beam_candidate_pool(
+    path_probabilities: Tensor,
+    probabilities: Tensor,
+    called_neuron_mask: Tensor,
+    batch_size: int,
+    beam_width: int,
+) -> tuple[Tensor, int, int]:
+    positive_branch_mask = (
+        called_neuron_mask.unsqueeze(1)
+        & torch.isfinite(probabilities)
+        & (probabilities > 0)
+    )
+    expansion_path_probabilities = path_probabilities.unsqueeze(1) * probabilities
+    expansion_path_probabilities = torch.where(
+        positive_branch_mask
+        & torch.isfinite(expansion_path_probabilities)
+        & (expansion_path_probabilities > 0),
+        expansion_path_probabilities,
+        torch.zeros_like(expansion_path_probabilities),
+    )
+
+    keep_path_probabilities = torch.where(
+        called_neuron_mask,
+        torch.zeros_like(path_probabilities),
+        path_probabilities,
+    )
+    top_k = probabilities.shape[1]
+    expansion_candidate_count = beam_width * top_k
+    candidate_pool = torch.cat(
+        [
+            expansion_path_probabilities.reshape(
+                batch_size,
+                expansion_candidate_count,
+            ),
+            keep_path_probabilities.reshape(batch_size, beam_width),
+        ],
+        dim=1,
+    )
+    return candidate_pool, top_k, expansion_candidate_count
+
+
 class BeamRoutingDelegate:
     """Expand and retain beam routes using the shared routing lifecycle."""
 
@@ -133,27 +256,7 @@ class BeamRoutingDelegate:
         )
 
     def __top_beam_slots(self, probabilities: Tensor) -> tuple[Tensor, Tensor]:
-        slot_count = min(self.__owner.beam_width, probabilities.shape[1])
-        slot_probabilities, slot_branch_indices = probabilities.topk(slot_count, dim=1)
-        usable_slot_mask = torch.isfinite(slot_probabilities) & (slot_probabilities > 0)
-        slot_probabilities = torch.where(
-            usable_slot_mask,
-            slot_probabilities,
-            torch.zeros_like(slot_probabilities),
-        )
-        padding_count = self.__owner.beam_width - slot_count
-        if padding_count == 0:
-            return slot_probabilities, slot_branch_indices
-        padding_probabilities = slot_probabilities.new_zeros(
-            (slot_probabilities.shape[0], padding_count)
-        )
-        padding_branch_indices = slot_branch_indices.new_zeros(
-            (slot_branch_indices.shape[0], padding_count)
-        )
-        return (
-            torch.cat([slot_probabilities, padding_probabilities], dim=1),
-            torch.cat([slot_branch_indices, padding_branch_indices], dim=1),
-        )
+        return top_beam_slots(probabilities, self.__owner.beam_width)
 
     def __run_beam_route_step(
         self,
@@ -164,7 +267,6 @@ class BeamRoutingDelegate:
         beam_width = self.__owner.beam_width
         flattened_beam_count = route_state.hidden.shape[0]
         batch_size = flattened_beam_count // beam_width
-        route_device = route_state.hidden.device
 
         collection = self.__routing.collect_routes(
             route_state, route_mask, observe_routes=forward_context.observe_routes
@@ -182,13 +284,12 @@ class BeamRoutingDelegate:
             collection.called_mask,
             forward_context,
         )
-        selection = self.__select_next_beams(
-            route_state,
+        selection = select_next_beams(
+            route_state.beam_path_probabilities,
             collection.probabilities,
             collection.called_mask,
             batch_size,
             beam_width,
-            route_device,
         )
         return self.__advance_selected_beams(
             route_state,
@@ -217,111 +318,6 @@ class BeamRoutingDelegate:
             trace=None,
             beam_path_probabilities=route_state.beam_path_probabilities,
         )
-
-    def __select_next_beams(
-        self,
-        route_state: NeuronClusterRouteState,
-        probabilities: Tensor,
-        called_neuron_mask: Tensor,
-        batch_size: int,
-        beam_width: int,
-        route_device: torch.device,
-    ) -> _BeamSelection:
-        candidate_pool, top_k, expansion_candidate_count = (
-            self.__build_beam_candidate_pool(
-                route_state,
-                probabilities,
-                called_neuron_mask,
-                batch_size,
-                beam_width,
-            )
-        )
-        selected_path_probabilities, selected_pool_indices = candidate_pool.topk(
-            beam_width,
-            dim=1,
-        )
-        usable_slot_mask = torch.isfinite(selected_path_probabilities) & (
-            selected_path_probabilities > 0
-        )
-        selected_path_probabilities = torch.where(
-            usable_slot_mask,
-            selected_path_probabilities,
-            torch.zeros_like(selected_path_probabilities),
-        )
-
-        expansion_candidate_mask = (
-            selected_pool_indices < expansion_candidate_count
-        ) & usable_slot_mask
-        parent_beam_indices = torch.where(
-            selected_pool_indices < expansion_candidate_count,
-            selected_pool_indices // top_k,
-            selected_pool_indices - expansion_candidate_count,
-        )
-        branch_indices = torch.where(
-            selected_pool_indices < expansion_candidate_count,
-            selected_pool_indices % top_k,
-            torch.zeros_like(selected_pool_indices),
-        )
-        sample_beam_offsets = (
-            torch.arange(batch_size, device=route_device) * beam_width
-        ).unsqueeze(1)
-        parent_rows = (sample_beam_offsets + parent_beam_indices).reshape(-1)
-
-        flattened_expansion_mask = expansion_candidate_mask.reshape(-1)
-        flattened_usable_mask = usable_slot_mask.reshape(-1)
-        flattened_branch_indices = branch_indices.reshape(-1)
-        flattened_path_probabilities = selected_path_probabilities.reshape(-1)
-        return _BeamSelection(
-            parent_rows=parent_rows,
-            branch_indices=flattened_branch_indices,
-            expansion_mask=flattened_expansion_mask,
-            usable_mask=flattened_usable_mask,
-            path_probabilities=flattened_path_probabilities,
-        )
-
-    def __build_beam_candidate_pool(
-        self,
-        route_state: NeuronClusterRouteState,
-        probabilities: Tensor,
-        called_neuron_mask: Tensor,
-        batch_size: int,
-        beam_width: int,
-    ) -> tuple[Tensor, int, int]:
-        parent_path_probabilities = route_state.beam_path_probabilities
-        positive_branch_mask = (
-            called_neuron_mask.unsqueeze(1)
-            & torch.isfinite(probabilities)
-            & (probabilities > 0)
-        )
-        expansion_path_probabilities = (
-            parent_path_probabilities.unsqueeze(1) * probabilities
-        )
-        expansion_path_probabilities = torch.where(
-            positive_branch_mask
-            & torch.isfinite(expansion_path_probabilities)
-            & (expansion_path_probabilities > 0),
-            expansion_path_probabilities,
-            torch.zeros_like(expansion_path_probabilities),
-        )
-
-        keep_path_probabilities = torch.where(
-            called_neuron_mask,
-            torch.zeros_like(parent_path_probabilities),
-            parent_path_probabilities,
-        )
-        top_k = probabilities.shape[1]
-        expansion_candidate_count = beam_width * top_k
-        candidate_pool = torch.cat(
-            [
-                expansion_path_probabilities.reshape(
-                    batch_size,
-                    expansion_candidate_count,
-                ),
-                keep_path_probabilities.reshape(batch_size, beam_width),
-            ],
-            dim=1,
-        )
-        return candidate_pool, top_k, expansion_candidate_count
 
     def __advance_selected_beams(
         self,

@@ -1,4 +1,4 @@
-"""Token layouts used at whole-image routing boundaries."""
+"""Token layouts used at whole-sequence routing boundaries."""
 
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -18,25 +18,28 @@ class SequenceTokens:
     hidden: Tensor
     padding: Tensor
     attention_mask: Tensor | None = None
+    preserve_positions: bool = False
 
     @classmethod
-    def from_state(cls, state: TransformerEncoderLayerState) -> "SequenceTokens":
+    def from_state(
+        cls, state: TransformerEncoderLayerState, *, preserve_positions: bool = False
+    ) -> "SequenceTokens":
         hidden = state.hidden
         padding = state.key_padding_mask
+        preserve_positions = preserve_positions or state.attention_mask is not None
         if padding is None:
             padding = torch.zeros(
                 hidden.shape[:2], dtype=torch.bool, device=hidden.device
             )
         else:
             padding = padding.bool()
-            if state.attention_mask is None:
-                # Use the expansion layout: valid patches first, including [CLS].
-                # An explicit attention mask instead addresses fixed physical positions.
+            if not preserve_positions:
+                # The expansion layout packs valid tokens before padding.
                 order = padding.long().argsort(dim=1, stable=True)
                 hidden = hidden.gather(1, order.unsqueeze(-1).expand_as(hidden))
                 padding = padding.gather(1, order)
             hidden = hidden.masked_fill(padding.unsqueeze(-1), 0)
-        return cls(hidden, padding, state.attention_mask)
+        return cls(hidden, padding, state.attention_mask, preserve_positions)
 
     def state(self) -> TransformerEncoderLayerState:
         mask = self.padding if self.padding.any() else None
@@ -59,6 +62,7 @@ class SequenceTokens:
             self.hidden.index_select(0, indices),
             self.padding.index_select(0, indices),
             mask,
+            self.preserve_positions,
         )
 
     def pad_to(self, length: int) -> "SequenceTokens":
@@ -69,6 +73,7 @@ class SequenceTokens:
             F.pad(self.hidden, (0, 0, 0, extra)),
             F.pad(self.padding, (0, extra), value=True),
             self.attention_mask,
+            self.preserve_positions,
         )
 
     def summary(self) -> Tensor:
@@ -85,7 +90,9 @@ def read_sequence_history(
     residual = neuron.sequence_residual
     if residual is None:
         return result
-    current = SequenceTokens.from_state(result)
+    current = SequenceTokens.from_state(
+        result, preserve_positions=history[0].preserve_positions
+    )
     sources = [
         (source if rows is None else source.rows(rows)).pad_to(current.hidden.shape[1])
         for source in history
