@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
 from models._adaptive_grouping import apply_grouping_options, grouping_keys
+from models._cluster_config import pop_optional_cluster_options
 from models._flat_updates import pop_updates as _pop_updates
 from models._residual_stack import residual_source_from_overrides
 from models.vit._control_overrides import ControlOverrides
@@ -132,7 +133,9 @@ def linear_adaptive_builder_kwargs_from_flat(
     }
     kwargs = dict(flat_kwargs)
     consumed: set[str] = set()
+    cluster_options = pop_optional_cluster_options(kwargs, config_module)
     builder_kwargs = _top_level_kwargs(kwargs, consumed)
+    builder_kwargs["cluster_options"] = cluster_options
     builder_kwargs.update(_vit_builder_kwargs(kwargs, config_module, consumed))
     builder_kwargs.update(
         _adaptive_builder_kwargs(
@@ -1116,6 +1119,8 @@ def _recurrent_controller_options_from_kwargs(
         {
             f"{prefix}flag": "recurrent_flag",
             f"{prefix}max_steps": "recurrent_max_steps",
+            f"{prefix}min_steps": "recurrent_min_steps",
+            f"{prefix}ponder_cost_weight": "recurrent_ponder_cost_weight",
             f"{prefix}initial_iterations": "recurrent_initial_iterations",
             f"{prefix}gradient_transition_count": "recurrent_gradient_transition_count",
             f"{prefix}no_gradient_transition_count": "recurrent_no_gradient_transition_count",
@@ -1575,6 +1580,8 @@ def _recurrent_controller_relevant_keys(
         {
             f"{flat_prefix}_flag",
             f"{flat_prefix}_max_steps",
+            f"{flat_prefix}_min_steps",
+            f"{flat_prefix}_ponder_cost_weight",
             f"{flat_prefix}_initial_iterations",
             f"{flat_prefix}_gradient_transition_count",
             f"{flat_prefix}_no_gradient_transition_count",

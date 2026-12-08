@@ -6,7 +6,6 @@ import unittest
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib")
 
 import models.linears.linear.config as linears_linear_config
-import models.neuron.linear.config as neuron_config
 from emperor.layers import LayerGateOptions, LayerNormPositionOptions
 from model_runtime.inspection import InspectionError as SemanticInspectionError
 from model_runtime.inspection import parse_overrides
@@ -35,7 +34,7 @@ class InspectorServiceTests(unittest.TestCase):
             f"784 -> {hidden_dim}",
         )
         self.assertEqual(
-            node_by_id["neuron_cluster"]["details"]["inputDim"],
+            node_by_id["main_model.cluster"]["details"]["inputDim"],
             hidden_dim,
         )
         self.assertEqual(
@@ -63,18 +62,18 @@ class InspectorServiceTests(unittest.TestCase):
         self.assertNotIn("shapeTransition", output_layer_details)
 
     def test_neuron_baseline_uses_wrapper_source_defaults(self) -> None:
-        result = inspect_model("neuron/linear", "baseline")
+        result = inspect_model("linears/linear", "baseline", {"cluster_flag": True})
 
         self.assert_neuron_graph_dims(
             result,
-            hidden_dim=neuron_config.HIDDEN_DIM,
+            hidden_dim=linears_linear_config.HIDDEN_DIM,
         )
 
     def test_neuron_hidden_dim_override_flows_through_graph(self) -> None:
         result = inspect_model(
-            "neuron/linear",
+            "linears/linear",
             "baseline",
-            {"hidden_dim": "64"},
+            {"hidden_dim": "64", "cluster_flag": True},
         )
 
         self.assert_neuron_graph_dims(result, hidden_dim=64)

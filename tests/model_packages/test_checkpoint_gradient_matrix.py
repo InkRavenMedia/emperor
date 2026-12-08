@@ -13,18 +13,16 @@ CHECKPOINT_REPRESENTATIVES = {
     "gpt": "gpt/linear",
     "linears": "linears/linear",
     "mlp_mixer": "mlp_mixer/linear",
-    "neuron": "neuron/linear",
     "parametric": "parametric/parametric_vector",
     "transformer": "transformer/linear",
     "vit": "vit/linear",
 }
-PERSISTENT_BUFFER_FAMILIES = {"experts", "neuron", "parametric"}
+PERSISTENT_BUFFER_FAMILIES = {"experts", "parametric"}
 GRADIENT_PACKAGES = (
+    "linears/linear",
+    "linears/linear_adaptive",
+    "experts/linear",
     "experts/linear_adaptive",
-    "neuron/linear",
-    "neuron/linear_adaptive",
-    "neuron/expert_linear",
-    "neuron/expert_linear_adaptive",
     "vit/linear_adaptive",
     "mlp_mixer/linear",
     "mlp_mixer/linear_adaptive",
@@ -32,10 +30,10 @@ GRADIENT_PACKAGES = (
     "mlp_mixer/expert_linear_adaptive",
 )
 NEURON_GRADIENT_PACKAGES = (
-    "neuron/linear",
-    "neuron/linear_adaptive",
-    "neuron/expert_linear",
-    "neuron/expert_linear_adaptive",
+    "linears/linear",
+    "linears/linear_adaptive",
+    "experts/linear",
+    "experts/linear_adaptive",
 )
 
 
@@ -103,7 +101,17 @@ class ModelPackageCheckpointGradientMatrixTests(unittest.TestCase):
                 package = model_package(model_id)
                 self.assertIsNotNone(package)
                 dataset = package.dataset_metadata[package.default_experiment_task][0]
-                config = package.build_configuration(dataset=dataset)
+                config = package.build_configuration(
+                    dataset=dataset,
+                    config_overrides={
+                        "cluster_flag": True,
+                        "cluster_halting_flag": True,
+                        "cluster_x_axis_total_neurons": 3,
+                        "cluster_y_axis_total_neurons": 3,
+                    }
+                    if model_id in NEURON_GRADIENT_PACKAGES
+                    else None,
+                )
                 model = package.build_model(config)
                 inputs = torch.randn(
                     2,
@@ -152,7 +160,7 @@ class ModelPackageCheckpointGradientMatrixTests(unittest.TestCase):
                 if model_id in NEURON_GRADIENT_PACKAGES:
                     self._assert_all_role_parameters_receive_material_gradients(
                         model,
-                        prefixes=("neuron_cluster.halting_model.",),
+                        prefixes=("main_model.cluster.halting_model.",),
                         role="StickBreaking ponder gate",
                     )
 
@@ -165,9 +173,19 @@ class ModelPackageCheckpointGradientMatrixTests(unittest.TestCase):
                 package = model_package(model_id)
                 self.assertIsNotNone(package)
                 dataset = package.dataset_metadata[package.default_experiment_task][0]
-                config = package.build_configuration(dataset=dataset)
+                config = package.build_configuration(
+                    dataset=dataset,
+                    config_overrides={
+                        "cluster_flag": True,
+                        "cluster_halting_flag": True,
+                        "cluster_x_axis_total_neurons": 3,
+                        "cluster_y_axis_total_neurons": 3,
+                    }
+                    if model_id in NEURON_GRADIENT_PACKAGES
+                    else None,
+                )
                 model = package.build_model(config).double().eval()
-                cluster = model.neuron_cluster
+                cluster = model.main_model.cluster
                 called_nuclei: set[str] = set()
                 called_terminals: set[str] = set()
                 hook_handles = []
@@ -226,12 +244,12 @@ class ModelPackageCheckpointGradientMatrixTests(unittest.TestCase):
                 )
                 self._assert_all_role_parameters_receive_material_gradients(
                     model,
-                    prefixes=("neuron_cluster.entry_sampler.",),
+                    prefixes=("main_model.cluster.entry_sampler.",),
                     role="entry router",
                 )
                 self._assert_all_role_parameters_are_connected_and_finite(
                     model,
-                    prefixes=("neuron_cluster.halting_model.",),
+                    prefixes=("main_model.cluster.halting_model.",),
                     role="StickBreaking task path",
                 )
 

@@ -8,6 +8,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer.hierarchical import HierarchicalLanguageModelConfig
 from models.gpt.expert_linear._boundary_config_factory import GptBoundaryConfig
 
@@ -35,9 +36,9 @@ class ExperimentConfig(ConfigBase):
     boundary_config: GptBoundaryConfig | None = optional_field(
         "Resolved configuration for GPT embeddings and the language-modeling head."
     )
-    decoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
-        optional_field(
-            "Config for the transformer decoder block (a stack of decoder-layer blocks), "
-            "optionally wrapped in a recurrent layer."
-        )
+    decoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = optional_field(
+        "Config for the transformer decoder block (a stack of decoder-layer blocks), "
+        "optionally wrapped in a recurrent layer."
     )

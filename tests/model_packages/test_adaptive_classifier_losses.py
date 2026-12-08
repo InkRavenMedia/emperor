@@ -13,13 +13,12 @@ from models.catalog import model_package
     (
         "linears/linear_adaptive",
         "experts/linear_adaptive",
-        "neuron/linear_adaptive",
-        "neuron/expert_linear_adaptive",
     ),
 )
 @pytest.mark.parametrize("boundary", ("input", "output"))
+@pytest.mark.parametrize("clustered", (False, True))
 def test_dense_adaptive_boundary_contributes_gradients_without_auxiliary_loss(
-    name, boundary
+    name, boundary, clustered
 ):
     torch.manual_seed(45)
     package = model_package(name)
@@ -31,11 +30,12 @@ def test_dense_adaptive_boundary_contributes_gradients_without_auxiliary_loss(
         f"{boundary}_layer_bias_option": MatrixBiasMixtureConfig,
         f"{boundary}_layer_bias_mixture_num_experts": 3,
     }
-    if name.startswith("neuron/"):
+    if clustered:
         for axis in ("x", "y", "z"):
             values[f"cluster_{axis}_axis_total_neurons"] = 1
             values[f"cluster_initial_{axis}_axis_total_neurons"] = 1
         values.update(
+            cluster_flag=True,
             cluster_beam_width=1,
             cluster_max_steps=2,
             cluster_growth_threshold=None,
@@ -67,5 +67,5 @@ def test_dense_adaptive_boundary_contributes_gradients_without_auxiliary_loss(
     )
     assert bank.num_experts == 3
     assert (bank.parameter_bank.grad.abs().sum(-1) > 0).all()
-    if name == "linears/linear_adaptive":
+    if name == "linears/linear_adaptive" and not clustered:
         assert isinstance(output, torch.Tensor)

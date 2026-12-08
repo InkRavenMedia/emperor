@@ -10,6 +10,7 @@ from typing import Any
 
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
+from models._cluster_config import pop_optional_cluster_options
 from models._residual_stack import residual_source_from_overrides
 from models.vit._control_overrides import ControlOverrides
 from models.vit.linear import _config_defaults as config_defaults
@@ -94,6 +95,8 @@ def linear_builder_kwargs_from_flat(
     kwargs = dict(flat_kwargs)
     consumed: set[str] = set()
     builder_kwargs = _top_level_kwargs(kwargs, consumed)
+    if cluster_options := pop_optional_cluster_options(kwargs, config_module):
+        builder_kwargs["cluster_options"] = cluster_options
     builder_kwargs.update(_vit_builder_kwargs(kwargs, config_module, consumed))
     _attach_residual_stack_options(
         builder_kwargs,

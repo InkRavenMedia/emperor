@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from model_runtime.packages import ModelIdentity, ModelPackage
 from model_runtime.packages.settings_validation import BuildSettingsValidation
-from models._package_adapter import ModelPackageAdapter
+from models._cluster_inspection import CLUSTER_INSPECTION_LIMITS
+from models._tensor_cluster_adapter import TensorClusterPackageAdapter
 
 SETTINGS_VALIDATION = BuildSettingsValidation(
     "models.linears.linear_adaptive",
@@ -14,11 +15,15 @@ SETTINGS_VALIDATION = BuildSettingsValidation(
 _IDENTITY = ModelIdentity("linears", "linear_adaptive")
 
 
-class _ModelPackageAdapter(ModelPackageAdapter):
+class _ModelPackageAdapter(TensorClusterPackageAdapter):
     package_name = __name__
     identity = _IDENTITY
 
 
-MODEL_PACKAGE = ModelPackage(_IDENTITY, _ModelPackageAdapter())
+MODEL_PACKAGE = ModelPackage(
+    _IDENTITY,
+    _ModelPackageAdapter(),
+    inspection_construction_limits=CLUSTER_INSPECTION_LIMITS,
+)
 
 __all__ = ["MODEL_PACKAGE"]

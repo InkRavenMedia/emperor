@@ -5,7 +5,11 @@ import models.vit.expert_linear_adaptive.config as config
 from emperor.augmentations.adaptive_parameters import GroupingConfig
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.linears import LinearLayerConfig
-from models import _attention_settings, _sequence_expansion
+from models import _attention_settings
+from models._cluster_config import (
+    ClusterOptions,
+    configure_clustered_encoder,
+)
 from models._model_config import sequence_model_config
 from models._positional_embedding import build_position_config
 from models.vit.expert_linear_adaptive._config_defaults import (
@@ -66,6 +70,7 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
     def __init__(
         self,
         *,
+        cluster_options: ClusterOptions | None = None,
         batch_size: int = config.BATCH_SIZE,
         learning_rate: float = config.LEARNING_RATE,
         input_dim: int = config.INPUT_DIM,
@@ -137,6 +142,7 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
             config.EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG
         ),
     ) -> None:
+        self.cluster_options = cluster_options
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.input_dim = input_dim
@@ -274,8 +280,12 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
         core_config_dependencies = self.__core_config_dependencies()
         core_config_factory = CoreConfigFactory(core_config_dependencies)
         encoder_config = core_config_factory.build_encoder_config()
-        return _sequence_expansion.with_expansion_attention_capacity(
-            self.runtime.configure_stack(encoder_config), self.sequence_length
+        return configure_clustered_encoder(
+            encoder_config,
+            self.hidden_dim,
+            self.cluster_options,
+            configure_stack=self.runtime.configure_stack,
+            sequence_length=self.sequence_length,
         )
 
     def __core_config_dependencies(self) -> CoreConfigDependencies:

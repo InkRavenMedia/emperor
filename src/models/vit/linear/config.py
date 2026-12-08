@@ -64,6 +64,7 @@ from model_runtime.packages.runtime_values import (
 )
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models._cluster_config import declare_cluster_defaults
 from models._image_patches import ImagePatchEmbedding
 
 _trainer = Section(("Trainer",))
@@ -1191,6 +1192,7 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 ] = None
 
 _component_defaults.declare_component_defaults(globals())
+declare_cluster_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
 

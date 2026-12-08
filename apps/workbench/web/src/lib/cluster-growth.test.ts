@@ -6,7 +6,7 @@ function job(events: TrainingProgressEvent[]): TrainingJob {
   return {
     id: "job-1",
     status: "running",
-    modelType: "neuron",
+    modelType: "linears",
     model: "linear",
     preset: "baseline",
     datasets: ["Mnist"],

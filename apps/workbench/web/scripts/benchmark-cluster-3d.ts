@@ -56,8 +56,8 @@ const descendants = coordinates.flatMap((coordinate, index) => [
   graphNode(`neuron-${index}`, "Neuron", coordinate),
 ]);
 const graph: InspectResponse = {
-  modelType: "neurons",
-  model: "neuron",
+  modelType: "linears",
+  model: "linear",
   preset: "baseline",
   parameterCount: 0,
   parameterSizeBytes: 0,

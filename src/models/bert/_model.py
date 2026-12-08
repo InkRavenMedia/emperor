@@ -18,6 +18,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerEncoderLayerState
 from models import _sequence_expansion
 
@@ -58,7 +59,9 @@ class _BoundarySettings(Protocol):
 class _ExperimentSettings(Protocol):
     boundary_config: Final[object]
     positional_embedding_config: Final[AbsolutePositionalEmbeddingConfig | None]
-    encoder_config: Final[LayerStackConfig | RecurrentCompositionConfig | None]
+    encoder_config: Final[
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ]
     encoder_output_normalization: Final[NormalizationOptions]
 
 
@@ -170,6 +173,8 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
 
     def _build_encoder_layer_norm(self) -> LayerNormalizationDelegate:
         encoder_config = self.experiment_config.encoder_config
+        if isinstance(encoder_config, NeuronClusterConfig):
+            encoder_config = encoder_config.neuron_config.nucleus_config.model_config
         if isinstance(encoder_config, HierarchicalReasoningModelRecurrentConfig):
             stack_config = encoder_config.high_block_config
         else:

@@ -80,16 +80,22 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
             "cluster_halting_threshold": 0.37,
         }
         for catalog_key in (
-            "neuron/linear",
-            "neuron/linear_adaptive",
-            "neuron/expert_linear",
-            "neuron/expert_linear_adaptive",
+            "linears/linear",
+            "linears/linear_adaptive",
+            "experts/linear",
+            "experts/linear_adaptive",
         ):
             package = model_package(catalog_key)
             self.assertIsNotNone(package)
             assert package is not None
 
-            configuration = package.build_configuration(config_overrides=overrides)
+            configuration = package.build_configuration(
+                config_overrides={
+                    **overrides,
+                    "cluster_flag": True,
+                    "cluster_halting_flag": True,
+                }
+            )
             cluster_config = _find_instance(configuration, NeuronClusterConfig)
 
             with self.subTest(model_package=catalog_key):
@@ -109,10 +115,6 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
             (
                 "models.experts.linear_adaptive.runtime_defaults",
                 "models.experts.linear_adaptive.config",
-            ),
-            (
-                "models.neuron.expert_linear_adaptive._hidden.runtime_defaults",
-                "models.neuron.expert_linear_adaptive.config",
             ),
         )
         for runtime_module_name, config_module_name in cases:
@@ -191,10 +193,7 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
     def test_adaptive_expert_runtime_state_stays_behind_package_interface(
         self,
     ) -> None:
-        for catalog_key in (
-            "experts/linear_adaptive",
-            "neuron/expert_linear_adaptive",
-        ):
+        for catalog_key in ("experts/linear_adaptive",):
             package = model_package(catalog_key)
             self.assertIsNotNone(package)
             assert package is not None
@@ -221,10 +220,10 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
         }
         overrides = {f"cluster_{field}": value for field, value in expected.items()}
         for catalog_key in (
-            "neuron/linear",
-            "neuron/linear_adaptive",
-            "neuron/expert_linear",
-            "neuron/expert_linear_adaptive",
+            "linears/linear",
+            "linears/linear_adaptive",
+            "experts/linear",
+            "experts/linear_adaptive",
         ):
             package = model_package(catalog_key)
             self.assertIsNotNone(package)
@@ -236,7 +235,11 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
                     {key.upper() for key in overrides} - advertised,
                 )
                 configuration = package.build_configuration(
-                    config_overrides=overrides,
+                    config_overrides={
+                        **overrides,
+                        "cluster_flag": True,
+                        "cluster_growth_threshold": 250,
+                    },
                 )
                 cluster_config = _find_instance(configuration, NeuronClusterConfig)
                 self.assertIsNotNone(cluster_config)
@@ -309,10 +312,10 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
 
     def test_neuron_cluster_halting_strategy_reaches_final_construction(self) -> None:
         for catalog_key in (
-            "neuron/linear",
-            "neuron/linear_adaptive",
-            "neuron/expert_linear",
-            "neuron/expert_linear_adaptive",
+            "linears/linear",
+            "linears/linear_adaptive",
+            "experts/linear",
+            "experts/linear_adaptive",
         ):
             package = model_package(catalog_key)
             self.assertIsNotNone(package)
@@ -320,16 +323,18 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
             with self.subTest(model_package=catalog_key):
                 configuration = package.build_configuration(
                     config_overrides={
+                        "cluster_flag": True,
                         "cluster_halting_option": SoftHaltingConfig,
+                        "cluster_halting_flag": True,
                     },
                 )
                 self.assertTrue(_contains_instance(configuration, SoftHaltingConfig))
 
     def test_neuron_hidden_halting_strategies_reach_final_construction(self) -> None:
         package_roles = {
-            "neuron/linear": ("",),
-            "neuron/expert_linear": ("", "expert_"),
-            "neuron/expert_linear_adaptive": ("", "expert_", "router_"),
+            "linears/linear": ("",),
+            "experts/linear": ("", "expert_"),
+            "experts/linear_adaptive": ("", "expert_", "router_"),
         }
         for catalog_key, roles in package_roles.items():
             package = model_package(catalog_key)
@@ -339,6 +344,7 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
                 with self.subTest(model_package=catalog_key, role=role or "layer"):
                     configuration = package.build_configuration(
                         config_overrides={
+                            "cluster_flag": True,
                             f"{role}stack_halting_flag": True,
                             f"{role}halting_option": SoftHaltingConfig,
                         },
@@ -351,9 +357,9 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
         self,
     ) -> None:
         package_roles = {
-            "neuron/linear": ("",),
-            "neuron/expert_linear": ("", "expert_"),
-            "neuron/expert_linear_adaptive": ("", "expert_", "router_"),
+            "linears/linear": ("",),
+            "experts/linear": ("", "expert_"),
+            "experts/linear_adaptive": ("", "expert_", "router_"),
         }
         for catalog_key, roles in package_roles.items():
             package = model_package(catalog_key)
@@ -363,6 +369,7 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
                 with self.subTest(model_package=catalog_key, role=role or "layer"):
                     configuration = package.build_configuration(
                         config_overrides={
+                            "cluster_flag": True,
                             f"{role}recurrent_flag": True,
                             f"{role}recurrent_stack_halting_flag": True,
                             f"{role}recurrent_halting_option": SoftHaltingConfig,
@@ -578,7 +585,7 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
         self.assertIsInstance(model_config.halting_config, SoftHaltingConfig)
 
     def test_neuron_linear_adaptive_halting_strategy_reaches_hidden_block(self) -> None:
-        package = model_package("neuron/linear_adaptive")
+        package = model_package("linears/linear_adaptive")
         self.assertIsNotNone(package)
         assert package is not None
         overrides = {
@@ -586,11 +593,13 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
             "halting_option": SoftHaltingConfig,
         }
 
-        configuration = package.build_configuration(config_overrides=overrides)
+        configuration = package.build_configuration(
+            config_overrides={**overrides, "cluster_flag": True}
+        )
         experiment_config = configuration.experiment_config
         self.assertIsNotNone(experiment_config)
         assert experiment_config is not None
-        cluster_config = experiment_config.neuron_cluster_config
+        cluster_config = experiment_config.model_config.cluster_config
         self.assertIsNotNone(cluster_config)
         assert cluster_config is not None
         neuron_config = cluster_config.neuron_config
@@ -614,7 +623,7 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
     def test_neuron_linear_adaptive_recurrent_halting_reaches_hidden_block(
         self,
     ) -> None:
-        package = model_package("neuron/linear_adaptive")
+        package = model_package("linears/linear_adaptive")
         self.assertIsNotNone(package)
         assert package is not None
         overrides = {
@@ -623,11 +632,13 @@ class ModelPackageConfigPropagationContractTests(unittest.TestCase):
             "recurrent_halting_option": SoftHaltingConfig,
         }
 
-        configuration = package.build_configuration(config_overrides=overrides)
+        configuration = package.build_configuration(
+            config_overrides={**overrides, "cluster_flag": True}
+        )
         experiment_config = configuration.experiment_config
         self.assertIsNotNone(experiment_config)
         assert experiment_config is not None
-        cluster_config = experiment_config.neuron_cluster_config
+        cluster_config = experiment_config.model_config.cluster_config
         self.assertIsNotNone(cluster_config)
         assert cluster_config is not None
         neuron_config = cluster_config.neuron_config

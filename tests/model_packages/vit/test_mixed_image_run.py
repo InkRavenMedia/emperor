@@ -1,12 +1,14 @@
 import json
 import shlex
-from pathlib import Path
 
 import pytest
 import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-from emperor.datasets.image.classification import MixedImageClassification
+from emperor.datasets.image.classification import (
+    MixedImageClassification,
+    MixedImageClassificationExtended,
+)
 from model_runtime.runs import RunRequest, plan_runs
 from models.catalog import model_package
 from models.project_cli.main import run_experiment
@@ -16,25 +18,28 @@ TASK = "mixed-image-classification"
 PACKAGE = "vit/expert_linear_adaptive"
 
 
-def test_emperor_readme_command_plans_one_mixed_image_run(monkeypatch, tmp_path):
-    readme = Path(__file__).resolve().parents[3] / "README.md"
-    section = readme.read_text(encoding="utf-8").split("### Run the example\n", 1)[1]
-    command = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
-    arguments = shlex.split(command.replace("\\\n", " "))
-    assert arguments[:4] == ["mise", "run", "experiment", "--"]
-
+def test_clustered_model_cli_plans_one_mixed_image_run(monkeypatch, tmp_path):
+    arguments = shlex.split(
+        "--model-type vit --model expert_linear_adaptive "
+        "--experiment-task mixed-image-classification --preset baseline "
+        "--datasets mixed-image-classification --config --cluster-flag true"
+    )
     observed_runs = []
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         "models.package_cli.execute_runs",
         lambda package, plan, **kwargs: observed_runs.append((package, plan)),
     )
-    assert run_experiment(arguments[4:]) == 0
+    assert run_experiment(arguments) == 0
     assert len(observed_runs) == 1
     package, plan = observed_runs[0]
-    assert package.catalog_key == "vit/expert_linear_adaptive_cluster"
+    assert package.catalog_key == PACKAGE
     (run,) = plan.runs
     assert (run.dataset, run.experiment_task) == ("MixedImageClassification", TASK)
+    assert (
+        package.runtime_defaults_spec.parse_overrides(run.overrides)["cluster_flag"]
+        is True
+    )
 
 
 def test_task_discovery_plans_one_default_bundle(capsys):
@@ -52,7 +57,10 @@ def test_task_discovery_plans_one_default_bundle(capsys):
     )
     assert f"--experiment-task {TASK} --datasets {TASK}" in capsys.readouterr().out
     package = model_package(PACKAGE)
-    assert package.dataset_options_for_task(TASK) == [MixedImageClassification]
+    assert package.dataset_options_for_task(TASK) == [
+        MixedImageClassification,
+        MixedImageClassificationExtended,
+    ]
     request = RunRequest(experiment_task=TASK, datasets=(), presets=("baseline",))
     (run,) = plan_runs(package, request).runs
     assert (run.dataset, run.experiment_task) == ("MixedImageClassification", TASK)

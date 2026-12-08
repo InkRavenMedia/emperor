@@ -16,6 +16,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 from emperor.transformer import TransformerEncoderLayerState
 
@@ -25,7 +26,9 @@ if TYPE_CHECKING:
 
 class _MixerStages(Protocol):
     patch_config: Final[PatchConfig | None]
-    encoder_config: Final[LayerStackConfig | RecurrentCompositionConfig | None]
+    encoder_config: Final[
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ]
     output_config: Final[LayerConfig | None]
     encoder_output_normalization: Final[NormalizationOptions]
 

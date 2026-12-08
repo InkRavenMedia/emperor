@@ -38,6 +38,7 @@ _FIELD_MAXIMUM_RULES: tuple[
     ("NUM_HEADS", "maximum_attention_head_count", None),
     ("MAX_STEPS", "maximum_recurrent_steps", "TRAINER_"),
     ("NUM_INNER_STEPS", "maximum_recurrent_steps", None),
+    ("CLUSTER_BEAM_WIDTH", "maximum_cluster_beam_width", None),
 )
 
 
@@ -108,6 +109,14 @@ def _validated_repetition_flag(value: object) -> bool:
     return value
 
 
+def _normalized_runtime_flag(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Inspection {label} requires a Runtime Defaults flag name.")
+    return value.strip().upper()
+
+
 def _validated_product_limits(
     value: object,
 ) -> tuple[InspectionFieldProductLimit, ...]:
@@ -133,13 +142,15 @@ class InspectionFieldProductLimit:
 
     Each factor lists keys in preference order. This supports fields such as an
     initial cluster dimension which falls back to its capacity dimension when
-    omitted.
+    omitted. An optional boolean Runtime Default enables a product limit for
+    an opt-in structure.
     """
 
     label: str
     factors: tuple[tuple[str, ...], ...]
     maximum: int
     repeats_dense_parameter_estimate: bool = False
+    enabled_when: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "label", _validated_label(self.label))
@@ -154,6 +165,11 @@ class InspectionFieldProductLimit:
             "repeats_dense_parameter_estimate",
             _validated_repetition_flag(self.repeats_dense_parameter_estimate),
         )
+        object.__setattr__(
+            self,
+            "enabled_when",
+            _normalized_runtime_flag(self.enabled_when, "field product"),
+        )
 
 
 @dataclass(frozen=True)
@@ -163,8 +179,8 @@ class InspectionConstructionLimits:
     The defaults cover the shared Runtime Defaults vocabulary. A package with
     different safe operating bounds can supply ``field_maximums`` without
     teaching an Adapter about that package's identity.
-    ``matrix_bank_estimate_when_false`` names a boolean Runtime Default for an
-    architecture whose adaptive banks are budgeted separately from expert copies.
+    A matrix-bank estimate flag selects the architecture whose adaptive banks
+    are budgeted separately from expert copies.
     """
 
     maximum_hidden_dimension: int = 16_384
@@ -174,12 +190,14 @@ class InspectionConstructionLimits:
     maximum_expert_count: int = 1_024
     maximum_attention_head_count: int = 1_024
     maximum_recurrent_steps: int = 4_096
+    maximum_cluster_beam_width: int = 64
     maximum_parameter_estimate: int = DEFAULT_MAXIMUM_PARAMETER_ESTIMATE
     field_maximums: Mapping[str, int | float] = field(
         default_factory=dict[str, int | float]
     )
     field_product_limits: tuple[InspectionFieldProductLimit, ...] = ()
     matrix_bank_estimate_when_false: str | None = None
+    matrix_bank_estimate_when_true: str | None = None
 
     def __post_init__(self) -> None:
         _validate_positive_integer_limits(
@@ -191,6 +209,7 @@ class InspectionConstructionLimits:
                 "maximum_expert_count": self.maximum_expert_count,
                 "maximum_attention_head_count": self.maximum_attention_head_count,
                 "maximum_recurrent_steps": self.maximum_recurrent_steps,
+                "maximum_cluster_beam_width": self.maximum_cluster_beam_width,
                 "maximum_parameter_estimate": self.maximum_parameter_estimate,
             }
         )
@@ -202,19 +221,18 @@ class InspectionConstructionLimits:
                 object.__getattribute__(self, "field_product_limits")
             ),
         )
-        bank_estimate_flag = cast(object, self.matrix_bank_estimate_when_false)
-        if bank_estimate_flag is not None:
-            if (
-                not isinstance(bank_estimate_flag, str)
-                or not bank_estimate_flag.strip()
-            ):
-                raise ValueError(
-                    "Inspection matrix-bank estimate requires a Runtime Defaults flag name."
-                )
+        if self.matrix_bank_estimate_when_false and self.matrix_bank_estimate_when_true:
+            raise ValueError("Inspection matrix-bank estimate accepts one flag.")
+        for field_name in (
+            "matrix_bank_estimate_when_false",
+            "matrix_bank_estimate_when_true",
+        ):
             object.__setattr__(
                 self,
-                "matrix_bank_estimate_when_false",
-                bank_estimate_flag.strip().upper(),
+                field_name,
+                _normalized_runtime_flag(
+                    getattr(self, field_name), "matrix-bank estimate"
+                ),
             )
 
     def maximum_for(self, config_key: str) -> int | float | None:

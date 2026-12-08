@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Unpack
 
 import models.vit.expert_linear_adaptive.config as config
@@ -6,6 +7,7 @@ from emperor.embedding.absolute import (
     ImageSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.layers import LayerNormPositionOptions
+from emperor.neuron import NeuronSequenceRoutingOptions
 from model_runtime.packages import (
     ImageClassifierPresetsBase,
     PresetDefinition,
@@ -38,6 +40,7 @@ class ExperimentPreset(BaseOptions):
     ATTENTION_BIAS = 4
     TOP1_SWITCH_AUX = 5
     LOW_RANK_EXPERT_WEIGHT = 6
+    THREE_NEURON_CHAIN = 7
 
 
 def _define_preset(
@@ -76,6 +79,13 @@ _PRESET_DEFINITIONS = {
         sampler_normalize_probabilities_flag=False,
         sampler_switch_loss_weight=0.1,
     ),
+    ExperimentPreset.THREE_NEURON_CHAIN: _define_preset(
+        description="Three sequential neurons, each with a one-layer Expert Linear Adaptive ViT encoder.",
+        cluster_flag=True,
+        cluster_routing_mode=NeuronSequenceRoutingOptions.SEQUENTIAL,
+        cluster_x_axis_total_neurons=3,
+        stack_num_layers=1,
+    ),
 }
 _PRESET_DEFINITIONS[ExperimentPreset.LOW_RANK_EXPERT_WEIGHT] = _define_preset(
     description=(
@@ -97,6 +107,12 @@ class ExperimentPresets(ImageClassifierPresetsBase):
             default_preset=ExperimentPreset.BASELINE,
             runtime_factory=runtime_from_flat,
         )
+        self.dataset_validator = self._validate_dataset
+
+    def _validate_dataset(
+        self, _preset: object, dataset: type, overrides: Mapping[str, object]
+    ) -> None:
+        self._mixed_source_names(dataset, overrides.get("mixed_image_sources"))
 
     def _dataset_config(self, dataset: type) -> dict:
         return {

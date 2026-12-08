@@ -97,6 +97,7 @@ from model_runtime.packages.runtime_values import (
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
 from models._adaptive_parameters import BiasOption
+from models._cluster_config import declare_cluster_defaults
 from models._image_patches import ImagePatchEmbedding
 
 _trainer = Section(("Trainer",))
@@ -403,6 +404,8 @@ MEMORY_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool | None, _memory_st
 MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _memory_stack] = None
 
 _recurrent_layer = Section(("Recurrent Layer Options",))
+RECURRENT_MIN_STEPS: Annotated[int, _recurrent_layer] = 1
+RECURRENT_PONDER_COST_WEIGHT: Annotated[float, _recurrent_layer] = 1.0
 RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 RECURRENT_MAX_STEPS: Annotated[int, _recurrent_layer] = 4
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _recurrent_layer] = 2
@@ -2673,6 +2676,8 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "BATCH_SIZE",
     "LEARNING_RATE",
     "NUM_EPOCHS",
+    "RECURRENT_MIN_STEPS",
+    "RECURRENT_PONDER_COST_WEIGHT",
 }
 _PUBLIC_CONFIG_PREFIXES: Annotated[
     tuple[str, ...], _workbench_config_schema_boundary
@@ -2752,6 +2757,8 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 ] = None
 
 _component_defaults.declare_component_defaults(globals())
+
+declare_cluster_defaults(globals(), adaptive_router=True)
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
 

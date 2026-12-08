@@ -78,6 +78,7 @@ from models import (
     _component_defaults,
     _recurrent_compression,
 )
+from models._cluster_config import declare_cluster_defaults
 
 _trainer = Section(("Trainer",))
 TRAINER_ACCELERATOR: Annotated[str, _trainer] = "cpu"
@@ -1599,3 +1600,5 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
+
+declare_cluster_defaults(globals())
