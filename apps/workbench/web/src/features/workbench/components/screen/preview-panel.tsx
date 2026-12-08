@@ -26,14 +26,9 @@ const GraphPreviewPanel = dynamic(
   { ssr: false },
 );
 
-function isNeuronModelType(modelType: string) {
-  return modelType === "neuron" || modelType === "neurons";
-}
-
 export function PreviewPanel() {
   const workbenchConnection = useWorkbenchConnection();
   const { target, browser } = useModelPackageInspection();
-  const selectedModelType = target.modelPackage.modelType;
   const selectedTargetMode =
     target.kind === "historical-run" ? "experiment" : target.kind;
   const selectedExperimentRunId =
@@ -65,9 +60,8 @@ export function PreviewPanel() {
         (node) => node.id === selectedNodeId && node.typeName === "NeuronCluster",
       ),
   );
-  const cluster3dNodeId = isNeuronModelType(selectedModelType)
-    ? graph?.nodes.find((node) => node.typeName === "NeuronCluster")?.id ?? null
-    : null;
+  const cluster3dNodeId =
+    graph?.nodes.find((node) => node.typeName === "NeuronCluster")?.id ?? null;
   const hasPreviewGraph = Boolean(graph);
   const isHistoricalRunSelectionPending =
     browser.mode === "experiment" && !selectedLogRunId;
