@@ -237,7 +237,9 @@ class ExperimentBase:
             config_overrides = {
                 "callback_early_stopping_metric": experiment_task_behavior(
                     self.experiment_task
-                ).ranking_metrics[0].key,
+                )
+                .ranking_metrics[0]
+                .key,
                 **config_overrides,
             }
         metric = self._trainer_config_value(
@@ -678,9 +680,11 @@ class ExperimentBase:
         if training_run.experiment_task is ExperimentTask.BERT_PRETRAINING:
             result["rankingMetric"] = bert_validation_metric(training_run.dataset_type)
         elif training_run.experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
-            result["rankingMetric"] = experiment_task_behavior(
-                training_run.experiment_task
-            ).ranking_metrics[0].key
+            result["rankingMetric"] = (
+                experiment_task_behavior(training_run.experiment_task)
+                .ranking_metrics[0]
+                .key
+            )
         return result
 
 
