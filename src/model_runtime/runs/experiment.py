@@ -28,7 +28,6 @@ from model_runtime.runs._progress_events import (
     TrainingErrorEvent,
 )
 from model_runtime.runs._terminal_checkpoint import (
-    MixedImageBundleCheckpointCheck,
     MixedMacroCheckpoint,
     MixedMacroEarlyStopping,
     TrainEndModelCheckpoint,
@@ -37,6 +36,7 @@ from model_runtime.runs._terminal_checkpoint import (
 from model_runtime.runs._trainer_settings import (
     RuntimeSettings,
     TrainerSettings,
+    extend_fit_callbacks,
     metric_mode,
     trainer_arguments,
 )
@@ -496,9 +496,11 @@ class ExperimentBase:
         runtime: _TrainingRuntime,
         started: _StartedTrainingRun,
     ) -> Trainer:
+        task = state.training_run.experiment_task
+        resuming = state.options.ckpt_path is not None
         trainer_args: dict[str, Any] = dict(runtime.trainer_config["trainer_args"])
         if (
-            state.training_run.experiment_task.uses_image_bundle
+            task.uses_image_bundle
             and isinstance(trainer_args.get("devices"), int)
             and trainer_args["devices"] != 1
         ):
@@ -509,15 +511,7 @@ class ExperimentBase:
             *state.options.callbacks,
             *started.progress_callbacks,
         ]
-        if (
-            state.options.ckpt_path is not None
-            and state.training_run.experiment_task
-            in (
-                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
-                ExperimentTask.MASKED_IMAGE_PRETRAINING,
-            )
-        ):
-            callbacks.append(MixedImageBundleCheckpointCheck())
+        extend_fit_callbacks(callbacks, runtime.model, task, resuming=resuming)
         return Trainer(
             max_epochs=state.training_run.num_epochs,
             logger=started.logger,
