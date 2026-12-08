@@ -1,4 +1,4 @@
-"""Cluster traversal whose unit of execution is a whole image sequence."""
+"""Cluster traversal whose unit of execution is a whole sequence."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from emperor.neuron._cluster.routing.beam import (
+    _BeamSelection,
+    select_next_beams,
+    top_beam_slots,
+)
 from emperor.neuron._cluster.routing.sequence_halting import SequenceHalting
 from emperor.neuron._cluster.routing.sequence_tokens import (
     SequenceTokens,
@@ -33,8 +38,18 @@ if TYPE_CHECKING:
 @dataclass
 class _Branch:
     rows: Tensor
-    weights: Tensor
+    slots: Tensor
     tokens: SequenceTokens
+
+
+@dataclass
+class _SequenceBeams:
+    tokens: SequenceTokens
+    raw: SequenceTokens
+    coordinates: Tensor
+    probabilities: Tensor
+    active: Tensor
+    escaped: Tensor
 
 
 class SequenceRouting:
@@ -50,6 +65,7 @@ class SequenceRouting:
         self.history_enabled = (
             owner.cfg.neuron_config.sequence_residual_config is not None
         )
+        self.preserve_positions = bool(owner.cfg.sequence_preserve_positions)
 
     def run(
         self,
@@ -81,6 +97,8 @@ class SequenceRouting:
                     "whole-sequence compression, residuals and axon memory disabled."
                 )
         elif not sequential:
+            if self.owner.beam_width > 1:
+                return self._learned_beams(state, context), []
             return self._learned(state, return_trace, context)
         return self._sequential(state, return_trace, context)
 
@@ -95,7 +113,11 @@ class SequenceRouting:
     ]:
         history = []
         if self.history_enabled and isinstance(state, TransformerEncoderLayerState):
-            history.append(SequenceTokens.from_state(state))
+            history.append(
+                SequenceTokens.from_state(
+                    state, preserve_positions=self.preserve_positions
+                )
+            )
         steps = []
         names = sorted(self.owner.cluster, key=self.topology.parse_neuron_name)
         for name in names:
@@ -104,7 +126,11 @@ class SequenceRouting:
             state = neuron(state)
             if self.history_enabled and isinstance(state, TransformerEncoderLayerState):
                 state = read_sequence_history(neuron, state, history)
-                history.append(SequenceTokens.from_state(state))
+                history.append(
+                    SequenceTokens.from_state(
+                        state, preserve_positions=self.preserve_positions
+                    )
+                )
             if return_trace:
                 coords = self.topology.parse_neuron_name(name)
                 batch = state.hidden.size(0)
@@ -132,7 +158,9 @@ class SequenceRouting:
         return_trace: bool,
         context: _NeuronClusterForwardContext,
     ) -> tuple[TransformerEncoderLayerState, list[NeuronClusterTraceStep]]:
-        tokens = SequenceTokens.from_state(state)
+        tokens = SequenceTokens.from_state(
+            state, preserve_positions=self.preserve_positions
+        )
         history = [tokens] if self.history_enabled else []
         probabilities, coords, loss = self.routing.route_entry_input(
             tokens.summary(), observe_routes=context.observe_routes
@@ -194,15 +222,167 @@ class SequenceRouting:
             loss = loss + ponder
         return replace(tokens.state(), loss=context.add_routing_loss(loss)), steps
 
-    def _visit(
+    def _learned_beams(
+        self,
+        state: TransformerEncoderLayerState,
+        context: _NeuronClusterForwardContext,
+    ) -> TransformerEncoderLayerState:
+        batch_size = state.hidden.size(0)
+        if batch_size == 0:
+            return state
+        width = self.owner.beam_width
+        tokens = SequenceTokens.from_state(
+            state, preserve_positions=self.preserve_positions
+        )
+        probabilities, coords, loss = self.routing.route_entry_input(
+            tokens.summary(), observe_routes=context.observe_routes
+        )
+        if state.loss is not None:
+            loss = loss + state.loss
+        active = torch.ones(batch_size, device=tokens.hidden.device, dtype=torch.bool)
+        beams = _SequenceBeams(
+            tokens,
+            tokens,
+            coords.new_zeros((batch_size, 3)),
+            probabilities.new_ones(batch_size),
+            active,
+            torch.zeros_like(active),
+        )
+        history = [tokens] if self.history_enabled else []
+        halting = SequenceHalting(self.owner.halting_model)
+
+        for hop in range(self.owner.max_steps + 1):
+            branches, valid, _, branch_loss = self._process_branches(
+                beams.tokens, coords, active, history, context
+            )
+            if branch_loss is not None:
+                loss = loss + branch_loss
+            if hop == 0:
+                slots, indices = top_beam_slots(probabilities, width)
+                usable = slots.reshape(-1) > 0
+                selection = _BeamSelection(
+                    torch.arange(batch_size, device=coords.device).repeat_interleave(
+                        width
+                    ),
+                    indices.reshape(-1),
+                    usable,
+                    usable,
+                    slots.reshape(-1),
+                )
+            else:
+                selection = select_next_beams(
+                    beams.probabilities, probabilities, active, batch_size, width
+                )
+            parents = selection.parent_rows
+            retained = selection.usable_mask
+            expanded = selection.expansion_mask
+            selected_valid = expanded & valid[parents, selection.branch_indices]
+            raw = self._gather_beam_tokens(
+                beams, branches, selection, probabilities.size(1)
+            )
+            halting.gather_rows(parents, retained)
+            tokens = halting.update(raw, selected_valid)
+            escaped = retained & torch.where(
+                expanded, ~selected_valid, beams.escaped[parents]
+            )
+            active = selected_valid & ~halting.halt_mask(tokens)
+            coordinates = torch.where(
+                expanded.unsqueeze(1),
+                coords[parents, selection.branch_indices],
+                beams.coordinates[parents],
+            )
+            beams = _SequenceBeams(
+                tokens, raw, coordinates, selection.path_probabilities, active, escaped
+            )
+            if self.history_enabled:
+                history = [item.rows(parents) for item in history] + [raw]
+            if hop == self.owner.max_steps or not active.any():
+                break
+            routes = self.routing.collect_routes(
+                NeuronClusterRouteState(
+                    hidden=tokens.summary(),
+                    positions=coordinates,
+                    active_mask=active,
+                    escaped_mask=escaped,
+                    final_mask=~active,
+                    halting_state=None,
+                    loss=loss,
+                ),
+                active,
+                observe_routes=context.observe_routes,
+            )
+            loss = routes.loss
+            if routes.probabilities is None or routes.coordinates is None:
+                break
+            probabilities, coords, active = (
+                routes.probabilities,
+                routes.coordinates,
+                routes.called_mask,
+            )
+        tokens, ponder = halting.finish(
+            beams.tokens, beams.raw, beams.escaped, beams.probabilities
+        )
+        if ponder is not None:
+            loss = loss + ponder
+        weights = beams.probabilities.reshape(batch_size, width)
+        hidden = tokens.hidden.unflatten(0, (batch_size, width))
+        weighted = hidden * weights[..., None, None]
+        hidden = weighted.masked_fill((weights == 0)[..., None, None], 0).sum(dim=1)
+        padding = tokens.padding.unflatten(0, (batch_size, width))
+        padding = (padding | (weights == 0).unsqueeze(-1)).all(dim=1)
+        first_slots = torch.arange(batch_size, device=hidden.device) * width
+        merged = replace(tokens.rows(first_slots), hidden=hidden, padding=padding)
+        return replace(merged.state(), loss=context.add_routing_loss(loss))
+
+    @staticmethod
+    def _gather_beam_tokens(
+        beams: _SequenceBeams,
+        branches: list[_Branch],
+        selection: _BeamSelection,
+        branch_count: int,
+    ) -> SequenceTokens:
+        parents = selection.parent_rows
+        tokens = beams.tokens.rows(parents)
+        raw = beams.raw.rows(parents)
+        length = (
+            max(
+                tokens.hidden.size(1),
+                *(branch.tokens.hidden.size(1) for branch in branches),
+            )
+            if branches
+            else tokens.hidden.size(1)
+        )
+        tokens, raw = tokens.pad_to(length), raw.pad_to(length)
+        expanded = selection.expansion_mask
+        hidden = torch.where(expanded[:, None, None], tokens.hidden, raw.hidden)
+        padding = torch.where(expanded[:, None], tokens.padding, raw.padding)
+        selected_slots = expanded.nonzero(as_tuple=True)[0]
+        branch_to_slot = parents.new_full(
+            (beams.tokens.hidden.size(0) * branch_count,), -1
+        )
+        branch_to_slot[
+            parents[selected_slots] * branch_count
+            + selection.branch_indices[selected_slots]
+        ] = selected_slots
+        for branch in branches:
+            destinations = branch_to_slot[branch.rows * branch_count + branch.slots]
+            keep = destinations >= 0
+            output = branch.tokens.pad_to(length)
+            dtype = torch.promote_types(hidden.dtype, output.hidden.dtype)
+            hidden = hidden.to(dtype).index_copy(
+                0, destinations[keep], output.hidden[keep].to(dtype)
+            )
+            padding = padding.index_copy(0, destinations[keep], output.padding[keep])
+        return replace(tokens, hidden=hidden, padding=padding)
+
+    def _process_branches(
         self,
         tokens: SequenceTokens,
-        probabilities: Tensor,
         coords: Tensor,
         active: Tensor,
         history: list[SequenceTokens],
         context: _NeuronClusterForwardContext,
-    ) -> tuple[SequenceTokens, Tensor, Tensor, Tensor | None]:
+    ) -> tuple[list[_Branch], Tensor, Tensor, Tensor | None]:
         groups, valid, escapes = self.routing.group_valid_process_calls(coords, active)
         branches = []
         loss = None
@@ -224,12 +404,29 @@ class SequenceRouting:
             result = read_sequence_history(neuron, result, history, rows)
             branches.append(
                 _Branch(
-                    rows, probabilities[rows, slots], SequenceTokens.from_state(result)
+                    rows,
+                    slots,
+                    SequenceTokens.from_state(
+                        result, preserve_positions=tokens.preserve_positions
+                    ),
                 )
             )
             if result.loss is not None:
                 loss = result.loss if loss is None else loss + result.loss
+        return branches, valid, escapes, loss
 
+    def _visit(
+        self,
+        tokens: SequenceTokens,
+        probabilities: Tensor,
+        coords: Tensor,
+        active: Tensor,
+        history: list[SequenceTokens],
+        context: _NeuronClusterForwardContext,
+    ) -> tuple[SequenceTokens, Tensor, Tensor, Tensor | None]:
+        branches, valid, escapes, loss = self._process_branches(
+            tokens, coords, active, history, context
+        )
         # Escaping branches relay their input; finished images keep their last result.
         width = max(
             [
@@ -244,7 +441,9 @@ class SequenceRouting:
         lengths = (~source.padding).sum(dim=1)
         for branch in branches:
             output = branch.tokens.pad_to(width)
-            weighted = output.hidden * branch.weights[:, None, None]
+            weighted = (
+                output.hidden * probabilities[branch.rows, branch.slots, None, None]
+            )
             dtype = torch.promote_types(hidden.dtype, weighted.dtype)
             hidden = hidden.to(dtype).index_add(0, branch.rows, weighted.to(dtype))
             lengths = lengths.scatter_reduce(
@@ -252,7 +451,7 @@ class SequenceRouting:
             )
         padding = (
             source.padding
-            if source.attention_mask is not None
+            if source.preserve_positions
             else torch.arange(width, device=hidden.device) >= lengths[:, None]
         )
         return replace(source, hidden=hidden, padding=padding), valid, escapes, loss
