@@ -5,7 +5,10 @@ from torch import Tensor
 from emperor.layers import LayerState
 from emperor.neuron._nucleus.validation import NucleusValidator
 from emperor.nn import Module
-from emperor.transformer import TransformerEncoderLayerState
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 if TYPE_CHECKING:
     from emperor.neuron._config import NucleusConfig
@@ -27,9 +30,11 @@ class Nucleus(Module):
 
     def forward(
         self,
-        input: Tensor | TransformerEncoderLayerState,
-    ) -> Tensor | TransformerEncoderLayerState:
-        if isinstance(input, TransformerEncoderLayerState):
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+    ) -> Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState:
+        if isinstance(
+            input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
+        ):
             if input.hidden.ndim != 3:
                 raise ValueError(
                     "A sequence nucleus requires [batch, tokens, features]."

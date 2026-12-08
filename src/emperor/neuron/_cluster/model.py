@@ -19,7 +19,10 @@ from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._config import NeuronClusterConfig, TerminalConfig
 from emperor.neuron._trace import NeuronClusterTrace
 from emperor.nn import Module
-from emperor.transformer import TransformerEncoderLayerState
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase
@@ -368,18 +371,22 @@ class NeuronCluster(Module):
 
     def forward(
         self,
-        input: Tensor | TransformerEncoderLayerState,
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
         return_trace: bool = False,
     ) -> (
         tuple[Tensor, Tensor]
         | tuple[Tensor, Tensor, NeuronClusterTrace]
         | TransformerEncoderLayerState
+        | TransformerDecoderLayerState
         | tuple[TransformerEncoderLayerState, NeuronClusterTrace]
+        | tuple[TransformerDecoderLayerState, NeuronClusterTrace]
     ):
-        if isinstance(input, TransformerEncoderLayerState):
+        if isinstance(
+            input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
+        ):
             if self.cfg.sequence_routing_mode is None:
                 raise ValueError(
-                    "A sequence routing mode is required for encoder states."
+                    "A sequence routing mode is required for transformer states."
                 )
             routing = SequenceRouting(self, self.__routing, self.__topology)
             context = self.__forward_context()
@@ -392,7 +399,8 @@ class NeuronCluster(Module):
             return result
         if self.cfg.sequence_routing_mode is not None:
             raise TypeError(
-                "A whole-sequence cluster expects a TransformerEncoderLayerState."
+                "A whole-sequence cluster expects a TransformerEncoderLayerState "
+                "or TransformerDecoderLayerState."
             )
         self.VALIDATOR.validate_forward_input(input)
         self.__validate_feature_dimension(input)
