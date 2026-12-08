@@ -421,6 +421,7 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
         experiment_task: ExperimentTask | None = None,
     ) -> ModelConfig:
         from emperor.experiments.classifier import (
+            RECONSTRUCTION_HEAD_FIELDS,
             MaskedImageModelConfig,
             MixedImageClassifierConfig,
         )
@@ -439,6 +440,9 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
         block_size = values.pop(
             "mask_block_size", MaskedImageModelConfig.mask_block_size
         )
+        reconstruction_head_settings = {
+            key: values.pop(key) for key in RECONSTRUCTION_HEAD_FIELDS if key in values
+        }
         source_names = self._mixed_source_names(
             dataset, values.pop("mixed_image_sources", None)
         )
@@ -449,6 +453,7 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
                 block_size,
                 dataset=dataset,
                 source_names=source_names,
+                **reconstruction_head_settings,
             )
         if issubclass(dataset, MixedImageClassification):
             return MixedImageClassifierConfig.from_backbone(

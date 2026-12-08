@@ -90,6 +90,7 @@ from model_runtime.packages.runtime_values import (
 from models import _component_defaults, _recurrent_variants
 from models._adaptive_parameters import BiasOption
 from models._cluster_config import declare_cluster_defaults
+from models._image_head_defaults import declare_reconstruction_head_defaults
 
 # Package-local defaults keep each model package independently loadable.
 _trainer = Section(("Trainer",))
@@ -2735,5 +2736,6 @@ OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 _masked_image = Section(("Masked Image Pretraining",))
 MASK_RATIO: Annotated[float, _masked_image] = 0.5
 MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
+declare_reconstruction_head_defaults(globals(), _masked_image)
 
 declare_cluster_defaults(globals(), tensor=True)

@@ -168,6 +168,8 @@ class ModelPackage:
     ) -> Any:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
+            from emperor.experiments.classifier import MASKED_IMAGE_TASK_FIELDS
+
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
             # Task-specific readout and masking settings are separate from the backbone.
             task_keys = {
@@ -175,9 +177,8 @@ class ModelPackage:
                 for key in (
                     "output_weight_mixture_num_experts",
                     "output_weight_mixture_scorer_num_layers",
-                    "mask_ratio",
-                    "mask_block_size",
                     "mixed_image_sources",
+                    *MASKED_IMAGE_TASK_FIELDS,
                 )
                 if key.upper() in self.runtime_defaults_spec.supported_keys
             }
@@ -276,17 +277,22 @@ class ModelPackage:
             raise ValueError(
                 f"{selected_dataset.__name__} is not registered for {experiment_task_name(task)}."
             )
+        task_fields: tuple[str, ...] = ()
         if task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+            from emperor.experiments.classifier import MASKED_IMAGE_TASK_FIELDS
+
             kwargs["experiment_task"] = task
-            kwargs["config_overrides"] = {
-                "mask_ratio": self.runtime_defaults_spec.current_value("MASK_RATIO"),
-                "mask_block_size": self.runtime_defaults_spec.current_value(
-                    "MASK_BLOCK_SIZE"
-                ),
-                **(kwargs.get("config_overrides") or {}),
-            }
+            task_fields = MASKED_IMAGE_TASK_FIELDS
         elif issubclass(selected_dataset, MixedImageClassification):
             self.resolve_experiment_task(ExperimentTask.MIXED_IMAGE_CLASSIFICATION)
+        if task_fields:
+            kwargs["config_overrides"] = {
+                **{
+                    key: self.runtime_defaults_spec.current_value(key.upper())
+                    for key in task_fields
+                },
+                **(kwargs.get("config_overrides") or {}),
+            }
         return self._adapter.build_configuration(
             self.presets,
             selected_preset,

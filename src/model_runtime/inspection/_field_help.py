@@ -97,6 +97,34 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Sets the depth of the mixed output head's matrix scorer. One layer "
         "scores linearly. Deeper scorers use normalized GELU hidden layers."
     ),
+    "RECONSTRUCTION_HEAD_OPTION": (
+        "Selects the linear or adaptive linear reconstruction head for masked-image "
+        "pretraining."
+    ),
+    "RECONSTRUCTION_HEAD_BANK_SIZE": (
+        "Sets the number of learned matrices in the adaptive reconstruction head. "
+        "Leave unset to inherit the attention bank size when available."
+    ),
+    "RECONSTRUCTION_HEAD_MATRIX_SCORER_DEPTH": (
+        "Sets how many layers score the matrices in the adaptive reconstruction head."
+    ),
+    "RECONSTRUCTION_HEAD_BIAS_GENERATOR_DEPTH": (
+        "Sets the number of layers in the adaptive reconstruction head's bias generator."
+    ),
+    "RECONSTRUCTION_HEAD_RESIDUAL_OPTION": (
+        "Sets the residual connections in the matrix scorer and bias generator. "
+        "WEIGHTED learns one scalar weight per hidden layer."
+    ),
+    "RECONSTRUCTION_HEAD_BIAS_OPTION": (
+        "Sets the adaptive reconstruction head's bias behavior. Choose DISABLED, STATIC, "
+        "or GENERATED, or leave unset to retain the selected model's bias behavior "
+        "when available."
+    ),
+    "RECONSTRUCTION_HEAD_ADAPTIVE_CONFIG": (
+        "Set the native AdaptiveParameterAugmentationConfig as JSON for the "
+        "adaptive reconstruction head. Select and configure weight and bias "
+        "generators, normalization, decay, grouping, diagonals, and masks here."
+    ),
     "RECURRENT_GRADIENT_TRANSITION_COUNT": (
         "Sets how many final active recurrent transitions track gradients. Earlier "
         "transitions run without gradients. A positive value with smooth growth "
