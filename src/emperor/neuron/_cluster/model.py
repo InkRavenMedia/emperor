@@ -381,6 +381,12 @@ class NeuronCluster(Module):
         | tuple[TransformerEncoderLayerState, NeuronClusterTrace]
         | tuple[TransformerDecoderLayerState, NeuronClusterTrace]
     ):
+        if return_trace and self.beam_width > 1:
+            raise NotImplementedError(
+                "return_trace is not supported when beam_width > 1; route "
+                "traces describe a single chosen branch per sample and beams "
+                "have no such branch."
+            )
         if isinstance(
             input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
         ):
@@ -404,12 +410,6 @@ class NeuronCluster(Module):
             )
         self.VALIDATOR.validate_forward_input(input)
         self.__validate_feature_dimension(input)
-        if return_trace and self.beam_width > 1:
-            raise NotImplementedError(
-                "return_trace is not supported when beam_width > 1; route "
-                "traces describe a single chosen branch per sample and beams "
-                "have no such branch."
-            )
         forward_context = self.__forward_context()
         growth_counter_baseline = self.__plasticity.capture_growth_counter_baseline()
 

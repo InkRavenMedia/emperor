@@ -1,12 +1,16 @@
-"""Lift one image-level stick-breaking decision onto its entire token sequence."""
+"""Lift an image-level halting decision onto its entire token sequence."""
 
 from dataclasses import replace
 
+import torch
 import torch.nn.functional as F
 from torch import Tensor
 
 from emperor.halting import (
     HaltingHiddenStateModeOptions,
+    HaltingStateBase,
+    SoftHalting,
+    SoftHaltingState,
     StickBreaking,
     StickBreakingState,
 )
@@ -15,20 +19,39 @@ from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 
 
 class SequenceHalting:
-    def __init__(self, model: StickBreaking | None):
+    def __init__(self, model: StickBreaking | SoftHalting | None):
         self.model = model
-        self.state: StickBreakingState | None = None
+        self.state: HaltingStateBase | None = None
         self.accumulated: Tensor | None = None
+        self._soft_raw: Tensor | None = None
+        self._soft_output: Tensor | None = None
+
+    def gather_rows(self, parents: Tensor, usable: Tensor) -> None:
+        self.state = _NeuronHaltingLifecycle.gather_state_rows(
+            self.state, parents, usable
+        )
+        if self.accumulated is not None:
+            self.accumulated = self.accumulated.index_select(0, parents)
+        if self._soft_raw is not None:
+            assert self._soft_output is not None
+            self._soft_raw = self._soft_raw.index_select(0, parents)
+            self._soft_output = self._soft_output.index_select(0, parents)
 
     def update(self, tokens: SequenceTokens, active: Tensor) -> SequenceTokens:
         if self.model is None or not active.any():
             return tokens
         summary = tokens.summary()
-        prior_mass = (
-            self.state.accumulated_halt_probabilities if self.state is not None else 0
-        )
+        previous = self.state
         self.state, _ = _NeuronHaltingLifecycle.update(
-            self.model, self.state, summary, summary, active
+            self.model, previous, summary, summary, active
+        )
+        if isinstance(self.state, SoftHaltingState):
+            return self._update_soft(tokens, self.state, active)
+        assert isinstance(self.state, StickBreakingState)
+        prior_mass = (
+            previous.accumulated_halt_probabilities
+            if isinstance(previous, StickBreakingState)
+            else 0
         )
         mass = (self.state.accumulated_halt_probabilities - prior_mass).masked_fill(
             ~active, 0
@@ -44,19 +67,65 @@ class SequenceHalting:
             return replace(tokens, hidden=hidden)
         return tokens
 
+    def _update_soft(
+        self, tokens: SequenceTokens, state: SoftHaltingState, active: Tensor
+    ) -> SequenceTokens:
+        # Soft halting scores the previous visit before advancing to the next one.
+        if self._soft_raw is None:
+            self._soft_raw = self._soft_output = tokens.hidden
+            self.accumulated = torch.zeros_like(tokens.hidden)
+            return tokens
+        assert self._soft_output is not None and self.accumulated is not None
+        assert self.model is not None
+        width = tokens.hidden.size(1)
+        previous_raw = F.pad(self._soft_raw, (0, 0, 0, width - self._soft_raw.size(1)))
+        previous_output = F.pad(
+            self._soft_output, (0, 0, 0, width - self._soft_output.size(1))
+        )
+        accumulated = F.pad(
+            self.accumulated, (0, 0, 0, width - self.accumulated.size(1))
+        )
+        mass = state.halt_probability.masked_fill(~active, 0)
+        self.accumulated = accumulated + previous_raw * mass[:, None, None]
+        continuing = (active & ~state.halt_mask)[:, None, None]
+        output = (
+            self.accumulated
+            + state.continuation_probability[:, None, None] * tokens.hidden
+        )
+        self._soft_raw = torch.where(continuing, tokens.hidden, previous_raw)
+        self._soft_output = torch.where(
+            continuing, output.type_as(previous_output), previous_output
+        )
+        if self.model.hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:
+            return replace(
+                tokens,
+                hidden=self._soft_output.where(active[:, None, None], tokens.hidden),
+            )
+        return tokens
+
     def halt_mask(self, tokens: SequenceTokens) -> Tensor:
         return _NeuronHaltingLifecycle.halt_mask_tensor(
             self.state, tokens.hidden.size(0), tokens.hidden.device
         )
 
     def finish(
-        self, tokens: SequenceTokens, raw: SequenceTokens, escaped: Tensor
+        self,
+        tokens: SequenceTokens,
+        raw: SequenceTokens,
+        escaped: Tensor,
+        beam_path_probabilities: Tensor | None = None,
     ) -> tuple[SequenceTokens, Tensor | None]:
         if self.state is None:
             return tokens, None
+        assert self.model is not None
         _, ponder = _NeuronHaltingLifecycle.finalize(
-            self.model, self.state, raw.summary(), None
+            self.model, self.state, raw.summary(), beam_path_probabilities
         )
+        if isinstance(self.state, SoftHaltingState):
+            assert self._soft_output is not None
+            hidden = tokens.hidden.where(escaped[:, None, None], self._soft_output)
+            return replace(tokens, hidden=hidden), ponder
+        assert isinstance(self.state, StickBreakingState)
         remaining = (1 - self.state.accumulated_halt_probabilities).masked_fill(
             self.state.halt_mask, 0
         )
