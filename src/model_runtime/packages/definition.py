@@ -168,7 +168,10 @@ class ModelPackage:
     ) -> Any:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
-            from emperor.experiments.classifier import MASKED_IMAGE_TASK_FIELDS
+            from emperor.experiments.classifier import (
+                MASKED_IMAGE_TASK_FIELDS,
+                MIXED_IMAGE_HEAD_FIELDS,
+            )
 
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
             # Task-specific readout and masking settings are separate from the backbone.
@@ -179,6 +182,7 @@ class ModelPackage:
                     "output_weight_mixture_scorer_num_layers",
                     "mixed_image_sources",
                     *MASKED_IMAGE_TASK_FIELDS,
+                    *MIXED_IMAGE_HEAD_FIELDS,
                 )
                 if key.upper() in self.runtime_defaults_spec.supported_keys
             }
@@ -284,7 +288,10 @@ class ModelPackage:
             kwargs["experiment_task"] = task
             task_fields = MASKED_IMAGE_TASK_FIELDS
         elif issubclass(selected_dataset, MixedImageClassification):
+            from emperor.experiments.classifier import MIXED_IMAGE_HEAD_FIELDS
+
             self.resolve_experiment_task(ExperimentTask.MIXED_IMAGE_CLASSIFICATION)
+            task_fields = MIXED_IMAGE_HEAD_FIELDS
         if task_fields:
             kwargs["config_overrides"] = {
                 **{

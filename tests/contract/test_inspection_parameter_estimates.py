@@ -224,7 +224,14 @@ def test_dataset_effective_preflight_rejects_before_model_allocation(
 
 @pytest.mark.parametrize(
     ("task", "dataset", "head_prefix"),
-    (("masked-image-pretraining", "Cifar10", "reconstruction_head"),),
+    (
+        ("masked-image-pretraining", "Cifar10", "reconstruction_head"),
+        (
+            "mixed-image-classification",
+            "MixedImageClassification",
+            "mixed_image_head",
+        ),
+    ),
 )
 @pytest.mark.parametrize(
     ("field", "value", "error"),

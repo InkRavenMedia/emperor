@@ -1,8 +1,10 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch
 from torch import nn
+from torch.nn.functional import cross_entropy
 
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
@@ -11,10 +13,13 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductDynamicWeightConfig,
     WeightNormalizationOptions,
 )
-from emperor.datasets.image.classification import Cifar10
+from emperor.datasets.image.classification import Cifar10, MixedImageClassification
 from emperor.experiments import ExperimentTask
 from emperor.experiments.classifier import ImageHeadOptions
+from model_runtime.runs.experiment import ExperimentBase
 from models.catalog import model_package
+from models.inspection_cli import run_inspection
+from models.project_cli.main import run_experiment
 from tests.model_packages.test_soft_moe_cli import cli_values
 
 _RECONSTRUCTION_ARGUMENTS = """
@@ -164,3 +169,71 @@ def test_native_reconstruction_rejects_grouping_that_could_mix_images(
             config_overrides=overrides,
         )
         package.build_model(configuration)
+
+
+def test_native_mixed_head_uses_config_through_inspection_cli_and_saved_replay(
+    capsys, monkeypatch, tmp_path
+):
+    torch.manual_seed(29)
+    payload = _adaptive_config("ROWS", 2)
+    args = """
+        --model-type vit --model expert_linear_adaptive --preset baseline
+        --experiment-task mixed-image-classification --datasets mixed-image-classification
+        --hidden-dim 8 --attn-num-heads 2 --image-patch-size 16 --stack-num-layers 1
+        --mixed-image-sources mnist,cifar10 --mixed-image-head-option ADAPTIVE_LINEAR
+        --mixed-image-head-bias-generator-depth 1
+    """.split()
+    args += ["--mixed-image-head-adaptive-config", json.dumps(payload)]
+    assert run_inspection([*args, "--format", "json"]) == 0
+    graph = json.loads(capsys.readouterr().out)
+    nodes = {node["path"]: node["typeName"] for node in graph["nodes"]}
+    assert (
+        nodes["encoder.output.adaptive_behaviour.weight_model"]
+        == "OuterProductDynamicWeight"
+    )
+    assert (
+        nodes["encoder.output.adaptive_behaviour.bias_model"] == "GeneratorDynamicBias"
+    )
+    assert nodes["encoder.output.adaptive_behaviour.grouper"] == "MeanGrouper"
+
+    monkeypatch.chdir(tmp_path)
+    models = []
+
+    def stub_trainer(_experiment, _state, runtime, _started):
+        models.append(runtime.model)
+        return SimpleNamespace(callback_metrics={})
+
+    monkeypatch.setattr(ExperimentBase, "_build_training_trainer", stub_trainer)
+    monkeypatch.setattr(ExperimentBase, "_fit_and_test_training", lambda *_args: None)
+    assert run_experiment(args) == 0
+
+    (receipt,) = (tmp_path / "logs").rglob("result.json")
+    params = json.loads(receipt.read_text())["params"]
+    assert json.loads(params["MIXED_IMAGE_HEAD_ADAPTIVE_CONFIG"]) == payload
+    (model,) = models
+    head = model.encoder.output
+    assert (head.input_dim, head.output_dim) == (8, 12)
+    assert (
+        head.adaptive_behaviour.grouping_config.scope
+        is AdaptiveParameterGroupingScopeOptions.ROWS
+    )
+    contexts = []
+    with head.adaptive_behaviour.weight_model.register_forward_pre_hook(
+        lambda _module, args: contexts.append(args[1].detach())
+    ):
+        output = model.eval()(torch.randn(3, 3, 32, 32))
+    logits = output[0] if isinstance(output, tuple) else output
+    assert logits.shape == (3, 12) and logits.isfinite().all()
+    assert len(contexts) == 1 and contexts[0].shape == (2, 8)
+    loss = cross_entropy(logits[:, :2], torch.tensor([0, 1, 0])) + cross_entropy(
+        logits[:, 2:], torch.tensor([2, 7, 4])
+    )
+    loss.backward()
+    _assert_finite_generator_gradients(head)
+
+    package = model_package("vit/expert_linear_adaptive")
+    restored = package.build_configuration(
+        dataset=MixedImageClassification,
+        config_overrides=package.runtime_defaults_spec.parse_overrides(params),
+    )
+    package.build_model(restored).load_state_dict(model.state_dict(), strict=True)
