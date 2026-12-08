@@ -22,6 +22,7 @@ from lightning.pytorch.loggers import TensorBoardLogger
 
 from emperor.experiments import ExperimentTask
 from emperor.monitoring import MonitorOption
+from emperor.neuron import NeuronClusterOptimizerSyncCallback
 from model_runtime.packages import ModelIdentity, ModelPackage
 from model_runtime.runs import (
     DEFAULT_CHECKPOINT_ADMISSION_POLICY,
@@ -204,6 +205,36 @@ class RunsExecutionTests(unittest.TestCase):
         _Trainer.instances.clear()
         _Logger.instances.clear()
         _ReservationConsumingLogger.instances.clear()
+
+    def test_vit_training_syncs_optimizers_only_for_clustered_models(self) -> None:
+        package = model_package("vit/linear")
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+                plan = plan_runs(
+                    package,
+                    RunRequest(
+                        presets=("baseline",),
+                        datasets=("Mnist",),
+                        overrides={
+                            "cluster_flag": enabled,
+                            "image_patch_size": 14,
+                            "stack_num_layers": 1,
+                        },
+                    ),
+                )
+                artifacts = FilesystemRunArtifacts(root=Path(tmp) / "logs")
+                with (
+                    patch("model_runtime.runs.experiment.Trainer", _Trainer),
+                    patch("model_runtime.runs.experiment.TensorBoardLogger", _Logger),
+                ):
+                    execute_runs(package, plan, artifacts=artifacts)
+                self.assertEqual(
+                    sum(
+                        isinstance(callback, NeuronClusterOptimizerSyncCallback)
+                        for callback in _Trainer.instances[-1].callbacks
+                    ),
+                    int(enabled),
+                )
 
     def test_filesystem_execution_consumes_exact_reserved_logger_versions(
         self,

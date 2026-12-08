@@ -5,9 +5,13 @@ from __future__ import annotations
 from typing import Any, Literal, NotRequired, TypedDict
 
 from lightning.pytorch.callbacks import Callback, ModelCheckpoint
+from torch import nn
 
+from emperor.experiments import ExperimentTask
+from emperor.neuron import NeuronCluster, NeuronClusterOptimizerSyncCallback
 from model_runtime.packages import RuntimeDefaultsSpec
 from model_runtime.packages.metric_direction import MetricDirection
+from model_runtime.runs._terminal_checkpoint import MixedImageBundleCheckpointCheck
 
 
 class TrainerSettings(TypedDict):
@@ -66,3 +70,27 @@ def trainer_arguments(
         if value is not None:
             trainer_args[clean_key] = value
     return trainer_args
+
+
+def extend_fit_callbacks(
+    callbacks: list[Callback],
+    model: object,
+    task: ExperimentTask,
+    *,
+    resuming: bool,
+) -> None:
+    """Add callbacks that depend on the built model or resumed task."""
+    if (
+        isinstance(model, nn.Module)
+        and not any(
+            isinstance(callback, NeuronClusterOptimizerSyncCallback)
+            for callback in callbacks
+        )
+        and any(isinstance(module, NeuronCluster) for module in model.modules())
+    ):
+        callbacks.append(NeuronClusterOptimizerSyncCallback())
+    if resuming and task in (
+        ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+        ExperimentTask.MASKED_IMAGE_PRETRAINING,
+    ):
+        callbacks.append(MixedImageBundleCheckpointCheck())
