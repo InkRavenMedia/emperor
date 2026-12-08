@@ -91,7 +91,10 @@ from model_runtime.packages.metric_direction import MetricDirection
 from models import _component_defaults, _recurrent_compression
 from models._adaptive_parameters import BiasOption
 from models._cluster_config import declare_cluster_defaults
-from models._image_head_defaults import declare_reconstruction_head_defaults
+from models._image_head_defaults import (
+    declare_mixed_image_head_defaults,
+    declare_reconstruction_head_defaults,
+)
 from models._image_patches import ImagePatchEmbedding
 from models.mlp_mixer._settings import ImageReadout
 
@@ -1907,6 +1910,7 @@ _recurrent_compression.declare_sequence_options(globals())
 
 _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
+declare_mixed_image_head_defaults(globals(), _mixed_output)
 
 _masked_image = Section(("Masked Image Pretraining",))
 MASK_RATIO: Annotated[float, _masked_image] = 0.5

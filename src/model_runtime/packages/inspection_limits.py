@@ -39,12 +39,14 @@ _FIELD_MAXIMUM_RULES: tuple[
         (
             "RECONSTRUCTION_HEAD_MATRIX_SCORER_DEPTH",
             "RECONSTRUCTION_HEAD_BIAS_GENERATOR_DEPTH",
+            "MIXED_IMAGE_HEAD_MATRIX_SCORER_DEPTH",
+            "MIXED_IMAGE_HEAD_BIAS_GENERATOR_DEPTH",
         ),
         "maximum_layer_count",
         None,
     ),
     (
-        "RECONSTRUCTION_HEAD_BANK_SIZE",
+        ("RECONSTRUCTION_HEAD_BANK_SIZE", "MIXED_IMAGE_HEAD_BANK_SIZE"),
         "maximum_expert_count",
         None,
     ),
