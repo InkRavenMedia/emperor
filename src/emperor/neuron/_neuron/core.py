@@ -8,7 +8,10 @@ from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._terminal.core import RouteObserver
 from emperor.nn import Module
-from emperor.transformer import TransformerEncoderLayerState
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 if TYPE_CHECKING:
     from emperor.neuron._config import NeuronConfig
@@ -120,9 +123,16 @@ class Neuron(Module):
         )
 
     def forward(
-        self, input: Tensor | TransformerEncoderLayerState
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor] | TransformerEncoderLayerState:
-        if isinstance(input, TransformerEncoderLayerState):
+        self,
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+    ) -> (
+        tuple[Tensor, Tensor, Tensor, Tensor]
+        | TransformerEncoderLayerState
+        | TransformerDecoderLayerState
+    ):
+        if isinstance(
+            input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
+        ):
             return self.process_sequence(input)
         signal = self.process_signal_state(input)
         probabilities, selected_neurons, auxiliary_loss = self.route_signal(
@@ -156,8 +166,8 @@ class Neuron(Module):
         return self.__inject_coordinate_embedding(input)
 
     def process_sequence(
-        self, state: TransformerEncoderLayerState
-    ) -> TransformerEncoderLayerState:
+        self, state: TransformerEncoderLayerState | TransformerDecoderLayerState
+    ) -> TransformerEncoderLayerState | TransformerDecoderLayerState:
         """Run one visit, with fresh inner halting, residual and loss state."""
         if self.training:
             self.batch_counter += 1
@@ -172,7 +182,12 @@ class Neuron(Module):
             result = self.nucleus(local)
         else:
             result = self.sequence_compressor(self.nucleus, local)
-        hidden = self.axons.process_sequence(result.hidden, result.key_padding_mask)
+        padding_mask = (
+            result.target_key_padding_mask
+            if isinstance(result, TransformerDecoderLayerState)
+            else result.key_padding_mask
+        )
+        hidden = self.axons.process_sequence(result.hidden, padding_mask)
         loss = result.loss
         if state.loss is not None:
             loss = state.loss if loss is None else state.loss + loss

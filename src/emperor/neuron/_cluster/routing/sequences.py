@@ -19,12 +19,15 @@ from emperor.neuron._cluster.routing.state import (
 )
 from emperor.neuron._options import NeuronSequenceRoutingOptions
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
-    from emperor.transformer import TransformerEncoderLayerState
 
 
 @dataclass
@@ -50,36 +53,57 @@ class SequenceRouting:
 
     def run(
         self,
-        state: TransformerEncoderLayerState,
+        state: TransformerEncoderLayerState | TransformerDecoderLayerState,
         return_trace: bool,
         context: _NeuronClusterForwardContext,
-    ) -> tuple[TransformerEncoderLayerState, list[NeuronClusterTraceStep]]:
+    ) -> tuple[
+        TransformerEncoderLayerState | TransformerDecoderLayerState,
+        list[NeuronClusterTraceStep],
+    ]:
         if state.hidden.ndim != 3 or state.hidden.shape[-1] != self.owner.input_dim:
             raise ValueError(
                 "Sequence routing requires [batch, tokens, cluster input_dim]."
             )
-        if (
+        sequential = (
             self.owner.cfg.sequence_routing_mode
             is NeuronSequenceRoutingOptions.SEQUENTIAL
-        ):
-            return self._sequential(state, return_trace, context)
-        return self._learned(state, return_trace, context)
+        )
+        if isinstance(state, TransformerDecoderLayerState):
+            neuron = self.owner.cfg.neuron_config
+            if (
+                not sequential
+                or neuron.sequence_compression_config is not None
+                or neuron.sequence_residual_config is not None
+                or neuron.axons_config.memory_config is not None
+            ):
+                raise ValueError(
+                    "Decoder cluster routing requires fixed sequential visits with "
+                    "whole-sequence compression, residuals and axon memory disabled."
+                )
+        elif not sequential:
+            return self._learned(state, return_trace, context)
+        return self._sequential(state, return_trace, context)
 
     def _sequential(
         self,
-        state: TransformerEncoderLayerState,
+        state: TransformerEncoderLayerState | TransformerDecoderLayerState,
         return_trace: bool,
         context: _NeuronClusterForwardContext,
-    ) -> tuple[TransformerEncoderLayerState, list[NeuronClusterTraceStep]]:
-        history = [SequenceTokens.from_state(state)] if self.history_enabled else []
+    ) -> tuple[
+        TransformerEncoderLayerState | TransformerDecoderLayerState,
+        list[NeuronClusterTraceStep],
+    ]:
+        history = []
+        if self.history_enabled and isinstance(state, TransformerEncoderLayerState):
+            history.append(SequenceTokens.from_state(state))
         steps = []
         names = sorted(self.owner.cluster, key=self.topology.parse_neuron_name)
         for name in names:
             context.called_neuron_names.add(name)
             neuron = self.owner.cluster[name]
-            result = neuron(state)
-            state = read_sequence_history(neuron, result, history)
-            if self.history_enabled:
+            state = neuron(state)
+            if self.history_enabled and isinstance(state, TransformerEncoderLayerState):
+                state = read_sequence_history(neuron, state, history)
                 history.append(SequenceTokens.from_state(state))
             if return_trace:
                 coords = self.topology.parse_neuron_name(name)
