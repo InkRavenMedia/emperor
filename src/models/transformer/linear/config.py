@@ -65,6 +65,7 @@ from model_runtime.packages.runtime_values import (
     positive_runtime_fields,
 )
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models._cluster_config import declare_cluster_defaults
 
 _general = Section(("Global",))
 BATCH_SIZE: Annotated[int, _general] = 64
@@ -1057,3 +1058,5 @@ DECODER_SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_compression_options(globals())
+
+declare_cluster_defaults(globals())

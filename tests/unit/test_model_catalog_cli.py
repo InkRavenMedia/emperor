@@ -93,7 +93,6 @@ class TestModelCatalogDiscovery(unittest.TestCase):
                 "gpt",
                 "linears",
                 "mlp_mixer",
-                "neuron",
                 "parametric",
                 "transformer",
                 "vit",
@@ -138,6 +137,7 @@ class TestModelCatalogDiscovery(unittest.TestCase):
             "neuron_linear",
             "transformer_encoder/vit_linear",
             "models.linears.linear",
+            "vit/expert_linear_adaptive_cluster",
         ):
             with self.subTest(identity=identity):
                 self.assertIsNone(model_package(identity))
@@ -166,7 +166,6 @@ class TestModelCatalogCli(unittest.TestCase):
                 "gpt",
                 "linears",
                 "mlp_mixer",
-                "neuron",
                 "parametric",
                 "transformer",
                 "vit",
@@ -268,20 +267,12 @@ class TestModelCatalogCli(unittest.TestCase):
             ],
         )
 
-    def test_list_for_neuron_model_type_prints_canonical_identities(self):
+    def test_list_for_retired_neuron_model_type_fails(self):
         completed = self.run_catalog("--list", "--model-type", "neuron")
 
-        self.assertEqual(completed.returncode, 0)
-        self.assertEqual(completed.stderr, "")
-        self.assertEqual(
-            completed.stdout.splitlines(),
-            [
-                "neuron/linear",
-                "neuron/linear_adaptive",
-                "neuron/expert_linear",
-                "neuron/expert_linear_adaptive",
-            ],
-        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout, "")
+        self.assertIn("Unknown model type: --model-type neuron", completed.stderr)
 
     def test_list_for_unknown_model_type_fails(self):
         completed = self.run_catalog("--list", "--model-type", "missing")
@@ -314,6 +305,8 @@ class TestConfigOverrideCli(unittest.TestCase):
                 "layer-controller",
                 "halting",
                 "memory",
+                "sampler",
+                "neuron_cluster",
             ],
         )
 
@@ -330,6 +323,8 @@ class TestConfigOverrideCli(unittest.TestCase):
                 "layer-controller",
                 "halting",
                 "memory",
+                "sampler",
+                "neuron_cluster",
             ],
         )
 
@@ -378,7 +373,6 @@ class TestProjectCatalogCli(unittest.TestCase):
                 "  --model-type gpt",
                 "  --model-type linears",
                 "  --model-type mlp_mixer",
-                "  --model-type neuron",
                 "  --model-type parametric",
                 "  --model-type transformer",
                 "  --model-type vit",
@@ -443,19 +437,7 @@ class TestProjectCatalogCli(unittest.TestCase):
             "  --model-type transformer --model expert_linear_adaptive",
             completed.stdout,
         )
-        self.assertIn("  --model-type neuron --model linear", completed.stdout)
-        self.assertIn(
-            "  --model-type neuron --model linear_adaptive",
-            completed.stdout,
-        )
-        self.assertIn(
-            "  --model-type neuron --model expert_linear",
-            completed.stdout,
-        )
-        self.assertIn(
-            "  --model-type neuron --model expert_linear_adaptive",
-            completed.stdout,
-        )
+        self.assertNotIn("  --model-type neuron", completed.stdout)
 
     def test_list_models_for_model_type_prints_copyable_model_flags(self):
         completed = self.run_experiment("--model-type", "linears", "--list-models")
@@ -516,6 +498,30 @@ class TestProjectCatalogCli(unittest.TestCase):
                 "  --model expert_linear",
                 "  --model expert_linear_adaptive",
             ],
+        )
+
+    def test_expert_vit_exposes_clustering_under_the_canonical_package(self):
+        completed = self.run_experiment(
+            "--model-type", "vit", "--model", "expert_linear_adaptive", "--list-config"
+        )
+
+        self.assertEqual(completed.returncode, 0)
+        self.assertRegex(completed.stdout, r"--cluster-flag\s+False")
+        self.assertIn("--cluster-x-axis-total-neurons", completed.stdout)
+
+    def test_experiment_rejects_the_removed_cluster_package(self):
+        completed = self.run_experiment(
+            "--model-type",
+            "vit",
+            "--model",
+            "expert_linear_adaptive_cluster",
+            "--list-config",
+        )
+
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn(
+            "unknown model '--model-type vit --model expert_linear_adaptive_cluster'",
+            completed.stdout,
         )
 
     def test_list_models_for_gpt_model_type_prints_backend_flags(self):
@@ -592,26 +598,11 @@ class TestProjectCatalogCli(unittest.TestCase):
             ],
         )
 
-    def test_list_models_for_neuron_model_type_prints_backend_flags(self):
+    def test_run_rejects_retired_neuron_model_type(self):
         completed = self.run_experiment("--model-type", "neuron", "--list-models")
 
-        self.assertEqual(completed.returncode, 0)
-        self.assertEqual(completed.stderr, "")
-        self.assertEqual(
-            completed.stdout.splitlines(),
-            [
-                (
-                    "Usage: mise run experiment -- --model-type neuron "
-                    "--model <name> [options]"
-                ),
-                "",
-                "Available models for --model-type neuron:",
-                "  --model linear",
-                "  --model linear_adaptive",
-                "  --model expert_linear",
-                "  --model expert_linear_adaptive",
-            ],
-        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("unknown model type '--model-type neuron'", completed.stdout)
 
     def test_list_datasets_for_model_prints_copyable_lowercase_dataset_flags(self):
         completed = self.run_experiment(
@@ -666,6 +657,8 @@ class TestProjectCatalogCli(unittest.TestCase):
                 "  --monitors layer-controller",
                 "  --monitors halting",
                 "  --monitors memory",
+                "  --monitors sampler",
+                "  --monitors neuron_cluster",
             ],
         )
 

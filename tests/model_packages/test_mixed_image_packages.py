@@ -34,7 +34,7 @@ def test_mixed_support_matches_the_existing_image_catalog():
         for package in discover_model_packages()
         if ExperimentTask.MIXED_IMAGE_CLASSIFICATION in package.dataset_metadata
     }
-    assert len(_IMAGE_PACKAGES) == 20
+    assert len(_IMAGE_PACKAGES) == 15
     assert actual == set(_IMAGE_PACKAGES)
 
 
@@ -62,8 +62,14 @@ def test_mixed_head_keeps_native_preset_locks():
         )
 
 
-@pytest.mark.parametrize("name", _IMAGE_PACKAGES)
-def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name):
+@pytest.mark.parametrize(
+    ("name", "clustered"),
+    [
+        *((name, False) for name in _IMAGE_PACKAGES),
+        ("vit/expert_linear_adaptive", True),
+    ],
+)
+def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name, clustered):
     package = model_package(name)
     metadata = package_metadata_to_wire(package)
     group = next(
@@ -72,16 +78,16 @@ def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name):
         if group["experiment_task"] == _MIXED_TASK
     )
     datasets = group["datasets"]
-    if name == "vit/expert_linear_adaptive_cluster":
+    if name == "vit/expert_linear_adaptive":
         assert [entry["name"] for entry in datasets] == [
-            "MixedImageClassificationExtended",
             "MixedImageClassification",
+            "MixedImageClassificationExtended",
         ]
-        assert (datasets[0]["input_dim"], datasets[0]["output_dim"]) == (
+        assert (datasets[1]["input_dim"], datasets[1]["output_dim"]) == (
             3 * 32 * 32,
             1007,
         )
-        dataset = datasets[1]
+        dataset = datasets[0]
     else:
         (dataset,) = datasets
     assert (dataset["name"], dataset["input_dim"], dataset["output_dim"]) == (
@@ -89,10 +95,16 @@ def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name):
         3 * 32 * 32,
         105,
     )
+    arguments = [
+        "--experiment-task",
+        _MIXED_TASK,
+        "--output-weight-mixture-num-experts",
+        "3",
+    ]
+    if clustered:
+        arguments.extend(["--cluster-flag", "true"])
     cli = cli_values(
-        package,
-        ["--experiment-task", _MIXED_TASK, "--output-weight-mixture-num-experts", "3"],
-        preset=package.preset_name(package.default_preset),
+        package, arguments, preset=package.preset_name(package.default_preset)
     )
     torch.manual_seed(29)
     configuration = package.build_configuration(

@@ -26,7 +26,7 @@ function renderOrchestration(input: Input) {
 function graph(
   model: string,
   preset = "baseline",
-  modelType = "neuron",
+  modelType = "linears",
 ): InspectResponse {
   return {
     modelType,

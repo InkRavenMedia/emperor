@@ -7,14 +7,8 @@ import pytest
 from models.linears.linear_adaptive.runtime_defaults import (
     runtime_from_flat as linears_runtime_from_flat,
 )
-from models.neuron.linear_adaptive._hidden.runtime_defaults import (
-    runtime_from_flat as neuron_runtime_from_flat,
-)
 
-_RUNTIME_CASES = (
-    (linears_runtime_from_flat, "models.linears.linear_adaptive"),
-    (neuron_runtime_from_flat, "models.neuron.linear_adaptive._hidden"),
-)
+_RUNTIME_CASES = ((linears_runtime_from_flat, "models.linears.linear_adaptive"),)
 
 
 @pytest.mark.parametrize("runtime_from_flat,package_name", _RUNTIME_CASES)
@@ -33,7 +27,7 @@ def test_generator_depth_requires_an_integer_at_the_runtime_boundary(
 @pytest.mark.parametrize(
     ("runtime_from_flat", "package_name"),
     _RUNTIME_CASES,
-    ids=("linears", "neuron-hidden"),
+    ids=("linears",),
 )
 @pytest.mark.parametrize(
     ("overrides", "first_error"),

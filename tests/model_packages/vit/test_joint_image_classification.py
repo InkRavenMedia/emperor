@@ -26,18 +26,21 @@ VARIANTS = (
     "linear_adaptive",
     "expert_linear",
     "expert_linear_adaptive",
-    "expert_linear_adaptive_cluster",
 )
+ENCODERS = [
+    *((variant, False) for variant in VARIANTS),
+    ("expert_linear_adaptive", True),
+]
 SMALL_MODEL = {"image_patch_size": 16, "stack_num_layers": 1}
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.parametrize(("variant", "clustered"), ENCODERS)
 @pytest.mark.parametrize(
     ("embedding", "patch_type"),
     [("linear", PatchEmbeddingLinear), ("cnn", PatchEmbeddingConv)],
 )
 def test_overlapping_patch_embeddings_reach_the_joint_encoder(
-    variant, embedding, patch_type
+    variant, clustered, embedding, patch_type
 ):
     package = model_package(f"vit/{variant}")
     options = cli_values(
@@ -55,6 +58,8 @@ def test_overlapping_patch_embeddings_reach_the_joint_encoder(
             "4",
             "--stack-num-layers",
             "1",
+            "--cluster-flag",
+            str(clustered).lower(),
         ],
     )
     config = package.build_configuration(
@@ -257,12 +262,13 @@ def test_encoder_auxiliary_loss_reaches_backward(monkeypatch):
 
 
 @pytest.mark.training
-@pytest.mark.parametrize("variant", VARIANTS)
-def test_head_selection_and_optimizer_isolation(variant):
+@pytest.mark.parametrize(("variant", "clustered"), ENCODERS)
+def test_head_selection_and_optimizer_isolation(variant, clustered):
     torch.manual_seed(13)
     package = model_package(f"vit/{variant}")
     config = package.build_configuration(
-        dataset=JointImageClassificationWithSVHN, config_overrides=SMALL_MODEL
+        dataset=JointImageClassificationWithSVHN,
+        config_overrides={**SMALL_MODEL, "cluster_flag": clustered},
     )
     model = package.build_model(config)
     optimizer = model.configure_optimizers()

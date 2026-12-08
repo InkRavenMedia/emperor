@@ -15,6 +15,7 @@ from models._adaptive_grouping import (
     apply_declared_grouping_options,
     grouping_keys,
 )
+from models._cluster_config import pop_optional_cluster_options
 from models._flat_updates import (
     pop_updates as _pop_updates,
 )
@@ -157,7 +158,9 @@ def expert_linear_adaptive_builder_kwargs_from_flat(
     }
     kwargs = dict(flat_kwargs)
     consumed: set[str] = set()
+    cluster_options = pop_optional_cluster_options(kwargs, config_module)
     builder_kwargs = _top_level_kwargs(kwargs, consumed)
+    builder_kwargs["cluster_options"] = cluster_options
     builder_kwargs.update(_vit_builder_kwargs(kwargs, config_module, consumed))
     builder_kwargs.update(
         _expert_adaptive_builder_kwargs(kwargs, config_module, consumed)
@@ -1331,6 +1334,7 @@ def _attention_options_from_kwargs(
         **_updates(
             kwargs,
             {
+                "attention_head_experts_flag": "head_experts_flag",
                 "attention_soft_moe_config": "attention_soft_moe_config",
                 "attn_num_heads": "num_heads",
                 "attn_num_layers": "num_layers",
@@ -1560,6 +1564,7 @@ _POSITIONAL_EMBEDDING_FLAT_KEYS = frozenset(
 )
 _ATTENTION_FLAT_KEYS = frozenset(
     {
+        "attention_head_experts_flag",
         "attention_soft_moe_config",
         "attn_num_heads",
         "attn_num_layers",

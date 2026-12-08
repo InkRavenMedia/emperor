@@ -48,10 +48,6 @@ RECURRENT_MODEL_PACKAGES = frozenset(
         "mlp_mixer/expert_linear_adaptive",
         "mlp_mixer/linear",
         "mlp_mixer/linear_adaptive",
-        "neuron/expert_linear",
-        "neuron/expert_linear_adaptive",
-        "neuron/linear",
-        "neuron/linear_adaptive",
         "parametric/parametric_generator",
         "parametric/parametric_matrix",
         "parametric/parametric_vector",
@@ -61,7 +57,6 @@ RECURRENT_MODEL_PACKAGES = frozenset(
         "transformer/linear_adaptive",
         "vit/expert_linear",
         "vit/expert_linear_adaptive",
-        "vit/expert_linear_adaptive_cluster",
         "vit/linear",
         "vit/linear_adaptive",
     }
@@ -508,7 +503,7 @@ class TestRecurrentRuntimeControlScope(unittest.TestCase):
             "gpt/expert_linear_adaptive",
             "bert/expert_linear_adaptive",
             "vit/expert_linear_adaptive",
-            "vit/expert_linear_adaptive_cluster",
+            "vit/linear_adaptive",
             "mlp_mixer/expert_linear_adaptive",
         }
 

@@ -17,19 +17,21 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.sampler import SamplerModel
+from models._cluster_tensor import _TensorNucleus, _TensorNucleusConfig
 from models.catalog import model_package
+from tests.model_packages.test_neuron_terminal_routing_tree_runtime import (
+    CLUSTER_PACKAGES,
+)
 
 PACKAGES = (
     "experts/linear",
     "experts/linear_adaptive",
+    "linears/linear",
+    "linears/linear_adaptive",
     "mlp_mixer/linear",
     "mlp_mixer/expert_linear",
     "mlp_mixer/linear_adaptive",
     "mlp_mixer/expert_linear_adaptive",
-    "neuron/linear",
-    "neuron/expert_linear",
-    "neuron/linear_adaptive",
-    "neuron/expert_linear_adaptive",
     "parametric/parametric_matrix",
     "parametric/parametric_generator",
     "parametric/parametric_vector",
@@ -82,8 +84,6 @@ def test_missing_stage_names_identify_the_package_role(name):
     config = package.build_configuration()
     if name.startswith("mlp_mixer"):
         fields = ("patch_config", "encoder_config", "output_config")
-    elif name.startswith("neuron"):
-        fields = ("input_model_config", "neuron_cluster_config", "output_model_config")
     else:
         fields = ("input_model_config", "model_config", "output_model_config")
     for field in fields:
@@ -102,8 +102,6 @@ def test_missing_stage_names_identify_the_package_role(name):
     "name",
     [
         "experts/linear_adaptive",
-        "neuron/expert_linear_adaptive",
-        "neuron/linear_adaptive",
     ],
 )
 def test_selecting_a_dense_bias_bank_does_not_construct_a_sampler(name):
@@ -126,42 +124,35 @@ def test_selecting_a_dense_bias_bank_does_not_construct_a_sampler(name):
     assert not any(isinstance(module, SamplerModel) for module in input_model.modules())
 
 
-@pytest.mark.parametrize(
-    "name", [name for name in PACKAGES if name.startswith("neuron/")]
-)
-def test_hidden_block_state_uses_custom_forward_and_torch_hooks(name):
-    owner = import_module(f"models.{name.replace('/', '.')}._hidden_block")
-
-    class CustomAdapter(owner.HiddenBlockAdapter):
+def test_tensor_nucleus_uses_custom_forward_and_torch_hooks():
+    class CustomAdapter(_TensorNucleus):
         def forward(self, inputs):
             return 2 * inputs
 
         def get_auxiliary_loss(self):
             return self.penalty
 
-    cfg = owner.HiddenBlockConfig(
+    cfg = _TensorNucleusConfig(
         input_dim=2, output_dim=2, model_config=LinearLayerConfig(bias_flag=True)
     )
     adapter = CustomAdapter(cfg)
     adapter.penalty = torch.nn.Parameter(torch.tensor(0.0))
     inputs = torch.ones(1, 2)
     with adapter.register_forward_hook(lambda _module, _args, output: output + 1):
-        state = adapter.forward_state(inputs)
+        state = LayerState.run_tensor_module(adapter, inputs)
     assert isinstance(state, LayerState)
     torch.testing.assert_close(state.hidden, 2 * inputs + 1)
     assert state.loss is adapter.penalty
 
 
-@pytest.mark.parametrize(
-    "name", [name for name in PACKAGES if name.startswith("neuron/")]
-)
+@pytest.mark.parametrize("name", CLUSTER_PACKAGES)
 def test_hidden_block_and_nucleus_hooks_receive_tensors_during_loss_collection(name):
     package = model_package(name)
     config = package.build_configuration(
-        config_overrides={"hidden_dim": 4, "stack_num_layers": 1}
+        config_overrides={"cluster_flag": True, "hidden_dim": 4, "stack_num_layers": 1}
     )
     model = package.build_model(config).eval()
-    neuron = next(iter(model.neuron_cluster.cluster.values()))
+    neuron = next(iter(model.main_model.cluster.cluster.values()))
     inputs = torch.ones(2, 4)
     with (
         neuron.nucleus.model.register_forward_hook(
@@ -178,8 +169,6 @@ def test_hidden_block_and_nucleus_hooks_receive_tensors_during_loss_collection(n
     "name",
     [
         "experts/linear",
-        "neuron/linear",
-        "neuron/expert_linear",
         "parametric/parametric_matrix",
         "parametric/parametric_generator",
         "parametric/parametric_vector",
@@ -189,7 +178,10 @@ def test_hidden_block_and_nucleus_hooks_receive_tensors_during_loss_collection(n
         "mlp_mixer/expert_linear_adaptive",
     ],
 )
-def test_classification_heads_contribute_their_differentiable_loss_once(name):
+@pytest.mark.parametrize("clustered", (False, True))
+def test_classification_heads_contribute_their_differentiable_loss_once(
+    name, clustered
+):
     from emperor.linears import LinearLayer
 
     class PenalizedLinear(LinearLayer):
@@ -216,11 +208,12 @@ def test_classification_heads_contribute_their_differentiable_loss_once(name):
             channel_mixer_num_layers=2,
         )
         inputs = torch.ones(2, 1, 4, 4)
-    if name.startswith("neuron"):
+    if clustered and not name.startswith("mlp_mixer"):
         for axis in ("x", "y", "z"):
             overrides[f"cluster_{axis}_axis_total_neurons"] = 1
             overrides[f"cluster_initial_{axis}_axis_total_neurons"] = 1
         overrides.update(
+            cluster_flag=True,
             cluster_beam_width=1,
             cluster_max_steps=2,
             cluster_growth_threshold=None,
@@ -317,13 +310,13 @@ def test_masked_word_mixer_retains_the_positional_embedding_penalty():
             "decay_warmup_batches",
         ),
         (
-            "models.neuron.expert_linear_adaptive._hidden",
+            "models.experts.linear_adaptive",
             "input_boundary_options",
             "input_layer_weight_decay_warmup_batches",
             "weight_decay_warmup_batches",
         ),
         (
-            "models.neuron.linear_adaptive._hidden",
+            "models.linears.linear_adaptive",
             "output_projection",
             "output_layer_bias_decay_warmup_batches",
             "bias_decay_warmup_batches",
@@ -341,7 +334,7 @@ def test_flat_and_typed_adaptive_roles_require_integral_warmup(
 
 
 def test_neuron_adaptive_hidden_residuals_keep_integer_probability_inputs():
-    from models.neuron.linear_adaptive._hidden.runtime_defaults import runtime_from_flat
+    from models.linears.linear_adaptive.runtime_defaults import runtime_from_flat
 
     settings = runtime_from_flat(
         {

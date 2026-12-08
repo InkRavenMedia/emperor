@@ -7,6 +7,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 
 
 @dataclass
@@ -23,9 +24,9 @@ class ExperimentConfig(ConfigBase):
     target_positional_embedding_config: AbsolutePositionalEmbeddingConfig | None = (
         optional_field("Target positional embedding configuration.")
     )
-    encoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
-        optional_field("Stateful Emperor encoder block stack.")
-    )
+    encoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = optional_field("Stateful Emperor encoder block stack.")
     decoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
         optional_field("Stateful Emperor decoder block stack.")
     )

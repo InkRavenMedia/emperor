@@ -13,6 +13,7 @@ from tests.support.inspection import (
     list_model_monitors,
     list_model_presets,
 )
+from tests.support.model_packages import model_identity_resolver
 
 
 class InspectorDiscoveryTests(unittest.TestCase):
@@ -37,10 +38,6 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 "mlp_mixer/linear_adaptive",
                 "mlp_mixer/expert_linear",
                 "mlp_mixer/expert_linear_adaptive",
-                "neuron/linear",
-                "neuron/linear_adaptive",
-                "neuron/expert_linear",
-                "neuron/expert_linear_adaptive",
                 "parametric/parametric_generator",
                 "parametric/parametric_matrix",
                 "parametric/parametric_vector",
@@ -52,9 +49,14 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 "vit/linear_adaptive",
                 "vit/expert_linear",
                 "vit/expert_linear_adaptive",
-                "vit/expert_linear_adaptive_cluster",
             },
         )
+
+    def test_removed_vit_cluster_model_is_rejected(self) -> None:
+        retired_model = "vit/expert_linear_adaptive_cluster"
+        self.assertIsNone(model_identity_resolver()(retired_model))
+        with self.assertRaisesRegex(InspectionFailure, "Unknown model"):
+            list_model_presets(retired_model)
 
     def test_preset_discovery_for_linear(self) -> None:
         presets = list_model_presets("linears/linear")
@@ -67,12 +69,17 @@ class InspectorDiscoveryTests(unittest.TestCase):
             list_model_presets("linear")
 
     def test_removed_neuron_model_ids_are_rejected(self) -> None:
-        removed_flat_name = "neuron" + "_linear"
-        with self.assertRaisesRegex(InspectionFailure, "Unknown model"):
-            list_model_presets(f"neuron/{removed_flat_name}")
-
-        with self.assertRaisesRegex(InspectionFailure, "Invalid model name"):
-            list_model_presets(removed_flat_name)
+        for model in (
+            "linear",
+            "linear_adaptive",
+            "expert_linear",
+            "expert_linear_adaptive",
+        ):
+            retired_id = f"neuron/{model}"
+            with self.subTest(model=retired_id):
+                self.assertIsNone(model_identity_resolver()(retired_id))
+                with self.assertRaisesRegex(InspectionFailure, "Unknown model"):
+                    list_model_presets(retired_id)
 
     def test_dataset_discovery_for_linear(self) -> None:
         payload = list_model_datasets("linears/linear")
@@ -165,25 +172,29 @@ class InspectorDiscoveryTests(unittest.TestCase):
             for group in payload["datasetGroups"]
             if group["experimentTask"] == task
         )
-        (dataset,) = group["datasets"]
         self.assertEqual(
-            (dataset["name"], dataset["inputDim"], dataset["outputDim"]),
-            ("MixedImageClassification", 3 * 32 * 32, 105),
+            [
+                (dataset["name"], dataset["inputDim"], dataset["outputDim"])
+                for dataset in group["datasets"]
+            ],
+            [
+                ("MixedImageClassification", 3 * 32 * 32, 105),
+                ("MixedImageClassificationExtended", 3 * 32 * 32, 1_007),
+            ],
         )
         inspected = inspect_model(
             package,
             "baseline",
             experiment_task=task,
-            dataset=dataset["name"],
             overrides={"output_weight_mixture_num_experts": 12},
         )
-        self.assertTrue(
-            any(
-                node["typeName"] == "MatrixWeightsMixture"
-                and node["path"].startswith("encoder.output.")
-                for node in inspected["nodes"]
-            )
-        )
+        (projection,) = [
+            node
+            for node in inspected["nodes"]
+            if node["typeName"] == "MatrixWeightsMixture"
+            and node["path"].startswith("encoder.output.")
+        ]
+        self.assertEqual(projection["details"]["outputDim"], 105)
 
     def test_transformer_discovery_exposes_translation_directions_and_dims(
         self,
@@ -244,6 +255,8 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 "layer-controller",
                 "halting",
                 "memory",
+                "sampler",
+                "neuron_cluster",
             ],
         )
         for monitor in linear_monitors:
@@ -275,24 +288,38 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 "recurrent-layer",
                 "layer-controller",
                 "memory",
+                "neuron_cluster",
             },
         )
         self.assertIn("image", adaptive_monitor_by_name["sampler"]["kinds"])
         self.assertEqual(
             set(attention_monitor_by_name),
-            {"attention", "recurrent-layer", "layer-controller", "memory"},
+            {
+                "attention",
+                "recurrent-layer",
+                "layer-controller",
+                "memory",
+                "neuron_cluster",
+            },
         )
         self.assertFalse(attention_monitor_by_name["attention"]["defaultEnabled"])
         self.assertIn("image", attention_monitor_by_name["attention"]["kinds"])
         self.assertEqual(
             set(parametric_monitor_by_name),
-            {"parametric", "layer-controller"},
+            {"parametric", "layer-controller", "neuron_cluster"},
         )
         self.assertFalse(parametric_monitor_by_name["parametric"]["defaultEnabled"])
         self.assertIn("histogram", parametric_monitor_by_name["parametric"]["kinds"])
         self.assertEqual(
             mixer_monitor_names,
-            {"mixer", "layer-controller", "sampler", "adaptive", "weight-bank"},
+            {
+                "mixer",
+                "layer-controller",
+                "sampler",
+                "adaptive",
+                "weight-bank",
+                "neuron_cluster",
+            },
         )
 
     def test_one_preset_in_every_model_package_is_inspectable(self) -> None:
@@ -304,14 +331,24 @@ class InspectorDiscoveryTests(unittest.TestCase):
                 self.assertGreater(len(result["edges"]), 0)
 
     def test_vit_three_neuron_chain_exposes_each_encoder_in_the_graph(self) -> None:
-        result = inspect_model(
-            "vit/expert_linear_adaptive_cluster", "three-neuron-chain"
-        )
+        result = inspect_model("vit/expert_linear_adaptive", "three-neuron-chain")
         paths = {node["path"] for node in result["nodes"]}
         for x in range(1, 4):
             nucleus = f"transformer.cluster.neuron_{x}_1_1.nucleus"
             self.assertIn(nucleus, paths)
             self.assertIn(f"{nucleus}.model", paths)
+
+    def test_linear_cluster_override_exposes_each_neuron_in_the_graph(self) -> None:
+        result = inspect_model(
+            "linears/linear",
+            "baseline",
+            overrides={"cluster_flag": True, "cluster_x_axis_total_neurons": 2},
+        )
+        paths = {node["path"] for node in result["nodes"]}
+        for x in (1, 2):
+            self.assertTrue(
+                any(path.endswith(f"neuron_{x}_1_1.nucleus") for path in paths)
+            )
 
 
 if __name__ == "__main__":

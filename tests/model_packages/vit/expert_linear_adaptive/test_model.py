@@ -13,6 +13,7 @@ from emperor.attention import (
 )
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
 from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.neuron import NeuronClusterConfig
 from model_runtime.inspection import configuration_schema
 from models.catalog import model_package
 from models.vit.expert_linear_adaptive._expert_config_factory import (
@@ -64,7 +65,7 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
         self.assertFalse(hasattr(ExperimentPreset, "EXPERT_ATTENTION"))
         self.assertEqual(
             [preset.value for preset in ExperimentPreset],
-            list(range(1, 7)),
+            list(range(1, 8)),
         )
         parameters = inspect.signature(VitExpertLinearAdaptiveConfigBuilder).parameters
         self.assertNotIn("expert_attention_flag", parameters)
@@ -370,7 +371,10 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
         )
 
     def _encoder_layer_config(self, cfg):
-        return cfg.experiment_config.encoder_config.layer_config.layer_model_config
+        encoder = cfg.experiment_config.encoder_config
+        if isinstance(encoder, NeuronClusterConfig):
+            encoder = encoder.neuron_config.nucleus_config.model_config
+        return encoder.layer_config.layer_model_config
 
     def _assert_nonzero_parameter_gradients(self, model, role: str) -> None:
         gradients = [

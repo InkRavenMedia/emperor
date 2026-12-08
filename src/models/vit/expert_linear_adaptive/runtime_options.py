@@ -38,6 +38,7 @@ from emperor.memory import (
     DynamicMemoryConfig,
     MemoryPositionOptions,
 )
+from emperor.neuron import NeuronSequenceRoutingOptions
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
@@ -260,6 +261,7 @@ class TransformerPositionalEmbeddingOptions:
 
 @dataclass(frozen=True)
 class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
+    head_experts_flag: bool = field(default=True, kw_only=True)
     attention_soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
     num_heads: int
     num_layers: int
@@ -680,10 +682,14 @@ class RuntimeOptions(ResolvedRuntimeOptions, SequenceRecurrentOptions):
 class PresetValues(TypedDict, total=False):
     attn_add_key_value_bias_flag: bool
     attn_bias_flag: bool
+    cluster_flag: bool
+    cluster_routing_mode: NeuronSequenceRoutingOptions
+    cluster_x_axis_total_neurons: int
     layer_norm_position: LayerNormPositionOptions
     positional_embedding_option: type[AbsolutePositionalEmbeddingConfig]
     sampler_normalize_probabilities_flag: bool
     sampler_switch_loss_weight: float
+    stack_num_layers: int
     top_k: int
     weight_option: type[DynamicWeightConfig] | None
     weight_share_generator_flag: bool

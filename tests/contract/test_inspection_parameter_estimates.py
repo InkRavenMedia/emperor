@@ -87,14 +87,30 @@ def test_dense_parameter_estimate_for_explicit_small_dimensions() -> None:
     assert estimate == 4 * (3 + 5) + 3 * 6 * 4**2
 
 
+def test_disabled_cluster_does_not_change_parameter_estimate() -> None:
+    package = model_package("linears/linear")
+    assert package is not None
+    preset = package.default_preset
+
+    estimate = preflight_inspection_configuration(package, {}, preset)
+    with_inactive_router = preflight_inspection_configuration(
+        package,
+        {"cluster_flag": False, "cluster_terminal_router_num_layers": 8},
+        preset,
+    )
+
+    assert with_inactive_router == estimate
+
+
 def test_clustered_vit_estimates_matrix_banks_separately_from_experts() -> None:
-    package = model_package("vit/expert_linear_adaptive_cluster")
+    package = model_package("vit/expert_linear_adaptive")
     assert package is not None
     # VIT-012 uses 49 Neurons, separate adaptive attention projections, and
     # 12 feed-forward experts. Its 48-matrix banks are repeated parameters.
     overrides = {
         "adaptive_generator_stack_num_layers": 3,
         "attention_head_experts_flag": False,
+        "cluster_flag": True,
         "cluster_x_axis_total_neurons": 7,
         "cluster_y_axis_total_neurons": 7,
         "expert_stack_num_layers": 1,

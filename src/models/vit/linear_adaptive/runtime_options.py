@@ -167,6 +167,8 @@ class DynamicMemoryOptions:
 class RecurrentControllerOptions:
     recurrent_flag: bool
     recurrent_max_steps: int
+    recurrent_min_steps: int = field(default=1, kw_only=True)
+    recurrent_ponder_cost_weight: float = field(default=1.0, kw_only=True)
     recurrent_initial_iterations: int = field(default=2, kw_only=True)
     recurrent_gradient_transition_count: int | None = field(default=None, kw_only=True)
     recurrent_no_gradient_transition_count: int | None = field(
@@ -199,6 +201,10 @@ class RecurrentControllerOptions:
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         validation.positive_integer("recurrent_max_steps", self.recurrent_max_steps)
+        validation.positive_integer("recurrent_min_steps", self.recurrent_min_steps)
+        validation.nonnegative_float(
+            "recurrent_ponder_cost_weight", self.recurrent_ponder_cost_weight
+        )
         _attention_settings.validate_recurrent_controller(validation, self)
 
 

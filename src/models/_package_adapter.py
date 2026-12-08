@@ -1,24 +1,28 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from model_runtime.packages import ModelIdentity, ModelMetadata
 
 if TYPE_CHECKING:
     from torch.nn import Module
 
-    from emperor.config import ModelConfig
+    from emperor.config import ConfigBase, ModelConfig
     from emperor.experiments import ExperimentTask
     from model_runtime.packages import ExperimentPresetsBase, ModelPackage
     from model_runtime.runs._handoff import RunExperiment
     from model_runtime.runs.artifacts import RunArtifacts
+    from models._cluster_config import ClusterOptions
 
 
 class ModelPackageAdapter:
     package_name: ClassVar[str]
     identity: ClassVar[ModelIdentity]
+    cluster_stage: ClassVar[str | None] = None
+    cluster_kind: ClassVar[Literal["sequence", "causal", "tensor"]] = "sequence"
 
     def load_metadata(self) -> ModelMetadata:
         from model_runtime.monitoring_catalog import monitors_for_model
@@ -37,6 +41,12 @@ class ModelPackageAdapter:
 
     def bind_runtime_defaults(self, values: Mapping[str, object] | None) -> Any:
         defaults = import_module(".runtime_defaults", self.package_name)
+        if self.cluster_stage is not None and values:
+            values = {
+                key: value
+                for key, value in values.items()
+                if not key.startswith("cluster_")
+            }
         return defaults.runtime_from_flat(values)
 
     def load_preset_type(self) -> type[Any]:
@@ -54,12 +64,61 @@ class ModelPackageAdapter:
         dataset: type[Any],
         **kwargs: Any,
     ) -> ModelConfig:
+        options = None
+        if self.cluster_stage is not None:
+            from models._cluster_config import pop_optional_cluster_options
+
+            overrides = dict(kwargs.get("config_overrides") or {})
+            config_module = import_module(".config", self.package_name)
+            options = pop_optional_cluster_options(overrides, config_module)
+            kwargs["config_overrides"] = overrides
         configs = presets.get_config(preset, dataset, **kwargs)
         if len(configs) != 1:
             raise ValueError(
                 f"Run materialization must produce exactly one configuration, got {len(configs)}."
             )
-        return configs[0]
+        config = configs[0]
+        return (
+            config if options is None else self.cluster_configuration(config, options)
+        )
+
+    def cluster_configuration(
+        self, config: ModelConfig, options: ClusterOptions
+    ) -> ModelConfig:
+        assert self.cluster_stage is not None
+        experiment = config.experiment_config
+        stage = getattr(experiment, self.cluster_stage, None)
+        if stage is None:
+            raise ValueError(f"{self.cluster_stage} is required for Neuron clustering.")
+        clustered = self.build_cluster_stage(stage, config.hidden_dim, options)
+        return replace(
+            config,
+            experiment_config=replace(experiment, **{self.cluster_stage: clustered}),
+        )
+
+    def build_cluster_stage(
+        self, stage: ConfigBase, width: int, options: ClusterOptions
+    ) -> ConfigBase:
+        from models._cluster_config import (
+            build_cluster_config,
+            sequence_router_template,
+        )
+
+        router = (
+            sequence_router_template(stage, options)
+            if self.cluster_kind == "sequence"
+            else None
+        )
+        cluster = build_cluster_config(
+            stage,
+            width,
+            options,
+            router_template=router,
+            tensor=self.cluster_kind == "tensor",
+        )
+        if self.cluster_kind == "sequence":
+            cluster.sequence_preserve_positions = True
+        return cluster
 
     def build_model(self, configuration: ModelConfig) -> Module:
         from emperor.experiments.classifier import MaskedImageModelConfig

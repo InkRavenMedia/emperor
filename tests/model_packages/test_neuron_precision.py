@@ -1,7 +1,5 @@
 """Small real Model Package forward/backward precision contracts; no updates."""
 
-import importlib
-
 import pytest
 import torch
 
@@ -12,14 +10,17 @@ from emperor.halting import (
 )
 from emperor.neuron import NeuronCluster, TerminalRoutingTreeDepthOptions
 from emperor.sampler import SamplerModel
+from models.catalog import model_package
 from tests.model_packages.test_neuron_terminal_routing_tree_runtime import (
-    PACKAGE_BUILDERS,
+    CLUSTER_PACKAGES,
+    build_cluster_model_config,
 )
 
 
-def _build_model(package, builder_name, beam_width, tree_depth, **overrides):
+def _build_model(package_name, beam_width, tree_depth, **overrides):
     torch.manual_seed(17)
     values = {
+        "cluster_halting_flag": True,
         "input_dim": 4,
         "hidden_dim": 4,
         "output_dim": 2,
@@ -54,24 +55,15 @@ def _build_model(package, builder_name, beam_width, tree_depth, **overrides):
                     "cluster_terminal_routing_tree_level_2_top_k": 1,
                 }
             )
-    runtime = importlib.import_module(
-        f"models.neuron.{package}.runtime_defaults"
-    ).runtime_from_flat(values)
-    builder = getattr(
-        importlib.import_module(f"models.neuron.{package}.config_builder"), builder_name
-    )
-    return (
-        importlib.import_module(f"models.neuron.{package}.model")
-        .Model(builder(runtime=runtime).build())
-        .eval()
-    )
+    model_config = build_cluster_model_config(package_name, values)
+    package = model_package(package_name)
+    assert package is not None
+    return package.build_model(model_config).eval()
 
 
-@pytest.mark.parametrize("package,builder_name", PACKAGE_BUILDERS)
-def test_empty_package_training_step_has_finite_graph_connected_loss(
-    package, builder_name
-):
-    model = _build_model(package, builder_name, 2, 2).train()
+@pytest.mark.parametrize("package", CLUSTER_PACKAGES)
+def test_empty_package_training_step_has_finite_graph_connected_loss(package):
+    model = _build_model(package, 2, 2).train()
     source = torch.empty(0, 4)
     labels = torch.empty(0, dtype=torch.long)
     with torch.autocast("cpu", dtype=torch.bfloat16):
@@ -86,15 +78,14 @@ def test_empty_package_training_step_has_finite_graph_connected_loss(
     )
 
 
-@pytest.mark.parametrize("package,builder_name", PACKAGE_BUILDERS)
+@pytest.mark.parametrize("package", CLUSTER_PACKAGES)
 @pytest.mark.parametrize("beam_width", [1, 2])
 @pytest.mark.parametrize("halting_option", [StickBreakingConfig, SoftHaltingConfig])
 def test_packages_expose_accumulated_cluster_halting(
-    package, builder_name, beam_width, halting_option
+    package, beam_width, halting_option
 ):
     model = _build_model(
         package,
-        builder_name,
         beam_width,
         None,
         cluster_halting_flag=True,
@@ -123,14 +114,14 @@ def test_packages_expose_accumulated_cluster_halting(
     assert visited and all(torch.isfinite(gradient).all() for gradient in visited)
 
 
-@pytest.mark.parametrize("package,builder_name", PACKAGE_BUILDERS)
+@pytest.mark.parametrize("package", CLUSTER_PACKAGES)
 @pytest.mark.parametrize("beam_width", [1, 2])
 @pytest.mark.parametrize("tree_depth", [None, 2, 3])
 @pytest.mark.parametrize("precision", [torch.bfloat16, torch.float64])
 def test_neuron_packages_support_cpu_autocast(
-    package, builder_name, beam_width, tree_depth, precision
+    package, beam_width, tree_depth, precision
 ):
-    model = _build_model(package, builder_name, beam_width, tree_depth)
+    model = _build_model(package, beam_width, tree_depth)
     logit_margins = []
     # Sparse expert choices are discontinuous at ties. Use a real, trainable
     # router with separated logits for every learned nucleus or terminal-tree decision.
@@ -232,8 +223,7 @@ def test_original_near_boundary_expert_initialization_stays_finite(
     beam_width, tree_depth
 ):
     model = _build_model(
-        "expert_linear_adaptive",
-        "NeuronExpertLinearAdaptiveConfigBuilder",
+        "experts/linear_adaptive",
         beam_width,
         tree_depth,
     )

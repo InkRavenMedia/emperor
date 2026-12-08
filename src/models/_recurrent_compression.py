@@ -13,6 +13,7 @@ from emperor.layers import (
     RecurrentCompressionConfig,
 )
 from emperor.linears import LinearLayerConfig
+from emperor.neuron import NeuronClusterConfig
 from models._recurrent_variants import (
     RecurrentResidualOptions,
     RecurrentVariantOptions,
@@ -161,20 +162,19 @@ def configure_sequence_stacks(
     if compression is None:
         return experiment
     changes = {}
-    for name in ("encoder_config", "decoder_config"):
+    for name in ("encoder_config", "decoder_config", "neuron_cluster_config"):
         stack = getattr(experiment, name, None)
         if isinstance(stack, RecurrentCompositionConfig):
             changes[name] = replace(stack, compression_config=compression)
-    cluster = getattr(experiment, "neuron_cluster_config", None)
-    if cluster is not None:
-        neuron = cluster.neuron_config
-        nucleus = neuron.nucleus_config
-        if isinstance(nucleus.model_config, RecurrentCompositionConfig):
-            encoder = replace(nucleus.model_config, compression_config=compression)
-            nucleus = replace(nucleus, model_config=encoder)
-            changes["neuron_cluster_config"] = replace(
-                cluster, neuron_config=replace(neuron, nucleus_config=nucleus)
-            )
+        elif isinstance(stack, NeuronClusterConfig):
+            neuron = stack.neuron_config
+            nucleus = neuron.nucleus_config
+            if isinstance(nucleus.model_config, RecurrentCompositionConfig):
+                encoder = replace(nucleus.model_config, compression_config=compression)
+                nucleus = replace(nucleus, model_config=encoder)
+                changes[name] = replace(
+                    stack, neuron_config=replace(neuron, nucleus_config=nucleus)
+                )
     if not changes:
         raise ValueError(
             "Recurrent compression requires an enabled recurrent encoder or decoder stack."

@@ -103,15 +103,6 @@ _REMOVED_MODEL_MODULES = (
     "models.vit.expert_linear_adaptive._controller_stack",
     "models.vit.expert_linear_adaptive._expert_builder_options",
     "models.vit.expert_linear_adaptive._transformer_options",
-    "models.neuron._builder_options",
-    "models.neuron._config_builder",
-    "models.neuron._control_config_factory",
-    "models.neuron._controller_stack",
-    "models.neuron._controller_stack_config_factory",
-    "models.neuron._presets",
-    "models.neuron._source_adapter",
-    "models.neuron._test_cases",
-    "models.neuron.experiment_config",
     "models.parametric._shared_stack_factory",
     "models.config_ast_listing",
     "models.config_value_parser",
@@ -124,10 +115,6 @@ _REMOVED_MODEL_MODULES = (
     "models.bert.linear._controller_stack",
     "models.bert.linear._linear_builder_options",
     "models.bert.linear._transformer_builder_options",
-    "models.neuron.linear._neuron_options",
-    "models.neuron.linear_adaptive._neuron_options",
-    "models.neuron.expert_linear._neuron_options",
-    "models.neuron.expert_linear_adaptive._neuron_options",
 )
 
 
@@ -197,27 +184,17 @@ def _is_allowed(owner: str, imported: str) -> bool:
 
 
 class TestModelPackageIsolation(unittest.TestCase):
-    def test_neuron_runtime_defaults_do_not_import_construction_builders(self):
-        violations = []
-        for model_name in (
-            "linear",
-            "linear_adaptive",
-            "expert_linear",
-            "expert_linear_adaptive",
-        ):
-            resolver_path = (
-                SOURCE_ROOT
-                / "models"
-                / "neuron"
-                / model_name
-                / "_runtime_defaults_resolver.py"
-            )
-            violations.extend(
-                f"{resolver_path.relative_to(PROJECT_ROOT)}:{line}: {imported}"
-                for line, imported in _imported_modules(resolver_path)
-                if imported.endswith("._neuron_config_builder")
-            )
-
+    def test_tensor_runtime_defaults_do_not_import_construction_builders(self):
+        violations = [
+            (resolver_path.relative_to(PROJECT_ROOT), line, imported)
+            for family in ("linears", "experts")
+            for variant in ("linear", "linear_adaptive")
+            for resolver_path in [
+                SOURCE_ROOT / "models" / family / variant / "runtime_defaults.py"
+            ]
+            for line, imported in _imported_modules(resolver_path)
+            if imported.endswith(".config_builder")
+        ]
         self.assertEqual(
             violations,
             [],
@@ -281,8 +258,8 @@ class TestModelPackageIsolation(unittest.TestCase):
     def test_shared_helpers_can_be_reused_across_model_families(self):
         owner = "models.vit.linear"
         self.assertTrue(_is_allowed(owner, "models._adaptive_linear_template"))
-        self.assertTrue(_is_allowed(owner, "models.neuron._hidden_block"))
-        self.assertFalse(_is_allowed(owner, "models.neuron.linear._hidden_block"))
+        self.assertTrue(_is_allowed(owner, "models._cluster_tensor"))
+        self.assertFalse(_is_allowed(owner, "models.linears.linear.runtime_defaults"))
 
     def test_catalog_packages_only_use_their_own_or_shared_model_modules(self):
         violations = []

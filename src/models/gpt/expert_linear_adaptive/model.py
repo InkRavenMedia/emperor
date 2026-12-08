@@ -17,7 +17,7 @@ from emperor.transformer.hierarchical import (
     HierarchicalLanguageModelBatch,
 )
 from emperor.transformer.sequence_expansion import SequenceExpansion
-from models import _sequence_expansion
+from models.gpt._cluster import decoder_has_sequence_expansion
 from models.gpt.expert_linear_adaptive._boundary_config_factory import GptBoundaryConfig
 from models.gpt.expert_linear_adaptive.experiment_config import ExperimentConfig
 
@@ -61,11 +61,8 @@ class Model(GptBackbone[ExperimentConfig, GptBoundaryConfig]):
                 raise ValueError("experiment_config.decoder_config is required")
         super().__init__(config)
         self.experiment_config: ExperimentConfig = experiment_config
-        self.sequence_expansion_enabled = (
-            _sequence_expansion.expanded_sequence_capacity(
-                self.experiment_config.decoder_config, 0
-            )
-            > 0
+        self.sequence_expansion_enabled = decoder_has_sequence_expansion(
+            self.experiment_config.decoder_config
         )
         self.boundary_config: GptBoundaryConfig = boundary_config
         if enabled:

@@ -8,7 +8,8 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.linears import LinearLayerConfig
-from models import _attention_settings, _sequence_expansion
+from models import _attention_settings
+from models._cluster_config import configure_clustered_encoder
 from models._model_config import sequence_model_config
 from models._positional_embedding import build_position_config
 from models.vit.linear._config_defaults import vit_positional_embedding_options
@@ -141,8 +142,12 @@ class VitLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOptions])
         core_config_dependencies = self.__core_config_dependencies()
         core_config_factory = CoreConfigFactory(core_config_dependencies)
         encoder_config = core_config_factory.build_encoder_config()
-        return _sequence_expansion.with_expansion_attention_capacity(
-            self.runtime.configure_stack(encoder_config), self.sequence_length
+        return configure_clustered_encoder(
+            encoder_config,
+            self.hidden_dim,
+            self.runtime.cluster_options,
+            configure_stack=self.runtime.configure_stack,
+            sequence_length=self.sequence_length,
         )
 
     def __core_config_dependencies(self) -> CoreConfigDependencies:

@@ -40,7 +40,6 @@ _SHARED_COMPATIBILITY_MODULES = {
             "gpt/expert_linear_adaptive",
             "vit/linear_adaptive",
             "vit/expert_linear_adaptive",
-            "vit/expert_linear_adaptive_cluster",
         )
     },
     **{
@@ -61,7 +60,6 @@ _SHARED_COMPATIBILITY_MODULES = {
         for family in ("bert", "gpt", "vit")
         for variant in ("linear_adaptive", "expert_linear_adaptive")
     },
-    "vit/expert_linear_adaptive_cluster/_grouping.py": "models._adaptive_grouping",
     **{
         f"mlp_mixer/{variant}/_adaptive_options.py": "models.mlp_mixer._adaptive_options"
         for variant in ("linear_adaptive", "expert_linear_adaptive")
@@ -88,21 +86,11 @@ _SHARED_COMPATIBILITY_MODULES = {
             "experts/linear_adaptive",
             "vit/linear_adaptive",
             "vit/expert_linear_adaptive",
-            "vit/expert_linear_adaptive_cluster",
         )
     },
     **{
         f"{package}/_adaptive_parameter_config_factory.py": "models._linear_adaptive_parameters"
-        for package in ("linears/linear_adaptive", "neuron/linear_adaptive/_hidden")
-    },
-    **{
-        f"neuron/{variant}/_neuron_controller_stack_config_factory.py": "models.neuron._cluster_builder"
-        for variant in (
-            "linear",
-            "linear_adaptive",
-            "expert_linear",
-            "expert_linear_adaptive",
-        )
+        for package in ("linears/linear_adaptive",)
     },
     **{
         f"parametric/{variant}/_stack_config_factory.py": (
@@ -132,7 +120,6 @@ _EXPECTED_CONFIG_BUILDERS = {
     "models.vit.linear_adaptive": "VitLinearAdaptiveConfigBuilder",
     "models.vit.expert_linear": "VitExpertLinearConfigBuilder",
     "models.vit.expert_linear_adaptive": "VitExpertLinearAdaptiveConfigBuilder",
-    "models.vit.expert_linear_adaptive_cluster": "VitExpertLinearAdaptiveClusterConfigBuilder",
     "models.mlp_mixer.linear": "MlpMixerLinearConfigBuilder",
     "models.mlp_mixer.linear_adaptive": "MlpMixerLinearAdaptiveConfigBuilder",
     "models.mlp_mixer.expert_linear": "MlpMixerExpertLinearConfigBuilder",
@@ -152,10 +139,6 @@ _EXPECTED_CONFIG_BUILDERS = {
     "models.parametric.parametric_vector": "ParametricVectorConfigBuilder",
     "models.parametric.parametric_matrix": "ParametricMatrixConfigBuilder",
     "models.parametric.parametric_generator": "ParametricGeneratorConfigBuilder",
-    "models.neuron.linear": "NeuronLinearConfigBuilder",
-    "models.neuron.linear_adaptive": "NeuronLinearAdaptiveConfigBuilder",
-    "models.neuron.expert_linear": "NeuronExpertLinearConfigBuilder",
-    "models.neuron.expert_linear_adaptive": "NeuronExpertLinearAdaptiveConfigBuilder",
 }
 
 
@@ -394,7 +377,7 @@ class TestModelConventions(unittest.TestCase):
                     config = entry.build_configuration(preset, dataset)
                     self.assertIsInstance(config, ModelConfig)
 
-    def test_catalog_packages_have_one_external_test_module(self):
+    def test_catalog_packages_have_an_external_model_test_module(self):
         for entry in MODEL_CATALOG.values():
             package_module = _package_module(entry)
             package_root = SOURCE_ROOT.joinpath(*package_module.split("."))
@@ -406,10 +389,7 @@ class TestModelConventions(unittest.TestCase):
                     sorted(path.name for path in package_root.glob("test*.py")),
                     [],
                 )
-                self.assertEqual(
-                    sorted(path.name for path in external_test_root.glob("test*.py")),
-                    ["test_model.py"],
-                )
+                self.assertTrue((external_test_root / "test_model.py").is_file())
 
     def test_package_reexports_point_to_shared_implementations(self):
         def is_docstring(node: ast.AST) -> bool:
