@@ -12,7 +12,7 @@ const {
     manyRepeatedLayers: manyRepeatedLayersInspectResponse,
     mechanismChildren: mechanismChildrenInspectResponse,
     mechanismMetadata: mechanismMetadataInspectResponse,
-    neuronModels: neuronModelsResponse,
+    clusteredModels: clusteredModelsResponse,
     parameterShapes: parameterShapeInspectResponse,
     repeatedLayers: repeatedLayersInspectResponse,
     stackContainer: stackContainerInspectResponse,
@@ -855,7 +855,7 @@ describe("WorkbenchApp Graph Workspace", () => {
     expect(graphScopeTabs).toBeInTheDocument();
     expect(within(graphScopeTabs).getByRole("radio", { name: /opened/i }))
       .toHaveAttribute("aria-checked", "true");
-    expect(screen.queryByTestId("flow-panel-bottom-right")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /open 3d cluster view/i })).toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: /^select model\.cluster$/i }));
     const panel = await screen.findByTestId("flow-panel-bottom-right");
@@ -863,8 +863,8 @@ describe("WorkbenchApp Graph Workspace", () => {
     expect(screen.queryByTestId("model-structure-card")).not.toBeInTheDocument();
     expect(screen.queryByText("Model Structure")).not.toBeInTheDocument();
     expect(
-      within(panel).queryByRole("button", { name: /open 3d cluster view/i }),
-    ).not.toBeInTheDocument();
+      within(panel).getByRole("button", { name: /open 3d cluster view/i }),
+    ).toBeInTheDocument();
     let card = within(panel).getByTestId("graph-locations-card");
     expect(within(card).getByRole("button", { name: /show cluster locations/i }))
       .toBeInTheDocument();
@@ -883,10 +883,10 @@ describe("WorkbenchApp Graph Workspace", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the 3D cluster button when the neuron model type is selected", async () => {
+  it("shows the 3D cluster button for a clustered regular model", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
 
@@ -898,10 +898,10 @@ describe("WorkbenchApp Graph Workspace", () => {
     expect(within(panel).queryByTestId("graph-locations-card")).not.toBeInTheDocument();
   });
 
-  it("opens and closes the 3D cluster popup from the neuron type button", async () => {
+  it("opens and closes the 3D cluster popup from the graph cluster button", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
@@ -948,7 +948,7 @@ describe("WorkbenchApp Graph Workspace", () => {
   it("updates 3D cluster slice controls locally", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
@@ -977,7 +977,7 @@ describe("WorkbenchApp Graph Workspace", () => {
   it("reveals a mapped 3D coordinate in full graph detail mode", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
@@ -1003,7 +1003,7 @@ describe("WorkbenchApp Graph Workspace", () => {
 
   it("keeps the 3D popup on the cluster for an unmapped coordinate", async () => {
     setupGraphScenario({
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
       inspectResponse: {
         ...locationInspectResponse,
         nodes: locationInspectResponse.nodes.map((node) =>
@@ -1050,7 +1050,7 @@ describe("WorkbenchApp Graph Workspace", () => {
   it("closes the 3D popup when selection moves away from the cluster", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
