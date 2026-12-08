@@ -60,6 +60,7 @@ _CLUSTER_DEFAULTS = {
     "halting_min_steps": 1,
     "halting_ponder_cost_weight": 1.0,
     "growth_threshold": None,
+    "growth_local_maturity_flag": False,
     "growth_warmup_steps": None,
     "pruning_threshold": None,
 }
@@ -88,6 +89,7 @@ class ClusterOptions:
     halting_min_steps: int
     halting_ponder_cost_weight: float
     growth_threshold: int | None
+    growth_local_maturity_flag: bool = field(default=False, kw_only=True)
     growth_warmup_steps: int | None
     pruning_threshold: int | None
     advanced: Mapping[str, Any] = field(default_factory=dict, kw_only=True)
@@ -138,6 +140,7 @@ _CAUSAL_EXCLUSIONS = _SEQUENCE_ONLY | {
     "halting_min_steps",
     "halting_ponder_cost_weight",
     "growth_threshold",
+    "growth_local_maturity_flag",
     "growth_warmup_steps",
     "pruning_threshold",
     "routing_balance_loss_weight",
@@ -398,6 +401,7 @@ def build_cluster_config(
         halting_config=halting,
         entry_sampler_config=entry_sampler,
         growth_threshold=options.growth_threshold,
+        growth_local_maturity_flag=options.growth_local_maturity_flag,
         growth_warmup_steps=options.growth_warmup_steps,
         pruning_threshold=options.pruning_threshold,
         neuron_config=neuron_config,

@@ -49,6 +49,10 @@ class NeuronCluster(Module):
 
     VALIDATOR = NeuronClusterValidator
 
+    @property
+    def growth_local_maturity_flag(self) -> bool:
+        return bool(getattr(self.cfg, "growth_local_maturity_flag", False))
+
     def __init__(
         self,
         cfg: NeuronClusterConfig,
@@ -261,6 +265,10 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = neuron_config.build()
+        if self.growth_local_maturity_flag:
+            initialized_neuron.register_buffer(
+                "routed_training_calls", initialized_neuron.batch_counter.new_zeros(())
+            )
         existing_cluster = getattr(self, "cluster", None)
         if runtime_template is None and existing_cluster:
             runtime_template = next(iter(existing_cluster.values()))

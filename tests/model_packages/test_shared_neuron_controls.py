@@ -16,6 +16,7 @@ from models._cluster_controls import (
     declare_advanced_cluster_defaults,
 )
 from models.catalog import model_package
+from tests.model_packages.test_soft_moe_cli import cli_values
 
 
 def _cluster():
@@ -135,6 +136,27 @@ def test_shared_cluster_controls_preserve_tensor_beams_trees_growth_and_halting(
     assert torch.isfinite(loss).all()
 
 
+def test_tensor_nucleus_exposes_its_processing_recurrence():
+    package = model_package("linears/linear")
+    configuration = package.build_configuration(
+        config_overrides={
+            "cluster_flag": True,
+            "hidden_dim": 4,
+            "stack_num_layers": 1,
+            "recurrent_flag": True,
+            "recurrent_max_steps": 2,
+            "recurrent_initial_iterations": 1,
+            "recurrent_forward_calls_before_iteration_increment": 1,
+        }
+    )
+    cluster = package.build_model(configuration).main_model.cluster
+    (neuron,) = cluster.cluster.values()
+    schedule = neuron.nucleus.model.recurrent_iteration_schedule
+    assert not schedule.complete
+    neuron.process_signal(torch.randn(1, 4))
+    assert schedule.complete
+
+
 def test_shared_routing_tree_rejects_missing_direction_levels():
     width, original = _cluster()
     with pytest.raises(ValueError, match="requires positive branch and top-k"):
@@ -179,3 +201,55 @@ def test_vit_public_controls_customize_beamed_sequence_routing():
     logits = result[0] if isinstance(result, tuple) else result
     assert logits.shape == (1, 10)
     assert torch.isfinite(logits).all()
+
+
+@pytest.mark.parametrize("package_name", ["expert_linear_adaptive", "linear_adaptive"])
+def test_vit_public_controls_configure_local_maturity_growth(package_name):
+    package = model_package(f"vit/{package_name}")
+    values = cli_values(
+        package,
+        """
+        --image-patch-size 14 --stack-num-layers 1
+        --cluster-flag true --cluster-routing-mode LEARNED
+        --cluster-adaptive-router-flag true --cluster-terminal-top-k 2
+        --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 4
+        --cluster-x-axis-total-neurons 10 --cluster-y-axis-total-neurons 10
+        --cluster-z-axis-total-neurons 1 --cluster-initial-x-axis-total-neurons 3
+        --cluster-initial-y-axis-total-neurons 3 --cluster-initial-z-axis-total-neurons 1
+        --cluster-growth-local-maturity-flag true --cluster-growth-threshold 100000
+        --cluster-growth-warmup-steps 20000
+        --weight-option MatrixWeightsMixtureConfig --weight-option-flag true
+        --weight-mixture-num-experts 4
+        --recurrent-flag true --recurrent-composition-option TinyRecursiveModelRecurrentConfig
+        --recurrent-answer-update-count 10 --recurrent-latent-updates-per-answer-update 2
+        --recurrent-initial-iterations 2 --recurrent-iteration-increment 1
+        --recurrent-no-gradient-transition-count 0
+        --recurrent-smooth-iteration-growth-flag true
+        --recurrent-forward-calls-before-iteration-increment 10000
+        """.split(),
+    )
+    configuration = package.build_configuration(config_overrides=values)
+    model = package.build_model(configuration)
+    cluster = model.transformer
+    assert isinstance(cluster, NeuronCluster)
+    assert cluster.cfg.growth_local_maturity_flag is True
+    assert cluster.cfg.growth_threshold == 100_000
+    assert cluster.cfg.growth_warmup_steps == 20_000
+    assert (cluster.x_axis_total_neurons, cluster.y_axis_total_neurons) == (10, 10)
+    assert cluster.z_axis_total_neurons == 1
+    assert len(cluster.cluster) == cluster.entry_sampler.sampler_config.num_experts == 9
+    assert {tuple(row) for row in cluster.entry_coordinates.tolist()} == {
+        (x, y, 1) for x in range(4, 7) for y in range(4, 7)
+    }
+    model(torch.randn(1, 1, 28, 28))
+    visited = next(
+        neuron for neuron in cluster.cluster.values() if neuron.routed_training_calls
+    )
+    schedule = visited.nucleus.processing_iteration_schedule
+    assert schedule is not None
+    progress = schedule.snapshot().forward_call_progress
+    assert progress == int(visited.routed_training_calls)
+    schedule.record_successful_forward(84_999 - progress)
+    assert not schedule.complete
+    schedule.record_successful_forward()
+    assert schedule.complete

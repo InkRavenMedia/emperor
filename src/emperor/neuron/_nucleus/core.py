@@ -3,6 +3,9 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor.layers import LayerState
+from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+    RecurrentIterationSchedule,
+)
 from emperor.neuron._nucleus.validation import NucleusValidator
 from emperor.nn import Module
 from emperor.transformer import (
@@ -27,6 +30,14 @@ class Nucleus(Module):
         self.model_config = self.cfg.model_config
         self.VALIDATOR.validate(self)
         self.model = self.model_config.build()
+
+    @property
+    def processing_iteration_schedule(self) -> RecurrentIterationSchedule | None:
+        """Return the configured processor's own recurrent depth schedule."""
+        schedule = getattr(self.model, "recurrent_iteration_schedule", None)
+        if isinstance(schedule, RecurrentIterationSchedule):
+            return schedule
+        return None
 
     def forward(
         self,

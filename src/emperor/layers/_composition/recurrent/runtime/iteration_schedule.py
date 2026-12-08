@@ -300,12 +300,13 @@ class RecurrentIterationSchedule(nn.Module):
     def transitioning(self) -> bool:
         return isinstance(self.__current_runtime(), _RecurrentSmoothHandoffRuntime)
 
-    def record_successful_forward(self) -> None:
+    def record_successful_forward(self, count: int = 1) -> None:
+        """Advance by successful forwards, including visits received from other ranks."""
         runtime = self.__current_runtime()
         if runtime.complete:
             return
         progress = min(
-            self.__current_progress() + 1,
+            self.__current_progress() + count,
             self.__saturation_progress,
         )
         self.schedule.set_value(
