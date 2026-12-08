@@ -1,6 +1,6 @@
 # Emperor
 
-**A PyTorch research framework for small, adaptive neural networks.**
+**A personal research framework for rapid prototyping of machine learning algorithms in PyTorch.**
 
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](mise.toml)
 [![PyTorch 2.12](https://img.shields.io/badge/PyTorch-2.12-EE4C2C?logo=pytorch&logoColor=white)](#environment-setup)
@@ -8,147 +8,260 @@
 
 **Current package version:** `0.1.0`
 
-Emperor is a personal machine learning research project for building experimental
-models from reusable, inspectable components. Use the CLI to inspect
-architectures, train models, compare variants, and review results.
+Emperor investigates how architectural choices affect the performance and
+computational cost of small, adaptive neural networks. Its modular design
+lets researchers vary individual mechanisms, such as attention, memory, or
+expert routing, while keeping the dataset and training procedure fixed.
 
-The focus is repeatable experimentation: build small models, measure what
-changes, and use the evidence to decide which ideas to explore next.
-
-[Research mission](#research-mission) ·
-[Emperor model example](#emperor-model-example) ·
+[About the author](#about-the-author) · [Research mission](#research-mission) ·
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
-[Experiment CLI](#running-experiments) ·
-[Results and logs](#results-and-logs)
+[Experiments](#running-experiments) · [Emperor model example](#emperor-model-example) ·
+[Workbench](#workbench) · [Results and logs](#results-and-logs)
+
+## About the author
+
+I develop Emperor as part of my machine learning research. I write about my
+work in AI and web development at [InkRaven](https://inkraven.de/).
 
 ## Research mission
 
-Emperor investigates how far architectural improvements can take small neural
-networks. The long-term goal is to develop flexible models with capabilities
-comparable to frontier AI systems, while keeping them practical to run on a
-single GPU.
+My long-term goal is to develop neural networks that approach the capabilities
+of frontier AI systems and remain practical to run on a single GPU. As models
+grow, so do their memory and compute requirements. Emperor explores how much
+capability a smaller model can gain through changes in architecture.
 
-### The challenge
+I use Emperor to study how a model allocates computation, uses its parameters,
+and adapts to new inputs. The research covers latent-space reasoning, adaptive
+computation, memory, test-time training, mixtures of experts, data-dependent
+parameters, and dynamic neuron clusters. I test these mechanisms individually
+and in combination by comparing each variant with a reference model. The aim
+is to identify which changes improve performance, what resources they require,
+and under which conditions the improvements hold.
 
-Increasing model size brings greater demands on memory and computation. This
-project explores ways to improve capability through how a model processes
-information, uses its parameters, and adapts to new inputs. The challenge is to
-find improvements whose benefits hold up when their resource costs are taken
-into account.
+## Environment setup
 
-### How Emperor supports the research
+Install Git and [mise](https://mise.jdx.dev/). From a terminal, clone the
+repository and install the CPU profile.
 
-The repository provides a shared foundation for testing those ideas. Reusable
-PyTorch components and configurable model packages make it possible to build
-variants and compare them with reference models. The CLI supports model
-inspection, training, and reviewing results, so architectural choices can
-be examined through repeatable experiments.
+```text
+git clone https://github.com/InkRavenMedia/emperor.git
+cd emperor
+mise run setup --profile cpu
+```
 
-### Research directions
+Mise provisions the pinned Python and Node versions. Setup installs the
+project environment in `torchenv/`. Run the remaining commands from the
+repository root. The CPU profile supports Ubuntu 24.04 x64, WSL2 with
+Ubuntu 24.04 x64, Windows 11 x64 with PowerShell, and macOS 15 or later on
+Apple Silicon.
 
-The work explores latent-space reasoning, adaptive computation, memory,
-test-time training, mixture of experts, data-dependent parameters, and dynamic
-neuron clusters. These ideas are investigated individually and in combination
-to understand what they contribute to small, flexible models.
+On Linux x86-64 with an NVIDIA GPU, choose a profile that matches the driver.
+Switching profiles recreates `torchenv/`.
 
-Progress toward the goal depends on evidence: what a change improves, what it
-costs, and where it falls short. Emperor provides the tools to carry out that
-investigation; developing the model remains the long-term research objective.
+| Profile       | Setup command                          | GPU support                                             |
+| ------------- | -------------------------------------- | ------------------------------------------------------- |
+| `cuda`        | `mise run setup --profile cuda`        | CUDA 13.0 wheels, NVIDIA R580 or newer                  |
+| `cuda-legacy` | `mise run setup --profile cuda-legacy` | CUDA 12.6 wheels, including support for the GTX 1080 Ti |
+
+The wheels include the CUDA runtime. To train on one GPU, pass
+`--trainer-accelerator gpu --trainer-devices 1` after `--config`.
+[NVIDIA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
+
+## Quick start
+
+Start with the `linears/linear` model. A _preset_ is a named configuration
+within a model package. These commands list the available model families,
+models, and presets, then print the baseline architecture.
+
+```bash
+mise run experiment -- --list-model-types
+mise run experiment -- --model-type linears --list-models
+mise run experiment -- --model-type linears --model linear --list-presets
+mise run experiment -- --model-type linears --model linear --preset baseline --print-model
+```
+
+Train the baseline on MNIST for one epoch and save a checkpoint. The first
+run downloads MNIST if it is missing. Metrics and checkpoints for this
+example appear under `logs/quickstart/`.
+
+```bash
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline \
+  --datasets mnist --logdir quickstart \
+  --config --num-epochs 1 \
+  --trainer-enable-checkpointing true --callback-checkpoint-flag true
+```
+
+### Continuing from a checkpoint
+
+Locate `checkpoints/last.ckpt` inside the run directory and substitute its
+path for `<checkpoint-path>` below. This example continues the MNIST run to
+a total of 30 epochs, including the completed epoch.
+
+```bash
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline \
+  --datasets mnist --resume-checkpoint "<checkpoint-path>" \
+  --config --num-epochs 30 \
+  --trainer-enable-checkpointing true --callback-checkpoint-flag true
+```
+
+Use a trusted local checkpoint and the same model, preset, dataset, and
+compatible configuration. Continuation writes to a new run directory and
+preserves the source checkpoint. `last.ckpt` records the most recently
+completed epoch. The checkpoint with the best monitored score may come from
+an earlier epoch. Resume one preset and one dataset at a time. Mixed and joint
+image tasks can select their default bundle automatically.
+
+## Running experiments
+
+Run `mise run experiment --` to display the CLI options. Set `--model-type`
+and `--model` to select a package. A training run uses the selected task's
+default dataset and the model's configured epoch count unless you override
+them.
+
+### Inspection and monitoring
+
+`--print-model-shapes` reports module input and output shapes.
+`--print-model-tensor-shapes` traces tensor shapes inside methods. Both use
+synthetic inputs and can run before you download a dataset. To discover the
+training monitors for a package and enable two of them for a run, use these
+commands.
+
+```bash
+mise run experiment -- --model-type linears --model linear --list-monitors
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline \
+  --datasets mnist --monitors linear halting --config --num-epochs 1
+```
+
+### Datasets
+
+List the datasets registered for a package, then select one or more with
+`--datasets`. Each dataset in the second command gets its own run.
+
+```bash
+mise run experiment -- --model-type linears --model linear --list-datasets
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline \
+  --datasets mnist fashion-mnist --config --num-epochs 1
+```
+
+To train the linear baseline on five sources in a single run, replace the
+`--datasets` argument with `--experiment-task mixed-image-classification`.
+The bundle includes MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and SVHN.
+The clustered ViT also accepts `--datasets mixed-image-classification-extended`
+for that task, adding ImageNet-32 and STL-10. To select a subset, pass
+`--mixed-image-sources` after `--config` with a comma-separated list such as
+`mnist,cifar10`. For ImageNet-32, place `train_data_batch_1` through
+`train_data_batch_10` and `val_data` in `data/imagenet32/`. The ViT also
+accepts `image-net32` and `stl10` as individual classification datasets.
+
+For language modeling, GPT supports `penn-treebank`, `wiki-text2`,
+`wiki-text103`, and `open-web-text`. BERT pretraining uses
+`penn-treebank-bert-pretraining` or `wiki-text2-bert-pretraining`.
+This command trains a decoder-only GPT baseline from scratch on WikiText-2
+for one epoch.
+
+```bash
+mise run experiment -- \
+  --model-type gpt --model linear --preset baseline \
+  --datasets wiki-text2 --logdir gpt-wikitext2 --config --num-epochs 1
+```
+
+### Config overrides
+
+Place model and training overrides after `--config`. They apply to the run
+and leave the package configuration file intact. List the supported fields
+before choosing an override.
+
+```bash
+mise run experiment -- --model-type linears --model linear --list-config
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline --datasets mnist \
+  --config --batch-size 64 --learning-rate 0.0003 --num-epochs 1
+```
+
+For the linear baseline, `--hidden-dim 64 --stack-num-layers 2` sets the
+hidden width and depth. `--stack-activation RELU --stack-dropout-probability 0.1`
+changes activation and dropout. Use `--num-epochs 30 --callback-early-stopping-patience 0`
+for a 30-epoch target with early stopping disabled. Controller fields depend on
+the preset. For example, `--preset recurrent-halting` accepts
+`--recurrent-max-steps 6 --recurrent-halting-threshold 0.95` after `--config`.
+
+The following ViT run enables sequence expansion with up to three new latent
+tokens per block invocation. The `mlp_mixer/linear` package accepts the same
+expansion settings.
+
+```bash
+mise run experiment -- \
+  --model-type vit --model linear --preset baseline --datasets mnist \
+  --config --num-epochs 1 --sequence-expansion-flag true \
+  --sequence-expansion-max-new-tokens 3 --sequence-expansion-model-option LINEAR \
+  --sequence-expansion-model-bias-flag true
+```
+
+### Search
+
+Use `--presets` to run selected presets sequentially, or `--all-presets` for
+every preset in the package. This example compares three presets on MNIST
+using the same epoch budget.
+
+```bash
+mise run experiment -- \
+  --model-type linears --model linear --presets baseline gating memory \
+  --datasets mnist --config --num-epochs 1
+```
+
+A grid search runs every selected combination. The example below compares
+two hidden widths. To sweep the package's predefined widths and depths, use
+`--search-keys HIDDEN_DIM STACK_NUM_LAYERS` in place of `--search-set hidden_dim=64,128`.
+
+```bash
+mise run experiment -- \
+  --model-type linears --model linear --preset baseline --datasets mnist \
+  --grid-search --search-set hidden_dim=64,128 --config --num-epochs 1
+```
+
+For random sampling, use `--random-search` with a sample count. Search starts
+new runs. This command schedules 40 one-epoch runs across two presets, two
+datasets, and ten samples per combination. `--logdir comparison` groups the
+outputs under `logs/comparison/`.
+
+```bash
+mise run experiment -- \
+  --model-type linears --model linear --presets baseline gating \
+  --datasets mnist cifar10 --random-search 10 --logdir comparison \
+  --config --num-epochs 1
+```
 
 ## Emperor model example
 
-This example trains an [Emperor cluster](src/models/vit/expert_linear_adaptive_cluster/)
-using the working paper's reference configuration.
-
-### Model features
-
-- **Grid of independent units.** The cluster places 49 units on a fixed
-  7 × 7 grid. Each unit has its own encoder, outgoing router, and reasoning
-  depth schedule. It reuses the same encoder parameters across reasoning cycles.
-  The full cluster has about 96 million trainable parameters.
-- **Whole-sequence routing.** The learned entry router scores all 49 units
-  from the mean of each image's tokens. Subsequent routers score 27 local
-  offsets, including a return to the same unit. Each round selects the two
-  highest-scoring destinations and combines their outputs by routing weight.
-- **Continuation and exits.** The highest-weight destination supplies the
-  next router, and the full weighted mixture continues to the next round.
-  A destination without a unit passes its share of the input through. Routing
-  ends if that destination wins. One entry round and up to two continuation
-  rounds allow at most six unit visits per image.
-- **Unit compression and routing history.** A visit compresses the incoming
-  101 tokens to 32 before the unit reasons, then reconstructs 101. Attention
-  residuals combine the restored output with the original input and mixtures
-  from earlier routing rounds.
-- **Sequence-level halting.** A learned stick-breaking gate can finish
-  routing for each image independently. The gate weights the round outputs
-  for the final readout. Training penalizes extra routing rounds as well as
-  extra reasoning cycles inside units.
-- **Image tokens.** A linear projection embeds 100 overlapping patches.
-  A learned class token and positional embeddings complete the input of
-  101 tokens with 32 features each.
-- **Data-dependent projections.** A token or token group supplies the
-  context for a weighted sum over 24 learned backbone matrices. The base
-  matrix's contribution decays after warmup, and a separate generator supplies
-  the bias where enabled. Width-preserving matrices are 32 × 32.
-- **Soft mixture of experts.** Each router has 12 experts with five slots
-  per expert. Slots pool overlapping combinations of tokens. A second set
-  of weights combines the expert outputs at each token position.
-- **Separate attention and feed-forward experts.** Attention and each
-  feed-forward stage have their own expert set. Four-head bidirectional
-  attention uses separate query and output experts. The shared key and
-  value projections are conditioned on groups of three working tokens.
-- **Generated attention memory.** Each encoder pass sums groups of working
-  tokens, up to five at a time, and projects the sums into three memory
-  vectors. Attention reads those vectors alongside its ordinary keys and
-  values.
-- **Encoder compression and reconstruction.** Each encoder call performs
-  the second level of compression, pooling the 32 unit tokens into
-  12 working tokens and reconstructing 32 before the next state update.
-- **Two-state latent-space reasoning.** Each cycle uses the same encoder
-  twice to refine a working latent state, then once to update the candidate
-  answer.
-- **Attention residuals within a unit.** Each position can retrieve
-  information from earlier candidate answers as the unit refines its output.
-- **Adaptive reasoning depth.** A stick-breaking gate lets different
-  positions finish at different cycles. Finished positions can still supply
-  context for active ones. Each unit's cycle limit starts at two and rises
-  gradually to ten as its training and validation invocations accumulate.
-
-The package also supports coordinate-order traversal and configurable
-three-dimensional grids. Other training configurations can grow units into
-vacant coordinates, prune idle units outside the entry plane, and enable a
-routing-balance loss that encourages traffic across occupied units.
-Checkpoints preserve the current topology. The optional cluster monitor
-shows unit utilization, routing depth, early exits, and topology changes.
-
-### Training and validation
-
-One cluster trains across **MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and
-SVHN**. A shared prediction head uses the class token to mix four learned
-weight matrices and predict both the source dataset and the class within
-that dataset. Validation counts an image as correct when both predictions
-are right and gives each dataset equal weight in the aggregate.
-
-For the design and equations, see
-[*Emperor: A Routed Cluster for Adaptive Latent-Space Reasoning*](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/).
+The Emperor cluster is a vision model that learns which processing units to
+visit for each image and how many reasoning steps to spend in each unit. The
+working paper's reference configuration uses a 7 × 7 grid of 49 units. It
+trains one model on the five-source image bundle described above. A validation
+prediction counts as correct when the model identifies both the source and
+the class within that source. Each dataset has equal weight in the reported
+accuracy. [Working paper](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/)
 
 ### Run the example
 
-After [CPU environment setup](#environment-setup), run this command from the
-repository root. It uses the configuration from the
-[paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/837e8a17b68b7d7b935a138d9d01add127b05202)
-and starts training from fresh weights. Emperor downloads missing datasets on
-first use. Training stops after 100 epochs or ten hours, whichever comes first.
+After CPU setup, the command below trains the reference configuration from
+fresh weights with the current `vit/expert_linear_adaptive` package. It
+downloads missing datasets and stops at 100 epochs or ten hours, whichever
+comes first. [Paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/837e8a17b68b7d7b935a138d9d01add127b05202)
 
 ```bash
 mise run experiment -- \
   --model-type vit \
-  --model expert_linear_adaptive_cluster \
+  --model expert_linear_adaptive \
   --experiment-task mixed-image-classification \
   --preset baseline \
   --datasets mixed-image-classification \
   --logdir emperor-mixed-image-cluster \
   --config \
+  --cluster-flag true \
   --adaptive-generator-stack-activation GELU --adaptive-generator-stack-hidden-dim 32 \
   --adaptive-generator-stack-last-layer-bias-option DISABLED \
   --adaptive-generator-stack-layer-norm-position BEFORE \
@@ -226,398 +339,57 @@ mise run experiment -- \
   --weight-option-flag true
 ```
 
-## Environment setup
+## Workbench
 
-Install Git and [mise](https://mise.jdx.dev/), then clone the repository and set
-up the CPU environment:
-
-```text
-git clone https://github.com/InkRavenMedia/emperor.git
-cd emperor
-mise run setup --profile cpu
-```
-
-Mise provisions the pinned toolchains and project dependencies. Setup creates
-`./torchenv`; run the remaining commands from the repository root. Supported
-CPU environments are Ubuntu 24.04 x64, WSL2 Ubuntu 24.04 x64, Windows 11 x64
-with PowerShell, and macOS 15+ on Apple Silicon. Intel macOS is not supported
-by the pinned PyTorch/Python combination.
-
-For an NVIDIA GPU on Linux x86-64, choose one of these profiles instead:
+Start the local Workbench from the repository root after installing the
+environment.
 
 ```text
-mise run setup --profile cuda
+mise run workbench:start
 ```
 
-The `cuda` profile uses CUDA 13.0 wheels and requires an R580-or-newer driver.
-For CUDA 12.6, including the GTX 1080 Ti, use:
-
-```text
-mise run setup --profile cuda-legacy
-```
-
-The wheels include the CUDA runtime, so a system CUDA toolkit is not required.
-The legacy profile needs a compatible NVIDIA driver; see NVIDIA's
-[CUDA compatibility requirements](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html).
-Switching profiles recreates the project environment. Select GPU training
-explicitly with `--config --trainer-accelerator gpu --trainer-devices 1`.
-
-## Quick start
-
-After setup, inspect a `linears/linear` baseline and run a short training job:
-
-```bash
-# 1. Confirm the model categories.
-mise run experiment -- --list-model-types
-
-# 2. Confirm the available linear models.
-mise run experiment -- \
-  --model-type linears \
-  --list-models
-
-# 3. Confirm the available linear presets.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --list-presets
-
-# 4. Inspect the baseline model without training.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --print-model
-
-# 5. Check optional monitor callbacks for training runs.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --list-monitors
-
-# 6. Run a one-epoch training example.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --logdir quickstart \
-  --config --num-epochs 1
-```
-
-This run builds the `baseline` preset, trains it on `mnist` for one epoch,
-and may download the dataset on first use.
-
-To train this baseline on MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, and SVHN
-together, replace `--datasets mnist` with `--experiment-task mixed-image-classification`.
-The clustered ViT package defaults to seven sources. To use a subset, pass
-`--config --mixed-image-sources` followed by a comma-separated source list.
-
-To train the decoder-only GPT baseline from scratch for one WikiText-2 epoch:
-
-```bash
-mise run experiment -- \
-  --model-type gpt \
-  --model linear \
-  --preset baseline \
-  --datasets wiki-text2 \
-  --logdir gpt-wikitext2 \
-  --config --num-epochs 1
-```
-
-### Continuing from a checkpoint
-
-Continue a single Run with `--resume-checkpoint`:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --resume-checkpoint logs/quickstart/linears/linear/BASELINE/Mnist/<run>/version_0/checkpoints/last.ckpt \
-  --config --num-epochs 30
-```
-
-`NUM_EPOCHS` is the total target, not the number of additional epochs.
-Continuation requires one preset and one dataset. The mixed and joint image
-tasks can select their default bundle automatically. Grid and random searches
-start new runs.
-
-Use a trusted local checkpoint with the same model, preset, dataset, and a
-compatible configuration. When checkpointing is enabled, `last.ckpt` contains
-the most recently completed epoch; the best monitored checkpoint may differ.
-Continuation writes a new run and leaves the source checkpoint unchanged.
-
-## Running experiments
-
-Use the canonical `mise` task from the repository root:
-
-```bash
-mise run experiment -- \
-  --model-type <type> \
-  --model <name> \
-  [options]
-```
-
-Run with no arguments to print the full flag list:
-
-```bash
-mise run experiment --
-```
-
-Run selected presets sequentially:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --presets baseline gating memory \
-  --datasets mnist \
-  --config --num-epochs 1
-```
-
-Run every preset for a model:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --all-presets
-```
-
-Use `--print-model-shapes` to inspect module input/output shapes, or
-`--print-model-tensor-shapes` for a detailed method trace. Both use synthetic
-input without downloading a dataset.
-
-Monitor callbacks apply to training runs, not model inspection flags.
-
-Run one preset with selected monitors:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --monitors linear halting
-```
-
-Use `--logdir comparison_run` to group runs under a custom log folder.
-
-Important scaling rules:
-
-- Without `--datasets`, a command uses the default dataset for the selected
-  model and task.
-- Without `--config --num-epochs 1`, a command uses the model's configured epoch
-  count.
-- `--config` marks the following flags as model-config overrides.
-- Runs multiply by selected presets, selected datasets, and search samples.
-
-For example:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --presets baseline gating \
-  --datasets mnist cifar10 \
-  --random-search 10 \
-  --logdir comparison \
-  --config --num-epochs 1
-```
-
-That creates `2 x 2 x 10` planned training runs.
-
-### Datasets
-
-Available datasets depend on the selected model and task. BERT pretraining
-uses `penn-treebank-bert-pretraining` or `wiki-text2-bert-pretraining`; GPT
-supports `penn-treebank`, `wiki-text2`, `wiki-text103`, and `open-web-text`.
-Datasets may be downloaded on first use and are cached locally.
-
-The clustered ViT package accepts `image-net32` and `stl10` for classification.
-For ImageNet-32, place the extracted `train_data_batch_1` through
-`train_data_batch_10` files and `val_data` in `data/imagenet32/`.
-
-List available datasets for a model:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --list-datasets
-```
-
-Restrict a run to one or more datasets:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist fashion-mnist
-```
-
-### Config overrides
-
-Use `--config` to override model config values without editing `config.py`:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --config --num-epochs 30 --callback-early-stopping-patience 0
-```
-
-More examples:
-
-```bash
-# Change optimization and batch size.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --config --batch-size 64 --learning-rate 0.0003
-
-# Make the hidden stack smaller for fast iteration.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --config --hidden-dim 64 --stack-num-layers 2
-
-# Try a different activation and dropout value.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --config --stack-activation RELU --stack-dropout-probability 0.1
-
-# Override controller settings when the selected preset enables that controller.
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset recurrent-halting \
-  --datasets mnist \
-  --config --recurrent-max-steps 6 --recurrent-halting-threshold 0.95
-```
-
-Run a ViT classifier with up to three new latent tokens per block invocation:
-
-```bash
-mise run experiment -- \
-  --model-type vit \
-  --model linear \
-  --preset baseline \
-  --datasets mnist \
-  --config \
-  --sequence-expansion-flag true \
-  --sequence-expansion-max-new-tokens 3 \
-  --sequence-expansion-model-option LINEAR \
-  --sequence-expansion-model-bias-flag true
-```
-
-For MLP-Mixer, use `--model-type mlp_mixer` with the same expansion flags.
-
-List overridable fields:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --list-config
-```
-
-### Search
-
-Run a grid search:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --grid-search
-```
-
-Run a random search:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --random-search 10
-```
-
-Restrict a sweep to selected axes:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --grid-search \
-  --search-keys HIDDEN_DIM STACK_NUM_LAYERS
-```
-
-Supply command-line search values:
-
-```bash
-mise run experiment -- \
-  --model-type linears \
-  --model linear \
-  --preset baseline \
-  --grid-search \
-  --search-set hidden_dim=64,128
-```
-
-`--grid-search` and `--random-search` are mutually exclusive and can be combined
-with `--preset`, `--presets`, or `--all-presets`.
+Open [localhost:9000](http://localhost:9000). The **Model** workspace displays
+the architecture for a selected package and preset. In **Training**, select
+the presets and datasets, review the run plan, and launch the job. Use **Logs**
+to compare recorded metrics and inspect run artifacts. [Workbench guide](apps/workbench/README.md)
+
+Use `mise run workbench:status` to check the services and
+`mise run workbench:stop` to stop them.
 
 ## Results and logs
 
-Training metrics are logged under `logs/`. Launch TensorBoard with:
-
-```bash
-mise exec -- python tools/emperor_dev.py python -- -m tensorboard.main --logdir logs/
-```
-
-Each training run writes a Lightning/TensorBoard run directory under:
+Each training run writes a directory under `logs/`. For the MNIST quick start,
+the path has this form.
 
 ```text
 logs/quickstart/linears/linear/BASELINE/Mnist/<parameter-id>_<timestamp>/version_*/
 ```
 
-That `version_*` folder contains TensorBoard event files such as
-`events.out.tfevents.*`, Lightning metadata such as `hparams.yaml`, and
-Emperor's `result.json` with the final parameters and metrics. Checkpoint files
-appear there only when checkpointing is enabled.
+`result.json` records the final parameters and metrics. The same directory
+contains TensorBoard events (`events.out.tfevents.*`), Lightning metadata
+(`hparams.yaml`), and, when enabled, a `checkpoints/` directory. To compare
+learning curves across runs, launch TensorBoard from the repository root.
 
-Archive all logs, a named experiment, or choose an output path:
-
-```text
-mise run logs:archive
-mise run logs:archive -- my_experiment
-mise run logs:archive -- logs path/to/emperor_logs.zip
+```bash
+mise exec -- python tools/emperor_dev.py python -- -m tensorboard.main --logdir logs/
 ```
+
+Use `mise run logs:archive` to archive all logs. To archive just the quick
+start, run `mise run logs:archive -- quickstart`. To specify the destination
+for an archive of all logs, run `mise run logs:archive -- logs emperor_logs.zip`.
 
 ## Project structure
 
-| Path                                       | Purpose                                                                                   |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| [`src/emperor/`](src/emperor/)             | Neural modules, controller primitives, datasets, training helpers, and monitor callbacks. |
-| [`src/model_runtime/`](src/model_runtime/) | Shared model-package, inspection, run, and project-adapter interfaces for the CLI.        |
-| [`src/models/`](src/models/)               | Reference experiment packages that compose the core modules into runnable architectures.  |
+| Path                                       | Contents                                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| [`src/emperor/`](src/emperor/)             | Reusable neural network components, datasets, training helpers, and monitoring callbacks |
+| [`src/models/`](src/models/)               | Runnable model packages and experiment presets                                           |
+| [`src/model_runtime/`](src/model_runtime/) | Shared interfaces for model inspection and experiment execution                          |
+| [`apps/workbench/`](apps/workbench/)       | Browser interface and local API for inspecting models and managing runs                  |
 
 ## License
 
-Except where otherwise noted, the original source code, documentation, and
-assets in this repository are licensed under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
-See [LICENSE](LICENSE) for the complete terms and [NOTICE](NOTICE) for scope,
-ownership, and third-party exclusions.
+The original source code, documentation, and assets are licensed under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) except where
+otherwise noted. See [LICENSE](LICENSE) for the full terms and [NOTICE](NOTICE)
+for ownership, scope, and third-party exclusions.
