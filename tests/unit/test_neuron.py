@@ -2,7 +2,7 @@ import math
 import os
 import tempfile
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from unittest.mock import patch
 
 import torch
@@ -33,6 +33,7 @@ from emperor.neuron import (
     NeuronClusterConfig,
     NeuronClusterTrace,
     NeuronConfig,
+    NeuronSequenceRoutingOptions,
     Nucleus,
     NucleusConfig,
     Terminal,
@@ -43,9 +44,11 @@ from emperor.neuron import (
 from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
 from emperor.nn import Module
 from emperor.sampler import RouterConfig, SamplerConfig
+from emperor.transformer import TransformerDecoderLayerState
 
 # Re-exported for numerical-contract tests that consume this fixture module.
 from unit.test_memory import make_memory_config as make_memory_config
+from unit.test_transformer import decoder_stack
 
 ROUTER_CONFIG_UNSET = object()
 
@@ -748,6 +751,42 @@ class TestNeuronConfigs(NeuronTestCase):
         self.assertEqual(model.beam_width, 2)
         self.assertEqual(config.max_steps, 1)
         self.assertEqual(config.beam_width, 1)
+
+
+class TestSequenceNeuronCluster(NeuronTestCase):
+    def test_sequential_decoder_visits_preserve_causal_prefix(self):
+        cluster = (
+            NeuronClusterConfig(
+                x_axis_total_neurons=2,
+                y_axis_total_neurons=1,
+                z_axis_total_neurons=1,
+                max_steps=2,
+                sequence_routing_mode=NeuronSequenceRoutingOptions.SEQUENTIAL,
+                neuron_config=self.full_sampler_neuron_config(
+                    model_config=decoder_stack(
+                        embedding_dim=self.input_dim,
+                        num_layers=1,
+                        include_cross_attention=False,
+                    )
+                ),
+            )
+            .build()
+            .eval()
+        )
+        hidden = torch.randn(2, 3, self.input_dim)
+        state = TransformerDecoderLayerState(hidden)
+        changed = hidden.clone()
+        changed[:, -1] += torch.arange(self.input_dim)
+
+        with torch.no_grad():
+            result, trace = cluster(state, return_trace=True)
+            perturbed = cluster(replace(state, hidden=changed))
+
+        self.assertIsInstance(result, TransformerDecoderLayerState)
+        self.assertEqual(trace.entry_selected_coordinates[:, 0, 0].tolist(), [1, 1])
+        self.assertEqual(len(trace.steps), 1)
+        self.assertEqual(trace.steps[0].selected_coordinates[:, 0, 0].tolist(), [2, 2])
+        torch.testing.assert_close(result.hidden[:, :-1], perturbed.hidden[:, :-1])
 
 
 class TestNeuronCluster(NeuronTestCase):

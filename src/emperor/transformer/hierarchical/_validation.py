@@ -64,9 +64,8 @@ class HierarchicalLanguageModelValidator:
         )
         if cfg.embedding_config.max_token_bytes != cfg.decoding_config.max_token_bytes:
             raise ValueError("encoder and decoder max_token_bytes must agree")
-        if not isinstance(
-            cfg.backbone_config, (LayerStackConfig, RecurrentCompositionConfig)
-        ):
+        backbone = cls._backbone_stack(cfg)
+        if not isinstance(backbone, (LayerStackConfig, RecurrentCompositionConfig)):
             raise TypeError("backbone_config must supply a Transformer decoder stack")
         cls._validate_independence(cfg)
         batch_bounds = cls._resolve_backbone(cfg, context_dimension)
@@ -78,17 +77,16 @@ class HierarchicalLanguageModelValidator:
 
     @classmethod
     def _resolve_backbone(cls, cfg, context_dimension):
+        backbone = cls._backbone_stack(cfg)
         for dimension_name in ("input_dim", "output_dim"):
             cls._dimension(
-                cfg.backbone_config,
+                backbone,
                 dimension_name,
                 context_dimension,
                 "backbone_config",
             )
         batch_bounds = []
-        for config_path, child_config in _config_items(
-            cfg.backbone_config, "backbone_config"
-        ):
+        for config_path, child_config in _config_items(backbone, "backbone_config"):
             if getattr(child_config, "cross_attention_config", None) is not None:
                 raise ValueError("backbone cross-attention is not supported")
             if not hasattr(child_config, "batch_first_flag"):
@@ -100,6 +98,22 @@ class HierarchicalLanguageModelValidator:
         if not batch_bounds:
             raise ValueError("backbone_config requires causal self-attention")
         return batch_bounds
+
+    @staticmethod
+    def _backbone_stack(cfg):
+        from emperor.neuron import NeuronClusterConfig, NeuronSequenceRoutingOptions
+
+        backbone = cfg.backbone_config
+        if isinstance(backbone, NeuronClusterConfig):
+            if (
+                backbone.sequence_routing_mode
+                is not NeuronSequenceRoutingOptions.SEQUENTIAL
+            ):
+                raise ValueError(
+                    "A hierarchical decoder cluster requires sequential routing"
+                )
+            return backbone.neuron_config.nucleus_config.model_config
+        return backbone
 
     @classmethod
     def _resolve_backbone_attention(
@@ -131,7 +145,7 @@ class HierarchicalLanguageModelValidator:
         if cfg.position_config is None:
             attentions = [
                 child
-                for _, child in _config_items(cfg.backbone_config, "backbone")
+                for _, child in _config_items(cls._backbone_stack(cfg), "backbone")
                 if hasattr(child, "batch_first_flag")
             ]
             if attentions and all(

@@ -16,7 +16,10 @@ from emperor.neuron._monitoring.diagnostics import (
     _NeuronObservation,
     _RouteDiagnosticMetrics,
 )
-from emperor.transformer import TransformerEncoderLayerState
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -140,7 +143,7 @@ class NeuronClusterMonitorCallback(Callback):
         original_instance_forward = cluster.__dict__.get("forward")
 
         def monitored_forward(
-            input: Tensor | TransformerEncoderLayerState,
+            input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
             return_trace: bool = False,
         ) -> object:
             if not self.__is_capture_step(pl_module):
@@ -148,9 +151,11 @@ class NeuronClusterMonitorCallback(Callback):
                 self._latest_observation_steps.pop(module_name, None)
                 return original_forward(input, return_trace=return_trace)
             traced_output = original_forward(input, return_trace=True)
-            if isinstance(input, TransformerEncoderLayerState):
+            if isinstance(
+                input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
+            ):
                 output, trace = cast(
-                    "tuple[TransformerEncoderLayerState, NeuronClusterTrace]",
+                    "tuple[TransformerEncoderLayerState | TransformerDecoderLayerState, NeuronClusterTrace]",
                     traced_output,
                 )
                 auxiliary_loss = (
