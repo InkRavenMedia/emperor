@@ -1,12 +1,9 @@
 """Package controls for the recurrent sequence stacks that own token positions."""
 
 from dataclasses import dataclass, replace
-from enum import Enum
-from functools import cache
 from types import ModuleType
 from typing import Any, cast
 
-from emperor.augmentations import adaptive_parameters
 from emperor.config import ConfigBase
 from emperor.layers import (
     RecurrentCompositionConfig,
@@ -14,6 +11,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
+from models._adaptive_config_types import adaptive_config_types
 from models._recurrent_variants import (
     RecurrentResidualOptions,
     RecurrentVariantOptions,
@@ -38,25 +36,6 @@ class SequenceResidualOptions(CompressionOptions, RecurrentResidualOptions):
     pass
 
 
-@cache
-def _scorer_types() -> dict[str, type]:
-    """Canonical constructors for serialized adaptive generators and their options."""
-    import emperor.experts as experts
-    import emperor.halting as halting
-    import emperor.layers as layers
-    import emperor.memory as memory
-    import emperor.sampler as sampler
-
-    modules = (adaptive_parameters, experts, halting, layers, memory, sampler)
-    return {
-        name: cls
-        for module in modules
-        for name in module.__all__
-        if isinstance(cls := getattr(module, name), type)
-        and issubclass(cls, (ConfigBase, Enum))
-    } | {"LinearLayerConfig": LinearLayerConfig}
-
-
 def declare_compression_options(namespace: dict[str, Any]) -> None:
     fields = {
         "RECURRENT_COMPRESSION_CONFIG": RecurrentCompressionConfig,
@@ -70,7 +49,7 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
         aliases[key] = "RECURRENT_FLAG"
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
     for key in ("RECURRENT_COMPRESSION_CONFIG", "RECURRENT_COMPRESSION_SCORER_CONFIG"):
-        object_types[key] = _scorer_types()
+        object_types[key] = adaptive_config_types()
 
 
 def declare_sequence_options(
