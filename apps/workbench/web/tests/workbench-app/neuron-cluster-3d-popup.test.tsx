@@ -8,17 +8,17 @@ const {
   app: { render: renderWorkbench, reset: resetWorkbenchAppTestState },
   fixtures: {
     locations: locationInspectResponse,
-    neuronModels: neuronModelsResponse,
+    clusteredModels: clusteredModelsResponse,
   },
 } = graphHarness;
 
 describe("NeuronCluster 3D popup", () => {
   beforeEach(resetWorkbenchAppTestState);
 
-  it("shows the 3D button when the neuron model type is selected and opens DialogShell", async () => {
+  it("shows the 3D button for a clustered regular model and opens DialogShell", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
@@ -40,7 +40,7 @@ describe("NeuronCluster 3D popup", () => {
   it("closes from the close button and Escape", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();
@@ -76,7 +76,7 @@ describe("NeuronCluster 3D popup", () => {
   it("passes slice state to the scene and reveals mapped coordinates in full mode", async () => {
     setupGraphScenario({
       inspectResponse: locationInspectResponse,
-      modelsResponse: neuronModelsResponse,
+      modelsResponse: clusteredModelsResponse,
     });
     renderWorkbench();
     const user = userEvent.setup();

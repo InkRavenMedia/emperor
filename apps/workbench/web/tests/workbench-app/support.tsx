@@ -36,12 +36,12 @@ const modelsResponse = {
     { modelType: "vit", model: "expert_linear_adaptive" },
   ],
 };
-const neuronModelsResponse = {
+const clusteredModelsResponse = {
   models: [
-    { modelType: "neuron", model: "linear" },
-    { modelType: "neuron", model: "linear_adaptive" },
-    { modelType: "neuron", model: "expert_linear" },
-    { modelType: "neuron", model: "expert_linear_adaptive" },
+    { modelType: "linears", model: "linear" },
+    { modelType: "linears", model: "linear_adaptive" },
+    { modelType: "experts", model: "linear" },
+    { modelType: "experts", model: "linear_adaptive" },
   ],
 };
 const presetsResponse = {
@@ -65,11 +65,6 @@ const vitPresetsResponse = {
   modelType: "vit",
   model: "linear",
   presets: [{ name: "baseline", label: "BASELINE", description: "ViT baseline" }],
-};
-const neuronPresetsResponse = {
-  modelType: "neuron",
-  model: "linear",
-  presets: [{ name: "baseline", label: "BASELINE", description: "Baseline" }],
 };
 const datasetsResponse = {
   modelType: "linears",
@@ -114,20 +109,6 @@ const vitDatasetsResponse = {
     },
   ],
 };
-const neuronDatasetsResponse = {
-  modelType: "neuron",
-  model: "linear",
-  defaultExperimentTask: "image-classification",
-  datasetGroups: [
-    {
-      experimentTask: "image-classification",
-      label: "Image Classification",
-      datasets: [
-        { name: "Mnist", label: "Mnist", inputDim: 784, outputDim: 10 },
-      ],
-    },
-  ],
-};
 const monitorsResponse = {
   modelType: "linears",
   model: "linear",
@@ -147,17 +128,6 @@ const monitorsResponse = {
       defaultEnabled: false,
     },
   ],
-};
-const neuronMonitorsResponse = {
-  modelType: "neuron",
-  model: "linear",
-  monitors: [] as Array<{
-    name: string;
-    label: string;
-    description: string;
-    kinds: string[];
-    defaultEnabled: boolean;
-  }>,
 };
 const capabilitiesResponse: Capabilities = {
   authMode: "none",
@@ -2930,38 +2900,6 @@ function installFetchMock(options: FetchScenarioOptions = {}) {
 	      const model = parsedUrl.searchParams.get("model") ?? "linear";
 	      return jsonResponse({ ...configSnapshotResponse, modelType, model });
 	    }
-    const neuronModel = [
-      "linear",
-      "linear_adaptive",
-      "expert_linear",
-      "expert_linear_adaptive",
-    ].find((model) => url.includes(`/models/neuron/${model}/`));
-    if (neuronModel && url.endsWith(`/models/neuron/${neuronModel}/presets`)) {
-      return jsonResponse({ ...neuronPresetsResponse, model: neuronModel });
-    }
-    if (neuronModel && url.endsWith(`/models/neuron/${neuronModel}/datasets`)) {
-      return jsonResponse({ ...neuronDatasetsResponse, model: neuronModel });
-    }
-    if (neuronModel && url.endsWith(`/models/neuron/${neuronModel}/monitors`)) {
-      return jsonResponse({ ...neuronMonitorsResponse, model: neuronModel });
-    }
-    if (neuronModel && url.includes(`/models/neuron/${neuronModel}/config-schema`)) {
-      const schemaPayload = options.schemaResponse ?? schemaResponse;
-      return jsonResponse(
-	        typeof schemaPayload === "object" && schemaPayload !== null
-	          ? { ...schemaPayload, modelType: "neuron", model: neuronModel }
-	          : schemaPayload,
-      );
-    }
-    if (neuronModel && url.includes(`/models/neuron/${neuronModel}/search-space`)) {
-      const searchPayload = options.searchSpaceResponse ?? searchSpaceResponse;
-      return jsonResponse({
-        ...searchPayload,
-        modelType: "neuron",
-        model: neuronModel,
-        preset: "baseline",
-      });
-    }
     if (url.endsWith("/models/linears/linear/presets")) {
       return jsonResponse(options.presetsResponse ?? presetsResponse);
     }
@@ -4559,7 +4497,7 @@ export const graphHarness = {
     manyRepeatedLayers: manyRepeatedLayersInspectResponse,
     mechanismChildren: mechanismChildrenInspectResponse,
     mechanismMetadata: mechanismMetadataInspectResponse,
-    neuronModels: neuronModelsResponse,
+    clusteredModels: clusteredModelsResponse,
     parameterShapes: parameterShapeInspectResponse,
     repeatedLayers: repeatedLayersInspectResponse,
     stackContainer: stackContainerInspectResponse,
