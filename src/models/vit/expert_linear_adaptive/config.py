@@ -103,6 +103,7 @@ from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
 from models._adaptive_parameters import BiasOption
 from models._cluster_config import declare_cluster_defaults
+from models._image_head_defaults import declare_reconstruction_head_defaults
 from models._image_patches import ImagePatchEmbedding
 
 _general = Section(("Global",))
@@ -2829,6 +2830,7 @@ OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS: Annotated[int, _mixed_output] = 1
 _masked_image = Section(("Masked Image Pretraining",))
 MASK_RATIO: Annotated[float, _masked_image] = 0.5
 MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
+declare_reconstruction_head_defaults(globals(), _masked_image)
 
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
@@ -2867,6 +2869,7 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "BIAS_",
     "DIAGONAL_",
     "MASK_",
+    "RECONSTRUCTION_HEAD_",
     "GROUPING_",
     "ATTN_ADAPTIVE_GENERATOR_STACK_",
     "ATTN_WEIGHT_",
