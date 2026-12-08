@@ -7,10 +7,10 @@ from model_runtime.inspection.preflight import preflight_inspection_configuratio
 from models.catalog import model_package
 
 _NEURON_PACKAGES = (
-    "neuron/linear",
-    "neuron/linear_adaptive",
-    "neuron/expert_linear",
-    "neuron/expert_linear_adaptive",
+    "linears/linear",
+    "linears/linear_adaptive",
+    "experts/linear",
+    "experts/linear_adaptive",
 )
 
 
@@ -51,6 +51,9 @@ def test_neuron_packages_bound_all_multiplicative_construction_axes(
                 "cluster_x_axis_total_neurons": 17,
                 "cluster_y_axis_total_neurons": 17,
                 "cluster_z_axis_total_neurons": 17,
+                "cluster_initial_x_axis_total_neurons": 1,
+                "cluster_initial_y_axis_total_neurons": 1,
+                "cluster_initial_z_axis_total_neurons": 1,
             },
             "neuron capacity",
         ),
@@ -66,7 +69,9 @@ def test_neuron_product_and_beam_limits_reject_before_construction(
     preset = package.resolve_preset("baseline")
 
     with pytest.raises(InspectionError, match=message):
-        preflight_inspection_configuration(package, overrides, preset)
+        preflight_inspection_configuration(
+            package, {**overrides, "cluster_flag": True}, preset
+        )
 
 
 @pytest.mark.parametrize("catalog_key", _NEURON_PACKAGES)
@@ -79,6 +84,7 @@ def test_initial_neuron_count_scales_the_dense_parameter_estimate(
     one_neuron_estimate = preflight_inspection_configuration(
         package,
         {
+            "cluster_flag": True,
             "cluster_initial_x_axis_total_neurons": 1,
             "cluster_initial_y_axis_total_neurons": 1,
             "cluster_initial_z_axis_total_neurons": 1,
@@ -88,14 +94,20 @@ def test_initial_neuron_count_scales_the_dense_parameter_estimate(
     two_neuron_estimate = preflight_inspection_configuration(
         package,
         {
+            "cluster_flag": True,
             "cluster_initial_x_axis_total_neurons": 2,
+            "cluster_x_axis_total_neurons": 2,
             "cluster_initial_y_axis_total_neurons": 1,
             "cluster_initial_z_axis_total_neurons": 1,
         },
         preset,
     )
-    default_estimate = preflight_inspection_configuration(package, {}, preset)
+    three_neuron_estimate = preflight_inspection_configuration(
+        package,
+        {"cluster_flag": True, "cluster_x_axis_total_neurons": 3},
+        preset,
+    )
 
     one_neuron_dense_increment = two_neuron_estimate - one_neuron_estimate
     assert one_neuron_dense_increment > 0
-    assert default_estimate - one_neuron_estimate == one_neuron_dense_increment * 8
+    assert three_neuron_estimate - one_neuron_estimate == one_neuron_dense_increment * 2

@@ -281,6 +281,11 @@ class InspectorSchemaTests(unittest.TestCase):
                     "Recurrent Gate Options",
                     "Recurrent Gate Stack Options",
                 ],
+                "cluster_terminal_router_hidden_dim": [
+                    "Neuron Cluster",
+                    "Terminal Router",
+                ],
+                "cluster_halting_stack_hidden_dim": ["Neuron Cluster", "Halting"],
             },
             "experts/linear_adaptive": {
                 "expert_recurrent_gate_stack_hidden_dim": [
@@ -294,17 +299,6 @@ class InspectorSchemaTests(unittest.TestCase):
                     "Router Options",
                     "Router Weight Generator Options",
                     "Router Weight Generator Stack Options",
-                ],
-            },
-            "neuron/linear": {
-                "cluster_terminal_router_hidden_dim": [
-                    "Neuron Wrapper Options",
-                    "Cluster Terminal Options",
-                    "Cluster Terminal Router Options",
-                ],
-                "cluster_halting_stack_hidden_dim": [
-                    "Neuron Wrapper Options",
-                    "Cluster Halting Options",
                 ],
             },
         }
@@ -1119,9 +1113,7 @@ class InspectorSchemaTests(unittest.TestCase):
             "expert_recurrent_halting_stack_bias_flag",
         }
         expected_by_model = {
-            "experts/linear": experts_controller_stack_fields,
-            "experts/linear_adaptive": experts_controller_stack_fields,
-            "neuron/linear": {
+            "linears/linear": {
                 "gate_stack_hidden_dim",
                 "gate_stack_layer_norm_position",
                 "gate_stack_bias_flag",
@@ -1132,7 +1124,7 @@ class InspectorSchemaTests(unittest.TestCase):
                 "cluster_halting_stack_layer_norm_position",
                 "cluster_halting_stack_bias_flag",
             },
-            "neuron/linear_adaptive": {
+            "linears/linear_adaptive": {
                 "gate_stack_hidden_dim",
                 "gate_stack_layer_norm_position",
                 "gate_stack_bias_flag",
@@ -1152,13 +1144,13 @@ class InspectorSchemaTests(unittest.TestCase):
                 "cluster_halting_stack_layer_norm_position",
                 "cluster_halting_stack_bias_flag",
             },
-            "neuron/expert_linear": {
+            "experts/linear": {
                 *experts_controller_stack_fields,
                 "cluster_halting_stack_hidden_dim",
                 "cluster_halting_stack_layer_norm_position",
                 "cluster_halting_stack_bias_flag",
             },
-            "neuron/expert_linear_adaptive": {
+            "experts/linear_adaptive": {
                 *experts_controller_stack_fields,
                 "cluster_halting_stack_hidden_dim",
                 "cluster_halting_stack_layer_norm_position",

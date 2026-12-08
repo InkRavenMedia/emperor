@@ -12,6 +12,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 
 
@@ -23,10 +24,10 @@ class ExperimentConfig(ConfigBase):
     patch_config: PatchConfig | None = optional_field(
         "Config for image patch projection and its optional class token."
     )
-    encoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
-        optional_field(
-            "Config for the generic Transformer encoder stack of Mixer blocks."
-        )
+    encoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = optional_field(
+        "Config for the Mixer encoder stack or its enclosing Neuron Cluster."
     )
     output_config: LayerConfig | None = optional_field(
         "Config for the classification head applied to the image readout."
@@ -40,6 +41,6 @@ class MaskedWordExperimentConfig(ConfigBase):
     embedding_config: HierarchicalByteEmbeddingConfig
     masked_word_decoder_config: HierarchicalByteDecoderConfig
     positional_embedding_config: TextLearnedPositionalEmbeddingConfig
-    encoder_config: LayerStackConfig | RecurrentCompositionConfig
+    encoder_config: LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig
     encoder_output_normalization: NormalizationOptions
     embedding_dropout_probability: float

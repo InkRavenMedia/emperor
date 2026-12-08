@@ -124,32 +124,41 @@ class _InspectionPreflight:
         }
         self._supported_keys = {key.upper() for key in self._spec.supported_keys}
         self._memory_limit_bytes = memory_limit_bytes
-        self._separate_matrix_banks = self._uses_separate_matrix_banks(
-            overrides, preset
-        )
+        self._overrides = overrides
+        self._preset = preset
+        self._separate_matrix_banks = self._uses_separate_matrix_banks()
+        self._estimate_values = self._effective
+        if "CLUSTER_FLAG" in self._supported_keys and not self._runtime_flag(
+            "CLUSTER_FLAG", "parameter estimate"
+        ):
+            self._estimate_values = {
+                key: value
+                for key, value in self._effective.items()
+                if not key.startswith("cluster_")
+            }
 
-    def _uses_separate_matrix_banks(
-        self, overrides: Mapping[str, Any], preset: Enum
-    ) -> bool:
-        flag = self._limits.matrix_bank_estimate_when_false
-        if flag is None:
-            return False
+    def _runtime_flag(self, flag: str, label: str) -> bool:
         if flag not in self._supported_keys:
             raise InspectionError(
-                f"Inspection matrix-bank estimate declares unknown Runtime Defaults field '{flag}'."
+                f"Inspection {label} declares unknown Runtime Defaults field '{flag}'."
             )
         parameter = self._spec.model_parameter(flag)
-        lock = self._spec.locks_for_preset(preset).get(parameter)
+        lock = self._spec.locks_for_preset(self._preset).get(parameter)
         value = (
             lock.value
             if lock is not None
-            else overrides.get(parameter, self._spec.current_value(flag))
+            else self._overrides.get(parameter, self._spec.current_value(flag))
         )
         if not isinstance(value, bool):
-            raise InspectionError(
-                f"Inspection matrix-bank estimate requires a boolean '{flag}'."
-            )
-        return value is False
+            raise InspectionError(f"Inspection {label} requires a boolean '{flag}'.")
+        return value
+
+    def _uses_separate_matrix_banks(self) -> bool:
+        if flag := self._limits.matrix_bank_estimate_when_true:
+            return self._runtime_flag(flag, "matrix-bank estimate")
+        if flag := self._limits.matrix_bank_estimate_when_false:
+            return not self._runtime_flag(flag, "matrix-bank estimate")
+        return False
 
     def validate(self) -> int:
         self._validate_maximum_declarations()
@@ -197,6 +206,10 @@ class _InspectionPreflight:
         multiplier = 1
         for product_limit in self._limits.field_product_limits:
             self._validate_product_keys(product_limit)
+            if product_limit.enabled_when and not self._runtime_flag(
+                product_limit.enabled_when, f"product '{product_limit.label}'"
+            ):
+                continue
             product = _field_product(
                 self._effective_by_key,
                 product_limit.factors,
@@ -218,11 +231,12 @@ class _InspectionPreflight:
     def _parameter_bank_estimate(
         self, hidden_dimension: int, layer_count: int, expert_count: int
     ) -> int:
+        effective = self._estimate_values
         weight_count = max(
-            _positive_ints_ending_with(self._effective, _WEIGHT_BANK_COUNT), default=0
+            _positive_ints_ending_with(effective, _WEIGHT_BANK_COUNT), default=0
         )
         bias_count = max(
-            _positive_ints_ending_with(self._effective, _BIAS_BANK_COUNT), default=0
+            _positive_ints_ending_with(effective, _BIAS_BANK_COUNT), default=0
         )
         bank_parameters = hidden_dimension * (
             hidden_dimension * weight_count + bias_count
@@ -234,7 +248,7 @@ class _InspectionPreflight:
             1,
             sum(
                 value
-                for key, (_, value) in self._effective.items()
+                for key, (_, value) in effective.items()
                 if key in _BACKBONE_LAYER_FIELDS
                 and isinstance(value, int)
                 and value > 0
@@ -242,7 +256,7 @@ class _InspectionPreflight:
         )
         expert_depth = max(
             _positive_ints_ending_with(
-                self._effective,
+                effective,
                 ("expert_stack_num_layers", "ff_num_layers", "ff_stack_num_layers"),
             ),
             default=1,
@@ -256,42 +270,43 @@ class _InspectionPreflight:
         ) * bank_parameters
 
     def _parameter_estimate(self, dense_multiplier: int) -> int:
+        effective = self._estimate_values
         hidden_dimension = max(
             _positive_ints_ending_with(
-                self._effective,
+                effective,
                 ("hidden_dim", "model_dim", "embedding_dim"),
             ),
             default=0,
         )
-        input_dimensions = _positive_ints_ending_with(self._effective, "input_dim")
+        input_dimensions = _positive_ints_ending_with(effective, "input_dim")
         output_dimensions = _positive_ints_ending_with(
-            self._effective,
+            effective,
             "output_dim",
         )
         vocabulary_sizes = _positive_ints_ending_with(
-            self._effective,
+            effective,
             "vocab_size",
         )
         sequence_lengths = _positive_ints_ending_with(
-            self._effective,
+            effective,
             "sequence_length",
         )
         layer_count = max(
             1,
-            sum(_positive_ints_ending_with(self._effective, "num_layers")),
+            sum(_positive_ints_ending_with(effective, "num_layers")),
         )
         expansion_position_counts = _positive_ints_ending_with(
-            self._effective, "sequence_expansion_positional_embedding_num_embeddings"
+            effective, "sequence_expansion_positional_embedding_num_embeddings"
         )
         byte_positions = _positive_ints_ending_with(
-            self._effective, "hierarchical_max_token_bytes"
+            effective, "hierarchical_max_token_bytes"
         )
         contextual_byte_counts = _positive_ints_ending_with(
-            self._effective, "contextual_embedding_max_token_bytes"
+            effective, "contextual_embedding_max_token_bytes"
         )
         expert_count = max(
             _positive_ints_ending_with(
-                self._effective,
+                effective,
                 "num_experts",
                 exclude=(_WEIGHT_BANK_COUNT, _BIAS_BANK_COUNT)
                 if self._separate_matrix_banks

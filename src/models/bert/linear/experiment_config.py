@@ -7,6 +7,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from models.bert.linear._boundary_config_factory import BertBoundaryConfig
 
 
@@ -23,9 +24,9 @@ class ExperimentConfig(ConfigBase):
     boundary_config: BertBoundaryConfig | None = optional_field(
         "Resolved configuration for BERT token embeddings and MLM/NSP heads."
     )
-    encoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
-        optional_field(
-            "Config for the transformer encoder block (a stack of encoder-layer blocks), "
-            "optionally wrapped in a recurrent layer."
-        )
+    encoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = optional_field(
+        "Config for the transformer encoder block (a stack of encoder-layer blocks), "
+        "optionally wrapped in a recurrent layer."
     )

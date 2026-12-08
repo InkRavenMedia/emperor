@@ -16,9 +16,10 @@ from tests.support.inspection import (
 class InspectionGraphSpecializedNodeTests(unittest.TestCase):
     def test_graph_serializer_reports_neuron_cluster_grid(self) -> None:
         result = inspect_model(
-            "neuron/linear",
+            "linears/linear",
             "baseline",
             {
+                "cluster_flag": True,
                 "cluster_x_axis_total_neurons": "3",
                 "cluster_y_axis_total_neurons": "3",
                 "cluster_z_axis_total_neurons": "1",
@@ -31,7 +32,7 @@ class InspectionGraphSpecializedNodeTests(unittest.TestCase):
         )
         cluster = cluster_node["details"]["cluster"]
 
-        self.assertEqual(cluster_node["id"], "neuron_cluster")
+        self.assertEqual(cluster_node["id"], "main_model.cluster")
         self.assertEqual(cluster["capacity"], [3, 3, 1])
         self.assertEqual(cluster["initial"], [2, 2, 1])
         self.assertEqual(cluster["initialStart"], [1, 1, 1])
@@ -43,7 +44,17 @@ class InspectionGraphSpecializedNodeTests(unittest.TestCase):
         self.assertNotIn("recurrent", cluster_node["details"])
 
     def test_graph_serializer_reports_terminal_reachable_area(self) -> None:
-        result = inspect_model("neuron/linear", "baseline")
+        result = inspect_model(
+            "linears/linear",
+            "baseline",
+            {
+                "cluster_flag": True,
+                "cluster_x_axis_total_neurons": 3,
+                "cluster_y_axis_total_neurons": 3,
+                "cluster_initial_x_axis_total_neurons": 1,
+                "cluster_initial_y_axis_total_neurons": 1,
+            },
+        )
         terminal_node = next(
             node for node in result["nodes"] if node["typeName"] == "Terminal"
         )
@@ -51,11 +62,11 @@ class InspectionGraphSpecializedNodeTests(unittest.TestCase):
 
         self.assertEqual(
             terminal_node["id"],
-            "neuron_cluster.cluster.neuron_4_4_1.terminal",
+            "main_model.cluster.cluster.neuron_2_2_1.terminal",
         )
-        self.assertEqual(reach["position"], [4, 4, 1])
+        self.assertEqual(reach["position"], [2, 2, 1])
         self.assertEqual(reach["total"], len(reach["connections"]))
-        self.assertIn([4, 4, 1], reach["connections"])
+        self.assertIn([1, 1, 1], reach["connections"])
         self.assertIn([3, 3, 1], reach["connections"])
         self.assertTrue(
             all(len(coordinate) == 3 for coordinate in reach["connections"])
@@ -63,16 +74,16 @@ class InspectionGraphSpecializedNodeTests(unittest.TestCase):
 
     def test_graph_serializer_serializes_all_neuron_variants(self) -> None:
         for model_name in (
-            "neuron/linear",
-            "neuron/linear_adaptive",
-            "neuron/expert_linear",
-            "neuron/expert_linear_adaptive",
+            "linears/linear",
+            "linears/linear_adaptive",
+            "experts/linear",
+            "experts/linear_adaptive",
         ):
             with self.subTest(model_name=model_name):
-                result = inspect_model(model_name, "baseline")
+                result = inspect_model(model_name, "baseline", {"cluster_flag": True})
                 type_names = {node["typeName"] for node in result["nodes"]}
 
-                self.assertEqual(result["modelType"], "neuron")
+                self.assertEqual(result["modelType"], model_name.split("/")[0])
                 self.assertIn("NeuronCluster", type_names)
 
     def test_graph_serializer_skips_uninitialized_lazy_parameters(self) -> None:

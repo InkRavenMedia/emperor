@@ -38,8 +38,8 @@ const nodes: GraphNode[] = Array.from({ length: CLUSTER_COUNT }, (_, index) => (
   config: null,
 }));
 const graph: InspectResponse = {
-  modelType: "neurons",
-  model: "neuron",
+  modelType: "linears",
+  model: "linear",
   preset: "baseline",
   parameterCount: 0,
   parameterSizeBytes: 0,

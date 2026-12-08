@@ -144,7 +144,7 @@ _EXTERNAL_TYPE_CASES = (
         object(),
         "type[ResidualConfig] | None",
     ),
-    ("neuron/linear", "cluster_x_axis_total_neurons", "many", "int"),
+    ("linears/linear", "cluster_x_axis_total_neurons", "many", "int"),
     (
         "transformer/linear",
         "positional_embedding_option",
@@ -209,15 +209,10 @@ def _check_runtime_override_parser_rejects_none_for_non_optional_value() -> None
 
 
 def _check_direct_neuron_runtime_resolution_uses_declared_type_contract() -> None:
-    from models.neuron.linear.runtime_defaults import runtime_from_flat
-
-    with pytest.raises(TypeError) as error:
-        runtime_from_flat({"cluster_x_axis_total_neurons": "many"})
-
-    assert str(error.value) == (
-        "models.neuron.linear: runtime key 'cluster_x_axis_total_neurons' has "
-        "type str; expected int"
-    )
+    package = model_package("linears/linear")
+    assert package is not None
+    with pytest.raises(TypeError, match="cluster_x_axis_total_neurons.*int"):
+        package.bind_runtime_defaults({"cluster_x_axis_total_neurons": "many"})
 
 
 def _check_unknown_runtime_keys_retain_precedence_over_known_value_types() -> None:

@@ -58,7 +58,6 @@ def test_optional_generator_stacks_resolve_to_the_package_source_record() -> Non
         "vit.linear_adaptive",
         "vit.expert_linear_adaptive",
         "experts.linear_adaptive",
-        "neuron.expert_linear_adaptive",
     )
     for package in packages:
         generation = import_module(f"models.{package}._generation")

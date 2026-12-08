@@ -2088,10 +2088,10 @@ assert semantic_module not in sys.modules
 
     def test_oversized_neuron_cluster_is_rejected_before_construction(self) -> None:
         for package_key in (
-            "neuron/linear",
-            "neuron/linear_adaptive",
-            "neuron/expert_linear",
-            "neuron/expert_linear_adaptive",
+            "linears/linear",
+            "linears/linear_adaptive",
+            "experts/linear",
+            "experts/linear_adaptive",
         ):
             with self.subTest(package=package_key):
                 package = model_package(package_key)
@@ -2110,6 +2110,7 @@ assert semantic_module not in sys.modules
                             InspectionRequest(
                                 preset="baseline",
                                 overrides={
+                                    "cluster_flag": True,
                                     "cluster_x_axis_total_neurons": 100_000,
                                     "cluster_y_axis_total_neurons": 100_000,
                                     "cluster_z_axis_total_neurons": 1,
@@ -2125,7 +2126,7 @@ assert semantic_module not in sys.modules
     def test_oversized_neuron_capacity_is_rejected_with_small_initial_cluster(
         self,
     ) -> None:
-        package = model_package("neuron/linear")
+        package = model_package("linears/linear")
         assert package is not None
 
         with patch.object(ModelPackage, "build_model") as build_model:
@@ -2138,6 +2139,7 @@ assert semantic_module not in sys.modules
                     InspectionRequest(
                         preset="baseline",
                         overrides={
+                            "cluster_flag": True,
                             "cluster_x_axis_total_neurons": 100_000,
                             "cluster_y_axis_total_neurons": 100_000,
                             "cluster_z_axis_total_neurons": 1,
@@ -2281,12 +2283,12 @@ assert semantic_module not in sys.modules
     def test_neuron_product_multiplies_only_per_neuron_parameter_estimate(
         self,
     ) -> None:
-        package = model_package("neuron/linear")
+        package = model_package("linears/linear")
         assert package is not None
 
         estimate = preflight_inspection_configuration(
             package,
-            {"input_dim": 1_000_000},
+            {"input_dim": 1_000_000, "cluster_flag": True},
             package.resolve_preset("baseline"),
         )
 

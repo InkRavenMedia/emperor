@@ -1,0 +1,449 @@
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from operator import getitem
+from types import ModuleType
+from typing import Annotated, Any, cast, get_type_hints
+
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    MatrixWeightsMixtureConfig,
+)
+from emperor.config import ConfigBase
+from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
+from emperor.layers import (
+    ActivationOptions,
+    AttentionResidualConfig,
+    LastLayerBiasOptions,
+    LayerConfig,
+    LayerNormPositionOptions,
+    LayerStackConfig,
+    NormalizationOptions,
+    RecurrentCompressionConfig,
+    RecurrentLayerConfig,
+)
+from emperor.linears import LinearLayerConfig
+from emperor.neuron import (
+    AxonsConfig,
+    NeuronClusterConfig,
+    NeuronConfig,
+    NeuronSequenceRoutingOptions,
+    NucleusConfig,
+    TerminalConfig,
+    TerminalConnectionShapeOptions,
+    TerminalRangeOptions,
+)
+from emperor.sampler import RouterConfig, SamplerConfig
+from emperor.transformer import TransformerEncoderLayerConfig
+from model_runtime.packages.configuration_metadata import Section
+from models import _sequence_expansion
+from models._attention_settings import strict_float_validation
+
+_CLUSTER_DEFAULTS = {
+    "routing_mode": NeuronSequenceRoutingOptions.SEQUENTIAL,
+    "adaptive_router_flag": False,
+    "routing_balance_loss_weight": 0.0,
+    "x_axis_total_neurons": 1,
+    "y_axis_total_neurons": 1,
+    "z_axis_total_neurons": 1,
+    "initial_x_axis_total_neurons": None,
+    "initial_y_axis_total_neurons": None,
+    "initial_z_axis_total_neurons": None,
+    "nucleus_compression_flag": False,
+    "nucleus_compression_slots": 32,
+    "attention_residual_flag": False,
+    "max_steps": 2,
+    "terminal_top_k": 1,
+    "terminal_xy_axis_range": TerminalRangeOptions.ONE,
+    "terminal_z_axis_range": TerminalRangeOptions.ONE,
+    "halting_flag": False,
+    "halting_threshold": 0.999,
+    "halting_min_steps": 1,
+    "halting_ponder_cost_weight": 1.0,
+    "growth_threshold": None,
+    "growth_warmup_steps": None,
+    "pruning_threshold": None,
+}
+
+
+@dataclass(frozen=True)
+class ClusterOptions:
+    routing_mode: NeuronSequenceRoutingOptions | None
+    adaptive_router_flag: bool = field(default=False, kw_only=True)
+    routing_balance_loss_weight: float = field(default=0.0, kw_only=True)
+    x_axis_total_neurons: int
+    y_axis_total_neurons: int
+    z_axis_total_neurons: int
+    initial_x_axis_total_neurons: int | None
+    initial_y_axis_total_neurons: int | None
+    initial_z_axis_total_neurons: int | None
+    nucleus_compression_flag: bool = field(default=False, kw_only=True)
+    nucleus_compression_slots: int = field(default=32, kw_only=True)
+    attention_residual_flag: bool
+    max_steps: int
+    terminal_top_k: int
+    terminal_xy_axis_range: TerminalRangeOptions
+    terminal_z_axis_range: TerminalRangeOptions
+    halting_flag: bool
+    halting_threshold: float
+    halting_min_steps: int
+    halting_ponder_cost_weight: float
+    growth_threshold: int | None
+    growth_warmup_steps: int | None
+    pruning_threshold: int | None
+    advanced: Mapping[str, Any] = field(default_factory=dict, kw_only=True)
+
+    def __post_init__(self) -> None:
+        validation = strict_float_validation(__package__)
+        validation.positive_integer("x_axis_total_neurons", self.x_axis_total_neurons)
+        NeuronClusterConfig.validate_routing_balance_loss_weight(
+            self.routing_balance_loss_weight, self.routing_mode
+        )
+        validation.positive_integer("y_axis_total_neurons", self.y_axis_total_neurons)
+        validation.positive_integer("z_axis_total_neurons", self.z_axis_total_neurons)
+        validation.positive_integer(
+            "cluster_nucleus_compression_slots", self.nucleus_compression_slots
+        )
+        validation.positive_integer("max_steps", self.max_steps)
+        validation.positive_integer("terminal_top_k", self.terminal_top_k)
+        validation.positive_integer("halting_min_steps", self.halting_min_steps)
+        validation.halting_threshold("halting_threshold", self.halting_threshold)
+        validation.nonnegative_float(
+            "halting_ponder_cost_weight", self.halting_ponder_cost_weight
+        )
+
+    @property
+    def max_visits(self) -> int:
+        """Maximum number of consecutive encoders that can expand the same image."""
+        if self.routing_mode is NeuronSequenceRoutingOptions.LEARNED:
+            return self.max_steps + 1
+        return (
+            (self.initial_x_axis_total_neurons or self.x_axis_total_neurons)
+            * (self.initial_y_axis_total_neurons or self.y_axis_total_neurons)
+            * (self.initial_z_axis_total_neurons or self.z_axis_total_neurons)
+        )
+
+
+_SEQUENCE_ONLY = frozenset(
+    {
+        "routing_mode",
+        "nucleus_compression_flag",
+        "nucleus_compression_slots",
+        "attention_residual_flag",
+        "adaptive_router_flag",
+    }
+)
+_CAUSAL_EXCLUSIONS = _SEQUENCE_ONLY | {
+    "halting_flag",
+    "halting_threshold",
+    "halting_min_steps",
+    "halting_ponder_cost_weight",
+    "growth_threshold",
+    "growth_warmup_steps",
+    "pruning_threshold",
+    "routing_balance_loss_weight",
+    "max_steps",
+    "terminal_top_k",
+    "terminal_xy_axis_range",
+    "terminal_z_axis_range",
+}
+
+
+def declare_cluster_defaults(
+    namespace: dict[str, Any],
+    *,
+    adaptive_router: bool = False,
+    causal: bool = False,
+    tensor: bool = False,
+) -> None:
+    from models._cluster_controls import (
+        ADVANCED_CLUSTER_DEFAULTS,
+        declare_advanced_cluster_defaults,
+    )
+
+    section = Section(("Neuron Cluster",))
+    annotations = namespace["__annotations__"]
+    namespace["CLUSTER_FLAG"] = False
+    annotations["CLUSTER_FLAG"] = Annotated[bool, section]
+    option_types = get_type_hints(ClusterOptions)
+    option_types["routing_mode"] = NeuronSequenceRoutingOptions
+    hidden = set(_CAUSAL_EXCLUSIONS if causal else _SEQUENCE_ONLY if tensor else ())
+    if not adaptive_router:
+        hidden.add("adaptive_router_flag")
+    for name, value in _CLUSTER_DEFAULTS.items():
+        key = f"CLUSTER_{name.upper()}"
+        namespace[key] = None if tensor and name == "routing_mode" else value
+        annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
+    declare_advanced_cluster_defaults(namespace, section)
+    if hidden or causal:
+        namespace["CONFIG_OVERRIDE_SKIP_KEYS"] = (
+            set(namespace.get("CONFIG_OVERRIDE_SKIP_KEYS", ()))
+            | {f"CLUSTER_{name.upper()}" for name in hidden}
+            | (set(ADVANCED_CLUSTER_DEFAULTS) if causal else set())
+        )
+
+
+def pop_optional_cluster_options(
+    kwargs: dict[str, Any], config_module: ModuleType
+) -> ClusterOptions | None:
+    from models._cluster_controls import ADVANCED_CLUSTER_DEFAULTS
+
+    enabled = kwargs.pop("cluster_flag", config_module.CLUSTER_FLAG)
+    if not isinstance(enabled, bool):
+        raise TypeError("cluster_flag must be a boolean.")
+    values: dict[str, Any] = {}
+    for name in _CLUSTER_DEFAULTS:
+        key = f"cluster_{name}"
+        values[name] = kwargs.pop(key, getattr(config_module, key.upper()))
+    advanced = {
+        key: value
+        for key, default in ADVANCED_CLUSTER_DEFAULTS.items()
+        if (value := kwargs.pop(key.lower(), default)) != default
+    }
+    if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
+        advanced.pop("CLUSTER_BEAM_WIDTH")
+    return ClusterOptions(**values, advanced=advanced) if enabled else None
+
+
+def _projection(
+    width: int,
+    outputs: int,
+    last_bias: LastLayerBiasOptions = LastLayerBiasOptions.DEFAULT,
+) -> LayerStackConfig:
+    layer_model_config = LinearLayerConfig(bias_flag=True)
+    layer_config = LayerConfig(
+        activation=ActivationOptions.DISABLED,
+        dropout_probability=0.0,
+        layer_norm_position=LayerNormPositionOptions.DISABLED,
+        normalization=NormalizationOptions.RMS_NORM,
+        layer_model_config=layer_model_config,
+    )
+    return LayerStackConfig(
+        input_dim=width,
+        hidden_dim=width,
+        output_dim=outputs,
+        num_layers=1,
+        last_layer_bias_option=last_bias,
+        apply_output_postprocessing_flag=False,
+        layer_config=layer_config,
+    )
+
+
+def adaptive_router_template(
+    encoder: ConfigBase,
+) -> LayerStackConfig:
+    _, layers = _sequence_expansion._expansion_schedule(encoder)
+    if layers and isinstance(layer := layers[0], TransformerEncoderLayerConfig):
+        projection = layer.attention_config.projection_model_config
+        if isinstance(projection, LayerStackConfig):
+            return projection
+    raise ValueError(
+        "cluster_adaptive_router_flag requires an attention projection layer stack"
+    )
+
+
+def sequence_router_template(
+    stage: ConfigBase, options: ClusterOptions
+) -> LayerStackConfig | None:
+    growth, layers = _sequence_expansion._expansion_schedule(stage)
+    if growth:
+        raise ValueError("This cluster mode requires a fixed token sequence length.")
+    if any(
+        getattr(
+            getattr(layer, "attention_config", None),
+            "causal_attention_mask_flag",
+            False,
+        )
+        for layer in layers
+    ) and (
+        options.routing_mode is not NeuronSequenceRoutingOptions.SEQUENTIAL
+        or options.nucleus_compression_flag
+        or options.halting_flag
+        or options.attention_residual_flag
+    ):
+        raise ValueError(
+            "Causal attention requires fixed, uncompressed sequential clustering."
+        )
+    return adaptive_router_template(stage) if options.adaptive_router_flag else None
+
+
+def _adaptive_projection(template: LayerStackConfig, outputs: int) -> LayerStackConfig:
+    linear = template.layer_config.layer_model_config
+    if isinstance(linear, AdaptiveLinearLayerConfig):
+        augmentation = linear.adaptive_augmentation_config
+        if augmentation is not None and isinstance(
+            augmentation.weight_config, MatrixWeightsMixtureConfig
+        ):
+            # Cluster routers receive one pooled vector per image.
+            augmentation = replace(
+                augmentation, output_dim=outputs, grouping_config=None
+            )
+            linear = replace(
+                linear, output_dim=outputs, adaptive_augmentation_config=augmentation
+            )
+            return replace(
+                template,
+                output_dim=outputs,
+                layer_config=replace(template.layer_config, layer_model_config=linear),
+            )
+    raise ValueError(
+        "cluster_adaptive_router_flag requires MatrixWeightsMixtureConfig "
+        "in the encoder attention projection"
+    )
+
+
+def _routing_sampler(
+    width: int, outputs: int, top_k: int, template: LayerStackConfig | None
+) -> SamplerConfig:
+    model_config = (
+        _projection(width, outputs)
+        if template is None
+        else _adaptive_projection(template, outputs)
+    )
+    router_config = RouterConfig(
+        input_dim=width,
+        num_experts=outputs,
+        noisy_topk_flag=False,
+        model_config=model_config,
+    )
+    return SamplerConfig(
+        num_experts=outputs,
+        top_k=top_k,
+        threshold=0.0,
+        filter_above_threshold=False,
+        num_topk_samples=0,
+        normalize_probabilities_flag=top_k > 1,
+        noisy_topk_flag=False,
+        coefficient_of_variation_loss_weight=0.0,
+        switch_loss_weight=0.0,
+        zero_centred_loss_weight=0.0,
+        mutual_information_loss_weight=0.0,
+        router_config=router_config,
+    )
+
+
+def build_cluster_config(
+    encoder: ConfigBase,
+    width: int,
+    options: ClusterOptions,
+    *,
+    router_template: LayerStackConfig | None = None,
+    tensor: bool = False,
+) -> NeuronClusterConfig:
+    xy_range = options.terminal_xy_axis_range
+    z_range = options.terminal_z_axis_range
+    connections = (2 * xy_range.value + 1) ** 2 * (2 * z_range.value + 1)
+    terminal_sampler = _routing_sampler(
+        width, connections, min(options.terminal_top_k, connections), router_template
+    )
+    entry_sampler = None
+    if router_template is not None:
+        initial_x = options.initial_x_axis_total_neurons or options.x_axis_total_neurons
+        initial_y = options.initial_y_axis_total_neurons or options.y_axis_total_neurons
+        entry_count = initial_x * initial_y
+        entry_sampler = _routing_sampler(
+            width,
+            entry_count,
+            min(options.terminal_top_k, entry_count),
+            router_template,
+        )
+    halting = None
+    if options.halting_flag:
+        halting_gate_config = _projection(width, 2, LastLayerBiasOptions.DISABLED)
+        halting = StickBreakingConfig(
+            input_dim=width,
+            threshold=options.halting_threshold,
+            hidden_state_mode=HaltingHiddenStateModeOptions.RAW,
+            dropout_probability=0.0,
+            min_steps=options.halting_min_steps,
+            ponder_cost_weight=options.halting_ponder_cost_weight,
+            halting_gate_config=halting_gate_config,
+        )
+    nucleus_config = NucleusConfig(model_config=encoder)
+    axons_config = AxonsConfig()
+    sequence_residual_config = None
+    if options.attention_residual_flag:
+        sequence_residual_config = AttentionResidualConfig(
+            residual_dim=width, block_size=1, rms_norm_epsilon=1e-06
+        )
+    terminal_config = TerminalConfig(
+        input_dim=width,
+        connection_shape=TerminalConnectionShapeOptions.BOX,
+        xy_axis_range=xy_range,
+        z_axis_range=z_range,
+        sampler_config=terminal_sampler,
+    )
+    neuron_config = NeuronConfig(
+        nucleus_config=nucleus_config,
+        axons_config=axons_config,
+        sequence_compression_config=(
+            RecurrentCompressionConfig(
+                input_dim=width, max_slots=options.nucleus_compression_slots
+            )
+            if options.nucleus_compression_flag
+            else None
+        ),
+        sequence_residual_config=sequence_residual_config,
+        terminal_config=terminal_config,
+    )
+    cluster = NeuronClusterConfig(
+        sequence_routing_mode=None if tensor else options.routing_mode,
+        routing_balance_loss_weight=options.routing_balance_loss_weight,
+        x_axis_total_neurons=options.x_axis_total_neurons,
+        y_axis_total_neurons=options.y_axis_total_neurons,
+        z_axis_total_neurons=options.z_axis_total_neurons,
+        initial_x_axis_total_neurons=options.initial_x_axis_total_neurons,
+        initial_y_axis_total_neurons=options.initial_y_axis_total_neurons,
+        initial_z_axis_total_neurons=options.initial_z_axis_total_neurons,
+        max_steps=options.max_steps,
+        halting_config=halting,
+        entry_sampler_config=entry_sampler,
+        growth_threshold=options.growth_threshold,
+        growth_warmup_steps=options.growth_warmup_steps,
+        pruning_threshold=options.pruning_threshold,
+        neuron_config=neuron_config,
+    )
+    if not options.advanced:
+        return cluster
+    if not tensor and options.routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+        raise ValueError(
+            "Advanced routing controls require --cluster-routing-mode LEARNED "
+            "for sequence models."
+        )
+    from models._cluster_controls import apply_advanced_cluster_controls
+
+    return apply_advanced_cluster_controls(
+        cluster,
+        width,
+        {
+            **{
+                f"CLUSTER_{name.upper()}": getattr(options, name)
+                for name in _CLUSTER_DEFAULTS
+            },
+            **options.advanced,
+        },
+    )
+
+
+def configure_clustered_encoder(
+    encoder: LayerStackConfig | RecurrentLayerConfig,
+    width: int,
+    options: ClusterOptions | None,
+    *,
+    configure_stack: Callable[[LayerStackConfig | RecurrentLayerConfig], ConfigBase],
+    sequence_length: int,
+) -> ConfigBase:
+    router_template = (
+        adaptive_router_template(encoder)
+        if options is not None and options.adaptive_router_flag
+        else None
+    )
+    configured = _sequence_expansion.with_expansion_attention_capacity(
+        configure_stack(encoder),
+        sequence_length,
+        passes=options.max_visits if options is not None else 1,
+    )
+    if options is None:
+        return configured
+    return build_cluster_config(
+        configured, width, options, router_template=router_template
+    )

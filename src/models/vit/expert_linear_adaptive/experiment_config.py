@@ -8,6 +8,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.linears import LinearLayerConfig
+from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 
 
@@ -22,10 +23,10 @@ class ExperimentConfig(ConfigBase):
     positional_embedding_config: AbsolutePositionalEmbeddingConfig | None = (
         optional_field("Config for image positional embeddings added to patches.")
     )
-    encoder_config: LayerStackConfig | RecurrentCompositionConfig | None = (
-        optional_field(
-            "Config for the generic LayerStack transformer encoder block stack."
-        )
+    encoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = optional_field(
+        "Config for the transformer encoder or a cluster of transformer encoders."
     )
     output_config: LinearLayerConfig | None = optional_field(
         "Config for the [CLS] classification head."

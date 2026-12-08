@@ -50,7 +50,7 @@ PACKAGES = (
     "transformer/expert_linear_adaptive",
     *(
         f"{family}/{backend}"
-        for family in ("bert", "gpt", "vit", "neuron", "mlp_mixer")
+        for family in ("bert", "gpt", "vit", "mlp_mixer")
         for backend in ("linear_adaptive", "expert_linear_adaptive")
     ),
 )
@@ -70,9 +70,7 @@ def _augmentations(value):
             yield from _augmentations(item)
 
 
-@pytest.mark.parametrize(
-    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
-)
+@pytest.mark.parametrize("package_name", PACKAGES)
 @pytest.mark.parametrize(
     "bias_type", [AdditiveDynamicBiasConfig, MultiplicativeDynamicBiasConfig]
 )
@@ -493,9 +491,7 @@ def test_grouping_summaries_can_generate_mixture_parameters(package_name, method
     assert inputs.grad is not None and torch.isfinite(inputs.grad).all()
 
 
-@pytest.mark.parametrize(
-    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
-)
+@pytest.mark.parametrize("package_name", PACKAGES)
 def test_new_options_are_visible_in_configuration_schema(package_name):
     package = model_package(package_name)
     schema = {
@@ -666,9 +662,7 @@ def test_after_depth_sum_reaches_native_adaptive_layers(package_name, learnable)
     assert inputs.grad is not None and torch.isfinite(inputs.grad).all()
 
 
-@pytest.mark.parametrize(
-    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
-)
+@pytest.mark.parametrize("package_name", PACKAGES)
 @pytest.mark.parametrize(
     ("weight_option", "share_generator"),
     [
@@ -784,9 +778,7 @@ def test_normalization_scale_flag_reaches_native_layers(
         assert policy.raw_scale.grad is None
 
 
-@pytest.mark.parametrize(
-    "package_name", (*PACKAGES, "vit/expert_linear_adaptive_cluster")
-)
+@pytest.mark.parametrize("package_name", PACKAGES)
 @pytest.mark.parametrize("independent_weight_stack", (False, True))
 def test_modulated_low_rank_packages_author_required_generator_settings(
     package_name, independent_weight_stack
@@ -894,23 +886,14 @@ def test_independent_coefficients_inherit_the_weight_generator_defaults(package_
         ),
         *(
             (f"{family}/expert_linear_adaptive", "router_")
-            for family in ("bert", "gpt", "vit", "neuron")
+            for family in ("bert", "gpt", "vit")
         ),
-        ("vit/expert_linear_adaptive_cluster", "router_"),
         *(
             ("experts/linear_adaptive", prefix)
             for prefix in ("router_", "input_layer_", "output_layer_")
         ),
         *(
             ("linears/linear_adaptive", prefix)
-            for prefix in ("input_layer_", "output_layer_")
-        ),
-        *(
-            ("neuron/linear_adaptive", prefix)
-            for prefix in ("input_layer_", "output_layer_")
-        ),
-        *(
-            ("neuron/expert_linear_adaptive", prefix)
             for prefix in ("input_layer_", "output_layer_")
         ),
     ],

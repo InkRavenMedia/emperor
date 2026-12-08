@@ -23,9 +23,6 @@ PYRIGHT_BASELINE = {
     "src/models/experts/linear_adaptive/_config_implementation.py",
     "src/models/experts/linear_adaptive/_residual.py",
     "src/models/experts/linear_adaptive/runtime_defaults.py",
-    "src/models/neuron/expert_linear_adaptive/_hidden/_config_implementation.py",
-    "src/models/neuron/expert_linear_adaptive/_hidden/runtime_defaults.py",
-    "src/models/neuron/expert_linear_adaptive/_residual.py",
 }
 REQUIRED_GENERATED_EXCLUDES = {
     "**/__pycache__",
@@ -372,7 +369,7 @@ class QualityConfigurationTests(unittest.TestCase):
             (PROJECT_ROOT / "src/models/catalog.py").resolve(),
             *runtime_option_modules,
         }
-        self.assertGreaterEqual(len(certified_sources), 36)
+        self.assertGreaterEqual(len(certified_sources), 28)
         self.assertEqual(
             runtime_option_modules,
             {

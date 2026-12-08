@@ -19,6 +19,7 @@ from emperor.layers import (
     NormalizationOptions,
     RecurrentCompositionConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerDecoderLayerState
 from emperor.transformer.hierarchical import (
     HierarchicalLanguageModelBatch,
@@ -26,7 +27,7 @@ from emperor.transformer.hierarchical import (
     HierarchicalTextGenerationOutput,
 )
 from emperor.transformer.sequence_expansion import SequenceExpansion
-from models import _sequence_expansion
+from models.gpt._cluster import decoder_has_sequence_expansion
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -52,7 +53,9 @@ class _BoundarySettings(Protocol):
 class _ExperimentSettings(Protocol):
     boundary_config: Final[object]
     positional_embedding_config: Final[AbsolutePositionalEmbeddingConfig | None]
-    decoder_config: Final[LayerStackConfig | RecurrentCompositionConfig | None]
+    decoder_config: Final[
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ]
     decoder_output_normalization: Final[NormalizationOptions]
     hierarchical_language_model_config: Final[HierarchicalLanguageModelConfig | None]
 
@@ -328,11 +331,8 @@ class GptModel(GptBackbone[_Experiment, _Boundary]):
                 raise ValueError("experiment_config.decoder_config is required")
         super().__init__(config)
         self.experiment_config = experiment_config
-        self.sequence_expansion_enabled = (
-            _sequence_expansion.expanded_sequence_capacity(
-                self.experiment_config.decoder_config, 0
-            )
-            > 0
+        self.sequence_expansion_enabled = decoder_has_sequence_expansion(
+            self.experiment_config.decoder_config
         )
         self.boundary_config = boundary_config
         if enabled:

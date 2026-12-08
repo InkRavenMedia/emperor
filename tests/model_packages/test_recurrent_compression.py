@@ -595,7 +595,7 @@ def test_bert_with_soft_experts_grouped_weights_and_memory():
 
 @pytest.mark.parametrize("soft_moe", [False, True])
 def test_clustered_vit_compression_inherits_low_rank_expert_settings(soft_moe):
-    from tests.model_packages.vit.expert_linear_adaptive_cluster.test_model import (
+    from tests.model_packages.vit.expert_linear_adaptive.test_cluster_model import (
         model,
         split,
     )

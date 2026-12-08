@@ -39,12 +39,6 @@ from models.mlp_mixer.linear import MODEL_PACKAGE as MLP_MIXER_LINEAR
 from models.mlp_mixer.linear_adaptive import (
     MODEL_PACKAGE as MLP_MIXER_LINEAR_ADAPTIVE,
 )
-from models.neuron.expert_linear import MODEL_PACKAGE as NEURON_EXPERT_LINEAR
-from models.neuron.expert_linear_adaptive import (
-    MODEL_PACKAGE as NEURON_EXPERT_LINEAR_ADAPTIVE,
-)
-from models.neuron.linear import MODEL_PACKAGE as NEURON_LINEAR
-from models.neuron.linear_adaptive import MODEL_PACKAGE as NEURON_LINEAR_ADAPTIVE
 from models.parametric.parametric_generator import (
     MODEL_PACKAGE as PARAMETRIC_GENERATOR,
 )
@@ -63,9 +57,6 @@ from models.transformer.linear_adaptive import (
 from models.vit.expert_linear import MODEL_PACKAGE as VIT_EXPERT_LINEAR
 from models.vit.expert_linear_adaptive import (
     MODEL_PACKAGE as VIT_EXPERT_LINEAR_ADAPTIVE,
-)
-from models.vit.expert_linear_adaptive_cluster import (
-    MODEL_PACKAGE as VIT_EXPERT_LINEAR_ADAPTIVE_CLUSTER,
 )
 from models.vit.linear import MODEL_PACKAGE as VIT_LINEAR
 from models.vit.linear_adaptive import MODEL_PACKAGE as VIT_LINEAR_ADAPTIVE
@@ -165,7 +156,6 @@ _MODEL_REGISTRATIONS = (
     ModelRegistration(VIT_LINEAR_ADAPTIVE, 1),
     ModelRegistration(VIT_EXPERT_LINEAR, 2),
     ModelRegistration(VIT_EXPERT_LINEAR_ADAPTIVE, 3),
-    ModelRegistration(VIT_EXPERT_LINEAR_ADAPTIVE_CLUSTER, 4),
     ModelRegistration(MLP_MIXER_LINEAR, 0),
     ModelRegistration(MLP_MIXER_LINEAR_ADAPTIVE, 1),
     ModelRegistration(MLP_MIXER_EXPERT_LINEAR, 2),
@@ -181,10 +171,6 @@ _MODEL_REGISTRATIONS = (
     ModelRegistration(PARAMETRIC_VECTOR, 2),
     ModelRegistration(PARAMETRIC_MATRIX, 1),
     ModelRegistration(PARAMETRIC_GENERATOR, 0),
-    ModelRegistration(NEURON_LINEAR, 0),
-    ModelRegistration(NEURON_LINEAR_ADAPTIVE, 1),
-    ModelRegistration(NEURON_EXPERT_LINEAR, 2),
-    ModelRegistration(NEURON_EXPERT_LINEAR_ADAPTIVE, 3),
 )
 
 MODEL_CATALOG = ModelCatalog(_MODEL_REGISTRATIONS)

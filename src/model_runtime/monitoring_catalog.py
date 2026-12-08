@@ -248,6 +248,9 @@ _VISION_CLUSTER = replace(
     ),
     default_enabled=False,
 )
+_OPTIONAL_CLUSTER = replace(
+    _NEURON_CLUSTER, label="Neuron cluster", default_enabled=False
+)
 _PARAMETRIC = _monitor_option(
     name="parametric",
     label="Parametric layers",
@@ -349,7 +352,6 @@ _VISION_MONITORS = (_ATTENTION, _LAYER_CONTROLLER)
 _ADAPTIVE_LAYER_MONITORS = (_ADAPTIVE_LAYER, _ADAPTIVE_BANK)
 _ADAPTIVE_EXPERT_LAYER_MONITORS = (_ADAPTIVE_EXPERT, _EXPERT_BANK)
 _MIXER_MONITORS = (_TOKEN_MIXER, _MIXER_CONTROLLER)
-_NEURON_MONITORS = (_NEURON_CLUSTER, _NEURON_ROUTING)
 _PARAMETRIC_MONITORS = (_PARAMETRIC, _LAYER_CONTROLLER)
 
 _MONITORS_BY_MODEL: dict[str, tuple[MonitorOption, ...]] = {
@@ -371,8 +373,12 @@ _MONITORS_BY_MODEL: dict[str, tuple[MonitorOption, ...]] = {
     ),
     "gpt/linear": _LANGUAGE_MONITORS,
     "gpt/linear_adaptive": (*_LANGUAGE_MONITORS, *_ADAPTIVE_LAYER_MONITORS),
-    "linears/linear": _LINEAR_MONITORS,
-    "linears/linear_adaptive": (*_LINEAR_MONITORS, *_ADAPTIVE_MONITORS),
+    "linears/linear": (*_LINEAR_MONITORS, _NEURON_ROUTING),
+    "linears/linear_adaptive": (
+        *_LINEAR_MONITORS,
+        *_ADAPTIVE_MONITORS,
+        _NEURON_ROUTING,
+    ),
     "mlp_mixer/expert_linear": (*_MIXER_MONITORS, _MIXER_ROUTING),
     "mlp_mixer/expert_linear_adaptive": (
         *_MIXER_MONITORS,
@@ -382,14 +388,6 @@ _MONITORS_BY_MODEL: dict[str, tuple[MonitorOption, ...]] = {
     ),
     "mlp_mixer/linear": _MIXER_MONITORS,
     "mlp_mixer/linear_adaptive": (*_MIXER_MONITORS, _MIXER_ADAPTIVE, _MIXER_BANK),
-    "neuron/expert_linear": (*_EXPERT_MONITORS, _NEURON_CLUSTER),
-    "neuron/expert_linear_adaptive": (*_ADAPTIVE_EXPERT_MONITORS, _NEURON_CLUSTER),
-    "neuron/linear": (*_LINEAR_MONITORS, *_NEURON_MONITORS),
-    "neuron/linear_adaptive": (
-        *_LINEAR_MONITORS,
-        *_ADAPTIVE_MONITORS,
-        *_NEURON_MONITORS,
-    ),
     "parametric/parametric_generator": _PARAMETRIC_MONITORS,
     "parametric/parametric_matrix": _PARAMETRIC_MONITORS,
     "parametric/parametric_vector": _PARAMETRIC_MONITORS,
@@ -423,22 +421,24 @@ _MONITORS_BY_MODEL: dict[str, tuple[MonitorOption, ...]] = {
         _TRANSFORMER_CONTROLLER,
         _TRANSFORMER_MEMORY,
     ),
-    "vit/expert_linear": (*_VISION_MONITORS, _ENCODER_ROUTING),
+    "vit/expert_linear": (*_VISION_MONITORS, _ENCODER_ROUTING, _VISION_CLUSTER),
     "vit/expert_linear_adaptive": (
         *_VISION_MONITORS,
         _ENCODER_ROUTING,
         *_ADAPTIVE_EXPERT_LAYER_MONITORS,
-    ),
-    "vit/expert_linear_adaptive_cluster": (
         _VISION_CLUSTER,
-        *_VISION_MONITORS,
-        _ENCODER_ROUTING,
-        *_ADAPTIVE_EXPERT_LAYER_MONITORS,
     ),
-    "vit/linear": _VISION_MONITORS,
-    "vit/linear_adaptive": (*_VISION_MONITORS, *_ADAPTIVE_LAYER_MONITORS),
+    "vit/linear": (*_VISION_MONITORS, _VISION_CLUSTER),
+    "vit/linear_adaptive": (
+        *_VISION_MONITORS,
+        *_ADAPTIVE_LAYER_MONITORS,
+        _VISION_CLUSTER,
+    ),
 }
 
 
 def monitors_for_model(catalog_key: str) -> list[MonitorOption]:
-    return list(_MONITORS_BY_MODEL[catalog_key])
+    options = list(_MONITORS_BY_MODEL[catalog_key])
+    if all(option.name != _NEURON_CLUSTER.name for option in options):
+        options.append(_OPTIONAL_CLUSTER)
+    return options

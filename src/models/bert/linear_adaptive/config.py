@@ -106,6 +106,7 @@ from models import (
     _recurrent_compression,
 )
 from models._adaptive_parameters import BiasOption
+from models._cluster_config import declare_cluster_defaults
 
 _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = BERT_PRETRAINING_TARGET_VOCAB_SIZE
@@ -2794,3 +2795,5 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
+
+declare_cluster_defaults(globals(), adaptive_router=True)

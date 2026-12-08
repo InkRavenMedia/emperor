@@ -51,14 +51,9 @@ def transfer_pretrained_backbone(checkpoint_path: Path, model: object) -> None:
         raise ValueError("The masked-image checkpoint requires a model state_dict.")
     if not any(k.startswith("decoder.") for k in source):
         raise ValueError("The masked-image checkpoint has no reconstruction decoder.")
-    if "emperor_pretraining_package" in checkpoint:
-        source_package = checkpoint["emperor_pretraining_package"]
-    elif any(key.startswith("encoder.transformer.cluster.neuron_") for key in source):
-        # The original clustered ViT was the sole masked-image checkpoint producer
-        # before the package marker existed. Its cluster state has a distinct prefix.
-        source_package = "vit/expert_linear_adaptive_cluster"
-    else:
-        raise ValueError("Masked-image checkpoint has no recognized source package.")
+    source_package = checkpoint.get("emperor_pretraining_package")
+    if not isinstance(source_package, str):
+        raise ValueError("Masked-image checkpoint requires a source package.")
     if source_package != package_key:
         raise ValueError(
             f"Pretrained checkpoint package {source_package!r} does not match target {package_key!r}."

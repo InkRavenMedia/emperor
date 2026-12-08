@@ -18,6 +18,7 @@ from emperor.layers import (
     LayerState,
     NormalizationOptions,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerEncoderLayerState
 
 from ._masked_word import greedy_word_matches
@@ -63,10 +64,11 @@ class MaskedWordModel(BertPretrainingExperiment):
             NormalizationOptions.LAYER_NORM, LayerNormPositionOptions.BEFORE
         )
         self.embedding_dropout = nn.Dropout(experiment.embedding_dropout_probability)
-        self.transformer = experiment.encoder_config.build()
-        stack = getattr(
-            experiment.encoder_config, "block_config", experiment.encoder_config
-        )
+        encoder_config = experiment.encoder_config
+        self.transformer = encoder_config.build()
+        if isinstance(encoder_config, NeuronClusterConfig):
+            encoder_config = encoder_config.neuron_config.nucleus_config.model_config
+        stack = getattr(encoder_config, "block_config", encoder_config)
         normalization_position = LayerNormPositionOptions.DISABLED
         if (
             stack.layer_config.layer_model_config.layer_norm_position

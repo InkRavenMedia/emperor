@@ -60,6 +60,7 @@ from model_runtime.packages import runtime_values, soft_moe
 from model_runtime.packages.configuration_metadata import Section
 from model_runtime.packages.metric_direction import MetricDirection
 from models import _component_defaults, _recurrent_compression
+from models._cluster_config import declare_cluster_defaults
 from models._image_patches import ImagePatchEmbedding
 from models.mlp_mixer._settings import ImageReadout
 
@@ -69,7 +70,9 @@ INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[
     runtime_values.RuntimeValueConstraints, _general
-] = runtime_values.positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
+] = runtime_values.positive_runtime_fields(
+    "HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS"
+)
 OUTPUT_DIM: Annotated[int, _general] = 10
 LEARNING_RATE: Annotated[float, _general] = 1e-3
 NUM_EPOCHS: Annotated[int, _general] = 10
@@ -1481,3 +1484,5 @@ OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 _masked_image = Section(("Masked Image Pretraining",))
 MASK_RATIO: Annotated[float, _masked_image] = 0.5
 MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
+
+declare_cluster_defaults(globals())

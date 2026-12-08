@@ -102,6 +102,7 @@ from model_runtime.packages.runtime_values import (
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models import _attention_source_memory, _component_defaults, _recurrent_compression
 from models._adaptive_parameters import BiasOption
+from models._cluster_config import declare_cluster_defaults
 from models._image_patches import ImagePatchEmbedding
 
 _general = Section(("Global",))
@@ -144,6 +145,7 @@ MONITOR_LOG_EVERY_N_STEPS: Annotated[int, _trainer] = 100
 
 _run = Section(("Run",))
 DATA_NUM_WORKERS: Annotated[int, _run] = 4
+MIXED_IMAGE_SOURCES: Annotated[str | None, _run] = None
 RUN_TEST_AFTER_FIT: Annotated[bool, _run] = True
 SEED: Annotated[int | None, _run] = None
 
@@ -496,6 +498,8 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 
 
 _attention = Section(("Attention Options",))
+# Set to False to use separate Q, K, V, and output projections in self-attention.
+ATTENTION_HEAD_EXPERTS_FLAG: Annotated[bool, _attention] = True
 ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _attention] = None
 ATTN_NUM_HEADS: Annotated[int, _attention] = 4
 ATTN_ADD_KEY_VALUE_BIAS_FLAG: Annotated[bool, _attention] = False
@@ -2839,7 +2843,9 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "RECURRENT_RESIDUAL_BLOCK_SIZE",
     "RECURRENT_RESIDUAL_RMS_NORM_EPSILON",
     "SOFT_MOE_CONFIG",
+    "ATTENTION_HEAD_EXPERTS_FLAG",
     "ATTENTION_SOFT_MOE_CONFIG",
+    "MIXED_IMAGE_SOURCES",
     "GENERATOR_DEPTH",
     "ROW_MASK_OPTION",
     "GROUP_COUNT",
@@ -2930,5 +2936,7 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 ] = None
 
 _component_defaults.declare_component_defaults(globals())
+
+declare_cluster_defaults(globals(), adaptive_router=True)
 
 _recurrent_compression.declare_sequence_options(globals())

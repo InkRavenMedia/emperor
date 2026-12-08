@@ -381,6 +381,8 @@ def linears_recurrent_controller_options(
         return RecurrentControllerOptions(
             recurrent_flag=config.RECURRENT_FLAG,
             recurrent_max_steps=config.RECURRENT_MAX_STEPS,
+            recurrent_min_steps=config.RECURRENT_MIN_STEPS,
+            recurrent_ponder_cost_weight=config.RECURRENT_PONDER_COST_WEIGHT,
             recurrent_initial_iterations=config.RECURRENT_INITIAL_ITERATIONS,
             recurrent_gradient_transition_count=(
                 config.RECURRENT_GRADIENT_TRANSITION_COUNT
