@@ -11,7 +11,10 @@ from emperor.datasets.image.classification import (
     JointImageClassificationWithSVHN,
     MixedImageClassificationExtended,
 )
-from emperor.experiments import ExperimentTask
+from emperor.experiments import (
+    ExperimentTask,
+    ImageClassificationReconstructionObjective,
+)
 
 if TYPE_CHECKING:
     from emperor.transformer.hierarchical import HierarchicalLanguageModelBatch
@@ -114,10 +117,17 @@ class ExperimentTaskBehavior:
         if self.task in (
             ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
             ExperimentTask.MASKED_IMAGE_PRETRAINING,
+            ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION,
         ):
             source_names = getattr(configuration, "source_names", None)
             if source_names is not None:
                 arguments["source_names"] = source_names
+        if (
+            self.task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+            and configuration.objective
+            is ImageClassificationReconstructionObjective.CLASSIFICATION
+        ):
+            arguments["labeled_only"] = True
         return arguments
 
     def ranking_score(self, result: Mapping[str, Any]) -> tuple[float, float] | None:
@@ -125,7 +135,19 @@ class ExperimentTaskBehavior:
         if not isinstance(metrics, Mapping):
             metrics = {}
         typed_metrics = cast(Mapping[str, Any], metrics)
-        for preference in self.ranking_metrics:
+        preferences = self.ranking_metrics
+        if self.task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            name = result.get("objective")
+            if not isinstance(name, str):
+                return None
+            try:
+                objective = ImageClassificationReconstructionObjective(name)
+            except ValueError:
+                return None
+            preferences = (
+                image_classification_reconstruction_ranking_metric(objective),
+            )
+        for preference in preferences:
             if (
                 self.task is ExperimentTask.BERT_PRETRAINING
                 and result.get("rankingMetric") != preference.key
@@ -274,6 +296,16 @@ _VALIDATION_BLEU = RankingMetric(
 
 _BERT_EXACT_WORD_ACCURACY = RankingMetric(1.0, "validation/mlm/exact_word_accuracy")
 _BERT_MASKED_TOKEN_ACCURACY = RankingMetric(1.0, "validation/mlm/masked_accuracy")
+_VALIDATION_CLASS_ACCURACY = RankingMetric(1.0, "validation/class_accuracy")
+_VALIDATION_RECONSTRUCTION = RankingMetric(1.0, "validation/reconstruction_loss", -1.0)
+
+
+def image_classification_reconstruction_ranking_metric(
+    objective: ImageClassificationReconstructionObjective,
+) -> RankingMetric:
+    if objective is ImageClassificationReconstructionObjective.RECONSTRUCTION:
+        return _VALIDATION_RECONSTRUCTION
+    return _VALIDATION_CLASS_ACCURACY
 
 
 def validate_language_model_dataset(dataset: type, *, hierarchical: bool) -> None:
@@ -431,9 +463,22 @@ _DECLARED_BEHAVIORS = (
         task=ExperimentTask.MASKED_IMAGE_PRETRAINING,
         synthetic_input_builder=_image_inputs,
         dataset_arguments=(_BATCH_SIZE,),
-        ranking_metrics=(RankingMetric(1.0, "validation/reconstruction_loss", -1.0),),
+        ranking_metrics=(_VALIDATION_RECONSTRUCTION,),
         core_result_metric_keys=_stage_metric_keys(
             "reconstruction_loss", "loss", "auxiliary_loss"
+        ),
+    ),
+    ExperimentTaskBehavior(
+        task=ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION,
+        synthetic_input_builder=_image_inputs,
+        dataset_arguments=(_BATCH_SIZE,),
+        ranking_metrics=(_VALIDATION_CLASS_ACCURACY, _VALIDATION_RECONSTRUCTION),
+        core_result_metric_keys=_stage_metric_keys(
+            "loss",
+            "class_loss",
+            "class_accuracy",
+            "reconstruction_loss",
+            "auxiliary_loss",
         ),
     ),
     ExperimentTaskBehavior(

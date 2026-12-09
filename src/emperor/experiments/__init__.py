@@ -1,5 +1,6 @@
 from ._tasks import (
     ExperimentTask,
+    ImageClassificationReconstructionObjective,
     experiment_task_label,
     experiment_task_name,
     resolve_experiment_task,
@@ -7,6 +8,7 @@ from ._tasks import (
 
 __all__ = (
     "ExperimentTask",
+    "ImageClassificationReconstructionObjective",
     "experiment_task_label",
     "experiment_task_name",
     "resolve_experiment_task",

@@ -1,3 +1,5 @@
+from enum import StrEnum
+
 from emperor.config import BaseOptions
 
 
@@ -9,6 +11,7 @@ class ExperimentTask(BaseOptions):
     JOINT_IMAGE_CLASSIFICATION = 5
     MIXED_IMAGE_CLASSIFICATION = 6
     MASKED_IMAGE_PRETRAINING = 7
+    IMAGE_CLASSIFICATION_RECONSTRUCTION = 8
 
     @property
     def uses_image_bundle(self) -> bool:
@@ -17,7 +20,22 @@ class ExperimentTask(BaseOptions):
             self.JOINT_IMAGE_CLASSIFICATION,
             self.MIXED_IMAGE_CLASSIFICATION,
             self.MASKED_IMAGE_PRETRAINING,
+            self.IMAGE_CLASSIFICATION_RECONSTRUCTION,
         )
+
+
+class ImageClassificationReconstructionObjective(StrEnum):
+    CLASSIFICATION = "classification"
+    RECONSTRUCTION = "reconstruction"
+    BOTH = "both"
+
+
+IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS = (
+    "objective",
+    "classifier_head_option",
+    "classifier_head_bank_size",
+    "reconstruction_loss_weight",
+)
 
 
 def experiment_task_name(task: ExperimentTask) -> str:

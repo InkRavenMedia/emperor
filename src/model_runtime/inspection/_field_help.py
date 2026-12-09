@@ -89,6 +89,20 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Defines the number of output logits produced by the model. For "
         "classification runs this should match the selected dataset class count."
     ),
+    "OBJECTIVE": (
+        "Chooses classification on clean labeled images, masked RGB reconstruction, "
+        "or both heads on a shared masked training view."
+    ),
+    "CLASSIFIER_HEAD_OPTION": (
+        "Selects the linear or adaptive projection from the class token to "
+        "the 1,140 class logits."
+    ),
+    "CLASSIFIER_HEAD_BANK_SIZE": (
+        "Sets the number of learned matrices in the adaptive class projection."
+    ),
+    "RECONSTRUCTION_LOSS_WEIGHT": (
+        "Scales masked RGB MAE when both heads train together."
+    ),
     "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS": (
         "Sets how many learned matrices the mixed image classifier combines for "
         "each image's dataset and class predictions."
@@ -127,12 +141,12 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "generators, normalization, decay, grouping, diagonals, and masks here."
     ),
     "RECONSTRUCTION_HEAD_OPTION": (
-        "Selects the linear or adaptive linear reconstruction head for masked-image "
-        "pretraining."
+        "Selects the linear or adaptive linear projection for masked RGB reconstruction."
     ),
     "RECONSTRUCTION_HEAD_BANK_SIZE": (
         "Sets the number of learned matrices in the adaptive reconstruction head. "
-        "Leave unset to inherit the attention bank size when available."
+        "When unset, the class and reconstruction task uses its own default. "
+        "Standalone masked pretraining can inherit the attention bank size."
     ),
     "RECONSTRUCTION_HEAD_MATRIX_SCORER_DEPTH": (
         "Sets how many layers score the matrices in the adaptive reconstruction head."

@@ -752,6 +752,46 @@ def test_best_summary_only_scores_finite_numbers_at_the_current_metric_key(tmp_p
         artifacts.update_best_results(identity, None, receipt)
 
 
+def test_image_objective_rankings_use_independent_keys_and_metric_directions(tmp_path):
+    artifacts = FilesystemRunArtifacts(root=tmp_path)
+    identity = ModelIdentity("vit", "expert_linear_adaptive")
+    task = ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+    dataset = "MixedImagePretrainingExtended"
+    artifacts.update_best_results(
+        identity,
+        ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+        {"dataset": dataset, "metrics": {"validation/macro_pair_accuracy": 0.9}},
+    )
+    for objective in ("classification", "reconstruction", "both"):
+        for value in (0.25, 0.75):
+            artifacts.update_best_results(
+                identity,
+                task,
+                {
+                    "dataset": dataset,
+                    "objective": objective,
+                    "metrics": {
+                        "validation/class_accuracy": value,
+                        "validation/reconstruction_loss": value,
+                    },
+                },
+            )
+    summary = artifacts.read_best_results(identity)
+    assert len(summary) == 4
+    assert summary[dataset][0]["metrics"] == {"validation/macro_pair_accuracy": 0.9}
+    for objective in ("classification", "both"):
+        ranked = summary[f"image-classification-reconstruction/{objective}/{dataset}"]
+        assert [row["metrics"]["validation/class_accuracy"] for row in ranked] == [
+            0.75,
+            0.25,
+        ]
+    ranked = summary[f"image-classification-reconstruction/reconstruction/{dataset}"]
+    assert [row["metrics"]["validation/reconstruction_loss"] for row in ranked] == [
+        0.25,
+        0.75,
+    ]
+
+
 def test_replayed_receipt_clears_an_ineligible_stored_rank(tmp_path):
     artifacts = FilesystemRunArtifacts(root=tmp_path)
     identity = ModelIdentity("bert", "linear")
