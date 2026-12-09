@@ -14,6 +14,12 @@ from emperor.datasets.image.classification._mixed import (
     MixedImageClassificationExtended,
     MixedImagePretrainingExtended,
 )
+from emperor.datasets.image.classification._mixed_class_targets import (
+    MIXED_IMAGE_CLASS_COUNT,
+    MIXED_IMAGE_CLASS_SOURCE_NAMES,
+    MIXED_IMAGE_CLASS_VOCABULARY,
+    mixed_image_class_targets,
+)
 from emperor.datasets.image.classification._mnist import Mnist
 from emperor.datasets.image.classification._stl10 import STL10, STL10Unlabeled
 
@@ -31,4 +37,8 @@ __all__ = (
     "MixedImageClassification",
     "MixedImageClassificationExtended",
     "MixedImagePretrainingExtended",
+    "MIXED_IMAGE_CLASS_COUNT",
+    "MIXED_IMAGE_CLASS_SOURCE_NAMES",
+    "MIXED_IMAGE_CLASS_VOCABULARY",
+    "mixed_image_class_targets",
 )
