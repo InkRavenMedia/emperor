@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import fields
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
@@ -57,7 +57,7 @@ def _nested_config_sizes(config: ConfigBase) -> Iterator[tuple[str, int]]:
         if isinstance(value, ConfigBase):
             yield from _nested_config_sizes(value)
         elif isinstance(value, (tuple, list)):
-            for item in value:
+            for item in cast(Sequence[object], value):
                 if isinstance(item, ConfigBase):
                     yield from _nested_config_sizes(item)
         elif type(value) is int and value > 0:
@@ -78,6 +78,7 @@ def _adaptive_image_head_configurations(
     if (
         isinstance(configuration, MaskedImageModelConfig)
         and configuration.reconstruction_head_option is ImageHeadOptions.ADAPTIVE_LINEAR
+        and not hasattr(configuration, "reconstruction_head_config")
     ):
         return configuration, None
     if (
@@ -175,6 +176,11 @@ class _InspectionPreflight:
         self._preset = preset
         self._reconstruction_head_config, self._mixed_image_head_config = (
             _adaptive_image_head_configurations(effective_configuration)
+        )
+        self._resolved_image_heads = tuple(
+            head
+            for name in ("classifier_head_config", "reconstruction_head_config")
+            if (head := getattr(effective_configuration, name, None)) is not None
         )
         self._separate_matrix_banks = self._uses_separate_matrix_banks()
         self._estimate_values = self._effective
@@ -408,6 +414,17 @@ class _InspectionPreflight:
             + (dense_estimate + bank_estimate) * dense_multiplier
             + self._reconstruction_head_estimate()
             + self._mixed_image_head_estimate()
+            + self._resolved_image_head_estimate()
+        )
+
+    def _resolved_image_head_estimate(self) -> int:
+        return sum(
+            self._configured_adaptive_head_estimate(
+                augmentation, head.input_dim or 0, head.output_dim or 0
+            )
+            for head in self._resolved_image_heads
+            if (augmentation := getattr(head, "adaptive_augmentation_config", None))
+            is not None
         )
 
     def _reconstruction_head_estimate(self) -> int:

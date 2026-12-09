@@ -39,4 +39,7 @@ DATASET_OPTIONS_BY_TASK: dict[ExperimentTask, list[type]] = {
         ImageNet32,
         STL10Unlabeled,
     ],
+    ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION: [
+        MixedImagePretrainingExtended,
+    ],
 }

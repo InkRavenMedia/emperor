@@ -46,7 +46,11 @@ _FIELD_MAXIMUM_RULES: tuple[
         None,
     ),
     (
-        ("RECONSTRUCTION_HEAD_BANK_SIZE", "MIXED_IMAGE_HEAD_BANK_SIZE"),
+        (
+            "CLASSIFIER_HEAD_BANK_SIZE",
+            "RECONSTRUCTION_HEAD_BANK_SIZE",
+            "MIXED_IMAGE_HEAD_BANK_SIZE",
+        ),
         "maximum_expert_count",
         None,
     ),

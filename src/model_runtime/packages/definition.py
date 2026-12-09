@@ -101,6 +101,9 @@ class ModelPackage:
         compare=False,
         kw_only=True,
     )
+    historical_experiment_tasks: frozenset[ExperimentTask] = field(
+        default=frozenset(), kw_only=True
+    )
 
     def __post_init__(self) -> None:
         self._validate_identity(self.identity)
@@ -168,6 +171,9 @@ class ModelPackage:
     ) -> Any:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
+            from emperor.experiments._tasks import (
+                IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
+            )
             from emperor.experiments.classifier import (
                 MASKED_IMAGE_TASK_FIELDS,
                 MIXED_IMAGE_HEAD_FIELDS,
@@ -183,6 +189,7 @@ class ModelPackage:
                     "mixed_image_sources",
                     *MASKED_IMAGE_TASK_FIELDS,
                     *MIXED_IMAGE_HEAD_FIELDS,
+                    *IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
                 )
                 if key.upper() in self.runtime_defaults_spec.supported_keys
             }
@@ -282,7 +289,9 @@ class ModelPackage:
                 f"{selected_dataset.__name__} is not registered for {experiment_task_name(task)}."
             )
         task_fields: tuple[str, ...] = ()
-        if task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
+        if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            kwargs["experiment_task"] = task
+        elif task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
             from emperor.experiments.classifier import MASKED_IMAGE_TASK_FIELDS
 
             kwargs["experiment_task"] = task

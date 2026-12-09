@@ -42,7 +42,7 @@ def test_clustered_model_cli_plans_one_mixed_image_run(monkeypatch, tmp_path):
     )
 
 
-def test_task_discovery_plans_one_default_bundle(capsys):
+def test_task_discovery_advertises_replacement_and_keeps_legacy_resolution(capsys):
     assert (
         run_experiment(
             [
@@ -55,7 +55,12 @@ def test_task_discovery_plans_one_default_bundle(capsys):
         )
         == 0
     )
-    assert f"--experiment-task {TASK} --datasets {TASK}" in capsys.readouterr().out
+    available = capsys.readouterr().out
+    assert f"--experiment-task {TASK} " not in available
+    assert (
+        "--experiment-task image-classification-reconstruction "
+        "--datasets mixed-image-pretraining-extended" in available
+    )
     package = model_package(PACKAGE)
     assert package.dataset_options_for_task(TASK) == [
         MixedImageClassification,

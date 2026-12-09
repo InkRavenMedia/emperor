@@ -1,0 +1,181 @@
+import json
+import math
+import shlex
+
+import pytest
+import torch
+
+from emperor.datasets.image.classification import MixedImagePretrainingExtended
+from model_runtime.runs.errors import InvalidCheckpointContinuation
+from models.project_cli.main import main, run_experiment
+from tests.support.dataset_metadata import offline_dataset_metadata
+
+TASK = "image-classification-reconstruction"
+DATASET = "MixedImagePretrainingExtended"
+CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
+SELECTORS = [
+    "--model-type",
+    "vit",
+    "--model",
+    "expert_linear_adaptive",
+    "--experiment-task",
+    TASK,
+    "--preset",
+    "baseline",
+    "--datasets",
+    "mixed-image-pretraining-extended",
+]
+MODEL_OPTIONS = shlex.split(
+    "--hidden-dim 16 --attn-num-heads 4 --image-patch-size 16 "
+    "--cluster-flag false --stack-num-layers 2 "
+    "--attention-head-experts-flag true --attention-soft-moe-flag true "
+    "--attention-soft-moe-num-experts 8 --soft-moe-flag true "
+    "--soft-moe-num-experts 8 --weight-option-flag true "
+    "--weight-option MatrixWeightsMixtureConfig --weight-mixture-num-experts 48 "
+    "--classifier-head-option ADAPTIVE_LINEAR --classifier-head-bank-size 12 "
+    "--reconstruction-head-option ADAPTIVE_LINEAR --reconstruction-head-bank-size 48 "
+    "--reconstruction-loss-weight 0.25"
+)
+TRAINING_OPTIONS = shlex.split(
+    "--trainer-accelerator cpu --trainer-devices 1 --trainer-precision 32-true "
+    "--trainer-limit-train-batches 0.2 --trainer-num-sanity-val-steps 0 "
+    "--trainer-enable-progress-bar false --trainer-enable-model-summary false "
+    "--trainer-log-every-n-steps 1 --batch-size 32 --data-num-workers 0 --seed 13"
+)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("objective", ["classification", "reconstruction", "both"])
+def test_offline_cli_trains_validates_and_ranks_each_objective(
+    objective, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    arguments = [
+        *SELECTORS,
+        "--logdir",
+        "offline",
+        "--config",
+        *MODEL_OPTIONS,
+        *TRAINING_OPTIONS,
+        "--objective",
+        objective,
+    ]
+    with offline_dataset_metadata(
+        MixedImagePretrainingExtended, tmp_path / "data", seed=13
+    ):
+        assert run_experiment([*arguments, "--num-epochs", "1"]) == 0
+
+        (receipt,) = (tmp_path / "logs").rglob("result.json")
+        result = json.loads(receipt.read_text())
+        assert result["experimentTask"] == TASK
+        assert result["dataset"] == DATASET
+        assert result["objective"] == objective
+        assert result["classVocabulary"] == "mixed-image-classes-v1"
+        assert result["params"]["objective"] == objective.upper()
+        metric = (
+            "reconstruction_loss" if objective == "reconstruction" else "class_accuracy"
+        )
+        assert result["rankingMetric"] == f"validation/{metric}"
+        metrics = result["metrics"]
+        for stage in ("train", "validation"):
+            assert math.isfinite(metrics[f"{stage}/loss"])
+            assert math.isfinite(metrics[f"{stage}/auxiliary_loss"])
+            assert (f"{stage}/class_accuracy" in metrics) == (
+                objective != "reconstruction"
+            )
+            assert (f"{stage}/class_loss" in metrics) == (objective != "reconstruction")
+            assert (f"{stage}/reconstruction_loss" in metrics) == (
+                objective != "classification"
+            )
+        assert not any(key.startswith("test/") for key in metrics)
+        assert not any(
+            name in key
+            for key in metrics
+            for name in (
+                "dataset_accuracy",
+                "dataset_loss",
+                "pair_accuracy",
+                "invalid_pair",
+            )
+        )
+        (summary,) = (tmp_path / "logs").rglob("best_results.json")
+        ranking = json.loads(summary.read_text())
+        assert list(ranking) == [f"{TASK}/{objective}/{DATASET}"]
+
+        last = receipt.parent / "checkpoints" / "last.ckpt"
+        checkpoint = torch.load(last, weights_only=True)
+        assert checkpoint[CHECKPOINT_IDENTITY]["objective"] == objective
+        assert checkpoint[DATASET].get("labeled_only", False) == (
+            objective == "classification"
+        )
+        assert checkpoint["optimizer_states"]
+        callback = next(
+            state
+            for state in checkpoint["callbacks"].values()
+            if "best_model_path" in state
+        )
+        assert callback["monitor"] == result["rankingMetric"]
+        assert callback["best_model_path"]
+
+        if objective == "both":
+            resume = [*arguments, "--num-epochs", "2", "--resume-checkpoint"]
+            assert run_experiment([*resume, str(last)]) == 0
+            (resumed_receipt,) = set((tmp_path / "logs").rglob("result.json")) - {
+                receipt
+            }
+            resumed_last = resumed_receipt.parent / "checkpoints" / "last.ckpt"
+            resumed_checkpoint = torch.load(resumed_last, weights_only=True)
+            assert (
+                resumed_checkpoint[CHECKPOINT_IDENTITY]
+                == checkpoint[CHECKPOINT_IDENTITY]
+            )
+            assert resumed_checkpoint["global_step"] == 2 * checkpoint["global_step"]
+            assert json.loads(resumed_receipt.read_text())["resumedFrom"]
+
+            checkpoint[CHECKPOINT_IDENTITY]["class_vocabulary"] = "different-vocabulary"
+            incompatible = tmp_path / "different-vocabulary.ckpt"
+            torch.save(checkpoint, incompatible)
+            with pytest.raises(
+                (ValueError, InvalidCheckpointContinuation), match="vocabulary|compatib"
+            ):
+                run_experiment([*resume, str(incompatible)])
+
+
+def test_cli_inspection_reports_both_adaptive_banks_and_output_shapes(capsys):
+    assert (
+        main(
+            [
+                "inspect",
+                *SELECTORS,
+                "--format",
+                "json",
+                "--shape-trace",
+                "outputs",
+                "--config",
+                *MODEL_OPTIONS,
+                "--objective",
+                "both",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    root = result["nodes"][0]
+    fields = {field["key"]: field["value"] for field in root["config"]["fields"]}
+    assert fields["objective"] == "BOTH"
+    assert fields["classifier_head_bank_size"] == 12
+    assert fields["reconstruction_head_bank_size"] == 48
+    banks = {
+        node["details"]["parameterBankShape"]
+        for node in result["nodes"]
+        if "parameterBankShape" in node["details"]
+    }
+    assert "12 x 16 x 1140" in banks
+    assert "48 x 16 x 768" in banks
+    for head, count in (("classifier", 12), ("decoder", 48)):
+        assert any(
+            node["path"].startswith(f"network.{head}.")
+            and node["typeName"] == "LayerStack"
+            and node["details"].get("outputDim") == count
+            for node in result["nodes"]
+        )
