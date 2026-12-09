@@ -237,81 +237,105 @@ mise run experiment -- \
 
 ## Emperor model example
 
-The Emperor cluster is a vision model that learns which processing units to
-visit for each image and how many reasoning steps to spend in each unit. The
-working paper's reference configuration uses a 7 × 7 grid of 49 units. It
-trains one model on the five-source image bundle described above. A validation
-prediction counts as correct when the model identifies both the source and
-the class within that source. Each dataset has equal weight in the reported
-accuracy. [Working paper](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/)
+Improving neural network performance often comes at the cost of greater memory and
+computation requirements during training and inference. We introduce Emperor, a
+prototype hyper-sparse cluster of compact Neurons that grows during training. We use
+Emperor to investigate whether a growing cluster with adaptive latent-space reasoning
+can be trained end to end. Each Neuron’s nucleus reuses a two-layer transformer
+encoder adapted from the [Sparse Universal Transformer][paper-sut]. The nucleus
+follows the [Tiny Recursive Model (TRM)][paper-trm] for two-state latent-space
+reasoning, maintaining a proposed solution and a latent reasoning feature. Emperor
+uses [Attention Residuals][paper-depth] to combine solution proposals across cycles.
+A learned stick-breaking halting gate, adapted from the
+[Sparse Universal Transformer][paper-sut], determines when each position’s solution
+stops changing. Each nucleus starts with a small budget of full recursion cycles for
+refining its proposed solution. The budget gradually increases during training to a
+preset maximum. Learned compression pools evidence from across the sequence into
+fewer working vectors, giving the nucleus and its encoder compact summaries to
+process. Learned reconstruction maps their outputs back to the corresponding input
+positions. As the states evolve, the encoder processes different mixtures of evidence
+through [soft mixtures of experts (Soft MoE)][paper-moe] in its attention and
+feed-forward layers. Generated memory supplies additional attention sources, and the
+context-conditioned projections draw on parameter generation from
+[HyperNetworks][paper-hyper]. Model construction verified the two-layer encoder and
+32-matrix adaptive weight banks. The planned training study uses masked RGB
+reconstruction across seven image datasets to assess optimization progress and
+held-out reconstruction error. A comparison with a one-layer growing-cluster baseline
+at matched optimizer steps will assess the joint effect of encoder depth and
+matrix-bank size.
+
+Read [**Emperor: Growing Neuron Cluster of Adaptive Reasoning Models**](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/) for the full methods and evaluation details.
 
 ### Run the example
 
-After CPU setup, the command below trains the reference configuration from
-fresh weights with the current `vit/expert_linear_adaptive` package. It
-downloads missing datasets and stops at 100 epochs or ten hours, whichever
-comes first. [Paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/837e8a17b68b7d7b935a138d9d01add127b05202)
+From the repository root at the [paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/24dd38b2af6f00ce68851f9f2107f5bd2888f35e),
+run `mise run setup --profile cpu`. This example trains the growing Neuron cluster from
+fresh weights on MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, SVHN, ImageNet-32, and the
+unlabeled STL-10 split. Place the ImageNet-32 files `train_data_batch_1` through
+`train_data_batch_10` and `val_data` in `data/imagenet32/` before training.
+
+The CPU run stops at 100 epochs or 11 hours, whichever comes first. The primary
+validation metric is mean absolute error over the held-out masked RGB values.
 
 ```bash
 mise run experiment -- \
-  --model-type vit \
-  --model expert_linear_adaptive \
-  --experiment-task mixed-image-classification \
-  --preset baseline \
-  --datasets mixed-image-classification \
-  --logdir emperor-mixed-image-cluster \
-  --config \
-  --cluster-flag true \
+  --model-type vit --model expert_linear_adaptive --preset baseline \
+  --experiment-task masked-image-pretraining --datasets mixed-image-pretraining-extended \
+  --logdir vit-016-c01 --monitors neuron_cluster --config \
   --adaptive-generator-stack-activation GELU --adaptive-generator-stack-hidden-dim 32 \
   --adaptive-generator-stack-last-layer-bias-option DISABLED \
-  --adaptive-generator-stack-layer-norm-position BEFORE \
-  --adaptive-generator-stack-normalization RMS_NORM --adaptive-generator-stack-num-layers 3 \
-  --adaptive-generator-stack-residual-connection-option AdditiveResidualConfig \
-  --attention-soft-moe-flag true --attn-bias-flag false --attn-chunk-size 3 --attn-group-count None \
-  --attn-grouping-attention-hidden-dim None --attn-grouping-input-order SEQUENCE_FIRST \
-  --attn-grouping-method SumGroupingConfig --attn-grouping-model-bias-flag None \
-  --attn-grouping-model-config None --attn-grouping-model-option None \
-  --attn-grouping-rms-norm-epsilon None --attn-grouping-scope SEQUENCE \
-  --attn-grouping-sequence-length 30 --attn-grouping-summary-normalization None --attn-num-heads 4 \
-  --attn-source-memory-chunk-size 5 --attn-source-memory-flag true \
-  --attn-source-memory-grouping-method SumGroupingConfig \
-  --attn-source-memory-model-option ADAPTIVE_LINEAR --attn-stack-activation DISABLED \
-  --attn-stack-apply-output-postprocessing-flag false --batch-size 12 \
-  --bias-option GeneratorDynamicBiasConfig --bias-option-flag true --callback-checkpoint-flag true \
-  --callback-early-stopping-patience 0 --chunk-size None --cluster-adaptive-router-flag true \
-  --cluster-attention-residual-flag true --cluster-growth-threshold None --cluster-halting-flag true \
-  --cluster-halting-min-steps 1 --cluster-halting-ponder-cost-weight 1.0 \
-  --cluster-halting-threshold 0.999 --cluster-initial-x-axis-total-neurons 7 \
-  --cluster-initial-y-axis-total-neurons 7 --cluster-initial-z-axis-total-neurons 1 \
-  --cluster-max-steps 2 --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 32 \
-  --cluster-pruning-threshold None --cluster-routing-mode LEARNED --cluster-terminal-top-k 2 \
-  --cluster-x-axis-total-neurons 7 --cluster-y-axis-total-neurons 7 --cluster-z-axis-total-neurons 1 \
-  --data-num-workers 4 --diagonal-option CombinedDynamicDiagonalConfig --diagonal-option-flag false \
+  --adaptive-generator-stack-layer-norm-position BEFORE --adaptive-generator-stack-normalization \
+  RMS_NORM --adaptive-generator-stack-num-layers 5 \
+  --adaptive-generator-stack-residual-connection-option WeightedResidualConfig \
+  --adaptive-generator-stack-residual-model-flag false --attention-head-experts-flag true \
+  --attention-soft-moe-flag true --attention-soft-moe-num-experts 4 --attn-bias-flag false \
+  --attn-chunk-size 3 --attn-group-count None --attn-grouping-attention-hidden-dim None \
+  --attn-grouping-input-order SEQUENCE_FIRST --attn-grouping-method SumGroupingConfig \
+  --attn-grouping-model-bias-flag None --attn-grouping-model-config None \
+  --attn-grouping-model-option None --attn-grouping-rms-norm-epsilon None --attn-grouping-scope \
+  SEQUENCE --attn-grouping-sequence-length 30 --attn-grouping-summary-normalization None \
+  --attn-num-heads 4 --attn-source-memory-chunk-size 5 --attn-source-memory-flag true \
+  --attn-source-memory-grouping-method SumGroupingConfig --attn-source-memory-model-option \
+  ADAPTIVE_LINEAR --attn-stack-activation DISABLED --attn-stack-apply-output-postprocessing-flag \
+  false --batch-size 64 --bias-option GeneratorDynamicBiasConfig --bias-option-flag true \
+  --callback-checkpoint-flag true --callback-early-stopping-metric validation/reconstruction_loss \
+  --callback-early-stopping-mode MIN --callback-early-stopping-patience 0 --chunk-size None \
+  --cluster-adaptive-router-flag true --cluster-attention-residual-flag true --cluster-flag true \
+  --cluster-growth-local-maturity-flag true --cluster-growth-threshold 100000 \
+  --cluster-growth-warmup-steps 20000 --cluster-halting-flag true \
+  --cluster-halting-hidden-state-mode RAW --cluster-halting-min-steps 1 --cluster-halting-option \
+  StickBreakingConfig --cluster-halting-ponder-cost-weight 1.0 --cluster-halting-threshold 0.999 \
+  --cluster-initial-x-axis-total-neurons 3 --cluster-initial-y-axis-total-neurons 3 \
+  --cluster-initial-z-axis-total-neurons 1 --cluster-max-steps 2 \
+  --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 32 \
+  --cluster-pruning-threshold None --cluster-routing-balance-loss-weight 0.01 \
+  --cluster-routing-mode LEARNED --cluster-terminal-top-k 2 --cluster-x-axis-total-neurons 10 \
+  --cluster-y-axis-total-neurons 10 --cluster-z-axis-total-neurons 1 --data-num-workers 4 \
+  --diagonal-option CombinedDynamicDiagonalConfig --diagonal-option-flag false \
   --expert-attention-use-kv-expert-models-flag false --expert-bias-flag true \
-  --expert-stack-num-layers 1 --ff-chunk-size None --ff-group-count None \
+  --expert-stack-num-layers 1 --ff-bias-flag true --ff-chunk-size None --ff-group-count None \
   --ff-grouping-attention-hidden-dim None --ff-grouping-input-order None --ff-grouping-method None \
-  --ff-grouping-model-bias-flag None --ff-grouping-model-config None --ff-grouping-model-option None \
-  --ff-grouping-rms-norm-epsilon None --ff-grouping-scope None --ff-grouping-sequence-length None \
-  --ff-grouping-summary-normalization None --ff-num-layers 1 \
+  --ff-grouping-model-bias-flag None --ff-grouping-model-config None --ff-grouping-model-option \
+  None --ff-grouping-rms-norm-epsilon None --ff-grouping-scope None --ff-grouping-sequence-length \
+  None --ff-grouping-summary-normalization None --ff-num-layers 1 --ff-stack-activation GELU \
   --ff-stack-apply-output-postprocessing-flag false --ff-stack-hidden-dim 32 \
   --ff-stack-layer-norm-position DISABLED --generator-depth 5 --group-count None \
   --grouping-attention-hidden-dim None --grouping-input-order None --grouping-method None \
   --grouping-model-bias-flag None --grouping-model-config None --grouping-model-option None \
   --grouping-rms-norm-epsilon None --grouping-scope None --grouping-sequence-length None \
-  --grouping-summary-normalization None --hidden-dim 32 --image-height 32 \
-  --image-patch-embedding LINEAR --image-patch-size 5 --image-patch-stride 3 --input-channels 3 \
-  --layer-norm-position AFTER --learning-rate 0.0001 --mask-option-flag false \
-  --monitor-log-every-n-steps 500 --num-epochs 100 --num-experts 12 \
-  --output-weight-mixture-num-experts 4 --output-weight-mixture-scorer-num-layers 3 \
-  --recurrent-answer-update-count 10 --recurrent-composition-option TinyRecursiveModelRecurrentConfig \
-  --recurrent-compression-slots 12 --recurrent-flag true \
-  --recurrent-forward-calls-before-iteration-increment 20000 \
-  --recurrent-gradient-transition-count None --recurrent-halting-hidden-state-mode RAW \
-  --recurrent-halting-option StickBreakingConfig --recurrent-halting-threshold 0.999 \
-  --recurrent-initial-iterations 2 --recurrent-iteration-increment 1 \
-  --recurrent-latent-updates-per-answer-update 2 --recurrent-min-steps 2 \
-  --recurrent-no-gradient-transition-count 0 --recurrent-ponder-cost-weight 0.01 \
-  --recurrent-residual-block-size 1 --recurrent-residual-connection-option AttentionResidualConfig \
+  --grouping-summary-normalization None --hidden-dim 32 --image-height 32 --image-patch-embedding \
+  LINEAR --image-patch-size 5 --image-patch-stride 3 --input-channels 3 --layer-norm-position \
+  AFTER --learning-rate 0.0001 --mask-block-size 4 --mask-option-flag false --mask-ratio 0.5 \
+  --monitor-log-every-n-steps 25 --num-epochs 100 --num-experts 4 --reconstruction-head-option \
+  ADAPTIVE_LINEAR --recurrent-answer-update-count 10 --recurrent-composition-option \
+  TinyRecursiveModelRecurrentConfig --recurrent-compression-slots 12 --recurrent-flag true \
+  --recurrent-forward-calls-before-iteration-increment 20000 --recurrent-gradient-transition-count \
+  None --recurrent-halting-hidden-state-mode RAW --recurrent-halting-option StickBreakingConfig \
+  --recurrent-halting-threshold 0.999 --recurrent-initial-iterations 2 \
+  --recurrent-iteration-increment 1 --recurrent-latent-updates-per-answer-update 2 \
+  --recurrent-min-steps 2 --recurrent-no-gradient-transition-count 0 \
+  --recurrent-ponder-cost-weight 0.01 --recurrent-residual-block-size 1 \
+  --recurrent-residual-connection-option AttentionResidualConfig \
   --recurrent-residual-rms-norm-epsilon 1e-06 --recurrent-smooth-iteration-growth-flag true \
   --recurrent-stack-halting-flag true --router-chunk-size None --router-diagonal-option-flag false \
   --router-group-count None --router-grouping-attention-hidden-dim None \
@@ -321,23 +345,30 @@ mise run experiment -- \
   --router-grouping-scope None --router-grouping-sequence-length None \
   --router-grouping-summary-normalization None --run-test-after-fit false \
   --sampler-switch-loss-weight 0.0 --sampler-zero-centred-loss-weight 0.0 \
-  --sequence-expansion-flag false --soft-moe-flag true --soft-moe-scoring-hidden-dim 32 \
-  --soft-moe-scoring-num-layers 2 --soft-moe-slots-per-expert 5 --stack-dropout-probability 0.1 \
-  --stack-num-layers 1 --submodule-stack-layer-norm-position AFTER --trainer-accelerator cpu \
-  --trainer-benchmark false --trainer-deterministic false --trainer-devices 1 \
-  --trainer-enable-checkpointing true --trainer-enable-model-summary false \
+  --sequence-expansion-flag false --soft-moe-flag true --soft-moe-num-experts 4 \
+  --soft-moe-scoring-hidden-dim 32 --soft-moe-scoring-num-layers 2 --soft-moe-slots-per-expert 4 \
+  --stack-dropout-probability 0.1 --stack-num-layers 2 --submodule-stack-layer-norm-position AFTER \
+  --trainer-accelerator cpu --trainer-benchmark false --trainer-deterministic false \
+  --trainer-devices 1 --trainer-enable-checkpointing true --trainer-enable-model-summary false \
   --trainer-enable-progress-bar false --trainer-gradient-clip-algorithm norm \
-  --trainer-gradient-clip-val 1.0 --trainer-limit-train-batches 1.0 --trainer-limit-val-batches 1.0 \
-  --trainer-log-every-n-steps 10 --trainer-max-time 00:10:00:00 --trainer-num-sanity-val-steps 0 \
-  --trainer-precision 32-true --trainer-val-check-interval 1.0 \
-  --weight-decay-option ExponentialDecayConfig --weight-decay-rate 0.0001 \
-  --weight-decay-warmup-batches 5000 --weight-mixture-num-experts 24 \
+  --trainer-gradient-clip-val 1.0 --trainer-limit-val-batches 1.0 --trainer-log-every-n-steps 10 \
+  --trainer-max-time 00:11:00:00 --trainer-num-sanity-val-steps 0 --trainer-precision 32-true \
+  --trainer-val-check-interval 1.0 --weight-decay-option ExponentialDecayConfig \
+  --weight-decay-rate 0.0001 --weight-decay-warmup-batches 5000 --weight-mixture-num-experts 32 \
   --weight-mixture-router-generator-stack-independent-flag true \
-  --weight-mixture-router-generator-stack-num-layers 3 \
-  --weight-normalization-learnable-scale-flag false \
+  --weight-mixture-router-generator-stack-num-layers 5 \
+  --weight-mixture-router-generator-stack-residual-connection-option WeightedResidualConfig \
+  --weight-mixture-router-generator-stack-residual-model-flag false \
+  --weight-normalization-learnable-scale-flag false --weight-normalization-option None \
   --weight-normalization-position-option DISABLED --weight-option MatrixWeightsMixtureConfig \
   --weight-option-flag true
 ```
+
+[paper-depth]: https://arxiv.org/abs/2603.15031v1
+[paper-hyper]: https://arxiv.org/abs/1609.09106v4
+[paper-moe]: https://arxiv.org/abs/2308.00951v2
+[paper-sut]: https://aclanthology.org/2023.emnlp-main.12/
+[paper-trm]: https://arxiv.org/abs/2510.04871v1
 
 ## Workbench
 
