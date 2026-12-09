@@ -10,7 +10,10 @@ import torch.nn.functional as F
 from lightning import LightningModule
 from torch import Tensor
 
-from emperor.datasets.image.classification import mixed_image_class_targets
+from emperor.datasets.image.classification import (
+    MIXED_IMAGE_CLASS_SOURCE_NAMES,
+    mixed_image_class_targets,
+)
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._tasks import (
     ExperimentTask,
@@ -22,6 +25,11 @@ _Batch = tuple[Tensor, Tensor, Tensor]
 _Stage = Literal["train", "validation", "test"]
 _CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
 _CHECKPOINT_TRAIN_TOTALS = "image_classification_reconstruction_training_metrics"
+_CHECKPOINT_TRAIN_SOURCE_TOTALS = "image_classification_reconstruction_source_metrics"
+_POOLED_TOTALS_SHAPE = (2, 4)
+# STL-10 is last in the frozen source order and has no class labels.
+_LABELED_SOURCE_NAMES = MIXED_IMAGE_CLASS_SOURCE_NAMES[:-1]
+_SOURCE_TOTALS_SHAPE = (len(_LABELED_SOURCE_NAMES), 3)
 
 
 class ImageClassificationReconstructionExperiment(LightningModule):
@@ -66,7 +74,10 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
         # Rank-local totals must stay outside DDP's buffer broadcasts.
         self._totals: dict[_Stage, Tensor] = {}
+        self._source_totals: dict[_Stage, Tensor] = {}
         self._restored_train_totals: Tensor | None = None
+        self._restored_train_source_totals: Tensor | None = None
+        self._train_source_totals_complete = True
 
     def forward(
         self,
@@ -135,9 +146,22 @@ class ImageClassificationReconstructionExperiment(LightningModule):
 
         if scores is not None:
             class_labels = targets[labeled]
-            class_loss = F.cross_entropy(scores.float(), class_labels, reduction="sum")
-            class_hits = (scores.detach().argmax(1) == class_labels).sum()
+            class_losses = F.cross_entropy(
+                scores.float(), class_labels, reduction="none"
+            )
+            class_loss = class_losses.sum()
+            hits = scores.detach().argmax(1) == class_labels
+            class_hits = hits.sum()
             class_count = class_labels.numel()
+            if self._source_metrics_enabled(stage):
+                source_totals = self._stage_source_totals(stage)
+                # Each source row accumulates count, hits, and cross-entropy sum.
+                observations = torch.stack(
+                    (torch.ones_like(class_labels), hits, class_losses.detach()), dim=1
+                )
+                source_totals.index_add_(
+                    0, source_ids[labeled], observations.to(source_totals.dtype)
+                )
 
         losses = torch.stack((class_loss, reconstruction_loss, auxiliary_sum))
         counts = targets.new_tensor((class_count, masked_count, auxiliary_count))
@@ -159,14 +183,28 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         classification, reconstruction, auxiliary = loss_sums / counts.clamp_min(1)
         return classification + self._reconstruction_weight * reconstruction + auxiliary
 
-    def _new_totals(self) -> Tensor:
+    def _new_totals(self, shape: tuple[int, int]) -> Tensor:
         dtype = torch.float32 if self.device.type == "mps" else torch.float64
-        return torch.zeros((2, 4), dtype=dtype, device=self.device)
+        return torch.zeros(shape, dtype=dtype, device=self.device)
 
     def _stage_totals(self, stage: _Stage) -> Tensor:
         if stage not in self._totals:
-            self._totals[stage] = self._new_totals()
+            self._totals[stage] = self._new_totals(_POOLED_TOTALS_SHAPE)
         return self._totals[stage]
+
+    def _stage_source_totals(self, stage: _Stage) -> Tensor:
+        if stage not in self._source_totals:
+            self._source_totals[stage] = self._new_totals(_SOURCE_TOTALS_SHAPE)
+        return self._source_totals[stage]
+
+    def _source_metrics_enabled(self, stage: _Stage) -> bool:
+        return self._use_classifier and (
+            stage != "train" or self._train_source_totals_complete
+        )
+
+    def _reset_epoch_totals(self, stage: _Stage) -> None:
+        self._totals[stage] = self._new_totals(_POOLED_TOTALS_SHAPE)
+        self._source_totals.pop(stage, None)
 
     @staticmethod
     def _combined_totals(totals: Tensor) -> Tensor:
@@ -190,8 +228,23 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         if has_class_samples:
             metrics[f"{stage}/class_accuracy"] = totals[0, 3] / counts[0]
             metrics[f"{stage}/class_loss"] = classification
+            if self._source_metrics_enabled(stage):
+                metrics.update(self._epoch_source_metrics(stage))
         if has_masked_values:
             metrics[f"{stage}/reconstruction_loss"] = reconstruction
+        return metrics
+
+    def _epoch_source_metrics(self, stage: _Stage) -> dict[str, Tensor]:
+        totals = self._combined_totals(self._stage_source_totals(stage))
+        observed = totals[:, 0].gt(0).tolist()
+        metrics = {}
+        for source, row, present in zip(
+            _LABELED_SOURCE_NAMES, totals, observed, strict=True
+        ):
+            if present:
+                count, hits, loss = row
+                metrics[f"{stage}/{source}/classification_accuracy"] = hits / count
+                metrics[f"{stage}/{source}/classification_cross_entropy"] = loss / count
         return metrics
 
     def training_step(self, batch: _Batch, batch_idx: int) -> Tensor:
@@ -204,19 +257,27 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         return self._step(batch, "test")
 
     def on_train_start(self) -> None:
-        totals = self._totals["train"] = self._new_totals()
+        self._reset_epoch_totals("train")
+        # Restore the global sums on one rank to avoid counting them again per rank.
         if self._restored_train_totals is not None and self.trainer.is_global_zero:
-            totals.copy_(self._restored_train_totals)
+            self._stage_totals("train").copy_(self._restored_train_totals)
+        if (
+            self._restored_train_source_totals is not None
+            and self.trainer.is_global_zero
+        ):
+            self._stage_source_totals("train").copy_(self._restored_train_source_totals)
         self._restored_train_totals = None
+        self._restored_train_source_totals = None
 
     def on_train_epoch_start(self) -> None:
-        self._totals["train"] = self._new_totals()
+        self._reset_epoch_totals("train")
+        self._train_source_totals_complete = True
 
     def on_validation_epoch_start(self) -> None:
-        self._totals["validation"] = self._new_totals()
+        self._reset_epoch_totals("validation")
 
     def on_test_epoch_start(self) -> None:
-        self._totals["test"] = self._new_totals()
+        self._reset_epoch_totals("test")
 
     def on_train_epoch_end(self) -> None:
         self.log_dict(self._epoch_metrics("train"), batch_size=1)
@@ -236,6 +297,10 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             checkpoint[_CHECKPOINT_TRAIN_TOTALS] = self._combined_totals(
                 self._totals["train"]
             ).cpu()
+            if self._source_metrics_enabled("train"):
+                checkpoint[_CHECKPOINT_TRAIN_SOURCE_TOTALS] = self._combined_totals(
+                    self._stage_source_totals("train")
+                ).cpu()
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         if checkpoint.get(_CHECKPOINT_IDENTITY) != self._checkpoint_identity:
@@ -246,7 +311,20 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             )
         train_totals = checkpoint.get(_CHECKPOINT_TRAIN_TOTALS)
         if train_totals is not None and (
-            not isinstance(train_totals, Tensor) or train_totals.shape != (2, 4)
+            not isinstance(train_totals, Tensor)
+            or train_totals.shape != _POOLED_TOTALS_SHAPE
         ):
             raise ValueError("Checkpoint contains invalid image task metric totals.")
+        source_totals = checkpoint.get(_CHECKPOINT_TRAIN_SOURCE_TOTALS)
+        if source_totals is not None and (
+            not isinstance(source_totals, Tensor)
+            or source_totals.shape != _SOURCE_TOTALS_SHAPE
+        ):
+            raise ValueError(
+                "Checkpoint contains invalid image task source metric totals."
+            )
         self._restored_train_totals = train_totals
+        self._restored_train_source_totals = source_totals
+        # A legacy mid-epoch checkpoint has pooled coverage only. Publish the
+        # source breakdown again when Lightning starts the next whole epoch.
+        self._train_source_totals_complete = source_totals is not None
