@@ -4,15 +4,27 @@ import shlex
 
 import pytest
 import torch
+from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 from emperor.datasets.image.classification import MixedImagePretrainingExtended
+from emperor.experiments import ExperimentTask
 from model_runtime.runs.errors import InvalidCheckpointContinuation
+from model_runtime.task_behavior import experiment_task_behavior
 from models.project_cli.main import main, run_experiment
 from tests.support.dataset_metadata import offline_dataset_metadata
 
 TASK = "image-classification-reconstruction"
 DATASET = "MixedImagePretrainingExtended"
 CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
+LABELED_SOURCES = (
+    "mnist",
+    "fashion-mnist",
+    "cifar10",
+    "cifar100",
+    "svhn",
+    "image-net32",
+)
+CLASS_METRICS = ("classification_accuracy", "classification_cross_entropy")
 SELECTORS = [
     "--model-type",
     "vit",
@@ -77,6 +89,9 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
         )
         assert result["rankingMetric"] == f"validation/{metric}"
         metrics = result["metrics"]
+        events = EventAccumulator(str(receipt.parent)).Reload()
+        scalar_tags = set(events.Tags()["scalars"])
+        expected_source_tags = set()
         for stage in ("train", "validation"):
             assert math.isfinite(metrics[f"{stage}/loss"])
             assert math.isfinite(metrics[f"{stage}/auxiliary_loss"])
@@ -87,6 +102,21 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
             assert (f"{stage}/reconstruction_loss" in metrics) == (
                 objective != "classification"
             )
+            if objective != "reconstruction":
+                expected_source_tags.update(
+                    f"{stage}/{source}/{metric}"
+                    for source in LABELED_SOURCES
+                    for metric in CLASS_METRICS
+                )
+        for tags in (metrics, scalar_tags):
+            assert {
+                tag
+                for tag in tags
+                if tag.count("/") == 2 and tag.rsplit("/", 1)[-1] in CLASS_METRICS
+            } == expected_source_tags
+        for tag in expected_source_tags:
+            assert math.isfinite(metrics[tag])
+            assert events.Scalars(tag)[-1].value == pytest.approx(metrics[tag])
         assert not any(key.startswith("test/") for key in metrics)
         assert not any(
             name in key
@@ -139,6 +169,18 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
                 (ValueError, InvalidCheckpointContinuation), match="vocabulary|compatib"
             ):
                 run_experiment([*resume, str(incompatible)])
+
+
+def test_result_receipts_protect_per_source_class_metrics_for_all_stages():
+    behavior = experiment_task_behavior(
+        ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+    )
+    assert {key for key in behavior.core_result_metric_keys if key.count("/") == 2} == {
+        f"{stage}/{source}/{metric}"
+        for stage in ("train", "validation", "test")
+        for source in LABELED_SOURCES
+        for metric in CLASS_METRICS
+    }
 
 
 def test_cli_inspection_reports_both_adaptive_banks_and_output_shapes(capsys):

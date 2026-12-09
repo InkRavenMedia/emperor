@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor, nn
 
 from emperor.datasets.image.classification import (
@@ -79,6 +80,15 @@ def _batch() -> tuple[Tensor, Tensor, Tensor]:
     return images, torch.tensor([6, 0, 0]), torch.tensor([-1, 0, 0])
 
 
+def _batch_by_source() -> tuple[Tensor, Tensor, Tensor]:
+    images = torch.tensor([0.5, 1.0, 2.0, 0.25, 3.0])[:, None, None, None]
+    return (
+        images.expand(5, 3, 2, 2),
+        torch.tensor([6, 0, 0, 0, 2]),
+        torch.tensor([-1, 0, 1, 0, 3]),
+    )
+
+
 @pytest.mark.parametrize(
     ("objective", "training", "validation", "metric_names"),
     (
@@ -134,11 +144,60 @@ def test_active_objectives_use_one_training_view_and_report_separate_metrics(
         [False, True] if "reconstruction_loss" in metric_names else []
     )
     metrics = experiment._epoch_metrics("validation")
-    assert metrics.keys() == {
+    expected_keys = {
         f"validation/{key}" for key in metric_names | {"loss", "auxiliary_loss"}
     }
     if "class_accuracy" in metric_names:
+        expected_keys.update(
+            (
+                "validation/mnist/classification_accuracy",
+                "validation/mnist/classification_cross_entropy",
+            )
+        )
         assert metrics["validation/class_accuracy"].item() == 1.0
+    assert metrics.keys() == expected_keys
+
+
+@pytest.mark.parametrize("stage", ("train", "validation", "test"))
+@pytest.mark.parametrize("objective", (Objective.CLASSIFICATION, Objective.BOTH))
+def test_source_metrics_use_the_observed_labels_and_per_source_means(stage, objective):
+    experiment = _experiment(objective)
+    batch = _batch_by_source()
+    step = (
+        experiment.training_step
+        if stage == "train"
+        else getattr(experiment, f"{stage}_step")
+    )
+    step(batch, 0)
+    metrics = experiment._epoch_metrics(stage)
+
+    images = batch[0][1:]
+    network = experiment.network
+    if stage == "train" and objective is Objective.BOTH:
+        images = images.masked_fill(network.spatial_mask(images, deterministic=True), 0)
+    expected_logits = torch.zeros((4, MIXED_IMAGE_CLASS_COUNT))
+    expected_logits[:, 0] = images.mean((1, 2, 3)) * network.shared * network.class_gain
+    expected_losses = F.cross_entropy(
+        expected_logits, torch.tensor([0, 1, 0, 23]), reduction="none"
+    )
+    torch.testing.assert_close(
+        metrics[f"{stage}/class_loss"].float(), expected_losses.mean()
+    )
+    torch.testing.assert_close(
+        metrics[f"{stage}/mnist/classification_cross_entropy"].float(),
+        expected_losses[:3].mean(),
+    )
+    torch.testing.assert_close(
+        metrics[f"{stage}/cifar10/classification_cross_entropy"].float(),
+        expected_losses[3],
+    )
+    assert metrics[f"{stage}/class_accuracy"].item() == 0.5
+    assert metrics[f"{stage}/mnist/classification_accuracy"].item() == 2 / 3
+    assert metrics[f"{stage}/cifar10/classification_accuracy"].item() == 0.0
+    assert {name.split("/")[1] for name in metrics if name.count("/") == 2} == {
+        "mnist",
+        "cifar10",
+    }
 
 
 @pytest.mark.parametrize("real_rows", (0, 1))
@@ -183,6 +242,26 @@ def test_distributed_terms_match_gradients_of_global_independent_means(
         strict=True,
     ):
         torch.testing.assert_close((first.grad + second.grad) / 2, expected.grad)
+
+
+def test_distributed_source_metrics_reduce_counts_hits_and_loss_sums(monkeypatch):
+    batch = _batch_by_source()
+    reference = _experiment()
+    reference.validation_step(batch, 0)
+    expected = reference._epoch_metrics("validation")
+    left, right = _experiment(), _experiment()
+    left.validation_step(tuple(value[:3] for value in batch), 0)
+    right.validation_step(tuple(value[3:] for value in batch), 0)
+    peer_totals = iter(
+        (right._totals["validation"], right._source_totals["validation"])
+    )
+
+    def include_peer_totals(totals: Tensor) -> None:
+        totals.add_(next(peer_totals))
+
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.distributed, "all_reduce", include_peer_totals)
+    torch.testing.assert_close(left._epoch_metrics("validation"), expected)
 
 
 def test_task_checkpoint_binds_the_effective_head_settings_and_vocabulary() -> None:
@@ -232,23 +311,39 @@ def test_checkpoint_omits_inactive_masking_or_weight_settings(objective) -> None
     assert "reconstruction_loss_weight" not in identity
 
 
-def test_restored_train_totals_continue_only_the_in_progress_epoch() -> None:
-    batch = _batch()
+@pytest.mark.parametrize("has_source_totals", (True, False))
+def test_restored_train_totals_continue_only_the_in_progress_epoch(
+    has_source_totals,
+) -> None:
+    batch = _batch_by_source()
     before_pause = _experiment()
-    before_pause.training_step(tuple(value[:1] for value in batch), 0)
+    before_pause.training_step(tuple(value[:3] for value in batch), 0)
     checkpoint = {}
     before_pause.on_save_checkpoint(checkpoint)
+    source_key = "image_classification_reconstruction_source_metrics"
+    if not has_source_totals:
+        checkpoint.pop(source_key)
 
     resumed = _experiment()
     resumed.on_load_checkpoint(checkpoint)
     resumed.trainer = SimpleNamespace(is_global_zero=True)
     resumed.on_train_start()
-    resumed.training_step(tuple(value[1:] for value in batch), 1)
+    resumed.training_step(tuple(value[3:] for value in batch), 1)
 
     reference = _experiment()
     reference.training_step(batch, 0)
-    torch.testing.assert_close(
-        resumed._epoch_metrics("train"), reference._epoch_metrics("train")
+    full_metrics = reference._epoch_metrics("train")
+    expected = (
+        full_metrics
+        if has_source_totals
+        else {key: value for key, value in full_metrics.items() if key.count("/") == 1}
     )
+    torch.testing.assert_close(resumed._epoch_metrics("train"), expected)
+    resumed_checkpoint = {}
+    resumed.on_save_checkpoint(resumed_checkpoint)
+    assert (source_key in resumed_checkpoint) is has_source_totals
+
     resumed.on_train_epoch_start()
     assert resumed._epoch_metrics("train")["train/loss"].item() == 0
+    resumed.training_step(batch, 0)
+    torch.testing.assert_close(resumed._epoch_metrics("train"), full_metrics)
