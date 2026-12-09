@@ -41,4 +41,17 @@ describe("target dataset catalog", () => {
     ]);
     expect(datasetsForExperimentTask(groups, "missing")).toEqual([]);
   });
+
+  it("allows inspection of a restored historical task", () => {
+    const historicalGroups = groups.map((group) => ({
+      ...group,
+      historical: group.experimentTask === "generation",
+    }));
+    expect(experimentTaskOptions(historicalGroups)).toEqual([
+      { value: "classification", label: "Classification" },
+    ]);
+    const restored = normalizeExperimentTask("generation", "classification", historicalGroups);
+    expect(experimentTaskOptions(historicalGroups, restored)).toEqual(experimentTaskOptions(groups));
+    expect(datasetsForExperimentTask(historicalGroups, restored)).toEqual(groups[1].datasets);
+  });
 });

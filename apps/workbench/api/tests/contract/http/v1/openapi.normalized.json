@@ -1,6 +1,6 @@
 {
   "canonicalization": "UTF-8 JSON; object keys sorted; compact separators; array order preserved",
-  "documentSha256": "1dcd1483cdc398348bf75275845ba5ea53050485bba3f6e53366a18a83d712ee",
+  "documentSha256": "841654ba16a007c40642289366d2411735a05800000794ff92c8d5acdc8ea353",
   "info": {
     "title": "Emperor Model Workbench API",
     "version": "1.0.0"
@@ -238,7 +238,7 @@
     },
     {
       "name": "DatasetGroupResponse",
-      "sha256": "5b533b829ff5d8d6272b23ae0d887fce842004292c27090faf23531e7ffada47"
+      "sha256": "85ed61a0ebc908bef91549775c26960bed67e4e5911d2ed2a407c442a26b0d90"
     },
     {
       "name": "DatasetResponse",

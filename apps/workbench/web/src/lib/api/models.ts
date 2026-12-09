@@ -22,6 +22,7 @@ export const datasetGroupSchema = z.object({
   experimentTask: z.string(),
   label: z.string(),
   datasets: z.array(datasetSchema),
+  historical: z.boolean().optional(),
 });
 
 export const monitorOptionSchema = z.object({
