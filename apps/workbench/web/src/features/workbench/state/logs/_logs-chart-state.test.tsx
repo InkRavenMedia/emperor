@@ -494,6 +494,8 @@ describe("logs chart view model", () => {
     expect(isDefaultScalarTag("validation/loss_epoch")).toBe(true);
     expect(isDefaultScalarTag("train/loss_epoch")).toBe(true);
     expect(isDefaultScalarTag("train/accuracy_epoch")).toBe(true);
+    expect(isDefaultScalarTag("validation/class_accuracy")).toBe(true);
+    expect(isDefaultScalarTag("validation/reconstruction_loss")).toBe(true);
     expect(isDefaultScalarTag("train/loss")).toBe(false);
     expect(isDefaultScalarTag("train/accuracy")).toBe(false);
     expect(isDefaultScalarTag("gap/accuracy")).toBe(false);
@@ -519,6 +521,8 @@ describe("logs chart view model", () => {
     expect(isLogPlotSelectorScalarTag("validation/accuracy")).toBe(true);
     expect(isLogPlotSelectorScalarTag("validation/f1_score")).toBe(true);
     expect(isLogPlotSelectorScalarTag("train/f1_score")).toBe(true);
+    expect(isLogPlotSelectorScalarTag("train/class_loss")).toBe(true);
+    expect(isLogPlotSelectorScalarTag("validation/auxiliary_loss")).toBe(true);
     expect(isLogPlotSelectorScalarTag("validation/per_class/class_3/f1_score"))
       .toBe(false);
     expect(isLogPlotSelectorScalarTag("validation/kaggle_auc")).toBe(false);
