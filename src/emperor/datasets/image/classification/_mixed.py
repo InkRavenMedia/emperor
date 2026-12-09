@@ -221,3 +221,39 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
 
     sources = {**MixedImageClassificationExtended.sources, "stl10": STL10Unlabeled}
     test_sources = ()
+
+    def __init__(
+        self,
+        batch_size: int,
+        seed: int | None = None,
+        *,
+        source_names: tuple[str, ...] | None = None,
+        labeled_only: bool = False,
+    ) -> None:
+        super().__init__(batch_size, seed, source_names=source_names)
+        if labeled_only and self.sources.keys() == {"stl10"}:
+            raise ValueError("A labeled-only image mix requires a labeled source.")
+        self.labeled_only = labeled_only
+
+    def _setup_fit(self) -> None:
+        super()._setup_fit()
+        if self.labeled_only and "stl10" in self.sources:
+            # Keep the native source splits and dense source IDs. Only the fit
+            # sampler's concatenation excludes the unlabeled source.
+            labeled_splits = {
+                name: source.images
+                for name, source in zip(self.sources, self.train.datasets, strict=True)
+                if name != "stl10"
+            }
+            self.train = self._split_type(labeled_splits, tuple(self.sources))
+
+    def state_dict(self) -> dict[str, Any]:
+        state = super().state_dict()
+        if self.labeled_only:
+            state["labeled_only"] = True
+        return state
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        if state_dict.get("labeled_only", False) != self.labeled_only:
+            raise ValueError("Mixed image checkpoint labeled-only fit setting differs.")
+        super().load_state_dict(state_dict)
