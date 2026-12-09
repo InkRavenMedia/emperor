@@ -11,6 +11,7 @@ from emperor.datasets.image.classification import (
     MIXED_IMAGE_CLASS_COUNT,
     MIXED_IMAGE_CLASS_SOURCE_NAMES,
     MIXED_IMAGE_CLASS_VOCABULARY,
+    MIXED_IMAGE_LABELED_SOURCE_NAMES,
     MixedImagePretrainingExtended,
 )
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
@@ -77,6 +78,7 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
         mask_ratio: float,
         mask_block_size: int,
         reconstruction_settings: dict[str, Any],
+        requested_source_names: tuple[str, ...] | None = None,
     ) -> "ImageClassificationReconstructionModelConfig":
         if not isinstance(objective, ImageClassificationReconstructionObjective):
             raise ValueError("Select a classification/reconstruction objective.")
@@ -91,6 +93,20 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
             or reconstruction_loss_weight <= 0
         ):
             raise ValueError("reconstruction_loss_weight must be finite and positive.")
+
+        source_names = (
+            MIXED_IMAGE_LABELED_SOURCE_NAMES
+            if objective is ImageClassificationReconstructionObjective.BOTH
+            else MIXED_IMAGE_CLASS_SOURCE_NAMES
+        )
+        if (
+            requested_source_names is not None
+            and requested_source_names != source_names
+        ):
+            raise ValueError(
+                f"The {objective.value} objective uses only these sources in order. "
+                f"{', '.join(source_names)}."
+            )
 
         classify = (
             objective is not ImageClassificationReconstructionObjective.RECONSTRUCTION
@@ -108,7 +124,7 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
                 mask_ratio if reconstruct else cls.mask_ratio,
                 mask_block_size if reconstruct else cls.mask_block_size,
                 dataset=MixedImagePretrainingExtended,
-                source_names=MIXED_IMAGE_CLASS_SOURCE_NAMES,
+                source_names=source_names,
                 objective=objective,
                 reconstruction_loss_weight=float(reconstruction_loss_weight),
                 **settings,

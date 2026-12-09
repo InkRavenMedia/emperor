@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
 from emperor.datasets.image.classification import (
-    MIXED_IMAGE_CLASS_SOURCE_NAMES,
+    MIXED_IMAGE_LABELED_SOURCE_NAMES,
     JointImageClassificationWithSVHN,
     MixedImageClassificationExtended,
 )
@@ -482,8 +482,7 @@ _DECLARED_BEHAVIORS = (
             "auxiliary_loss",
             *(
                 f"{name}/{metric}"
-                for name in MIXED_IMAGE_CLASS_SOURCE_NAMES
-                if name != "stl10"
+                for name in MIXED_IMAGE_LABELED_SOURCE_NAMES
                 for metric in (
                     "classification_accuracy",
                     "classification_cross_entropy",

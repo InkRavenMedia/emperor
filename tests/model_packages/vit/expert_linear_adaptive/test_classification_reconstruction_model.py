@@ -1,6 +1,10 @@
 import pytest
 import torch
 
+from emperor.datasets.image.classification import (
+    MIXED_IMAGE_CLASS_SOURCE_NAMES,
+    MIXED_IMAGE_LABELED_SOURCE_NAMES,
+)
 from emperor.experiments import ExperimentTask
 from models.catalog import model_package
 
@@ -73,7 +77,7 @@ def test_joint_training_masks_once_and_backpropagates_through_real_heads(monkeyp
         lambda _module, args: received.append(args[0])
     ):
         loss = model.training_step(
-            (images, torch.tensor([0, 6]), torch.tensor([1, -1])), 0
+            (images, torch.tensor([0, 5]), torch.tensor([1, 999])), 0
         )
 
     (encoder_input,) = received
@@ -89,6 +93,13 @@ def test_joint_training_masks_once_and_backpropagates_through_real_heads(monkeyp
         and parameter.grad.abs().sum() > 0
         for parameter in model.network.encoder.patch.parameters()
     )
+
+
+def test_joint_source_override_must_match_the_six_labeled_sources():
+    model = _build_model(mixed_image_sources=",".join(MIXED_IMAGE_LABELED_SOURCE_NAMES))
+    assert model.cfg.source_names == MIXED_IMAGE_LABELED_SOURCE_NAMES
+    with pytest.raises(ValueError, match="both objective uses only"):
+        _build_model(mixed_image_sources=",".join(MIXED_IMAGE_CLASS_SOURCE_NAMES))
 
 
 def test_classification_only_exposes_clean_images_to_the_encoder():

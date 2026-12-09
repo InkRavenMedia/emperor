@@ -750,6 +750,7 @@ class ExperimentBase:
             objective = configuration.objective
             result["objective"] = objective.value
             result["classVocabulary"] = configuration.class_vocabulary
+            result["sourceNames"] = list(configuration.source_names)
             result["rankingMetric"] = (
                 image_classification_reconstruction_ranking_metric(objective).key
             )
