@@ -11,7 +11,7 @@ from lightning import LightningModule
 from torch import Tensor
 
 from emperor.datasets.image.classification import (
-    MIXED_IMAGE_CLASS_SOURCE_NAMES,
+    MIXED_IMAGE_LABELED_SOURCE_NAMES,
     mixed_image_class_targets,
 )
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
@@ -27,9 +27,7 @@ _CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
 _CHECKPOINT_TRAIN_TOTALS = "image_classification_reconstruction_training_metrics"
 _CHECKPOINT_TRAIN_SOURCE_TOTALS = "image_classification_reconstruction_source_metrics"
 _POOLED_TOTALS_SHAPE = (2, 4)
-# STL-10 is last in the frozen source order and has no class labels.
-_LABELED_SOURCE_NAMES = MIXED_IMAGE_CLASS_SOURCE_NAMES[:-1]
-_SOURCE_TOTALS_SHAPE = (len(_LABELED_SOURCE_NAMES), 3)
+_SOURCE_TOTALS_SHAPE = (len(MIXED_IMAGE_LABELED_SOURCE_NAMES), 3)
 
 
 class ImageClassificationReconstructionExperiment(LightningModule):
@@ -239,7 +237,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         observed = totals[:, 0].gt(0).tolist()
         metrics = {}
         for source, row, present in zip(
-            _LABELED_SOURCE_NAMES, totals, observed, strict=True
+            MIXED_IMAGE_LABELED_SOURCE_NAMES, totals, observed, strict=True
         ):
             if present:
                 count, hits, loss = row

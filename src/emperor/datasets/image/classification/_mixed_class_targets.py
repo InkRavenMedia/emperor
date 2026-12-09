@@ -18,6 +18,9 @@ _SOURCE_CLASSES = (
     ("stl10", 0),
 )
 MIXED_IMAGE_CLASS_SOURCE_NAMES = tuple(name for name, _ in _SOURCE_CLASSES)
+MIXED_IMAGE_LABELED_SOURCE_NAMES = tuple(
+    name for name, count in _SOURCE_CLASSES if count > 0
+)
 _CLASS_COUNTS = tuple(count for _, count in _SOURCE_CLASSES)
 _CLASS_OFFSETS = tuple(accumulate(_CLASS_COUNTS, initial=0))[:-1]
 MIXED_IMAGE_CLASS_COUNT = sum(_CLASS_COUNTS)
