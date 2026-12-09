@@ -90,8 +90,8 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "classification runs this should match the selected dataset class count."
     ),
     "OBJECTIVE": (
-        "Chooses classification on clean labeled images, masked RGB reconstruction, "
-        "or both heads on a shared masked training view."
+        "Chooses classification on clean labeled images, masked RGB reconstruction "
+        "on all seven sources, or both heads on a shared masked view of the six labeled sources."
     ),
     "CLASSIFIER_HEAD_OPTION": (
         "Selects the linear or adaptive projection from the class token to "

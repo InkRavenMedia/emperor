@@ -24,6 +24,7 @@ LABELED_SOURCES = (
     "svhn",
     "image-net32",
 )
+ALL_SOURCES = (*LABELED_SOURCES, "stl10")
 CLASS_METRICS = ("classification_accuracy", "classification_cross_entropy")
 SELECTORS = [
     "--model-type",
@@ -62,6 +63,21 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
     objective, tmp_path, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
+    loader_sources = {}
+    get_dataloader = MixedImagePretrainingExtended.get_dataloader
+
+    def record_loader_sources(dataset, train):
+        loader = get_dataloader(dataset, train)
+        source_names = tuple(dataset.sources)
+        loader_sources["train" if train else "validation"] = tuple(
+            source_names[source.dataset_id] for source in loader.dataset.datasets
+        )
+        return loader
+
+    monkeypatch.setattr(
+        MixedImagePretrainingExtended, "get_dataloader", record_loader_sources
+    )
+    expected_sources = LABELED_SOURCES if objective == "both" else ALL_SOURCES
     arguments = [
         *SELECTORS,
         "--logdir",
@@ -76,12 +92,19 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
         MixedImagePretrainingExtended, tmp_path / "data", seed=13
     ):
         assert run_experiment([*arguments, "--num-epochs", "1"]) == 0
+        assert loader_sources == {
+            "train": LABELED_SOURCES
+            if objective == "classification"
+            else expected_sources,
+            "validation": expected_sources,
+        }
 
         (receipt,) = (tmp_path / "logs").rglob("result.json")
         result = json.loads(receipt.read_text())
         assert result["experimentTask"] == TASK
         assert result["dataset"] == DATASET
         assert result["objective"] == objective
+        assert result["sourceNames"] == list(expected_sources)
         assert result["classVocabulary"] == "mixed-image-classes-v1"
         assert result["params"]["objective"] == objective.upper()
         metric = (
@@ -135,6 +158,8 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
         last = receipt.parent / "checkpoints" / "last.ckpt"
         checkpoint = torch.load(last, weights_only=True)
         assert checkpoint[CHECKPOINT_IDENTITY]["objective"] == objective
+        assert checkpoint[CHECKPOINT_IDENTITY]["source_names"] == expected_sources
+        assert checkpoint[DATASET]["source_names"] == expected_sources
         assert checkpoint[DATASET].get("labeled_only", False) == (
             objective == "classification"
         )
@@ -162,6 +187,17 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
             assert resumed_checkpoint["global_step"] == 2 * checkpoint["global_step"]
             assert json.loads(resumed_receipt.read_text())["resumedFrom"]
 
+            checkpoint[CHECKPOINT_IDENTITY]["source_names"] = ALL_SOURCES
+            checkpoint[DATASET]["source_names"] = ALL_SOURCES
+            legacy_joint = tmp_path / "seven-source-joint.ckpt"
+            torch.save(checkpoint, legacy_joint)
+            with pytest.raises(
+                (ValueError, InvalidCheckpointContinuation), match="source|compatib"
+            ):
+                run_experiment([*resume, str(legacy_joint)])
+
+            checkpoint[CHECKPOINT_IDENTITY]["source_names"] = expected_sources
+            checkpoint[DATASET]["source_names"] = expected_sources
             checkpoint[CHECKPOINT_IDENTITY]["class_vocabulary"] = "different-vocabulary"
             incompatible = tmp_path / "different-vocabulary.ckpt"
             torch.save(checkpoint, incompatible)

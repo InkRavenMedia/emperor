@@ -161,14 +161,9 @@ class ExperimentPresets(ImageClassifierPresetsBase):
         source_names = self._mixed_source_names(
             dataset, values.pop("mixed_image_sources", None)
         )
-        if tuple(
-            dataset.sources
-        ) != MIXED_IMAGE_CLASS_SOURCE_NAMES or source_names not in (
-            None,
-            MIXED_IMAGE_CLASS_SOURCE_NAMES,
-        ):
+        if tuple(dataset.sources) != MIXED_IMAGE_CLASS_SOURCE_NAMES:
             raise ValueError(
-                "The image objective task requires the full seven-source bundle."
+                "The image objective task requires the canonical source order."
             )
         dataset_values = self._dataset_config(dataset)
         for key in ("input_dim", "image_height", "input_channels"):
@@ -193,6 +188,7 @@ class ExperimentPresets(ImageClassifierPresetsBase):
             mask_ratio=mask_ratio,
             mask_block_size=mask_block_size,
             reconstruction_settings=reconstruction_settings,
+            requested_source_names=source_names,
             **task_values,
         )
 
