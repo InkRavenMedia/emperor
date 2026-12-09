@@ -306,6 +306,8 @@ class FilesystemRunArtifacts:
                 if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING
                 else dataset
             )
+            if experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+                ranking_key = f"{experiment_task_name(experiment_task)}/{result['objective']}/{dataset}"
             runs = list(merged.get(ranking_key, []))
             artifact_id = self._artifact_id(result)
             matching = (

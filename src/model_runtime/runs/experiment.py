@@ -11,7 +11,11 @@ from lightning.pytorch.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from lightning.pytorch.loggers import TensorBoardLogger
 
 from emperor.config import BaseOptions
-from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments import (
+    ExperimentTask,
+    ImageClassificationReconstructionObjective,
+    experiment_task_name,
+)
 from emperor.experiments.classifier import MixedImageClassifier
 from model_runtime.packages import ModelPackage, RuntimeDefaultsSpec
 from model_runtime.runs._handoff import (
@@ -47,7 +51,11 @@ from model_runtime.runs.progress import (
     RunProgressContext,
     contextual_run_progress,
 )
-from model_runtime.task_behavior import bert_validation_metric, experiment_task_behavior
+from model_runtime.task_behavior import (
+    bert_validation_metric,
+    experiment_task_behavior,
+    image_classification_reconstruction_ranking_metric,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +80,35 @@ class _TrainingExecutionState:
     run_progress: ContextualRunProgress | None
     outcome: TrainingOutcomeObserver
     fit_metrics: dict[str, Any] = field(default_factory=dict[str, Any])
+
+
+def _result_parameters(training_run: TrainingRun) -> dict[str, object]:
+    parameters = dict(training_run.parameters)
+    if (
+        training_run.experiment_task
+        is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+    ):
+        config: Any = training_run.config
+        parameters["objective"] = config.objective.name
+        if config.classifier_head_config is not None:
+            parameters["classifier_head_option"] = config.classifier_head_option.name
+            if config.classifier_head_bank_size is not None:
+                parameters["classifier_head_bank_size"] = (
+                    config.classifier_head_bank_size
+                )
+        if config.reconstruction_head_config is not None:
+            parameters["reconstruction_head_option"] = (
+                config.reconstruction_head_option.name
+            )
+            parameters["mask_ratio"] = config.mask_ratio
+            parameters["mask_block_size"] = config.mask_block_size
+            if config.reconstruction_head_bank_size is not None:
+                parameters["reconstruction_head_bank_size"] = (
+                    config.reconstruction_head_bank_size
+                )
+        if config.objective is ImageClassificationReconstructionObjective.BOTH:
+            parameters["reconstruction_loss_weight"] = config.reconstruction_loss_weight
+    return parameters
 
 
 class ExperimentBase:
@@ -117,9 +154,18 @@ class ExperimentBase:
                 "callback_checkpoint_flag": checkpoint_enabled,
                 **config_overrides,
             }
+        trainer_args = self._trainer_args(runtime_defaults, config_overrides)
+        if (
+            self.experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+            and trainer_args.get("accumulate_grad_batches", 1) != 1
+        ):
+            raise ValueError(
+                "Image classification and reconstruction requires "
+                "trainer_accumulate_grad_batches=1."
+            )
         checkpoint = self._checkpoint_callback(runtime_defaults, config_overrides)
         return {
-            "trainer_args": self._trainer_args(runtime_defaults, config_overrides),
+            "trainer_args": trainer_args,
             "callbacks": self._trainer_callbacks(
                 runtime_defaults,
                 config_overrides,
@@ -233,6 +279,12 @@ class ExperimentBase:
         runtime_defaults: RuntimeDefaultsSpec,
         config_overrides: dict[str, Any],
     ) -> tuple[str, Literal["min", "max"]]:
+        if self.experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            objective = config_overrides.get(
+                "objective", runtime_defaults.current_value("OBJECTIVE")
+            )
+            ranking = image_classification_reconstruction_ranking_metric(objective)
+            return ranking.key, "min" if ranking.direction < 0 else "max"
         if self.experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
             config_overrides = {
                 "callback_early_stopping_metric": experiment_task_behavior(
@@ -424,7 +476,11 @@ class ExperimentBase:
         self,
         state: _TrainingExecutionState,
     ) -> _TrainingRuntime:
-        trainer_config = self._load_trainer_config(state.training_run.config_overrides)
+        overrides = state.training_run.config_overrides
+        if self.experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            configuration: Any = state.training_run.config
+            overrides = {**overrides, "objective": configuration.objective}
+        trainer_config = self._load_trainer_config(overrides)
         runtime_config = self._load_runtime_config(state.training_run.config_overrides)
         if runtime_config["seed"] is not None:
             seed_everything(int(runtime_config["seed"]), workers=True)
@@ -447,12 +503,13 @@ class ExperimentBase:
         self,
         state: _TrainingExecutionState,
     ) -> _StartedTrainingRun:
+        parameters = _result_parameters(state.training_run)
         if isinstance(self.run_artifacts, FilesystemRunArtifacts):
             reservation = self.run_artifacts.reserve_run(
                 self.model_package.identity,
                 state.training_run.preset.name,
                 state.training_run.dataset_type.__name__,
-                state.training_run.parameters,
+                parameters,
             )
             logger = TensorBoardLogger(
                 save_dir=str(self.run_artifacts.root),
@@ -470,7 +527,7 @@ class ExperimentBase:
                     self.model_package.identity,
                     state.training_run.preset.name,
                     state.training_run.dataset_type.__name__,
-                    state.training_run.parameters,
+                    parameters,
                 ),
             )
         if state.run_progress is not None:
@@ -673,7 +730,7 @@ class ExperimentBase:
             "dataset": training_run.dataset_type.__name__,
             "preset": self.model_package.preset_name(training_run.preset),
             "presetKey": training_run.preset.name,
-            "params": training_run.parameters,
+            "params": _result_parameters(training_run),
             **self.run_artifacts.result_metrics_payload(trainer.callback_metrics),
             **({"resumedFrom": dict(resumed_from)} if resumed_from is not None else {}),
         }
@@ -684,6 +741,17 @@ class ExperimentBase:
                 experiment_task_behavior(training_run.experiment_task)
                 .ranking_metrics[0]
                 .key
+            )
+        elif (
+            training_run.experiment_task
+            is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+        ):
+            configuration: Any = training_run.config
+            objective = configuration.objective
+            result["objective"] = objective.value
+            result["classVocabulary"] = configuration.class_vocabulary
+            result["rankingMetric"] = (
+                image_classification_reconstruction_ranking_metric(objective).key
             )
         return result
 

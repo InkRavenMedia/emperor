@@ -10,9 +10,12 @@ from pathlib import Path
 import torch
 
 from emperor.datasets.image.classification import (
+    MIXED_IMAGE_CLASS_COUNT,
     STL10,
     JointImageBatch,
     MixedImageClassificationExtended,
+    MixedImagePretrainingExtended,
+    mixed_image_class_targets,
 )
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
 from emperor.datasets.text.language_modeling import (
@@ -110,6 +113,9 @@ class DatasetMetadataContractTests(unittest.TestCase):
                 ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
             ):
                 expected[dataset_type].add(ExperimentTask.MASKED_IMAGE_PRETRAINING)
+        expected[MixedImagePretrainingExtended].add(
+            ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+        )
 
         self.assertEqual(actual, expected)
 
@@ -159,16 +165,9 @@ class DatasetMetadataContractTests(unittest.TestCase):
                     for first, second in zip(*batches, strict=True):
                         torch.testing.assert_close(first, second)
 
-                self._assert_batch_semantics(task, dataset_type, batches[0])
-                if (
-                    task != ExperimentTask.MASKED_IMAGE_PRETRAINING
-                    and ExperimentTask.MASKED_IMAGE_PRETRAINING
-                    in dataset_tasks[dataset_type]
-                ):
+                for compatible_task in dataset_tasks[dataset_type]:
                     self._assert_batch_semantics(
-                        ExperimentTask.MASKED_IMAGE_PRETRAINING,
-                        dataset_type,
-                        batches[0],
+                        compatible_task, dataset_type, batches[0]
                     )
 
     def _assert_batch_semantics(
@@ -190,6 +189,15 @@ class DatasetMetadataContractTests(unittest.TestCase):
             )
             self.assertTrue(images.is_floating_point())
             self.assertTrue(torch.isfinite(images).all())
+            return
+        if task == ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            images, sources, labels = batch
+            self.assertEqual(images.shape, (BATCH_SIZE, 3, 32, 32))
+            self.assertTrue(torch.isfinite(images).all())
+            targets = mixed_image_class_targets(sources, labels)
+            self.assertEqual(targets.shape, (BATCH_SIZE,))
+            torch.testing.assert_close(targets == -1, sources == 6)
+            self.assertTrue((targets < MIXED_IMAGE_CLASS_COUNT).all())
             return
         if task == ExperimentTask.MIXED_IMAGE_CLASSIFICATION:
             images, sources, labels = batch

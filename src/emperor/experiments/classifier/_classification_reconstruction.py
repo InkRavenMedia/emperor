@@ -1,0 +1,252 @@
+"""Objectives over the existing mixed image pretraining batches."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+import torch
+import torch.distributed as dist
+import torch.nn.functional as F
+from lightning import LightningModule
+from torch import Tensor
+
+from emperor.datasets.image.classification import mixed_image_class_targets
+from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._tasks import (
+    ExperimentTask,
+    ImageClassificationReconstructionObjective,
+    experiment_task_name,
+)
+
+_Batch = tuple[Tensor, Tensor, Tensor]
+_Stage = Literal["train", "validation", "test"]
+_CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
+_CHECKPOINT_TRAIN_TOTALS = "image_classification_reconstruction_training_metrics"
+
+
+class ImageClassificationReconstructionExperiment(LightningModule):
+    def __init__(self, network, *, package_key: str) -> None:
+        super().__init__()
+        self.network = network
+        self.cfg = network.cfg
+        objective = self.cfg.objective
+        self._use_classifier = (
+            objective is not ImageClassificationReconstructionObjective.RECONSTRUCTION
+        )
+        self._use_reconstruction = (
+            objective is not ImageClassificationReconstructionObjective.CLASSIFICATION
+        )
+        self._reconstruction_weight = (
+            self.cfg.reconstruction_loss_weight
+            if objective is ImageClassificationReconstructionObjective.BOTH
+            else 1.0
+        )
+        self._checkpoint_identity: dict[str, Any] = {
+            "version": 1,
+            "task": experiment_task_name(
+                ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+            ),
+            "package": package_key,
+            "objective": objective.value,
+            "class_vocabulary": self.cfg.class_vocabulary,
+            "source_names": tuple(self.cfg.source_names),
+            # The resolved native projection configs include geometry, bank
+            # cardinality, and scorer settings. Keep the payload weights-only safe.
+            "classifier_head": repr(self.cfg.classifier_head_config),
+            "reconstruction_head": repr(self.cfg.reconstruction_head_config),
+        }
+        if self._use_reconstruction:
+            self._checkpoint_identity.update(
+                mask_ratio=self.cfg.mask_ratio, mask_block_size=self.cfg.mask_block_size
+            )
+        if objective is ImageClassificationReconstructionObjective.BOTH:
+            self._checkpoint_identity["reconstruction_loss_weight"] = (
+                self._reconstruction_weight
+            )
+        self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
+        # Rank-local totals must stay outside DDP's buffer broadcasts.
+        self._totals: dict[_Stage, Tensor] = {}
+        self._restored_train_totals: Tensor | None = None
+
+    def forward(
+        self,
+        images: Tensor,
+        *,
+        mask: Tensor | None = None,
+        classify: bool = True,
+        reconstruct: bool = True,
+    ) -> tuple[Tensor | None, Tensor | None, Tensor | None]:
+        return self.network(
+            images, mask=mask, classify=classify, reconstruct=reconstruct
+        )
+
+    @staticmethod
+    def _nonempty_inputs(images: Tensor) -> Tensor:
+        # A rank with no observations still visits every active parameter.
+        return images if images.size(0) else images.new_zeros((1, *images.shape[1:]))
+
+    def _auxiliary_sum(self, value: Tensor | None, images: Tensor) -> Tensor:
+        average = self._auxiliary_loss.resolve(value, reference=images).float()
+        count = images.size(0)
+        return average * count if count else average.reshape(1)[:0].sum()
+
+    def _step(self, batch: _Batch, stage: _Stage) -> Tensor:
+        images, source_ids, local_labels = batch
+        targets = mixed_image_class_targets(source_ids, local_labels)
+        if images.size(0) != targets.size(0):
+            raise ValueError("Mixed images and labels must share the batch dimension.")
+        labeled = targets >= 0
+        clean_classification = self._use_classifier and (
+            stage != "train" or not self._use_reconstruction
+        )
+        class_loss = reconstruction_loss = auxiliary_sum = images.new_zeros(
+            (), dtype=torch.float32
+        )
+        class_count = masked_count = auxiliary_count = 0
+        class_hits = targets.new_zeros(())
+        scores = None
+        if clean_classification:
+            labeled_images = images[labeled]
+            logits, _, auxiliary = self(
+                self._nonempty_inputs(labeled_images), reconstruct=False
+            )
+            assert logits is not None
+            scores = logits[: labeled_images.size(0)]
+            auxiliary_sum = self._auxiliary_sum(auxiliary, labeled_images)
+            auxiliary_count = labeled_images.size(0)
+
+        if self._use_reconstruction:
+            inputs = self._nonempty_inputs(images)
+            mask = self.network.spatial_mask(inputs, deterministic=stage != "train")
+            logits, prediction, auxiliary = self(
+                inputs,
+                mask=mask,
+                classify=self._use_classifier and not clean_classification,
+            )
+            count = images.size(0)
+            assert prediction is not None
+            errors = (prediction[:count] - images).masked_select(mask[:count]).abs()
+            reconstruction_loss = errors.sum(dtype=torch.float32)
+            masked_count = errors.numel()
+            auxiliary_sum = auxiliary_sum + self._auxiliary_sum(auxiliary, images)
+            auxiliary_count += count
+            if logits is not None:
+                scores = logits[:count][labeled]
+
+        if scores is not None:
+            class_labels = targets[labeled]
+            class_loss = F.cross_entropy(scores.float(), class_labels, reduction="sum")
+            class_hits = (scores.detach().argmax(1) == class_labels).sum()
+            class_count = class_labels.numel()
+
+        losses = torch.stack((class_loss, reconstruction_loss, auxiliary_sum))
+        counts = targets.new_tensor((class_count, masked_count, auxiliary_count))
+        with torch.no_grad():
+            # Rows hold sums and denominators. The last column stores class hits.
+            totals = self._stage_totals(stage)
+            totals[0, :3] += losses.detach()
+            totals[1, :3] += counts
+            totals[0, 3] += class_hits
+        return self._normalized_loss(losses, counts, distributed=stage == "train")
+
+    def _normalized_loss(
+        self, loss_sums: Tensor, counts: Tensor, *, distributed: bool
+    ) -> Tensor:
+        if distributed and dist.is_initialized():
+            dist.all_reduce(counts)
+            # DDP averages gradients. Recover the gradient of each global mean.
+            loss_sums = loss_sums * dist.get_world_size()
+        classification, reconstruction, auxiliary = loss_sums / counts.clamp_min(1)
+        return classification + self._reconstruction_weight * reconstruction + auxiliary
+
+    def _new_totals(self) -> Tensor:
+        dtype = torch.float32 if self.device.type == "mps" else torch.float64
+        return torch.zeros((2, 4), dtype=dtype, device=self.device)
+
+    def _stage_totals(self, stage: _Stage) -> Tensor:
+        if stage not in self._totals:
+            self._totals[stage] = self._new_totals()
+        return self._totals[stage]
+
+    @staticmethod
+    def _combined_totals(totals: Tensor) -> Tensor:
+        combined = totals.clone()
+        if dist.is_initialized():
+            dist.all_reduce(combined)
+        return combined
+
+    def _epoch_metrics(self, stage: _Stage) -> dict[str, Tensor]:
+        totals = self._combined_totals(self._stage_totals(stage))
+        counts = totals[1, :3]
+        losses = totals[0, :3]
+        classification, reconstruction, auxiliary = losses / counts.clamp_min(1)
+        metrics = {
+            f"{stage}/loss": classification
+            + self._reconstruction_weight * reconstruction
+            + auxiliary,
+            f"{stage}/auxiliary_loss": auxiliary,
+        }
+        has_class_samples, has_masked_values, _ = counts.gt(0).tolist()
+        if has_class_samples:
+            metrics[f"{stage}/class_accuracy"] = totals[0, 3] / counts[0]
+            metrics[f"{stage}/class_loss"] = classification
+        if has_masked_values:
+            metrics[f"{stage}/reconstruction_loss"] = reconstruction
+        return metrics
+
+    def training_step(self, batch: _Batch, batch_idx: int) -> Tensor:
+        return self._step(batch, "train")
+
+    def validation_step(self, batch: _Batch, batch_idx: int) -> Tensor:
+        return self._step(batch, "validation")
+
+    def test_step(self, batch: _Batch, batch_idx: int) -> Tensor:
+        return self._step(batch, "test")
+
+    def on_train_start(self) -> None:
+        totals = self._totals["train"] = self._new_totals()
+        if self._restored_train_totals is not None and self.trainer.is_global_zero:
+            totals.copy_(self._restored_train_totals)
+        self._restored_train_totals = None
+
+    def on_train_epoch_start(self) -> None:
+        self._totals["train"] = self._new_totals()
+
+    def on_validation_epoch_start(self) -> None:
+        self._totals["validation"] = self._new_totals()
+
+    def on_test_epoch_start(self) -> None:
+        self._totals["test"] = self._new_totals()
+
+    def on_train_epoch_end(self) -> None:
+        self.log_dict(self._epoch_metrics("train"), batch_size=1)
+
+    def on_validation_epoch_end(self) -> None:
+        self.log_dict(self._epoch_metrics("validation"), batch_size=1)
+
+    def on_test_epoch_end(self) -> None:
+        self.log_dict(self._epoch_metrics("test"), batch_size=1)
+
+    def configure_optimizers(self):
+        return torch.optim.Adam(self.parameters(), lr=self.cfg.learning_rate)
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        checkpoint[_CHECKPOINT_IDENTITY] = self._checkpoint_identity.copy()
+        if "train" in self._totals:
+            checkpoint[_CHECKPOINT_TRAIN_TOTALS] = self._combined_totals(
+                self._totals["train"]
+            ).cpu()
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        if checkpoint.get(_CHECKPOINT_IDENTITY) != self._checkpoint_identity:
+            raise ValueError(
+                "Checkpoint must match this image classification and reconstruction "
+                "task, package, objective, vocabulary, source tuple and active heads, "
+                "including the active masking settings and joint loss weight."
+            )
+        train_totals = checkpoint.get(_CHECKPOINT_TRAIN_TOTALS)
+        if train_totals is not None and (
+            not isinstance(train_totals, Tensor) or train_totals.shape != (2, 4)
+        ):
+            raise ValueError("Checkpoint contains invalid image task metric totals.")
+        self._restored_train_totals = train_totals

@@ -52,6 +52,8 @@ def list_datasets(model_type: str, model: str) -> None:
         raise SystemExit(f"Unknown Model Package: {model_id}")
     print(f"Available datasets for --model-type {model_type} --model {model}:")
     for task, datasets in package.dataset_metadata.items():
+        if task in package.historical_experiment_tasks:
+            continue
         selector = (
             ""
             if task == package.default_experiment_task

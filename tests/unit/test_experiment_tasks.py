@@ -60,6 +60,13 @@ class TestExperimentTaskResolution(unittest.TestCase):
                 "masked-image-pretraining",
                 "Masked Image Pretraining",
             ),
+            (
+                ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION,
+                8,
+                "IMAGE_CLASSIFICATION_RECONSTRUCTION",
+                "image-classification-reconstruction",
+                "Image Classification Reconstruction",
+            ),
         )
 
         self.assertEqual(tuple(ExperimentTask), tuple(row[0] for row in expected))

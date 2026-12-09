@@ -1,3 +1,6 @@
+from emperor.experiments.classifier._classification_reconstruction import (
+    ImageClassificationReconstructionExperiment,
+)
 from emperor.experiments.classifier._experiment import ClassifierExperiment
 from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions,
@@ -29,6 +32,7 @@ __all__ = (
     "MIXED_IMAGE_HEAD_FIELDS",
     "RECONSTRUCTION_HEAD_FIELDS",
     "ClassifierExperiment",
+    "ImageClassificationReconstructionExperiment",
     "ImageHeadBiasOptions",
     "ImageHeadOptions",
     "ImageHeadResidualOptions",

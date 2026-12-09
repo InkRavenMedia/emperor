@@ -58,6 +58,8 @@ from emperor.embedding.absolute import (  # noqa: F401
     TextLearnedPositionalEmbeddingConfig,
     TextSinusoidalPositionalEmbeddingConfig,
 )
+from emperor.experiments import ImageClassificationReconstructionObjective
+from emperor.experiments.classifier import ImageHeadOptions
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
@@ -117,6 +119,8 @@ RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
         "HIDDEN_DIM",
         "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS",
         "OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS",
+        "CLASSIFIER_HEAD_BANK_SIZE",
+        "RECONSTRUCTION_LOSS_WEIGHT",
     )
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
@@ -2836,6 +2840,32 @@ MASK_RATIO: Annotated[float, _masked_image] = 0.5
 MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
 declare_reconstruction_head_defaults(globals(), _masked_image)
 
+_image_objectives = Section(("Image Classification and Reconstruction",))
+OBJECTIVE: Annotated[ImageClassificationReconstructionObjective, _image_objectives] = (
+    ImageClassificationReconstructionObjective.BOTH
+)
+CLASSIFIER_HEAD_OPTION: Annotated[ImageHeadOptions, _image_objectives] = (
+    ImageHeadOptions.LINEAR
+)
+CLASSIFIER_HEAD_BANK_SIZE: Annotated[int, _image_objectives] = 12
+RECONSTRUCTION_LOSS_WEIGHT: Annotated[float, _image_objectives] = 1.0
+globals()["CONFIG_FIELD_APPLICABILITY"].update(
+    {
+        "CLASSIFIER_HEAD_OPTION": {
+            "OBJECTIVE": (
+                ImageClassificationReconstructionObjective.CLASSIFICATION,
+                ImageClassificationReconstructionObjective.BOTH,
+            )
+        },
+        "CLASSIFIER_HEAD_BANK_SIZE": {
+            "CLASSIFIER_HEAD_OPTION": (ImageHeadOptions.ADAPTIVE_LINEAR,),
+        },
+        "RECONSTRUCTION_LOSS_WEIGHT": {
+            "OBJECTIVE": (ImageClassificationReconstructionObjective.BOTH,),
+        },
+    }
+)
+
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
 # Construction defaults remain available to flat CLI adapters and presets. The
@@ -2860,6 +2890,10 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "OUTPUT_DIM",
     "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS",
     "OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS",
+    "OBJECTIVE",
+    "CLASSIFIER_HEAD_OPTION",
+    "CLASSIFIER_HEAD_BANK_SIZE",
+    "RECONSTRUCTION_LOSS_WEIGHT",
     "BATCH_SIZE",
     "LEARNING_RATE",
     "NUM_EPOCHS",
