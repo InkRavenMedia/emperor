@@ -824,6 +824,48 @@ describe("useModelPackageInspectionState", () => {
     });
   });
 
+  it("opens a historical mixed run whose task is hidden from new selections", async () => {
+    const task = "mixed-image-classification";
+    const run = {
+      ...logRun({ id: "run-historical-mixed", dataset: "MixedImageClassification" }),
+      experimentTask: task,
+    };
+    historicalRuns = [run];
+    datasetGroupsOverride = [
+      {
+        experimentTask: "image-classification",
+        label: "Image Classification",
+        datasets: [{ name: "Mnist", label: "MNIST", inputDim: 784, outputDim: 10 }],
+      },
+      {
+        experimentTask: task,
+        label: "Mixed Image Classification",
+        historical: true,
+        datasets: [
+          { name: run.dataset, label: run.dataset, inputDim: 3072, outputDim: 105 },
+        ],
+      },
+    ];
+    const { result } = renderTargetState();
+    await waitFor(() => {
+      expect(result.current.contexts.model.browser.selectedPreset).toBe("baseline");
+    });
+    expect(result.current.contexts.model.options.experimentTasks.map(({ value }) => value))
+      .not.toContain(task);
+
+    await selectHistoricalRunThroughInspection(result, run);
+    expect(result.current.contexts.model.target).toMatchObject({
+      kind: "historical-run",
+      experimentTask: task,
+      datasets: [run.dataset],
+    });
+    expect(mocks.requestPreview).toHaveBeenLastCalledWith(expect.objectContaining({
+      experimentTask: task,
+      dataset: run.dataset,
+      logRunId: run.id,
+    }));
+  });
+
   it("syncs a selected historical run whose preset and dataset are absent from the catalog", async () => {
     const run = logRun({
       id: "kaggle-run",

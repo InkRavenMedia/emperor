@@ -161,7 +161,11 @@ export function useTrainingDraftState({
       selectedPrimaryPreset,
     ],
   );
-  const datasetGroups = metadata.datasetMetadata.groups;
+  const allDatasetGroups = metadata.datasetMetadata.groups;
+  const datasetGroups = useMemo(
+    () => allDatasetGroups.filter((group) => !group.historical),
+    [allDatasetGroups],
+  );
   const defaultExperimentTask = metadata.datasetMetadata.defaultExperimentTask;
   const activeExperimentTask = normalizeExperimentTask(
     selectedExperimentTask,

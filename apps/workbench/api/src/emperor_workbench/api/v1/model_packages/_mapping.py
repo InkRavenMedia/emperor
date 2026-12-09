@@ -74,6 +74,7 @@ def datasets_response(
             DatasetGroupResponse(
                 experimentTask=group.experiment_task,
                 label=group.label,
+                historical=group.historical,
                 datasets=[
                     DatasetResponse(
                         name=dataset.name,

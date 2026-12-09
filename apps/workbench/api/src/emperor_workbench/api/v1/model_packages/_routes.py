@@ -116,6 +116,7 @@ async def presets(
 @router.get(
     "/{modelType}/{model}/datasets",
     response_model=DatasetsResponse,
+    response_model_exclude_defaults=True,
     summary="List model datasets",
     response_description="Supported datasets for the selected model.",
 )

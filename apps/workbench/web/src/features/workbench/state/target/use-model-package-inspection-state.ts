@@ -235,8 +235,8 @@ export function useModelPackageInspectionState({
     datasetGroups,
   );
   const experimentTaskOptionsList = useMemo(
-    () => experimentTaskOptions(datasetGroups),
-    [datasetGroups],
+    () => experimentTaskOptions(datasetGroups, activeExperimentTask),
+    [datasetGroups, activeExperimentTask],
   );
   const datasets = datasetsForExperimentTask(
     datasetGroups,
@@ -494,7 +494,9 @@ export function useModelPackageInspectionState({
   const historicalTarget = useHistoricalTargetBrowsing({
     selectedModelType,
     selectedModel,
-    selectedExperimentTask: activeExperimentTask,
+    selectedExperimentTask: datasetGroups.some((group) => group.historical)
+      ? undefined
+      : activeExperimentTask,
     runsEnabled:
       protectedReadsEnabled && (historicalRunsEnabled || historicalTargetActive),
     tagsEnabled: protectedReadsEnabled && historicalTargetActive,
