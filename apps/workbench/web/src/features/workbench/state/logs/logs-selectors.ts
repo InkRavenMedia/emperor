@@ -13,6 +13,13 @@ import {
   isConfusionMatrixScalarTag,
 } from "@/features/workbench/state/logs/log-diagnostics";
 
+const IMAGE_OBJECTIVE_SCALAR_TAGS = [
+  "validation/class_accuracy",
+  "validation/reconstruction_loss",
+  "train/class_accuracy",
+  "train/reconstruction_loss",
+];
+
 export const COMMON_SCALAR_TAGS = [
   "train/loss",
   "train/accuracy",
@@ -22,6 +29,7 @@ export const COMMON_SCALAR_TAGS = [
   "validation/accuracy",
   "validation/loss_epoch",
   "validation/accuracy_epoch",
+  ...IMAGE_OBJECTIVE_SCALAR_TAGS,
   "gap/accuracy",
   "gap/loss",
   "best_validation/accuracy",
@@ -45,6 +53,7 @@ export const DEFAULT_SCALAR_TAGS = [
   "validation/loss_epoch",
   "train/loss_epoch",
   "train/accuracy_epoch",
+  ...IMAGE_OBJECTIVE_SCALAR_TAGS,
 ];
 
 export const LOG_PLOT_SELECTOR_SCALAR_TAGS = [
@@ -62,6 +71,11 @@ export const LOG_PLOT_SELECTOR_SCALAR_TAGS = [
   "validation/confidence/mean",
   "validation/calibration/ece",
   "validation/f1_score",
+  ...IMAGE_OBJECTIVE_SCALAR_TAGS,
+  "train/class_loss",
+  "validation/class_loss",
+  "train/auxiliary_loss",
+  "validation/auxiliary_loss",
 ];
 
 export function isDefaultScalarTag(tag: string) {

@@ -225,6 +225,8 @@ export function groupLogScalarSeriesByTag(seriesList: LogScalarSeries[]) {
 
 const BEST_RUN_DEFAULT_TAGS = [
   "validation/accuracy",
+  "validation/class_accuracy",
+  "validation/reconstruction_loss",
   "test/accuracy",
   "train/accuracy",
 ];
