@@ -100,6 +100,7 @@ function datasetRank({
 describe("log metric ranking", () => {
   it("infers lower and higher directions from metric tags", () => {
     expect(inferLogMetricDirection("validation/loss")).toBe("lower");
+    expect(inferLogMetricDirection("validation/image-net32/classification_cross_entropy")).toBe("lower");
     expect(inferLogMetricDirection("validation/calibration/ece")).toBe("lower");
     expect(inferLogMetricDirection("test/error_rate")).toBe("lower");
     expect(inferLogMetricDirection("validation/accuracy")).toBe("higher");

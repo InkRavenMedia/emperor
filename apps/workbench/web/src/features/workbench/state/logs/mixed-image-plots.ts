@@ -15,7 +15,7 @@ const measures = {
   loss: "Supervised loss",
 };
 
-type SourceCurve = { title: string; label: string; index: number };
+type SourceCurve = { title: string; label: string; index: number; classOnly?: true };
 const curves = new Map<string, SourceCurve>();
 for (const stage of ["train", "validation"]) {
   for (const [measure, title] of Object.entries(measures)) {
@@ -30,8 +30,26 @@ for (const stage of ["train", "validation"]) {
   }
 }
 
+const classificationSources = [...sources, ["image-net32", "ImageNet-32"]] as const;
+const classificationMeasures = {
+  classification_accuracy: "Classification accuracy",
+  classification_cross_entropy: "Classification cross-entropy",
+};
+for (const stage of ["train", "validation", "test"]) {
+  for (const [measure, title] of Object.entries(classificationMeasures)) {
+    classificationSources.forEach(([source, label], index) => {
+      curves.set(`${stage}/${source}/${measure}`, { title, label, index, classOnly: true });
+    });
+  }
+}
+
 export function mixedImageCurve(tag: string) {
   return curves.get(tag);
+}
+
+export function sourceClassificationMetricLabel(tag: string) {
+  const curve = mixedImageCurve(tag);
+  return curve?.classOnly ? `${curve.label} · ${curve.title}` : tag;
 }
 
 type ScalarMetric = { tag: string; series: LogScalarSeries[] };
