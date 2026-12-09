@@ -2,7 +2,7 @@
 
 import hashlib
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn.functional as F
@@ -15,24 +15,23 @@ from models._masked_image_decoder import resolve_reconstruction_head
 
 if TYPE_CHECKING:
     from emperor.experiments.classifier import MaskedImageModelConfig
+    from emperor.layers import LayerState
+    from emperor.linears import LinearLayerConfig
 
 
-class MaskedImagePretrainer(LightningModule):
-    def __init__(
+class MaskedImageReadout:
+    """Mask images and decode native features with the original patch geometry."""
+
+    decoder: nn.Module | None
+
+    def _build_image_decoder(
         self,
         config: "MaskedImageModelConfig",
-        model_class,
-        *,
-        package_key: str,
+        head: "LinearLayerConfig | None" = None,
     ) -> None:
-        super().__init__()
-        self.package_key = package_key
-        self.cfg = config
         self.channels = config.image_channels
         self.mask_ratio = config.mask_ratio
         self.mask_block_size = config.mask_block_size
-        self.encoder = model_class.masked_backbone_type()
-        self.encoder.build_backbone(config)
         patch = getattr(config.experiment_config, "patch_config", None)
         self.patch_size = patch.patch_size if patch is not None else None
         if patch is not None:
@@ -52,7 +51,8 @@ class MaskedImagePretrainer(LightningModule):
             if self.patch_size is None
             else math.prod(self._patch_grid(config.image_height, config.image_width))
         )
-        head = resolve_reconstruction_head(config, rows_per_image=rows_per_image)
+        if head is None:
+            head = resolve_reconstruction_head(config, rows_per_image=rows_per_image)
         self.grouped_rows_per_image = None
         if isinstance(head, AdaptiveLinearLayerConfig):
             self.decoder = head.build()
@@ -103,8 +103,7 @@ class MaskedImagePretrainer(LightningModule):
             :, :, :height, :width
         ]
 
-    def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
-        """Decode masked native features into an image with the source channel count."""
+    def _mask_image(self, images: Tensor, mask: Tensor) -> Tensor:
         if images.ndim != 4 or images.size(1) != self.channels:
             raise ValueError(
                 f"Expected images shaped [batch, {self.channels}, height, width]."
@@ -114,17 +113,22 @@ class MaskedImagePretrainer(LightningModule):
             raise ValueError(
                 "Expected a boolean pixel mask shaped [batch, 1, height, width]."
             )
-        encoded = self.encoder(images.masked_fill(mask, 0))
+        return images.masked_fill(mask, 0)
+
+    def _decode_image(self, features: Tensor, images: Tensor) -> Tensor:
+        decoder = self.decoder
+        assert decoder is not None
         if self.patch_size is None:
-            return self.decoder(encoded.hidden).reshape_as(images), encoded.loss
+            return decoder(features).reshape_as(images)
+        height, width = images.shape[-2:]
         rows, columns = self._patch_grid(height, width)
-        tokens = encoded.hidden[:, self.prefix_tokens :]
+        tokens = features[:, self.prefix_tokens :]
         if tokens.size(1) != rows * columns:
             raise ValueError(
                 "Reconstruction requires one encoded token per original image patch."
             )
-        if isinstance(self.decoder, nn.Linear):
-            decoded = self.decoder(tokens)
+        if isinstance(decoder, nn.Linear):
+            decoded = decoder(tokens)
         else:
             if (
                 self.grouped_rows_per_image is not None
@@ -133,7 +137,7 @@ class MaskedImagePretrainer(LightningModule):
                 raise ValueError(
                     "Reconstruction grouping requires the configured patch count per image."
                 )
-            decoded_rows = self.decoder(tokens.flatten(0, 1))
+            decoded_rows = decoder(tokens.flatten(0, 1))
             decoded = decoded_rows.unflatten(0, tokens.shape[:2])
         patches = decoded.transpose(1, 2)
         geometry = dict(
@@ -150,7 +154,28 @@ class MaskedImagePretrainer(LightningModule):
             raise ValueError(
                 "Image patch geometry leaves pixels uncovered for reconstruction."
             )
-        return image_sum / coverage, encoded.loss
+        return image_sum / coverage
+
+
+class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
+    def __init__(
+        self,
+        config: "MaskedImageModelConfig",
+        model_class,
+        *,
+        package_key: str,
+    ) -> None:
+        super().__init__()
+        self.package_key = package_key
+        self.cfg = config
+        self.encoder = model_class.masked_backbone_type()
+        self.encoder.build_backbone(config)
+        self._build_image_decoder(config)
+
+    def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
+        """Decode masked native features into an image with the source channel count."""
+        encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
+        return self._decode_image(encoded.hidden, images), encoded.loss
 
     def forward(self, images: Tensor) -> Tensor:
         mask = self.spatial_mask(images, deterministic=not self.training)
