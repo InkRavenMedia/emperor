@@ -67,11 +67,13 @@ export function deriveModelPackageSelection(
   };
 }
 
-export function experimentTaskOptions(groups: DatasetGroup[]) {
-  return groups.map((group) => ({
-    value: group.experimentTask,
-    label: group.label || group.experimentTask,
-  }));
+export function experimentTaskOptions(groups: DatasetGroup[], current?: string) {
+  return groups
+    .filter((group) => !group.historical || group.experimentTask === current)
+    .map((group) => ({
+      value: group.experimentTask,
+      label: group.label || group.experimentTask,
+    }));
 }
 
 export function normalizeExperimentTask(

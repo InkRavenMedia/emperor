@@ -37,6 +37,7 @@ class DatasetGroupResponse(ApiResponseModel):
     experimentTask: str
     label: str
     datasets: list[DatasetResponse]
+    historical: bool = False
 
 
 class DatasetsResponse(ApiResponseModel):

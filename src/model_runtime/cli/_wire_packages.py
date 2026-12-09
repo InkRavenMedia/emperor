@@ -63,6 +63,19 @@ def _runtime_default_to_wire(value: object, path: str) -> object:
     return json_value_to_wire(value, path=path)
 
 
+def _dataset_output_dim(task: ExperimentTask, dataset: type) -> int:
+    if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+        from emperor.datasets.image.classification import MIXED_IMAGE_CLASS_COUNT
+
+        return MIXED_IMAGE_CLASS_COUNT
+    attribute = (
+        "flattened_input_dim"
+        if task is ExperimentTask.MASKED_IMAGE_PRETRAINING
+        else "num_classes"
+    )
+    return int(getattr(dataset, attribute, 0) or 0)
+
+
 def package_metadata_to_wire(package: ModelPackage) -> dict[str, Any]:
     runtime_defaults = {
         key: _runtime_default_to_wire(value, f"$.runtime_defaults.{key}")
@@ -86,6 +99,11 @@ def package_metadata_to_wire(package: ModelPackage) -> dict[str, Any]:
             {
                 "experiment_task": package.task_name(task),
                 "label": package.task_label(task),
+                **(
+                    {"historical": True}
+                    if task in package.historical_experiment_tasks
+                    else {}
+                ),
                 "datasets": [
                     {
                         "name": dataset_name(dataset),
@@ -93,11 +111,7 @@ def package_metadata_to_wire(package: ModelPackage) -> dict[str, Any]:
                         "input_dim": int(
                             getattr(dataset, "flattened_input_dim", 0) or 0
                         ),
-                        "output_dim": int(
-                            getattr(dataset, "flattened_input_dim", 0)
-                            if task is ExperimentTask.MASKED_IMAGE_PRETRAINING
-                            else getattr(dataset, "num_classes", 0) or 0
-                        ),
+                        "output_dim": _dataset_output_dim(task, dataset),
                     }
                     for dataset in datasets
                 ],
@@ -186,6 +200,7 @@ class _PackageMetadataDecoder:
                 item,
                 path=path,
                 required=("experiment_task", "label", "datasets"),
+                optional=("historical",),
             )
             datasets = self._datasets(group, path)
             dataset_groups.append(
@@ -196,6 +211,15 @@ class _PackageMetadataDecoder:
                     ),
                     "label": wire_string(group["label"], f"{path}.label"),
                     "datasets": datasets,
+                    **(
+                        {
+                            "historical": wire_bool(
+                                group["historical"], f"{path}.historical"
+                            )
+                        }
+                        if "historical" in group
+                        else {}
+                    ),
                 }
             )
         return dataset_groups

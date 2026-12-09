@@ -163,7 +163,7 @@ class InspectorDiscoveryTests(unittest.TestCase):
             ],
         )
 
-    def test_vit_exposes_mixed_task_and_single_output_projection(self) -> None:
+    def test_vit_discovers_replacement_and_inspects_historical_mixed_task(self) -> None:
         package = "vit/expert_linear_adaptive"
         task = "mixed-image-classification"
         payload = list_model_datasets(package)
@@ -171,6 +171,20 @@ class InspectorDiscoveryTests(unittest.TestCase):
             group
             for group in payload["datasetGroups"]
             if group["experimentTask"] == task
+        )
+        self.assertTrue(group["historical"])
+        replacement = next(
+            group
+            for group in payload["datasetGroups"]
+            if group["experimentTask"] == "image-classification-reconstruction"
+        )
+        self.assertFalse(replacement.get("historical", False))
+        self.assertEqual(
+            [
+                (dataset["name"], dataset["outputDim"])
+                for dataset in replacement["datasets"]
+            ],
+            [("MixedImagePretrainingExtended", 1140)],
         )
         self.assertEqual(
             [

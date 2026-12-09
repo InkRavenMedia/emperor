@@ -139,6 +139,9 @@ def _dataset_group(value: object, *, index: int) -> ModelDatasetGroup:
             _dataset(dataset, group_index=index, index=dataset_index)
             for dataset_index, dataset in enumerate(datasets)
         ),
+        historical=_boolean(
+            payload.get("historical", False), path=f"{path}.historical"
+        ),
     )
 
 
@@ -224,6 +227,7 @@ class ModelDatasetGroup:
     experiment_task: str
     label: str
     datasets: tuple[ModelDataset, ...]
+    historical: bool = False
 
 
 @dataclass(frozen=True, slots=True)
