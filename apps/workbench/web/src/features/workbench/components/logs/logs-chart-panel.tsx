@@ -36,7 +36,7 @@ import {
   type ScalarChartGridMode,
 } from "@/features/workbench/providers/logs-workspace-provider";
 import { formatDecimal } from "@/lib/format";
-import { groupSourceCurves } from "@/features/workbench/state/logs/mixed-image-plots";
+import { groupSourceCurves, sourceClassificationMetricLabel } from "@/features/workbench/state/logs/mixed-image-plots";
 import { cn, errorMessage } from "@/lib/utils";
 
 const LazyLogScalarChart = dynamic(
@@ -294,7 +294,7 @@ function isLogPlotSelectorGroup(
 function logPlotSelectorOptions(tags: string[]): MultiSelectDropdownOption[] {
   return tags.map((tag) => ({
     value: tag,
-    label: tag,
+    label: sourceClassificationMetricLabel(tag),
   }));
 }
 

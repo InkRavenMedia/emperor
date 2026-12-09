@@ -79,7 +79,8 @@ export const LOG_PLOT_SELECTOR_SCALAR_TAGS = [
 ];
 
 export function isDefaultScalarTag(tag: string) {
-  return DEFAULT_SCALAR_TAGS.includes(tag) || (tag.startsWith("train/") && !!mixedImageCurve(tag));
+  const curve = mixedImageCurve(tag);
+  return DEFAULT_SCALAR_TAGS.includes(tag) || !!(curve && (curve.classOnly || tag.startsWith("train/")));
 }
 
 export function isLogPlotSelectorScalarTag(tag: string) {
@@ -260,6 +261,7 @@ export function defaultTrainValidationScalarPairSuffixes(
   return pairs
     .filter(
       (pair) =>
+        !mixedImageCurve(pair.trainTag) &&
         isDefaultScalarTag(pair.trainTag) && isDefaultScalarTag(pair.validationTag),
     )
     .map((pair) => pair.suffix);

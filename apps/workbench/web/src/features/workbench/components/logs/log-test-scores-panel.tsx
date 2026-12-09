@@ -10,6 +10,7 @@ import { InlineStatus } from "@/features/workbench/components/shared/inline-stat
 import { SurfacePanel } from "@/components/ui/surface-panel";
 import { type LogMetricGroupScalarQueryState } from "@/features/workbench/providers/logs-workspace-provider";
 import { type RenderableLogMetric } from "@/features/workbench/state/logs/logs-selectors";
+import { sourceClassificationMetricLabel } from "@/features/workbench/state/logs/mixed-image-plots";
 import type { LogRun, LogScalarSeries } from "@/lib/api/logs";
 import { errorMessage } from "@/lib/utils";
 
@@ -177,7 +178,7 @@ export function LogTestScoresPanel({
           {splitLeaderboards.map(({ key, experiment, tag, series, runOrder }) => (
             <LogTestLeaderboardSection
               key={key}
-              heading={`${experiment} · ${tag}`}
+              heading={`${experiment} · ${sourceClassificationMetricLabel(tag)}`}
               tableAriaLabel={`${experiment} · ${tag} test leaderboard`}
               tag={tag}
               series={series}
@@ -192,6 +193,7 @@ export function LogTestScoresPanel({
           {visibleMetrics.map(({ tag, series }) => (
             <LogTestLeaderboardSection
               key={tag}
+              heading={sourceClassificationMetricLabel(tag)}
               tag={tag}
               series={series}
               runsById={runsById}

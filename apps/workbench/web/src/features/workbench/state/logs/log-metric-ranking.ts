@@ -25,7 +25,7 @@ export type LogMetricDatasetRankingRow = {
 export const DEFAULT_LOG_METRIC_DIRECTION: LogMetricDirection = "higher";
 export const DEFAULT_LOG_METRIC_POINT_POLICY: LogMetricPointPolicy = "best";
 
-const LOWER_IS_BETTER_PATTERN = /(^|[/_.-])(loss|errors?|ece)(?=$|[/_.-])/i;
+const LOWER_IS_BETTER_PATTERN = /(^|[/_.-])(loss|cross_entropy|errors?|ece)(?=$|[/_.-])/i;
 const HIGHER_IS_BETTER_PATTERN =
   /(^|[/_.-])(accuracy|auc|f1|precision|recall)(?=$|[/_.-])/i;
 

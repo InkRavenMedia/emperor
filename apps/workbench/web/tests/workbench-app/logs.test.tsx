@@ -1376,6 +1376,56 @@ describe("WorkbenchApp Logs Workspace", () => {
     expect(new Set(logScalarRequests.flatMap((request) => request.tags))).toEqual(new Set(tags));
   });
 
+  it("shows class-only source plots in both stages and native test metrics when present", async () => {
+    const sources = ["mnist", "fashion-mnist", "cifar10", "cifar100", "svhn", "image-net32"];
+    const sourceLabels = ["MNIST", "Fashion-MNIST", "CIFAR-10", "CIFAR-100", "SVHN", "ImageNet-32"];
+    const measures = ["classification_accuracy", "classification_cross_entropy"];
+    const testTag = "test/image-net32/classification_cross_entropy";
+    const tags = [
+      ...["train", "validation"].flatMap((stage) =>
+        sources.flatMap((source) => measures.map((measure) => `${stage}/${source}/${measure}`)),
+      ),
+      "validation/reconstruction_loss",
+      testTag,
+    ];
+    const { logScalarRequests } = setupLogsScenario({
+      logTagsByRun: { "log-mnist": tags },
+      logScalarSeries: tags.map((tag) => ({
+        runId: "log-mnist", tag, points: [{ step: 20, wallTime: 1780000000, value: 0.5 }],
+      })),
+    });
+    renderWorkbench();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: /^logs$/i }));
+    await selectLogExperiments(user, ["test_model"]);
+
+    for (const title of ["Classification accuracy", "Classification cross-entropy"]) {
+      const chartName = `${title} scalar chart`;
+      await waitFor(() => expect(screen.getAllByRole("img", { name: chartName })).toHaveLength(2));
+      for (const chart of screen.getAllByRole("img", { name: chartName })) {
+        const card = within(chart.closest("section")!);
+        for (const label of sourceLabels) {
+          expect(await card.findByText(label, { exact: true })).toBeVisible();
+        }
+        expect(card.queryByText("STL-10", { exact: true })).not.toBeInTheDocument();
+      }
+    }
+    expect(await screen.findByRole("img", { name: "validation/reconstruction_loss scalar chart" }))
+      .toBeVisible();
+    expect(await screen.findByRole("heading", { name: "ImageNet-32 · Classification cross-entropy" }))
+      .toBeVisible();
+    expect(await screen.findByRole("table", { name: `${testTag} test leaderboard` })).toBeVisible();
+    expectLogOptionSelected(
+      await findMetricPlotOption(user, "Train", "MNIST · Classification accuracy"),
+      true,
+    );
+    expectLogOptionSelected(
+      await findMetricPlotOption(user, "Validation", "ImageNet-32 · Classification cross-entropy"),
+      true,
+    );
+    expect(new Set(logScalarRequests.flatMap((request) => request.tags))).toEqual(new Set(tags));
+  });
+
   it("loads confusion matrix scalars lazily from hidden matrix rate tags", async () => {
     const matrixRateTags = [
       "validation/confusion_matrix/true_class_0/predicted_class_0/rate",
