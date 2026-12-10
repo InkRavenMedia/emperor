@@ -80,6 +80,8 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
         # Rank-local totals must stay outside DDP's buffer broadcasts.
         self._totals: dict[_Stage, Tensor] = {}
+        self._training_interval_loss_totals: Tensor | None = None
+        self._training_interval_source_totals: Tensor | None = None
         self._source_totals: dict[_Stage, Tensor] = {}
         self._restored_train_totals: Tensor | None = None
         self._restored_train_source_totals: Tensor | None = None
@@ -115,6 +117,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         labeled = targets >= 0
         clean_classification = self._use_classifier and (
             stage != "train" or not self._use_reconstruction
+        )
+        trainer = self._trainer
+        log_training_metrics = (
+            stage == "train"
+            and trainer is not None
+            and bool(trainer.loggers)
+            and trainer.log_every_n_steps > 0
         )
         class_loss = reconstruction_loss = auxiliary_sum = images.new_zeros(
             (), dtype=torch.float32
@@ -159,15 +168,25 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             hits = scores.detach().argmax(1) == class_labels
             class_hits = hits.sum()
             class_count = class_labels.numel()
-            if self._source_metrics_enabled(stage):
-                source_totals = self._stage_source_totals(stage)
+            track_source_totals = self._source_metrics_enabled(stage)
+            if track_source_totals or log_training_metrics:
                 # Each source row accumulates count, hits, and cross-entropy sum.
                 observations = torch.stack(
                     (torch.ones_like(class_labels), hits, class_losses.detach()), dim=1
                 )
-                source_totals.index_add_(
-                    0, source_ids[labeled], observations.to(source_totals.dtype)
-                )
+                if track_source_totals:
+                    source_totals = self._stage_source_totals(stage)
+                    source_totals.index_add_(
+                        0, source_ids[labeled], observations.to(source_totals.dtype)
+                    )
+                if log_training_metrics:
+                    interval_totals = self._training_interval_source_totals
+                    if interval_totals is None:
+                        interval_totals = self._new_totals(_SOURCE_TOTALS_SHAPE)
+                        self._training_interval_source_totals = interval_totals
+                    interval_totals.index_add_(
+                        0, source_ids[labeled], observations.to(interval_totals.dtype)
+                    )
 
         losses = torch.stack((class_loss, reconstruction_loss, auxiliary_sum))
         counts = targets.new_tensor((class_count, masked_count, auxiliary_count))
@@ -177,6 +196,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             totals[0, :3] += losses.detach()
             totals[1, :3] += counts
             totals[0, 3] += class_hits
+            if log_training_metrics:
+                interval_losses = self._training_interval_loss_totals
+                if interval_losses is None:
+                    interval_losses = self._new_totals((2, 2))
+                    self._training_interval_loss_totals = interval_losses
+                interval_losses[0] += losses[:2].detach()
+                interval_losses[1] += counts[:2]
         return self._normalized_loss(losses, counts, distributed=stage == "train")
 
     def _normalized_loss(
@@ -235,13 +261,17 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             metrics[f"{stage}/class_accuracy"] = totals[0, 3] / counts[0]
             metrics[f"{stage}/class_loss"] = classification
             if self._source_metrics_enabled(stage):
-                metrics.update(self._epoch_source_metrics(stage))
+                metrics.update(
+                    self._source_metrics(stage, self._stage_source_totals(stage))
+                )
         if has_masked_values:
             metrics[f"{stage}/reconstruction_loss"] = reconstruction
         return metrics
 
-    def _epoch_source_metrics(self, stage: _Stage) -> dict[str, Tensor]:
-        totals = self._combined_totals(self._stage_source_totals(stage))
+    def _source_metrics(
+        self, prefix: str, totals: Tensor, *, include_example_count: bool = False
+    ) -> dict[str, Tensor]:
+        totals = self._combined_totals(totals)
         observed = totals[:, 0].gt(0).tolist()
         metrics = {}
         for source, row, present in zip(
@@ -249,12 +279,48 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         ):
             if present:
                 count, hits, loss = row
-                metrics[f"{stage}/{source}/classification_accuracy"] = hits / count
-                metrics[f"{stage}/{source}/classification_cross_entropy"] = loss / count
+                metrics[f"{prefix}/{source}/classification_accuracy"] = hits / count
+                metrics[f"{prefix}/{source}/classification_cross_entropy"] = (
+                    loss / count
+                )
+                if include_example_count:
+                    metrics[f"{prefix}/{source}/classification_example_count"] = count
         return metrics
 
     def training_step(self, batch: _Batch, batch_idx: int) -> Tensor:
         return self._step(batch, "train")
+
+    def on_before_optimizer_step(self, optimizer) -> None:
+        loss_totals = self._training_interval_loss_totals
+        step = self.global_step + 1
+        interval = self.trainer.log_every_n_steps
+        if loss_totals is None or interval <= 0 or step % interval != 0:
+            return
+        source_totals = self._training_interval_source_totals
+        self._training_interval_loss_totals = None
+        self._training_interval_source_totals = None
+        sums, counts = self._combined_totals(loss_totals)
+        class_count, masked_count = counts
+        has_class_samples, has_masked_values = counts.gt(0).tolist()
+        metrics = {}
+        if has_class_samples:
+            metrics["train_step/class_loss"] = sums[0] / class_count
+            metrics["train_step/class_example_count"] = class_count
+        if has_masked_values:
+            metrics["train_step/reconstruction_loss"] = sums[1] / masked_count
+            metrics["train_step/reconstruction_masked_value_count"] = masked_count
+        if source_totals is not None:
+            metrics.update(
+                self._source_metrics(
+                    "train_step", source_totals, include_example_count=True
+                )
+            )
+        if self.trainer.is_global_zero and metrics:
+            # A source missing from this interval must leave a gap in its series.
+            # The Lightning step cache would replay its previous observation.
+            scalars = {key: value.item() for key, value in metrics.items()}
+            for logger in self.loggers:
+                logger.log_metrics(scalars, step=step)
 
     def validation_step(self, batch: _Batch, batch_idx: int) -> Tensor:
         return self._step(batch, "validation")
@@ -263,6 +329,8 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         return self._step(batch, "test")
 
     def on_train_start(self) -> None:
+        self._training_interval_loss_totals = None
+        self._training_interval_source_totals = None
         self._reset_epoch_totals("train")
         # Restore the global sums on one rank to avoid counting them again per rank.
         if self._restored_train_totals is not None and self.trainer.is_global_zero:

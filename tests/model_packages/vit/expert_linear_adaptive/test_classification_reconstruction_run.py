@@ -26,6 +26,7 @@ LABELED_SOURCES = (
 )
 ALL_SOURCES = (*LABELED_SOURCES, "stl10")
 CLASS_METRICS = ("classification_accuracy", "classification_cross_entropy")
+CLASS_EXAMPLE_COUNT = "classification_example_count"
 SELECTORS = [
     "--model-type",
     "vit",
@@ -51,7 +52,7 @@ MODEL_OPTIONS = shlex.split(
 )
 TRAINING_OPTIONS = shlex.split(
     "--trainer-accelerator cpu --trainer-devices 1 --trainer-precision 32-true "
-    "--trainer-limit-train-batches 0.2 --trainer-num-sanity-val-steps 0 "
+    "--trainer-limit-train-batches 0.5 --trainer-num-sanity-val-steps 0 "
     "--trainer-enable-progress-bar false --trainer-enable-model-summary false "
     "--trainer-log-every-n-steps 1 --batch-size 32 --data-num-workers 0 --seed 13"
 )
@@ -131,12 +132,74 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
                     for source in LABELED_SOURCES
                     for metric in CLASS_METRICS
                 )
-        for tags in (metrics, scalar_tags):
-            assert {
-                tag
-                for tag in tags
-                if tag.count("/") == 2 and tag.rsplit("/", 1)[-1] in CLASS_METRICS
-            } == expected_source_tags
+        assert {
+            tag
+            for tag in metrics
+            if tag.count("/") == 2 and tag.rsplit("/", 1)[-1] in CLASS_METRICS
+        } == expected_source_tags
+        expected_step_tags = (
+            {
+                f"train_step/{source}/{metric}"
+                for source in LABELED_SOURCES
+                for metric in CLASS_METRICS
+            }
+            if objective != "reconstruction"
+            else set()
+        )
+        assert {
+            tag
+            for tag in scalar_tags
+            if tag.count("/") == 2 and tag.rsplit("/", 1)[-1] in CLASS_METRICS
+        } == expected_source_tags | expected_step_tags
+        observed_steps = set()
+        for tag in expected_step_tags:
+            samples = events.Scalars(tag)
+            observed_steps.update(sample.step for sample in samples)
+            assert all(
+                sample.step > 0 and math.isfinite(sample.value) for sample in samples
+            )
+            assert all(
+                left.step < right.step
+                for left, right in zip(samples[:-1], samples[1:], strict=True)
+            )
+        count_tags = {
+            tag for tag in scalar_tags if tag.endswith(f"/{CLASS_EXAMPLE_COUNT}")
+        }
+        expected_count_tags = {
+            tag.rsplit("/", 1)[0] + f"/{CLASS_EXAMPLE_COUNT}"
+            for tag in expected_step_tags
+        }
+        assert count_tags == expected_count_tags
+        for tag in count_tags:
+            samples = events.Scalars(tag)
+            accuracy_tag = tag.rsplit("/", 1)[0] + "/classification_accuracy"
+            assert [sample.step for sample in samples] == [
+                sample.step for sample in events.Scalars(accuracy_tag)
+            ]
+            assert all(
+                sample.value > 0 and sample.value.is_integer() for sample in samples
+            )
+        for disabled_objective, loss, count in (
+            ("reconstruction", "class_loss", "class_example_count"),
+            (
+                "classification",
+                "reconstruction_loss",
+                "reconstruction_masked_value_count",
+            ),
+        ):
+            loss_tag, count_tag = f"train_step/{loss}", f"train_step/{count}"
+            if objective == disabled_objective:
+                assert {loss_tag, count_tag}.isdisjoint(scalar_tags)
+                continue
+            loss_samples = events.Scalars(loss_tag)
+            count_samples = events.Scalars(count_tag)
+            assert [sample.step for sample in loss_samples] == [
+                sample.step for sample in count_samples
+            ]
+            assert all(math.isfinite(sample.value) for sample in loss_samples)
+            assert all(sample.value > 0 for sample in count_samples)
+        if expected_step_tags:
+            assert len(observed_steps) >= 2
         for tag in expected_source_tags:
             assert math.isfinite(metrics[tag])
             assert events.Scalars(tag)[-1].value == pytest.approx(metrics[tag])
@@ -186,6 +249,11 @@ def test_offline_cli_trains_validates_and_ranks_each_objective(
             )
             assert resumed_checkpoint["global_step"] == 2 * checkpoint["global_step"]
             assert json.loads(resumed_receipt.read_text())["resumedFrom"]
+            resumed_events = EventAccumulator(str(resumed_receipt.parent)).Reload()
+            assert all(
+                resumed_events.Scalars(tag)[0].step > checkpoint["global_step"]
+                for tag in expected_step_tags
+            )
 
             checkpoint[CHECKPOINT_IDENTITY]["source_names"] = ALL_SOURCES
             checkpoint[DATASET]["source_names"] = ALL_SOURCES
