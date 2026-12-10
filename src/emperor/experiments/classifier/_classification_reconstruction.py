@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 import torch
@@ -28,6 +29,11 @@ _CHECKPOINT_TRAIN_TOTALS = "image_classification_reconstruction_training_metrics
 _CHECKPOINT_TRAIN_SOURCE_TOTALS = "image_classification_reconstruction_source_metrics"
 _POOLED_TOTALS_SHAPE = (2, 4)
 _SOURCE_TOTALS_SHAPE = (len(MIXED_IMAGE_LABELED_SOURCE_NAMES), 3)
+
+
+def _stable_head_repr(representation: str) -> str:
+    # Callable-backed activations include a process-local address in their repr.
+    return re.sub(r"(<function \S+) at 0x[0-9a-fA-F]+>", r"\1>", representation)
 
 
 class ImageClassificationReconstructionExperiment(LightningModule):
@@ -58,8 +64,10 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             "source_names": tuple(self.cfg.source_names),
             # The resolved native projection configs include geometry, bank
             # cardinality, and scorer settings. Keep the payload weights-only safe.
-            "classifier_head": repr(self.cfg.classifier_head_config),
-            "reconstruction_head": repr(self.cfg.reconstruction_head_config),
+            "classifier_head": _stable_head_repr(repr(self.cfg.classifier_head_config)),
+            "reconstruction_head": _stable_head_repr(
+                repr(self.cfg.reconstruction_head_config)
+            ),
         }
         if self._use_reconstruction:
             self._checkpoint_identity.update(
@@ -301,7 +309,15 @@ class ImageClassificationReconstructionExperiment(LightningModule):
                 ).cpu()
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        if checkpoint.get(_CHECKPOINT_IDENTITY) != self._checkpoint_identity:
+        identity = checkpoint.get(_CHECKPOINT_IDENTITY)
+        if isinstance(identity, dict):
+            # Existing checkpoints may still have the original activation reprs.
+            identity = identity.copy()
+            for field in ("classifier_head", "reconstruction_head"):
+                representation = identity.get(field)
+                if isinstance(representation, str):
+                    identity[field] = _stable_head_repr(representation)
+        if identity != self._checkpoint_identity:
             raise ValueError(
                 "Checkpoint must match this image classification and reconstruction "
                 "task, package, objective, vocabulary, source tuple and active heads, "
