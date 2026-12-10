@@ -31,6 +31,7 @@ import {
   isLogPlotSelectorScalarTag,
 } from "@/features/workbench/state/logs/logs-selectors";
 import { buildConfusionMatrixHeatmaps } from "@/features/workbench/state/logs/log-diagnostics";
+import { groupSourceCurves } from "@/features/workbench/state/logs/mixed-image-plots";
 import type { LogRun, LogRunTags, LogScalarSeries } from "@/lib/api/logs";
 
 type ChartSource = Parameters<typeof useLogsChartViewModel>[0];
@@ -543,6 +544,33 @@ describe("logs chart view model", () => {
       test: [],
       other: [],
     });
+  });
+
+  it("groups dataset training intervals into loss and accuracy plots", () => {
+    const intervalTags = [
+      "train_step/mnist/classification_cross_entropy",
+      "train_step/image-net32/classification_cross_entropy",
+      "train_step/mnist/classification_accuracy",
+      "train_step/image-net32/classification_accuracy",
+    ];
+    const epochTag = "train/mnist/classification_cross_entropy";
+    const validationTag = "validation/mnist/classification_cross_entropy";
+    const tags = [epochTag, ...intervalTags, validationTag];
+    expect(intervalTags.every(isDefaultScalarTag)).toBe(true);
+    const groups = groupLogPlotSelectorTags(tags);
+    expect(groups.train).toEqual([epochTag, ...intervalTags]);
+    expect(groups.validation).toEqual([validationTag]);
+    const plots = groupSourceCurves(
+      groups.train.map((tag) => ({
+        tag,
+        series: [scalarSeries({ runId: "run-1", tag })],
+      })),
+    );
+    expect(plots.map(({ title, tags }) => [title, tags])).toEqual([
+      ["Classification cross-entropy", [epochTag]],
+      ["Classification cross-entropy by optimizer step", intervalTags.slice(0, 2)],
+      ["Classification accuracy by optimizer step", intervalTags.slice(2)],
+    ]);
   });
 
   it("builds complete train-validation scalar pairs by suffix", () => {
