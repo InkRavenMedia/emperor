@@ -227,6 +227,58 @@ def test_unlabeled_or_empty_batches_preserve_the_graph(objective, real_rows) -> 
         assert experiment.network.reconstruction_gain.grad.item() == 0
 
 
+def test_training_logs_objective_losses_and_sparse_source_metrics() -> None:
+    experiment = _experiment()
+    logged = []
+    logger = SimpleNamespace(
+        log_metrics=lambda metrics, *, step: logged.append((metrics, step))
+    )
+    experiment.trainer = SimpleNamespace(
+        global_step=6366, loggers=[logger], log_every_n_steps=2, is_global_zero=True
+    )
+    batch = _batch_by_source()
+    selections = (slice(None, 2), slice(2, 4), slice(4, None), slice(4, None))
+    for index, selection in enumerate(selections):
+        experiment.training_step(tuple(value[selection] for value in batch), index)
+        experiment.on_before_optimizer_step(None)
+        experiment.trainer.global_step += 1
+        assert len(logged) == (index + 1) // 2
+
+    for index, ((metrics, step), source, class_count, masked_count) in enumerate(
+        zip(logged, ("mnist", "cifar10"), (3, 2), (18, 12), strict=True)
+    ):
+        assert step == 6368 + index * 2
+        reference = _experiment()
+        for batch_index, selection in enumerate(selections[2 * index : 2 * index + 2]):
+            reference.training_step(
+                tuple(value[selection] for value in batch), batch_index
+            )
+        epoch_metrics = reference._epoch_metrics("train")
+        prefix = f"train_step/{source}/classification_"
+        assert set(metrics) == {
+            prefix + "accuracy",
+            prefix + "cross_entropy",
+            prefix + "example_count",
+            "train_step/class_loss",
+            "train_step/class_example_count",
+            "train_step/reconstruction_loss",
+            "train_step/reconstruction_masked_value_count",
+        }
+        assert metrics[prefix + "example_count"] == class_count
+        assert metrics["train_step/class_example_count"] == class_count
+        assert metrics["train_step/reconstruction_masked_value_count"] == masked_count
+        for key in (
+            prefix + "accuracy",
+            prefix + "cross_entropy",
+            "train_step/class_loss",
+            "train_step/reconstruction_loss",
+        ):
+            assert metrics[key] == pytest.approx(
+                float(epoch_metrics[key.replace("train_step/", "train/", 1)])
+            )
+    assert experiment._source_totals["train"][:, 0].sum() == 5
+
+
 def test_distributed_terms_match_gradients_of_global_independent_means(
     monkeypatch,
 ) -> None:
@@ -373,7 +425,7 @@ def test_restored_train_totals_continue_only_the_in_progress_epoch(
 
     resumed = _experiment()
     resumed.on_load_checkpoint(checkpoint)
-    resumed.trainer = SimpleNamespace(is_global_zero=True)
+    resumed.trainer = SimpleNamespace(is_global_zero=True, loggers=[])
     resumed.on_train_start()
     resumed.training_step(tuple(value[3:] for value in batch), 1)
 
