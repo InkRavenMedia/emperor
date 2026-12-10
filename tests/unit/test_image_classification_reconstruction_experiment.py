@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -72,6 +74,15 @@ def _experiment(
 ) -> ImageClassificationReconstructionExperiment:
     return ImageClassificationReconstructionExperiment(
         _Network(objective), package_key="vit/expert_linear_adaptive"
+    )
+
+
+def _experiment_with_activation_heads() -> ImageClassificationReconstructionExperiment:
+    network = _Network()
+    network.cfg.classifier_head_config = (1, 1140, 12, F.sigmoid)
+    network.cfg.reconstruction_head_config = (1, 12, 48, F.sigmoid)
+    return ImageClassificationReconstructionExperiment(
+        network, package_key="vit/expert_linear_adaptive"
     )
 
 
@@ -262,6 +273,42 @@ def test_distributed_source_metrics_reduce_counts_hits_and_loss_sums(monkeypatch
     monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
     monkeypatch.setattr(torch.distributed, "all_reduce", include_peer_totals)
     torch.testing.assert_close(left._epoch_metrics("validation"), expected)
+
+
+def test_task_checkpoint_restores_head_configs_across_processes(tmp_path) -> None:
+    experiment = _experiment_with_activation_heads()
+    checkpoint = {}
+    experiment.on_save_checkpoint(checkpoint)
+    saved = tmp_path / "heads.ckpt"
+    torch.save(checkpoint, saved)
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys, torch\n"
+            "factory = runpy.run_path(sys.argv[1])['_experiment_with_activation_heads']\n"
+            "factory().on_load_checkpoint(torch.load(sys.argv[2], weights_only=True))\n",
+            __file__,
+            str(saved),
+        ],
+        check=True,
+    )
+
+    identity_key = "emperor_image_classification_reconstruction"
+    identity = checkpoint[identity_key]
+    legacy = {
+        **identity,
+        "classifier_head": "(1, 1140, 12, <function sigmoid at 0x1234>)",
+        "reconstruction_head": "(1, 12, 48, <function sigmoid at 0x1234>)",
+    }
+    original = legacy.copy()
+    experiment.on_load_checkpoint({identity_key: legacy})
+    assert legacy == original
+    for field in ("classifier_head", "reconstruction_head"):
+        assert identity[field].endswith("<function sigmoid>)")
+        mismatch = {**legacy, field: legacy[field].replace("sigmoid", "tanh")}
+        with pytest.raises(ValueError, match="must match this image classification"):
+            experiment.on_load_checkpoint({identity_key: mismatch})
 
 
 def test_task_checkpoint_binds_the_effective_head_settings_and_vocabulary() -> None:
