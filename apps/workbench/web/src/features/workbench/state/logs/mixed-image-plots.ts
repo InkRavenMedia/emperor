@@ -35,10 +35,15 @@ const classificationMeasures = {
   classification_accuracy: "Classification accuracy",
   classification_cross_entropy: "Classification cross-entropy",
 };
-for (const stage of ["train", "validation", "test"]) {
+for (const stage of ["train", "train_step", "validation", "test"]) {
   for (const [measure, title] of Object.entries(classificationMeasures)) {
     classificationSources.forEach(([source, label], index) => {
-      curves.set(`${stage}/${source}/${measure}`, { title, label, index, classOnly: true });
+      curves.set(`${stage}/${source}/${measure}`, {
+        title: stage === "train_step" ? `${title} by optimizer step` : title,
+        label,
+        index,
+        classOnly: true,
+      });
     });
   }
 }

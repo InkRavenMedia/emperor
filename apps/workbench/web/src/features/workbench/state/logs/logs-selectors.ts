@@ -295,7 +295,7 @@ export function isTestMetricTag(tag: string) {
 }
 
 export function metricGroupForTag(tag: string): LogMetricGroupKey {
-  if (tag.startsWith("train/")) {
+  if (tag.startsWith("train/") || tag.startsWith("train_step/")) {
     return "train";
   }
   if (tag.startsWith("validation/")) {
