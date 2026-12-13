@@ -3,10 +3,12 @@ from __future__ import annotations
 import copy
 from collections import defaultdict
 from collections.abc import Sequence
+from typing import cast
 
 import torch
 from torch import Tensor, nn
 
+from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, END_OF_TOKEN
 from emperor.embedding.hierarchical.encoder._config import (
     HierarchicalByteEmbeddingConfig,
@@ -32,24 +34,27 @@ class HierarchicalByteEmbedding(Module):
         overridden_config = self._override_config(cfg, overrides)
         self.cfg = copy.deepcopy(overridden_config)
         self._max_group_tokens = self.VALIDATOR.resolve_config(self.cfg)
-        self.byte_embedding = nn.Embedding(BYTE_VALUES, self.cfg.byte_embedding_dim)
+        self.byte_embedding = nn.Embedding(
+            BYTE_VALUES, cast(int, self.cfg.byte_embedding_dim)
+        )
         self.byte_position = (
             self.cfg.byte_position_config.build()
             if self.cfg.byte_position_config is not None
             else None
         )
-        self.encoder = self.cfg.encoder_config.build()
+        self.encoder = cast(ConfigBase, self.cfg.encoder_config).build()
         self.projection = self._build_from_config(
             self.cfg.projection_config,
             input_dim=self.cfg.byte_embedding_dim,
             output_dim=self.cfg.output_dim,
         )
 
-    def forward(
+    def prepare_tokens(
         self,
         token_texts: Sequence[Sequence[str | bytes]],
         attention_mask: Tensor | None = None,
-    ) -> LayerState:
+    ) -> tuple[int, int, list[int], dict[int, list[tuple[int, bytes]]]]:
+        """Check all token inputs and group valid rows before any learned operation."""
         batch_size, token_count = self.VALIDATOR.validate_forward_inputs(
             token_texts, attention_mask
         )
@@ -62,6 +67,16 @@ class HierarchicalByteEmbedding(Module):
             encoded_tokens, valid_token_indices
         )
         self.VALIDATOR.validate_token_group_sizes(token_groups, self._max_group_tokens)
+        return batch_size, token_count, valid_token_indices, token_groups
+
+    def forward(
+        self,
+        token_texts: Sequence[Sequence[str | bytes]],
+        attention_mask: Tensor | None = None,
+    ) -> LayerState:
+        batch_size, token_count, valid_token_indices, token_groups = (
+            self.prepare_tokens(token_texts, attention_mask)
+        )
         auxiliary_loss = self.byte_embedding.weight.new_zeros(())
         if not valid_token_indices:
             return self.__empty_token_embeddings(
@@ -77,7 +92,9 @@ class HierarchicalByteEmbedding(Module):
             projected_state, valid_token_indices, batch_size, token_count
         )
 
-    def __encode_token_rows(self, token_texts, token_count) -> list[bytes]:
+    def __encode_token_rows(
+        self, token_texts: Sequence[Sequence[str | bytes]], token_count: int
+    ) -> list[bytes]:
         flat_tokens = [token for token_row in token_texts for token in token_row]
         return [
             self.VALIDATOR.validate_and_encode_token(
@@ -87,27 +104,27 @@ class HierarchicalByteEmbedding(Module):
         ]
 
     def __select_valid_token_indices(
-        self, flat_token_count, attention_mask
+        self, flat_token_count: int, attention_mask: Tensor | None
     ) -> list[int]:
-        valid_tokens = (
-            [True] * flat_token_count
-            if attention_mask is None
-            else attention_mask.reshape(-1).tolist()
-        )
-        return [
-            token_index for token_index, is_valid in enumerate(valid_tokens) if is_valid
-        ]
+        if attention_mask is None:
+            return list(range(flat_token_count))
+        positions = attention_mask.reshape(-1).nonzero().flatten().cpu()
+        return [int(index) for index in positions]
 
-    def __group_tokens_by_byte_length(self, encoded_tokens, valid_token_indices):
-        token_groups = defaultdict(list)
+    def __group_tokens_by_byte_length(
+        self, encoded_tokens: list[bytes], valid_token_indices: list[int]
+    ) -> dict[int, list[tuple[int, bytes]]]:
+        token_groups: dict[int, list[tuple[int, bytes]]] = defaultdict(list)
         for compact_index, original_index in enumerate(valid_token_indices):
             token_bytes = encoded_tokens[original_index]
             token_byte_count = len(token_bytes)
             token_groups[token_byte_count].append((compact_index, token_bytes))
         return token_groups
 
-    def __empty_token_embeddings(self, batch_size, token_count, auxiliary_loss):
-        output_shape = (batch_size, token_count, self.cfg.output_dim)
+    def __empty_token_embeddings(
+        self, batch_size: int, token_count: int, auxiliary_loss: Tensor
+    ) -> LayerState:
+        output_shape = (batch_size, token_count, cast(int, self.cfg.output_dim))
         empty_embeddings = self.byte_embedding.weight.new_zeros(output_shape)
         return LayerState(hidden=empty_embeddings, loss=auxiliary_loss)
 
@@ -129,7 +146,7 @@ class HierarchicalByteEmbedding(Module):
                     group_weight = group_token_count / valid_token_count
                     weighted_group_loss = group_loss * group_weight
                     auxiliary_loss = auxiliary_loss + weighted_group_loss
-        return LayerState(hidden=pooled_embeddings, loss=auxiliary_loss)
+        return LayerState(hidden=cast(Tensor, pooled_embeddings), loss=auxiliary_loss)
 
     def __encode_token_group(self, token_group):
         pooling_prefixed_bytes = [

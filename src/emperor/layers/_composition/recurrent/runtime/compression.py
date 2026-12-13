@@ -33,9 +33,7 @@ class RecurrentTokenCompressor(Module):
         super().__init__()
         if not isinstance(config, RecurrentCompressionConfig):
             raise TypeError("compression_config must be a RecurrentCompressionConfig.")
-        self.cfg = cast(
-            RecurrentCompressionConfig, self._override_config(config, overrides)
-        )
+        self.cfg = self._override_config(config, overrides)
         feature_dim = self.cfg.input_dim
         if type(feature_dim) is not int or feature_dim <= 0:
             raise ValueError("Compression input_dim must be a positive feature width.")

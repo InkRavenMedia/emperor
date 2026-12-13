@@ -123,7 +123,7 @@ class LayerConfig(ConfigBase):
             yield config, inside_expert
             return
         if isinstance(config, RecurrentCompositionConfig):
-            children = config._transition_configs()
+            children = config.transition_configs()
         else:
             expert = getattr(config, "expert_model_config", None)
             if isinstance(expert, ConfigBase):

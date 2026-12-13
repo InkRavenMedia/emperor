@@ -1,4 +1,6 @@
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
+from typing import Self
 
 import torch
 from torch import Tensor
@@ -56,7 +58,7 @@ class SequenceExpansionResult:
 
 
 @dataclass
-class _SequenceExpansionState(LayerState):
+class SequenceExpansionState(LayerState, ABC):
     """Own expansion bookkeeping and its transitions through recurrent execution."""
 
     sequence_expansions: tuple["SequenceExpansionRecord", ...] = field(
@@ -65,6 +67,16 @@ class _SequenceExpansionState(LayerState):
     _expansion_position_offset: Tensor | None = field(
         default=None, kw_only=True, repr=False
     )
+
+    @property
+    @abstractmethod
+    def expansion_padding_mask(self) -> Tensor | None:
+        """Padding for the sequence owned by this state."""
+
+    @expansion_padding_mask.setter
+    @abstractmethod
+    def expansion_padding_mask(self, value: Tensor | None) -> None:
+        """Replace the padding associated with the new token layout."""
 
     @property
     def expansion_position_offset(self) -> Tensor | None:
@@ -121,41 +133,49 @@ class _SequenceExpansionState(LayerState):
         initial: Tensor | None = None,
         source_state: LayerState | None = None,
     ) -> Tensor:
-        if not self.sequence_expansions and not getattr(
-            source_state, "sequence_expansions", ()
+        if not self.sequence_expansions and not (
+            isinstance(source_state, SequenceExpansionState)
+            and source_state.sequence_expansions
         ):
             return super().align_recurrent_hidden(
                 hidden, initial=initial, source_state=source_state
             )
         if source_state is None:
-            source_state = replace(self, hidden=hidden)
-            previous_padding_mask = self.sequence_expansions[-1].input_padding_mask
-            source_state.expansion_padding_mask = previous_padding_mask
-            if source_state.expansion_padding_mask.shape != hidden.shape[:2]:
+            source_padding = self.sequence_expansions[-1].input_padding_mask
+            if source_padding.shape != hidden.shape[:2]:
                 raise ValueError(
                     "SequenceExpansion alignment requires the source_state for an earlier layout."
                 )
+        else:
+            source = self.__matching_state(source_state)
+            source_padding = source.__resolve_padding_mask()
         return align_valid_tokens(
-            hidden,
-            self.__resolve_padding_mask(source_state),
-            self.__resolve_padding_mask(self),
-            initial=initial,
+            hidden, source_padding, self.__resolve_padding_mask(), initial=initial
         )
 
-    def __resolve_padding_mask(self, state: "_SequenceExpansionState") -> Tensor:
-        padding = state.expansion_padding_mask
+    def __matching_state(self, state: LayerState) -> Self:
+        if not isinstance(state, type(self)):
+            raise TypeError(
+                f"SequenceExpansion requires a matching {type(self).__name__}."
+            )
+        return state
+
+    def __resolve_padding_mask(self) -> Tensor:
+        padding = self.expansion_padding_mask
         if padding is None:
             return torch.zeros(
-                state.hidden.shape[:2], dtype=torch.bool, device=state.hidden.device
+                self.hidden.shape[:2], dtype=torch.bool, device=self.hidden.device
             )
         return padding if padding.dtype == torch.bool else padding.isneginf()
 
-    def commit_recurrent_context(self, context: "_SequenceExpansionState") -> None:
+    def _commit_expansion_context(self, context: LayerState) -> Self:
+        context = self.__matching_state(context)
         self.expansion_padding_mask = context.expansion_padding_mask
         self.sequence_expansions = context.sequence_expansions
         self._expansion_position_offset = context._expansion_position_offset
+        return context
 
-    def detach_recurrent_context(self) -> "_SequenceExpansionState":
+    def detach_recurrent_context(self) -> Self:
         return replace(
             self,
             sequence_expansions=tuple(
@@ -168,12 +188,11 @@ class _SequenceExpansionState(LayerState):
             ),
         )
 
-    def select_recurrent_tokens(
-        self, selected: "_SequenceExpansionState"
-    ) -> "_SequenceExpansionState":
+    def select_recurrent_tokens(self, selected: LayerState) -> Self:
+        selected = self.__matching_state(selected)
         if self.hidden.ndim != 3:
             return selected
-        valid_counts = (~self.__resolve_padding_mask(self)).sum(1)
+        valid_counts = (~self.__resolve_padding_mask()).sum(1)
         return replace(
             selected,
             sequence_expansions=(),
@@ -181,11 +200,12 @@ class _SequenceExpansionState(LayerState):
         )
 
     def merge_recurrent_tokens(
-        self, selected: "_SequenceExpansionState", hidden: Tensor
-    ) -> "_SequenceExpansionState":
+        self, selected: LayerState, hidden: Tensor
+    ) -> LayerState:
+        selected = self.__matching_state(selected)
         if not selected.sequence_expansions:
             return super().merge_recurrent_tokens(selected, hidden)
-        base_padding_mask = self.__resolve_padding_mask(self)
+        base_padding_mask = self.__resolve_padding_mask()
         generated_hidden, generated_padding = self.__selected_generated_tokens(selected)
         hidden, merged_padding = append_valid_tokens(
             hidden, base_padding_mask, generated_hidden, generated_padding
@@ -204,12 +224,12 @@ class _SequenceExpansionState(LayerState):
         return merged_state
 
     def __selected_generated_tokens(
-        self, selected: "_SequenceExpansionState"
+        self, selected: "SequenceExpansionState"
     ) -> tuple[Tensor, Tensor]:
         selected_input_counts = (
             ~selected.sequence_expansions[0].input_padding_mask
         ).sum(1)
-        selected_output_counts = (~selected.expansion_padding_mask).sum(1)
+        selected_output_counts = (~selected.__resolve_padding_mask()).sum(1)
         generated_counts = selected_output_counts - selected_input_counts
         offsets = torch.arange(
             int(generated_counts.max().item()), device=selected.hidden.device
@@ -225,7 +245,7 @@ class _SequenceExpansionState(LayerState):
     def __rebase_selected_expansions(
         self, records: tuple[SequenceExpansionRecord, ...], padding_mask: Tensor
     ) -> tuple[SequenceExpansionRecord, ...]:
-        rebased_records = []
+        rebased_records: list[SequenceExpansionRecord] = []
         for record in records:
             rebased_records.append(replace(record, input_padding_mask=padding_mask))
             valid_counts = (~padding_mask).sum(1) + record.selected_counts

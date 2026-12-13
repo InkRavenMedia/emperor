@@ -2,14 +2,28 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 if TYPE_CHECKING:
+    import torch
     from torch import Tensor
+
+    class _TransferOptions(TypedDict, total=False):
+        dtype: torch.dtype
+        non_blocking: bool
+        copy: bool
+        memory_format: torch.memory_format
+
 
 from emperor.embedding.hierarchical.decoder import END_OF_DOCUMENT, END_OF_TOKEN
 
 from ._validation import HierarchicalLanguageModelBatchValidator
+
+
+class TokenExample(TypedDict):
+    context_texts: Sequence[str | bytes]
+    target_texts: Sequence[str | bytes | None]
+    bos_mask: Sequence[bool]
 
 
 @dataclass(frozen=True)
@@ -24,7 +38,9 @@ class HierarchicalLanguageModelBatch:
     bos_mask: Tensor
     byte_count: int
 
-    def to(self, device, **kwargs):
+    def to(
+        self, device: torch.device | str | int, **kwargs: Unpack[_TransferOptions]
+    ) -> HierarchicalLanguageModelBatch:
         tensor_field_names = (
             "byte_prefix_ids",
             "byte_lengths",
@@ -39,7 +55,9 @@ class HierarchicalLanguageModelBatch:
         return replace(self, **transferred_tensors)
 
     @classmethod
-    def collate(cls, examples: Sequence[dict]):
+    def collate(
+        cls, examples: Sequence[TokenExample]
+    ) -> HierarchicalLanguageModelBatch:
         maximum_tokens = cls.VALIDATOR.validate_examples(examples)
         encoded_targets, maximum_bytes = cls.__encode_target_rows(examples)
         return cls.__assemble_batch(
@@ -47,8 +65,10 @@ class HierarchicalLanguageModelBatch:
         )
 
     @classmethod
-    def __encode_target_rows(cls, examples):
-        encoded_target_rows = []
+    def __encode_target_rows(
+        cls, examples: Sequence[TokenExample]
+    ) -> tuple[list[list[bytes | None]], int]:
+        encoded_target_rows: list[list[bytes | None]] = []
         maximum_bytes = 0
         for example in examples:
             context_texts = example["context_texts"]
@@ -70,8 +90,12 @@ class HierarchicalLanguageModelBatch:
 
     @classmethod
     def __assemble_batch(
-        cls, examples, encoded_target_rows, maximum_tokens, maximum_bytes
-    ):
+        cls,
+        examples: Sequence[TokenExample],
+        encoded_target_rows: list[list[bytes | None]],
+        maximum_tokens: int,
+        maximum_bytes: int,
+    ) -> HierarchicalLanguageModelBatch:
         import torch
 
         token_shape = (len(examples), maximum_tokens)
@@ -80,7 +104,8 @@ class HierarchicalLanguageModelBatch:
         byte_lengths = torch.zeros(token_shape, dtype=torch.long)
         attention_mask = torch.zeros(token_shape, dtype=torch.bool)
         beginning_mask = torch.zeros_like(attention_mask)
-        context_rows, packed_labels = [], []
+        context_rows: list[tuple[str | bytes, ...]] = []
+        packed_labels: list[int] = []
         total_byte_count = 0
         for row_index, (example, encoded_targets) in enumerate(
             zip(examples, encoded_target_rows, strict=True)
@@ -110,11 +135,13 @@ class HierarchicalLanguageModelBatch:
             total_byte_count,
         )
 
-    @classmethod
-    def __pack_target_row(cls, encoded_targets, prefix_ids, byte_lengths):
+    @staticmethod
+    def __pack_target_row(
+        encoded_targets: list[bytes | None], prefix_ids: Tensor, byte_lengths: Tensor
+    ) -> tuple[list[int], int]:
         import torch
 
-        target_labels = []
+        target_labels: list[int] = []
         row_byte_count = 0
         for token_index, target_bytes in enumerate(encoded_targets):
             if target_bytes is None:

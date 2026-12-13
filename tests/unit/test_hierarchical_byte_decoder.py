@@ -23,6 +23,24 @@ def constant_output(decoder, scores):
 
 
 class HierarchicalByteDecoderTests(unittest.TestCase):
+    def test_flat_conditioning_and_output_projections_reject_sequence_mixtures(self):
+        from emperor.experts import SoftMixtureOfExpertsConfig
+        from tests.support.hierarchical_embedding import moe_config
+
+        for field in ("conditioning_projection_config", "output_projection_config"):
+            with self.subTest(field=field):
+                config = decoder_config()
+                projection = getattr(config, field)
+                mixture = moe_config(projection.input_dim, projection.output_dim)
+                mixture.stack_config.layer_config.layer_model_config = (
+                    SoftMixtureOfExpertsConfig()
+                )
+                setattr(config, field, mixture)
+                with self.assertRaisesRegex(
+                    ValueError, "Soft MoE on independent projection rows"
+                ):
+                    config.build()
+
     def test_group_validation_dispatches_before_conditioning_projection(self):
         from emperor.embedding.hierarchical.decoder._component import (
             HierarchicalByteDecoder,
@@ -141,7 +159,7 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
     def test_dense_adaptive_and_mixture_auxiliary_losses(self):
         from dataclasses import fields
 
-        from emperor.attention import MixtureOfAttentionHeadsConfig
+        from emperor.attention import SparseTopKAttentionConfig
         from tests.support.hierarchical_embedding import adaptive_stack, moe_config
 
         for adaptive, experts in ((True, False), (False, True), (True, True)):
@@ -152,16 +170,14 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
                     source = layer.self_attention_config
                     values = {
                         field.name: getattr(source, field.name)
-                        for field in fields(MixtureOfAttentionHeadsConfig)
+                        for field in fields(SparseTopKAttentionConfig)
                         if hasattr(source, field.name)
                     }
                     values["experts_config"] = moe_config(
                         adaptive=adaptive
                     ).stack_config.layer_config.layer_model_config
                     values["use_kv_expert_models_flag"] = False
-                    layer.self_attention_config = MixtureOfAttentionHeadsConfig(
-                        **values
-                    )
+                    layer.self_attention_config = SparseTopKAttentionConfig(**values)
                     layer.feed_forward_config.stack_config = moe_config(
                         adaptive=adaptive
                     )
@@ -267,7 +283,6 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
         )
 
     def test_rejects_incompatible_children_and_invalid_inputs(self):
-
         from emperor.embedding.hierarchical import HierarchicalByteDecoderConfig
         from tests.support.hierarchical_embedding import adaptive_stack, moe_config
 
@@ -291,7 +306,9 @@ class HierarchicalByteDecoderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity_factor"):
             cfg.build()
         cfg.output_projection_config = adaptive_stack(8, 256)
-        cfg.output_projection_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config.decay_config = ExponentialDecayConfig(0.1)
+        cfg.output_projection_config.layer_config.layer_model_config.adaptive_augmentation_config.bias_config.decay_config = ExponentialDecayConfig(
+            0.1
+        )
         cfg.build()
         decoder = decoder_config(max_batch=1).build()
         context = torch.zeros(1, 1, 6)

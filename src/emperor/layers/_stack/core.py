@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, cast, overload
 
 from torch.nn import Module, Sequential
 
@@ -33,15 +33,15 @@ class LayerStack(LayerModuleBase):
         super().__init__()
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
-        self.input_dim: int = self.cfg.input_dim
-        self.hidden_dim: int = self.cfg.hidden_dim
-        self.output_dim: int = self.cfg.output_dim
-        self.num_layers: int = self.cfg.num_layers
-        self.apply_output_postprocessing_flag: bool = (
-            self.cfg.apply_output_postprocessing_flag
+        self.input_dim = cast(int, self.cfg.input_dim)
+        self.hidden_dim = cast(int, self.cfg.hidden_dim)
+        self.output_dim = cast(int, self.cfg.output_dim)
+        self.num_layers = cast(int, self.cfg.num_layers)
+        self.apply_output_postprocessing_flag = cast(
+            bool, self.cfg.apply_output_postprocessing_flag
         )
-        self.last_layer_bias_option: LastLayerBiasOptions = (
-            self.cfg.last_layer_bias_option
+        self.last_layer_bias_option = cast(
+            LastLayerBiasOptions, self.cfg.last_layer_bias_option
         )
 
         self.__initialize_delegates()

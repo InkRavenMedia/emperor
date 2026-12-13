@@ -619,13 +619,13 @@ class TestRecurrentCompositionConfig(unittest.TestCase):
     def test_transition_seam_ignores_unconfigured_resources(self) -> None:
         config = RecurrentLayerConfig(block_config=None)
 
-        config._map_transition_configs(
+        config.map_transition_configs(
             lambda _transition: self.fail("None transition must not be mapped")
         )
 
-        self.assertEqual(config._transition_config_items(), ())
-        self.assertEqual(config._transition_configs(), ())
-        self.assertEqual(config._missing_transition_config_fields(), ("block_config",))
+        self.assertEqual(config.transition_config_items(), ())
+        self.assertEqual(config.transition_configs(), ())
+        self.assertEqual(config.missing_transition_config_fields(), ("block_config",))
 
     def test_only_subclass_extension_seams_are_protected(self) -> None:
         expected_protected_methods = {
@@ -633,11 +633,7 @@ class TestRecurrentCompositionConfig(unittest.TestCase):
                 "_new_recurrent_initial_buffer",
             },
             RecurrentCompositionConfig: {
-                "_map_transition_configs",
-                "_missing_transition_config_fields",
                 "_registry_owner",
-                "_transition_config_items",
-                "_transition_configs",
             },
             RecurrentLayerConfig: {"_registry_owner"},
             TinyRecursiveModelRecurrentConfig: {"_registry_owner"},

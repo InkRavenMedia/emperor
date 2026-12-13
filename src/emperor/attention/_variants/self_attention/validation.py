@@ -25,11 +25,12 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         super().validate(model)
         cls.validate_self_attention_dimensions_equal(model)
         cls.validate_projection_strategy(model)
-        cls.validate_rotary_config(model)
+        cls.validate_rotary_config(
+            cast(SelfAttentionConfig, model.cfg), model.embedding_dim // model.num_heads
+        )
 
     @staticmethod
-    def validate_rotary_config(model: "MultiHeadAttentionAbstract") -> None:
-        config = cast(SelfAttentionConfig, model.cfg)
+    def validate_rotary_config(config: SelfAttentionConfig, head_dim: int) -> None:
         base = cast(object, config.rotary_base)
         if base is None:
             return
@@ -40,11 +41,11 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             or base <= 0
         ):
             raise ValueError("rotary_base must be finite and positive")
-        if (model.embedding_dim // model.num_heads) % 2:
+        if head_dim % 2:
             raise ValueError("RoPE requires an even attention head dimension")
-        if model.cfg.relative_positional_embedding_config is not None:
+        if config.relative_positional_embedding_config is not None:
             raise ValueError("RoPE cannot be combined with relative positional logits")
-        if model.cfg.zero_attention_flag or model.cfg.add_key_value_bias_flag:
+        if config.zero_attention_flag or config.add_key_value_bias_flag:
             raise ValueError("RoPE does not support synthetic key/value positions")
 
     @staticmethod

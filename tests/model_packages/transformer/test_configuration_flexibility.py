@@ -1,5 +1,7 @@
 import unittest
 
+import torch
+
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
@@ -47,6 +49,54 @@ _ADAPTIVE_TRANSFORMER_PACKAGES = (
 
 
 class TestTransformerConfigurationFlexibility(unittest.TestCase):
+    def test_expert_key_value_choice_applies_only_to_self_attention(self):
+        for package_key in _EXPERT_TRANSFORMER_PACKAGES:
+            package = model_package(package_key)
+            for setting in (None, True, False):
+                with self.subTest(package=package_key, expert_kv=setting):
+                    overrides = {
+                        "batch_size": 2,
+                        "vocab_size": 32,
+                        "model_dim": 8,
+                        "source_sequence_length": 5,
+                        "target_sequence_length": 3,
+                        "encoder_num_layers": 1,
+                        "decoder_num_layers": 1,
+                        "attn_num_heads": 2,
+                        "ff_stack_hidden_dim": 8,
+                        "dropout_probability": 0.0,
+                    }
+                    if setting is not None:
+                        overrides["expert_attention_use_kv_expert_models_flag"] = (
+                            setting
+                        )
+                    config = package.build_configuration(config_overrides=overrides)
+                    encoder = config.experiment_config.encoder_config
+                    decoder = config.experiment_config.decoder_config
+                    encoder_layer = encoder.layer_config.layer_model_config
+                    decoder_layer = decoder.layer_config.layer_model_config
+                    for attention in (
+                        encoder_layer.attention_config,
+                        decoder_layer.self_attention_config,
+                    ):
+                        self.assertIs(
+                            attention.use_kv_expert_models_flag, setting is not False
+                        )
+                        self.assertIs(
+                            attention.projection_model_config is None,
+                            setting is not False,
+                        )
+                    cross_attention = decoder_layer.cross_attention_config
+                    self.assertFalse(cross_attention.use_kv_expert_models_flag)
+                    self.assertIsNotNone(cross_attention.projection_model_config)
+                    model = package.build_model(config).eval()
+                    source = torch.randint(4, 32, (2, 5))
+                    target = torch.randint(4, 32, (2, 3))
+                    with torch.no_grad():
+                        logits, _ = model(source, target)
+                    self.assertEqual(logits.shape, (2, 3, 32))
+                    self.assertTrue(torch.isfinite(logits).all())
+
     def test_every_package_exposes_independent_transformer_path_defaults(self):
         expected_fields = {
             "ENCODER_ATTN_STACK_HIDDEN_DIM",
@@ -279,6 +329,8 @@ class TestTransformerConfigurationFlexibility(unittest.TestCase):
                     ),
                     True,
                 )
+                if package_key == "transformer/expert_linear_adaptive":
+                    overrides["expert_attention_use_kv_expert_models_flag"] = False
                 runtime = package.bind_runtime_defaults(overrides)
                 encoder_options = runtime.encoder_attention_adaptive_options
                 cross_options = runtime.decoder_cross_attention_adaptive_options

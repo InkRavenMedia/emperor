@@ -10,7 +10,7 @@ from emperor.transformer import (
     TransformerEncoderLayer,
 )
 from emperor.transformer._validation import TransformerValidator
-from unit.test_transformer import encoder_stack
+from unit.test_transformer import decoder_stack, encoder_stack
 
 
 class TestTransformerValidatorAdapter(unittest.TestCase):
@@ -46,6 +46,24 @@ class TestTransformerValidatorAdapter(unittest.TestCase):
             "substituted structural validator was called",
         ):
             TrackingValidator.validate_transformer(model)
+
+    def test_decoder_uses_the_same_layout_check_at_construction_and_forward(self):
+        layouts = []
+
+        class TrackingValidator(TransformerValidator):
+            @staticmethod
+            def _validate_decoder_layouts(target, cross):
+                layouts.append((target, cross))
+
+        class TrackingDecoder(TransformerDecoderLayer):
+            VALIDATOR = TrackingValidator
+
+        config = decoder_stack(embedding_dim=4).layer_config.layer_model_config
+        decoder = TrackingDecoder(config)
+        self.assertEqual(layouts, [(True, True)])
+
+        decoder(torch.zeros(2, 3, 4), encoder_output=torch.zeros(2, 5, 4))
+        self.assertEqual(layouts, [(True, True), (True, True)])
 
     def test_construction_dispatches_through_module_adapter(self):
         class TrackingValidator(TransformerValidator):
