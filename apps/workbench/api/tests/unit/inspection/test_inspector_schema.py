@@ -439,20 +439,44 @@ class InspectorSchemaTests(unittest.TestCase):
                 self.assertEqual("top_k" in axes, expert)
                 self.assertEqual("num_experts" in axes, expert)
 
-    def test_adaptive_expert_schemas_remove_attention_mode_switch(self) -> None:
+    def test_expert_attention_choices_control_variant_specific_fields(self) -> None:
         for model_name in (
+            "bert/expert_linear",
             "bert/expert_linear_adaptive",
+            "gpt/expert_linear",
+            "gpt/expert_linear_adaptive",
+            "vit/expert_linear",
             "vit/expert_linear_adaptive",
         ):
-            payload = self.config_schema(model_name)
-            fields = _fields_by_key(payload)
-
             with self.subTest(model_name=model_name):
-                self.assertNotIn("expert_attention_flag", fields)
-                self.assertNotIn(
-                    "EXPERT_ATTENTION_FLAG",
-                    {field["configKey"] for field in payload["fields"]},
+                fields = _fields_by_key(self.config_schema(model_name))
+                selector = fields["attention_option"]
+                choices = {"SparseTopKAttentionConfig", "SoftMixtureAttentionConfig"}
+                if model_name == "vit/expert_linear_adaptive":
+                    choices.add("SelfAttentionConfig")
+                self.assertEqual(selector["default"], "SparseTopKAttentionConfig")
+                self.assertEqual(set(selector["choices"]), choices)
+                self.assertEqual(
+                    fields["attention_soft_moe_slots_per_expert"]["applicableWhen"],
+                    [
+                        {
+                            "key": "ATTENTION_OPTION",
+                            "values": ["SoftMixtureAttentionConfig"],
+                        }
+                    ],
                 )
+                if "expert_attention_use_kv_expert_models_flag" in fields:
+                    self.assertEqual(
+                        fields["expert_attention_use_kv_expert_models_flag"][
+                            "applicableWhen"
+                        ],
+                        [
+                            {
+                                "key": "ATTENTION_OPTION",
+                                "values": ["SparseTopKAttentionConfig"],
+                            }
+                        ],
+                    )
 
     def test_grouped_bert_schemas_hide_builder_internals(self) -> None:
         common_public_fields = {

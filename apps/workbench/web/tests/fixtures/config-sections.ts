@@ -1,6 +1,5 @@
 // Canonical controller and section IDs in the hand-built Workbench schema fixtures.
 const controlledSections: Record<string, string> = {
-  "Attention Mode": "expert_attention_flag",
   "Attention Projection Gate Options": "attn_stack_gate_flag",
   "Attention Projection Gate Stack Options": "attn_gate_stack_independent_flag",
   "Attention Projection Memory Options": "attn_memory_flag",
@@ -56,7 +55,6 @@ const controlledSections: Record<string, string> = {
 
 const sectionAnchors: Record<string, string> = {
   ...controlledSections,
-  "Attention Mode": "attention_mode",
   "Input Boundary Model Options": "input_layer_weight_option",
   "Layer Stack Options": "stack_num_layers",
   "Layer Stack Submodule Options": "submodule_stack_residual_model_flag",
