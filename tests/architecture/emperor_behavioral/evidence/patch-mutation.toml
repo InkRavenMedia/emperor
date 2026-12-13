@@ -1,7 +1,24 @@
 family = "patch"
 result = "pass"
-command = "python tools/emperor_test_family.py mutation patch --max-children 4"
-total_mutants = 192
-killed_mutants = 192
+command = "python tools/emperor_test_family.py mutation patch --max-children 1"
+environment = "CPU, Python 3.13.12, pytest 9.0.3, mutmut 3.6.0"
+cache_mode = "Fresh full run in an isolated source and test copy"
+pytest_mark = "not training"
+family_tests = 334
+total_mutants = 350
+killed_mutants = 350
 surviving_mutants = 0
 unreviewed_mutants = 0
+equivalent = []
+scope_notes = "Project defaults exclude namespace initializers. Mutmut emitted no mutants for the decorated config and geometry classes."
+comparison = "Independent regeneration produced 351 mutants before and 350 after. The traversal now takes direct_only as the sole argument of configs. Mutmut still substitutes None but no longer generates removal of that keyword."
+modules = [
+  "src/emperor/patch/__init__.py",
+  "src/emperor/patch/_base.py",
+  "src/emperor/patch/_config.py",
+  "src/emperor/patch/_geometry.py",
+  "src/emperor/patch/_validation.py",
+  "src/emperor/patch/_variants/__init__.py",
+  "src/emperor/patch/_variants/convolutional.py",
+  "src/emperor/patch/_variants/linear.py",
+]
