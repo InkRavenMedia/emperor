@@ -4,37 +4,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import torch
 from PIL import Image
 from torch.utils.data import RandomSampler, SequentialSampler
 
 from emperor.datasets.multimodal.vqa._gqa import GQA
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
 
 
 class GQADatasetTests(unittest.TestCase):
@@ -106,17 +81,15 @@ class GQADatasetTests(unittest.TestCase):
 
     def test_fit_resolves_train_vocabulary_and_filters_unknown_answers(self) -> None:
         dataset = self._dataset()
-        with patch(
-            "emperor.datasets.multimodal.vqa._gqa.build_vocab_from_iterator",
-            side_effect=_build_vocabulary,
-        ):
-            dataset.prepare_data()
-            dataset.setup("fit")
+        dataset.prepare_data()
+        dataset.setup("fit")
 
         self.assertEqual(dataset.answer_vocab, {"red": 0})
         self.assertEqual(len(dataset.train), 2)
         self.assertEqual(len(dataset.val), 1)
-        self.assertEqual(dataset.resolved_metadata.vocab_size, len(dataset.question_vocab))
+        self.assertEqual(
+            dataset.resolved_metadata.vocab_size, len(dataset.question_vocab)
+        )
         self.assertEqual(dataset.resolved_metadata.num_classes, 1)
         self.assertIsInstance(dataset.train_dataloader().sampler, RandomSampler)
         self.assertIsInstance(dataset.val_dataloader().sampler, SequentialSampler)
@@ -130,18 +103,25 @@ class GQADatasetTests(unittest.TestCase):
         self.assertEqual(answers.dtype, torch.long)
         self.assertEqual(dataset._text_labels(answers), ["red"])
 
-    def test_validation_only_owns_its_schema_and_missing_files_fail_clearly(self) -> None:
+    def test_validation_only_owns_its_schema_and_missing_files_fail_clearly(
+        self,
+    ) -> None:
         dataset = self._dataset(answer_classes=2)
-        with patch(
-            "emperor.datasets.multimodal.vqa._gqa.build_vocab_from_iterator",
-            side_effect=_build_vocabulary,
-        ):
-            dataset.setup("validate")
+        dataset.setup("validate")
 
         self.assertEqual(dataset.answer_vocab, {"red": 0, "blue": 1})
         self.assertEqual(len(dataset.val), 2)
         self.assertEqual(dataset._text_labels([0, 1, 99]), ["red", "blue", "<unk>"])
 
+        self.assertNotEqual(dataset.question_vocab["missing"], 0)
+        dataset.setup("fit")
+        self.assertEqual(dataset.answer_vocab, {"red": 0, "circle": 1})
+        self.assertEqual(dataset.question_vocab["missing"], 0)
+        self.assertNotEqual(dataset.question_vocab["shape"], 0)
+        trained = dataset.question_vocab
+        dataset.setup("validate")
+        self.assertIs(dataset.question_vocab, trained)
+        self.assertEqual(len(dataset.val), 1)
         missing = GQA(val_questions_file=str(self.root / "missing.json"))
         with self.assertRaises(FileNotFoundError):
             missing.setup("validate")

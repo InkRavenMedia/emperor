@@ -7,32 +7,8 @@ import torch
 from PIL import Image
 from torch.utils.data import RandomSampler, SequentialSampler
 
-from emperor.datasets.multimodal.vqa._vqa_v2 import VQAv2, _VQADataset
-
-
-class _Vocabulary:
-    def __init__(self) -> None:
-        self._indices = {
-            "<unk>": 0,
-            "<pad>": 1,
-            "is": 2,
-            "visible": 3,
-            "?": 4,
-        }
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        return [self._indices.get(token, self._indices["<unk>"]) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-
-class _OfflineVQAv2(VQAv2):
-    def _build_vocabs(self, questions: dict, annotations: dict) -> None:
-        if self.question_vocab is not None:
-            return
-        self.question_vocab = _Vocabulary()
-        self.answer_vocab = {"yes": 0}
+from emperor.datasets.multimodal.vqa._adapter import QuestionDataset
+from emperor.datasets.multimodal.vqa._vqa_v2 import VQAv2
 
 
 class TestVQAv2Dataset(unittest.TestCase):
@@ -62,7 +38,7 @@ class TestVQAv2Dataset(unittest.TestCase):
         train_annotations: list[dict] | None = None,
         val_questions: list[dict] | None = None,
         val_annotations: list[dict] | None = None,
-    ) -> _OfflineVQAv2:
+    ) -> VQAv2:
         train_questions = train_questions or [
             {"question_id": 1, "image_id": 1, "question": "Is visible?"}
         ]
@@ -75,8 +51,9 @@ class TestVQAv2Dataset(unittest.TestCase):
         val_annotations = val_annotations or [
             {"question_id": 2, "multiple_choice_answer": "yes"}
         ]
-        return _OfflineVQAv2(
+        return VQAv2(
             batch_size=1,
+            num_answer_classes=1,
             question_length=6,
             resize=(4, 6),
             train_questions_file=self.write_json(
@@ -135,7 +112,7 @@ class TestVQAv2Dataset(unittest.TestCase):
         second_tokens = torch.tensor([3, 4])
         first_answer = torch.tensor(0)
         second_answer = torch.tensor(1)
-        dataset = _VQADataset(
+        dataset = QuestionDataset(
             [
                 ("first.jpg", first_tokens, first_answer),
                 ("second.jpg", second_tokens, second_answer),
@@ -167,7 +144,7 @@ class TestVQAv2Dataset(unittest.TestCase):
         data.val = validation
 
         data.prepare_data()
-        loaded_mapping = data._load_json(mapping_path)
+        loaded_mapping = data._load_json(mapping_path, "questions")
         data._build_vocabs(object(), object())
         training_loader = data.get_dataloader(train=True)
         validation_loader = data.get_dataloader(train=False)
@@ -181,8 +158,25 @@ class TestVQAv2Dataset(unittest.TestCase):
         self.assertEqual(training_loader.batch_size, 2)
         self.assertEqual(validation_loader.batch_size, 2)
         self.assertTrue(training_loader.drop_last)
-        self.assertTrue(validation_loader.drop_last)
+        self.assertFalse(validation_loader.drop_last)
+        self.assertEqual([len(batch[0]) for batch in validation_loader], [2, 1])
         self.assertEqual(data._text_labels([0, 1, 99]), ["yes", "no", "<unk>"])
+
+    def test_fit_replaces_both_validation_only_vocabularies(self):
+        data = self.data_module(
+            val_questions=[{"question_id": 2, "image_id": 2, "question": "Heldout?"}],
+            val_annotations=[{"question_id": 2, "multiple_choice_answer": "no"}],
+        )
+        data.num_workers = 0
+        data.setup("validate")
+        self.assertEqual(data.answer_vocab, {"no": 0})
+        self.assertNotEqual(data.question_vocab["heldout"], 0)
+        data.setup("fit")
+        self.assertEqual(data.answer_vocab, {"yes": 0})
+        self.assertEqual(data.question_vocab["heldout"], 0)
+        self.assertNotEqual(data.question_vocab["visible"], 0)
+        data.setup("validate")
+        self.assertEqual(list(data.val_dataloader()), [])
 
     def test_standalone_validation_uses_validation_image_prefix(self) -> None:
         val_name = "COCO_val2014_000000000002.jpg"
