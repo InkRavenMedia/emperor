@@ -1,0 +1,157 @@
+"""Monitoring contracts measured on real tensor and sequence forwards."""
+
+from dataclasses import replace
+from math import isfinite
+from typing import cast
+from unittest.mock import Mock
+
+import torch
+from lightning import LightningModule, Trainer
+from torch import nn
+
+from emperor.neuron import (
+    NeuronCluster,
+    NeuronClusterConfig,
+    NeuronClusterMonitorCallback,
+    NeuronSequenceRoutingOptions,
+)
+from emperor.transformer import TransformerEncoderLayerState
+from unit.test_neuron import NeuronTestCase
+from unit.test_neuron_cluster_monitor import FakeExperiment, FakeLightningModule
+from unit.test_transformer import encoder_stack
+
+
+class TestNeuronMonitorIntegrity(NeuronTestCase):
+    def attach(self, cluster: NeuronCluster) -> None:
+        self.experiment = FakeExperiment()
+        self.module = FakeLightningModule(cluster, experiment=self.experiment)
+        self.host = cast(LightningModule, self.module)
+        self.trainer = Mock(spec=Trainer)
+        self.monitor = NeuronClusterMonitorCallback(log_every_n_steps=1)
+        self.monitor.on_fit_start(self.trainer, self.host)
+        self.addCleanup(self.monitor.on_fit_end, self.trainer, self.host)
+
+    def emit(self) -> dict[str, float]:
+        self.module.global_step += 1
+        self.monitor.on_train_batch_end(self.trainer, self.host, None, None, 0)
+        values = self.module.logged_scalars
+        return {
+            key.removeprefix("neuron_cluster/cluster/"): float(value)
+            for key, value in values
+        }
+
+    def cluster(
+        self, mode: NeuronSequenceRoutingOptions | None = None
+    ) -> NeuronCluster:
+        model = (
+            encoder_stack(embedding_dim=self.input_dim, num_layers=1) if mode else None
+        )
+        config = NeuronClusterConfig(
+            x_axis_total_neurons=1,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            sequence_routing_mode=mode,
+            neuron_config=self.full_sampler_neuron_config(model_config=model),
+        )
+        return NeuronCluster(config)
+
+    def test_train_start_uses_the_restored_step_as_the_emission_baseline(self):
+        cluster = self.cluster()
+        self.attach(cluster)
+        self.module.global_step = 21
+        self.monitor.on_train_start(self.trainer, self.host)
+        self.monitor.on_train_batch_end(self.trainer, self.host, None, None, 0)
+        self.assertEqual(self.module.logged_scalars, [])
+        cluster(torch.ones(2, self.input_dim))
+        self.assertIn("route/depth_mean", self.emit())
+        self.assertEqual(self.experiment.histograms[0][2], 22)
+
+    def test_empty_batch_skips_undefined_statistics_and_leaves_next_capture_intact(
+        self,
+    ):
+        cluster = self.cluster()
+        self.attach(cluster)
+        cluster(torch.empty(0, self.input_dim))
+        metrics = self.emit()
+
+        self.assertEqual(metrics["neuron_count"], 1)
+        self.assertTrue(all(isfinite(value) for value in metrics.values()))
+        self.assertFalse(any(key.startswith(("entry/", "route/")) for key in metrics))
+        self.assertEqual(self.experiment.histograms, [])
+        self.assertEqual(self.experiment.images, [])
+        cluster(torch.ones(2, self.input_dim))
+        self.assertIn("route/depth_max", self.emit())
+
+    def test_sequence_loss_logs_only_the_contribution_and_preserves_returned_total(
+        self,
+    ):
+        def contribute_loss(
+            module: nn.Module,
+            inputs: tuple[object, ...],
+            output: TransformerEncoderLayerState,
+        ) -> TransformerEncoderLayerState:
+            loss = (
+                output.loss if output.loss is not None else output.hidden.new_zeros(())
+            )
+            return replace(output, loss=loss + 3)
+
+        for mode in (
+            NeuronSequenceRoutingOptions.SEQUENTIAL,
+            NeuronSequenceRoutingOptions.LEARNED,
+        ):
+            with self.subTest(mode=mode):
+                cluster = self.cluster(mode)
+                self.attach(cluster)
+                incoming = torch.tensor(37.0, requires_grad=True)
+                state = TransformerEncoderLayerState(
+                    hidden=torch.ones(2, 3, self.input_dim), loss=incoming
+                )
+                if mode == NeuronSequenceRoutingOptions.SEQUENTIAL:
+                    neuron = next(iter(cluster.cluster.values()))
+                    hook = neuron.nucleus.register_forward_hook(contribute_loss)
+                    self.addCleanup(hook.remove)
+                result = cluster(state)
+                contribution = (
+                    3.0 if mode == NeuronSequenceRoutingOptions.SEQUENTIAL else 0.0
+                )
+                self.assertEqual(result.loss.item(), 37.0 + contribution)
+                self.assertTrue(result.loss.requires_grad)
+                metrics = self.emit()
+                self.assertEqual(metrics["loss/auxiliary_loss"], contribution)
+                if mode == NeuronSequenceRoutingOptions.SEQUENTIAL:
+                    self.assertEqual(metrics["route/active_neuron_count"], 1.0)
+                    self.assertEqual(metrics["route/depth_mean"], 0.0)
+
+    def test_failed_capture_discards_the_prior_sample_and_releases_the_observer(self):
+        cluster = self.cluster()
+        original = cluster.forward
+        self.attach(cluster)
+        with self.assertRaisesRegex(TypeError, "NeuronCluster input"):
+            cluster(object())
+        cluster(torch.ones(2, self.input_dim))
+        with self.assertRaises(ValueError) as failure:
+            cluster(torch.ones(2, self.input_dim + 1))
+        self.assertNotIn("route/depth_mean", self.emit())
+        self.monitor.on_exception(self.trainer, self.host, failure.exception)
+        self.assertEqual(cluster.forward, original)
+        self.attach(cluster)
+        cluster(torch.ones(2, self.input_dim))
+        self.assertIn("route/depth_mean", self.emit())
+
+    def test_explicit_trace_and_returned_loss_do_not_alias_pending_metrics(self):
+        cluster = self.cluster()
+        self.attach(cluster)
+        _, loss, trace = cluster(torch.ones(2, self.input_dim), return_trace=True)
+        expected_loss = float(loss.detach())
+        depth = trace.entry_active_mask.float()
+        for step in trace.steps:
+            depth += step.active_mask.float()
+        expected_depth = float(depth.mean())
+
+        loss.detach().fill_(101.0)
+        trace.entry_active_mask.logical_not_()
+        trace.entry_selected_coordinates.zero_()
+        metrics = self.emit()
+        self.assertEqual(metrics["loss/auxiliary_loss"], expected_loss)
+        self.assertEqual(metrics["route/depth_mean"], expected_depth)

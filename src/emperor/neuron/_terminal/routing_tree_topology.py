@@ -5,12 +5,18 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
 from itertools import product
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from emperor.neuron._config import TerminalRoutingTreeConfig
+
+    class _CoordinateMatrix(Protocol):
+        def tolist(self) -> list[list[int]]: ...
+
 
 AxisBounds = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
 AxisSubdivision = tuple[int, int, int]
@@ -31,7 +37,7 @@ class RoutingTreeNodePlan:
     def is_leaf(self) -> bool:
         return not self.children
 
-    def walk(self):
+    def walk(self) -> Iterator[RoutingTreeNodePlan]:
         yield self
         for child in self.children:
             yield from child.walk()
@@ -53,7 +59,7 @@ class RoutingTreePlan:
             width *= level_top_k
         return width
 
-    def walk(self):
+    def walk(self) -> Iterator[RoutingTreeNodePlan]:
         yield from self.root.walk()
 
 
@@ -69,6 +75,9 @@ class RoutingTreeCompiler:
         self.coordinate_rows: tuple[tuple[int, int, int], ...] = (
             self.__snapshot_coordinate_rows(neuron_connections)
         )
+        assert routing_tree_config.depth is not None
+        assert routing_tree_config.direction_branch_counts is not None
+        assert routing_tree_config.direction_top_k is not None
         self.depth: int = int(routing_tree_config.depth.value)
         self.direction_branch_counts: tuple[int, ...] = tuple(
             routing_tree_config.direction_branch_counts
@@ -82,14 +91,8 @@ class RoutingTreeCompiler:
     def __snapshot_coordinate_rows(
         neuron_connections: Tensor,
     ) -> tuple[tuple[int, int, int], ...]:
-        detached_neuron_connections = neuron_connections.detach()
-        cpu_neuron_connections = detached_neuron_connections.cpu()
-        connection_coordinate_rows = cpu_neuron_connections.tolist()
-        integer_coordinate_rows = (
-            tuple(int(component) for component in row)
-            for row in connection_coordinate_rows
-        )
-        return tuple(integer_coordinate_rows)
+        rows = cast("_CoordinateMatrix", neuron_connections.detach().cpu()).tolist()
+        return tuple((int(x), int(y), int(z)) for x, y, z in rows)
 
     def compile(self) -> RoutingTreePlan:
         if not self.coordinate_rows:
@@ -292,7 +295,9 @@ class RoutingTreeCompiler:
     @staticmethod
     def __cell_edge_spread(cell_edges: tuple[Fraction, ...]) -> Fraction:
         average_cell_edge = sum(cell_edges, Fraction()) / 3
-        edge_spread = sum((edge - average_cell_edge) ** 2 for edge in cell_edges)
+        edge_spread = sum(
+            ((edge - average_cell_edge) ** 2 for edge in cell_edges), Fraction()
+        )
         return edge_spread
 
     def __compile_child_nodes(
@@ -305,7 +310,7 @@ class RoutingTreeCompiler:
         level: int,
     ) -> tuple[RoutingTreeNodePlan, ...]:
         candidate_child_bounds = self.__subdivide_bounds(bounds, subdivision)
-        child_node_plans = []
+        child_node_plans: list[RoutingTreeNodePlan] = []
         for candidate_bounds in candidate_child_bounds:
             child_connection_indices = self.__connection_indices_within_bounds(
                 connection_indices,
@@ -367,7 +372,7 @@ class RoutingTreeCompiler:
             interval_length,
             parts,
         )
-        subintervals = []
+        subintervals: list[tuple[int, int]] = []
         next_subinterval_start = interval_start
         for subinterval_index in range(parts):
             additional_coordinate = int(subinterval_index < longer_subinterval_count)
@@ -383,7 +388,7 @@ class RoutingTreeCompiler:
         connection_indices: tuple[int, ...],
         bounds: AxisBounds,
     ) -> tuple[int, ...]:
-        matching_connection_indices = []
+        matching_connection_indices: list[int] = []
         for connection_index in connection_indices:
             connection_coordinate = self.coordinate_rows[connection_index]
             coordinate_is_within_bounds = self.__coordinate_is_within(

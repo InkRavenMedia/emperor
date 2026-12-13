@@ -48,6 +48,7 @@ EXPECTED_EXPORTS = (
     "NeuronClusterTrace",
     "NeuronClusterTraceStep",
     "NeuronConfig",
+    "NeuronSequenceRoutingOptions",
     "Nucleus",
     "NucleusConfig",
     "Terminal",
@@ -69,6 +70,7 @@ EXPECTED_OWNERS = {
     "NeuronClusterTrace": "emperor.neuron._trace",
     "NeuronClusterTraceStep": "emperor.neuron._trace",
     "NeuronConfig": "emperor.neuron._config",
+    "NeuronSequenceRoutingOptions": "emperor.neuron._options",
     "Nucleus": "emperor.neuron._nucleus.core",
     "NucleusConfig": "emperor.neuron._config",
     "Terminal": "emperor.neuron._terminal.core",
@@ -143,6 +145,8 @@ NEURON_CONFIG_FIELDS = (
     "axons_config",
     "terminal_config",
     "coordinate_embedding_flag",
+    "sequence_residual_config",
+    "sequence_compression_config",
 )
 CLUSTER_CONFIG_FIELDS = (
     "x_axis_total_neurons",
@@ -163,6 +167,10 @@ CLUSTER_CONFIG_FIELDS = (
     "mitosis_initialization_flag",
     "halting_config",
     "neuron_config",
+    "sequence_routing_mode",
+    "sequence_preserve_positions",
+    "routing_balance_loss_weight",
+    "growth_local_maturity_flag",
 )
 TRACE_STEP_FIELDS = (
     "probabilities",
@@ -795,7 +803,7 @@ print(json.dumps({{
             pruning_threshold=2,
         ).build()
         idle_name = "neuron_5_1_1"
-        pruning_cluster.cluster[idle_name] = pruning_cluster._initialize_neuron(
+        pruning_cluster.cluster[idle_name] = pruning_cluster.initialize_neuron(
             5,
             1,
             1,

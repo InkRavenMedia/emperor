@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from torch.optim import Optimizer
+
+from emperor.neuron._optimizer_state import (
+    StateRecord,
+    is_list,
+    is_record_list,
+    is_state_record,
+)
 
 _PER_GROUP_SEQUENCE_NAMES = (
     "base_lrs",
@@ -38,14 +44,14 @@ _SUPPORTED_TORCH_SCHEDULERS = {
 @dataclass(frozen=True)
 class SchedulerGroupLoadBinding:
     scheduler: object
-    saved_state: dict[str, Any] | None
+    saved_state: StateRecord | None
     optimizer: Optimizer
 
 
 @dataclass(frozen=True)
 class _ListSnapshot:
-    original_list: list[Any]
-    original_values: tuple[Any, ...]
+    original_list: list[object]
+    original_values: tuple[object, ...]
 
     def restore(self) -> None:
         self.original_list[:] = self.original_values
@@ -53,8 +59,8 @@ class _ListSnapshot:
 
 @dataclass(frozen=True)
 class _NamespaceSnapshot:
-    namespace: dict[str, Any]
-    original_items: tuple[tuple[str, Any], ...]
+    namespace: StateRecord
+    original_items: tuple[tuple[str, object], ...]
     list_snapshots: tuple[_ListSnapshot, ...]
 
     def restore(self) -> None:
@@ -103,6 +109,24 @@ class NeuronSchedulerCheckpointReconciler:
     def __init__(self) -> None:
         self._migrations: list[_SchedulerMigration] = []
 
+    def bind_checkpoint(
+        self,
+        schedulers: list[object],
+        saved_states: list[StateRecord],
+        optimizers: list[Optimizer],
+    ) -> None:
+        if len(saved_states) != len(schedulers):
+            raise RuntimeError(
+                "Cannot safely restore Neuron optimizer schedulers: "
+                "live and saved scheduler counts differ."
+            )
+        bindings: list[SchedulerGroupLoadBinding] = []
+        for scheduler, saved in zip(schedulers, saved_states, strict=True):
+            owner = getattr(scheduler, "optimizer", None)
+            if isinstance(owner, Optimizer) and any(owner is opt for opt in optimizers):
+                bindings.append(SchedulerGroupLoadBinding(scheduler, saved, owner))
+        self.prepare_for_load(bindings)
+
     def prepare_for_load(
         self,
         bindings: list[SchedulerGroupLoadBinding],
@@ -140,6 +164,7 @@ class NeuronSchedulerCheckpointReconciler:
             _snapshot_saved_scheduler_namespaces(
                 binding.scheduler,
                 binding.saved_state,
+                len(binding.optimizer.param_groups),
                 payload_snapshots,
                 payload_snapshot_keys,
             )
@@ -244,7 +269,7 @@ def _apply_scheduler_group_removal(
     for sequence_name in _PER_GROUP_SEQUENCE_NAMES:
         scheduler_group_values = scheduler.__dict__.get(sequence_name)
         if (
-            not isinstance(scheduler_group_values, list)
+            not is_list(scheduler_group_values)
             or len(scheduler_group_values) == remaining_group_count
         ):
             continue
@@ -259,17 +284,14 @@ def _apply_scheduler_group_removal(
 
 
 def _validate_sequence_lengths(
-    namespace: dict[str, Any],
+    namespace: StateRecord,
     allowed_lengths: set[int],
     *,
     operation: str,
 ) -> None:
     for sequence_name in _PER_GROUP_SEQUENCE_NAMES:
         sequence_values = namespace.get(sequence_name)
-        if (
-            isinstance(sequence_values, list)
-            and len(sequence_values) not in allowed_lengths
-        ):
+        if is_list(sequence_values) and len(sequence_values) not in allowed_lengths:
             expected_lengths = " or ".join(
                 str(length) for length in sorted(allowed_lengths)
             )
@@ -281,28 +303,22 @@ def _validate_sequence_lengths(
 
 def _scheduler_children(
     scheduler: object,
-    saved_state: dict[str, Any] | None,
-) -> list[tuple[object, dict[str, Any] | None]]:
+    saved_state: StateRecord | None,
+) -> list[tuple[object, StateRecord | None]]:
     child_schedulers = getattr(scheduler, "_schedulers", None)
-    if not isinstance(child_schedulers, list):
-        return []
-    saved_child_states = (
-        saved_state.get("_schedulers") if saved_state is not None else None
-    )
-    if saved_child_states is not None and (
-        not isinstance(saved_child_states, list)
-        or len(saved_child_states) != len(child_schedulers)
+    if not is_list(child_schedulers):
+        child_schedulers = []
+    if saved_state is None:
+        return [(child, None) for child in child_schedulers]
+    saved_child_states = saved_state.get("_schedulers", [])
+    if not is_record_list(saved_child_states) or len(saved_child_states) != len(
+        child_schedulers
     ):
         raise RuntimeError(
             "Cannot safely restore nested Neuron optimizer schedulers: "
             "live and saved child counts differ."
         )
-    aligned_saved_child_states = (
-        saved_child_states
-        if isinstance(saved_child_states, list)
-        else [None] * len(child_schedulers)
-    )
-    return list(zip(child_schedulers, aligned_saved_child_states, strict=True))
+    return list(zip(child_schedulers, saved_child_states, strict=True))
 
 
 def _snapshot_live_scheduler_namespaces(
@@ -311,9 +327,10 @@ def _snapshot_live_scheduler_namespaces(
     snapshot_keys: set[int],
 ) -> None:
     _snapshot_object_namespace(scheduler, snapshots, snapshot_keys)
-    for namespace_value in scheduler.__dict__.values():
+    namespace: StateRecord = vars(scheduler)
+    for namespace_value in namespace.values():
         callable_values = (
-            namespace_value if isinstance(namespace_value, list) else [namespace_value]
+            namespace_value if is_list(namespace_value) else [namespace_value]
         )
         for callable_value in callable_values:
             if callable(callable_value):
@@ -336,13 +353,13 @@ def _snapshot_object_namespace(
     snapshot_keys: set[int],
 ) -> None:
     namespace = getattr(value, "__dict__", None)
-    if not isinstance(namespace, dict) or id(namespace) in snapshot_keys:
+    if not is_state_record(namespace) or id(namespace) in snapshot_keys:
         return
     _snapshot_namespace_dict(namespace, snapshots, snapshot_keys)
 
 
 def _snapshot_namespace_dict(
-    namespace: dict[str, Any],
+    namespace: StateRecord,
     snapshots: list[_NamespaceSnapshot],
     snapshot_keys: set[int],
 ) -> None:
@@ -359,7 +376,7 @@ def _snapshot_namespace_dict(
                     original_values=tuple(list_value),
                 )
                 for list_value in namespace.values()
-                if isinstance(list_value, list)
+                if is_list(list_value)
             ),
         )
     )
@@ -367,11 +384,24 @@ def _snapshot_namespace_dict(
 
 def _snapshot_saved_scheduler_namespaces(
     scheduler: object,
-    saved_state: dict[str, Any] | None,
+    saved_state: StateRecord | None,
+    group_count: int,
     snapshots: list[_NamespaceSnapshot],
     snapshot_keys: set[int],
 ) -> None:
     if saved_state is not None:
+        for name in _PER_GROUP_SEQUENCE_NAMES:
+            if is_list(vars(scheduler).get(name)) and not is_list(
+                saved_state.get(name)
+            ):
+                raise RuntimeError(
+                    f"Cannot safely restore a Neuron optimizer scheduler: invalid {name}."
+                )
+        _validate_sequence_lengths(
+            saved_state,
+            {group_count},
+            operation="restore a Neuron optimizer scheduler",
+        )
         _snapshot_namespace_dict(saved_state, snapshots, snapshot_keys)
     for child_scheduler, child_state in _scheduler_children(
         scheduler,
@@ -380,6 +410,7 @@ def _snapshot_saved_scheduler_namespaces(
         _snapshot_saved_scheduler_namespaces(
             child_scheduler,
             child_state,
+            group_count,
             snapshots,
             snapshot_keys,
         )

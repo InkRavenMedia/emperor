@@ -24,9 +24,9 @@ class TestNeuronClusterInitialization(NeuronTestCase):
                 initialization_events.append(("buffer", name, persistent))
                 return super().register_buffer(name, tensor, persistent=persistent)
 
-            def _initialize_neuron(self, x, y, z, runtime_template=None):
+            def initialize_neuron(self, x, y, z, runtime_template=None):
                 initialization_events.append(("neuron", x, y, z))
-                return super()._initialize_neuron(x, y, z, runtime_template)
+                return super().initialize_neuron(x, y, z, runtime_template)
 
             def __setattr__(self, name, value):
                 if name in ("cluster", "entry_sampler", "halting_model"):
@@ -101,11 +101,11 @@ class TestNeuronClusterInitialization(NeuronTestCase):
                 )
                 expected_events.extend(
                     (
-                        ("load_hook", "pre", "_reconcile_cluster_with_state_dict"),
+                        ("load_hook", "pre", "reconcile_cluster_with_state_dict"),
                         (
                             "load_hook",
                             "post",
-                            "_mark_growth_counters_global_after_load",
+                            "mark_loaded_counters_global",
                         ),
                     )
                 )
@@ -127,8 +127,8 @@ class TestNeuronClusterInitialization(NeuronTestCase):
                     model.entry_coordinates,
                     torch.tensor([[2, 1, 2], [2, 2, 2], [3, 1, 2], [3, 2, 2]]),
                 )
-                self.assertFalse(model._growth_counters_are_global)
-                self.assertEqual(model._checkpoint_removed_parameter_ids, set())
+                self.assertFalse(model.growth_counters_are_global)
+                self.assertEqual(model.checkpoint_removed_parameter_ids, set())
                 self.assertEqual(len(model._load_state_dict_pre_hooks), 1)
                 self.assertEqual(len(model._load_state_dict_post_hooks), 1)
 
@@ -144,7 +144,7 @@ class TestNeuronClusterInitialization(NeuronTestCase):
 
         with (
             patch.object(NeuronCluster, "register_buffer") as register_buffer,
-            patch.object(NeuronCluster, "_initialize_neuron") as initialize_neuron,
+            patch.object(NeuronCluster, "initialize_neuron") as initialize_neuron,
             patch.object(
                 NeuronCluster, "register_load_state_dict_pre_hook"
             ) as pre_hook,

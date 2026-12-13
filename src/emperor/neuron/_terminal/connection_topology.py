@@ -15,6 +15,10 @@ class TargetCoordinateBuilder:
     """Build the ordered absolute target coordinates for one Terminal."""
 
     def __init__(self, cfg: "TerminalConfig") -> None:
+        assert cfg.connection_shape is not None
+        assert cfg.x_axis_position is not None and cfg.y_axis_position is not None
+        assert cfg.z_axis_position is not None
+        assert cfg.xy_axis_range is not None and cfg.z_axis_range is not None
         self.connection_shape: TerminalConnectionShapeOptions = cfg.connection_shape
         self.x_axis_position: int = cfg.x_axis_position
         self.y_axis_position: int = cfg.y_axis_position
@@ -197,7 +201,7 @@ class TargetCoordinateBuilder:
     def __xy_diagonal_offsets(self) -> list[tuple[int, int, int]]:
         first_xy_diagonal_delta = -self.xy_axis_range
         xy_diagonal_delta_after_last = self.xy_axis_range + 1
-        diagonal_offsets = []
+        diagonal_offsets: list[tuple[int, int, int]] = []
         for delta in range(
             first_xy_diagonal_delta,
             xy_diagonal_delta_after_last,
@@ -216,7 +220,7 @@ class TargetCoordinateBuilder:
         first_yz_diagonal_step = -steps_from_center_to_yz_extent
         yz_diagonal_step_after_last = steps_from_center_to_yz_extent + 1
 
-        diagonal_offsets = []
+        diagonal_offsets: list[tuple[int, int, int]] = []
         for step_multiplier in range(
             first_yz_diagonal_step,
             yz_diagonal_step_after_last,

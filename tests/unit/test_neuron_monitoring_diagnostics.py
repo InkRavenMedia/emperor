@@ -4,7 +4,7 @@ from dataclasses import replace
 import torch
 
 from emperor.neuron import NeuronClusterConfig
-from emperor.neuron._monitoring.diagnostics import _NeuronDiagnostics
+from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
 from unit.test_neuron import NeuronTestCase
 
 
@@ -41,7 +41,7 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
                 trace.entry_selected_coordinates[0], trace.entry_selected_coordinates[1]
             )
         )
-        metrics = _NeuronDiagnostics.calculate_entry_routing(trace)
+        metrics = NeuronDiagnostics.calculate_entry_routing(trace)
         torch.testing.assert_close(metrics.mean_entropy, torch.zeros(()))
         torch.testing.assert_close(metrics.marginal_entropy, torch.tensor(2.0).log())
         torch.testing.assert_close(metrics.coefficient_of_variation, torch.zeros(()))
@@ -60,7 +60,7 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
         )
         _, _, trace = cluster(torch.ones(2, self.input_dim), return_trace=True)
 
-        metrics = _NeuronDiagnostics.calculate_entry_routing(trace)
+        metrics = NeuronDiagnostics.calculate_entry_routing(trace)
 
         self.assertIsNotNone(metrics)
         self.assertEqual(float(metrics.coefficient_of_variation), 0.0)
@@ -70,7 +70,7 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
         trace = self.entry_trace(
             torch.tensor([[2.0, 0.0, 0.0, 0.0], [3.0, 0.0, 0.0, 0.0]])
         )
-        metrics = _NeuronDiagnostics.calculate_entry_routing(trace)
+        metrics = NeuronDiagnostics.calculate_entry_routing(trace)
         torch.testing.assert_close(metrics.marginal_entropy, torch.zeros(()))
         torch.testing.assert_close(metrics.coefficient_of_variation, torch.ones(()))
 
@@ -78,7 +78,7 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
         trace = self.entry_trace(
             torch.tensor([[2.0, 0.0, 0.0, 0.0], [-2.0, 0.0, 0.0, 0.0]]), top_k=2
         )
-        metrics = _NeuronDiagnostics.calculate_entry_routing(trace)
+        metrics = NeuronDiagnostics.calculate_entry_routing(trace)
         torch.testing.assert_close(metrics.marginal_entropy, torch.tensor(2.0).log())
         torch.testing.assert_close(metrics.coefficient_of_variation, torch.zeros(()))
         normalized = trace.entry_probabilities / trace.entry_probabilities.sum(
@@ -91,7 +91,7 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
             entry_probabilities=trace.entry_probabilities.flip(-1),
             entry_selected_coordinates=trace.entry_selected_coordinates.flip(-2),
         )
-        reordered_metrics = _NeuronDiagnostics.calculate_entry_routing(reordered)
+        reordered_metrics = NeuronDiagnostics.calculate_entry_routing(reordered)
         for name in metrics.__dataclass_fields__:
             torch.testing.assert_close(
                 getattr(metrics, name), getattr(reordered_metrics, name)
@@ -102,19 +102,19 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
         repeated = replace(
             trace, entry_selected_coordinates=trace.entry_coordinates[0].expand(2, 2, 3)
         )
-        metrics = _NeuronDiagnostics.calculate_entry_routing(repeated)
+        metrics = NeuronDiagnostics.calculate_entry_routing(repeated)
         torch.testing.assert_close(metrics.marginal_entropy, torch.zeros(()))
         torch.testing.assert_close(metrics.coefficient_of_variation, torch.ones(()))
         zero_mass = replace(
             trace, entry_probabilities=torch.zeros_like(trace.entry_probabilities)
         )
-        zero_metrics = _NeuronDiagnostics.calculate_entry_routing(zero_mass)
+        zero_metrics = NeuronDiagnostics.calculate_entry_routing(zero_mass)
         for name in zero_metrics.__dataclass_fields__:
             torch.testing.assert_close(getattr(zero_metrics, name), torch.zeros(()))
 
     def test_empty_observations_have_no_entry_metrics(self):
         trace = self.entry_trace(torch.empty(0, self.input_dim))
-        self.assertIsNone(_NeuronDiagnostics.calculate_entry_routing(trace))
+        self.assertIsNone(NeuronDiagnostics.calculate_entry_routing(trace))
 
 
 if __name__ == "__main__":

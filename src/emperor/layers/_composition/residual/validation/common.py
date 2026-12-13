@@ -38,10 +38,10 @@ class ResidualConnectionValidator(
                 f"{type(config).__name__} builds {expected_owner.__name__}, not "
                 f"{type(model).__name__}."
             )
-        cls._validate_config(config)
+        cls.validate_config(config)
 
     @classmethod
-    def _validate_config(cls, config: ResidualConfig) -> None:
+    def validate_config(cls, config: ResidualConfig) -> None:
         from emperor.layers._composition.residual.config import (
             WeightedBlendResidualConfig,
             WeightedResidualConfig,

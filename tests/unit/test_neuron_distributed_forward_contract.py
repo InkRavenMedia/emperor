@@ -79,7 +79,7 @@ def _distributed_forward_worker(
         torch.testing.assert_close(output, expected_pre_growth_output)
         torch.testing.assert_close(auxiliary_loss, torch.tensor(0.0))
         assert sorted(model.cluster) == ["neuron_1_1_1", "neuron_2_1_1"]
-        assert model._growth_counters_are_global
+        assert model.growth_counters_are_global
         assert int(model.cluster["neuron_1_1_1"].batch_counter) == 0
         assert int(model.cluster["neuron_2_1_1"].batch_counter) == 0
 

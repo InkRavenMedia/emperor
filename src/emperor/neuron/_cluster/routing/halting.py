@@ -1,7 +1,7 @@
 """Mask-aware adapter for Neuron's finished halting lifecycle."""
 
 import copy
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Protocol, cast, get_args
 
 import torch
 from torch import Tensor
@@ -12,13 +12,21 @@ if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase
 
 
-class _NeuronHaltingLifecycle:
+class _RouteFields(Protocol):
+    """Row-aligned fields recorded by the cluster for subsequent sparse updates."""
+
+    raw_hidden: Tensor
+    step_count: Tensor
+    accumulated_ponder_cost: Tensor
+
+
+class NeuronHaltingLifecycle:
     """Advance only computed route rows through a shared halting strategy."""
 
     @classmethod
     def update(
         cls,
-        halting_model: "HaltingBase | None",
+        halting_model: "HaltingBase[HaltingStateBase] | None",
         previous_state: "HaltingStateBase | None",
         current_hidden: Tensor,
         weighted_candidate: Tensor,
@@ -119,7 +127,7 @@ class _NeuronHaltingLifecycle:
         return updated_state
 
     @staticmethod
-    def __is_row_aligned_tensor(value: Any, update_mask: Tensor) -> bool:
+    def __is_row_aligned_tensor(value: object, update_mask: Tensor) -> bool:
         return (
             isinstance(value, Tensor)
             and value.dim() >= 1
@@ -127,7 +135,7 @@ class _NeuronHaltingLifecycle:
         )
 
     @staticmethod
-    def __is_optional_tensor_field(state: Any, attribute_name: str) -> bool:
+    def __is_optional_tensor_field(state: object, attribute_name: str) -> bool:
         for state_type in type(state).__mro__:
             annotation = getattr(state_type, "__annotations__", {}).get(attribute_name)
             annotation_members = get_args(annotation)
@@ -165,16 +173,13 @@ class _NeuronHaltingLifecycle:
         halting_state.valid_mask = advanced_mask
         halting_state.advanced_mask = advanced_mask
 
-        previous_raw_hidden = (
-            previous_state.raw_hidden
-            if previous_state is not None and hasattr(previous_state, "raw_hidden")
-            else halting_input
-        )
-        halting_state.raw_hidden = torch.where(
+        previous_raw_hidden = getattr(previous_state, "raw_hidden", halting_input)
+        raw_hidden = torch.where(
             update_mask.unsqueeze(-1),
             halting_input,
             previous_raw_hidden,
         )
+        cast(_RouteFields, halting_state).raw_hidden = raw_hidden
 
     @staticmethod
     def __record_continuation_probability(
@@ -182,10 +187,9 @@ class _NeuronHaltingLifecycle:
         halting_input: Tensor,
         update_mask: Tensor,
     ) -> None:
-        if hasattr(halting_state, "log_continuation"):
-            halting_state.continuation_probability = (
-                halting_state.log_continuation.exp()
-            )
+        log_continuation = getattr(halting_state, "log_continuation", None)
+        if isinstance(log_continuation, Tensor):
+            halting_state.continuation_probability = log_continuation.exp()
         elif not hasattr(halting_state, "continuation_probability"):
             halting_state.continuation_probability = update_mask.to(halting_input.dtype)
 
@@ -195,8 +199,8 @@ class _NeuronHaltingLifecycle:
         previous_state: "HaltingStateBase | None",
         update_mask: Tensor,
     ) -> None:
-        if hasattr(halting_state, "step_count"):
-            step_count = halting_state.step_count
+        step_count = getattr(halting_state, "step_count", None)
+        if step_count is not None:
             if not isinstance(step_count, Tensor) or step_count.dim() == 0:
                 step_count = torch.full(
                     update_mask.shape,
@@ -204,7 +208,7 @@ class _NeuronHaltingLifecycle:
                     dtype=torch.long,
                     device=update_mask.device,
                 )
-            halting_state.step_count = step_count
+            cast(_RouteFields, halting_state).step_count = step_count
             halting_state.step_indices = step_count
         else:
             previous_step_indices = (
@@ -233,14 +237,13 @@ class _NeuronHaltingLifecycle:
             isinstance(accumulated_ponder_cost, Tensor)
             and accumulated_ponder_cost.dim() == 0
         ):
-            halting_state.accumulated_ponder_cost = accumulated_ponder_cost.expand(
-                update_mask.shape
-            ).clone()
+            expanded = accumulated_ponder_cost.expand(update_mask.shape).clone()
+            cast(_RouteFields, halting_state).accumulated_ponder_cost = expanded
 
     @classmethod
     def finalize(
         cls,
-        halting_model: "HaltingBase",
+        halting_model: "HaltingBase[HaltingStateBase]",
         halting_state: "HaltingStateBase",
         current_hidden: Tensor,
         beam_path_probabilities: Tensor | None,
@@ -289,7 +292,7 @@ class _NeuronHaltingLifecycle:
 
     @staticmethod
     def halt_mask(halting_state: "HaltingStateBase | None") -> Tensor | None:
-        if halting_state is None:
+        if halting_state is None or halting_state.halt_mask is None:
             return None
         halt_mask = halting_state.halt_mask.bool()
         if halt_mask.dim() == 1:
@@ -330,11 +333,7 @@ class _NeuronHaltingLifecycle:
                     attribute_value.index_select(0, row_indices),
                 )
         if usable_mask is not None:
-            for attribute_name in ("valid_mask", "advanced_mask"):
-                if hasattr(gathered_state, attribute_name):
-                    setattr(
-                        gathered_state,
-                        attribute_name,
-                        getattr(gathered_state, attribute_name) & usable_mask,
-                    )
+            # Every advanced route owns both masks, populated by the lifecycle.
+            gathered_state.valid_mask = gathered_state.valid_mask & usable_mask
+            gathered_state.advanced_mask = gathered_state.advanced_mask & usable_mask
         return gathered_state

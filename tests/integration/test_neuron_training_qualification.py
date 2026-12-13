@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
 from model_packages.test_neuron_precision import _build_model
-from model_packages.test_neuron_terminal_routing_tree_runtime import PACKAGE_BUILDERS
+from model_packages.test_neuron_terminal_routing_tree_runtime import CLUSTER_PACKAGES
 from unit import test_neuron as fixtures
 
 
@@ -37,7 +37,7 @@ class _QualificationModule(LightningModule):
         ).build()
         self.prune = prune
         if prune:
-            self.cluster.cluster["neuron_2_1_1"] = self.cluster._initialize_neuron(
+            self.cluster.cluster["neuron_2_1_1"] = self.cluster.initialize_neuron(
                 2, 1, 1
             )
         self.optimizer_name = optimizer_name
@@ -289,11 +289,10 @@ class _EmptyPeerBatch(Callback):
 
 
 @pytest.mark.training
-@pytest.mark.parametrize("package,builder_name", PACKAGE_BUILDERS)
-def test_real_packages_train_with_empty_gloo_peer(tmp_path, package, builder_name):
+@pytest.mark.parametrize("package", CLUSTER_PACKAGES)
+def test_real_packages_train_with_empty_gloo_peer(tmp_path, package):
     model = _build_model(
         package,
-        builder_name,
         2,
         2,
         cluster_x_axis_total_neurons=2,

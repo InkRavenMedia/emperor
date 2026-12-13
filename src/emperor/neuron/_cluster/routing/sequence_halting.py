@@ -7,19 +7,18 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from emperor.halting import (
+    HaltingBase,
     HaltingHiddenStateModeOptions,
     HaltingStateBase,
-    SoftHalting,
     SoftHaltingState,
-    StickBreaking,
     StickBreakingState,
 )
-from emperor.neuron._cluster.routing.halting import _NeuronHaltingLifecycle
+from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 
 
 class SequenceHalting:
-    def __init__(self, model: StickBreaking | SoftHalting | None):
+    def __init__(self, model: HaltingBase[HaltingStateBase] | None) -> None:
         self.model = model
         self.state: HaltingStateBase | None = None
         self.accumulated: Tensor | None = None
@@ -27,7 +26,7 @@ class SequenceHalting:
         self._soft_output: Tensor | None = None
 
     def gather_rows(self, parents: Tensor, usable: Tensor) -> None:
-        self.state = _NeuronHaltingLifecycle.gather_state_rows(
+        self.state = NeuronHaltingLifecycle.gather_state_rows(
             self.state, parents, usable
         )
         if self.accumulated is not None:
@@ -42,7 +41,7 @@ class SequenceHalting:
             return tokens
         summary = tokens.summary()
         previous = self.state
-        self.state, _ = _NeuronHaltingLifecycle.update(
+        self.state, _ = NeuronHaltingLifecycle.update(
             self.model, previous, summary, summary, active
         )
         if isinstance(self.state, SoftHaltingState):
@@ -104,7 +103,7 @@ class SequenceHalting:
         return tokens
 
     def halt_mask(self, tokens: SequenceTokens) -> Tensor:
-        return _NeuronHaltingLifecycle.halt_mask_tensor(
+        return NeuronHaltingLifecycle.halt_mask_tensor(
             self.state, tokens.hidden.size(0), tokens.hidden.device
         )
 
@@ -118,7 +117,7 @@ class SequenceHalting:
         if self.state is None:
             return tokens, None
         assert self.model is not None
-        _, ponder = _NeuronHaltingLifecycle.finalize(
+        _, ponder = NeuronHaltingLifecycle.finalize(
             self.model, self.state, raw.summary(), beam_path_probabilities
         )
         if isinstance(self.state, SoftHaltingState):
@@ -129,6 +128,7 @@ class SequenceHalting:
         remaining = (1 - self.state.accumulated_halt_probabilities).masked_fill(
             self.state.halt_mask, 0
         )
+        assert self.accumulated is not None
         hidden = self.accumulated + remaining[:, None, None] * raw.hidden
         hidden = tokens.hidden.where(escaped[:, None, None], hidden)
         return replace(tokens, hidden=hidden), ponder

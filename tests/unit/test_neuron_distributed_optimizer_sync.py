@@ -16,7 +16,7 @@ from torch import nn
 from torch.nn.parallel import DistributedDataParallel
 
 from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
-from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
+from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.neuron._distributed_gradients import (
     _average_gradient,
     average_post_wrap_gradients,
@@ -39,7 +39,7 @@ class _DistributedAtrophyHistoryProbe(nn.Module):
         super().__init__()
         self.cluster = config.build()
         self.grown_name = "neuron_5_1_1"
-        self.cluster.cluster[self.grown_name] = self.cluster._initialize_neuron(
+        self.cluster.cluster[self.grown_name] = self.cluster.initialize_neuron(
             5,
             1,
             1,
@@ -50,7 +50,7 @@ class _DistributedAtrophyHistoryProbe(nn.Module):
         used_on_this_rank = (
             self.forward_index == 0 and torch.distributed.get_rank() == 1
         )
-        forward_context = _NeuronClusterForwardContext(
+        forward_context = NeuronClusterForwardContext(
             called_neuron_names=({self.grown_name} if used_on_this_rank else set())
         )
         self.cluster._NeuronCluster__plasticity.check_neuron_atrophy(forward_context)
@@ -68,15 +68,13 @@ class _DistributedGrowthHistoryProbe(nn.Module):
         self.forward_index = 0
 
     def forward(self, input_tensor: torch.Tensor) -> torch.Tensor:
-        baseline = (
-            self.cluster._NeuronCluster__plasticity.capture_growth_counter_baseline()
-        )
+        baseline = self.cluster._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
         contributes_this_forward = (
             self.forward_index > 0 or torch.distributed.get_rank() == 1
         )
         if contributes_this_forward:
             self.cluster.cluster[self.parent_name].batch_counter += 1
-        forward_context = _NeuronClusterForwardContext(
+        forward_context = NeuronClusterForwardContext(
             called_neuron_names={self.parent_name}
         )
         self.cluster._NeuronCluster__plasticity.check_neuron_growth(
@@ -744,7 +742,7 @@ def _distributed_pruning_optimizer_worker(
         module = _DistributedGrowingModule(config)
         cluster = module.cluster
         pruned_name = "neuron_2_1_1"
-        cluster.cluster[pruned_name] = cluster._initialize_neuron(2, 1, 1)
+        cluster.cluster[pruned_name] = cluster.initialize_neuron(2, 1, 1)
         pruned_parameters = tuple(cluster.cluster[pruned_name].parameters())
         pruned_parameter_ids = {id(parameter) for parameter in pruned_parameters}
         strategy = DDPStrategy()

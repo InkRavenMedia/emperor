@@ -42,7 +42,7 @@ class AttentionResidualValidator(ResidualConnectionValidator):
         )
 
     @classmethod
-    def _validate_config(cls, config: object) -> None:
+    def validate_config(cls, config: object) -> None:
         cls.validate_required_fields(config)
         cls.validate_field_types(config)
         cls.validate_positive_integer(config.residual_dim, name="residual_dim")
