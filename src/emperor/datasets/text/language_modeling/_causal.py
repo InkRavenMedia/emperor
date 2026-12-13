@@ -8,11 +8,8 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import (
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
 )
 from emperor.datasets.text._rows import RowProvider
 
@@ -41,7 +38,7 @@ class CausalLanguageModeling(DataModule, ABC):
         self.sequence_length = sequence_length
         self.drop_last = drop_last
         self.seed = None if seed is None else int(seed)
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.vocab: Vocabulary | None = None
 
     @abstractmethod
@@ -67,7 +64,7 @@ class CausalLanguageModeling(DataModule, ABC):
 
     def _build_vocab(self) -> Vocabulary:
         if self.vocab is None:
-            self.vocab = build_vocabulary(
+            self.vocab = Vocabulary.from_tokens(
                 (self.tokenizer(text) for text in self._dataset("train")),
                 specials=["<unk>"],
                 max_tokens=self._vocabulary_limit,
@@ -105,10 +102,8 @@ class CausalLanguageModeling(DataModule, ABC):
         return self._loader(self.test, train=False)
 
     def _loader(self, data: TensorDataset, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             data,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
             seed=self.seed,
             drop_last=self.drop_last,

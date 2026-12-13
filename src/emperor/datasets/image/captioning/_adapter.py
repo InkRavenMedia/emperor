@@ -9,17 +9,13 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import (
     Tokenizer,
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
-    encode_text,
 )
 from emperor.datasets.image._transforms import (
+    ImageNetNormalization,
     ImageTransform,
-    normalized_image_transform,
 )
 
 
@@ -55,7 +51,7 @@ class _CaptionDataset(Dataset[tuple[Tensor, Tensor]]):
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor]:
         image, captions = self.source[index]
         caption = random.choice(captions) if self.train else captions[0]
-        return image, encode_text(caption, self.tokenizer, self.vocab, self.length)
+        return image, self.vocab.encode_text(caption, self.tokenizer, self.length)
 
 
 class CaptionAdapter(DataModule, ABC):
@@ -82,7 +78,7 @@ class CaptionAdapter(DataModule, ABC):
         self.resize = resize
         self.train_ann_file = train_ann_file
         self.val_ann_file = val_ann_file
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.vocab: Vocabulary | None = None
         self._validation_vocab = False
 
@@ -94,7 +90,7 @@ class CaptionAdapter(DataModule, ABC):
         """Open this provider's split and annotation file."""
 
     def _setup_fit(self) -> None:
-        transform = normalized_image_transform(self.resize)
+        transform = ImageNetNormalization.resized(self.resize)
         training = self._source(True, transform)
         validation = self._source(False, transform)
         vocab = self._build_vocab(training, train=True)
@@ -106,7 +102,7 @@ class CaptionAdapter(DataModule, ABC):
         )
 
     def _setup_validate(self) -> None:
-        validation = self._source(False, normalized_image_transform(self.resize))
+        validation = self._source(False, ImageNetNormalization.resized(self.resize))
         vocab = self._build_vocab(validation)
         self.val = _CaptionDataset(
             validation, self.tokenizer, vocab, self.sequence_length, train=False
@@ -120,7 +116,7 @@ class CaptionAdapter(DataModule, ABC):
             for index in range(len(source))
             for caption in source[index][1]
         )
-        self.vocab = build_vocabulary(
+        self.vocab = Vocabulary.from_tokens(
             sequences, specials=("<unk>", "<pad>", "<bos>", "<eos>")
         )
         self._validation_vocab = not train
@@ -128,10 +124,8 @@ class CaptionAdapter(DataModule, ABC):
         return self.vocab
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

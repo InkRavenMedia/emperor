@@ -9,14 +9,11 @@ from torch.utils.data import DataLoader, TensorDataset
 from emperor.datasets._base import DataModule
 from emperor.datasets._vocabulary import (
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
 )
 from emperor.datasets.text._bert_vocabulary import (
     BERT_SPECIAL_TOKENS,
     BERT_UNK_TOKEN,
     BertSpecialTokenIds,
-    get_bert_special_token_ids,
 )
 from emperor.datasets.text._corpus import (
     CorpusSource,
@@ -30,7 +27,7 @@ from emperor.datasets.text.masked_language_modeling._collation import (
     MaskedLanguageModelingCollator,
 )
 from emperor.datasets.text.masked_language_modeling._windows import (
-    build_mlm_token_windows,
+    MaskedTokenWindows,
 )
 
 
@@ -68,7 +65,7 @@ class _TorchTextMaskedLanguageModeling(DataModule):
         self.sequence_length = sequence_length
         self.mlm_probability = mlm_probability
         self.drop_last = drop_last
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.vocab: Vocabulary | None = None
         self.special_token_ids: BertSpecialTokenIds | None = None
         self.seed = seed
@@ -120,12 +117,12 @@ class _TorchTextMaskedLanguageModeling(DataModule):
     def _build_vocab(self) -> None:
         if self.vocab is not None:
             return
-        vocab = build_vocabulary(
+        vocab = Vocabulary.from_tokens(
             [self._tokens(self.train_split)],
             specials=BERT_SPECIAL_TOKENS,
             unknown_token=BERT_UNK_TOKEN,
         )
-        special_ids = get_bert_special_token_ids(vocab)
+        special_ids = BertSpecialTokenIds.from_vocabulary(vocab)
         self.vocab = vocab
         self.special_token_ids = special_ids
         self._resolve_metadata(
@@ -138,12 +135,11 @@ class _TorchTextMaskedLanguageModeling(DataModule):
         if self.vocab is None or self.special_token_ids is None:
             raise RuntimeError("Vocabulary must be built before the dataset.")
         tokens = self.vocab(words)
-        windows = build_mlm_token_windows(
-            tokens,
+        windows = MaskedTokenWindows(
             sequence_length=self.sequence_length,
             special_token_ids=self.special_token_ids,
             add_special_tokens=True,
-        )
+        ).pack(tokens)
         return TensorDataset(windows)
 
     def get_dataloader(self, train: bool) -> DataLoader[tuple[Tensor, ...]]:

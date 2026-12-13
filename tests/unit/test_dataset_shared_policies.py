@@ -1,27 +1,25 @@
+from unittest.mock import patch
+
 import pytest
 import torch
 from torch.utils.data import TensorDataset
 
-from emperor.datasets._loading import standard_loader
-from emperor.datasets._vocabulary import basic_english_tokenizer, build_vocabulary
+from emperor.datasets._base import DataModule
+from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.image.classification import Mnist
 
 
-def test_grayscale_visualization_keeps_batch_and_both_spatial_axes(monkeypatch):
-    captured = []
-    monkeypatch.setattr(
-        "emperor.datasets._base.show_images",
-        lambda images, *args, **kwargs: captured.append(images),
-    )
+def test_grayscale_visualization_keeps_batch_and_both_spatial_axes():
     images = torch.arange(24).reshape(2, 1, 3, 4)
-    Mnist(batch_size=2).visualize((images, torch.tensor([2, 3])))
-    torch.testing.assert_close(captured[0], images[:, 0])
+    with patch("emperor.datasets._base.ImageGrid.show", autospec=True) as render:
+        Mnist(batch_size=2).visualize((images, torch.tensor([2, 3])))
+    torch.testing.assert_close(render.call_args.args[1], images[:, 0])
 
 
 def test_real_vocabulary_preserves_frequency_ties_and_capped_unknowns():
-    tokenize = basic_english_tokenizer()
+    tokenize = Vocabulary.basic_english_tokenizer()
     texts = ("Blue red red", "green red yellow")
-    vocab = build_vocabulary(
+    vocab = Vocabulary.from_tokens(
         (tokenize(text) for text in texts), specials=("<unk>", "<pad>"), max_tokens=4
     )
     assert vocab.get_stoi() == {"<unk>": 0, "<pad>": 1, "red": 2, "blue": 3}
@@ -32,30 +30,37 @@ def test_real_vocabulary_preserves_frequency_ties_and_capped_unknowns():
 
 def test_vocabulary_cannot_lose_or_duplicate_specials():
     with pytest.raises(ValueError, match="unique"):
-        build_vocabulary([], specials=["<unk>", "<unk>"])
+        Vocabulary.from_tokens([], specials=["<unk>", "<unk>"])
     with pytest.raises(ValueError, match="unknown"):
-        build_vocabulary([], specials=["<pad>"])
+        Vocabulary.from_tokens([], specials=["<pad>"])
     with pytest.raises(ValueError, match="accommodate"):
-        build_vocabulary([], specials=["<unk>", "<pad>"], max_tokens=1)
-    vocab = build_vocabulary(
+        Vocabulary.from_tokens([], specials=["<unk>", "<pad>"], max_tokens=1)
+    vocab = Vocabulary.from_tokens(
         [["a"]], specials=["[PAD]", "[UNK]"], unknown_token="[UNK]", max_tokens=2
     )
     assert vocab(["[PAD]", "a", "missing"]) == [0, 1, 1]
 
 
+@pytest.fixture
+def module() -> DataModule:
+    data = DataModule(num_workers=0)
+    data.batch_size = 4
+    return data
+
+
 @pytest.mark.parametrize("size", [0, 1, 3, 4, 5])
-def test_evaluation_keeps_every_row_in_source_order(size):
+def test_evaluation_keeps_every_row_in_source_order(module: DataModule, size: int):
     data = TensorDataset(torch.arange(size))
-    loader = standard_loader(data, batch_size=4, num_workers=0, train=False)
+    loader = module.standard_loader(data, train=False)
     assert [sample.item() for (batch,) in loader for sample in batch] == list(
         range(size)
     )
 
 
-def test_explicit_zero_seed_repeats_shuffled_training_batches():
+def test_explicit_zero_seed_repeats_shuffled_training_batches(module: DataModule):
     def order():
         data = TensorDataset(torch.arange(13))
-        loader = standard_loader(data, batch_size=4, num_workers=0, train=True, seed=0)
+        loader = module.standard_loader(data, train=True, seed=0)
         return torch.cat([batch for (batch,) in loader])
 
     first = order()
@@ -63,10 +68,8 @@ def test_explicit_zero_seed_repeats_shuffled_training_batches():
     torch.testing.assert_close(first, order())
 
 
-def test_empty_training_has_no_batches():
-    loader = standard_loader(
-        TensorDataset(torch.empty(0)), batch_size=4, num_workers=0, train=True
-    )
+def test_empty_training_has_no_batches(module: DataModule):
+    loader = module.standard_loader(TensorDataset(torch.empty(0)), train=True)
     assert loader.drop_last
     assert list(loader) == []
 

@@ -7,10 +7,9 @@ from emperor.datasets.image._spatial import (
     CocoAnnotation,
     CocoSource,
     SpatialDataModule,
-    coco_label_ids,
     datasets,
 )
-from emperor.datasets.image._transforms import normalized_image_transform
+from emperor.datasets.image._transforms import ImageNetNormalization
 
 from ._geometry import Segmentation, SegmentationGeometry
 
@@ -19,7 +18,7 @@ class _SegmentationDataset(Dataset[Segmentation]):
     def __init__(self, dataset: CocoSource, geometry: SegmentationGeometry) -> None:
         self.dataset = dataset
         self.geometry = geometry
-        self.cat_id_to_label = coco_label_ids(dataset)
+        self.cat_id_to_label = SpatialDataModule.coco_label_ids(dataset)
 
     def __len__(self) -> int:
         return len(self.dataset)
@@ -87,5 +86,5 @@ class CocoSegmentation(SpatialDataModule[Segmentation]):
             annFile=self.train_ann_file if train else self.val_ann_file,
         )
         return _SegmentationDataset(
-            source, SegmentationGeometry(normalized_image_transform(self.resize))
+            source, SegmentationGeometry(ImageNetNormalization.resized(self.resize))
         )

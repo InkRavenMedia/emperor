@@ -15,7 +15,6 @@ from emperor.datasets.image.classification import (
     JointImageBatch,
     MixedImageClassificationExtended,
     MixedImagePretrainingExtended,
-    mixed_image_class_targets,
 )
 from emperor.datasets.text.bert_pretraining import (
     BertMaskedWordBatch,
@@ -211,7 +210,9 @@ class DatasetMetadataContractTests(unittest.TestCase):
             images, sources, labels = batch
             self.assertEqual(images.shape, (BATCH_SIZE, 3, 32, 32))
             self.assertTrue(torch.isfinite(images).all())
-            targets = mixed_image_class_targets(sources, labels)
+            assert isinstance(sources, torch.Tensor)
+            assert isinstance(labels, torch.Tensor)
+            targets = MixedImagePretrainingExtended.class_targets(sources, labels)
             self.assertEqual(targets.shape, (BATCH_SIZE,))
             torch.testing.assert_close(targets == -1, sources == 6)
             self.assertTrue((targets < MIXED_IMAGE_CLASS_COUNT).all())

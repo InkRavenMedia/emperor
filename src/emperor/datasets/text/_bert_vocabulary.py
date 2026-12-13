@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -26,6 +28,30 @@ class BertSpecialTokenIds:
     sep: int
     mask: int
 
+    @classmethod
+    def from_vocabulary(
+        cls,
+        vocab: Mapping[str, int] | _IndexedVocabulary | _WordPieceVocabulary,
+    ) -> BertSpecialTokenIds:
+        if isinstance(vocab, _IndexedVocabulary):
+            token_to_index = vocab.get_stoi()
+        elif isinstance(vocab, _WordPieceVocabulary):
+            token_to_index = vocab.get_vocab()
+        else:
+            token_to_index = vocab
+        missing = [
+            token for token in BERT_SPECIAL_TOKENS if token not in token_to_index
+        ]
+        if missing:
+            raise KeyError(f"Missing BERT special tokens in vocabulary: {missing}")
+        return cls(
+            pad=int(token_to_index[BERT_PAD_TOKEN]),
+            unk=int(token_to_index[BERT_UNK_TOKEN]),
+            cls=int(token_to_index[BERT_CLS_TOKEN]),
+            sep=int(token_to_index[BERT_SEP_TOKEN]),
+            mask=int(token_to_index[BERT_MASK_TOKEN]),
+        )
+
     def values(self) -> tuple[int, int, int, int, int]:
         return self.pad, self.unk, self.cls, self.sep, self.mask
 
@@ -42,24 +68,3 @@ class _WordPieceVocabulary(Protocol):
     @abstractmethod
     def get_vocab(self) -> Mapping[str, int]:
         """Map WordPiece strings to their IDs."""
-
-
-def get_bert_special_token_ids(
-    vocab: Mapping[str, int] | _IndexedVocabulary | _WordPieceVocabulary,
-) -> BertSpecialTokenIds:
-    if isinstance(vocab, _IndexedVocabulary):
-        token_to_index = vocab.get_stoi()
-    elif isinstance(vocab, _WordPieceVocabulary):
-        token_to_index = vocab.get_vocab()
-    else:
-        token_to_index = vocab
-    missing = [token for token in BERT_SPECIAL_TOKENS if token not in token_to_index]
-    if missing:
-        raise KeyError(f"Missing BERT special tokens in vocabulary: {missing}")
-    return BertSpecialTokenIds(
-        pad=int(token_to_index[BERT_PAD_TOKEN]),
-        unk=int(token_to_index[BERT_UNK_TOKEN]),
-        cls=int(token_to_index[BERT_CLS_TOKEN]),
-        sep=int(token_to_index[BERT_SEP_TOKEN]),
-        mask=int(token_to_index[BERT_MASK_TOKEN]),
-    )

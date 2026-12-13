@@ -10,12 +10,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from emperor.datasets._base import DataModule
-from emperor.datasets.text._raw_wikitext import (
-    cached_rows,
-    is_article_heading,
-    raw_wikitext,
-    source_fingerprint,
-)
+from emperor.datasets.text._raw_wikitext import WikiTextSplit
 
 if TYPE_CHECKING:
     from emperor.datasets.text._raw_wikitext import CachedRows, RawText
@@ -23,29 +18,6 @@ from emperor.transformer.hierarchical import (
     HierarchicalLanguageModelBatch,
     HierarchicalTextCodec,
 )
-
-
-def _articles(rows: Iterable[Mapping[str, str]]) -> Iterator[str]:
-    pieces: list[str] = []
-    has_content = False
-    for row in rows:
-        text = row["text"]
-        if is_article_heading(text) and has_content:
-            yield "".join(pieces)
-            pieces = []
-            has_content = False
-        pieces.append(text)
-        has_content = has_content or bool(text.strip())
-    if pieces:
-        yield "".join(pieces)
-
-
-def _windows(
-    source: Iterable[Mapping[str, str]], sequence_length: int, max_token_bytes: int
-) -> Iterator[Mapping[str, object]]:
-    codec = HierarchicalTextCodec(max_token_bytes)
-    for article in _articles(source):
-        yield from codec.training_windows(article, sequence_length)
 
 
 class WikiText103Hierarchical(DataModule):
@@ -81,19 +53,41 @@ class WikiText103Hierarchical(DataModule):
         self.seed = seed
 
     def _dataset(self, split: str) -> RawText:
-        return raw_wikitext("wikitext-103-raw-v1", split, self.root)
+        return WikiTextSplit.load("wikitext-103-raw-v1", split, self.root)
 
     def prepare_data(self) -> None:
         for split in ("train", "validation", "test"):
             self._dataset(split)
 
+    @staticmethod
+    def articles(rows: Iterable[Mapping[str, str]]) -> Iterator[str]:
+        pieces: list[str] = []
+        has_content = False
+        for row in rows:
+            text = row["text"]
+            if WikiTextSplit.is_article_heading(text) and has_content:
+                yield "".join(pieces)
+                pieces = []
+                has_content = False
+            pieces.append(text)
+            has_content = has_content or bool(text.strip())
+        if pieces:
+            yield "".join(pieces)
+
+    @staticmethod
+    def _windows(
+        source: Iterable[Mapping[str, str]], sequence_length: int, max_token_bytes: int
+    ) -> Iterator[Mapping[str, object]]:
+        codec = HierarchicalTextCodec(max_token_bytes)
+        for article in WikiText103Hierarchical.articles(source):
+            yield from codec.training_windows(article, sequence_length)
+
     def _build_split(self, split: str) -> CachedRows[Mapping[str, object]]:
-        source = self._dataset(split)
-        identity = f"hat-raw-v2:{split}:{source_fingerprint(source)}:{self.sequence_length}:{self.max_token_bytes}"
+        source = WikiTextSplit(self._dataset(split))
+        identity = f"hat-raw-v2:{split}:{source.fingerprint}:{self.sequence_length}:{self.max_token_bytes}"
         arrow = import_module("datasets")
-        return cached_rows(
-            _windows,
-            source=source,
+        return source.cached_rows(
+            self._windows,
             options={
                 "sequence_length": self.sequence_length,
                 "max_token_bytes": self.max_token_bytes,

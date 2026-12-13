@@ -4,7 +4,7 @@ from typing import TypedDict
 import torch
 from torch.utils.data import Dataset
 
-from emperor.datasets._vocabulary import Tokenizer, Vocabulary, encode_text
+from emperor.datasets._vocabulary import Tokenizer, Vocabulary
 from emperor.datasets.text._paired import PairedTextAdapter
 from emperor.datasets.text._rows import RowProvider
 from emperor.datasets.text.question_answering._answer_spans import (
@@ -42,11 +42,11 @@ class _QuestionAnswerEncoder:
 
     def encode(self, sample: _QuestionRow) -> tuple[torch.Tensor, torch.Tensor]:
         return (
-            encode_text(
-                sample["context"], self.tokenizer, self.vocab, self.context_length
+            self.vocab.encode_text(
+                sample["context"], self.tokenizer, self.context_length
             ),
-            encode_text(
-                sample["question"], self.tokenizer, self.vocab, self.question_length
+            self.vocab.encode_text(
+                sample["question"], self.tokenizer, self.question_length
             ),
         )
 

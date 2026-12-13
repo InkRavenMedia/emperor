@@ -14,7 +14,7 @@ from torch import Tensor
 
 from emperor.datasets.image.classification import (
     MIXED_IMAGE_LABELED_SOURCE_NAMES,
-    mixed_image_class_targets,
+    MixedImagePretrainingExtended,
 )
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._tasks import (
@@ -164,7 +164,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
 
     def _step(self, batch: _Batch, stage: _Stage) -> Tensor:
         images, source_ids, local_labels = batch
-        targets = mixed_image_class_targets(source_ids, local_labels)
+        targets = MixedImagePretrainingExtended.class_targets(source_ids, local_labels)
         if images.size(0) != targets.size(0):
             raise ValueError("Mixed images and labels must share the batch dimension.")
         labeled = targets >= 0

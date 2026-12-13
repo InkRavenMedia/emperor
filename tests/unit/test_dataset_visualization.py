@@ -4,7 +4,7 @@ import matplotlib
 import numpy as np
 import torch
 
-from emperor.datasets._visualization import show_images
+from emperor.datasets._visualization import ImageGrid
 
 matplotlib.use("Agg")
 
@@ -21,7 +21,7 @@ class TestImageGridRendering(unittest.TestCase):
             requires_grad=True,
         )
 
-        axes = show_images(image, 1, 1, titles=["literal image"], scale=2.0)
+        axes = ImageGrid(1, 1, scale=2.0).show(image, titles=["literal image"])
 
         self.assertEqual(len(axes), 1)
         np.testing.assert_array_equal(
@@ -44,10 +44,8 @@ class TestImageGridRendering(unittest.TestCase):
     def test_odd_image_grid_hides_the_unused_axis(self) -> None:
         images = torch.arange(18, dtype=torch.float32).reshape(3, 2, 3)
 
-        axes = show_images(
+        axes = ImageGrid(2, 2).show(
             images,
-            2,
-            2,
             titles=["zero", "one", "two"],
         )
 
@@ -67,7 +65,7 @@ class TestImageGridRendering(unittest.TestCase):
         self.assertIs(axes[3].get_visible(), False)
 
     def test_empty_image_grid_hides_every_axis(self) -> None:
-        axes = show_images([], 1, 2)
+        axes = ImageGrid(1, 2).show([])
 
         self.assertEqual(len(axes), 2)
         self.assertEqual([axis.get_visible() for axis in axes], [False, False])
@@ -80,7 +78,7 @@ class TestImageGridRendering(unittest.TestCase):
             ]
         )
 
-        axes = show_images(images, 1, 2)
+        axes = ImageGrid(1, 2).show(images)
 
         np.testing.assert_array_equal(axes[0].images[0].get_array(), images[0])
         np.testing.assert_array_equal(axes[1].images[0].get_array(), images[1])

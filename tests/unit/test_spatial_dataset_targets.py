@@ -1,3 +1,4 @@
+import pickle
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +12,7 @@ from torch.utils.data import RandomSampler, SequentialSampler
 from emperor.datasets.image.detection._coco import (
     CocoDetection,
 )
-from emperor.datasets.image.detection._targets import collate_detections
+from emperor.datasets.image.detection._targets import DetectionDataModule
 from emperor.datasets.image.detection._voc import VOCDetection
 from emperor.datasets.image.segmentation._cityscapes import Cityscapes
 from emperor.datasets.image.segmentation._coco import CocoSegmentation
@@ -205,7 +206,9 @@ class TestDetectionSpatialTargets(unittest.TestCase):
         first = (torch.zeros(3, 2, 2), {"boxes": torch.zeros(0, 4)})
         second = (torch.ones(3, 2, 2), {"boxes": torch.ones(1, 4)})
 
-        images, targets = collate_detections([first, second])
+        collate = pickle.loads(pickle.dumps(DetectionDataModule.collate))
+        self.assertIs(collate, DetectionDataModule.collate)
+        images, targets = DetectionDataModule.collate([first, second])
 
         self.assertIsInstance(images, list)
         self.assertIsInstance(targets, list)
@@ -368,6 +371,22 @@ class TestSegmentationSpatialTargets(unittest.TestCase):
             mask,
             torch.tensor([[0, 1, 2], [255, 18, 255]]),
         )
+
+    def test_cityscapes_maps_all_byte_values_and_ignores_void_labels(self) -> None:
+        source = Image.fromarray(np.arange(256, dtype=np.uint8).reshape(16, 16))
+        dataset = _FakePairDataset(_image(width=16, height=16), source)
+        data = Cityscapes(resize=(16, 16))
+        with patch(
+            "emperor.datasets.image.segmentation._cityscapes.datasets.Cityscapes",
+            return_value=dataset,
+        ):
+            data.setup("validate")
+
+        _, mask = data.val[0]
+        source_ids = [7, 8, 11, 12, 13, 17, *range(19, 29), 31, 32, 33]
+        expected = torch.full((256,), 255, dtype=torch.long)
+        expected[source_ids] = torch.arange(len(source_ids))
+        torch.testing.assert_close(mask, expected.reshape(16, 16))
 
 
 class TestSpatialAdapterLifecycle(unittest.TestCase):

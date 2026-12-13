@@ -16,7 +16,11 @@ if TYPE_CHECKING:
     from tokenizers.trainers import WordPieceTrainer
 
     class _Encoding(Protocol):
-        ids: list[int]
+        @property
+        def ids(self) -> list[int]: ...
+
+    class WordPieceEncoder(Protocol):
+        def encode(self, text: str) -> _Encoding: ...
 
     class WordPieceTokenizer(Protocol):
         normalizer: BertNormalizer

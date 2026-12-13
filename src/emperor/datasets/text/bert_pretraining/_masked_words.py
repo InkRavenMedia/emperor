@@ -17,7 +17,7 @@ from emperor.datasets.text._bert_vocabulary import (
 )
 from emperor.embedding.hierarchical.decoder import END_OF_TOKEN
 
-from ._examples import truncate_longest_first
+from ._examples import BertPretrainingExample
 
 BertWordPair = tuple[Sequence[str], Sequence[str], int]
 
@@ -83,7 +83,9 @@ class BertMaskedWordBatch:
         oversized_word_count = 0
         for row, (first, second, nsp_label) in enumerate(pairs):
             first, second = list(first), list(second)
-            truncate_longest_first(first, second, sequence_length - 3)
+            BertPretrainingExample.truncate_longest_first(
+                first, second, sequence_length - 3
+            )
             words = [BERT_CLS_TOKEN, *first, BERT_SEP_TOKEN, *second, BERT_SEP_TOKEN]
             attention_mask[row, : len(words)] = True
             token_type_ids[row, len(first) + 2 : len(words)] = 1
@@ -115,7 +117,7 @@ class BertMaskedWordBatch:
             input_words[row][column] = BERT_MASK_TOKEN
             targets.append(encoded)
 
-        byte_prefix_ids, byte_lengths, byte_labels = _pack_targets(
+        byte_prefix_ids, byte_lengths, byte_labels = cls.__pack_targets(
             targets, max_token_bytes
         )
         return cls(
@@ -130,20 +132,22 @@ class BertMaskedWordBatch:
             oversized_word_count=oversized_word_count,
         )
 
-
-def _pack_targets(
-    targets: Sequence[bytes], max_token_bytes: int
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Pack prefixes and end markers in the same order as the prediction mask."""
-    byte_prefix_ids = torch.zeros((len(targets), 1, max_token_bytes), dtype=torch.long)
-    byte_lengths = torch.tensor([len(word) for word in targets], dtype=torch.long)
-    byte_labels: list[int] = []
-    for index, encoded in enumerate(targets):
-        byte_prefix_ids[index, 0, : len(encoded)] = torch.tensor(list(encoded))
-        byte_labels.extend(encoded)
-        byte_labels.append(END_OF_TOKEN)
-    return (
-        byte_prefix_ids,
-        byte_lengths.unsqueeze(1),
-        torch.tensor(byte_labels, dtype=torch.long),
-    )
+    @staticmethod
+    def __pack_targets(
+        targets: Sequence[bytes], max_token_bytes: int
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Pack prefixes and end markers in the same order as the prediction mask."""
+        byte_prefix_ids = torch.zeros(
+            (len(targets), 1, max_token_bytes), dtype=torch.long
+        )
+        byte_lengths = torch.tensor([len(word) for word in targets], dtype=torch.long)
+        byte_labels: list[int] = []
+        for index, encoded in enumerate(targets):
+            byte_prefix_ids[index, 0, : len(encoded)] = torch.tensor(list(encoded))
+            byte_labels.extend(encoded)
+            byte_labels.append(END_OF_TOKEN)
+        return (
+            byte_prefix_ids,
+            byte_lengths.unsqueeze(1),
+            torch.tensor(byte_labels, dtype=torch.long),
+        )

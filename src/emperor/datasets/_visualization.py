@@ -1,5 +1,6 @@
 from abc import abstractmethod
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from importlib import import_module
 from typing import Protocol
 
@@ -32,35 +33,41 @@ class _ImageAxes(_Visible, Protocol):
         """Label this subplot."""
 
 
-def display_images(images: Tensor) -> Tensor:
-    """Convert channel-first batches to grayscale planes or channel-last images."""
-    if images.size(1) == 1:
-        return images[:, 0]
-    return images.permute(0, 2, 3, 1)
+@dataclass(frozen=True)
+class ImageGrid:
+    rows: int
+    columns: int
+    scale: float = 1.5
 
+    @staticmethod
+    def display_images(images: Tensor) -> Tensor:
+        """Convert channel-first batches to grayscale planes or channel-last images."""
+        if images.size(1) == 1:
+            return images[:, 0]
+        return images.permute(0, 2, 3, 1)
 
-def show_images(
-    imgs: Iterable[Tensor | NDArray[np.generic]],
-    num_rows: int,
-    num_cols: int,
-    titles: Sequence[str] | None = None,
-    scale: float = 1.5,
-) -> NDArray[np.object_]:
-    plt = import_module("matplotlib.pyplot")
+    def show(
+        self,
+        imgs: Iterable[Tensor | NDArray[np.generic]],
+        titles: Sequence[str] | None = None,
+    ) -> NDArray[np.object_]:
+        plt = import_module("matplotlib.pyplot")
 
-    figsize = (num_cols * scale, num_rows * scale)
-    _, grid = plt.subplots(num_rows, num_cols, figsize=figsize, squeeze=False)
-    axes: NDArray[np.object_] = grid.flatten()
-    rendered_count = 0
-    ax: _ImageAxes
-    for i, (ax, image) in enumerate(zip(axes, imgs, strict=False)):
-        rendered_count = i + 1
-        pixels = image.detach().cpu().numpy() if isinstance(image, Tensor) else image
-        ax.imshow(pixels)
-        ax.get_xaxis().set_visible(False)
-        ax.get_yaxis().set_visible(False)
-        if titles:
-            ax.set_title(titles[i])
-    for ax in axes[rendered_count:]:
-        ax.set_visible(False)
-    return axes
+        figsize = (self.columns * self.scale, self.rows * self.scale)
+        _, grid = plt.subplots(self.rows, self.columns, figsize=figsize, squeeze=False)
+        axes: NDArray[np.object_] = grid.flatten()
+        rendered_count = 0
+        ax: _ImageAxes
+        for i, (ax, image) in enumerate(zip(axes, imgs, strict=False)):
+            rendered_count = i + 1
+            pixels = (
+                image.detach().cpu().numpy() if isinstance(image, Tensor) else image
+            )
+            ax.imshow(pixels)
+            ax.get_xaxis().set_visible(False)
+            ax.get_yaxis().set_visible(False)
+            if titles:
+                ax.set_title(titles[i])
+        for ax in axes[rendered_count:]:
+            ax.set_visible(False)
+        return axes

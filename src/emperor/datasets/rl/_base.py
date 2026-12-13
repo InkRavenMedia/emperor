@@ -9,7 +9,6 @@ from numpy.typing import NDArray
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 
 Observation = SupportsIndex | NDArray[np.float32]
 _Action = SupportsIndex | NDArray[np.float32]
@@ -189,10 +188,8 @@ class GymEnvironment(DataModule):
         self.close()
 
     def get_dataloader(self, train: bool) -> DataLoader[_Transition]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

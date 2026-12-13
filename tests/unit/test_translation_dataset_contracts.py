@@ -9,11 +9,12 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
+from filelock import Timeout
 from tokenizers import Tokenizer
 from tokenizers.models import WordPiece
 
 from emperor.datasets.text.translation import Multi30kDeEn, Multi30kEnDe
-from emperor.datasets.text.translation._download import download_file
+from emperor.datasets.text.translation._download import DownloadSupport
 from emperor.datasets.text.translation._manifest import (
     BOS_ID,
     EOS_ID,
@@ -110,6 +111,22 @@ class _FailOnceTokenizer:
 
 
 class TestDownloadEdges(unittest.TestCase):
+    def test_prepare_locks_release_after_a_nested_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            outer = Path(root) / "cache" / "prepare.lock"
+            inner = outer.with_name("tokenizer.lock")
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with DownloadSupport.archive_lock(outer, timeout=0) as active:
+                    self.assertEqual(active, outer)
+                    with self.assertRaises(Timeout):
+                        with DownloadSupport.archive_lock(outer, timeout=0):
+                            self.fail("Concurrent preparation acquired the same lock.")
+                    with DownloadSupport.archive_lock(inner, timeout=0):
+                        raise RuntimeError("interrupted")
+            for path in (outer, inner):
+                with DownloadSupport.archive_lock(path, timeout=0) as active:
+                    self.assertEqual(active, path)
+
     def test_real_download_boundary_sets_user_agent_and_writes_response(self) -> None:
         response_bytes = b"pinned response bytes"
         requests: list[urllib.request.Request] = []
@@ -124,7 +141,9 @@ class TestDownloadEdges(unittest.TestCase):
                 "emperor.datasets.text.translation._download.urllib.request.urlopen",
                 side_effect=open_response,
             ):
-                download_file("https://example.test/download.gz", destination)
+                DownloadSupport.download_file(
+                    "https://example.test/download.gz", destination
+                )
 
             self.assertEqual(destination.read_bytes(), response_bytes)
 

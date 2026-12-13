@@ -11,13 +11,10 @@ if TYPE_CHECKING:
     from emperor.datasets.text._wordpiece import WordPieceTokenizer
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets.text._wordpiece import Tokenizer
 from emperor.datasets.text.translation._download import (
     DownloadFunction,
     DownloadSupport,
-    download_file,
-    exclusive_file_lock,
 )
 from emperor.datasets.text.translation._manifest import (
     BOS_ID,
@@ -131,7 +128,7 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
         )
         self.language_pair = tuple(requested_pair)
         self.seed = None if seed is None else int(seed)
-        self._downloader = downloader or download_file
+        self._downloader = downloader or self.download_file
         self.cache_dir = Path(self.root) / "multi30k" / SOURCE_COMMIT
         self.archive_dir = self.cache_dir / "archives"
         self.corpus_dir = self.cache_dir / "corpus"
@@ -149,7 +146,7 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
     def prepare_data(self) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.cache_dir / ".prepare.lock"
-        with exclusive_file_lock(lock_path):
+        with self.archive_lock(lock_path):
             for file_spec in self._files:
                 self._prepare_file(file_spec)
             self._prepare_tokenizer()
@@ -207,10 +204,8 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
     ) -> torch.utils.data.DataLoader[object]:
         if dataset is None:
             raise RuntimeError("Call setup() before requesting a Multi30k data loader")
-        return standard_loader(
+        return self.standard_loader(
             dataset,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
             seed=self.seed,
             drop_last=False,

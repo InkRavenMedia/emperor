@@ -15,39 +15,42 @@ from emperor.datasets.text.translation._manifest import Multi30kFile
 DownloadFunction = Callable[[str, Path], object]
 
 
-@contextmanager
-def exclusive_file_lock(
-    path: str | Path,
-    *,
-    timeout: float = -1,
-) -> Generator[Path, None, None]:
-    lock_path = Path(path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = FileLock(str(lock_path), timeout=timeout)
-    with lock:
-        yield lock_path
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def download_file(url: str, destination: Path) -> None:
-    """Download *url* to *destination* without importing TorchText."""
-
-    request = urllib.request.Request(url, headers={"User-Agent": "emperor/0.1"})
-    with urllib.request.urlopen(request) as response, destination.open("wb") as output:
-        shutil.copyfileobj(response, output)
-
-
 class DownloadSupport:
     archive_dir: Path
     corpus_dir: Path
     _downloader: DownloadFunction
+
+    @staticmethod
+    @contextmanager
+    def archive_lock(
+        path: str | Path,
+        *,
+        timeout: float = -1,
+    ) -> Generator[Path, None, None]:
+        lock_path = Path(path)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(str(lock_path), timeout=timeout)
+        with lock:
+            yield lock_path
+
+    @staticmethod
+    def download_file(url: str, destination: Path) -> None:
+        """Download *url* to *destination* without importing TorchText."""
+
+        request = urllib.request.Request(url, headers={"User-Agent": "emperor/0.1"})
+        with (
+            urllib.request.urlopen(request) as response,
+            destination.open("wb") as output,
+        ):
+            shutil.copyfileobj(response, output)
+
+    @staticmethod
+    def __sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def _prepare_file(self, file_spec: Multi30kFile) -> None:
         self.archive_dir.mkdir(parents=True, exist_ok=True)
@@ -61,7 +64,7 @@ class DownloadSupport:
             self._decompress_atomically(archive_path, text_path, file_spec.line_count)
 
     def _archive_is_valid(self, path: Path, expected_sha256: str) -> bool:
-        return path.is_file() and _sha256(path) == expected_sha256
+        return path.is_file() and self.__sha256(path) == expected_sha256
 
     def _download_verified_archive(
         self,
@@ -79,7 +82,7 @@ class DownloadSupport:
             result = self._downloader(file_spec.url, temporary_path)
             if isinstance(result, (bytes, bytearray)):
                 temporary_path.write_bytes(result)
-            actual_hash = _sha256(temporary_path)
+            actual_hash = self.__sha256(temporary_path)
             if actual_hash != file_spec.sha256:
                 raise RuntimeError(
                     f"SHA-256 mismatch for {file_spec.filename}: expected "
