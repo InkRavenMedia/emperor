@@ -17,14 +17,14 @@ from emperor.layers import (
 )
 from emperor.neuron import NeuronClusterConfig, NeuronSequenceRoutingOptions
 from emperor.transformer.hierarchical import (
+    HatV2Reference,
     HierarchicalLanguageModelBatch,
     HierarchicalTextCodec,
     HierarchicalTextGenerationOutput,
-    hat_v2_reference_config,
 )
 
 
-def reference(**overrides):
+def reference(**overrides: int):
     options = dict(
         byte_dim=8,
         backbone_dim=8,
@@ -37,7 +37,7 @@ def reference(**overrides):
         batch_size=1,
         ffn_multiple=4,
     )
-    return hat_v2_reference_config(**(options | overrides))
+    return HatV2Reference(**(options | overrides)).build()
 
 
 def batch_for(*texts):

@@ -35,11 +35,6 @@ _POOLED_TOTALS_SHAPE = (2, 4)
 _SOURCE_TOTALS_SHAPE = (len(MIXED_IMAGE_LABELED_SOURCE_NAMES), 3)
 
 
-def _stable_head_repr(representation: str) -> str:
-    # Callable-backed activations include a process-local address in their repr.
-    return re.sub(r"(<function \S+) at 0x[0-9a-fA-F]+>", r"\1>", representation)
-
-
 class _ImageTaskSettings(Protocol):
     objective: ImageClassificationReconstructionObjective
     class_vocabulary: str
@@ -68,24 +63,6 @@ class _ImageTaskNetwork(Protocol):
     ) -> tuple[Tensor | None, Tensor | None, Tensor | None]: ...
 
 
-def _patch_geometry_identity(config: _ImageTaskSettings) -> dict[str, object]:
-    """Bind exact resume to pixel positions even when token and weight shapes agree."""
-    patch = config.image_patch
-    if patch is None:
-        raise ValueError("The joint image task requires a patch projection.")
-    height, width = config.image_height, config.image_width
-    geometry = patch.geometry()
-    return {
-        "projection": type(patch).__name__,
-        "image_size": (height, width),
-        "patch_size": geometry.patch_size,
-        "stride": geometry.stride,
-        "padding": geometry.padding,
-        "grid": geometry.grid(height, width),
-        "prefix_tokens": geometry.prefix_tokens,
-    }
-
-
 class ImageClassificationReconstructionExperiment(LightningModule):
     def __init__(self, network: _ImageTaskNetwork, *, package_key: str) -> None:
         super().__init__()
@@ -112,11 +89,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             "objective": objective.value,
             "class_vocabulary": self.cfg.class_vocabulary,
             "source_names": tuple(self.cfg.source_names),
-            "patch_geometry": _patch_geometry_identity(self.cfg),
+            "patch_geometry": self._patch_geometry_identity(),
             # The resolved native projection configs include geometry, bank
             # cardinality, and scorer settings. Keep the payload weights-only safe.
-            "classifier_head": _stable_head_repr(repr(self.cfg.classifier_head_config)),
-            "reconstruction_head": _stable_head_repr(
+            "classifier_head": self._stable_head_repr(
+                repr(self.cfg.classifier_head_config)
+            ),
+            "reconstruction_head": self._stable_head_repr(
                 repr(self.cfg.reconstruction_head_config)
             ),
         }
@@ -136,6 +115,28 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         self._source_totals: dict[_Stage, Tensor] = {}
         self._restored_train_totals: Tensor | None = None
         self._restored_train_source_totals: Tensor | None = None
+
+    @staticmethod
+    def _stable_head_repr(representation: str) -> str:
+        # Callable-backed activations include a process-local address in their repr.
+        return re.sub(r"(<function \S+) at 0x[0-9a-fA-F]+>", r"\1>", representation)
+
+    def _patch_geometry_identity(self) -> dict[str, object]:
+        """Bind exact resume to pixel positions even when token and weight shapes agree."""
+        patch = self.cfg.image_patch
+        if patch is None:
+            raise ValueError("The joint image task requires a patch projection.")
+        height, width = self.cfg.image_height, self.cfg.image_width
+        geometry = patch.geometry()
+        return {
+            "projection": type(patch).__name__,
+            "image_size": (height, width),
+            "patch_size": geometry.patch_size,
+            "stride": geometry.stride,
+            "padding": geometry.padding,
+            "grid": geometry.grid(height, width),
+            "prefix_tokens": geometry.prefix_tokens,
+        }
 
     def forward(
         self,

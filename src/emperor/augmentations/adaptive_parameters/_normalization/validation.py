@@ -4,7 +4,7 @@ from torch.types import Tensor
 
 from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._validation import (
-    _validate_generator_depth,
+    AdaptiveGeneratorValidatorBase,
 )
 
 from .config import WeightNormalizationConfig
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from .base import WeightNormalizationPolicy
 
 
-class WeightNormalizationValidator(ValidatorBase):
+class WeightNormalizationValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     @classmethod
     def validate(cls, model: "WeightNormalizationPolicy") -> None:
         cls.validate_config(model.cfg)
@@ -27,7 +27,7 @@ class WeightNormalizationValidator(ValidatorBase):
             )
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
-        _validate_generator_depth(cfg.generator_depth)
+        cls.validate_generator_depth(cfg.generator_depth)
         cls.validate_normalization_position_option(cfg.normalization_position_option)
         cls.validate_normalization_learnable_scale_flag(
             cfg.normalization_learnable_scale_flag

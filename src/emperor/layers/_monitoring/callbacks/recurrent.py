@@ -1,32 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import torch
-from lightning.pytorch.callbacks import Callback
 
-from emperor.layers._monitoring.callbacks._hooks import (
-    _extract_hidden_tensor,
-    _install_method_replacement,
-    _MethodReplacement,
-    _remove_hooks,
-    _restore_method_replacements,
-    validate_positive_option,
-)
+from emperor.layers._monitoring.callbacks._hooks import LayerMonitorCallback
 from emperor.layers._monitoring.diagnostics import (
+    LayerSignal,
     _RecurrentDiagnostics,
     _RecurrentObservation,
     _RecurrentTrackingContext,
-    gate_saturation_fraction,
 )
 from emperor.monitoring import MonitorEmissionPolicy, MonitorTensorHistory
 
 if TYPE_CHECKING:
-    from lightning import LightningModule, Trainer
+    from lightning import LightningModule
     from torch import Tensor
     from torch.nn import Module
-    from torch.utils.hooks import RemovableHandle
 
     from emperor.layers._composition.gate import LayerGate
     from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
@@ -35,7 +29,49 @@ if TYPE_CHECKING:
     from emperor.layers._monitoring.diagnostics import MonitoredRecurrentLayer
 
 
-class RecurrentLayerMonitorCallback(Callback):
+@dataclass
+class _RecurrentCapture:
+    """Keep the current invocation's deltas and pending gate logits together."""
+
+    observations: dict[int, _RecurrentObservation] = field(
+        default_factory=dict[int, _RecurrentObservation]
+    )
+    gate_logits: dict[int, Tensor] = field(default_factory=dict[int, torch.Tensor])
+
+    def discard(self, layer_id: int) -> None:
+        self.observations.pop(layer_id, None)
+        self.gate_logits.pop(layer_id, None)
+
+
+class _RecurrentStepObservers:
+    """Share a step's single diagnostic slot without displacing its observer."""
+
+    def __init__(self, original: Callable[[Tensor, Tensor], None] | None) -> None:
+        self.original = original
+        self._callbacks: dict[
+            RecurrentLayerMonitorCallback, Callable[[Tensor, Tensor], None]
+        ] = {}
+
+    def subscribe(
+        self,
+        monitor: RecurrentLayerMonitorCallback,
+        observer: Callable[[Tensor, Tensor], None],
+    ) -> None:
+        self._callbacks[monitor] = observer
+
+    def unsubscribe(self, monitor: RecurrentLayerMonitorCallback) -> bool:
+        """Return whether the original slot can now be restored."""
+        self._callbacks.pop(monitor, None)
+        return not self._callbacks
+
+    def __call__(self, previous_hidden: Tensor, output_hidden: Tensor) -> None:
+        if self.original is not None:
+            self.original(previous_hidden, output_hidden)
+        for observer in tuple(self._callbacks.values()):
+            observer(previous_hidden, output_hidden)
+
+
+class RecurrentLayerMonitorCallback(LayerMonitorCallback):
     """Log recurrent-layer step dynamics without changing recurrent outputs."""
 
     def __init__(
@@ -44,27 +80,39 @@ class RecurrentLayerMonitorCallback(Callback):
         history_size: int = 128,
         log_per_step_scalars: bool = False,
     ) -> None:
-        super().__init__()
-        validate_positive_option("log_every_n_steps", log_every_n_steps)
-        validate_positive_option("history_size", history_size)
-        self.log_every_n_steps = log_every_n_steps
+        super().__init__(log_every_n_steps)
+        self._validate_positive_option("history_size", history_size)
         self.history_size = history_size
         self.log_per_step_scalars = log_per_step_scalars
-        self._hooks: list[RemovableHandle] = []
-        self._wrapped_methods: list[_MethodReplacement] = []
         self._observed_recurrent_layers: list[MonitoredRecurrentLayer] = []
-        self._observations: dict[int, _RecurrentObservation] = {}
+        self.__completed = _RecurrentCapture()
+        self.__current: ContextVar[_RecurrentCapture] | None = None
         self._delta_history: dict[str, MonitorTensorHistory] = {}
-        self._latest_gate_logits: dict[int, Tensor] = {}
         self._emission_policy = MonitorEmissionPolicy()
 
-    def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
+    @property
+    def _observations(self) -> dict[int, _RecurrentObservation]:
+        """Most recent successful observations across all monitored layers."""
+        return self.__completed.observations
+
+    @property
+    def _latest_gate_logits(self) -> dict[int, Tensor]:
+        return self.__capture.gate_logits
+
+    @property
+    def __capture(self) -> _RecurrentCapture:
+        if self.__current is None:
+            return self.__completed
+        return self.__current.get()
+
+    def _attach(self, pl_module: LightningModule) -> None:
         from emperor.layers._composition.recurrent.base import (
             RecurrentCompositionAbstract,
         )
 
-        self.__cleanup()
-        for module_name, recurrent_layer in pl_module.named_modules():
+        self.__current = ContextVar("recurrent_capture", default=self.__completed)
+        named_modules = cast("Iterator[tuple[str, Module]]", pl_module.named_modules())
+        for module_name, recurrent_layer in named_modules:
             if not isinstance(recurrent_layer, RecurrentCompositionAbstract):
                 continue
             if not recurrent_layer.supports_recurrent_diagnostics:
@@ -73,24 +121,38 @@ class RecurrentLayerMonitorCallback(Callback):
             self._delta_history[module_name] = MonitorTensorHistory(self.history_size)
             self.__attach_recurrent_gate_hook(monitored_layer, pl_module)
             self.__attach_recurrent_observer(monitored_layer)
-            self.__wrap_forward(module_name, monitored_layer, pl_module)
+            self._replace_method(
+                monitored_layer,
+                "forward",
+                self.__monitored_forward,
+                module_name,
+                monitored_layer,
+                pl_module,
+                self.__current,
+            )
 
     def __attach_recurrent_observer(
         self, recurrent_layer: MonitoredRecurrentLayer
     ) -> None:
-        def observe_step(previous_hidden: Tensor, output_hidden: Tensor) -> None:
-            observation = self._observations.get(id(recurrent_layer))
-            if observation is None:
-                return
-            self.__record_recurrent_step(
-                recurrent_layer,
-                observation,
-                previous_hidden,
-                output_hidden,
-            )
-
-        recurrent_layer.step.set_diagnostic_observer(observe_step)
+        step = recurrent_layer.step
+        observers = step.diagnostic_observer
+        if not isinstance(observers, _RecurrentStepObservers):
+            observers = _RecurrentStepObservers(observers)
+            step.set_diagnostic_observer(observers)
+        observers.subscribe(self, partial(self.__observe_step, recurrent_layer))
         self._observed_recurrent_layers.append(recurrent_layer)
+
+    def __observe_step(
+        self,
+        recurrent_layer: MonitoredRecurrentLayer,
+        previous_hidden: Tensor,
+        output_hidden: Tensor,
+    ) -> None:
+        observation = self.__capture.observations.get(id(recurrent_layer))
+        if observation is not None:
+            self.__record_recurrent_step(
+                recurrent_layer, observation, previous_hidden, output_hidden
+            )
 
     def __attach_recurrent_gate_hook(
         self,
@@ -103,7 +165,7 @@ class RecurrentLayerMonitorCallback(Callback):
             return
         self._hooks.append(
             gate_model.register_forward_hook(
-                self.__make_gate_hook(recurrent_layer, pl_module)
+                partial(self.__capture_gate_logits, recurrent_layer, pl_module)
             )
         )
 
@@ -112,60 +174,37 @@ class RecurrentLayerMonitorCallback(Callback):
         pipeline = getattr(recurrent_layer, "pipeline", None)
         return pipeline.postprocessing.gate if pipeline is not None else None
 
-    def __wrap_forward(
+    def __monitored_forward(
         self,
         module_name: str,
         recurrent_layer: MonitoredRecurrentLayer,
         pl_module: LightningModule,
-    ) -> None:
-        original_forward = recurrent_layer.forward
-
-        def monitored_forward(*args: object, **kwargs: object) -> object:
-            sample = self.__begin_observation(recurrent_layer, pl_module)
-            try:
-                output = original_forward(*args, **kwargs)
-            except BaseException:
-                self.__discard_observation(id(recurrent_layer))
-                raise
-            if sample is not None:
-                observation, schedule_snapshot = sample
-                self.__emit_observation(
-                    pl_module,
-                    module_name,
-                    recurrent_layer,
-                    observation,
-                    schedule_snapshot,
-                )
-            return output
-
-        _install_method_replacement(
-            self._wrapped_methods,
-            recurrent_layer,
-            "forward",
-            original_forward,
-            monitored_forward,
-        )
-
-    def __begin_observation(
-        self,
-        recurrent_layer: MonitoredRecurrentLayer,
-        pl_module: LightningModule,
-    ) -> tuple[_RecurrentObservation, RecurrentIterationScheduleSnapshot] | None:
+        current: ContextVar[_RecurrentCapture],
+        original_forward: Callable[..., object],
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
         layer_id = id(recurrent_layer)
-        if not self.__should_sample(pl_module):
-            self.__discard_observation(layer_id)
-            return None
+        self.__completed.discard(layer_id)
+        capture = _RecurrentCapture()
+        token = current.set(capture)
+        try:
+            if not self._should_sample(pl_module):
+                return original_forward(*args, **kwargs)
 
-        observation = _RecurrentObservation()
-        self._observations[layer_id] = observation
-        # A successful forward may advance the schedule before metrics are emitted.
-        schedule_snapshot = recurrent_layer.recurrent_iteration_schedule.snapshot()
-        self._latest_gate_logits.pop(layer_id, None)
-        return observation, schedule_snapshot
-
-    def __discard_observation(self, layer_id: int) -> None:
-        self._observations.pop(layer_id, None)
-        self._latest_gate_logits.pop(layer_id, None)
+            observation = _RecurrentObservation()
+            capture.observations[layer_id] = observation
+            # A successful forward can advance the schedule before emission.
+            snapshot = recurrent_layer.recurrent_iteration_schedule.snapshot()
+            output = original_forward(*args, **kwargs)
+            self.__emit_observation(
+                pl_module, module_name, recurrent_layer, observation, snapshot
+            )
+            self._observations[layer_id] = observation
+            return output
+        finally:
+            current.reset(token)
 
     def __record_recurrent_step(
         self,
@@ -194,30 +233,22 @@ class RecurrentLayerMonitorCallback(Callback):
             return torch.sigmoid(gate_logits)
         return recurrent_gate.effective_values(gate_logits)
 
-    def __make_gate_hook(
+    def __capture_gate_logits(
         self,
         recurrent_layer: MonitoredRecurrentLayer,
         pl_module: LightningModule,
-    ) -> Callable[[Module, tuple[object, ...], object], None]:
-        def capture_gate_logits(
-            _gate_model: Module,
-            _inputs: tuple[object, ...],
-            output: object,
-        ) -> None:
-            if (
-                not self.__should_sample(pl_module)
-                or not recurrent_layer.step.diagnostic_observation_enabled
-            ):
-                return
-            gate_logits = _extract_hidden_tensor(output)
-            if gate_logits is not None:
-                self._latest_gate_logits[id(recurrent_layer)] = gate_logits.detach()
-
-        return capture_gate_logits
-
-    def __should_sample(self, pl_module: LightningModule) -> bool:
-        global_step = getattr(pl_module, "global_step", 0)
-        return global_step % self.log_every_n_steps == 0
+        _gate_model: Module,
+        _inputs: tuple[object, ...],
+        output: object,
+    ) -> None:
+        if (
+            not self._should_sample(pl_module)
+            or not recurrent_layer.step.diagnostic_observation_enabled
+        ):
+            return
+        gate_logits = self.hidden_tensor(output)
+        if gate_logits is not None:
+            self._latest_gate_logits[id(recurrent_layer)] = gate_logits.detach()
 
     def __emit_observation(
         self,
@@ -410,7 +441,7 @@ class RecurrentLayerMonitorCallback(Callback):
             return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/saturation_fraction",
-            gate_saturation_fraction(gate_values),
+            LayerSignal(gate_values).gate_saturation_fraction(),
         )
 
     def __track_hidden_delta_history(
@@ -449,23 +480,17 @@ class RecurrentLayerMonitorCallback(Callback):
             context.global_step,
         )
 
-    def on_fit_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        self.__cleanup()
-
-    def on_exception(
-        self,
-        trainer: Trainer,
-        pl_module: LightningModule,
-        exception: BaseException,
-    ) -> None:
-        self.__cleanup()
-
-    def __cleanup(self) -> None:
-        _remove_hooks(self._hooks)
-        _restore_method_replacements(self._wrapped_methods)
+    def _cleanup(self) -> None:
+        super()._cleanup()
         for recurrent_layer in self._observed_recurrent_layers:
-            recurrent_layer.step.set_diagnostic_observer(None)
+            step = recurrent_layer.step
+            observers = step.diagnostic_observer
+            if isinstance(observers, _RecurrentStepObservers) and observers.unsubscribe(
+                self
+            ):
+                step.set_diagnostic_observer(observers.original)
         self._observed_recurrent_layers.clear()
+        self.__current = None
         self._observations.clear()
         self._delta_history.clear()
         self._latest_gate_logits.clear()

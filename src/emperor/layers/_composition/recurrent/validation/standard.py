@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -12,11 +12,6 @@ from emperor.layers._composition.recurrent.validation.common import (
 )
 from emperor.layers._composition.recurrent.validation.iteration_schedule import (
     GRADIENT_WINDOW_FIELDS,
-    validate_recurrent_iteration_controls,
-    validate_smooth_iteration_growth_controls,
-)
-from emperor.layers._validation.common import (
-    validate_halting_required_update_count,
 )
 
 if TYPE_CHECKING:
@@ -64,13 +59,13 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
 
     @classmethod
     def __validate_iteration_controls(cls, cfg: RecurrentLayerConfig) -> None:
-        validate_recurrent_iteration_controls(
+        cls.ITERATION_VALIDATOR.validate_iteration_controls(
             cfg,
-            maximum_iterations=cfg.max_steps,
+            maximum_iterations=cast(int, cfg.max_steps),
             transitions_per_iteration=1,
         )
         cls.__validate_reinject_original_hidden_flag(cfg.reinject_original_hidden_flag)
-        validate_smooth_iteration_growth_controls(
+        cls.ITERATION_VALIDATOR.validate_smooth_growth(
             cfg,
             transitions_per_iteration=1,
         )
@@ -79,7 +74,7 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
     def __validate_controllers(cls, cfg: RecurrentLayerConfig) -> None:
         cls._validate_recurrent_controller_config(cfg)
         if cfg.gradient_transition_count is not None and cfg.halting_config is not None:
-            validate_halting_required_update_count(
+            cls.HALTING_VALIDATOR.validate_required_update_count(
                 cfg.halting_config,
                 required_update_count=cfg.gradient_transition_count,
                 owner_name=type(cfg).__name__,

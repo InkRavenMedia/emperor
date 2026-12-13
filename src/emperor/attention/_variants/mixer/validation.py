@@ -6,9 +6,9 @@ import torch
 from torch import Tensor
 
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    ConfigurationVisit,
     ValidatorBase,
-    _configuration_visits,
-    _validate_adaptive_sequence_input,
 )
 from emperor.layers import LayerState
 
@@ -39,11 +39,11 @@ class MixerAttentionValidator(ValidatorBase):
         if model.cfg.source_memory_config is not None:
             cls.validate_memory_config(model.cfg.source_memory_config)
         cls._validate_mixing_model_config(model.cfg.mixing_model_config)
-        _validate_adaptive_sequence_input(
+        AdaptiveGroupingTraversal(
             model.cfg.mixing_model_config,
             root="MixerAttentionConfig.mixing_model_config",
-            sequence_length=model.embedding_dim,
-            input_order="BATCH_FIRST",
+        ).validate_sequence_input(
+            sequence_length=model.embedding_dim, input_order="BATCH_FIRST"
         )
 
     @staticmethod
@@ -85,7 +85,7 @@ class MixerAttentionValidator(ValidatorBase):
         cls._validate_required_nested_mixing_configs(mixing_model_config)
         uses_soft_moe = any(
             isinstance(visit.config, SoftMixtureOfExpertsConfig)
-            for visit in _configuration_visits(mixing_model_config, "MixerAttention")
+            for visit in ConfigurationVisit.walk(mixing_model_config, "MixerAttention")
         )
         if uses_soft_moe and not isinstance(
             mixing_model_config, MixtureOfExpertsModelConfig

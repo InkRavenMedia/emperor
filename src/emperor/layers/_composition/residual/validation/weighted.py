@@ -3,12 +3,13 @@ from __future__ import annotations
 from torch import Tensor
 
 from emperor.layers._composition.residual.validation.model import (
-    validate_residual_model_stack,
+    ResidualModelValidator,
 )
 from emperor.layers._options import ActivationOptions
 
 
 class _WeightedResidualValidationMixin:
+    MODEL_VALIDATOR = ResidualModelValidator
     OPTIONAL_FIELDS = {"residual_dim", "model_config"}
 
     @classmethod
@@ -27,7 +28,7 @@ class _WeightedResidualValidationMixin:
         from emperor.linears import LinearLayerConfig
 
         if isinstance(model_config, LayerStackConfig):
-            validate_residual_model_stack(
+            cls.MODEL_VALIDATOR.validate_stack(
                 model_config, owner_name=type(config).__name__, model_role="coefficient"
             )
         elif not isinstance(model_config, LinearLayerConfig):

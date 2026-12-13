@@ -10,7 +10,7 @@ from torch import nn
 from emperor.attention import SoftMixtureAttentionConfig
 from emperor.attention._monitoring.diagnostics import (
     AttentionDiagnostics,
-    resolve_attention_monitor_adapter,
+    AttentionMonitorAdapter,
 )
 from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from emperor.embedding.relative import DynamicPositionalBiasConfig
@@ -456,7 +456,7 @@ def test_monitoring_captures_slot_attention_and_preserves_dropout(training, caus
             )
         else:
             torch.testing.assert_close(exact_weights, normalized_weights)
-        adapter = resolve_attention_monitor_adapter(model)
+        adapter = AttentionMonitorAdapter.for_module(model)
         metrics = AttentionDiagnostics(adapter).calculate(
             observation, num_heads=2, configured_dropout_probability=0.5
         )

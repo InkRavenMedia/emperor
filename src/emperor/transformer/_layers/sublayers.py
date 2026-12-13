@@ -17,28 +17,28 @@ if TYPE_CHECKING:
     )
 
 
-def build_sublayer_config(
-    *,
-    embedding_dim: int,
-    owner_config: "TransformerEncoderLayerConfig | TransformerDecoderLayerConfig",
-    model_config: "ConfigBase | None",
-) -> LayerConfig:
-    return LayerConfig(
-        input_dim=embedding_dim,
-        output_dim=embedding_dim,
-        activation=ActivationOptions.DISABLED,
-        residual_config=owner_config.residual_config,
-        dropout_probability=owner_config.dropout_probability,
-        layer_norm_position=owner_config.layer_norm_position,
-        normalization=owner_config.normalization,
-        gate_config=None,
-        halting_config=None,
-        memory_config=None,
-        layer_model_config=model_config,
-    )
-
-
 class TransformerSublayer(Layer):
+    @staticmethod
+    def build_config(
+        *,
+        embedding_dim: int,
+        owner_config: "TransformerEncoderLayerConfig | TransformerDecoderLayerConfig",
+        model_config: "ConfigBase | None",
+    ) -> LayerConfig:
+        return LayerConfig(
+            input_dim=embedding_dim,
+            output_dim=embedding_dim,
+            activation=ActivationOptions.DISABLED,
+            residual_config=owner_config.residual_config,
+            dropout_probability=owner_config.dropout_probability,
+            layer_norm_position=owner_config.layer_norm_position,
+            normalization=owner_config.normalization,
+            gate_config=None,
+            halting_config=None,
+            memory_config=None,
+            layer_model_config=model_config,
+        )
+
     def _commit_model_output(
         self,
         state: LayerState,

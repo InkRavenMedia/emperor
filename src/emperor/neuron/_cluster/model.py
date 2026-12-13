@@ -16,7 +16,7 @@ from emperor.neuron._cluster.routing import ClusterRoutingDelegate
 from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
 from emperor.neuron._cluster.routing.sequences import SequenceRouting
 from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
-from emperor.neuron._cluster.runtime_policy import inherit_runtime_policy
+from emperor.neuron._cluster.runtime_policy import NeuronRuntimePolicy
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._config import NeuronClusterConfig, TerminalConfig
@@ -279,12 +279,11 @@ class NeuronCluster(Module):
             runtime_template = next(iter(existing_cluster.values()))
         if runtime_template is not None:
             cluster_device, cluster_dtype = self.__current_device_and_dtype()
-            inherit_runtime_policy(
-                initialized_neuron,
-                runtime_template,
+            NeuronRuntimePolicy(
+                template=runtime_template,
                 cluster_device=cluster_device,
                 cluster_dtype=cluster_dtype,
-            )
+            ).apply(initialized_neuron)
             return initialized_neuron
         self.__move_to_current_context(initialized_neuron)
         return initialized_neuron

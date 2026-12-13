@@ -12,9 +12,7 @@ from models._classifier_stages import build_stage
 from models._cluster_config import ClusterOptions, build_cluster_config
 
 if TYPE_CHECKING:
-    from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
-        RecurrentIterationSchedule,
-    )
+    from emperor.layers import RecurrentIterationSchedule
 
 
 @dataclass

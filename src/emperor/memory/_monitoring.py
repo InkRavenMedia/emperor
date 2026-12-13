@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, cast
 
 import torch
 from lightning.pytorch.callbacks import Callback
+
+from emperor.memory._capture import MemoryForwardCapture
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -133,36 +136,45 @@ class MemoryMonitorCallback(Callback):
             raise ValueError("log_every_n_steps must be greater than 0.")
         self.log_every_n_steps = log_every_n_steps
         self._hooks: list[RemovableHandle] = []
-        self._latest_gate_logits: dict[str, Tensor] = {}
+        self._captures: dict[str, MemoryForwardCapture] = {}
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.memory._base import DynamicMemoryAbstract
 
         self.__cleanup()
-        for module_name, memory_module in pl_module.named_modules():
-            if not isinstance(memory_module, DynamicMemoryAbstract):
-                continue
-            self._hooks.extend(
-                (
-                    memory_module.register_forward_pre_hook(
-                        self.__make_memory_pre_hook(module_name)
-                    ),
-                    memory_module.register_forward_hook(
-                        self.__make_memory_forward_hook(
-                            module_name,
-                            trainer,
-                            pl_module,
-                        )
-                    ),
-                )
+        try:
+            named_modules = cast(
+                "Iterator[tuple[str, Module]]", pl_module.named_modules()
             )
-            gate_submodule = self.__find_gate_submodule(memory_module)
-            if gate_submodule is not None:
-                self._hooks.append(
-                    gate_submodule.register_forward_hook(
-                        self.__make_gate_capture_hook(module_name)
-                    )
-                )
+            for module_name, memory_module in named_modules:
+                if isinstance(memory_module, DynamicMemoryAbstract):
+                    self.__attach_memory(memory_module, module_name, trainer, pl_module)
+        except Exception:
+            self.__cleanup()
+            raise
+
+    def __attach_memory(
+        self,
+        memory_module: Module,
+        module_name: str,
+        trainer: Trainer,
+        pl_module: LightningModule,
+    ) -> None:
+        capture = MemoryForwardCapture(
+            memory_module,
+            partial(self.__log_memory_output, module_name, trainer, pl_module),
+        )
+        self._captures[module_name] = capture
+        capture.bindings.observe("forward", capture.run)
+        self._hooks.append(
+            memory_module.register_forward_pre_hook(capture.begin, prepend=True)
+        )
+        self._hooks.append(
+            memory_module.register_forward_hook(capture.finish, always_call=True)
+        )
+        gate = self.__find_gate_submodule(memory_module)
+        if gate is not None:
+            self._hooks.append(gate.register_forward_hook(capture.capture_gate))
 
     @classmethod
     def __find_gate_submodule(cls, memory_module: Module) -> Module | None:
@@ -172,77 +184,39 @@ class MemoryMonitorCallback(Callback):
                 return gate_submodule
         return None
 
-    def __make_memory_pre_hook(
-        self,
-        module_name: str,
-    ) -> Callable[[Module, tuple[object, ...]], None]:
-        def clear_previous_gate_logits(
-            _memory_module: Module,
-            _inputs: tuple[object, ...],
-        ) -> None:
-            self._latest_gate_logits.pop(module_name, None)
-
-        return clear_previous_gate_logits
-
-    def __make_gate_capture_hook(
-        self,
-        module_name: str,
-    ) -> Callable[[Module, tuple[object, ...], object], None]:
-        def capture_gate_logits(
-            _gate_submodule: Module,
-            _inputs: tuple[object, ...],
-            output: object,
-        ) -> None:
-            gate_logits = self.__extract_hidden_tensor(output)
-            if gate_logits is not None:
-                self._latest_gate_logits[module_name] = gate_logits.detach()
-
-        return capture_gate_logits
-
-    @staticmethod
-    def __extract_hidden_tensor(output: object) -> Tensor | None:
-        if torch.is_tensor(output):
-            return output
-        hidden_output = getattr(output, "hidden", None)
-        return hidden_output if torch.is_tensor(hidden_output) else None
-
-    def __make_memory_forward_hook(
+    def __log_memory_output(
         self,
         module_name: str,
         trainer: Trainer,
         pl_module: LightningModule,
-    ) -> Callable[[Module, tuple[object, ...], object], None]:
-        def log_memory_output(
-            memory_module: Module,
-            inputs: tuple[object, ...],
-            output: object,
-        ) -> None:
-            captured_gate_logits = self._latest_gate_logits.pop(module_name, None)
-            global_step = trainer.global_step
-            if global_step % self.log_every_n_steps != 0:
-                return
-            if not inputs:
-                return
-            memory_input_values = inputs[0]
-            if not torch.is_tensor(memory_input_values):
-                return
-            if not torch.is_tensor(output):
-                return
-            memory_output_values = output
-            memory_observation = _MemoryObservation(
-                memory_module=memory_module,
-                input_values=memory_input_values,
-                output_values=memory_output_values,
-                gate_logits=captured_gate_logits,
-            )
-            tracking_context = self.__build_tracking_context(
-                pl_module,
-                module_name,
-                memory_observation,
-            )
-            self.__track_memory_diagnostics(tracking_context)
-
-        return log_memory_output
+        memory_module: Module,
+        inputs: tuple[object, ...],
+        output: object,
+        gate_logits: Tensor | None,
+    ) -> None:
+        global_step = trainer.global_step
+        if global_step % self.log_every_n_steps != 0:
+            return
+        if not inputs:
+            return
+        memory_input_values = inputs[0]
+        if not torch.is_tensor(memory_input_values):
+            return
+        if not torch.is_tensor(output):
+            return
+        memory_output_values = output
+        memory_observation = _MemoryObservation(
+            memory_module=memory_module,
+            input_values=memory_input_values,
+            output_values=memory_output_values,
+            gate_logits=gate_logits,
+        )
+        tracking_context = self.__build_tracking_context(
+            pl_module,
+            module_name,
+            memory_observation,
+        )
+        self.__track_memory_diagnostics(tracking_context)
 
     @staticmethod
     def __build_tracking_context(
@@ -385,4 +359,6 @@ class MemoryMonitorCallback(Callback):
         for hook_handle in self._hooks:
             hook_handle.remove()
         self._hooks.clear()
-        self._latest_gate_logits.clear()
+        for capture in self._captures.values():
+            capture.bindings.restore()
+        self._captures.clear()

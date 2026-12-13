@@ -3,6 +3,7 @@ import unittest
 import weakref
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
 import torch
@@ -20,7 +21,6 @@ from emperor.attention._monitoring.diagnostics import (
     AttentionMonitorAdapter,
     AttentionObservation,
     ExactAttentionMonitorAdapter,
-    resolve_attention_monitor_adapter,
 )
 from emperor.attention._monitoring.instrumentation import (
     AttentionMethodInstrumentation,
@@ -146,22 +146,26 @@ class ExactWeightMonitorAdapter(AttentionMonitorAdapter):
 
 
 class MethodOwner:
-    def compute(self, value, *, scale=1):
+    def compute(self, value: int, *, scale: int = 1) -> int:
         return value * scale
 
 
 class TestAttentionMethodInstrumentation(unittest.TestCase):
-    def observer(self, label, records):
+    def observer(
+        self, label: str, records: list[tuple[object, ...]]
+    ) -> AttentionMethodObserver:
         return AttentionMethodObserver(
             before_call=lambda args, kwargs: (label, args, kwargs),
-            after_call=lambda call, result: records.append((*call, result)),
+            after_call=lambda call, result: records.append(
+                (*cast(tuple[object, ...], call), result)
+            ),
         )
 
     def test_last_subscription_restores_exact_attribute_provenance(self):
         instrumentation = AttentionMethodInstrumentation()
         owner = MethodOwner()
         original_method = owner.compute
-        records = []
+        records: list[tuple[object, ...]] = []
 
         remove = instrumentation.subscribe(
             owner,
@@ -178,13 +182,30 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
         self.assertEqual(records, [("first", (3,), {"scale": 2}, 6)])
         self.assertEqual(instrumentation.probe_count, 0)
 
+    def test_separate_instrumentations_detach_in_registration_order(self) -> None:
+        owner = MethodOwner()
+        records: list[tuple[object, ...]] = []
+        first = AttentionMethodInstrumentation()
+        second = AttentionMethodInstrumentation()
+        remove_first = first.subscribe(
+            owner, "compute", self.observer("first", records)
+        )
+        remove_second = second.subscribe(
+            owner, "compute", self.observer("second", records)
+        )
+        remove_first()
+        self.assertEqual(owner.compute(3), 3)
+        self.assertEqual(records, [("second", (3,), {}, 3)])
+        remove_second()
+        self.assertNotIn("compute", vars(owner))
+
     def test_subscriptions_can_be_removed_repeatedly_and_in_either_order(self):
         for removal_order in ((0, 1), (1, 0)):
             with self.subTest(removal_order=removal_order):
                 instrumentation = AttentionMethodInstrumentation()
                 owner = MethodOwner()
                 original_method = owner.compute
-                records = []
+                records: list[tuple[object, ...]] = []
                 removers = [
                     instrumentation.subscribe(
                         owner,
@@ -212,11 +233,66 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
                 self.assertTrue(same_bound_method(owner.compute, original_method))
                 self.assertEqual(instrumentation.probe_count, 0)
 
+    def test_reinstalled_local_method_keeps_signature_and_reverses_cleanup(
+        self,
+    ) -> None:
+        class LocalOwner:
+            def __init__(self) -> None:
+                self.compute = self.scale
+
+            def scale(self, value: int, *, scale: int = 1) -> int:
+                if scale < 0:
+                    raise ValueError("negative scale")
+                return value * scale
+
+        instrumentation = AttentionMethodInstrumentation()
+        owner = LocalOwner()
+        local_method = owner.compute
+        events: list[tuple[str, object]] = []
+        removers = [
+            instrumentation.subscribe(
+                owner,
+                "compute",
+                AttentionMethodObserver(
+                    before_call=lambda _args, _kwargs, name=name: name,
+                    after_call=lambda name, _result: events.append(("result", name)),
+                    on_exit=lambda name: events.append(("exit", name)),
+                ),
+            )
+            for name in ("first", "second")
+        ]
+        self.assertEqual(
+            inspect.signature(owner.compute), inspect.signature(local_method)
+        )
+        self.assertIs(inspect.unwrap(owner.compute), local_method)
+        with self.assertRaisesRegex(ValueError, "negative scale"):
+            owner.compute(2, scale=-1)
+        self.assertEqual(events, [("exit", "second"), ("exit", "first")])
+        for remove in removers:
+            remove()
+        self.assertIs(owner.compute, local_method)
+        events.clear()
+
+        current = instrumentation.subscribe(
+            owner,
+            "compute",
+            AttentionMethodObserver(
+                before_call=lambda args, kwargs: (args, kwargs),
+                after_call=lambda call, result: events.append(("new", (call, result))),
+            ),
+        )
+        for remove in removers:
+            remove()
+        self.assertEqual(owner.compute(2, scale=3), 6)
+        self.assertEqual(events, [("new", (((2,), {"scale": 3}), 6))])
+        current()
+        self.assertIs(owner.compute, local_method)
+
     def test_instrumentation_keeps_distinct_owners_in_distinct_probes(self):
         instrumentation = AttentionMethodInstrumentation()
         first_owner = MethodOwner()
         second_owner = MethodOwner()
-        records = []
+        records: list[tuple[object, ...]] = []
         removers = [
             instrumentation.subscribe(
                 owner,
@@ -677,8 +753,8 @@ class TestAttentionDiagnostics(unittest.TestCase):
             source_sequence_length=1,
         ).build()
 
-        default_adapter = resolve_attention_monitor_adapter(attention)
-        self_adapter = resolve_attention_monitor_adapter(self_attention)
+        default_adapter = AttentionMonitorAdapter.for_module(attention)
+        self_adapter = AttentionMonitorAdapter.for_module(self_attention)
 
         self.assertIs(type(default_adapter), AttentionMonitorAdapter)
         self.assertIsInstance(self_adapter, ExactAttentionMonitorAdapter)

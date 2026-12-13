@@ -11,8 +11,6 @@ from emperor.augmentations.adaptive_parameters._normalization.options import (
 )
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
-    _validate_generator_depth,
-    unsupported_config_fields,
 )
 from emperor.augmentations.adaptive_parameters._weights.options import (
     LowRankFactorSourceOptions,
@@ -40,7 +38,7 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     @classmethod
     def validate_initialization_fields(cls, model: "DynamicWeightAbstract") -> None:
         cls.validate_generator_config_fields(model.cfg)
-        _validate_generator_depth(model.cfg.generator_depth)
+        cls.validate_generator_depth(model.cfg.generator_depth)
         cls.validate_decay_parameters(model.cfg)
         cls.validate_normalization_config(model.cfg)
 
@@ -149,9 +147,9 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
         "output_factor_model_config",
     }
 
-    @staticmethod
-    def validate_supported_fields(cfg) -> None:
-        if unsupported_config_fields(cfg):
+    @classmethod
+    def validate_supported_fields(cls, cfg) -> None:
+        if cls.unsupported_config_fields(cfg):
             raise ValueError("Modulated low-rank config contains unsupported fields.")
 
     @classmethod
@@ -229,7 +227,7 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
         cls.validate_batched_weight_params(model, weight_params, context)
 
 
-class DepthMappingValidator(ValidatorBase):
+class DepthMappingValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     OPTIONAL_FIELDS: set[str] = set()
 
     @classmethod
@@ -241,10 +239,6 @@ class DepthMappingValidator(ValidatorBase):
             output_dim=model.cfg.output_dim,
         )
         cls.validate_generator_depth(model.cfg.generator_depth)
-
-    @staticmethod
-    def validate_generator_depth(generator_depth: object) -> None:
-        _validate_generator_depth(generator_depth)
 
     @staticmethod
     def validate_input_is_2d(
@@ -316,7 +310,7 @@ class MatrixWeightsMixtureValidator(DynamicWeightValidator):
 
     @classmethod
     def validate_initialization_config(cls, cfg) -> None:
-        if unsupported_config_fields(cfg):
+        if cls.unsupported_config_fields(cfg):
             raise ValueError(
                 "Complete parameter bank config contains unsupported fields."
             )

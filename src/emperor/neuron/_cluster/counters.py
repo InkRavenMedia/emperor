@@ -21,10 +21,6 @@ if TYPE_CHECKING:
 _collectives = cast("_CounterCollectives", torch.distributed)
 
 
-def distributed_training() -> bool:
-    return torch.distributed.is_available() and torch.distributed.is_initialized()
-
-
 @dataclass(frozen=True)
 class GrowthCounterBaseline:
     neuron_names: tuple[str, ...]
@@ -38,6 +34,10 @@ class GrowthCounters:
 
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
+
+    @staticmethod
+    def is_distributed() -> bool:
+        return torch.distributed.is_available() and torch.distributed.is_initialized()
 
     def capture_growth_counter_baseline(self) -> GrowthCounterBaseline | None:
         if self.__owner.growth_threshold is None:
@@ -55,7 +55,7 @@ class GrowthCounters:
             ),
             maturity_counters=(
                 self.__stack_maturity_counters(neuron_names)
-                if self.__owner.growth_local_maturity_flag and distributed_training()
+                if self.__owner.growth_local_maturity_flag and self.is_distributed()
                 else None
             ),
         )
@@ -77,7 +77,7 @@ class GrowthCounters:
         return torch.stack(counters)
 
     def synchronize_maturity(self, baseline: GrowthCounterBaseline | None) -> None:
-        if not distributed_training():
+        if not self.is_distributed():
             return
         names = tuple(sorted(self.__owner.cluster.keys()))
         if (
@@ -122,7 +122,7 @@ class GrowthCounters:
                 for neuron_name in sorted_neuron_names
             ]
         )
-        if distributed_training():
+        if self.is_distributed():
             stacked_batch_counters = self.__distributed_sum_since_baseline(
                 stacked_batch_counters,
                 self.__batch_counter_baseline(
@@ -183,7 +183,7 @@ class GrowthCounters:
     ) -> Tensor | None:
         if self.__owner.escape_counts is None:
             return None
-        if not distributed_training():
+        if not self.is_distributed():
             return self.__owner.escape_counts
         escape_count_baseline = None
         if self.__owner.growth_counters_are_global:
@@ -215,7 +215,7 @@ class GrowthCounters:
                 for neuron_name in sorted_neuron_names
             ]
         )
-        if distributed_training():
+        if self.is_distributed():
             _collectives.all_reduce(
                 stacked_atrophy_counters,
                 op=torch.distributed.ReduceOp.MIN,

@@ -4,6 +4,28 @@ import torch
 from emperor.nn import SoftSlotRouting
 
 
+def test_invalid_routing_fails_before_replacing_the_latest_weights() -> None:
+    routing = SoftSlotRouting()
+    tokens = torch.ones(2, 3, 4)
+    weights = torch.ones(2, 3, 5)
+    slots = routing.compress_tokens(tokens, weights)
+    original = routing.combine_weights
+    with pytest.raises(TypeError, match="floating-point"):
+        routing.compress_tokens(tokens, weights.long())
+    with pytest.raises(ValueError, match="nonempty"):
+        routing.compress_tokens(tokens, weights[:, :0])
+    with pytest.raises(TypeError, match="must be tensors"):
+        routing.VALIDATOR.validate_matching_weights(weights, None)
+    with pytest.raises(ValueError, match="same device"):
+        routing.compress_tokens(tokens.to("meta"), weights)
+    with pytest.raises(ValueError, match="same device"):
+        routing.decompress_slots(slots.to("meta"))
+    mask = torch.ones(2, 3, 1, dtype=torch.bool, device="meta")
+    with pytest.raises(ValueError, match="same device"):
+        SoftSlotRouting(mask).compress_tokens(tokens, weights)
+    assert routing.combine_weights is original
+
+
 @pytest.mark.parametrize("causal", [False, True])
 @pytest.mark.parametrize("masked", [False, True])
 def test_pool_shared_bank_matches_independent_routes_and_gradients(causal, masked):

@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from emperor._validation import recurrent_slot_layout
+from emperor._validation import RecurrentSlotLayout
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
@@ -168,7 +168,7 @@ def test_bound_grouping_checks_the_active_recurrent_length_each_call() -> None:
     grouping = _sequence_group().for_recurrent_slots()
     patch = _patch(grouping).build().eval()
     images = torch.ones(2, 2, 2, 2)
-    with recurrent_slot_layout(8):
+    with RecurrentSlotLayout.bind(8):
         with pytest.raises(ValueError, match="sequence_length=8.*4"):
             patch(images)
     assert patch(images).shape == (2, 5, 2)

@@ -12,6 +12,7 @@ from emperor.memory import (
     WeightedDynamicMemoryConfig,
 )
 from emperor.memory._base import DynamicMemoryAbstract
+from emperor.memory._capture import MemoryForwardCapture
 from emperor.memory._monitoring import (
     _MemoryDiagnostics,
     _MemoryObservation,
@@ -61,6 +62,17 @@ class _GateFreeOwner(_MemoryOwner):
 
 
 class TestMemoryMonitorCallback(unittest.TestCase):
+    @staticmethod
+    def trainer() -> Trainer:
+        return Trainer(
+            accelerator="cpu",
+            devices=1,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+
     def test_tracking_orchestration_lists_each_tracked_fact(self) -> None:
         orchestration = (
             MemoryMonitorCallback._MemoryMonitorCallback__track_memory_diagnostics
@@ -206,7 +218,7 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         self.assertIsNone(weighted_metrics.saturation_fraction)
 
     def test_hidden_extraction_accepts_tensor_and_layer_state_only(self) -> None:
-        extract = MemoryMonitorCallback._MemoryMonitorCallback__extract_hidden_tensor
+        extract = MemoryForwardCapture.hidden_tensor
         tensor = torch.tensor([[1.0, 2.0]])
         self.assertIs(extract(tensor), tensor)
         state = LayerState(hidden=tensor)
@@ -223,56 +235,53 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         self.assertIsNone(find_gate(nn.Linear(2, 2)))
 
     def test_capture_and_pre_hooks_replace_only_fresh_tensor_logits(self) -> None:
-        callback = MemoryMonitorCallback()
-        memory = build_memory()
-        capture = callback._MemoryMonitorCallback__make_gate_capture_hook("memory")
-        clear = callback._MemoryMonitorCallback__make_memory_pre_hook("memory")
-        first = torch.tensor([[1.0, 2.0]])
+        owner = _MemoryOwner()
+        trainer = self.trainer()
+        callback = MemoryMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(trainer, owner)
+        self.addCleanup(callback.on_fit_end, trainer, owner)
+        memory = owner.memory
+        capture: MemoryForwardCapture = vars(callback)["_captures"]["memory"]
+        gate = memory.get_submodule("memory_gate_model")
+        first = torch.tensor([[1.0, 2.0]], requires_grad=True)
         second = torch.tensor([[3.0, 4.0]])
-
-        capture(memory.memory_gate_model, (), object())
-        self.assertEqual(callback._latest_gate_logits, {})
-        capture(memory.memory_gate_model, (), LayerState(hidden=first))
-        torch.testing.assert_close(
-            callback._latest_gate_logits["memory"],
-            first,
-        )
-        capture(memory.memory_gate_model, (), second)
-        torch.testing.assert_close(
-            callback._latest_gate_logits["memory"],
-            second,
-        )
-        clear(memory, ())
-        self.assertEqual(callback._latest_gate_logits, {})
+        capture.capture_gate(gate, (), second)
+        self.assertIsNone(capture.current)
+        capture.begin(memory, ())
+        frame = capture.current
+        assert frame is not None
+        capture.capture_gate(gate, (), object())
+        self.assertIsNone(frame.gate_logits)
+        capture.capture_gate(gate, (), LayerState(hidden=first))
+        torch.testing.assert_close(frame.gate_logits, first)
+        assert frame.gate_logits is not None
+        self.assertFalse(frame.gate_logits.requires_grad)
+        capture.capture_gate(gate, (), second)
+        torch.testing.assert_close(frame.gate_logits, second)
+        capture.finish(memory, (), None)
+        self.assertIsNone(capture.current)
 
     def test_malformed_forward_hook_payloads_are_ignored_after_gate_cleanup(
         self,
     ) -> None:
         callback = MemoryMonitorCallback(log_every_n_steps=1)
-        trainer = Trainer(
-            accelerator="cpu",
-            devices=1,
-            logger=False,
-            enable_checkpointing=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
-        )
+        trainer = self.trainer()
         owner = _MemoryOwner()
         memory = owner.memory
-        hook = callback._MemoryMonitorCallback__make_memory_forward_hook(
-            "memory",
-            trainer,
-            owner,
-        )
+        callback.on_fit_start(trainer, owner)
+        self.addCleanup(callback.on_fit_end, trainer, owner)
+        capture: MemoryForwardCapture = vars(callback)["_captures"]["memory"]
+        gate = memory.get_submodule("memory_gate_model")
 
         for inputs, output in (
             ((), torch.ones(1, 4)),
             ((object(),), torch.ones(1, 4)),
             ((torch.ones(1, 4),), object()),
         ):
-            callback._latest_gate_logits["memory"] = torch.ones(1, 4)
-            hook(memory, inputs, output)
-            self.assertEqual(callback._latest_gate_logits, {})
+            capture.begin(memory, inputs)
+            capture.capture_gate(gate, (), torch.ones(1, 4))
+            capture.finish(memory, inputs, output)
+            self.assertIsNone(capture.current)
         self.assertEqual(owner.logged_scalars, [])
 
     def test_build_context_detaches_inputs_outputs_and_optional_gate(self) -> None:
@@ -310,42 +319,129 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         self.assertEqual(len(owner.logged_scalars), 7)
         self.assertFalse(any("/gate/" in name for name, _ in owner.logged_scalars))
 
-    def test_owner_without_memory_registers_no_hooks(self) -> None:
-        trainer = Trainer(
-            accelerator="cpu",
-            devices=1,
-            logger=False,
-            enable_checkpointing=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
+    def test_nested_calls_and_failed_calls_keep_gate_metrics_local(self) -> None:
+        trainer = self.trainer()
+        owner = _MemoryOwner()
+        callback = MemoryMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(trainer, owner)
+        self.addCleanup(callback.on_fit_end, trainer, owner)
+        gate = owner.memory.get_submodule("memory_gate_model")
+        outer = torch.arange(8, dtype=torch.float32).reshape(2, 4)
+        inner = torch.zeros_like(outer)
+
+        def fail_after_gate(*args: object) -> None:
+            raise RuntimeError("failed after gate")
+
+        with gate.register_forward_hook(fail_after_gate):
+            with self.assertRaisesRegex(RuntimeError, "failed after gate"):
+                owner.memory(outer)
+        self.assertIsNone(vars(callback)["_captures"]["memory"].current)
+        self.assertEqual(owner.logged_scalars, [])
+
+        def recurse_after_gate(*args: object) -> None:
+            handle.remove()
+            owner.memory(inner)
+
+        owner.memory(inner)
+        owner.memory(outer)
+        expected = [
+            value
+            for name, value in owner.logged_scalars
+            if name.endswith("/gate/open_mean")
+        ]
+        self.assertEqual(len(expected), 2)
+        owner.logged_scalars.clear()
+        with gate.register_forward_hook(recurse_after_gate) as handle:
+            owner.memory(outer)
+        actual = [
+            value
+            for name, value in owner.logged_scalars
+            if name.endswith("/gate/open_mean")
+        ]
+        torch.testing.assert_close(actual, expected)
+        self.assertIsNone(vars(callback)["_captures"]["memory"].current)
+
+    def test_failed_output_hook_registration_rolls_back_the_pre_hook(self) -> None:
+        trainer = self.trainer()
+        owner = _MemoryOwner()
+        callback = MemoryMonitorCallback()
+        memory = owner.memory
+        original = tuple(vars(memory)["_forward_pre_hooks"])
+        vars(memory)["register_forward_hook"] = None
+        with self.assertRaises(TypeError):
+            callback.on_fit_start(trainer, owner)
+        self.assertEqual(tuple(vars(memory)["_forward_pre_hooks"]), original)
+        self.assertEqual(vars(callback)["_hooks"], [])
+
+        del vars(memory)["register_forward_hook"]
+        callback.on_fit_start(trainer, owner)
+        self.assertEqual(len(vars(callback)["_hooks"]), 3)
+        callback.on_fit_end(trainer, owner)
+        self.assertEqual(tuple(vars(memory)["_forward_pre_hooks"]), original)
+
+    def test_pre_hook_rejecting_a_nested_call_preserves_outer_metrics(self) -> None:
+        owner = _MemoryOwner()
+        trainer = self.trainer()
+        callback = MemoryMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(trainer, owner)
+        self.addCleanup(callback.on_fit_end, trainer, owner)
+        memory = owner.memory
+        outer = torch.arange(8, dtype=torch.float32).reshape(2, 4)
+        expected = memory(outer)
+        metrics = list(owner.logged_scalars)
+        owner.logged_scalars.clear()
+
+        def reject_zeros(module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> None:
+            if not torch.count_nonzero(inputs[0]):
+                raise ValueError("empty input")
+
+        def attempt_nested_forward(*args: object) -> None:
+            handle.remove()
+            with self.assertRaisesRegex(ValueError, "empty input"):
+                memory(torch.zeros_like(outer))
+
+        with (
+            memory.register_forward_pre_hook(reject_zeros, prepend=True),
+            memory.get_submodule("memory_gate_model").register_forward_hook(
+                attempt_nested_forward
+            ) as handle,
+        ):
+            actual = memory(outer)
+        torch.testing.assert_close(actual, expected)
+        self.assertEqual(len(metrics), 10)
+        self.assertEqual(
+            [tag for tag, _ in owner.logged_scalars], [tag for tag, _ in metrics]
         )
+        torch.testing.assert_close(
+            [value for _, value in owner.logged_scalars],
+            [value for _, value in metrics],
+        )
+        self.assertIsNone(vars(callback)["_captures"]["memory"].current)
+        callback.on_fit_end(trainer, owner)
+        self.assertNotIn("forward", vars(memory))
+
+    def test_owner_without_memory_registers_no_hooks(self) -> None:
+        trainer = self.trainer()
         callback = MemoryMonitorCallback()
         owner = LightningModule()
 
         callback.on_fit_start(trainer, owner)
 
-        self.assertEqual(callback._hooks, [])
-        self.assertEqual(callback._latest_gate_logits, {})
+        self.assertEqual(vars(callback)["_hooks"], [])
+        self.assertEqual(vars(callback)["_captures"], {})
 
     def test_gate_free_memory_registers_only_memory_hooks_and_logs_no_gate(
         self,
     ) -> None:
-        trainer = Trainer(
-            accelerator="cpu",
-            devices=1,
-            logger=False,
-            enable_checkpointing=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
-        )
+        trainer = self.trainer()
         callback = MemoryMonitorCallback(log_every_n_steps=1)
         owner = _GateFreeOwner()
 
         callback.on_fit_start(trainer, owner)
-        callback._latest_gate_logits["memory"] = torch.full((2, 4), 100.0)
+        self.assertIsNone(vars(callback)["_captures"]["memory"].current)
         output = owner.memory(torch.zeros(2, 4))
 
-        self.assertEqual(len(callback._hooks), 2)
+        self.assertEqual(len(vars(callback)["_hooks"]), 2)
         torch.testing.assert_close(output, torch.ones(2, 4))
         self.assertEqual(len(owner.logged_scalars), 7)
         self.assertFalse(any("/gate/" in name for name, _ in owner.logged_scalars))
@@ -354,29 +450,22 @@ class TestMemoryMonitorCallback(unittest.TestCase):
     def test_real_objects_allow_repeated_start_and_cleanup_without_duplicates(
         self,
     ) -> None:
-        trainer = Trainer(
-            accelerator="cpu",
-            devices=1,
-            logger=False,
-            enable_checkpointing=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
-        )
+        trainer = self.trainer()
         owner = _MemoryOwner()
         callback = MemoryMonitorCallback(log_every_n_steps=1)
 
         callback.on_fit_start(trainer, owner)
-        first_hook_count = len(callback._hooks)
+        first_hook_count = len(vars(callback)["_hooks"])
         callback.on_fit_start(trainer, owner)
 
-        self.assertEqual(len(callback._hooks), first_hook_count)
+        self.assertEqual(len(vars(callback)["_hooks"]), first_hook_count)
         self.assertEqual(first_hook_count, 3)
         owner.memory(torch.ones(2, 4))
         self.assertTrue(owner.logged_scalars)
         callback.on_fit_end(trainer, owner)
         callback.on_fit_end(trainer, owner)
-        self.assertEqual(callback._hooks, [])
-        self.assertEqual(callback._latest_gate_logits, {})
+        self.assertEqual(vars(callback)["_hooks"], [])
+        self.assertEqual(vars(callback)["_captures"], {})
 
 
 if __name__ == "__main__":

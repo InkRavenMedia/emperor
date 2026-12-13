@@ -11,16 +11,7 @@ from emperor.linears._monitoring.diagnostics import (
 )
 
 if TYPE_CHECKING:
-    from lightning import LightningModule
     from torch import Tensor
-
-
-def _log_metric(
-    pl_module: LightningModule,
-    name: str,
-    value: Tensor,
-) -> None:
-    pl_module.log(name, value, sync_dist=True)
 
 
 class _LinearMetricEmitter:
@@ -31,6 +22,14 @@ class _LinearMetricEmitter:
     def __init__(self, dead_feature_relative_floor: float) -> None:
         self.dead_feature_relative_floor = dead_feature_relative_floor
 
+    @staticmethod
+    def __log_metric(
+        context: _LinearActivationTrackingContext | _LinearTrackingContext,
+        metric: str,
+        value: Tensor,
+    ) -> None:
+        context.pl_module.log(f"{context.module_name}/{metric}", value, sync_dist=True)
+
     def emit_activation(self, context: _LinearActivationTrackingContext) -> None:
         if context.input_summary is not None:
             self.__track_input_mean(context)
@@ -39,39 +38,37 @@ class _LinearMetricEmitter:
             self.__track_output_mean(context)
             self.__track_output_variance(context)
 
-    @staticmethod
-    def __track_input_mean(context: _LinearActivationTrackingContext) -> None:
+    def __track_input_mean(self, context: _LinearActivationTrackingContext) -> None:
         assert context.input_summary is not None
-        _log_metric(
-            context.pl_module,
-            f"{context.module_name}/input/mean",
+        self.__log_metric(
+            context,
+            "input/mean",
             context.input_summary.mean,
         )
 
-    @staticmethod
-    def __track_input_variance(context: _LinearActivationTrackingContext) -> None:
+    def __track_input_variance(self, context: _LinearActivationTrackingContext) -> None:
         assert context.input_summary is not None
-        _log_metric(
-            context.pl_module,
-            f"{context.module_name}/input/var",
+        self.__log_metric(
+            context,
+            "input/var",
             context.input_summary.variance,
         )
 
-    @staticmethod
-    def __track_output_mean(context: _LinearActivationTrackingContext) -> None:
+    def __track_output_mean(self, context: _LinearActivationTrackingContext) -> None:
         assert context.output_summary is not None
-        _log_metric(
-            context.pl_module,
-            f"{context.module_name}/output/mean",
+        self.__log_metric(
+            context,
+            "output/mean",
             context.output_summary.mean,
         )
 
-    @staticmethod
-    def __track_output_variance(context: _LinearActivationTrackingContext) -> None:
+    def __track_output_variance(
+        self, context: _LinearActivationTrackingContext
+    ) -> None:
         assert context.output_summary is not None
-        _log_metric(
-            context.pl_module,
-            f"{context.module_name}/output/var",
+        self.__log_metric(
+            context,
+            "output/var",
             context.output_summary.variance,
         )
 
@@ -118,9 +115,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/mean",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/mean",
                     metrics.summary.mean,
                 )
 
@@ -132,9 +129,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/var",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/var",
                     metrics.summary.variance,
                 )
 
@@ -146,9 +143,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/l2_norm",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/l2_norm",
                     metrics.summary.norm,
                 )
 
@@ -160,9 +157,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None and metrics.change is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/delta_norm",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/delta_norm",
                     metrics.change.delta_norm,
                 )
 
@@ -174,9 +171,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None and metrics.change is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/relative_delta_norm",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/relative_delta_norm",
                     metrics.change.relative_delta_norm,
                 )
 
@@ -188,9 +185,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None and metrics.gradient_summary is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/grad_mean",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/grad_mean",
                     metrics.gradient_summary.mean,
                 )
 
@@ -202,9 +199,9 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None and metrics.gradient_summary is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/grad_var",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/grad_var",
                     metrics.gradient_summary.variance,
                 )
 
@@ -216,34 +213,34 @@ class _LinearMetricEmitter:
         for context in contexts:
             metrics = self.__channel_metrics(context, parameter_channel)
             if metrics is not None and metrics.gradient_summary is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/{parameter_channel}/grad_norm",
+                self.__log_metric(
+                    context,
+                    f"{parameter_channel}/grad_norm",
                     metrics.gradient_summary.norm,
                 )
 
-    @staticmethod
     def __track_gradient_to_weight_norm_ratio(
+        self,
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
             ratio = context.weights.gradient_to_weight_norm_ratio
             if ratio is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/weights/gradient_to_weight_norm_ratio",
+                self.__log_metric(
+                    context,
+                    "weights/gradient_to_weight_norm_ratio",
                     ratio,
                 )
 
-    @staticmethod
     def __track_update_ratio(
+        self,
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
             if context.weights.update_ratio is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/weights/update_ratio",
+                self.__log_metric(
+                    context,
+                    "weights/update_ratio",
                     context.weights.update_ratio,
                 )
 
@@ -252,9 +249,9 @@ class _LinearMetricEmitter:
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
-            _log_metric(
-                context.pl_module,
-                f"{context.module_name}/weights/dead_input_fraction",
+            self.__log_metric(
+                context,
+                "weights/dead_input_fraction",
                 self.__dead_feature_fraction(context.input_feature_norms),
             )
 
@@ -263,9 +260,9 @@ class _LinearMetricEmitter:
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
-            _log_metric(
-                context.pl_module,
-                f"{context.module_name}/weights/dead_output_fraction",
+            self.__log_metric(
+                context,
+                "weights/dead_output_fraction",
                 self.__dead_feature_fraction(context.output_feature_norms),
             )
 
@@ -280,38 +277,38 @@ class _LinearMetricEmitter:
         dead_threshold = self.dead_feature_relative_floor * feature_norms.mean()
         return (feature_norms <= dead_threshold).float().mean()
 
-    @staticmethod
     def __track_spectral_norm(
+        self,
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
             if context.weight_conditioning is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/weights/spectral_norm",
+                self.__log_metric(
+                    context,
+                    "weights/spectral_norm",
                     context.weight_conditioning.spectral_norm,
                 )
 
-    @staticmethod
     def __track_condition_number(
+        self,
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
             if context.weight_conditioning is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/weights/condition_number",
+                self.__log_metric(
+                    context,
+                    "weights/condition_number",
                     context.weight_conditioning.condition_number,
                 )
 
-    @staticmethod
     def __track_effective_rank(
+        self,
         contexts: tuple[_LinearTrackingContext, ...],
     ) -> None:
         for context in contexts:
             if context.weight_conditioning is not None:
-                _log_metric(
-                    context.pl_module,
-                    f"{context.module_name}/weights/effective_rank",
+                self.__log_metric(
+                    context,
+                    "weights/effective_rank",
                     context.weight_conditioning.effective_rank,
                 )

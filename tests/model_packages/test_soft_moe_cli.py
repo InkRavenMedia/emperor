@@ -10,8 +10,7 @@ import pytest
 import torch
 
 from emperor.attention import SoftMixtureAttentionConfig
-from emperor.experts import SoftMixtureOfExpertsConfig
-from emperor.experts._routing.soft import SoftMoERouter
+from emperor.experts import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
@@ -36,6 +35,8 @@ from tests.model_packages.test_memory_expert_parity import (
     run_model,
     soft_routing,
 )
+
+SOFT_ROUTER_TYPE = SoftMoERouterConfig().registry_owner()
 
 
 def cli_values(
@@ -169,7 +170,7 @@ def test_cli_soft_moe_and_memory_forward_backward_across_packages(name):
     values = cli_values(package, arguments)
     model = package.build_model(configuration(name, **values)).eval()
     routers = [
-        module for module in model.modules() if isinstance(module, SoftMoERouter)
+        module for module in model.modules() if isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert routers
     layouts = {
@@ -225,7 +226,7 @@ def test_router_stack_options_do_not_override_soft_moe_scoring(name):
     )
     model = package.build_model(configuration(name, **values))
     routers = [
-        module for module in model.modules() if isinstance(module, SoftMoERouter)
+        module for module in model.modules() if isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert routers
     for router in routers:
@@ -260,7 +261,7 @@ def test_router_residual_normalization_and_last_layer_bias_flags_build_and_run()
     )
     model = package.build_model(configuration(package.catalog_key, **values)).eval()
     routers = [
-        module for module in model.modules() if isinstance(module, SoftMoERouter)
+        module for module in model.modules() if isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert routers
     for router in routers:
@@ -332,7 +333,7 @@ def test_scoring_coefficient_models_use_public_residual_settings(name, residual_
     cfg = configuration(name, **values)
     model = package.build_model(cfg).eval()
     routers = [
-        module for module in model.modules() if isinstance(module, SoftMoERouter)
+        module for module in model.modules() if isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert routers
     residuals = []
@@ -388,8 +389,8 @@ def test_scoring_coefficient_models_use_public_residual_settings(name, residual_
     [ActivationOptions.SIGMOID, ActivationOptions.TANH, ActivationOptions.DISABLED],
 )
 def test_scoring_residual_activation_reaches_scalar_and_model_paths(
-    residual_option, model_flag, activation
-):
+    residual_option, model_flag: bool, activation: ActivationOptions
+) -> None:
     package = model_package("bert/linear")
     cfg = configuration(
         package.catalog_key,
@@ -404,7 +405,7 @@ def test_scoring_residual_activation_reaches_scalar_and_model_paths(
     residuals = [
         module
         for router in model.modules()
-        if isinstance(router, SoftMoERouter)
+        if isinstance(router, SOFT_ROUTER_TYPE)
         for module in router.modules()
         if isinstance(getattr(module, "cfg", None), residual_option)
     ]
@@ -418,6 +419,7 @@ def test_scoring_residual_activation_reaches_scalar_and_model_paths(
             if model_flag
             else residual.raw_weight
         )
+        assert isinstance(raw, torch.Tensor)
         coefficient = (
             raw if activation is ActivationOptions.DISABLED else activation(raw)
         )
@@ -532,7 +534,7 @@ def test_explicit_soft_config_is_preserved_without_mutating_it(name):
         )
     )
     routers = [
-        module for module in model.modules() if isinstance(module, SoftMoERouter)
+        module for module in model.modules() if isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert routers and all(router.slots_per_expert == 2 for router in routers)
     assert routing == expected

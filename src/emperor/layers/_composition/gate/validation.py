@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from emperor._validation import ValidatorBase
 from emperor.layers._options import ActivationOptions, LayerGateOptions
@@ -10,12 +10,6 @@ if TYPE_CHECKING:
 
     from emperor.layers._composition.gate import LayerGate
     from emperor.layers._config import GateConfig, LayerConfig, LayerStackConfig
-
-
-def _gate_config_class():
-    from emperor.layers._config import GateConfig
-
-    return GateConfig
 
 
 class LayerGateValidator(ValidatorBase):
@@ -28,7 +22,7 @@ class LayerGateValidator(ValidatorBase):
     @classmethod
     def validate(cls, model: LayerGate) -> None:
         cfg = model.cfg
-        if not isinstance(cfg, _gate_config_class()):
+        if not cls.is_gate_config_active(cfg):
             raise TypeError(
                 f"LayerGate cfg must be a GateConfig, got {type(cfg).__name__}."
             )
@@ -104,8 +98,10 @@ class LayerGateValidator(ValidatorBase):
             )
 
     @staticmethod
-    def is_gate_config_active(gate_config: GateConfig | None) -> bool:
-        return isinstance(gate_config, _gate_config_class())
+    def is_gate_config_active(gate_config: object) -> TypeGuard[GateConfig]:
+        from emperor.layers._config import GateConfig
+
+        return isinstance(gate_config, GateConfig)
 
     @classmethod
     def validate_gate_model_config(
@@ -184,7 +180,7 @@ class LayerGateValidator(ValidatorBase):
         if gate_config is None:
             return
         owner_context = f" for {owner_name}" if owner_name is not None else ""
-        if not isinstance(gate_config, _gate_config_class()):
+        if not cls.is_gate_config_active(gate_config):
             raise TypeError(
                 f"gate_config must be an instance of GateConfig{owner_context}, "
                 f"got {type(gate_config).__name__}"
@@ -207,12 +203,12 @@ class LayerGateValidator(ValidatorBase):
     ) -> None:
         cls.validate_layer_gate_config(gate_config, owner_name)
 
-    @staticmethod
-    def validate_shared_gate_config_type(shared_gate_config) -> None:
+    @classmethod
+    def validate_shared_gate_config_type(cls, shared_gate_config: object) -> None:
         if shared_gate_config is None:
             return
 
-        if not isinstance(shared_gate_config, _gate_config_class()):
+        if not cls.is_gate_config_active(shared_gate_config):
             raise TypeError(
                 "shared_gate_config must be an instance of GateConfig "
                 f"for LayerStackConfig, got {type(shared_gate_config).__name__}"

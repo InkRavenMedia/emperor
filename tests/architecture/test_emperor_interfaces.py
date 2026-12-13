@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import ast
 import re
+import symtable
 import tomllib
 import unittest
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, cast
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EMPEROR_ROOT = PROJECT_ROOT / "src" / "emperor"
@@ -20,9 +22,34 @@ class ImportReference:
     names: tuple[str, ...]
 
 
-def _load_manifest() -> dict[str, object]:
+class Interface(TypedDict):
+    module: str
+    kind: str
+    exports: list[str]
+    owners: list[str]
+
+
+class RetiredExports(TypedDict):
+    module: str
+    names: list[str]
+
+
+class InterfaceManifest(TypedDict):
+    schema_version: int
+    migration_complete: bool
+    interfaces: list[Interface]
+    retired_modules: list[str]
+    retired_symbol_imports: list[dict[str, str]]
+    retired_root_exports: list[RetiredExports]
+    external_interface_scopes: list[str]
+    documentation_scopes: list[str]
+    legacy_cross_owner_private_imports: list[dict[str, str]]
+    legacy_dependency_cycles: list[str]
+
+
+def _load_manifest() -> InterfaceManifest:
     with MANIFEST_PATH.open("rb") as manifest_file:
-        return tomllib.load(manifest_file)
+        return cast(InterfaceManifest, tomllib.load(manifest_file))
 
 
 def _module_path(module_name: str) -> Path | None:
@@ -291,6 +318,22 @@ class EmperorInterfaceArchitectureTests(unittest.TestCase):
                 source_path = _module_path(module_name)
                 assert source_path is not None
                 self.assertEqual(_literal_all(source_path), tuple(contract["exports"]))
+
+    def test_retired_root_exports_cannot_be_rebound_as_method_aliases(self) -> None:
+        # A bound method or a static method assigned at module scope has no
+        # FunctionDef. Check bindings even inside branches and outside __all__.
+        for entry in self.manifest["retired_root_exports"]:
+            module_name = entry["module"]
+            with self.subTest(module=module_name):
+                path = _module_path(module_name)
+                assert path is not None
+                symbols = symtable.symtable(path.read_text("utf-8"), str(path), "exec")
+                bindings = {
+                    symbol.get_name()
+                    for symbol in symbols.get_symbols()
+                    if symbol.is_assigned() or symbol.is_imported()
+                }
+                self.assertEqual(bindings.intersection(entry["names"]), set())
 
     def test_root_package_has_no_eager_feature_exports(self) -> None:
         root_path = EMPEROR_ROOT / "__init__.py"

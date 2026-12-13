@@ -151,6 +151,10 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("instrumentation attachment", "exact restoration", "cleanup"),
             "tests.unit.test_attention_monitor",
         ),
+        _ForwardScope=class_contract(
+            ("per-attachment sampling", "forward hook pairing", "stage observation"),
+            "tests.unit.test_attention_monitor",
+        ),
         _Capture=class_contract(
             ("nested calls", "failure cleanup"),
             "tests.unit.test_attention_monitor",

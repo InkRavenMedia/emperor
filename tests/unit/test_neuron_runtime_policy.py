@@ -3,7 +3,7 @@ import unittest
 import torch
 import torch.nn as nn
 
-from emperor.neuron._cluster.runtime_policy import inherit_runtime_policy
+from emperor.neuron._cluster.runtime_policy import NeuronRuntimePolicy
 
 
 class _TrainingPolicyObserver(nn.Module):
@@ -47,12 +47,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
                 template.short_alias.train(shared_training)
                 template.short_alias.weight.requires_grad_(False)
                 module = graph()
-                inherit_runtime_policy(
-                    module,
-                    template,
+                NeuronRuntimePolicy(
+                    template=template,
                     cluster_device=torch.device("cpu"),
                     cluster_dtype=torch.float32,
-                )
+                ).apply(module)
                 self.assertEqual(
                     {
                         name: child.training
@@ -90,12 +89,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         module.extra_child = nn.ReLU()
         template = nn.Module().eval()
 
-        inherit_runtime_policy(
-            module,
-            template,
+        NeuronRuntimePolicy(
+            template=template,
             cluster_device=torch.device("cpu"),
             cluster_dtype=torch.float64,
-        )
+        ).apply(module)
 
         self.assertFalse(module.training)
         self.assertEqual(module.extra_parameter.device, torch.device("cpu"))
@@ -109,12 +107,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         module = nn.Module()
         module.extra_parameter = nn.Parameter(torch.ones((), dtype=torch.float32))
 
-        inherit_runtime_policy(
-            module,
-            nn.Module(),
+        NeuronRuntimePolicy(
+            template=nn.Module(),
             cluster_device=torch.device("cpu"),
             cluster_dtype=None,
-        )
+        ).apply(module)
 
         self.assertEqual(module.extra_parameter.dtype, torch.float32)
 
@@ -144,12 +141,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         template.earlier_child = shared_child
         template.later_child = shared_child
 
-        inherit_runtime_policy(
-            module,
-            template,
+        NeuronRuntimePolicy(
+            template=template,
             cluster_device=torch.device("cpu"),
             cluster_dtype=torch.float32,
-        )
+        ).apply(module)
 
         self.assertFalse(module.later_child.training)
         self.assertEqual(module.later_parameter.dtype, torch.float64)
@@ -165,12 +161,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         template = nn.Module()
         template.matched_child = nn.ReLU().eval()
 
-        inherit_runtime_policy(
-            module,
-            template,
+        NeuronRuntimePolicy(
+            template=template,
             cluster_device=torch.device("cpu"),
             cluster_dtype=torch.float64,
-        )
+        ).apply(module)
 
         self.assertTrue(module.unmatched_child.training)
         self.assertFalse(module.matched_child.training)
@@ -190,12 +185,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         )
         template.eval()
 
-        inherit_runtime_policy(
-            module,
-            template,
+        NeuronRuntimePolicy(
+            template=template,
             cluster_device=torch.device("cpu"),
             cluster_dtype=torch.float32,
-        )
+        ).apply(module)
 
         self.assertIs(module.weight, original_parameter)
         self.assertIs(module.running_value, original_buffer)
@@ -227,12 +221,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "training modes differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.anchor.dtype, torch.float32)
@@ -269,12 +262,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "requires_grad policies differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.anchor.dtype, torch.float32)
@@ -299,12 +291,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "or dtype contexts differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.first_parameter.dtype, torch.float32)
@@ -335,12 +326,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "or dtype contexts differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.anchor.dtype, torch.float32)
@@ -383,12 +373,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "or dtype contexts differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.anchor.dtype, torch.float32)
@@ -432,12 +421,11 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             "or dtype contexts differ."
         )
         with self.assertRaises(RuntimeError) as raised:
-            inherit_runtime_policy(
-                module,
-                template,
+            NeuronRuntimePolicy(
+                template=template,
                 cluster_device=torch.device("cpu"),
                 cluster_dtype=torch.float64,
-            )
+            ).apply(module)
 
         self.assertEqual(str(raised.exception), expected_message)
         self.assertEqual(module.anchor.dtype, torch.float32)

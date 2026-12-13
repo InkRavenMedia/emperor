@@ -11,7 +11,7 @@ from emperor.transformer._feed_forward.config import (
     FeedForwardConfig,
     SwiGLUFeedForwardConfig,
 )
-from emperor.transformer._feed_forward.soft_moe import build_soft_moe_stack
+from emperor.transformer._feed_forward.soft_moe import SoftMoEStackBuilder
 from emperor.transformer._feed_forward.variants.standard import FeedForward
 from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
 from emperor.transformer._layers.blocks import (
@@ -49,7 +49,7 @@ __all__ = (
     "TransformerEncoderBlockLayerConfig",
     "TransformerDecoderBlockLayerConfig",
     "TransformerDecoderLayerConfig",
-    "build_soft_moe_stack",
+    "SoftMoEStackBuilder",
     "FeedForward",
     "FeedForwardConfig",
     "SwiGLUFeedForward",

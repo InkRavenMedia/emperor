@@ -4,10 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
-from emperor._validation import (
-    ValidatorBase,
-    _first_adaptive_grouping_path,
-)
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.attention import MultiHeadAttentionConfig, SelfAttentionConfig
 from emperor.layers import (
     LayerConfig,
@@ -42,59 +39,33 @@ TransformerLayerConfig = TransformerEncoderLayerConfig | TransformerDecoderLayer
 _StackLayers = tuple[TransformerLayerConfig, ...]
 
 
-def validate_attention_geometry(attention: MultiHeadAttentionConfig) -> None:
-    """Ask the selected attention owner before allocating earlier layers."""
-    validator = cast("_AttentionOwner", attention.registry_owner()).VALIDATOR
-    validator.validate_head_divisibility(attention)
-    if isinstance(attention, SelfAttentionConfig):
-        assert attention.embedding_dim is not None and attention.num_heads is not None
-        validator.validate_rotary_config(
-            attention, attention.embedding_dim // attention.num_heads
-        )
+@dataclass(frozen=True)
+class TransformerStackView:
+    """Follow transition paths up to the Transformer layer, excluding expert bodies."""
 
+    stack: object
+    path: str = ""
 
-def _stack_entries(stack: object, path: str) -> Iterator[tuple[str, object]]:
-    yield path, stack
-    if isinstance(stack, RecurrentCompositionConfig):
-        for name, transition in stack.transition_config_items():
-            yield from _stack_entries(transition, f"{path}.{name}")
-    elif isinstance(stack, LayerStackConfig):
-        yield from _stack_entries(stack.layer_config, f"{path}.layer_config")
-    elif isinstance(stack, LayerConfig):
-        yield from _stack_entries(
-            stack.layer_model_config, f"{path}.layer_model_config"
-        )
+    def entries(self) -> Iterator[tuple[str, object]]:
+        yield self.path, self.stack
+        if isinstance(self.stack, RecurrentCompositionConfig):
+            for name, transition in self.stack.transition_config_items():
+                yield from TransformerStackView(
+                    transition, f"{self.path}.{name}"
+                ).entries()
+        elif isinstance(self.stack, LayerStackConfig):
+            yield from TransformerStackView(
+                self.stack.layer_config, f"{self.path}.layer_config"
+            ).entries()
+        elif isinstance(self.stack, LayerConfig):
+            yield from TransformerStackView(
+                self.stack.layer_model_config, f"{self.path}.layer_model_config"
+            ).entries()
 
-
-def transformer_layers(stack: object) -> Iterator[TransformerLayerConfig]:
-    """Visit actual transition layers without descending into their expert bodies."""
-    for _, config in _stack_entries(stack, ""):
-        if isinstance(config, TransformerLayerConfig):
-            yield config
-
-
-def _cross_attention_enabled(layers: _StackLayers) -> bool:
-    return any(
-        isinstance(layer, TransformerDecoderLayerConfig)
-        and layer.cross_attention_config is not None
-        for layer in layers
-    )
-
-
-def _batch_axes(layers: _StackLayers) -> set[bool | None]:
-    axes: set[bool | None] = set()
-    for layer in layers:
-        if isinstance(layer, TransformerEncoderLayerConfig):
-            attention_configs = (layer.attention_config,)
-        else:
-            attention_configs = (
-                layer.self_attention_config,
-                layer.cross_attention_config,
-            )
-        for attention in attention_configs:
-            if attention is not None:
-                axes.add(attention.batch_first_flag)
-    return axes
+    def layers(self) -> Iterator[TransformerLayerConfig]:
+        for _, config in self.entries():
+            if isinstance(config, TransformerLayerConfig):
+                yield config
 
 
 @dataclass(frozen=True)
@@ -104,16 +75,60 @@ class TransformerLayout:
     source_context_axis: bool | None
     target_context_axis: bool | None
 
-
-def _required_context_axis(axes: set[bool | None]) -> bool | None:
-    """Only mixed explicit and deferred layouts constrain a recurrent context."""
-    if True in axes and False in axes:
-        raise ValueError(
-            "Connected Transformer attention layers must agree on batch_first_flag."
+    @classmethod
+    def from_layers(
+        cls,
+        encoder: _StackLayers,
+        decoder: _StackLayers,
+        *,
+        uses_cross_attention: bool,
+        ignores_cross_masks: bool,
+    ) -> "TransformerLayout":
+        source_axes = cls.__batch_axes(encoder)
+        target_axes = cls.__batch_axes(decoder)
+        if uses_cross_attention:
+            target_axes.update(source_axes)
+        return cls(
+            uses_cross_attention=uses_cross_attention,
+            ignores_cross_masks=ignores_cross_masks,
+            source_context_axis=cls.__required_context_axis(source_axes),
+            target_context_axis=cls.__required_context_axis(target_axes),
         )
-    if None in axes and len(axes) > 1:
-        return True in axes
-    return None
+
+    @staticmethod
+    def cross_attention_enabled(layers: _StackLayers) -> bool:
+        return any(
+            isinstance(layer, TransformerDecoderLayerConfig)
+            and layer.cross_attention_config is not None
+            for layer in layers
+        )
+
+    @staticmethod
+    def __batch_axes(layers: _StackLayers) -> set[bool | None]:
+        axes: set[bool | None] = set()
+        for layer in layers:
+            if isinstance(layer, TransformerEncoderLayerConfig):
+                attention_configs = (layer.attention_config,)
+            else:
+                attention_configs = (
+                    layer.self_attention_config,
+                    layer.cross_attention_config,
+                )
+            for attention in attention_configs:
+                if attention is not None:
+                    axes.add(attention.batch_first_flag)
+        return axes
+
+    @staticmethod
+    def __required_context_axis(axes: set[bool | None]) -> bool | None:
+        """Only mixed explicit and deferred layouts constrain a recurrent context."""
+        if True in axes and False in axes:
+            raise ValueError(
+                "Connected Transformer attention layers must agree on batch_first_flag."
+            )
+        if None in axes and len(axes) > 1:
+            return True in axes
+        return None
 
 
 class TransformerTopologyValidator(ValidatorBase):
@@ -144,20 +159,16 @@ class TransformerTopologyValidator(ValidatorBase):
     def _resolve_layout(
         encoder: _StackLayers, decoder: _StackLayers
     ) -> TransformerLayout:
-        cross_attention = _cross_attention_enabled(decoder)
-        source_axes = _batch_axes(encoder)
-        target_axes = _batch_axes(decoder)
-        if cross_attention:
-            target_axes.update(source_axes)
-        return TransformerLayout(
+        cross_attention = TransformerLayout.cross_attention_enabled(decoder)
+        # A generic stack may define its own use for the supplied masks.
+        ignores_cross_masks = not cross_attention and any(
+            isinstance(layer, TransformerDecoderLayerConfig) for layer in decoder
+        )
+        return TransformerLayout.from_layers(
+            encoder,
+            decoder,
             uses_cross_attention=cross_attention,
-            # A generic stack may define its own use for the supplied masks.
-            ignores_cross_masks=not cross_attention
-            and any(
-                isinstance(layer, TransformerDecoderLayerConfig) for layer in decoder
-            ),
-            source_context_axis=_required_context_axis(source_axes),
-            target_context_axis=_required_context_axis(target_axes),
+            ignores_cross_masks=ignores_cross_masks,
         )
 
     @staticmethod
@@ -179,9 +190,22 @@ class TransformerTopologyValidator(ValidatorBase):
                 )
 
     @staticmethod
+    def validate_attention_geometry(attention: MultiHeadAttentionConfig) -> None:
+        """Ask the selected attention owner before allocating earlier layers."""
+        validator = cast("_AttentionOwner", attention.registry_owner()).VALIDATOR
+        validator.validate_head_divisibility(attention)
+        if isinstance(attention, SelfAttentionConfig):
+            assert (
+                attention.embedding_dim is not None and attention.num_heads is not None
+            )
+            validator.validate_rotary_config(
+                attention, attention.embedding_dim // attention.num_heads
+            )
+
+    @staticmethod
     def _inspect_stack(stack: StackConfig | None, path: str) -> _StackLayers:
         layers: list[TransformerLayerConfig] = []
-        for location, config in _stack_entries(stack, path):
+        for location, config in TransformerStackView(stack, path).entries():
             if isinstance(config, TransformerLayerConfig):
                 layers.append(config)
                 continue
@@ -206,7 +230,7 @@ class TransformerTopologyValidator(ValidatorBase):
                 gate_path = f"{location}.gate_config"
             else:
                 continue
-            grouping_path = _first_adaptive_grouping_path(gate, root=gate_path)
+            grouping_path = AdaptiveGroupingTraversal(gate, root=gate_path).first_path()
             if grouping_path is not None:
                 raise ValueError(
                     "Enabled adaptive parameter grouping is not supported in an "
@@ -221,8 +245,8 @@ class TransformerTopologyValidator(ValidatorBase):
         encoder_stack_config: StackConfig | None,
         decoder_stack_config: StackConfig | None,
     ) -> None:
-        if encoder_stack_config is None and _cross_attention_enabled(
-            tuple(transformer_layers(decoder_stack_config))
+        if encoder_stack_config is None and TransformerLayout.cross_attention_enabled(
+            tuple(TransformerStackView(decoder_stack_config).layers())
         ):
             raise ValueError(
                 "A decoder-only Transformer (no encoder_stack_config) must "

@@ -17,7 +17,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.memory import DynamicMemoryConfig
-from emperor.transformer import FeedForwardConfig, build_soft_moe_stack
+from emperor.transformer import FeedForwardConfig, SoftMoEStackBuilder
 
 
 class _Gating(Protocol):
@@ -85,7 +85,7 @@ def feed_forward_config(
     soft_moe_config: SoftMixtureOfExpertsConfig | None,
     hidden_dim: int,
 ) -> FeedForwardConfig:
-    configured = build_soft_moe_stack(stack_config, soft_moe_config, hidden_dim)
+    configured = SoftMoEStackBuilder(soft_moe_config, hidden_dim).build(stack_config)
     return FeedForwardConfig(
         input_dim=hidden_dim,
         output_dim=hidden_dim,

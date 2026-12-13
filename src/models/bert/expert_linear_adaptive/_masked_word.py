@@ -27,7 +27,7 @@ from emperor.layers import (
     LayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.nn import freeze_forward_schedules
+from emperor.nn import ForwardSchedule
 from emperor.transformer import (
     TransformerConfig,
     TransformerDecoderBlockLayerConfig,
@@ -123,7 +123,7 @@ def greedy_word_matches(
     generated_lengths = torch.zeros_like(lengths)
     active = torch.ones_like(lengths, dtype=torch.bool)
     complete = torch.zeros_like(active)
-    with freeze_forward_schedules():
+    with ForwardSchedule.freeze():
         for position in range(targets.shape[-1] + 1):
             output: HierarchicalByteDecoderOutput = decoder(
                 conditioning, generated, generated_lengths, active

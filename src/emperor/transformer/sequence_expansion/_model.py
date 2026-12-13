@@ -8,7 +8,7 @@ from emperor.layers import Layer, LayerState
 from emperor.linears import LinearAbstract
 from emperor.nn import Module
 from emperor.transformer.sequence_expansion._config import SequenceExpansionConfig
-from emperor.transformer.sequence_expansion._layout import append_valid_tokens
+from emperor.transformer.sequence_expansion._layout import ExpandedTokenLayout
 from emperor.transformer.sequence_expansion._state import (
     SequenceExpansionRecord,
     SequenceExpansionResult,
@@ -28,10 +28,12 @@ class SequenceExpansion(Module):
         cfg: SequenceExpansionConfig,
         overrides: SequenceExpansionConfig | None = None,
     ) -> None:
-        from emperor.transformer._validation import validate_config_family
+        from emperor.transformer import Transformer
 
         super().__init__()
-        validate_config_family(cfg, overrides, SequenceExpansionConfig)
+        Transformer.VALIDATOR.validate_config_family(
+            cfg, overrides, SequenceExpansionConfig
+        )
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config(self.cfg)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
@@ -93,8 +95,9 @@ class SequenceExpansion(Module):
             selected_probabilities=selected_probabilities,
             position_ids=position_ids.masked_fill(~generated_mask, -1),
         )
-        expanded_hidden, expanded_padding_mask = append_valid_tokens(
-            hidden, padding_mask, generated_hidden, ~generated_mask
+        layout = ExpandedTokenLayout(hidden, padding_mask)
+        expanded_hidden, expanded_padding_mask = layout.append(
+            generated_hidden, ~generated_mask
         )
         return SequenceExpansionResult(
             hidden=expanded_hidden,

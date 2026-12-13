@@ -25,6 +25,7 @@ from emperor.sampler import RouterConfig, SamplerConfig
 from support.monitor import (
     CaptureLightningModule,
     NoExperimentLightningModule,
+    RecordingLightningModule,
     TrainerStub,
     orchestration_calls,
     same_bound_method,
@@ -32,6 +33,27 @@ from support.monitor import (
 
 
 class TestParametricLayerMonitorCallback(unittest.TestCase):
+    def test_teardown_restores_descriptors_and_preexisting_instance_overrides(self):
+        layer = self.layer()
+        original_forward = layer.forward
+        vars(layer)["forward"] = original_forward
+        owner = RecordingLightningModule(parametric=layer)
+        callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
+        original_names = set(vars(layer))
+
+        for _ in range(2):
+            callback.on_fit_start(owner.trainer, owner)
+            with self.assertRaises(ValueError):
+                layer(self.input().unsqueeze(0))
+            layer(self.input())
+            callback.on_fit_end(owner.trainer, owner)
+            self.assertEqual(set(vars(layer)), original_names)
+            self.assertIs(layer.forward, original_forward)
+
+        self.assertEqual(
+            owner.logged_tags.count("parametric/parametric/generated_weight_norm"), 2
+        )
+
     def test_tracking_orchestration_lists_each_tracked_fact(self):
         cls = ParametricLayerMonitorCallback
         orchestration = (
@@ -200,20 +222,25 @@ class TestParametricLayerMonitorCallback(unittest.TestCase):
     def test_repeated_fit_start_replaces_existing_wrappers(self):
         layer = self.layer()
         original_forward = layer.forward
-        module = CaptureLightningModule(parametric=layer)
+        module = RecordingLightningModule(parametric=layer)
         callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
 
-        callback.on_fit_start(TrainerStub(), module)
-        first_wrapper_count = len(callback._wrapped_methods)
-        callback.on_fit_start(TrainerStub(), module)
+        callback.on_fit_start(module.trainer, module)
+        first_wrapper_count = sum(
+            len(capture.bindings.names) for capture in vars(callback)["_captures"]
+        )
+        callback.on_fit_start(module.trainer, module)
         layer(self.input())
 
-        self.assertEqual(len(callback._wrapped_methods), first_wrapper_count)
+        self.assertEqual(
+            sum(len(capture.bindings.names) for capture in vars(callback)["_captures"]),
+            first_wrapper_count,
+        )
         self.assertEqual(
             module.logged_tags.count("parametric/parametric/generated_weight_norm"),
             1,
         )
-        callback.on_fit_end(TrainerStub(), module)
+        callback.on_fit_end(module.trainer, module)
         self.assertTrue(same_bound_method(layer.forward, original_forward))
 
     def test_logs_expected_finite_scalars(self):
@@ -305,10 +332,11 @@ class TestParametricLayerMonitorCallback(unittest.TestCase):
         original_affine = layer._compute_affine_transformation_callback
         original_weight_sample = layer._sample_weight_probabilities_and_indices
         original_bias_sample = layer._sample_bias_probabilities_and_indices
-        module = CaptureLightningModule(parametric=layer)
+        module = RecordingLightningModule(parametric=layer)
         callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
 
-        callback.on_fit_start(TrainerStub(), module)
+        callback.on_fit_start(module.trainer, module)
+        captures = tuple(vars(callback)["_captures"])
         self.assertIsNot(layer.forward, original_forward)
         self.assertIsNot(layer._generate_parameters, original_generate)
         self.assertIsNot(layer._compute_affine_transformation_callback, original_affine)
@@ -321,7 +349,7 @@ class TestParametricLayerMonitorCallback(unittest.TestCase):
             original_bias_sample,
         )
 
-        callback.on_fit_end(TrainerStub(), module)
+        callback.on_fit_end(module.trainer, module)
 
         self.assertTrue(same_bound_method(layer.forward, original_forward))
         self.assertTrue(
@@ -345,8 +373,11 @@ class TestParametricLayerMonitorCallback(unittest.TestCase):
                 original_bias_sample,
             )
         )
-        self.assertEqual(callback._wrapped_methods, [])
-        self.assertEqual(callback._observations, {})
+        self.assertEqual(vars(callback)["_captures"], [])
+        self.assertTrue(captures)
+        for capture in captures:
+            self.assertIsNone(capture.active)
+            self.assertEqual(capture.bindings.names, ())
         self.assertEqual(callback._utilization_histories, {})
 
 

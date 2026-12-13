@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
-from emperor._validation import current_recurrent_batch_first
+from emperor._validation import RecurrentSlotLayout
 from emperor.nn import Module
 from emperor.transformer._topology import TransformerLayout
 
@@ -25,23 +25,24 @@ if TYPE_CHECKING:
         ) -> None: ...
 
 
-def _batch_first(hidden: Tensor, explicit: bool | None) -> bool:
-    if explicit is not None:
-        return explicit
-    if hidden.ndim != 3:
-        return False
-    layout = current_recurrent_batch_first()
-    if layout is None:
-        raise ValueError(
-            "Batched attention requires batch_first_flag or an explicit "
-            "enclosing recurrent layout."
-        )
-    return layout
-
-
 class TransformerInputValidator:
     @staticmethod
+    def __batch_first(hidden: Tensor, explicit: bool | None) -> bool:
+        if explicit is not None:
+            return explicit
+        if hidden.ndim != 3:
+            return False
+        layout = RecurrentSlotLayout.current_batch_first()
+        if layout is None:
+            raise ValueError(
+                "Batched attention requires batch_first_flag or an explicit "
+                "enclosing recurrent layout."
+            )
+        return layout
+
+    @classmethod
     def validate_grouped_consumers(
+        cls,
         model: "TransformerEncoderLayer | TransformerDecoderLayer",
         hidden: Tensor,
         padding_mask: Tensor | None,
@@ -79,7 +80,7 @@ class TransformerInputValidator:
             cross.validate_attention_masks(
                 hidden, encoder_output, encoder_padding_mask, cross_attention_mask
             )
-        batch_first = _batch_first(hidden, attention.batch_first_flag)
+        batch_first = cls.__batch_first(hidden, attention.batch_first_flag)
         grouping.validate_sequence(hidden, batch_first=batch_first)
         grouping.validate_padding(padding_mask)
         if explicit_mask or model.feed_forward_layer.causal_prefix_flag:
@@ -128,10 +129,10 @@ class TransformerInputValidator:
             )
         if target_token_embeddings.ndim == 3:
             cls._validate_decoder_layouts(
-                _batch_first(
+                cls.__batch_first(
                     target_token_embeddings, model.feed_forward_layer.batch_first
                 ),
-                _batch_first(
+                cls.__batch_first(
                     target_token_embeddings,
                     cast(
                         "_AttentionInputs", model.cross_attention_model
@@ -178,8 +179,9 @@ class TransformerInputValidator:
                 f"{tensor.size(-1)}."
             )
 
-    @staticmethod
+    @classmethod
     def _validate_transformer_key_padding_mask_shape(
+        cls,
         hidden: "Tensor",
         key_padding_mask: "Tensor | None",
         batch_first: bool | None,
@@ -189,7 +191,7 @@ class TransformerInputValidator:
         if hidden.dim() != 3:
             expected_shape = (hidden.size(0),)
         else:
-            batch_first_flag = _batch_first(hidden, batch_first)
+            batch_first_flag = cls.__batch_first(hidden, batch_first)
             batch_axis = 0 if batch_first_flag else 1
             sequence_axis = 1 if batch_first_flag else 0
             expected_shape = (
@@ -208,7 +210,7 @@ class TransformerInputValidator:
         source: "Tensor | None",
         target: "Tensor | None",
     ) -> None:
-        context_axis = current_recurrent_batch_first()
+        context_axis = RecurrentSlotLayout.current_batch_first()
         for tokens, required_axis in (
             (source, layout.source_context_axis),
             (target, layout.target_context_axis),

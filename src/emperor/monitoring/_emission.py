@@ -13,14 +13,21 @@ DEFAULT_IMAGE_MAX_RAW_BYTES = 1_000_000
 DEFAULT_IMAGE_MAX_SIDE = 1_024
 
 
-def _step_value(step: int | None = None, global_step: int | None = None) -> int:
-    if global_step is not None:
-        return int(global_step)
-    return int(step or 0)
+@dataclass(frozen=True)
+class _ImageLayout:
+    """Restore the axes removed or moved for NCHW interpolation."""
 
+    rank: int
+    channels_last: bool = False
 
-def _default_module_key(tag: str) -> str:
-    return tag.partition("/")[0]
+    def restore(self, image: torch.Tensor) -> torch.Tensor:
+        if self.channels_last:
+            image = image.movedim(1, -1)
+        if self.rank == 3:
+            return image.squeeze(0)
+        if self.rank == 2:
+            return image.squeeze(0).squeeze(0)
+        return image
 
 
 @dataclass
@@ -32,6 +39,10 @@ class MonitorEmissionPolicy:
     emitted_max_entries: int = 10_000
     _emitted: dict[tuple[str, str, str, int], None] = field(default_factory=dict)
 
+    @staticmethod
+    def __resolve_step(step: int | None, global_step: int | None) -> int:
+        return int(global_step) if global_step is not None else int(step or 0)
+
     def clear(self) -> None:
         self._emitted.clear()
 
@@ -39,7 +50,7 @@ class MonitorEmissionPolicy:
         self, step: int | None = None, global_step: int | None = None
     ) -> bool:
         media_cadence_steps = max(1, int(self.media_every_n_steps))
-        resolved_step = _step_value(step, global_step)
+        resolved_step = self.__resolve_step(step, global_step)
         return resolved_step % media_cadence_steps == 0
 
     def emit_histogram(
@@ -75,7 +86,7 @@ class MonitorEmissionPolicy:
         dataformats: str | None = None,
         module_key: str | None = None,
     ) -> bool:
-        resolved_step = _step_value(step, global_step)
+        resolved_step = self.__resolve_step(step, global_step)
         image_writer = getattr(experiment, "add_image", None)
         if (
             not callable(image_writer)
@@ -120,7 +131,7 @@ class MonitorEmissionPolicy:
         step: int,
         module_key: str | None,
     ) -> bool:
-        resolved_module_key = module_key or _default_module_key(tag)
+        resolved_module_key = module_key or tag.partition("/")[0]
         emission_key = (kind, resolved_module_key, tag, int(step))
         if emission_key in self._emitted:
             return False
@@ -215,43 +226,29 @@ class MonitorEmissionPolicy:
         scaled_width = max(1, int(width * scale))
         if scaled_height == height and scaled_width == width:
             return image
-        nchw_image, restore_image_layout = self._image_as_nchw(image, dataformats)
+        nchw_image, restore_layout = self._image_as_nchw(image, dataformats)
         if nchw_image is None:
             return image
-        scaled_nchw_image = F.interpolate(
+        resized = F.interpolate(
             nchw_image,
             size=(scaled_height, scaled_width),
             mode="bilinear",
             align_corners=False,
         )
-        scaled_image = restore_image_layout(scaled_nchw_image)
-        return scaled_image
+        return restore_layout(resized)
 
     def _image_as_nchw(
-        self,
-        image: torch.Tensor,
-        dataformats: str,
+        self, image: torch.Tensor, dataformats: str
     ) -> tuple[torch.Tensor | None, Callable[[torch.Tensor], torch.Tensor]]:
-        if dataformats.endswith("CHW") and image.dim() == 3:
-            return (
-                image.unsqueeze(0),
-                lambda scaled_nchw_image: scaled_nchw_image.squeeze(0),
-            )
-        if dataformats.endswith("NCHW") and image.dim() == 4:
-            return image, lambda scaled_nchw_image: scaled_nchw_image
-        if dataformats.endswith("HWC") and image.dim() == 3:
-            return (
-                image.permute(2, 0, 1).unsqueeze(0),
-                lambda scaled_nchw_image: scaled_nchw_image.squeeze(0).permute(1, 2, 0),
-            )
-        if dataformats.endswith("NHWC") and image.dim() == 4:
-            return (
-                image.permute(0, 3, 1, 2),
-                lambda scaled_nchw_image: scaled_nchw_image.permute(0, 2, 3, 1),
-            )
-        if image.dim() == 2:
-            return (
-                image.unsqueeze(0).unsqueeze(0),
-                lambda scaled_nchw_image: scaled_nchw_image.squeeze(0).squeeze(0),
-            )
-        return None, lambda scaled_nchw_image: scaled_nchw_image
+        if image.ndim == 2:
+            return image.unsqueeze(0).unsqueeze(0), _ImageLayout(2).restore
+        if image.ndim == 3 and dataformats.endswith(("CHW", "HWC")):
+            batched = image.unsqueeze(0)
+        elif image.ndim == 4 and dataformats.endswith(("NCHW", "NHWC")):
+            batched = image
+        else:
+            return None, _ImageLayout(4).restore
+
+        layout = _ImageLayout(image.ndim, channels_last=dataformats.endswith("HWC"))
+        nchw_image = batched.movedim(-1, 1) if layout.channels_last else batched
+        return nchw_image, layout.restore

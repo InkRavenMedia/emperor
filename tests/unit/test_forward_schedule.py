@@ -1,5 +1,6 @@
 import copy
 import unittest
+from collections.abc import Callable
 from contextlib import nullcontext
 
 import torch
@@ -11,22 +12,56 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.augmentations.adaptive_parameters._decay.base import DecayAbstract
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
-from emperor.nn import (
-    ForwardSchedule,
-    freeze_forward_schedules,
-    grouped_forward_calls,
-    once_per_recurrent_run,
-)
+from emperor.nn import ForwardSchedule, ForwardScheduleCounterOptions
 
 
 def decay_policy(config_type=ExponentialDecayConfig, warmup=0):
-    return config_type(decay_rate=0.1, decay_warmup_batches=warmup).build()
+    policy = config_type(decay_rate=0.1, decay_warmup_batches=warmup).build()
+    assert isinstance(policy, DecayAbstract)
+    return policy
 
 
 class ForwardScheduleTests(unittest.TestCase):
-    def test_bound_schedule_follows_copied_owner_and_replaced_buffers(self):
-        from emperor.nn import ForwardScheduleCounterOptions
+    def test_freezing_and_preservation_without_deferred_counters(self) -> None:
+        schedule = decay_policy().schedule
+        counter = ForwardScheduleCounterOptions.DECAY_STEP
+        schedule.set_value(counter, 4)
+        with ForwardSchedule.preserve_updates():
+            with ForwardSchedule.freeze():
+                schedule.set_value(counter, 9)
+                self.assertEqual(schedule.value(counter).item(), 4)
+            schedule.set_value(counter, 5)
+        # An immediate buffer update is not a pending group or recurrent update.
+        self.assertEqual(schedule.value(counter).item(), 5)
 
+    def test_failed_nested_provisional_work_restores_group_and_run_progress(self):
+        policy = decay_policy()
+        schedule = policy.schedule
+        warmup = ForwardScheduleCounterOptions.WARMUP_STEP
+        decay = ForwardScheduleCounterOptions.DECAY_STEP
+        with ForwardSchedule.grouped_calls() as group:
+            with group(), ForwardSchedule.once_per_recurrent_run():
+                schedule.set_value(warmup, 3)
+                schedule.set_run_value(decay, 4)
+                with self.assertRaisesRegex(RuntimeError, "discard"):
+                    with ForwardSchedule.preserve_updates():
+                        schedule.set_value(warmup, 20)
+                        schedule.set_run_value(decay, 30)
+                        with ForwardSchedule.preserve_updates():
+                            schedule.set_value(warmup, 50)
+                            schedule.set_run_value(decay, 60)
+                        self.assertEqual(schedule.value(warmup).item(), 20)
+                        raise RuntimeError("discard")
+                self.assertEqual(schedule.value(warmup).item(), 3)
+                self.assertEqual(schedule.run_value(decay).item(), 0)
+            with group():
+                self.assertEqual(schedule.value(warmup).item(), 0)
+                schedule.set_value(warmup, 2)
+                schedule.set_value(decay, 1)
+        self.assertEqual(policy.warmup_step.item(), 3)
+        self.assertEqual(policy.decay_step.item(), 4)
+
+    def test_bound_schedule_follows_copied_owner_and_replaced_buffers(self):
         policy = decay_policy()
         counter = ForwardScheduleCounterOptions.DECAY_STEP
         policy.schedule.set_value(counter, 2)
@@ -47,16 +82,16 @@ class ForwardScheduleTests(unittest.TestCase):
 
     def test_counter_access_requires_enum_members_in_every_context(self):
         policy = decay_policy()
-        accesses = (
+        accesses: list[tuple[Callable[..., object], tuple[int, ...]]] = [
             (policy.schedule.value, ()),
             (policy.schedule.set_value, (1,)),
             (policy.schedule.run_value, ()),
             (policy.schedule.set_run_value, (1,)),
-        )
+        ]
         for context in (
             nullcontext,
-            once_per_recurrent_run,
-            freeze_forward_schedules,
+            ForwardSchedule.once_per_recurrent_run,
+            ForwardSchedule.freeze,
         ):
             with context():
                 for counter in ("decay_step", ExponentialDecayConfig):
@@ -73,8 +108,6 @@ class ForwardScheduleTests(unittest.TestCase):
         self.assertEqual(policy.decay_step.item(), 0)
 
     def test_counter_options_preserve_buffer_names_and_grouped_run_updates(self):
-        from emperor.nn import ForwardScheduleCounterOptions
-
         module = torch.nn.Module()
         module.schedule = ForwardSchedule(module)
         counters = (
@@ -89,9 +122,9 @@ class ForwardScheduleTests(unittest.TestCase):
             module.register_buffer(buffer_name, torch.zeros(1))
             module.schedule.set_value(counter, 2)
 
-        with grouped_forward_calls() as group:
+        with ForwardSchedule.grouped_calls() as group:
             for _ in range(2):
-                with group(), once_per_recurrent_run():
+                with group(), ForwardSchedule.once_per_recurrent_run():
                     for counter, _ in counters:
                         self.assertEqual(module.schedule.run_value(counter).item(), 2)
                         module.schedule.set_run_value(counter, 3)
@@ -114,7 +147,7 @@ class ForwardScheduleTests(unittest.TestCase):
                 parameter = torch.ones(2, requires_grad=True)
                 expected = [reference(parameter) for _ in range(3)]
                 outputs = []
-                with grouped_forward_calls() as group:
+                with ForwardSchedule.grouped_calls() as group:
                     for _ in range(4):
                         with group():
                             actual = [schedule(parameter) for _ in range(3)]
@@ -133,15 +166,15 @@ class ForwardScheduleTests(unittest.TestCase):
     def test_failed_empty_and_eval_groups_do_not_advance_decay(self):
         schedule = decay_policy()
         with self.assertRaisesRegex(RuntimeError, "failure"):
-            with grouped_forward_calls() as group:
+            with ForwardSchedule.grouped_calls() as group:
                 with group():
                     schedule(torch.ones(1))
                 raise RuntimeError("failure")
         self.assertEqual(schedule.decay_step.item(), 0)
-        with grouped_forward_calls():
+        with ForwardSchedule.grouped_calls():
             pass
         schedule.eval()
-        with grouped_forward_calls() as group:
+        with ForwardSchedule.grouped_calls() as group:
             with group():
                 schedule(torch.ones(1))
         self.assertEqual(schedule.decay_step.item(), 0)
@@ -151,11 +184,11 @@ class ForwardScheduleTests(unittest.TestCase):
 
     def test_nested_groups_and_uneven_expert_invocations(self):
         schedule, expert = decay_policy(), decay_policy()
-        with grouped_forward_calls() as group:
+        with ForwardSchedule.grouped_calls() as group:
             for calls in (1, 3, 2):
                 with group():
                     schedule(torch.ones(1))
-                    with grouped_forward_calls() as subgroup:
+                    with ForwardSchedule.grouped_calls() as subgroup:
                         for _ in range(2):
                             with subgroup():
                                 for _ in range(calls):
@@ -166,8 +199,8 @@ class ForwardScheduleTests(unittest.TestCase):
     def test_frozen_context_preserves_counters_and_restores_after_failure(self):
         schedule = decay_policy()
         with self.assertRaisesRegex(RuntimeError, "failure"):
-            with freeze_forward_schedules():
-                with grouped_forward_calls() as group:
+            with ForwardSchedule.freeze():
+                with ForwardSchedule.grouped_calls() as group:
                     with group():
                         schedule(torch.ones(1))
                 raise RuntimeError("failure")
@@ -261,11 +294,11 @@ class ForwardScheduleTests(unittest.TestCase):
                 reference = decay_policy(option, warmup=1)
                 for run in range(3):
                     expected = reference(torch.ones(2))
-                    with grouped_forward_calls() as group:
+                    with ForwardSchedule.grouped_calls() as group:
                         for _ in range(3):
-                            with group(), once_per_recurrent_run():
+                            with group(), ForwardSchedule.once_per_recurrent_run():
                                 for _ in range(5):
-                                    with once_per_recurrent_run():
+                                    with ForwardSchedule.once_per_recurrent_run():
                                         torch.testing.assert_close(
                                             policy(torch.ones(2)), expected
                                         )
@@ -321,8 +354,8 @@ class ForwardScheduleTests(unittest.TestCase):
         committed, provisional = decay_policy(), decay_policy()
         modules = torch.nn.ModuleList([committed, provisional])
         guard = RecurrentRuntimeStateGuard()
-        with grouped_forward_calls() as group:
-            with group(), once_per_recurrent_run():
+        with ForwardSchedule.grouped_calls() as group:
+            with group(), ForwardSchedule.once_per_recurrent_run():
                 committed(torch.ones(2))
                 with guard.isolate_provisional_branch(modules):
                     committed(torch.ones(2))

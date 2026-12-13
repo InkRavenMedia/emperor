@@ -6,7 +6,7 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.birth import NeuronBirth
-from emperor.neuron._cluster.counters import GrowthCounters, distributed_training
+from emperor.neuron._cluster.counters import GrowthCounters
 from emperor.neuron._cluster.routing.state import IndexRows, NeuronClusterForwardContext
 
 if TYPE_CHECKING:
@@ -45,7 +45,7 @@ class ClusterPlasticityDelegate:
         synchronized_escape_counts = self.counters.synchronize_escapes(
             growth_counter_baseline
         )
-        if distributed_training():
+        if self.counters.is_distributed():
             self.__owner.growth_counters_are_global = True
 
         if self.__owner.growth_local_maturity_flag:
@@ -138,9 +138,9 @@ class ClusterPlasticityDelegate:
         mature_neurons: set[str] | None = None,
     ) -> list[tuple[str, Neuron]]:
         assert self.__owner.growth_threshold is not None
-        saturated_neurons = [
-            (neuron_name, neuron)
-            for neuron_name, neuron in self.__owner.cluster.items()
+        saturated_names = [
+            neuron_name
+            for neuron_name in self.__owner.cluster.keys()
             if (
                 synchronized_batch_counters[neuron_name]
                 >= self.__owner.growth_threshold
@@ -148,11 +148,8 @@ class ClusterPlasticityDelegate:
                 else neuron_name in mature_neurons
             )
         ]
-        return sorted(
-            saturated_neurons,
-            key=lambda named_neuron: synchronized_batch_counters[named_neuron[0]],
-            reverse=True,
-        )
+        saturated_names.sort(key=synchronized_batch_counters.__getitem__, reverse=True)
+        return [(name, self.__owner.cluster[name]) for name in saturated_names]
 
     def __find_closest_empty_connection(
         self,
@@ -178,14 +175,16 @@ class ClusterPlasticityDelegate:
         if highest_escape_position is not None:
             return highest_escape_position
 
-        return min(
-            empty_connection_positions,
-            key=lambda candidate_position: (
-                abs(candidate_position[0] - origin_x)
-                + abs(candidate_position[1] - origin_y)
-                + abs(candidate_position[2] - origin_z)
-            ),
-        )
+        # Keep the first candidate in Terminal order when distances tie.
+        closest = None
+        shortest_distance = None
+        for position in empty_connection_positions:
+            x, y, z = position
+            distance = abs(x - origin_x) + abs(y - origin_y) + abs(z - origin_z)
+            if shortest_distance is None or distance < shortest_distance:
+                closest = position
+                shortest_distance = distance
+        return closest
 
     def __connection_positions(self, neuron: Neuron) -> Iterator[tuple[int, int, int]]:
         for row in cast(
@@ -363,7 +362,7 @@ class ClusterPlasticityDelegate:
             return None
         return max(
             sorted(prunable_neuron_names),
-            key=lambda neuron_name: synchronized_atrophy_counters[neuron_name],
+            key=synchronized_atrophy_counters.__getitem__,
         )
 
     def __entry_plane_neuron_names(self) -> set[str]:

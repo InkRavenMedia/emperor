@@ -8,7 +8,6 @@ from torch import Tensor
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import HaltingHiddenStateModeOptions
 from emperor.halting._validation import StickBreakingValidator
-from emperor.halting._variants._initialization import zero_gate_parameters
 from emperor.layers import Layer, LayerStack, LayerStackConfig
 
 if TYPE_CHECKING:
@@ -112,7 +111,7 @@ class StickBreaking(HaltingBase[StickBreakingState]):
             if isinstance(self.halting_gate_model, LayerStack)
             else self.halting_gate_model
         )
-        zero_gate_parameters(output_layer.model)
+        self._zero_gate_parameters(output_layer.model)
 
     def update_halting_state(
         self,

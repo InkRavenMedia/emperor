@@ -17,7 +17,7 @@ from emperor.embedding.hierarchical.encoder._validation import (
     HierarchicalByteEmbeddingValidator,
 )
 from emperor.layers import LayerState
-from emperor.nn import Module, grouped_forward_calls
+from emperor.nn import ForwardSchedule, Module
 
 
 class HierarchicalByteEmbedding(Module):
@@ -131,7 +131,7 @@ class HierarchicalByteEmbedding(Module):
     def __encode_token_groups(self, token_groups, valid_token_count, auxiliary_loss):
         pooled_embeddings = None
         pooled_shape = (valid_token_count, self.cfg.byte_embedding_dim)
-        with grouped_forward_calls() as group_schedule:
+        with ForwardSchedule.grouped_calls() as group_schedule:
             for token_group in token_groups.values():
                 with group_schedule():
                     compact_indices = [index for index, _ in token_group]

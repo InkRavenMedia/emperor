@@ -7,12 +7,13 @@ import torch
 
 from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import AdditiveDynamicBiasConfig
-from emperor.experts import SoftMixtureOfExpertsConfig
-from emperor.experts._routing.soft import SoftMoERouter
+from emperor.experts import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
 from emperor.sampler import RouterConfig
 from models.catalog import model_package
 from tests.model_packages.test_gpt_hierarchical_embedding import TOKENS
 from tests.unit.test_expert_soft_moe import scoring_config
+
+SOFT_ROUTER_TYPE = SoftMoERouterConfig().registry_owner()
 
 GPT_EXPERT_PACKAGES = ("gpt/expert_linear", "gpt/expert_linear_adaptive")
 
@@ -78,7 +79,9 @@ def test_gpt_attention_option_is_opt_in_and_preserves_sparse_feed_forward(
     for attention in attention_modules:
         assert attention.causal_attention_mask_flag
         assert (
-            isinstance(getattr(attention.projector, "soft_router", None), SoftMoERouter)
+            isinstance(
+                getattr(attention.projector, "soft_router", None), SOFT_ROUTER_TYPE
+            )
             == soft_attention
         )
         if soft_attention:

@@ -1,13 +1,51 @@
 import unittest
+from contextvars import Context
 from dataclasses import dataclass
 from typing import Literal
 
+import torch
+
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    RecurrentSlotLayout,
     ValidatorBase,
-    _adaptive_grouping_paths,
-    _first_adaptive_grouping_path,
 )
 from emperor.config import ConfigBase
+
+
+class RecurrentSlotLayoutTests(unittest.TestCase):
+    def test_scopes_restore_both_axes_after_failures_and_isolate_contexts(self):
+        ambiguous = torch.empty(3, 3, 2)
+        with RecurrentSlotLayout.bind(3, batch_first=False):
+            self.assertIsNone(Context().run(RecurrentSlotLayout.current_length))
+            self.assertFalse(
+                RecurrentSlotLayout.resolve_batch_first(ambiguous, None, 3)
+            )
+            self.assertTrue(RecurrentSlotLayout.resolve_batch_first(ambiguous, True, 3))
+            with self.assertRaisesRegex(RuntimeError, "inner"):
+                with RecurrentSlotLayout.bind(5, batch_first=True):
+                    self.assertEqual(RecurrentSlotLayout.current_length(), 5)
+                    self.assertTrue(
+                        RecurrentSlotLayout.resolve_batch_first(ambiguous, None, 3)
+                    )
+                    raise RuntimeError("inner")
+            self.assertEqual(RecurrentSlotLayout.current_length(), 3)
+            self.assertIs(RecurrentSlotLayout.current_batch_first(), False)
+        self.assertIsNone(RecurrentSlotLayout.current_length())
+        self.assertIsNone(RecurrentSlotLayout.current_batch_first())
+        with self.assertRaisesRegex(ValueError, "batch axis"):
+            RecurrentSlotLayout.resolve_batch_first(ambiguous, None, 3)
+        with RecurrentSlotLayout.bind(2):
+            self.assertIsNone(RecurrentSlotLayout.current_batch_first())
+            self.assertTrue(
+                RecurrentSlotLayout.resolve_batch_first(torch.empty(2, 5, 1), None, 3)
+            )
+            self.assertFalse(
+                RecurrentSlotLayout.resolve_batch_first(torch.empty(5, 2, 1), None, 3)
+            )
+            self.assertFalse(
+                RecurrentSlotLayout.resolve_batch_first(torch.empty(2, 1), True, 3)
+            )
 
 
 @dataclass
@@ -211,21 +249,19 @@ class TestValidatorBase(unittest.TestCase):
         root.nested = nested
 
         self.assertEqual(
-            _adaptive_grouping_paths(root, root="Root"),
+            AdaptiveGroupingTraversal(root, root="Root").paths(),
             (
                 "Root.nested['matches'][0]",
                 "Root.nested['matches'][1][0]",
             ),
         )
         self.assertEqual(
-            _first_adaptive_grouping_path(root, root="Root"),
+            AdaptiveGroupingTraversal(root, root="Root").first_path(),
             "Root.nested['matches'][0]",
         )
         self.assertEqual(
-            _first_adaptive_grouping_path(
-                root,
-                root="Root",
-                predicate=lambda config: config.scope == "rows",
+            AdaptiveGroupingTraversal(root, root="Root").first_path(
+                predicate=lambda config: config.scope == "rows"
             ),
             "Root.nested['matches'][1][0]",
         )
@@ -233,7 +269,7 @@ class TestValidatorBase(unittest.TestCase):
         cyclic_list: list[object] = []
         cyclic_list.append(cyclic_list)
         self.assertEqual(
-            _adaptive_grouping_paths(cyclic_list, root="CyclicList"),
+            AdaptiveGroupingTraversal(cyclic_list, root="CyclicList").paths(),
             (),
         )
 
@@ -248,7 +284,7 @@ class TestValidatorBase(unittest.TestCase):
         )
 
         self.assertEqual(
-            _first_adaptive_grouping_path(root, root="Root"),
+            AdaptiveGroupingTraversal(root, root="Root").first_path(),
             "Root.nested[0]",
         )
 
@@ -271,6 +307,6 @@ class TestValidatorBase(unittest.TestCase):
         for config, expected_path in cases:
             with self.subTest(config=type(config).__name__):
                 self.assertEqual(
-                    _first_adaptive_grouping_path(config, root="Root"),
+                    AdaptiveGroupingTraversal(config, root="Root").first_path(),
                     expected_path,
                 )

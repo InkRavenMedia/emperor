@@ -11,21 +11,17 @@ from emperor.attention._runtime import (
     MultiHeadAttentionInputs,
     SparseAttentionRouting,
 )
-from emperor.attention._variants.mixture.config import (
-    projection_experts_config,
-    reduction_experts_config,
-)
+from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.experts import (
     SparseTopKMixtureOfExpertsConfig,
 )
 
 if TYPE_CHECKING:
     from emperor.attention._memory.model import AttentionSourceMemory
-    from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 
 
 class SparseTopKAttentionProjector(ProjectorBase):
-    def __init__(self, cfg: "SparseTopKAttentionConfig") -> None:
+    def __init__(self, cfg: SparseTopKAttentionConfig) -> None:
         self.experts_config = cast(SparseTopKMixtureOfExpertsConfig, cfg.experts_config)
         super().__init__(cfg)
         self.use_kv_expert_models_flag = cfg.kv_has_expert_axis
@@ -40,7 +36,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
 
     def __create_expert_projection(self, output_dim: int) -> nn.Module:
         projection = replace(
-            projection_experts_config(self.experts_config),
+            SparseTopKAttentionConfig.projection_experts_config(self.experts_config),
             input_dim=self.embedding_dim,
             output_dim=output_dim,
         )
@@ -53,7 +49,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
 
     def _build_output_model(self) -> nn.Module:
         reduction = replace(
-            reduction_experts_config(self.experts_config),
+            SparseTopKAttentionConfig.reduction_experts_config(self.experts_config),
             input_dim=self.value_projection_dim,
             output_dim=self.embedding_dim,
         )

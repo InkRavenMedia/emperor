@@ -197,9 +197,9 @@ def test_each_live_gpt_factory_uses_reference_byte_blocks_and_dense_connectors()
 
 def test_reference_composition_matches_unpacked_equations_with_unequal_widths():
     from emperor.transformer import TransformerDecoderLayerState
-    from emperor.transformer.hierarchical import hat_v2_reference_config
+    from emperor.transformer.hierarchical import HatV2Reference
 
-    cfg = hat_v2_reference_config(
+    cfg = HatV2Reference(
         byte_dim=8,
         backbone_dim=12,
         byte_heads=2,
@@ -209,7 +209,7 @@ def test_reference_composition_matches_unpacked_equations_with_unequal_widths():
         max_token_bytes=8,
         sequence_length=4,
         batch_size=2,
-    )
+    ).build()
     torch.manual_seed(44)
     model = cfg.build().eval()
     examples = [

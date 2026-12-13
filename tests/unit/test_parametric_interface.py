@@ -440,6 +440,7 @@ private_modules = (
     "emperor.parametric._handlers",
     "emperor.parametric._routing",
     "emperor.parametric._monitoring",
+    "emperor.parametric._capture",
     "emperor.parametric._validation",
     "emperor.parametric._mixtures",
     "emperor.parametric._mixtures.base",
@@ -481,6 +482,8 @@ print(json.dumps({
             "ParametricLayerValidator",
             "VectorMixtureBase",
             "_ParametricObservation",
+            "ParametricObservation",
+            "ParametricLayerCapture",
         )
     },
     "rng_unchanged": torch.equal(expected_next_values, actual_next_values),

@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor._validation import ValidatorBase, _adaptive_grouping_paths
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.experts._config import (
     MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
@@ -42,7 +42,9 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
     def validate_grouping_forward_inputs(
         model: "MixtureOfExpertsModel", hidden: Tensor, skip_mask: Tensor | None
     ) -> None:
-        if not _adaptive_grouping_paths(model.cfg, root="MixtureOfExpertsModelConfig"):
+        if not AdaptiveGroupingTraversal(
+            model.cfg, root="MixtureOfExpertsModelConfig"
+        ).paths():
             return
         owner = cast(
             "type[TokenMixtureOfExperts]", model.expert_config.registry_owner()

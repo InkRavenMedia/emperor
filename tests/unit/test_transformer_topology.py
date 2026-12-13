@@ -1,5 +1,7 @@
 """Public stack construction, sample isolation and expanded memory coordinates."""
 
+from dataclasses import replace
+
 import pytest
 import torch
 
@@ -10,9 +12,9 @@ from emperor.layers import (
 )
 from emperor.transformer import (
     FeedForwardConfig,
+    SoftMoEStackBuilder,
     Transformer,
     TransformerConfig,
-    build_soft_moe_stack,
 )
 from unit.test_sequence_expansion import expansion_config
 from unit.test_transformer import decoder_stack, encoder_stack, recurrent
@@ -131,11 +133,14 @@ def test_wrong_config_family_and_normalization_fail_early():
 def test_soft_builder_rejects_unrelated_options_and_recurrent_template():
     from emperor.experts import SoftMixtureOfExpertsConfig
 
+    disabled = SoftMoEStackBuilder(None, 8)
+    stack = encoder_stack()
+    assert disabled.build(stack) is stack
     with pytest.raises(TypeError, match="SoftMixtureOfExpertsConfig"):
-        build_soft_moe_stack(encoder_stack(), object(), 8)
+        replace(disabled, soft_moe_config=object()).build(stack)
     with pytest.raises(ValueError, match="direct feed-forward"):
-        build_soft_moe_stack(
-            recurrent(encoder_stack()), SoftMixtureOfExpertsConfig(), 8
+        SoftMoEStackBuilder(SoftMixtureOfExpertsConfig(), 8).build(
+            recurrent(encoder_stack())
         )
 
 
@@ -205,7 +210,7 @@ def test_bad_expansion_masks_rejected_before_decoder(keyword, mask, match):
 
 @pytest.mark.parametrize("stream", ["encoder", "decoder"])
 def test_deferred_stack_layout_agrees_with_connected_roles(stream):
-    from emperor._validation import recurrent_slot_layout
+    from emperor._validation import RecurrentSlotLayout
 
     cfg = (
         paired_stacks(None, True, True)
@@ -216,10 +221,10 @@ def test_deferred_stack_layout_agrees_with_connected_roles(stream):
         cfg.decoder_stack_config.layer_config.layer_model_config.cross_attention_config.batch_first_flag = None
     model = cfg.build().eval()
     tokens = torch.randn(2, 2, 8)
-    with recurrent_slot_layout(2, batch_first=False):
+    with RecurrentSlotLayout.bind(2, batch_first=False):
         with pytest.raises(ValueError, match="batch_first_flag"):
             model(tokens, tokens)
-    with recurrent_slot_layout(2, batch_first=True):
+    with RecurrentSlotLayout.bind(2, batch_first=True):
         assert model(tokens, tokens)[0].shape == tokens.shape
 
 
@@ -235,7 +240,7 @@ def test_soft_builder_rejects_incomplete_mixture_template(missing):
     else:
         config.stack_config.layer_config.layer_model_config = FeedForwardConfig()
     with pytest.raises(ValueError, match="expert"):
-        build_soft_moe_stack(config, expert_config(), 3)
+        SoftMoEStackBuilder(expert_config(), 3).build(config)
 
 
 def test_soft_builder_binds_a_private_copy_of_the_expert_body():
@@ -244,7 +249,7 @@ def test_soft_builder_binds_a_private_copy_of_the_expert_body():
     cfg = model_config()
     template = expert_config(experts=3)
     original = cfg.stack_config.layer_config.layer_model_config
-    result = build_soft_moe_stack(cfg, template, 3)
+    result = SoftMoEStackBuilder(template, 3).build(cfg)
     mixture = result.stack_config.layer_config.layer_model_config
     assert mixture.num_experts == 3
     assert original.num_experts == 2
@@ -333,7 +338,7 @@ def test_compression_rejects_an_ambiguous_batch_axis_before_routing(shape):
 
 @pytest.mark.parametrize("batch_first", [False, True])
 def test_compression_uses_explicit_or_enclosing_layout_without_mixing(batch_first):
-    from emperor._validation import recurrent_slot_layout
+    from emperor._validation import RecurrentSlotLayout
 
     torch.manual_seed(791)
     reference = compressed_stacks(batch_first)
@@ -342,7 +347,7 @@ def test_compression_uses_explicit_or_enclosing_layout_without_mixing(batch_firs
     source = torch.randn(4, 4, 4, requires_grad=True)
     target = torch.randn(4, 4, 4)
     expected = reference(source, target)
-    with recurrent_slot_layout(4, batch_first=batch_first):
+    with RecurrentSlotLayout.bind(4, batch_first=batch_first):
         actual = deferred(source, target)
     torch.testing.assert_close(actual, expected)
     gradient = torch.autograd.grad(actual[0][0, 0, 0], source)[0]

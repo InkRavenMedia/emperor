@@ -6,9 +6,6 @@ from numbers import Real
 from torch import Tensor, nn
 
 from emperor.layers._composition.recurrent.config import InnerThinkingRecurrentConfig
-from emperor.layers._composition.recurrent.validation.common import (
-    validate_variant_state,
-)
 from emperor.layers._composition.recurrent.validation.standard import (
     RecurrentLayerValidator,
 )
@@ -46,7 +43,7 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
 
     @classmethod
     def validate_state(cls, state: object, expected_feature_dim: int) -> None:
-        validate_variant_state(
+        cls._validate_variant_state(
             state, expected_feature_dim, owner_name="InnerThinkingRecurrent"
         )
 

@@ -111,6 +111,40 @@ class TestResidualConfigRegistry(unittest.TestCase):
 
 
 class TestResidualRuntimeHierarchy(unittest.TestCase):
+    def test_weighted_forwards_use_the_variant_coefficient_override(self) -> None:
+        calls: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+        class ZeroWeight(WeightedResidual):
+            def _resolve_mix_coefficient(
+                self, current: torch.Tensor, previous: torch.Tensor
+            ) -> torch.Tensor:
+                calls.append((current, previous))
+                return current.new_zeros(())
+
+        class ZeroBlend(WeightedBlendResidual):
+            def _resolve_mix_coefficient(
+                self, current: torch.Tensor, previous: torch.Tensor
+            ) -> torch.Tensor:
+                calls.append((current, previous))
+                return current.new_zeros(())
+
+        current = torch.tensor([[2.0]])
+        previous = torch.tensor([[5.0]])
+        activation = ActivationOptions.SIGMOID
+        connections = (
+            ZeroWeight(WeightedResidualConfig(coefficient_activation=activation)),
+            ZeroBlend(WeightedBlendResidualConfig(coefficient_activation=activation)),
+        )
+        for connection in connections:
+            with self.subTest(connection=type(connection).__name__):
+                calls.clear()
+                output = connection(current, previous)
+                self.assertEqual(len(calls), 1)
+                self.assertIs(calls[0][0], current)
+                self.assertIs(calls[0][1], previous)
+                torch.testing.assert_close(output, previous)
+                self.assertEqual(tuple(connection.state_dict()), ("raw_weight",))
+
     def test_runtime_variants_directly_inherit_the_residual_interface(self):
         additive = AdditiveResidualConfig().build()
         weighted = WeightedResidualConfig(

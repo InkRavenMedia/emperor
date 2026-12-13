@@ -16,6 +16,10 @@ external_interface_scopes = [
 documentation_scopes = ["README.md", "docs", "apps/workbench/README.md"]
 
 retired_modules = [
+  "emperor.datasets._loading",
+  "emperor.experiments.translation._metrics",
+  "emperor.halting._variants._initialization",
+  "emperor.transformer._feed_forward.stack",
   "emperor.decoding",
   "emperor.embedding.hierarchical._component",
   "emperor.embedding.hierarchical._config",
@@ -94,6 +98,18 @@ retired_modules = [
 ]
 
 retired_symbol_imports = [
+  { module = "emperor.datasets.image.classification._mixed_class_targets", name = "mixed_image_class_targets" },
+  { module = "emperor.experiments._tasks", name = "experiment_task_label" },
+  { module = "emperor.experiments._tasks", name = "experiment_task_name" },
+  { module = "emperor.experiments._tasks", name = "resolve_experiment_task" },
+  { module = "emperor.experiments.classifier._image_head", name = "build_image_head_projection_config" },
+  { module = "emperor.experiments.classifier._image_head", name = "configure_image_head_generator" },
+  { module = "emperor.nn._forward_schedule", name = "freeze_forward_schedules" },
+  { module = "emperor.nn._forward_schedule", name = "grouped_forward_calls" },
+  { module = "emperor.nn._forward_schedule", name = "once_per_recurrent_run" },
+  { module = "emperor.nn._forward_schedule", name = "preserve_forward_schedule_updates" },
+  { module = "emperor.transformer._feed_forward.soft_moe", name = "build_soft_moe_stack" },
+  { module = "emperor.transformer.hierarchical._reference", name = "hat_v2_reference_config" },
   { module = "emperor.layers", name = "ResidualConnection" },
   { module = "emperor.layers", name = "ResidualConnectionOptions" },
   { module = "emperor.layers._config", name = "AttentionResidualConfig" },
@@ -121,15 +137,17 @@ retired_symbol_imports = [
 retired_members = []
 
 legacy_cross_owner_private_imports = [
-  { consumer = "emperor.attention._variants.mixture.projection", imported = "emperor.experts._config._MixtureOfExpertsMapConfig" },
-  { consumer = "emperor.attention._variants.mixture.projection", imported = "emperor.experts._config._MixtureOfExpertsReduceConfig" },
-  { consumer = "emperor.attention._variants.mixture.projection", imported = "emperor.experts._layers.mixture.MixtureOfExperts" },
-  { consumer = "emperor.experts._validation.layer", imported = "emperor.layers._layer.validation.LayerValidator" },
 ]
 
 legacy_dependency_cycles = ["emperor.layers,emperor.memory,emperor.sampler"]
 
 retired_root_exports = [
+  { module = "emperor.datasets.image.classification", names = ["mixed_image_class_targets"] },
+  { module = "emperor.experiments", names = ["experiment_task_label", "experiment_task_name", "resolve_experiment_task"] },
+  { module = "emperor.experiments.classifier", names = ["build_image_head_projection_config", "configure_image_head_generator"] },
+  { module = "emperor.nn", names = ["freeze_forward_schedules", "grouped_forward_calls", "once_per_recurrent_run", "preserve_forward_schedule_updates"] },
+  { module = "emperor.transformer", names = ["build_soft_moe_stack"] },
+  { module = "emperor.transformer.hierarchical", names = ["hat_v2_reference_config"] },
   { module = "emperor.neuron", names = ["TerminalZAxisOffsetOptions"] },
 ]
 
@@ -176,16 +194,22 @@ exports = ["RelativePositionalEmbeddingConfig", "DynamicPositionalBiasConfig"]
 owners = ["emperor.embedding.relative._config", "emperor.embedding.relative._config"]
 
 [[interfaces]]
+module = "emperor.embedding.token_text"
+kind = "runtime"
+exports = ["TokenTextAdapter"]
+owners = ["emperor.embedding._token_text"]
+
+[[interfaces]]
 module = "emperor.experiments"
 kind = "configuration"
-exports = ["ExperimentTask", "experiment_task_label", "experiment_task_name", "resolve_experiment_task"]
-owners = ["emperor.experiments._tasks", "emperor.experiments._tasks", "emperor.experiments._tasks", "emperor.experiments._tasks"]
+exports = ["ExperimentTask", "ImageClassificationReconstructionObjective", "IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS"]
+owners = ["emperor.experiments._tasks", "emperor.experiments._tasks", "emperor.experiments._tasks"]
 
 [[interfaces]]
 module = "emperor.attention"
 kind = "runtime"
-exports = ["AttentionSourceMemoryConfig", "MultiHeadAttentionConfig", "SelfAttentionConfig", "SelfAttentionProjectionStrategy", "IndependentAttentionConfig", "MixtureOfAttentionHeadsConfig", "MixerAttentionConfig", "AttentionLayerState", "AttentionMonitorCallback"]
-owners = ["emperor.attention._memory.config", "emperor.attention._config", "emperor.attention._variants.self_attention.config", "emperor.attention._variants.self_attention.config", "emperor.attention._variants.independent.config", "emperor.attention._variants.mixture.config", "emperor.attention._variants.mixer.config", "emperor.attention._state", "emperor.attention._monitoring.callback"]
+exports = ["AttentionSourceMemoryConfig", "MultiHeadAttentionConfig", "SelfAttentionConfig", "SelfAttentionProjectionStrategy", "IndependentAttentionConfig", "SparseTopKAttentionConfig", "SoftMixtureAttentionConfig", "MixerAttentionConfig", "AttentionLayerState", "AttentionMonitorCallback"]
+owners = ["emperor.attention._memory.config", "emperor.attention._config", "emperor.attention._variants.self_attention.config", "emperor.attention._variants.self_attention.config", "emperor.attention._variants.independent.config", "emperor.attention._variants.mixture.config", "emperor.attention._variants.mixture.config", "emperor.attention._variants.mixer.config", "emperor.attention._state", "emperor.attention._monitoring.callback"]
 
 [[interfaces]]
 module = "emperor.augmentations"
@@ -205,8 +229,8 @@ owners = ["emperor.augmentations.adaptive_parameters._weights.depth_mapping", "e
 [[interfaces]]
 module = "emperor.experts"
 kind = "runtime"
-exports = ["MixtureOfExpertsConfig", "MixtureOfExpertsLayerConfig", "MixtureOfExpertsModelConfig", "DroppedTokenOptions", "ExpertWeightingPositionOptions", "RoutingInitializationMode", "MixtureOfExpertsLayerState", "SoftMoEConfig"]
-owners = ["emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._options", "emperor.experts._options", "emperor.experts._options", "emperor.experts._state", "emperor.experts._config"]
+exports = ["MixtureOfExpertsConfig", "TokenMixtureOfExpertsConfig", "DenseMixtureOfExpertsConfig", "SparseTopKMixtureOfExpertsConfig", "SoftMixtureOfExpertsConfig", "SoftMoERouterConfig", "MixtureOfExpertsLayerConfig", "MixtureOfExpertsModelConfig", "DroppedTokenOptions", "ExpertWeightingPositionOptions", "RoutingInitializationMode", "MixtureOfExpertsLayerState"]
+owners = ["emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._config", "emperor.experts._options", "emperor.experts._options", "emperor.experts._options", "emperor.experts._state"]
 
 [[interfaces]]
 module = "emperor.halting"
@@ -217,8 +241,8 @@ owners = ["emperor.halting._config", "emperor.halting._config", "emperor.halting
 [[interfaces]]
 module = "emperor.layers"
 kind = "runtime"
-exports = ["ActivationOptions", "AdditiveResidualConfig", "AttentionResidualConfig", "GateConfig", "LastLayerBiasOptions", "LayerConfig", "LayerGateOptions", "LayerNormPositionOptions", "LayerNormalizationDelegate", "NormalizationOptions", "LayerStackConfig", "MirroredLayerStackConfig", "HierarchicalReasoningModelRecurrentConfig", "InnerThinkingRecurrentConfig", "RecurrentCompositionConfig", "RecurrentCompressionConfig", "RecurrentLayerConfig", "TinyRecursiveModelRecurrentConfig", "ResidualConfig", "WeightedBlendResidualConfig", "WeightedResidualConfig", "LayerState", "Layer", "LayerStack", "MirroredLayerStack", "RecurrentLayer", "LayerControllerMonitorCallback", "RecurrentLayerMonitorCallback"]
-owners = ["emperor.layers._options", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._config", "emperor.layers._options", "emperor.layers._config", "emperor.layers._options", "emperor.layers._options", "emperor.layers._pipeline.delegates.normalization", "emperor.layers._options", "emperor.layers._config", "emperor.layers._config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._state", "emperor.layers._layer.core", "emperor.layers._stack.core", "emperor.layers._stack.mirrored", "emperor.layers._composition.recurrent.variants.standard.core", "emperor.layers._monitoring.callbacks", "emperor.layers._monitoring.callbacks"]
+exports = ["ActivationOptions", "AdditiveResidualConfig", "AttentionResidualConfig", "GateConfig", "LastLayerBiasOptions", "LayerConfig", "LayerGateOptions", "LayerNormPositionOptions", "LayerNormalizationDelegate", "NormalizationOptions", "LayerStackConfig", "MirroredLayerStackConfig", "HierarchicalReasoningModelRecurrentConfig", "InnerThinkingRecurrentConfig", "RecurrentCompositionConfig", "RecurrentCompressionConfig", "RecurrentLayerConfig", "TinyRecursiveModelRecurrentConfig", "ResidualConfig", "WeightedBlendResidualConfig", "WeightedResidualConfig", "LayerState", "Layer", "LayerStack", "MirroredLayerStack", "RecurrentLayer", "LayerControllerMonitorCallback", "RecurrentLayerMonitorCallback", "RecurrentIterationSchedule", "RecurrentRuntimeStateGuard"]
+owners = ["emperor.layers._options", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._config", "emperor.layers._options", "emperor.layers._config", "emperor.layers._options", "emperor.layers._options", "emperor.layers._pipeline.delegates.normalization", "emperor.layers._options", "emperor.layers._config", "emperor.layers._config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.recurrent.config", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._composition.residual.config", "emperor.layers._state", "emperor.layers._layer.core", "emperor.layers._stack.core", "emperor.layers._stack.mirrored", "emperor.layers._composition.recurrent.variants.standard.core", "emperor.layers._monitoring.callbacks", "emperor.layers._monitoring.callbacks", "emperor.layers._composition.recurrent.runtime.iteration_schedule", "emperor.layers._composition.recurrent.runtime.runtime_state"]
 
 [[interfaces]]
 module = "emperor.linears"
@@ -235,8 +259,8 @@ owners = ["emperor.memory._config", "emperor.memory._config", "emperor.memory._c
 [[interfaces]]
 module = "emperor.monitoring"
 kind = "runtime"
-exports = ["MonitorOption", "MonitorSettings", "MonitorEmissionPolicy", "MonitorTensorHistory"]
-owners = ["emperor.monitoring._metadata", "emperor.monitoring._metadata", "emperor.monitoring._emission", "emperor.monitoring._history"]
+exports = ["MonitorOption", "MonitorSettings", "MonitorEmissionPolicy", "MonitorTensorHistory", "MonitorMethodBindings"]
+owners = ["emperor.monitoring._metadata", "emperor.monitoring._metadata", "emperor.monitoring._emission", "emperor.monitoring._history", "emperor.monitoring._bindings"]
 
 [[interfaces]]
 module = "emperor.neuron"
@@ -247,8 +271,8 @@ owners = ["emperor.neuron._axons.core", "emperor.neuron._config", "emperor.neuro
 [[interfaces]]
 module = "emperor.nn"
 kind = "runtime"
-exports = ["Module", "SoftSlotRouting", "ForwardSchedule", "ForwardScheduleCounterOptions", "freeze_forward_schedules", "grouped_forward_calls", "once_per_recurrent_run", "preserve_forward_schedule_updates"]
-owners = ["emperor.nn._module", "emperor.nn._soft_slot_routing", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule"]
+exports = ["Module", "SoftSlotRouting", "ForwardSchedule", "ForwardScheduleCounterOptions"]
+owners = ["emperor.nn._module", "emperor.nn._soft_slot_routing", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule"]
 
 [[interfaces]]
 module = "emperor.parametric"
@@ -265,14 +289,14 @@ owners = ["emperor.patch._config", "emperor.patch._config", "emperor.patch._conf
 [[interfaces]]
 module = "emperor.sampler"
 kind = "runtime"
-exports = ["RouterConfig", "SamplerConfig", "RouterModel", "SamplerModel", "TokenSamplerConfig", "TokenSamplerModel", "TokenSamplingResult", "SamplerMonitorCallback"]
-owners = ["emperor.sampler._config", "emperor.sampler._config", "emperor.sampler._router", "emperor.sampler._sampler", "emperor.sampler._token_config", "emperor.sampler._token_sampler", "emperor.sampler._token_sampler", "emperor.sampler._monitoring"]
+exports = ["RouterConfig", "SamplerConfig", "RouterModel", "SamplerModel", "TokenSamplerConfig", "TokenSamplerModel", "TokenSamplingResult", "SamplerMonitorCallback", "SwitchLoss"]
+owners = ["emperor.sampler._config", "emperor.sampler._config", "emperor.sampler._router", "emperor.sampler._sampler", "emperor.sampler._token_config", "emperor.sampler._token_sampler", "emperor.sampler._token_sampler", "emperor.sampler._monitoring", "emperor.sampler._selection.losses"]
 
 [[interfaces]]
 module = "emperor.transformer"
 kind = "runtime"
-exports = ["SequenceExpansion", "SequenceExpansionConfig", "SequenceExpansionRecord", "SequenceExpansionResult", "TransformerEncoderLayerState", "Transformer", "TransformerConfig", "TransformerEncoderLayer", "TransformerEncoderBlockLayer", "TransformerDecoderBlockLayer", "TransformerDecoderLayerState", "TransformerDecoderLayer", "TransformerEncoderLayerConfig", "TransformerEncoderBlockLayerConfig", "TransformerDecoderBlockLayerConfig", "TransformerDecoderLayerConfig", "build_soft_moe_attention_experts", "build_soft_moe_stack", "FeedForward", "FeedForwardConfig", "SwiGLUFeedForward", "SwiGLUFeedForwardConfig"]
-owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.sequence_expansion._config", "emperor.transformer.sequence_expansion._state", "emperor.transformer.sequence_expansion._state", "emperor.transformer._state", "emperor.transformer._model", "emperor.transformer._config", "emperor.transformer._layers", "emperor.transformer._layers", "emperor.transformer._layers", "emperor.transformer._state", "emperor.transformer._layers", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._soft_moe_config", "emperor.transformer._soft_moe_config", "emperor.transformer._feed_forward", "emperor.transformer._feed_forward", "emperor.transformer._feed_forward", "emperor.transformer._feed_forward"]
+exports = ["SequenceExpansion", "SequenceExpansionConfig", "SequenceExpansionRecord", "SequenceExpansionResult", "TransformerEncoderLayerState", "Transformer", "TransformerConfig", "TransformerEncoderLayer", "TransformerEncoderBlockLayer", "TransformerDecoderBlockLayer", "TransformerDecoderLayerState", "TransformerDecoderLayer", "TransformerEncoderLayerConfig", "TransformerEncoderBlockLayerConfig", "TransformerDecoderBlockLayerConfig", "TransformerDecoderLayerConfig", "SoftMoEStackBuilder", "FeedForward", "FeedForwardConfig", "SwiGLUFeedForward", "SwiGLUFeedForwardConfig"]
+owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.sequence_expansion._config", "emperor.transformer.sequence_expansion._state", "emperor.transformer.sequence_expansion._state", "emperor.transformer._state", "emperor.transformer._model", "emperor.transformer._config", "emperor.transformer._layers.encoder", "emperor.transformer._layers.blocks", "emperor.transformer._layers.blocks", "emperor.transformer._state", "emperor.transformer._layers.decoder", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._config", "emperor.transformer._feed_forward.soft_moe", "emperor.transformer._feed_forward.variants.standard", "emperor.transformer._feed_forward.config", "emperor.transformer._feed_forward.variants.swiglu", "emperor.transformer._feed_forward.config"]
 
 [[interfaces]]
 module = "emperor.transformer.sequence_expansion"
@@ -283,8 +307,8 @@ owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.
 [[interfaces]]
 module = "emperor.datasets.image.classification"
 kind = "runtime"
-exports = ["Mnist", "FashionMNIST", "Cifar10", "Cifar100", "ImageNet32", "STL10", "STL10Unlabeled", "JointImageBatch", "JointImageClassification", "JointImageClassificationWithSVHN", "MixedImageClassification", "MixedImageClassificationExtended", "MixedImagePretrainingExtended"]
-owners = ["emperor.datasets.image.classification._mnist", "emperor.datasets.image.classification._fashion_mnist", "emperor.datasets.image.classification._cifar_10", "emperor.datasets.image.classification._cifar_100", "emperor.datasets.image.classification._imagenet32", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._mixed", "emperor.datasets.image.classification._mixed", "emperor.datasets.image.classification._mixed"]
+exports = ["Mnist", "FashionMNIST", "Cifar10", "Cifar100", "ImageNet32", "STL10", "STL10Unlabeled", "JointImageBatch", "JointImageClassification", "JointImageClassificationWithSVHN", "MixedImageClassification", "MixedImageClassificationExtended", "MixedImagePretrainingExtended", "MIXED_IMAGE_CLASS_COUNT", "MIXED_IMAGE_CLASS_SOURCE_NAMES", "MIXED_IMAGE_CLASS_VOCABULARY", "MIXED_IMAGE_LABELED_SOURCE_NAMES"]
+owners = ["emperor.datasets.image.classification._mnist", "emperor.datasets.image.classification._fashion_mnist", "emperor.datasets.image.classification._cifar_10", "emperor.datasets.image.classification._cifar_100", "emperor.datasets.image.classification._imagenet32", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._stl10", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._joint", "emperor.datasets.image.classification._mixed", "emperor.datasets.image.classification._mixed", "emperor.datasets.image.classification._mixed", "emperor.datasets.image.classification._mixed_class_targets", "emperor.datasets.image.classification._mixed_class_targets", "emperor.datasets.image.classification._mixed_class_targets", "emperor.datasets.image.classification._mixed_class_targets"]
 
 [[interfaces]]
 module = "emperor.datasets.text.bert_pretraining"
@@ -313,8 +337,8 @@ owners = ["emperor.experiments.bert_pretraining._experiment"]
 [[interfaces]]
 module = "emperor.experiments.classifier"
 kind = "runtime"
-exports = ["ClassifierExperiment", "JointImageClassifier", "JointImageClassifierConfig", "MaskedImageModelConfig", "MixedImageClassifier", "MixedImageClassifierConfig"]
-owners = ["emperor.experiments.classifier._experiment", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._mixed"]
+exports = ["MASKED_IMAGE_TASK_FIELDS", "MIXED_IMAGE_HEAD_FIELDS", "RECONSTRUCTION_HEAD_FIELDS", "ClassifierExperiment", "ImageClassificationReconstructionExperiment", "ImageHeadBiasOptions", "ImageHeadOptions", "ImageHeadResidualOptions", "JointImageClassifier", "JointImageClassifierConfig", "MaskedImageModelConfig", "MixedImageClassifier", "MixedImageClassifierConfig", "ReconstructionHeadBiasOptions", "ReconstructionHeadOptions", "ReconstructionHeadResidualOptions"]
+owners = ["emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._experiment", "emperor.experiments.classifier._classification_reconstruction", "emperor.experiments.classifier._image_head", "emperor.experiments.classifier._image_head", "emperor.experiments.classifier._image_head", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._joint", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._mixed", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._masked_image_config", "emperor.experiments.classifier._masked_image_config"]
 
 [[interfaces]]
 module = "emperor.experiments.language_model"
@@ -373,5 +397,5 @@ owners = ["emperor.embedding.hierarchical.decoder._config", "emperor.embedding.h
 [[interfaces]]
 module = "emperor.transformer.hierarchical"
 kind = "runtime"
-exports = ["hat_v2_reference_config", "HierarchicalLanguageModelConfig", "HierarchicalLanguageModelBatch", "HierarchicalTextCodec", "HierarchicalTextGenerationOutput"]
+exports = ["HatV2Reference", "HierarchicalLanguageModelConfig", "HierarchicalLanguageModelBatch", "HierarchicalTextCodec", "HierarchicalTextGenerationOutput"]
 owners = ["emperor.transformer.hierarchical._reference", "emperor.transformer.hierarchical._config", "emperor.transformer.hierarchical._batch", "emperor.transformer.hierarchical._text", "emperor.transformer.hierarchical._records"]

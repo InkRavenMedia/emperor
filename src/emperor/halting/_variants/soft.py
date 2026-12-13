@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
@@ -9,12 +9,12 @@ from torch import Tensor
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import HaltingHiddenStateModeOptions
 from emperor.halting._validation import SoftHaltingValidator
-from emperor.halting._variants._initialization import zero_gate_parameters
 from emperor.layers import LayerStackConfig, LayerState
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
     from emperor.halting._config import HaltingConfig
+    from emperor.layers import LayerStack
 
 
 @dataclass(kw_only=True)
@@ -47,6 +47,21 @@ class _SoftPreparedStep:
     gate_input: Tensor | None
     gate_logits: Tensor | None
     advanced_mask: Tensor
+
+    def masked_gate_diagnostics(self, gate_mask: Tensor) -> "_SoftPreparedStep":
+        return replace(
+            self,
+            gate_input=self.__mask_rows(self.gate_input, gate_mask),
+            gate_logits=self.__mask_rows(self.gate_logits, gate_mask),
+        )
+
+    @staticmethod
+    def __mask_rows(value: Tensor | None, gate_mask: Tensor) -> Tensor | None:
+        if value is None:
+            return None
+        while gate_mask.dim() < value.dim():
+            gate_mask = gate_mask.unsqueeze(-1)
+        return value.masked_fill(~gate_mask, 0.0)
 
 
 class SoftHalting(HaltingBase[SoftHaltingState]):
@@ -93,7 +108,8 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         if isinstance(self._gate, nn.Sequential):
             nn.init.zeros_(self._gate[-1].weight)
             return
-        zero_gate_parameters(self._gate[-1].model)
+        stack = cast("LayerStack", self._gate)
+        self._zero_gate_parameters(stack[-1].model)
 
     def __compute_gate_logits(self, hidden: Tensor) -> Tensor:
         if isinstance(self._gate, nn.Sequential):
@@ -161,10 +177,7 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             previous_state.raw_hidden,
             previously_advanced,
         )
-        prepared = self.__mask_gate_diagnostics(
-            prepared,
-            previously_advanced,
-        )
+        prepared = prepared.masked_gate_diagnostics(previously_advanced)
         computation_mask = ~previously_advanced | (
             prepared.continuation_probability >= (1.0 - self.threshold)
         )
@@ -282,25 +295,6 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             gate_input=raw_hidden,
             gate_logits=gate_logits,
             advanced_mask=previous_state.advanced_mask | update_mask,
-        )
-
-    @staticmethod
-    def __mask_gate_diagnostics(
-        prepared: _SoftPreparedStep,
-        gate_mask: Tensor,
-    ) -> _SoftPreparedStep:
-        def mask_rows(value: Tensor | None) -> Tensor | None:
-            if value is None:
-                return None
-            expanded_gate_mask = gate_mask
-            while expanded_gate_mask.dim() < value.dim():
-                expanded_gate_mask = expanded_gate_mask.unsqueeze(-1)
-            return value.masked_fill(~expanded_gate_mask, 0.0)
-
-        return replace(
-            prepared,
-            gate_input=mask_rows(prepared.gate_input),
-            gate_logits=mask_rows(prepared.gate_logits),
         )
 
     def __complete_step(

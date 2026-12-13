@@ -1,5 +1,6 @@
 import math
 import unittest
+from inspect import signature
 
 import torch
 from lightning import LightningModule, Trainer
@@ -544,6 +545,32 @@ class HaltingUsageTrackerTests(unittest.TestCase):
 
 
 class HaltingUsageTrackerManagerTests(unittest.TestCase):
+    def test_attachment_preserves_signatures_and_local_method_bindings(self) -> None:
+        model = stick_model()
+        manager = HaltingUsageTrackerManager()
+        original_update = model.update_halting_state
+        original_finalize = model.finalize_weighted_accumulation
+        model.update_halting_state = original_update
+        model.finalize_weighted_accumulation = original_finalize
+
+        manager.attach(model)
+        self.assertEqual(
+            signature(model.update_halting_state), signature(original_update)
+        )
+        self.assertEqual(
+            signature(model.finalize_weighted_accumulation),
+            signature(original_finalize),
+        )
+        manager.detach(model)
+        self.assertIs(model.update_halting_state, original_update)
+        self.assertIs(model.finalize_weighted_accumulation, original_finalize)
+
+        vars(model)["_usage_tracker"] = None
+        with self.assertRaises(KeyError):
+            manager.attach(model)
+        self.assertIs(model.update_halting_state, original_update)
+        self.assertIs(model.finalize_weighted_accumulation, original_finalize)
+
     def test_real_stick_breaking_attachment_records_and_restores_methods(self) -> None:
         model = stick_model()
         manager = HaltingUsageTrackerManager()
@@ -615,7 +642,7 @@ class HaltingUsageTrackerManagerTests(unittest.TestCase):
 
     def test_attach_rolls_back_wrappers_when_module_registration_fails(self) -> None:
         model = stick_model()
-        model._usage_tracker = None
+        vars(model)["_usage_tracker"] = None
 
         with self.assertRaisesRegex(
             KeyError,
@@ -722,6 +749,30 @@ class HaltingMonitorCallbackUnitTests(unittest.TestCase):
         self.assertEqual(callback._halting_layers, [])
         self.assertEqual(callback._survival_history, {})
         callback.on_fit_end(trainer, _NoHaltingOwner())
+
+    def test_failed_second_attachment_releases_the_first_and_allows_retry(self) -> None:
+        trainer = Trainer(
+            accelerator="cpu",
+            devices=1,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+        owner = _TwoHaltingOwner()
+        vars(owner.second)["_usage_tracker"] = None
+        callback = HaltingMonitorCallback()
+        with self.assertRaisesRegex(KeyError, "_usage_tracker"):
+            callback.on_fit_start(trainer, owner)
+        self.assertNotIn("_usage_tracker", dict(owner.first.named_children()))
+        self.assertNotIn("update_halting_state", vars(owner.first))
+        self.assertEqual(vars(callback)["_halting_layers"], [])
+        self.assertEqual(vars(callback)["_survival_history"], {})
+
+        del vars(owner.second)["_usage_tracker"]
+        callback.on_fit_start(trainer, owner)
+        self.assertEqual(len(vars(callback)["_halting_layers"]), 2)
+        callback.on_fit_end(trainer, owner)
 
     def test_repeated_fit_start_reuses_one_real_tracker(self) -> None:
         trainer = Trainer(

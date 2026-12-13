@@ -14,46 +14,6 @@ from emperor.sampler import SamplerModel
 RouteObserver = Callable[[Tensor, Tensor, Tensor], None]
 
 
-def sample_coordinate_routes(
-    sampler: SamplerModel | RoutingTreeDelegate,
-    input: Tensor,
-    candidates: Tensor,
-    observe_routes: RouteObserver | None,
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Report each decision in the sampler's own order, including escape coordinates.
-
-    The observer receives dense logits [batch, candidates], the candidate table
-    [candidates, 3], and the actual selected coordinates [batch, top_k, 3].
-    Candidates are a snapshot. Logits and selections are live and read-only.
-    """
-    logits: Tensor | None = None
-    if observe_routes is None:
-        selection = sampler.sample_probabilities_and_indices(input)
-    else:
-        sample_with_logits = getattr(sampler, "sample_with_routing_logits", None)
-        if sample_with_logits is None:
-            raise ValueError(
-                "Physical routing observations require a sampler with dense routing logits."
-            )
-        selection, logits = sample_with_logits(input)
-
-    probabilities, indices, _, auxiliary_loss = selection
-    if indices is None:
-        indices = torch.arange(candidates.shape[0], device=input.device).expand(
-            input.shape[0], -1
-        )
-    elif indices.ndim == 1:
-        indices = indices.unsqueeze(-1)
-    if probabilities.ndim == 1:
-        probabilities = probabilities.unsqueeze(-1)
-    candidates = candidates.to(indices.device)
-    selected_coordinates = candidates[indices]
-    if observe_routes is not None:
-        assert logits is not None
-        observe_routes(logits, candidates.clone(), selected_coordinates)
-    return probabilities, selected_coordinates, auxiliary_loss
-
-
 class Terminal(Module):
     VALIDATOR = Validator
     neuron_connections: Tensor
@@ -96,11 +56,51 @@ class Terminal(Module):
             return cast(SamplerModel, self.sampler_config.build())
         return self.sampler_config.build_with_router_input_dim(self.input_dim)
 
+    @staticmethod
+    def sample_coordinate_routes(
+        sampler: SamplerModel | RoutingTreeDelegate,
+        input: Tensor,
+        candidates: Tensor,
+        observe_routes: RouteObserver | None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Report each decision in the sampler's own order, including escape coordinates.
+
+        The observer receives dense logits [batch, candidates], the candidate table
+        [candidates, 3], and the actual selected coordinates [batch, top_k, 3].
+        Candidates are a snapshot. Logits and selections are live and read-only.
+        """
+        logits: Tensor | None = None
+        if observe_routes is None:
+            selection = sampler.sample_probabilities_and_indices(input)
+        else:
+            sample_with_logits = getattr(sampler, "sample_with_routing_logits", None)
+            if sample_with_logits is None:
+                raise ValueError(
+                    "Physical routing observations require a sampler with dense routing logits."
+                )
+            selection, logits = sample_with_logits(input)
+
+        probabilities, indices, _, auxiliary_loss = selection
+        if indices is None:
+            indices = torch.arange(candidates.shape[0], device=input.device).expand(
+                input.shape[0], -1
+            )
+        elif indices.ndim == 1:
+            indices = indices.unsqueeze(-1)
+        if probabilities.ndim == 1:
+            probabilities = probabilities.unsqueeze(-1)
+        candidates = candidates.to(indices.device)
+        selected_coordinates = candidates[indices]
+        if observe_routes is not None:
+            assert logits is not None
+            observe_routes(logits, candidates.clone(), selected_coordinates)
+        return probabilities, selected_coordinates, auxiliary_loss
+
     def forward(
         self, input: Tensor, *, observe_routes: RouteObserver | None = None
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         self.VALIDATOR.validate_forward_input(self, input)
-        probabilities, selected_neurons, auxiliary_loss = sample_coordinate_routes(
+        probabilities, selected_neurons, auxiliary_loss = self.sample_coordinate_routes(
             self.sampler, input, self.neuron_connections, observe_routes
         )
         return (input, probabilities, selected_neurons, auxiliary_loss)

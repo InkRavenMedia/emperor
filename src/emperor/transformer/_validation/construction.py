@@ -11,12 +11,11 @@ from emperor.attention import (
 )
 from emperor.config import ConfigBase
 from emperor.transformer._config import TransformerEncoderLayerConfig
-from emperor.transformer._feed_forward.validation import validate_layer_template
+from emperor.transformer._feed_forward.validation import FeedForwardValidator
 from emperor.transformer._grouping import GroupedConsumers
 from emperor.transformer._topology import (
     TransformerLayout,
     TransformerTopologyValidator,
-    validate_attention_geometry,
 )
 from emperor.transformer._validation.inputs import TransformerInputValidator
 
@@ -30,23 +29,24 @@ if TYPE_CHECKING:
     from emperor.transformer._model import Transformer
 
 
-def validate_config_family(
-    cfg: object, overrides: object, expected: type[ConfigBase]
-) -> None:
-    if not isinstance(cfg, expected):
-        raise TypeError(f"cfg must be {expected.__name__}")
-    if overrides is not None and not isinstance(overrides, expected):
-        raise TypeError(f"overrides must be {expected.__name__} or None")
-
-
 class TransformerValidator(TransformerTopologyValidator, TransformerInputValidator):
     """Check all layer templates before constructing either stack."""
 
+    FEED_FORWARD_VALIDATOR = FeedForwardValidator
     OPTIONAL_FIELDS = {
         "cross_attention_config",
         "residual_config",
         "normalization",
     }
+
+    @staticmethod
+    def validate_config_family(
+        cfg: object, overrides: object, expected: type[ConfigBase]
+    ) -> None:
+        if not isinstance(cfg, expected):
+            raise TypeError(f"cfg must be {expected.__name__}")
+        if overrides is not None and not isinstance(overrides, expected):
+            raise TypeError(f"overrides must be {expected.__name__} or None")
 
     @classmethod
     def validate_transformer(cls, model: "Transformer") -> TransformerLayout:
@@ -103,9 +103,9 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
         cls.validate_dimensions(embedding_dim=embedding_dim)
         cls._validate_layer_norm_position(cfg.layer_norm_position)
 
-    @staticmethod
+    @classmethod
     def _validate_self_attention(
-        config: object, name: str
+        cls, config: object, name: str
     ) -> "DecoderSelfAttentionConfig":
         if not isinstance(
             config,
@@ -122,11 +122,11 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 f"{type(config).__name__}."
             )
         if not isinstance(config, MixerAttentionConfig):
-            validate_attention_geometry(config)
+            cls.validate_attention_geometry(config)
         return config
 
-    @staticmethod
-    def _validate_decoder_cross_attention_config(attention_config: object) -> None:
+    @classmethod
+    def _validate_decoder_cross_attention_config(cls, attention_config: object) -> None:
         if attention_config is None:
             return
         if (
@@ -147,7 +147,7 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 f"{type(attention_config).__name__}."
             )
 
-        validate_attention_geometry(attention_config)
+        cls.validate_attention_geometry(attention_config)
 
     @staticmethod
     def _validate_layer_norm_position(layer_norm_position: object) -> None:
@@ -182,7 +182,9 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
     ) -> GroupedConsumers:
         owner = type(cfg).__name__
         feed_forward = cfg.feed_forward_config
-        uses_soft_moe = validate_layer_template(feed_forward, embedding_dim=width)
+        uses_soft_moe = cls.FEED_FORWARD_VALIDATOR.validate_layer_template(
+            feed_forward, embedding_dim=width
+        )
         if uses_soft_moe:
             if attention.batch_first_flag is None or (
                 cross is not None and cross.batch_first_flag is None
