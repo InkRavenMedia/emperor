@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import struct
+import tempfile
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
 from unittest.mock import patch
 
 import torch
@@ -15,7 +18,7 @@ from emperor.datasets.image.classification import (
     FashionMNIST,
     Mnist,
 )
-from emperor.datasets.image.classification._svhn import SVHN
+from emperor.datasets.image.classification._svhn import SVHN, JointSVHN
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,35 @@ def _transform_signature(transform) -> tuple[type, ...]:
 
 
 class ImageClassificationDatasetTests(unittest.TestCase):
+    def test_real_digit_providers_read_local_idx_files_and_keep_the_holdout(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            for factory, folder in ((Mnist, "MNIST"), (FashionMNIST, "FashionMNIST")):
+                with self.subTest(source=folder):
+                    raw = Path(root) / folder / "raw"
+                    raw.mkdir(parents=True)
+                    for split, count in (("train", 40), ("t10k", 3)):
+                        (raw / f"{split}-images-idx3-ubyte").write_bytes(
+                            struct.pack(">4I", 2051, count, 28, 28)
+                            + bytes(count * 28 * 28)
+                        )
+                        (raw / f"{split}-labels-idx1-ubyte").write_bytes(
+                            struct.pack(">2I", 2049, count)
+                            + bytes(index % 10 for index in range(count))
+                        )
+                    data = factory(batch_size=3, seed=0, padding=2)
+                    data.root = root
+                    data.num_workers = 0
+                    data.setup("validate")
+                    held_out = tuple(data.val.indices)
+                    data.setup(None)
+                    self.assertTrue(set(data.train.indices).isdisjoint(held_out))
+                    self.assertEqual(tuple(data.val.indices), held_out)
+                    images, labels = next(iter(data.test_dataloader()))
+                    self.assertEqual(images.shape, (3, 1, 32, 32))
+                    self.assertEqual(labels.tolist(), [0, 1, 2])
+
     def test_prepare_requests_both_raw_splits_on_every_invocation(self) -> None:
         for case in _CASES:
             with self.subTest(dataset=case.dataset_type.__name__):
@@ -258,6 +290,79 @@ class ImageClassificationDatasetTests(unittest.TestCase):
                     case.dataset_type is Cifar100,
                 )
 
+    def test_each_instance_owns_one_partition_across_both_setup_orders(self):
+        for case in _CASES:
+            for seed in (None, 0):
+                for first in ("fit", "validate"):
+                    with (
+                        self.subTest(
+                            dataset=case.dataset_type.__name__, seed=seed, first=first
+                        ),
+                        torch.random.fork_rng(devices=[]),
+                        patch(case.patch_target, side_effect=lambda **_: range(100)),
+                    ):
+                        torch.manual_seed(0)
+                        data = case.dataset_type(batch_size=3)
+                        data.seed = seed
+                        data.setup(first)
+                        held_out = tuple(data.val.indices)
+                        for stage in ("fit", "validate", "validate", "fit"):
+                            data.setup(stage)
+                            self.assertEqual(tuple(data.val.indices), held_out)
+                            training = set(data.train.indices)
+                            self.assertTrue(training.isdisjoint(held_out))
+                            self.assertEqual(training.union(held_out), set(range(100)))
+                        other = case.dataset_type(batch_size=3, seed=seed)
+                        other.setup("fit")
+                        self.assertEqual(
+                            tuple(other.val.indices) == held_out, seed is not None
+                        )
+
+    def test_validation_discards_training_views_after_partition_inputs_change(self):
+        for case in _CASES:
+            with (
+                self.subTest(dataset=case.dataset_type.__name__),
+                patch(case.patch_target, return_value=range(100)) as source,
+            ):
+                data = case.dataset_type(batch_size=4, seed=0)
+                data.setup("fit")
+                source.return_value = range(53)
+                data.setup("validate")
+                with self.assertRaisesRegex(RuntimeError, "setup"):
+                    data.train_dataloader()
+                held_out = tuple(data.val.indices)
+                data.setup("fit")
+                self.assertEqual(tuple(data.val.indices), held_out)
+                self.assertEqual(
+                    set(data.train.indices).union(held_out), set(range(53))
+                )
+                data.seed = 7
+                data.val_split = 0.25
+                data.setup("validate")
+                self.assertEqual(len(data.val), 13)
+                sequence = torch.randperm(
+                    53, generator=torch.Generator().manual_seed(7)
+                )
+                self.assertEqual(list(data.val.indices), sequence.tolist()[-13:])
+                data.setup("fit")
+                data.root = "other-cache"
+                data.setup("validate")
+                with self.assertRaisesRegex(RuntimeError, "setup"):
+                    data.train_dataloader()
+
+    def test_invalid_padding_is_rejected(self):
+        for cls in (Mnist, FashionMNIST):
+            with (
+                self.subTest(dataset=cls.__name__),
+                self.assertRaisesRegex(ValueError, "nonnegative"),
+            ):
+                cls(batch_size=2, padding=-1)
+
+    def test_training_and_validation_views_require_equal_source_lengths(self):
+        with patch(_CASES[-1].patch_target, side_effect=[range(100), range(99)]):
+            with self.assertRaisesRegex(ValueError, "same length"):
+                Cifar100(batch_size=2).setup("fit")
+
     def test_integer_resize_keeps_square_geometry_and_metadata(self) -> None:
         for case in _CASES:
             with self.subTest(dataset=case.dataset_type.__name__):
@@ -361,6 +466,29 @@ class _SVHNFactory:
 class SVHNDatasetTests(unittest.TestCase):
     patch_target = "emperor.datasets.image.classification._svhn.datasets.SVHN"
 
+    def test_joint_svhn_reuses_unseeded_holdout_across_setup_orders(self):
+        for first in ("fit", "validate"):
+            data = JointSVHN(batch_size=10)
+            data.num_workers = 0
+            with (
+                self.subTest(first=first),
+                torch.random.fork_rng(devices=[]),
+                patch(self.patch_target, side_effect=_SVHNFactory()),
+                patch.object(_TinySVHN, "__len__", return_value=100),
+            ):
+                torch.manual_seed(0)
+                data.setup(first)
+                validation = tuple(data.val.indices)
+                data.setup("fit")
+                data.setup("validate")
+                self.assertEqual(tuple(data.val.indices), validation)
+                training = set(data.train.datasets[0].indices)
+                self.assertEqual(len(validation), 10)
+                self.assertTrue(training.isdisjoint(validation))
+                self.assertEqual(training.union(validation), set(range(100)))
+                data.setup("test")
+                self.assertEqual(data.test_dataloader().dataset.split, "test")
+
     def test_prepare_and_fit_preserve_split_and_batch_contracts(self) -> None:
         factory = _SVHNFactory()
         dataset = SVHN(batch_size=2, resize=(6, 10))
@@ -384,6 +512,14 @@ class SVHNDatasetTests(unittest.TestCase):
         self.assertIsInstance(dataset.train_dataloader().sampler, RandomSampler)
         self.assertIsInstance(dataset.val_dataloader().sampler, SequentialSampler)
         self.assertEqual(dataset._text_labels([0, 9]), ["0", "9"])
+
+    def test_evaluation_keeps_remainder(self):
+        data = SVHN(batch_size=3)
+        data.num_workers = 0
+        with patch(self.patch_target, side_effect=_SVHNFactory()):
+            data.setup("fit")
+        self.assertEqual([len(x) for x, _ in data.val_dataloader()], [3, 1])
+        self.assertEqual([len(x) for x, _ in data.train_dataloader()], [3])
 
     def test_validation_uses_only_the_test_source_and_propagates_errors(self) -> None:
         factory = _SVHNFactory()
