@@ -32,7 +32,40 @@ from support.monitor import (
 )
 
 
+class _RejectingParametricLayer(ParametricLayer):
+    reject_observer = False
+
+    def __setattr__(self, name: str, value: torch.Tensor | torch.nn.Module) -> None:
+        if name == "_generate_parameters" and self.reject_observer:
+            raise RuntimeError("Cannot install generator observer")
+        super().__setattr__(name, value)
+
+
 class TestParametricLayerMonitorCallback(unittest.TestCase):
+    def test_partial_registration_restores_both_layers_before_retry(self) -> None:
+        first = self.layer()
+        second = _RejectingParametricLayer(self.parametric_config())
+        second.reject_observer = True
+        owner = RecordingLightningModule(first=first, second=second)
+        callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
+        original_names = (set(vars(first)), set(vars(second)))
+
+        with self.assertRaisesRegex(RuntimeError, "Cannot install generator observer"):
+            callback.on_fit_start(owner.trainer, owner)
+        self.assertEqual((set(vars(first)), set(vars(second))), original_names)
+
+        second.reject_observer = False
+        callback.on_fit_start(owner.trainer, owner)
+        try:
+            first(self.input())
+            second(self.input())
+        finally:
+            callback.on_fit_end(owner.trainer, owner)
+        self.assertEqual((set(vars(first)), set(vars(second))), original_names)
+        for name in ("first", "second"):
+            metric = f"{name}/parametric/generated_weight_norm"
+            self.assertEqual(owner.logged_tags.count(metric), 1)
+
     def test_teardown_restores_descriptors_and_preexisting_instance_overrides(self):
         layer = self.layer()
         original_forward = layer.forward
