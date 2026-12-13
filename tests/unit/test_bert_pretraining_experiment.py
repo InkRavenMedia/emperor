@@ -215,6 +215,21 @@ class TestBertPretrainingExperiment(unittest.TestCase):
         for name, value in state.items():
             torch.testing.assert_close(restored.state_dict()[name], value)
 
+    def test_tail_without_maskable_tokens_keeps_sentence_and_auxiliary_losses(self):
+        mlm, nsp, batch = self.deterministic_inputs()
+        tail = tuple(part[:1] for part in batch)
+        tail[1].fill_(-100)
+        model = StaticBertPretrainingExperiment(
+            self.preset(), mlm[:1], nsp[:1], torch.tensor(0.25)
+        )
+        output = model._model_step_outputs(tail)
+        self.assertEqual(output.mlm_loss.item(), 0)
+        torch.testing.assert_close(
+            output.total_loss, F.cross_entropy(nsp[:1], tail[4]) + 0.25
+        )
+        output.total_loss.backward()
+        self.assertTrue(torch.isfinite(model.scale.grad))
+
     def test_model_step_matches_manual_losses_and_forwards_masks(self) -> None:
         mlm_logits, nsp_logits, batch = self.deterministic_inputs()
         auxiliary_loss = torch.tensor(0.25)

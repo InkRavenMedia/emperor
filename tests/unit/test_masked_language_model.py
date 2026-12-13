@@ -141,6 +141,15 @@ class TestMaskedLanguageModelExperiment(unittest.TestCase):
         self.assertEqual(model.loss_fn.ignore_index, -100)
         self.assertIsInstance(model.metrics, MaskedLanguageModelMetricsLogger)
 
+    def test_all_ignored_validation_tail_has_finite_differentiable_loss(self):
+        logits = torch.randn(1, 2, 4, requires_grad=True)
+        model = StaticMaskedLanguageModel(self.preset(output_dim=4), logits)
+        inputs = torch.tensor([[1, 0]])
+        loss = model._model_step((inputs, torch.full_like(inputs, -100)))
+        self.assertEqual(loss.item(), 0)
+        loss.backward()
+        torch.testing.assert_close(logits.grad, torch.zeros_like(logits))
+
     def test_model_step_matches_manual_cross_entropy(self):
         cfg = self.preset(output_dim=4)
         logits = torch.tensor(

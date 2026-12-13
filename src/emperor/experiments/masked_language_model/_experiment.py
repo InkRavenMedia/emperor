@@ -24,7 +24,7 @@ class MaskedLanguageModelExperiment(LightningModule):
         resolved_config = self.VALIDATOR.resolve(cfg, "Masked-language-model")
         self.learning_rate = resolved_config.learning_rate
         self.vocab_size = resolved_config.output_dim
-        self.loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
+        self.loss_fn = nn.CrossEntropyLoss(ignore_index=-100, reduction="sum")
         self.metrics = MaskedLanguageModelMetricsLogger()
         self._auxiliary_loss = AuxiliaryLoss("Masked-language-model")
 
@@ -66,7 +66,11 @@ class MaskedLanguageModelExperiment(LightningModule):
             labels,
         )
 
-        task_loss = self.loss_fn(logits.transpose(1, 2), labels)
+        # Keep a differentiable zero when the entire batch is ignored.
+        masked_count = labels.ne(self.loss_fn.ignore_index).sum()
+        task_loss = self.loss_fn(
+            logits.transpose(1, 2), labels
+        ) / masked_count.clamp_min(1)
         loss = task_loss
         if resolved_auxiliary_loss is not None:
             loss = task_loss + resolved_auxiliary_loss
