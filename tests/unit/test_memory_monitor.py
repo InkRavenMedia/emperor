@@ -371,6 +371,7 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         with self.assertRaises(TypeError):
             callback.on_fit_start(trainer, owner)
         self.assertEqual(tuple(vars(memory)["_forward_pre_hooks"]), original)
+        self.assertNotIn("_call_impl", vars(memory))
         self.assertEqual(vars(callback)["_hooks"], [])
 
         del vars(memory)["register_forward_hook"]
@@ -378,6 +379,7 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         self.assertEqual(len(vars(callback)["_hooks"]), 3)
         callback.on_fit_end(trainer, owner)
         self.assertEqual(tuple(vars(memory)["_forward_pre_hooks"]), original)
+        self.assertNotIn("_call_impl", vars(memory))
 
     def test_pre_hook_rejecting_a_nested_call_preserves_outer_metrics(self) -> None:
         owner = _MemoryOwner()
@@ -419,6 +421,47 @@ class TestMemoryMonitorCallback(unittest.TestCase):
         self.assertIsNone(vars(callback)["_captures"]["memory"].current)
         callback.on_fit_end(trainer, owner)
         self.assertNotIn("forward", vars(memory))
+
+    def test_rejection_inside_an_earlier_hook_does_not_consume_outer_metrics(
+        self,
+    ) -> None:
+        owner = _MemoryOwner()
+        memory = owner.memory
+        trainer = self.trainer()
+        callback = MemoryMonitorCallback(log_every_n_steps=1)
+        outer = torch.arange(8, dtype=torch.float32).reshape(2, 4)
+
+        def reject_empty(module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> None:
+            if not torch.count_nonzero(inputs[0]):
+                raise ValueError("empty input")
+
+        def try_nested_call(*args: object) -> None:
+            with self.assertRaisesRegex(ValueError, "empty input"):
+                memory(torch.zeros_like(outer))
+
+        callback.on_fit_start(trainer, owner)
+        expected = memory(outer)
+        callback.on_fit_end(trainer, owner)
+        reference = list(owner.logged_scalars)
+        self.assertEqual(len(reference), 10)
+        for install in (memory.register_forward_pre_hook, memory.register_forward_hook):
+            with self.subTest(hook=install.__name__), install(try_nested_call):
+                owner.logged_scalars.clear()
+                callback.on_fit_start(trainer, owner)
+                try:
+                    with memory.register_forward_pre_hook(reject_empty, prepend=True):
+                        actual = memory(outer)
+                finally:
+                    callback.on_fit_end(trainer, owner)
+                torch.testing.assert_close(actual, expected)
+                self.assertEqual(
+                    [tag for tag, _ in owner.logged_scalars],
+                    [tag for tag, _ in reference],
+                )
+                torch.testing.assert_close(
+                    [value for _, value in owner.logged_scalars],
+                    [value for _, value in reference],
+                )
 
     def test_owner_without_memory_registers_no_hooks(self) -> None:
         trainer = self.trainer()
