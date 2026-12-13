@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextvars import ContextVar, Token
-from dataclasses import dataclass, field
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 @dataclass
 class _MemoryForward:
     gate_logits: Tensor | None = None
-    executing: bool = False
-    token: Token[_MemoryForward | None] = field(init=False)
 
 
 class MemoryForwardCapture:
@@ -39,10 +37,6 @@ class MemoryForwardCapture:
     def current(self) -> _MemoryForward | None:
         return self._active.get()
 
-    def begin(self, _module: Module, _inputs: tuple[object, ...]) -> None:
-        frame = _MemoryForward()
-        frame.token = self._active.set(frame)
-
     def run(
         self,
         original: Callable[..., object],
@@ -50,14 +44,16 @@ class MemoryForwardCapture:
         *args: object,
         **kwargs: object,
     ) -> object:
-        frame = self.current
-        if frame is None or frame.executing:
-            return original(*args, **kwargs)
-        frame.executing = True
+        # A pre-hook or post-hook can itself call this memory. Isolate the
+        # whole invocation, including a rejection before our pre-hook runs.
+        token = self._active.set(None)
         try:
             return original(*args, **kwargs)
         finally:
-            frame.executing = False
+            self._active.reset(token)
+
+    def begin(self, _module: Module, _inputs: tuple[object, ...]) -> None:
+        self._active.set(_MemoryForward())
 
     def capture_gate(
         self, _module: Module, _inputs: tuple[object, ...], output: object
@@ -80,10 +76,6 @@ class MemoryForwardCapture:
         self, module: Module, inputs: tuple[object, ...], output: object
     ) -> None:
         frame = self.current
-        # A rejecting pre-hook can run before begin. Its always-call hook sees
-        # the caller's still-executing frame and must leave that frame intact.
-        if frame is None or frame.executing:
-            return
-        self._active.reset(frame.token)
-        if output is not None:
+        self._active.set(None)
+        if frame is not None and output is not None:
             self._record(module, inputs, output, frame.gate_logits)

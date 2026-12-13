@@ -165,13 +165,10 @@ class MemoryMonitorCallback(Callback):
             partial(self.__log_memory_output, module_name, trainer, pl_module),
         )
         self._captures[module_name] = capture
-        capture.bindings.observe("forward", capture.run)
-        self._hooks.append(
-            memory_module.register_forward_pre_hook(capture.begin, prepend=True)
-        )
-        self._hooks.append(
-            memory_module.register_forward_hook(capture.finish, always_call=True)
-        )
+        # PyTorch runs both sets of hooks inside _call_impl, outside forward.
+        capture.bindings.observe("_call_impl", capture.run)
+        self._hooks.append(memory_module.register_forward_pre_hook(capture.begin))
+        self._hooks.append(memory_module.register_forward_hook(capture.finish))
         gate = self.__find_gate_submodule(memory_module)
         if gate is not None:
             self._hooks.append(gate.register_forward_hook(capture.capture_gate))
