@@ -114,3 +114,18 @@ def test_classification_fit_excludes_unlabeled_rows_and_preserves_native_splits(
 def test_mixed_image_class_targets_reject_invalid_ids(source_id, label, message):
     with pytest.raises(ValueError, match=message):
         mixed_image_class_targets(torch.tensor([source_id]), torch.tensor([label]))
+
+
+@pytest.mark.parametrize(
+    ("sources", "labels"),
+    (
+        (torch.tensor([[0]]), torch.tensor([[1]])),
+        (torch.tensor([0]), torch.tensor([1, 2])),
+        (torch.tensor([0.0]), torch.tensor([1])),
+        (torch.tensor([0]), torch.tensor([1.0])),
+        (torch.tensor([0]), torch.empty(1, dtype=torch.long, device="meta")),
+    ),
+)
+def test_mixed_targets_require_matching_integer_vectors(sources, labels):
+    with pytest.raises(ValueError, match="matching int64 vectors"):
+        mixed_image_class_targets(sources, labels)

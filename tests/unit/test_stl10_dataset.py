@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
@@ -18,6 +19,16 @@ class STL10DatasetTests(unittest.TestCase):
                 test = data.test_dataloader().dataset
                 self.assertEqual(test.split, "test")
                 self.assertEqual(len(test), 12)
+
+    def test_holdout_requires_two_images_and_always_retains_one(self):
+        data = STL10(batch_size=1, seed=0)
+        self.assertEqual(data._text_labels([0, 9]), ["0", "9"])
+        with patch("torchvision.datasets.STL10", side_effect=[range(1), range(2)]):
+            with self.assertRaisesRegex(ValueError, "at least two"):
+                data.setup("validate")
+            data.setup("fit")
+        self.assertEqual((len(data.train), len(data.val)), (1, 1))
+        self.assertNotEqual(data.train.indices, data.val.indices)
 
     def test_unlabeled_fit_uses_only_unlabeled_images(self):
         with tempfile.TemporaryDirectory() as root:

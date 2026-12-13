@@ -1,7 +1,9 @@
+import pickle
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
@@ -43,6 +45,28 @@ class ImageNet32DatasetTests(unittest.TestCase):
         self.assertEqual(images[0, :, 2, 1].count_nonzero().item(), 0)
         self.assertEqual(data.resolved_metadata.num_classes, 1000)
         self.assertEqual(data.resolved_metadata.flattened_input_dim, 3072)
+
+    def test_validation_rejects_malformed_local_batches(self) -> None:
+        pixels = np.zeros((1, 3072), dtype=np.uint8)
+        cases = (
+            ([], "data and labels"),
+            ({"data": pixels}, "data and labels"),
+            ({"data": pixels[:, :-1], "labels": [1]}, "uint8"),
+            ({"data": pixels.astype(np.float32), "labels": [1]}, "uint8"),
+            ({"data": pixels, "labels": [1001]}, "class label"),
+            ({"data": pixels, "labels": [0]}, "class label"),
+            ({"data": pixels, "labels": [1, 2]}, "class label"),
+            ({"data": pixels, "labels": [1.5]}, "class label"),
+        )
+        data = ImageNet32(root=self.root, num_workers=0)
+        self.assertEqual(data._text_labels([0, 999]), ["0", "999"])
+        for index, (batch, message) in enumerate(cases):
+            with self.subTest(case=index):
+                (self.root / "imagenet32" / "val_data").write_bytes(pickle.dumps(batch))
+                with self.assertRaisesRegex(ValueError, message):
+                    data.setup("validate")
+                with self.assertRaisesRegex(RuntimeError, "not ready"):
+                    data.val_dataloader()
 
     def test_validation_can_run_without_any_training_files(self) -> None:
         for path in (self.root / "imagenet32").glob("train_data_batch_*"):

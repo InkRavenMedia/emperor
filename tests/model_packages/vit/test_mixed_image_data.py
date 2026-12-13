@@ -222,13 +222,13 @@ def test_raw_image_preprocessing_matches_all_sources_and_stages(tmp_path, monkey
 
     with offline_dataset_metadata(
         JointImageClassificationWithSVHN, tmp_path, seed=5
-    ) as legacy:
-        legacy.setup("test")
+    ) as joint:
+        joint.setup("test")
         for name, mean, std in (
             ("mnist", 0.1307, 0.3081),
             ("fashion-mnist", 0.2860, 0.3530),
         ):
-            image, _ = legacy.test.splits[name][0]
+            image, _ = joint.test.splits[name][0]
             assert torch.allclose(image[:, :2, :], torch.tensor(-mean / std))
 
 
@@ -255,8 +255,18 @@ def test_evaluation_cycles_sources_until_each_split_is_exhausted(tmp_path):
                 assert source_ids == list(range(5)) * 12
 
 
-@pytest.mark.parametrize("legacy_checkpoint", [False, True])
-def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path, legacy_checkpoint):
+def test_checkpoint_requires_current_source_identity():
+    data = MixedImageClassification(batch_size=2)
+    data.load_state_dict({})
+    data.load_state_dict(data.state_dict())
+    with pytest.raises(ValueError, match="source_names"):
+        data.load_state_dict({"run_seed": 123})
+    with pytest.raises(ValueError, match="source_names"):
+        data.load_state_dict({"unknown": 123})
+    assert data.state_dict() == {"source_names": tuple(data.sources)}
+
+
+def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path):
     with offline_dataset_metadata(
         MixedImageClassification, tmp_path, seed=None
     ) as data:
@@ -270,8 +280,6 @@ def test_unseeded_resume_replays_splits_and_epoch_shuffle(tmp_path, legacy_check
         resumed.root = data.root
         resumed.setup("fit")
         state = data.state_dict()
-        if legacy_checkpoint:
-            del state["source_names"]
         resumed.load_state_dict(state)
         assert [source.images.indices for source in data.val.datasets] == [
             source.images.indices for source in resumed.val.datasets
@@ -328,3 +336,75 @@ def test_distributed_global_batches_cover_the_tail_once(tmp_path, monkeypatch):
                 assert images.shape == (len(shard), 3, 32, 32)
                 assert sources.shape == labels.shape == (len(shard),)
         assert len(global_batches[-1]) < 5
+
+
+@pytest.mark.parametrize(
+    "dataset_type", (MixedImageClassification, MixedImagePretrainingExtended)
+)
+def test_invalid_checkpoint_fields_never_replace_an_existing_seed(dataset_type):
+    data = dataset_type(batch_size=2)
+    state = {**data.state_dict(), "run_seed": 0}
+    data.load_state_dict(state)
+    data.load_state_dict(state)
+    for invalid in (
+        {"run_seed": False},
+        {"run_seed": 0.0},
+        {"run_seed": None},
+        {"run_seed": -(2**63) - 1},
+        {"run_seed": 2**64},
+        {"labeled_only": 0},
+        {"unknown": True},
+    ):
+        with pytest.raises(ValueError):
+            data.load_state_dict({**state, **invalid})
+        assert data.state_dict() == state
+
+
+def test_labeled_only_rejects_unlabeled_selection_and_accepts_empty_state():
+    with pytest.raises(ValueError, match="labeled source"):
+        MixedImagePretrainingExtended(
+            batch_size=2, source_names=("stl10",), labeled_only=True
+        )
+    data = MixedImagePretrainingExtended(batch_size=2, labeled_only=True)
+    data.load_state_dict({})
+    data.load_state_dict(data.state_dict())
+    assert data.state_dict()["labeled_only"] is True
+
+
+def test_restore_after_iterator_creation_preserves_the_next_batch(tmp_path):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=0) as data:
+        data.batch_size = 13
+        data.num_workers = 0
+        data.setup("fit")
+        loader = data.train_dataloader()
+        loader.sampler.set_epoch(5)
+        iterator = iter(loader)
+        next(iterator)
+        next(iterator)
+        delivered = loader.state_dict()
+        assert delivered == {"epoch": 5, "batches_delivered": 2}
+        resumed = data.train_dataloader()
+        pending = iter(resumed)
+        resumed.load_state_dict(delivered)
+        for actual, expected in zip(pending, iterator, strict=True):
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        assert resumed.state_dict()["batches_delivered"] == len(resumed)
+
+
+def test_invalid_delivery_counts_are_rejected_before_iteration(tmp_path):
+    with offline_dataset_metadata(MixedImageClassification, tmp_path, seed=0) as data:
+        data.setup("fit")
+        loader = data.train_dataloader()
+        initial = loader.state_dict()
+        for state in (
+            {"epoch": 5},
+            {"epoch": -1, "batches_delivered": 1},
+            {"epoch": False, "batches_delivered": 0},
+            {"epoch": 5, "batches_delivered": -1},
+            {"epoch": 5, "batches_delivered": 0.0},
+            {"epoch": 5, "batches_delivered": len(loader) + 1},
+        ):
+            with pytest.raises(ValueError):
+                loader.load_state_dict(state)
+            assert loader.state_dict() == initial
+            assert loader.sampler.epoch == 0
