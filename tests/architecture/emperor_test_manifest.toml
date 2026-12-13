@@ -166,7 +166,7 @@ modules = [
 ]
 
 [families.patch]
-status = "partial"
+status = "complete"
 pytest_mark = "not training"
 focused_tests = [
   "tests/unit/test_patch_behavior.py",
@@ -187,7 +187,7 @@ mutation_scope = ["src/emperor/patch/*"]
 environment = ["cpu", "float32", "float64", "non-contiguous-tensors"]
 coverage_evidence = "tests/architecture/emperor_behavioral/evidence/patch-coverage.toml"
 mutation_evidence = "tests/architecture/emperor_behavioral/evidence/patch-mutation.toml"
-review_evidence = "tests/architecture/emperor_behavioral/reviews/patch-review-request.toml"
+review_evidence = "tests/architecture/emperor_behavioral/reviews/patch-review.toml"
 blocked_reason = ""
 modules = [
   "src/emperor/patch/__init__.py",

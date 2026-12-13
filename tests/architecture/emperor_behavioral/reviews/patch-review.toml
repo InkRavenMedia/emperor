@@ -1,0 +1,78 @@
+family = "patch"
+status = "approved"
+implementer = "codex"
+reviewer = "ownership_review"
+verdict = "approved"
+review_date = "2026-12-13"
+requested_scope = "Independent review of typed construction, image isolation, effective geometry, native ViT and Mixer reconstruction, checkpoint identity and test discovery."
+reviewed_modules = [
+  "src/emperor/patch/__init__.py",
+  "src/emperor/patch/_base.py",
+  "src/emperor/patch/_config.py",
+  "src/emperor/patch/_geometry.py",
+  "src/emperor/patch/_validation.py",
+  "src/emperor/patch/_variants/__init__.py",
+  "src/emperor/patch/_variants/convolutional.py",
+  "src/emperor/patch/_variants/linear.py",
+]
+focused_tests = [
+  "tests/unit/test_patch_behavior.py",
+  "tests/unit/test_patch_geometry.py",
+  "tests/unit/test_patch_grouping.py",
+  "tests/unit/test_patch_validator.py",
+  "tests/unit/test_transformer_patch.py",
+]
+integration_tests = [
+  "tests/model_packages/mlp_mixer/linear/test_model.py",
+  "tests/model_packages/test_image_patch_geometry.py",
+  "tests/model_packages/test_mlp_mixer_image_readout.py",
+  "tests/model_packages/vit/expert_linear_adaptive/test_classification_reconstruction_model.py",
+  "tests/model_packages/vit/expert_linear_adaptive/test_masked_image.py",
+  "tests/model_packages/vit/linear/test_model.py",
+]
+pytest_mark = "not training"
+commands = [
+  "torchenv/bin/python -B tools/emperor_test_family.py tests patch",
+  "torchenv/bin/python -B -m pytest -p no:cacheprovider --tb=short -rfs -q --disable-warnings -m 'not training' tests/unit/test_image_classification_reconstruction_experiment.py::test_task_checkpoint_restores_head_configs_across_processes tests/unit/test_image_classification_reconstruction_experiment.py::test_exact_resume_binds_geometry_even_with_equal_token_counts tests/unit/test_image_classification_reconstruction_experiment.py::test_incomplete_resume_cannot_replace_valid_restored_totals tests/model_packages/test_masked_image_transfer.py",
+]
+review_questions = [
+  "Would tests fail if linear unfold order, channel order, stride, padding, or rectangular patch geometry changed?",
+  "Would tests fail if convolution channel mixing, bias, flatten order, or sample isolation changed while shapes remained correct?",
+  "Would tests fail if the embedding stacks ignored forced input or output dimensions?",
+  "Would tests fail if class tokens were initialized differently, appended instead of prepended, shared incorrectly across samples, or stopped receiving gradients?",
+  "Are raw config types checked before merging, including wrong-variant overrides and wrappers? Are valid subclasses, false and zero values preserved?",
+  "Would tests fail if dropout no-op, full-drop, train/eval, or repeated-call behavior changed?",
+  "Would tests fail if float64, non-contiguous inputs, empty batches, finite gradients, forward hooks, loss capture or strict state continuation broke?",
+  "Would tests fail if required fields, exact types, dimension boundaries, stride, padding, dropout boundaries, rank, or channel errors changed?",
+  "Can any directly grouped projection change one image’s predictions or gradients when another image changes?",
+  "Do effective field, padding and stride predict the actual grid for overlapping, multi-layer and mirrored projections?",
+  "Do both ViT and Mixer reject uncovered or expanding reconstruction paths before execution while preserving classification and transfer?",
+  "Are same-shaped but incompatible patch strides rejected before restoring joint task state?",
+  "Do tests, coverage and mutation discover the same non-training pytest IDs, including hook and auxiliary gradient cases?",
+  "Are any tests mock-dependent or satisfied only by construction, type, shape, non-None, or does-not-throw assertions?",
+]
+resolved_findings = [
+  "Convolutional geometry now checks the containing layer before reading its projection. A malformed layer in a joint model reports its config path.",
+  "Linear stacks reject nested image projections and model configs before initializing the class token.",
+  "PatchBase rejects opposite-variant overrides before merging a concrete config.",
+]
+review_summary = "Approved after the class ownership migration. The independent family run passed 333 tests and 224 subtests, skipped one expert-only control and deselected three training tests. All 21 additional checkpoint and transfer cases passed."
+independent_checks = [
+  "All eight Patch sources and eleven test files matched the coverage and mutation inputs. Coverage included 334 statements and 86 branches. All 350 generated mutations were killed.",
+  "Four comparisons covered both prefix choices and fixed or chunked grouping. Non-contiguous float64 input, gradients, hooks, RNG, layout failure and successful retry matched the starting tree.",
+  "Six strict checkpoint reloads matched state, output and metadata across linear and convolutional projections and all three image objectives.",
+]
+
+limitations = "Offline synthetic CPU inputs. No training, optimizer steps, dataset downloads or GPU checks."
+
+[previous_review]
+reviewer = "patch_reviewer"
+review_summary = "Approved after independent retesting of all three findings. The family run passed 333 tests and 224 subtests, skipped one expert-only control and deselected three training tests. All 19 additional checkpoint and transfer cases passed."
+independent_checks = [
+  "All 12 malformed cases reported their fields and left random state unchanged. The five focused files passed the manifest mock check.",
+  "Changing both neighboring images left the middle output unchanged with both prefix settings. Its gradients were nonzero within the image and zero on both neighbors.",
+  "A pixel-set reference agreed with coverage checks on 3840 rectangular grids. Real classifiers and decoders exercised overlap, mirrored stacks, readout and expansion.",
+  "Strict raw weights loaded across different strides. Matching geometry reproduced predictions exactly. Exact resume rejected incompatible geometry for classification and for two fully covered 3 by 3 grids with active decoders.",
+  "The 334 selected pytest IDs matched the instrumented mutation run, including tensor hooks and differentiable auxiliary losses.",
+]
+limitations = "Offline synthetic CPU review. Checkpoint exercises covered model hooks, strict weights and predictions. Training, optimizer restoration, distributed execution and GPU behavior were outside the review. Coverage and mutation execution have separate evidence records."

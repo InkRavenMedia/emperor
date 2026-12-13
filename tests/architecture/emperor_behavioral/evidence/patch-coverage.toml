@@ -1,13 +1,28 @@
 family = "patch"
 result = "pass"
+scope = "Class ownership migration. All eight Patch modules and eleven selected test files matched the isolated run."
 command = "python tools/emperor_test_family.py coverage patch"
-environment = "CPU, Python 3.13, float32, float64, non-contiguous tensors"
-focused_tests = 47
+environment = "CPU, Python 3.13.12, PyTorch 2.12.0+cpu, pytest 9.0.3, coverage 7.15.1"
+pytest_mark = "not training"
+focused_tests = 129
+integration_tests = 205
+family_tests = 334
+passed_tests = 333
+passed_subtests = 224
+skipped_tests = 1
+skip_classification = "Expert-only controls do not apply to the linear MLP-Mixer package."
+deselected_training_tests = 3
 statements = 100
 branches = 100
-statement_count = 143
-branch_count = 14
-
-integration_command = "MPLCONFIGDIR=/tmp/matplotlib PYTHONPATH=src:tests python -m unittest tests.model_packages.vit.linear.test_model.TestVitLinearModel.test_patch_embedding_prepends_class_token tests.model_packages.vit.linear.test_model.TestVitLinearModel.test_model_step_accepts_classifier_batch"
-integration_tests = 2
-integration_result = "pass"
+statement_count = 334
+branch_count = 86
+modules = [
+  "src/emperor/patch/__init__.py",
+  "src/emperor/patch/_base.py",
+  "src/emperor/patch/_config.py",
+  "src/emperor/patch/_geometry.py",
+  "src/emperor/patch/_validation.py",
+  "src/emperor/patch/_variants/__init__.py",
+  "src/emperor/patch/_variants/convolutional.py",
+  "src/emperor/patch/_variants/linear.py",
+]
