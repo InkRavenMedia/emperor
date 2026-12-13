@@ -49,6 +49,35 @@ class TestRecurrentRuntimeStateGuard(unittest.TestCase):
     def tearDown(self) -> None:
         torch.set_rng_state(self.starting_rng_state)
 
+    def test_reference_forward_isolates_shared_buffers_and_restores_after_failure(
+        self,
+    ) -> None:
+        child = nn.Module()
+        original = self.module.get_buffer("progress")
+        child.register_buffer("alias", original, persistent=False)
+        self.module.add_module("child", child)
+        inputs = torch.ones(2, requires_grad=True)
+        saved = inputs * original
+        rng = torch.get_rng_state()
+
+        with self.assertRaisesRegex(RuntimeError, "reference failed"):
+            with self.guard.isolate_reference_forward(self.module):
+                private = self.module.get_buffer("progress")
+                self.assertIsNot(private, original)
+                self.assertIs(child.get_buffer("alias"), private)
+                self.assertIsNone(self.module.optional)
+                private.add_(3)
+                torch.testing.assert_close(original, torch.tensor(2.0))
+                torch.rand(3)
+                raise RuntimeError("reference failed")
+
+        self.assertIs(self.module.get_buffer("progress"), original)
+        self.assertIs(child.get_buffer("alias"), original)
+        self.assertEqual(list(self.module.state_dict()), ["progress"])
+        torch.testing.assert_close(torch.get_rng_state(), rng)
+        (gradient,) = torch.autograd.grad(saved.sum(), inputs)
+        torch.testing.assert_close(gradient, torch.full_like(inputs, 2.0))
+
     def test_provisional_branch_always_restores_buffers_and_rng(self) -> None:
         torch.manual_seed(17)
         expected_next_random_value = torch.rand(())
