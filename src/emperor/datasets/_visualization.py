@@ -1,19 +1,64 @@
-def show_images(imgs, num_rows, num_cols, titles=None, scale=1.5):
-    import matplotlib.pyplot as plt
+from abc import abstractmethod
+from collections.abc import Iterable, Sequence
+from importlib import import_module
+from typing import Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+from torch import Tensor
+
+
+class _Visible(Protocol):
+    @abstractmethod
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide an axis."""
+
+
+class _ImageAxes(_Visible, Protocol):
+    @abstractmethod
+    def imshow(self, image: NDArray[np.generic]) -> object:
+        """Draw the array on these axes."""
+
+    @abstractmethod
+    def get_xaxis(self) -> _Visible:
+        """Return the horizontal axis."""
+
+    @abstractmethod
+    def get_yaxis(self) -> _Visible:
+        """Return the vertical axis."""
+
+    @abstractmethod
+    def set_title(self, title: str) -> object:
+        """Label this subplot."""
+
+
+def display_images(images: Tensor) -> Tensor:
+    """Convert channel-first batches to grayscale planes or channel-last images."""
+    if images.size(1) == 1:
+        return images[:, 0]
+    return images.permute(0, 2, 3, 1)
+
+
+def show_images(
+    imgs: Iterable[Tensor | NDArray[np.generic]],
+    num_rows: int,
+    num_cols: int,
+    titles: Sequence[str] | None = None,
+    scale: float = 1.5,
+) -> NDArray[np.object_]:
+    plt = import_module("matplotlib.pyplot")
 
     figsize = (num_cols * scale, num_rows * scale)
-    _, axes = plt.subplots(num_rows, num_cols, figsize=figsize, squeeze=False)
-    axes = axes.flatten()
+    _, grid = plt.subplots(num_rows, num_cols, figsize=figsize, squeeze=False)
+    axes: NDArray[np.object_] = grid.flatten()
     rendered_count = 0
-    for i, (ax, img) in enumerate(zip(axes, imgs, strict=False)):
+    ax: _ImageAxes
+    for i, (ax, image) in enumerate(zip(axes, imgs, strict=False)):
         rendered_count = i + 1
-        try:
-            img = img.detach().numpy()
-        except Exception:
-            pass
-        ax.imshow(img)
-        ax.axes.get_xaxis().set_visible(False)
-        ax.axes.get_yaxis().set_visible(False)
+        pixels = image.detach().cpu().numpy() if isinstance(image, Tensor) else image
+        ax.imshow(pixels)
+        ax.get_xaxis().set_visible(False)
+        ax.get_yaxis().set_visible(False)
         if titles:
             ax.set_title(titles[i])
     for ax in axes[rendered_count:]:
