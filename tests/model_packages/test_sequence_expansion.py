@@ -799,14 +799,23 @@ def test_expansion_with_active_adaptive_backbone_parameters(name):
     "name", [*MIXER_PACKAGES, "bert/expert_linear", "gpt/expert_linear"]
 )
 def test_expansion_with_soft_expert_routing(name):
+    from emperor.attention import SoftMixtureAttentionConfig
+    from emperor.experts import SoftMixtureOfExpertsConfig
+
     overrides = parse_overrides(name, *LINEAR_ARGUMENTS)
     overrides.update(
-        soft_moe_flag=True, soft_moe_num_experts=2, soft_moe_slots_per_expert=2
+        expert_option=SoftMixtureOfExpertsConfig,
+        soft_moe_num_experts=2,
+        soft_moe_slots_per_expert=2,
     )
-    prefix = "token_mixer" if name in MIXER_PACKAGES else "attention"
+    if name in MIXER_PACKAGES:
+        prefix = "token_mixer"
+        overrides["token_mixer_expert_option"] = SoftMixtureOfExpertsConfig
+    else:
+        prefix = "attention"
+        overrides["attention_option"] = SoftMixtureAttentionConfig
     overrides.update(
         {
-            f"{prefix}_soft_moe_flag": True,
             f"{prefix}_soft_moe_num_experts": 2,
             f"{prefix}_soft_moe_slots_per_expert": 2,
         }

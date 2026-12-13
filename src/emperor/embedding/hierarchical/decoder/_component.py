@@ -1,8 +1,10 @@
 import copy
+from typing import cast
 
 import torch
 from torch import Tensor, nn
 
+from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, OUTPUT_SYMBOLS
 from emperor.layers import LayerState
 from emperor.nn import Module, grouped_forward_calls
@@ -30,15 +32,21 @@ class HierarchicalByteDecoder(Module):
         overridden_config = self._override_config(cfg, overrides)
         self.cfg = copy.deepcopy(overridden_config)
         self._max_group_tokens = self.VALIDATOR.resolve_config(self.cfg)
-        self.byte_embedding = nn.Embedding(BYTE_VALUES, self.cfg.byte_embedding_dim)
+        self.byte_embedding = nn.Embedding(
+            BYTE_VALUES, cast(int, self.cfg.byte_embedding_dim)
+        )
         self.byte_position = (
             self.cfg.byte_position_config.build()
             if self.cfg.byte_position_config is not None
             else None
         )
-        self.conditioning_projection = self.cfg.conditioning_projection_config.build()
-        self.decoder = self.cfg.decoder_config.build()
-        self.output_projection = self.cfg.output_projection_config.build()
+        self.conditioning_projection = cast(
+            ConfigBase, self.cfg.conditioning_projection_config
+        ).build()
+        self.decoder = cast(ConfigBase, self.cfg.decoder_config).build()
+        self.output_projection = cast(
+            ConfigBase, self.cfg.output_projection_config
+        ).build()
         self.generation = HierarchicalByteGenerator(self)
 
     def generate_token(
@@ -50,9 +58,25 @@ class HierarchicalByteDecoder(Module):
         options: ByteGenerationOptions | None = None,
         generator: torch.Generator | None = None,
     ) -> ByteTokenGenerationOutput:
-        generation_options = options or ByteGenerationOptions()
+        generation_options = ByteGenerationOptions() if options is None else options
         return self.generation.generate(
             conditioning, prefix, max_new_bytes, generation_options, generator
+        )
+
+    def validate_prefixes(
+        self, byte_prefix_ids: Tensor, byte_lengths: Tensor, attention_mask: Tensor
+    ) -> None:
+        """Check the target byte groups without requiring backbone outputs."""
+        _, lengths, valid = self.VALIDATOR.validate_prefixes(
+            self.cfg,
+            byte_prefix_ids,
+            byte_lengths,
+            attention_mask,
+            attention_mask.shape,
+            self.byte_embedding.weight.device,
+        )
+        self.VALIDATOR.validate_prefix_group_sizes(
+            lengths[valid], self._max_group_tokens
         )
 
     def forward(
@@ -164,7 +188,7 @@ class HierarchicalByteDecoder(Module):
                     group_weight = group_position_count / total_positions
                     weighted_group_loss = group_loss * group_weight
                     auxiliary_loss = auxiliary_loss + weighted_group_loss
-        return LayerState(hidden=packed_features, loss=auxiliary_loss)
+        return LayerState(hidden=cast(Tensor, packed_features), loss=auxiliary_loss)
 
     def __decode_prefix_group(self, conditioning_features, compact_indices, byte_ids):
         conditioning_prefix = conditioning_features[compact_indices, None]

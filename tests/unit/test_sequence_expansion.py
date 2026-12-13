@@ -824,34 +824,34 @@ def test_disabled_decoder_expansion_keeps_initialization_outputs_and_gradients()
 
     # The former block implementation had only the ordinary Layer construction
     # and decoder model-processing override; use that as the compatibility oracle.
-    class LegacyDecoderBlock(Layer):
+    class PlainDecoderBlock(Layer):
         _handle_model_processing = TransformerDecoderBlockLayer._handle_model_processing
 
     torch.manual_seed(23)
-    legacy = LegacyDecoderBlock(
+    plain = PlainDecoderBlock(
         LayerConfig(
             **{field.name: getattr(cfg, field.name) for field in fields(LayerConfig)}
         )
     )
-    legacy_rng = torch.get_rng_state()
+    plain_rng = torch.get_rng_state()
     torch.manual_seed(23)
     current = cfg.build()
-    assert torch.equal(torch.get_rng_state(), legacy_rng)
-    assert list(current.state_dict()) == list(legacy.state_dict())
+    assert torch.equal(torch.get_rng_state(), plain_rng)
+    assert list(current.state_dict()) == list(plain.state_dict())
     state = decoder_state()
     current_state = replace(
         state,
         hidden=state.hidden.detach().clone().requires_grad_(),
         encoder_output=state.encoder_output.detach().clone().requires_grad_(),
     )
-    legacy_output = legacy(state)
+    plain_output = plain(state)
     current_output = current(current_state)
     torch.testing.assert_close(
-        current_output.hidden, legacy_output.hidden, rtol=0, atol=0
+        current_output.hidden, plain_output.hidden, rtol=0, atol=0
     )
-    legacy_output.hidden.square().sum().backward()
+    plain_output.hidden.square().sum().backward()
     current_output.hidden.square().sum().backward()
-    for old, new in zip(legacy.parameters(), current.parameters(), strict=True):
+    for old, new in zip(plain.parameters(), current.parameters(), strict=True):
         torch.testing.assert_close(new.grad, old.grad, rtol=0, atol=0)
     assert current_output.sequence_expansions == ()
 
@@ -1337,39 +1337,37 @@ def test_invalid_inputs_are_rejected(hidden, padding, match):
         expansion_config().build()(hidden, padding)
 
 
-class _LegacyEncoderBlock(Layer):
+class _PlainEncoderBlock(Layer):
     _handle_model_processing = TransformerEncoderBlockLayer._handle_model_processing
 
 
 def test_disabled_expansion_preserves_parameters_rng_outputs_and_gradients():
     cfg = encoder_stack(embedding_dim=4, num_layers=1).layer_config
-    legacy_cfg = LayerConfig(
+    plain_cfg = LayerConfig(
         **{field.name: getattr(cfg, field.name) for field in fields(LayerConfig)}
     )
     torch.manual_seed(23)
-    legacy = _LegacyEncoderBlock(legacy_cfg)
-    legacy_rng = torch.get_rng_state()
+    plain = _PlainEncoderBlock(plain_cfg)
+    plain_rng = torch.get_rng_state()
     torch.manual_seed(23)
     current = cfg.build()
     assert current.sequence_expansion is None
-    assert torch.equal(torch.get_rng_state(), legacy_rng)
-    assert list(current.state_dict()) == list(legacy.state_dict())
-    for name, value in legacy.state_dict().items():
+    assert torch.equal(torch.get_rng_state(), plain_rng)
+    assert list(current.state_dict()) == list(plain.state_dict())
+    for name, value in plain.state_dict().items():
         torch.testing.assert_close(current.state_dict()[name], value, rtol=0, atol=0)
     source = torch.randn(2, 3, 4)
     padding = torch.tensor([[False, False, True], [False, False, False]])
-    legacy_output = legacy(
-        AttentionLayerState(source.clone(), key_padding_mask=padding)
-    )
+    plain_output = plain(AttentionLayerState(source.clone(), key_padding_mask=padding))
     current_output = current(
         AttentionLayerState(source.clone(), key_padding_mask=padding)
     )
     torch.testing.assert_close(
-        current_output.hidden, legacy_output.hidden, rtol=0, atol=0
+        current_output.hidden, plain_output.hidden, rtol=0, atol=0
     )
-    legacy_output.hidden.square().sum().backward()
+    plain_output.hidden.square().sum().backward()
     current_output.hidden.square().sum().backward()
-    for old, new in zip(legacy.parameters(), current.parameters(), strict=True):
+    for old, new in zip(plain.parameters(), current.parameters(), strict=True):
         torch.testing.assert_close(new.grad, old.grad, rtol=0, atol=0)
 
 
@@ -1397,7 +1395,9 @@ def test_expansion_precedes_residual_capture_and_attention_receives_active_new_p
     state = TransformerEncoderLayerState(source.clone(), key_padding_mask=padding)
     expanded = block.sequence_expansion(source, padding)
     transformed, _loss = block.model(
-        expanded.hidden, source_key_padding_mask=expanded.key_padding_mask
+        expanded.hidden,
+        source_key_padding_mask=expanded.key_padding_mask,
+        sequence_expansions=(expanded.expansion,),
     )
     output = block(state)
     handle.remove()
@@ -1966,13 +1966,9 @@ def test_smooth_learned_counts_align_logical_positions_across_different_padding(
     assert expansion.count_predictor.weight_params.grad.isfinite().all()
 
 
-@pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.parametrize("controller", ["gate", "halting", "memory"])
-def test_layer_controllers_reject_expansion_during_construction(shared, controller):
-    cfg = encoder_stack(embedding_dim=4, num_layers=2)
-    cfg.layer_config.sequence_expansion_config = expansion_config()
+def _controller_config(controller):
     if controller == "gate":
-        controller_config = GateConfig(
+        return GateConfig(
             gate_dim=4,
             option=LayerGateOptions.ADDITION,
             model_config=linear_stack(4, 4),
@@ -1980,7 +1976,7 @@ def test_layer_controllers_reject_expansion_during_construction(shared, controll
     elif controller == "halting":
         halting_gate = linear_stack(4, 2)
         halting_gate.last_layer_bias_option = LastLayerBiasOptions.DISABLED
-        controller_config = StickBreakingConfig(
+        return StickBreakingConfig(
             input_dim=4,
             threshold=0.99,
             ponder_cost_weight=1.0,
@@ -1990,12 +1986,35 @@ def test_layer_controllers_reject_expansion_during_construction(shared, controll
             halting_gate_config=halting_gate,
         )
     else:
-        controller_config = weighted_memory_config(4)
+        return weighted_memory_config(4)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("controller", ["gate", "halting", "memory"])
+def test_layer_controllers_reject_expansion_during_construction(shared, controller):
+    cfg = encoder_stack(embedding_dim=4, num_layers=2)
+    cfg.layer_config.sequence_expansion_config = expansion_config()
     owner = cfg if shared else cfg.layer_config
     field_name = f"shared_{controller}_config" if shared else f"{controller}_config"
-    setattr(owner, field_name, controller_config)
+    setattr(owner, field_name, _controller_config(controller))
     with pytest.raises(ValueError, match="SequenceExpansion"):
         cfg.build()
+
+
+@pytest.mark.parametrize("controller", ["gate", "halting", "memory"])
+def test_unexpanded_stack_shares_the_configured_controller(controller):
+    cfg = encoder_stack(embedding_dim=4, num_layers=2)
+    setattr(cfg, f"shared_{controller}_config", _controller_config(controller))
+    model = cfg.build()
+    first, second = model
+    if controller == "gate":
+        shared = first.pipeline.postprocessing.gate
+        assert shared is second.pipeline.postprocessing.gate
+    else:
+        shared = getattr(first.pipeline, controller).model
+        assert shared is getattr(second.pipeline, controller).model
+    assert shared is not None
+    assert first.sequence_expansion is second.sequence_expansion is None
 
 
 @pytest.mark.parametrize("decoder", [False, True])

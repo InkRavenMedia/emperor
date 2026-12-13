@@ -48,6 +48,18 @@ class MixerAttention(Module):
         )
         self.source_memory = self.memory_handler.build_source_memory()
 
+    def validate_attention_masks(
+        self,
+        query: Tensor,
+        source: Tensor,
+        key_padding_mask: Tensor | None,
+        attention_mask: Tensor | None,
+    ) -> None:
+        """Check mixer mask constraints without running the token mixer."""
+        self.VALIDATOR.validate_forward_inputs(
+            self, query, source, source, key_padding_mask, attention_mask, None, None
+        )
+
     def forward(
         self,
         q: Tensor,

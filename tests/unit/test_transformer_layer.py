@@ -109,6 +109,7 @@ class TestTransformerEncoderLayer(unittest.TestCase):
 
         if attention_config is None:
             attention_config = SelfAttentionConfig(
+                batch_first_flag=False,
                 batch_size=batch_size,
                 num_heads=num_heads,
                 embedding_dim=embedding_dim,
@@ -568,6 +569,7 @@ class TestTransformerDecoderLayer(unittest.TestCase):
 
         if self_attention_config is None:
             self_attention_config = SelfAttentionConfig(
+                batch_first_flag=False,
                 batch_size=batch_size,
                 num_heads=num_heads,
                 embedding_dim=embedding_dim,
@@ -588,6 +590,7 @@ class TestTransformerDecoderLayer(unittest.TestCase):
 
         if cross_attention_config is None:
             cross_attention_config = IndependentAttentionConfig(
+                batch_first_flag=False,
                 batch_size=batch_size,
                 num_heads=num_heads,
                 embedding_dim=embedding_dim,
@@ -600,8 +603,6 @@ class TestTransformerDecoderLayer(unittest.TestCase):
                 zero_attention_flag=zero_attention_flag,
                 causal_attention_mask_flag=causal_attention_mask_flag,
                 add_key_value_bias_flag=add_key_value_bias_flag,
-                average_attention_weights_flag=average_attention_weights_flag,
-                return_attention_weights_flag=False,
                 projection_model_config=projection_model_config,
             )
 
@@ -679,6 +680,20 @@ class TestTransformerDecoderLayer(unittest.TestCase):
             model.residual_config,
             cfg.residual_config,
         )
+
+    def test_expert_key_value_mode_is_rejected_for_decoder_cross_attention(self):
+        from emperor.attention import SparseTopKAttentionConfig
+        from tests.support.attention import build_attention_config
+
+        config = self.preset()
+        config.cross_attention_config = build_attention_config(
+            SparseTopKAttentionConfig,
+            embedding_dim=10,
+            num_heads=2,
+            use_kv_expert_models_flag=True,
+        )
+        with self.assertRaisesRegex(ValueError, "cross-attention requires shared"):
+            TransformerDecoderLayer(config)
 
     def test_rejects_attention_residual_without_a_decoder_history_bridge(self):
         config = self.preset(residual_connection_option=(AttentionResidualConfig))

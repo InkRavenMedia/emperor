@@ -107,14 +107,14 @@ class MixerAttentionValidator(ValidatorBase):
                 )
             cls._validate_required_nested_mixing_configs(config.stack_config)
         elif isinstance(config, RecurrentCompositionConfig):
-            missing_fields = config._missing_transition_config_fields()
+            missing_fields = config.missing_transition_config_fields()
             if missing_fields:
                 missing_field_list = " and ".join(missing_fields)
                 raise ValueError(
                     f"{missing_field_list} is required for a MixerAttention "
                     f"{type(config).__name__}."
                 )
-            for transition_config in config._transition_configs():
+            for transition_config in config.transition_configs():
                 cls._validate_required_nested_mixing_configs(transition_config)
 
     @classmethod

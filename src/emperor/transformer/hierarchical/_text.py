@@ -1,6 +1,7 @@
 import re
 from collections.abc import Iterator
 
+from ._batch import TokenExample
 from ._validation import HierarchicalTextCodecValidator
 
 
@@ -13,7 +14,9 @@ class HierarchicalTextCodec:
 
     VALIDATOR = HierarchicalTextCodecValidator
 
-    def __init__(self, max_token_bytes: int, *, split_long_tokens: bool = False):
+    def __init__(
+        self, max_token_bytes: int, *, split_long_tokens: bool = False
+    ) -> None:
         self.VALIDATOR.validate_max_token_bytes(max_token_bytes)
         if type(split_long_tokens) is not bool:
             raise TypeError("split_long_tokens must be bool")
@@ -37,8 +40,8 @@ class HierarchicalTextCodec:
                     )
                 yield span_text
 
-    def __split_span(self, span_text):
-        token_characters = []
+    def __split_span(self, span_text: str) -> Iterator[str]:
+        token_characters: list[str] = []
         token_byte_count = 0
         for character in span_text:
             character_byte_count = self.VALIDATOR.validate_character_byte_count(
@@ -51,12 +54,15 @@ class HierarchicalTextCodec:
                 token_byte_count = 0
             token_characters.append(character)
             token_byte_count += character_byte_count
-        if token_characters:
-            yield "".join(token_characters)
+        yield "".join(token_characters)
 
-    def training_windows(self, text: str, sequence_length: int) -> Iterator[dict]:
+    def training_windows(
+        self, text: str, sequence_length: int
+    ) -> Iterator[TokenExample]:
         self.VALIDATOR.validate_sequence_length(sequence_length)
-        context_texts, target_texts, beginning_mask = [], [], []
+        context_texts: list[str] = []
+        target_texts: list[str | None] = []
+        beginning_mask: list[bool] = []
         previous_token = ""
         is_first_token = True
         for target_token in self.split_text(text):

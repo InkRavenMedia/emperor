@@ -5,7 +5,7 @@ from dataclasses import fields, replace
 
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     MeanGroupingConfig,
 )
@@ -229,6 +229,19 @@ class TestHierarchicalByteEmbedding(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     model([[token]], torch.zeros(1, 1, dtype=torch.bool))
 
+    def test_flat_projection_rejects_sequence_mixtures(self):
+        from emperor.experts import SoftMixtureOfExpertsConfig
+
+        cfg = embedding_config()
+        cfg.projection_config = moe_config(8, 6)
+        cfg.projection_config.stack_config.layer_config.layer_model_config = (
+            SoftMixtureOfExpertsConfig()
+        )
+        with self.assertRaisesRegex(
+            ValueError, "Soft MoE on independent projection rows"
+        ):
+            cfg.build()
+
     def test_incompatible_position_projection_and_encoder_settings_fail_on_build(self):
         cfg = embedding_config()
         with self.assertRaisesRegex(TypeError, "cfg"):
@@ -373,10 +386,11 @@ class TestHierarchicalByteEmbedding(unittest.TestCase):
         layer = cfg.encoder_config.encoder_stack_config.layer_config.layer_model_config
         attention_fields = {
             field.name: getattr(layer.attention_config, field.name)
-            for field in fields(MixtureOfAttentionHeadsConfig)
-            if hasattr(layer.attention_config, field.name)
+            for field in fields(SparseTopKAttentionConfig)
+            if field.name != "projection_model_config"
+            and hasattr(layer.attention_config, field.name)
         }
-        layer.attention_config = MixtureOfAttentionHeadsConfig(
+        layer.attention_config = SparseTopKAttentionConfig(
             **attention_fields,
             experts_config=moe_config().stack_config.layer_config.layer_model_config,
             use_kv_expert_models_flag=True,

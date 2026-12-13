@@ -25,24 +25,28 @@ def build_soft_moe_stack(
 ) -> ConfigBase:
     if soft_moe_config is None:
         return stack_config
-    if not isinstance(soft_moe_config, SoftMixtureOfExpertsConfig):
-        raise TypeError(
-            "Feed-forward soft_moe_config must be a SoftMixtureOfExpertsConfig."
-        )
     return _build_mixture_model_config(stack_config, soft_moe_config, hidden_dim)
 
 
 def _build_mixture_model_config(
     stack_config: ConfigBase,
-    soft_moe_config: SoftMixtureOfExpertsConfig,
+    soft_moe_config: object,
     hidden_dim: int,
 ) -> MixtureOfExpertsModelConfig:
+    if not isinstance(soft_moe_config, SoftMixtureOfExpertsConfig):
+        raise TypeError(
+            "Feed-forward soft_moe_config must be a SoftMixtureOfExpertsConfig."
+        )
     if isinstance(stack_config, MixtureOfExpertsModelConfig):
         model = deepcopy(stack_config)
-        layer = model.stack_config.layer_config
-        layer.layer_model_config = _bind_soft_template(
-            soft_moe_config, layer.layer_model_config
-        )
+        stack = model.stack_config
+        if stack is None or stack.layer_config is None:
+            raise ValueError("Soft MoE requires a complete expert stack.")
+        layer = stack.layer_config
+        experts = layer.layer_model_config
+        if not isinstance(experts, MixtureOfExpertsConfig):
+            raise ValueError("Soft MoE requires a mixture of experts layer.")
+        layer.layer_model_config = _bind_soft_template(soft_moe_config, experts)
         return model
     if not isinstance(stack_config, LayerStackConfig):
         raise ValueError(

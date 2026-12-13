@@ -10,6 +10,23 @@ from emperor.config import ConfigBase
 if TYPE_CHECKING:
     from torch import Tensor
 
+# Shared only within Emperor. The leading underscore distinguishes traversal
+# helpers from the validation API exposed by each component.
+__all__ = (
+    "ValidatorBase",
+    "current_recurrent_batch_first",
+    "current_recurrent_length",
+    "recurrent_slot_layout",
+    "sequence_is_batch_first",
+    "_adaptive_grouping_configs",
+    "_adaptive_grouping_paths",
+    "_adaptive_grouping_visits",
+    "_configuration_visits",
+    "_first_adaptive_grouping_path",
+    "_validate_adaptive_sequence_input",
+    "_validate_grouped_row_preservation",
+)
+
 _slot_layout: ContextVar[tuple[int, bool | None] | None] = ContextVar(
     "recurrent_slot_layout", default=None
 )
@@ -46,7 +63,17 @@ def sequence_is_batch_first(
     batch_first = current_recurrent_batch_first()
     if batch_first is not None:
         return batch_first
-    return hidden.size(1) != batch_size
+    # A configured batch size is an upper bound. Only one axis may satisfy it
+    # if compression is to infer the layout without mixing different samples.
+    if batch_size is not None:
+        rows_fit = hidden.size(0) <= batch_size
+        columns_fit = hidden.size(1) <= batch_size
+        if rows_fit != columns_fit:
+            return rows_fit
+    raise ValueError(
+        "Recurrent compression requires batch_first_flag or an explicit "
+        "enclosing layout when the batch axis cannot be determined."
+    )
 
 
 @dataclass(frozen=True)

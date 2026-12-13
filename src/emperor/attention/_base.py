@@ -97,10 +97,26 @@ class MultiHeadAttentionAbstract(Module):
         )
         return self._run_attention(attention_inputs)
 
-    def _run_attention(
+    def validate_attention_masks(
         self,
-        attention_inputs: MultiHeadAttentionInputs,
-    ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        query: Tensor,
+        source: Tensor,
+        key_padding_mask: Tensor | None,
+        attention_mask: Tensor | None,
+    ) -> None:
+        """Check the installed attention's mask rules without projecting tokens."""
+        inputs = MultiHeadAttentionInputs(
+            query=query,
+            key=source,
+            value=source,
+            key_padding_mask=key_padding_mask,
+            attention_mask=attention_mask,
+        )
+        self.masks.prepare_masks(self.__resolve_input_layout(inputs))
+
+    def __resolve_input_layout(
+        self, attention_inputs: MultiHeadAttentionInputs
+    ) -> MultiHeadAttentionInputs:
         self.VALIDATOR.validate_forward_inputs(self, attention_inputs)
         attention_inputs = self.batch_manager.convert_inputs_to_internal_layout(
             attention_inputs
@@ -108,6 +124,13 @@ class MultiHeadAttentionAbstract(Module):
         self.VALIDATOR.validate_runtime_tensors(self, attention_inputs)
         self.VALIDATOR.validate_static_key_value_inputs(self, attention_inputs)
         self.VALIDATOR.validate_runtime_layout(self, attention_inputs)
+        return attention_inputs
+
+    def _run_attention(
+        self,
+        attention_inputs: MultiHeadAttentionInputs,
+    ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        attention_inputs = self.__resolve_input_layout(attention_inputs)
         prepared_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
         # Grouping needs the original padding values, even when a finite bias
         # overflows to negative infinity in the projection dtype.

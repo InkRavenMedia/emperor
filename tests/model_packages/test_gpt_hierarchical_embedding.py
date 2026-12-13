@@ -3,14 +3,16 @@
 import io
 import unittest
 from dataclasses import fields
-from types import SimpleNamespace
 
 import torch
-from lightning import LightningDataModule, Trainer
+from lightning import Trainer
 from torch import nn
-from torch.utils.data import DataLoader, TensorDataset
 
-from emperor.attention import MixtureOfAttentionHeadsConfig, SelfAttentionConfig
+from emperor.attention import (
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
@@ -19,6 +21,7 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductDynamicWeightConfig,
 )
 from emperor.config import ConfigBase
+from emperor.datasets.text.language_modeling import WikiText2
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.experts import MixtureOfExpertsConfig
 from emperor.layers import LayerStackConfig
@@ -179,7 +182,12 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
             )
         children = list(nested_configs(embedding))
         self.assertFalse(
-            any(isinstance(child, MixtureOfAttentionHeadsConfig) for child in children)
+            any(
+                isinstance(
+                    child, (SparseTopKAttentionConfig, SoftMixtureAttentionConfig)
+                )
+                for child in children
+            )
         )
         self.assertFalse(
             any(isinstance(child, MixtureOfExpertsConfig) for child in children)
@@ -191,28 +199,43 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
             any(isinstance(child, ExponentialDecayConfig) for child in children)
         )
         # The transformer keeps its own experts and decay schedule.
-        transformer_children = list(nested_configs(config.experiment_config.decoder_config))
+        transformer_children = list(
+            nested_configs(config.experiment_config.decoder_config)
+        )
         self.assertTrue(
             any(
-                isinstance(child, MixtureOfAttentionHeadsConfig)
+                isinstance(
+                    child, (SparseTopKAttentionConfig, SoftMixtureAttentionConfig)
+                )
                 for child in transformer_children
             )
         )
         self.assertTrue(
             any(
-                isinstance(child, ExponentialDecayConfig) for child in transformer_children
+                isinstance(child, ExponentialDecayConfig)
+                for child in transformer_children
             )
         )
         built = Model(config).token_embedding
         module_types = {type(module).__name__ for module in built.modules()}
         self.assertIn("SelfAttention", module_types)
         self.assertIn("AdaptiveLinearLayer", module_types)
-        self.assertNotIn("MixtureOfAttentionHeads", module_types)
-        self.assertNotIn("MixtureOfExperts", module_types)
+        self.assertNotIn("SparseTopKAttention", module_types)
+        self.assertNotIn("SoftMixtureAttention", module_types)
+        self.assertFalse(
+            any(
+                isinstance(getattr(module, "cfg", None), MixtureOfExpertsConfig)
+                for module in built.modules()
+            )
+        )
 
     def test_incompatible_head_and_embedding_configs_fail_clearly(self):
         for overrides, error, pattern in [
-            ({"lm_head_weight_tying_flag": True}, ValueError, "weight_tying_flag=False"),
+            (
+                {"lm_head_weight_tying_flag": True},
+                ValueError,
+                "weight_tying_flag=False",
+            ),
             ({"contextual_embedding_flag": True}, ValueError, "cannot both be True"),
             (
                 {"hierarchical_embedding_max_token_bytes": 0},
@@ -247,7 +270,9 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
 
     def test_vocabulary_longer_than_byte_limit_is_rejected_with_the_needed_limit(self):
         result = Model(configuration(hierarchical_embedding_max_token_bytes=5))
-        with self.assertRaisesRegex(ValueError, "'foxtrot' has 7 UTF-8 bytes.*at least 7"):
+        with self.assertRaisesRegex(
+            ValueError, "'foxtrot' has 7 UTF-8 bytes.*at least 7"
+        ):
             result.set_token_vocabulary(TOKENS)
 
     def test_sentence_positions_masking_and_losses_reach_the_decoder(self):
@@ -270,9 +295,9 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
         mask = torch.tensor([[1, 1, 1, 0], [1, 1, 1, 1]])
         logits, loss = result(ids, mask)
         embedding = captured["embedding"]
-        expected = (embedding.hidden + result.positional_embedding(ids)) * mask.unsqueeze(
-            -1
-        )
+        expected = (
+            embedding.hidden + result.positional_embedding(ids)
+        ) * mask.unsqueeze(-1)
         torch.testing.assert_close(captured["decoder_input"], expected)
         torch.testing.assert_close(
             captured["decoder_input"][0, 3], torch.zeros_like(expected[0, 3])
@@ -280,7 +305,9 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
         # The same token at different sentence positions reaches the decoder differently.
         torch.testing.assert_close(embedding.hidden[0, 0], embedding.hidden[0, 1])
         self.assertFalse(
-            torch.allclose(captured["decoder_input"][0, 0], captured["decoder_input"][0, 1])
+            torch.allclose(
+                captured["decoder_input"][0, 0], captured["decoder_input"][0, 1]
+            )
         )
         torch.testing.assert_close(loss, embedding.loss + 2)
         self.assertEqual(tuple(logits.shape), (2, 4, len(TOKENS)))
@@ -305,7 +332,9 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
     def test_full_batch_of_equal_length_tokens_fits_the_encoder_bound(self):
         result = model()
         result.eval()
-        four_byte_ids = [TOKENS.index(token) for token in ("echo", "golf", "kilo", "lima")]
+        four_byte_ids = [
+            TOKENS.index(token) for token in ("echo", "golf", "kilo", "lima")
+        ]
         ids = torch.tensor(four_byte_ids + four_byte_ids[:2]).repeat(2, 1)
         logits, loss = result(ids)
         self.assertEqual(tuple(logits.shape), (2, 6, len(TOKENS)))
@@ -355,15 +384,12 @@ class GptHierarchicalEmbeddingTests(unittest.TestCase):
         torch.testing.assert_close(restored(ids)[0], expected)
 
     def test_trainer_setup_binds_vocabulary_and_checks_the_byte_limit(self):
-        class Data(LightningDataModule):
-            def setup(self, stage):
-                self.vocab = SimpleNamespace(get_itos=lambda: list(TOKENS))
+        class Data(WikiText2):
+            def __init__(self):
+                super().__init__(batch_size=2, sequence_length=3, num_workers=0)
 
-            def val_dataloader(self):
-                ids = torch.tensor([[1, 2, 3], [4, 5, 6]])
-                return DataLoader(
-                    TensorDataset(ids, torch.roll(ids, -1, dims=1)), batch_size=2
-                )
+            def _dataset(self, split):
+                return iter(TOKENS[1:])
 
         def trainer():
             return Trainer(
