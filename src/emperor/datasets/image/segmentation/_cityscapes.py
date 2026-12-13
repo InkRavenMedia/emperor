@@ -1,11 +1,31 @@
 import torch
-import torch.utils.data
-import torchvision.datasets as datasets
-import torchvision.transforms as transforms
-from torchvision.transforms.transforms import Compose
 
-from emperor.datasets._base import DataModule
-from emperor.datasets.image.segmentation._geometry import _SegmentationGeometry
+from emperor.datasets.image._spatial import SpatialDataModule, datasets
+from emperor.datasets.image._transforms import normalized_image_transform
+
+from ._geometry import Segmentation, SegmentationDataset, SegmentationGeometry
+
+_LABELS = (
+    "road",
+    "sidewalk",
+    "building",
+    "wall",
+    "fence",
+    "pole",
+    "traffic light",
+    "traffic sign",
+    "vegetation",
+    "terrain",
+    "sky",
+    "person",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle",
+)
 
 
 def _build_train_id_lookup() -> torch.Tensor:
@@ -19,102 +39,37 @@ def _build_train_id_lookup() -> torch.Tensor:
 _TRAIN_ID_LOOKUP = _build_train_id_lookup()
 
 
-class _SegmentationDataset(torch.utils.data.Dataset):
-    def __init__(self, dataset, geometry):
-        self.dataset = dataset
-        self.geometry = geometry
-
-    def __len__(self):
-        return len(self.dataset)
-
-    def __getitem__(self, idx):
-        image, mask = self.dataset[idx]
-        image, mask = self.geometry.transform(image, mask)
+class _SegmentationDataset(SegmentationDataset):
+    def __getitem__(self, index: int) -> Segmentation:
+        image, mask = super().__getitem__(index)
         return image, _TRAIN_ID_LOOKUP[mask]
 
 
-class Cityscapes(DataModule):
+class Cityscapes(SpatialDataModule[Segmentation]):
     default_width: int = 512
     default_height: int = 256
     num_channels: int = 3
     flattened_input_dim: int = default_width * default_height * num_channels
     num_classes: int = 19  # 19 training classes (ignoring void/unlabelled)
 
+    labels = _LABELS
+
     def __init__(
         self,
         batch_size: int = 8,
-        resize: tuple = (256, 512),
-    ):
+        resize: tuple[int, int] = (256, 512),
+    ) -> None:
         super().__init__()
         self.batch_size = batch_size
         self.resize = resize
 
-    def prepare_data(self) -> None:
-        pass  # Cityscapes requires manual download from cityscapes-dataset.com
-
-    def _setup_fit(self) -> None:
-        self.train = _SegmentationDataset(
-            datasets.Cityscapes(
-                root=self.root, split="train", mode="fine", target_type="semantic"
-            ),
-            _SegmentationGeometry(self._get_image_transforms()),
+    def _dataset(self, train: bool) -> _SegmentationDataset:
+        source = datasets.Cityscapes(
+            root=self.root,
+            split="train" if train else "val",
+            mode="fine",
+            target_type="semantic",
         )
-        self.val = _SegmentationDataset(
-            datasets.Cityscapes(
-                root=self.root, split="val", mode="fine", target_type="semantic"
-            ),
-            _SegmentationGeometry(self._get_image_transforms()),
+        return _SegmentationDataset(
+            source, SegmentationGeometry(normalized_image_transform(self.resize))
         )
-
-    def _setup_validate(self) -> None:
-        self.val = _SegmentationDataset(
-            datasets.Cityscapes(
-                root=self.root, split="val", mode="fine", target_type="semantic"
-            ),
-            _SegmentationGeometry(self._get_image_transforms()),
-        )
-
-    def _get_image_transforms(self) -> Compose:
-        return transforms.Compose(
-            [
-                transforms.Resize(self.resize),
-                transforms.ToTensor(),
-                transforms.Normalize(
-                    mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)
-                ),
-            ]
-        )
-
-    def get_dataloader(self, train: bool):
-        data = self.train if train else self.val
-        return torch.utils.data.DataLoader(
-            data,
-            batch_size=self.batch_size,
-            shuffle=train,
-            num_workers=self.num_workers,
-            drop_last=True,
-        )
-
-    def _text_labels(self, indices) -> list:
-        labels = [
-            "road",
-            "sidewalk",
-            "building",
-            "wall",
-            "fence",
-            "pole",
-            "traffic light",
-            "traffic sign",
-            "vegetation",
-            "terrain",
-            "sky",
-            "person",
-            "rider",
-            "car",
-            "truck",
-            "bus",
-            "train",
-            "motorcycle",
-            "bicycle",
-        ]
-        return [labels[int(i)] for i in indices]
