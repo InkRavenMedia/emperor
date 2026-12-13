@@ -3,12 +3,12 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class _TokenSpan:
+class TokenSpan:
     start: int
     end: int
 
 
-class _AnswerSpanAligner:
+class AnswerSpanAligner:
     def __init__(
         self,
         tokenizer: Callable[[str], list[str]],
@@ -22,7 +22,7 @@ class _AnswerSpanAligner:
         context: str,
         answer_starts: Sequence[int],
         answer_texts: Sequence[str],
-    ) -> _TokenSpan | None:
+    ) -> TokenSpan | None:
         if len(answer_starts) != len(answer_texts):
             raise ValueError(
                 "answer_start and text must contain the same number of answers"
@@ -51,7 +51,7 @@ class _AnswerSpanAligner:
         context_tokens: list[str],
         answer_start: int,
         answer_text: str,
-    ) -> _TokenSpan | None:
+    ) -> TokenSpan | None:
         answer_end = answer_start + len(answer_text)
         if not self._matches_source_span(
             context,
@@ -70,7 +70,7 @@ class _AnswerSpanAligner:
             return None
 
         token_start = len(prefix_tokens)
-        return _TokenSpan(
+        return TokenSpan(
             start=token_start,
             end=token_start + len(answer_tokens) - 1,
         )

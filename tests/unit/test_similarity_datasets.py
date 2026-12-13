@@ -9,39 +9,15 @@ from torch.utils.data import RandomSampler, SequentialSampler
 from emperor.datasets.text.similarity._stsb import STSb
 
 
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
-
-
 class _SimilaritySource:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
         self.train = (
-            {"sentence1": "alpha beta", "sentence2": "alpha", "score": 0.0},
-            {"sentence1": "gamma", "sentence2": "gamma", "score": 5.0},
+            {"sentence1": "alpha beta", "sentence2": "alpha", "label": 0.0},
+            {"sentence1": "gamma", "sentence2": "gamma", "label": 5.0},
         )
         self.validation = (
-            {"sentence1": "alpha unseen", "sentence2": "beta", "score": 2.5},
+            {"sentence1": "alpha unseen", "sentence2": "beta", "label": 2.5},
         )
 
     def __call__(self, name: str, subset: str, *, split: str):
@@ -52,19 +28,13 @@ class _SimilaritySource:
 
 
 class SimilarityDatasetTests(unittest.TestCase):
-    source_target = "emperor.datasets.text.similarity._stsb.load_dataset"
-    vocabulary_target = (
-        "emperor.datasets.text.similarity._stsb.build_vocab_from_iterator"
-    )
+    source_target = "datasets.load_dataset"
 
     def test_prepare_fit_normalizes_scores_and_preserves_batch_contract(self) -> None:
         source = _SimilaritySource()
         dataset = STSb(batch_size=1, sequence_length=4)
         dataset.num_workers = 0
-        with (
-            patch(self.source_target, side_effect=source),
-            patch(self.vocabulary_target, side_effect=_build_vocabulary),
-        ):
+        with patch(self.source_target, side_effect=source):
             dataset.prepare_data()
             dataset.setup("fit")
 
@@ -91,16 +61,15 @@ class SimilarityDatasetTests(unittest.TestCase):
         self.assertEqual(dataset.resolved_metadata.num_classes, 1)
         self.assertIsInstance(dataset.train_dataloader().sampler, RandomSampler)
         self.assertIsInstance(dataset.val_dataloader().sampler, SequentialSampler)
-        self.assertEqual(dataset._text_labels([0.0, 0.5, 1.0]), ["0.00", "0.50", "1.00"])
+        self.assertEqual(
+            dataset._text_labels([0.0, 0.5, 1.0]), ["0.00", "0.50", "1.00"]
+        )
 
     def test_validation_only_and_dependency_errors_are_explicit(self) -> None:
         source = _SimilaritySource()
         dataset = STSb(batch_size=1, sequence_length=3)
         dataset.num_workers = 0
-        with (
-            patch(self.source_target, side_effect=source),
-            patch(self.vocabulary_target, side_effect=_build_vocabulary),
-        ):
+        with patch(self.source_target, side_effect=source):
             dataset.setup("validate")
 
         self.assertEqual(source.calls, [("glue", "stsb", "validation")])
