@@ -95,7 +95,7 @@ export type ExpertDiagramCell = {
 };
 
 export type ExpertDiagram = {
-  samplerLabel: "Sampler" | "Shared sampler";
+  samplerLabel: "Sampler" | "Shared sampler" | "Slot router";
   samplerTitle: string;
   cells: ExpertDiagramCell[];
   totalExperts: number;

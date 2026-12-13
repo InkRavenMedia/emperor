@@ -712,6 +712,21 @@ describe("resolveMonitorTarget", () => {
   );
   const byId = new Map(g.nodes.map((graphNode) => [graphNode.id, graphNode]));
 
+  it.each(["MixerAttention", "SparseTopKAttention", "SoftMixtureAttention"])(
+    "resolves %s as attention",
+    (typeName) => {
+      const target = node("routed", { typeName, path: "routed" });
+      const model = graph(
+        [node("model", { typeName: "Model", path: "model" }), target],
+        [["model", "routed"]],
+      );
+      expect(resolveMonitorTarget(model, target)).toMatchObject({
+        monitorName: "attention",
+        node: target,
+      });
+    },
+  );
+
   it("resolves non-linear monitor target families", () => {
     expect(resolveMonitorTarget(g, byId.get("attention.0"))).toMatchObject({
       monitorName: "attention",
@@ -1352,7 +1367,7 @@ describe("buildChildSummaries", () => {
   it("groups sampler summaries through router and the router logit stack", () => {
     const g = graph(
       [
-        node("moe", { typeName: "MixtureOfExperts", path: "moe" }),
+        node("moe", { typeName: "SparseTopKMixtureOfExperts", path: "moe" }),
         node("moe.sampler", { typeName: "SamplerModel", path: "moe.sampler" }),
         node("moe.sampler.sampler_model", {
           typeName: "SamplerTopk",
@@ -1423,41 +1438,64 @@ describe("buildChildSummaries", () => {
 });
 
 describe("buildExpertDiagrams", () => {
-  it("derives sampler and expert cells for MixtureOfExperts", () => {
+  it.each(["DenseMixtureOfExperts", "SparseTopKMixtureOfExperts"])(
+    "derives sampler and expert cells for %s",
+    (typeName) => {
+      const g = graph(
+        [
+          node("moe", {
+            typeName,
+            path: "moe",
+            details: { numExperts: 4, routingMode: "LAYER" },
+          }),
+          node("moe.sampler", { typeName: "SamplerModel", path: "moe.sampler" }),
+          node("moe.expert_modules", {
+            typeName: "ModuleList",
+            path: "moe.expert_modules",
+          }),
+          ...Array.from({ length: 4 }, (_, index) =>
+            node(`moe.expert_modules.${index}`, {
+              typeName: "Sequential",
+              path: `moe.expert_modules.${index}`,
+            }),
+          ),
+        ],
+        [
+          ["moe", "moe.sampler"],
+          ["moe", "moe.expert_modules"],
+          ...Array.from({ length: 4 }, (_, index) => [
+            "moe.expert_modules",
+            `moe.expert_modules.${index}`,
+          ] as [string, string]),
+        ],
+      );
+      const diagram = buildExpertDiagrams(g, buildGraphNavigation(g)).get("moe");
+
+      expect(diagram?.samplerLabel).toBe("Sampler");
+      expect(diagram?.samplerTitle).toBe("moe.sampler");
+      expect(diagram?.totalExperts).toBe(4);
+      expect(diagram?.cells.map((cell) => cell.label)).toEqual(["E0", "E1", "E2", "E3"]);
+    },
+  );
+
+  it("shows a slot router for Soft mixtures without a token sampler", () => {
     const g = graph(
       [
         node("moe", {
-          typeName: "MixtureOfExperts",
+          typeName: "SoftMixtureOfExperts",
           path: "moe",
-          details: { topK: 2, numExperts: 4, routingMode: "LAYER" },
+          details: { numExperts: 2, slotsPerExpert: 4 },
         }),
-        node("moe.sampler", { typeName: "SamplerModel", path: "moe.sampler" }),
-        node("moe.expert_modules", {
-          typeName: "ModuleList",
-          path: "moe.expert_modules",
-        }),
-        ...Array.from({ length: 4 }, (_, index) =>
-          node(`moe.expert_modules.${index}`, {
-            typeName: "Sequential",
-            path: `moe.expert_modules.${index}`,
-          }),
-        ),
+        node("moe.soft_router", { typeName: "SoftMoERouter", path: "moe.soft_router" }),
       ],
-      [
-        ["moe", "moe.sampler"],
-        ["moe", "moe.expert_modules"],
-        ...Array.from({ length: 4 }, (_, index) => [
-          "moe.expert_modules",
-          `moe.expert_modules.${index}`,
-        ] as [string, string]),
-      ],
+      [["moe", "moe.soft_router"]],
     );
+
     const diagram = buildExpertDiagrams(g, buildGraphNavigation(g)).get("moe");
 
-    expect(diagram?.samplerLabel).toBe("Sampler");
-    expect(diagram?.samplerTitle).toBe("moe.sampler");
-    expect(diagram?.totalExperts).toBe(4);
-    expect(diagram?.cells.map((cell) => cell.label)).toEqual(["E0", "E1", "E2", "E3"]);
+    expect(diagram?.samplerLabel).toBe("Slot router");
+    expect(diagram?.samplerTitle).toBe("moe.soft_router");
+    expect(diagram?.totalExperts).toBe(2);
   });
 
   it("derives a shared-sampler diagram for MixtureOfExpertsModel", () => {
@@ -1511,7 +1549,7 @@ describe("buildExpertDiagrams", () => {
     const g = graph(
       [
         node("moe", {
-          typeName: "MixtureOfExperts",
+          typeName: "SparseTopKMixtureOfExperts",
           path: "moe",
           details: { numExperts: 2 },
         }),
@@ -1531,7 +1569,7 @@ describe("buildExpertDiagrams", () => {
     const g = graph(
       [
         node("moe", {
-          typeName: "MixtureOfExperts",
+          typeName: "SparseTopKMixtureOfExperts",
           path: "moe",
           details: { numExperts: expertCount },
         }),
@@ -1793,7 +1831,7 @@ describe("buildStackDiagrams", () => {
             details: { dims: "128 -> 128" },
           }),
           node(`model.expert_stack.${index}.model`, {
-            typeName: "MixtureOfExperts",
+            typeName: "SparseTopKMixtureOfExperts",
             path: `model.expert_stack.${index}.model`,
           }),
         ]).flat(),
@@ -1815,10 +1853,10 @@ describe("buildStackDiagrams", () => {
 
     expect(diagram?.totalLayers).toBe(2);
     expect(diagram?.cells.map((cell) => cell.label)).toEqual([
-      "Layer 0 · MixtureOfExperts",
-      "Layer 1 · MixtureOfExperts",
+      "Layer 0 · SparseTopKMixtureOfExperts",
+      "Layer 1 · SparseTopKMixtureOfExperts",
     ]);
-    expect(diagram?.cells[0].title).toBe("Layer 0 · MixtureOfExperts · 128 -> 128");
+    expect(diagram?.cells[0].title).toBe("Layer 0 · SparseTopKMixtureOfExperts · 128 -> 128");
   });
 
   it("collapses more than three layers to two cells, ellipsis, and total", () => {
@@ -1884,11 +1922,11 @@ describe("buildStackDiagrams", () => {
     ).toBeUndefined();
   });
 
-  it("leaves MixtureOfExperts on the expert-routing diagram path", () => {
+  it("leaves SparseTopKMixtureOfExperts on the expert-routing diagram path", () => {
     const g = graph(
       [
         node("moe", {
-          typeName: "MixtureOfExperts",
+          typeName: "SparseTopKMixtureOfExperts",
           path: "moe",
           details: { numExperts: 2 },
         }),
@@ -2426,7 +2464,7 @@ describe("filterGraphByDetail", () => {
   it("keeps sampler, router, and router logit stack grouped in basic views", () => {
     const g = graph(
       [
-        node("moe", { typeName: "MixtureOfExperts", path: "moe" }),
+        node("moe", { typeName: "SparseTopKMixtureOfExperts", path: "moe" }),
         node("moe.sampler", {
           typeName: "SamplerModel",
           path: "moe.sampler",
@@ -2704,7 +2742,7 @@ describe("graph display projection and layout", () => {
     const g = graph(
       [
         node("moe", {
-          typeName: "MixtureOfExperts",
+          typeName: "SparseTopKMixtureOfExperts",
           path: "moe",
           details: { topK: 2, numExperts: 4 },
         }),

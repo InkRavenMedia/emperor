@@ -293,24 +293,44 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Builds Hierarchical Reasoning Model recurrence with separate low- and high-level transitions and clock counts.",
         ),
         _semantic_type_policy(
-            "emperor.experts._layers.mixture.MixtureOfExperts",
-            "Routes inputs across a set of expert modules using sampler probabilities and combines or maps the selected expert outputs.",
+            "emperor.experts._variants.dense.DenseMixtureOfExperts",
+            "Runs every token through every expert and combines the contributions in token order.",
         ),
         _semantic_type_policy(
-            "emperor.experts._layers.map.MixtureOfExpertsMap",
-            "Routes inputs across experts and returns mapped expert outputs.",
+            "emperor.experts._variants.sparse_top_k.SparseTopKMixtureOfExperts",
+            "Dispatches each token to selected experts and restores token order after capacity handling.",
         ),
         _semantic_type_policy(
-            "emperor.experts._layers.reduce.MixtureOfExpertsReduce",
-            "Routes inputs across experts and reduces selected expert outputs back into one representation.",
+            "emperor.experts._variants.soft.SoftMixtureOfExperts",
+            "Pools tokens into expert slots and reconstructs each token from the processed slots.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._routing.soft.SoftMoERouter",
+            "Scores active tokens and computes slot dispatch and reconstruction weights.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._model.MixtureOfExpertsModel",
+            "Runs a stack of expert layers with the routing policy selected by the mixture configuration.",
         ),
         _semantic_type_policy(
             "emperor.experts._layers.layer.MixtureOfExpertsLayer",
             "Wraps mixture-of-experts routing in the standard Layer pipeline.",
         ),
         _semantic_type_policy(
-            "emperor.experts._config.MixtureOfExpertsConfig",
-            "Configures expert count, routing, capacity, weighting, sampler behavior, and expert model construction.",
+            "emperor.experts._config.DenseMixtureOfExpertsConfig",
+            "Configures all-expert token routing and contribution weighting.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._config.SparseTopKMixtureOfExpertsConfig",
+            "Configures sparse token routing, expert capacity, dropped assignments and weighting.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._config.SoftMixtureOfExpertsConfig",
+            "Configures expert slots and the scoring network for sequence routing.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._config.SoftMoERouterConfig",
+            "Configures slot scoring and pooling for a soft expert bank.",
         ),
         _semantic_type_policy(
             "emperor.experts._config.MixtureOfExpertsLayerConfig",
