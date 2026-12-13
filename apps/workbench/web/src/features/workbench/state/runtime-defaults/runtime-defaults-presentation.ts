@@ -7,7 +7,6 @@ import {
   SCOPED_WEIGHT_NORMALIZATION_DEFAULT,
   boundaryModelFieldGroups,
   configFieldSelectOptions,
-  configKeyToken,
   configSearchOptionMatchesQuery,
   configSectionFields,
   configSectionKey,
@@ -47,7 +46,6 @@ export type RuntimeDefaultsFieldPresentation = {
   isModified: boolean;
   isPresetOwned: boolean;
   isEnabledValue: boolean;
-  modeLabel?: string;
   disabledReason?: string;
 };
 
@@ -137,15 +135,6 @@ function shouldPresentConfigField(field: ConfigField, overrides: OverrideValues)
   );
 }
 
-function attentionModeValueLabel(field: ConfigField, value: string) {
-  if (configKeyToken(field.key) !== "expert_attention_flag") {
-    return undefined;
-  }
-  return isEnabledConfigValue(value)
-    ? "MixtureOfAttentionHeads"
-    : "SelfAttention";
-}
-
 function presentField(
   field: ConfigField,
   overrides: OverrideValues,
@@ -165,7 +154,6 @@ function presentField(
     isModified,
     isPresetOwned: field.locked === true,
     isEnabledValue: isEnabledConfigValue(value),
-    modeLabel: attentionModeValueLabel(field, value),
     disabledReason,
   };
 }
@@ -300,10 +288,7 @@ function presentSection({
         ),
       }
     : undefined;
-  const displayDescription =
-    section.title === "Attention Mode" && !controlField
-      ? undefined
-      : displayConfigSectionDescription(section.title);
+  const displayDescription = displayConfigSectionDescription(section.title);
 
   return {
     id,

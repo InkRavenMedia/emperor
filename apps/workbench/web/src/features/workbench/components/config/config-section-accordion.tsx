@@ -39,11 +39,6 @@ function SectionHeaderControl({
         checked={presentation.isEnabledValue}
         onCheckedChange={(checked) => onChange(presentation.key, String(checked))}
       />
-      {presentation.modeLabel && (
-        <span className="max-w-[13rem] truncate text-xs font-semibold text-ink-dim">
-          {presentation.modeLabel}
-        </span>
-      )}
       {presentation.isModified && (
         <button
           type="button"

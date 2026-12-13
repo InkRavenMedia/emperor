@@ -319,18 +319,9 @@ const GLOBAL_CONFIG_SECTION = "Global";
 const LAYER_STACK_OPTIONS_SECTION = "Layer Stack Options";
 const LAYER_STACK_SUBMODULE_OPTIONS_SECTION = "Layer Stack Submodule Options";
 const ADAPTIVE_GENERATOR_STACK_SECTION = "Adaptive Generator Stack Options";
-const MIXTURE_OF_EXPERTS_SECTION = "Mixture Of Experts Model Options";
-const ATTENTION_MODE_SECTION = "Attention Mode";
-
-const MIXTURE_OF_EXPERTS_ID = "mixture_of_experts_model";
-const ATTENTION_MODE_ID = "attention_mode";
-const ATTENTION_MODE_FIELDS = new Set([
-  "expert_attention_flag",
-  "expert_attention_use_kv_expert_models_flag",
-]);
 
 const DISPLAY_CONFIG_FIELD_LABELS_BY_KEY = new Map<string, string>([
-  ["expert_attention_flag", "Use MixtureOfAttentionHeads"],
+  ["attention_option", "Attention algorithm"],
   ["expert_attention_use_kv_expert_models_flag", "Expert K/V projections"],
 ]);
 
@@ -353,14 +344,6 @@ const DISPLAY_CONFIG_SECTIONS = new Map<
         "Defaults for gate, halting, memory, and recurrent stacks unless overridden.",
     },
   ],
-  [
-    ATTENTION_MODE_SECTION,
-    {
-      title: "Attention Mode",
-      description:
-        "Off uses SelfAttention. On uses MixtureOfAttentionHeads for expert-routed attention projections.",
-    },
-  ],
 ]);
 
 export function displayConfigFieldSection(field: ConfigField) {
@@ -373,22 +356,6 @@ export function displayConfigSectionTitle(title: string) {
 
 export function displayConfigSectionDescription(title: string) {
   return DISPLAY_CONFIG_SECTIONS.get(title)?.description;
-}
-
-function displaySectionField(field: ConfigField): ConfigField {
-  if (!ATTENTION_MODE_FIELDS.has(configKeyToken(field.key))) {
-    return field;
-  }
-  const rootTitle = field.sectionIdPath?.[0] === MIXTURE_OF_EXPERTS_ID
-    ? field.sectionPath[0]!
-    : MIXTURE_OF_EXPERTS_SECTION;
-  return {
-    ...field,
-    section: ATTENTION_MODE_SECTION,
-    sectionPath: [rootTitle, ATTENTION_MODE_SECTION],
-    sectionIdPath: [MIXTURE_OF_EXPERTS_ID, ATTENTION_MODE_ID],
-    sectionControlFieldKey: "expert_attention_flag",
-  };
 }
 
 function sentenceCaseLabel(label: string) {
@@ -537,7 +504,7 @@ export function groupConfigFieldsBySectionPath(fields: ConfigField[]): ConfigSec
   }
 
   for (const rawField of fields) {
-    const field = displaySectionField(normalizeConfigFieldForDisplay(rawField));
+    const field = normalizeConfigFieldForDisplay(rawField);
     const sectionPath = normalizedFieldSectionPath(field);
     const idPath = field.sectionIdPath;
     if (idPath.length !== sectionPath.length) {
