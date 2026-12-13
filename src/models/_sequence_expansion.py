@@ -127,7 +127,7 @@ def build_sequence_expansion_config(
 
 
 def expanded_sequence_capacity(config: ConfigBase, input_length: int) -> int:
-    growth, _ = _expansion_schedule(config)
+    growth, _ = expansion_schedule(config)
     return input_length + growth
 
 
@@ -139,11 +139,11 @@ def with_expansion_attention_capacity(
     passes: int = 1,
 ) -> ConfigBase:
     """Size existing attention bounds for every configured expansion invocation."""
-    growth, _ = _expansion_schedule(config)
+    growth, _ = expansion_schedule(config)
     if growth == 0 and source_capacity is None:
         return config
     config = deepcopy(config)
-    _, layers = _expansion_schedule(config)
+    _, layers = expansion_schedule(config)
     capacity = input_length + passes * growth
     for layer in layers:
         self_attention = getattr(layer, "self_attention_config", None)
@@ -162,22 +162,22 @@ def with_expansion_attention_capacity(
     return config
 
 
-def _expansion_schedule(config: ConfigBase) -> tuple[int, list[ConfigBase]]:
+def expansion_schedule(config: ConfigBase) -> tuple[int, list[ConfigBase]]:
     if isinstance(config, LayerStackConfig):
-        growth, layers = _expansion_schedule(config.layer_config)
+        growth, layers = expansion_schedule(config.layer_config)
         return config.num_layers * growth, layers
     if isinstance(config, RecurrentLayerConfig):
-        growth, layers = _expansion_schedule(config.block_config)
+        growth, layers = expansion_schedule(config.block_config)
         return config.max_steps * growth, layers
     if isinstance(config, TinyRecursiveModelRecurrentConfig):
-        growth, layers = _expansion_schedule(config.block_config)
+        growth, layers = expansion_schedule(config.block_config)
         calls = config.answer_update_count * (
             config.latent_updates_per_answer_update + 1
         )
         return calls * growth, layers
     if isinstance(config, HierarchicalReasoningModelRecurrentConfig):
-        high_growth, high_layers = _expansion_schedule(config.high_block_config)
-        low_growth, low_layers = _expansion_schedule(config.low_block_config)
+        high_growth, high_layers = expansion_schedule(config.high_block_config)
+        low_growth, low_layers = expansion_schedule(config.low_block_config)
         growth = config.high_cycles * (high_growth + config.low_cycles * low_growth)
         return growth, high_layers + low_layers
     if isinstance(

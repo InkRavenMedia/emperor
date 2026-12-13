@@ -33,7 +33,7 @@ def test_expert_vit_defaults_to_an_unclustered_encoder():
 
 def test_clustered_expert_vit_restores_masked_backbone():
     options = """
-        --attention-head-experts-flag false --soft-moe-flag true
+        --attention-option SelfAttentionConfig --expert-option SoftMixtureOfExpertsConfig
         --cluster-x-axis-total-neurons 2
         --weight-option-flag true --weight-option MatrixWeightsMixtureConfig
         --weight-mixture-num-experts 4
