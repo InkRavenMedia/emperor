@@ -8,7 +8,10 @@ import sys
 import tomllib
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mutmut.configuration import Config
 
 MANIFEST_RELATIVE_PATH = Path("tests/architecture/emperor_test_manifest.toml")
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -225,13 +228,33 @@ def _family_test_modules(
     return test_module_names(project_root, _family_test_paths(project_root, family))
 
 
+def _pytest_marker_arguments(family: dict[str, Any]) -> tuple[str, ...]:
+    if "pytest_mark" not in family:
+        return ()
+    marker = family["pytest_mark"]
+    if not isinstance(marker, str) or not marker.strip():
+        raise ValueError("pytest_mark must be a non-empty pytest marker expression.")
+    return "-m", marker
+
+
+def _family_test_files(project_root: Path, family: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        path.relative_to(project_root).as_posix()
+        for path in _family_test_paths(project_root, family)
+    )
+
+
+def _family_test_arguments(
+    project_root: Path, family: dict[str, Any]
+) -> tuple[str, ...]:
+    marker = _pytest_marker_arguments(family)
+    if marker:
+        return ("pytest", *marker, *_family_test_files(project_root, family))
+    return ("unittest", *_family_test_modules(project_root, family))
+
+
 def run_tests(project_root: Path, family: dict[str, Any]) -> int:
-    command = [
-        sys.executable,
-        "-m",
-        "unittest",
-        *_family_test_modules(project_root, family),
-    ]
+    command = [sys.executable, "-m", *_family_test_arguments(project_root, family)]
     return subprocess.run(
         command,
         cwd=project_root,
@@ -241,6 +264,7 @@ def run_tests(project_root: Path, family: dict[str, Any]) -> int:
 
 
 def run_coverage(project_root: Path, family: dict[str, Any]) -> int:
+    test_arguments = _family_test_arguments(project_root, family)
     environment = _python_environment(project_root)
     erase = subprocess.run(
         [sys.executable, "-m", "coverage", "erase"],
@@ -260,8 +284,7 @@ def run_coverage(project_root: Path, family: dict[str, Any]) -> int:
             "--branch",
             "--source=emperor",
             "-m",
-            "unittest",
-            *_family_test_modules(project_root, family),
+            *test_arguments,
         ],
         cwd=project_root,
         env=environment,
@@ -326,6 +349,31 @@ def reset_family_mutant_sources(
             mutant_path.unlink()
 
 
+def _mutation_config(
+    project_root: Path, family: dict[str, Any], base_config: Config
+) -> Config:
+    # Mutmut substitutes test IDs for paths on reruns. Keep the marker active
+    # on those invocations as well as during initial collection.
+    return replace(
+        base_config,
+        source_paths=[Path("src/emperor/")],
+        only_mutate=list(family["mutation_scope"]),
+        do_not_mutate=list(
+            mutation_exclusion_patterns(
+                family,
+                default_patterns=base_config.do_not_mutate,
+            )
+        ),
+        pytest_add_cli_args=[
+            *base_config.pytest_add_cli_args,
+            *_pytest_marker_arguments(family),
+        ],
+        pytest_add_cli_args_test_selection=list(
+            _family_test_files(project_root, family)
+        ),
+    )
+
+
 def run_mutation(
     project_root: Path,
     family: dict[str, Any],
@@ -352,30 +400,18 @@ def run_mutation(
     tests_path = str(project_root / "tests")
     if tests_path not in sys.path:
         sys.path.insert(0, tests_path)
-    if should_reset_mutation_cache(mutant_names=mutant_names, resume=resume):
-        _reset_family_mutation_cache(project_root, family)
-    else:
-        reset_mutation_stats_cache(project_root)
 
     from mutmut import configuration
 
     configuration.Config.reset()
-    base_config = configuration.Config.get()
-    focused_test_paths = _family_test_paths(project_root, family)
-    configuration._config = replace(
-        base_config,
-        source_paths=[Path("src/emperor/")],
-        only_mutate=list(family["mutation_scope"]),
-        do_not_mutate=list(
-            mutation_exclusion_patterns(
-                family,
-                default_patterns=base_config.do_not_mutate,
-            )
-        ),
-        pytest_add_cli_args_test_selection=[
-            path.relative_to(project_root).as_posix() for path in focused_test_paths
-        ],
+    configuration._config = _mutation_config(
+        project_root, family, configuration.Config.get()
     )
+
+    if should_reset_mutation_cache(mutant_names=mutant_names, resume=resume):
+        _reset_family_mutation_cache(project_root, family)
+    else:
+        reset_mutation_stats_cache(project_root)
 
     from mutmut import __main__ as mutmut_main
 
