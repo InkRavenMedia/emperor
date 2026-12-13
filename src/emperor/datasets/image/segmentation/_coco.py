@@ -1,28 +1,30 @@
 import numpy as np
-import torch
-import torch.utils.data
-import torchvision.datasets as datasets
-import torchvision.transforms as transforms
 from PIL import Image
-from torchvision.transforms.transforms import Compose
+from torch.utils.data import Dataset
 
-from emperor.datasets._base import DataModule
-from emperor.datasets.image.segmentation._geometry import _SegmentationGeometry
+from emperor.datasets.image._spatial import (
+    COCO_LABELS,
+    CocoAnnotation,
+    CocoSource,
+    SpatialDataModule,
+    coco_label_ids,
+    datasets,
+)
+from emperor.datasets.image._transforms import normalized_image_transform
+
+from ._geometry import Segmentation, SegmentationGeometry
 
 
-class _SegmentationDataset(torch.utils.data.Dataset):
-    def __init__(self, dataset, geometry):
+class _SegmentationDataset(Dataset[Segmentation]):
+    def __init__(self, dataset: CocoSource, geometry: SegmentationGeometry) -> None:
         self.dataset = dataset
         self.geometry = geometry
-        self.cat_ids = sorted(dataset.coco.getCatIds())
-        self.cat_id_to_label = {
-            cat_id: idx + 1 for idx, cat_id in enumerate(self.cat_ids)
-        }
+        self.cat_id_to_label = coco_label_ids(dataset)
 
-    def __len__(self):
-        return len(self.dataset.ids)
+    def __len__(self) -> int:
+        return len(self.dataset)
 
-    def __getitem__(self, idx):
+    def __getitem__(self, idx: int) -> Segmentation:
         image, annotations = self.dataset[idx]
         source_width, source_height = image.size
         mask = self._build_mask(
@@ -34,7 +36,7 @@ class _SegmentationDataset(torch.utils.data.Dataset):
 
     def _build_mask(
         self,
-        annotations: list,
+        annotations: list[CocoAnnotation],
         *,
         source_height: int,
         source_width: int,
@@ -53,22 +55,24 @@ class _SegmentationDataset(torch.utils.data.Dataset):
         return Image.fromarray(mask)
 
 
-class CocoSegmentation(DataModule):
+class CocoSegmentation(SpatialDataModule[Segmentation]):
     default_width: int = 256
     default_height: int = 256
     num_channels: int = 3
     flattened_input_dim: int = default_width * default_height * num_channels
     num_classes: int = 81  # 80 object classes + background
 
+    labels = COCO_LABELS
+
     def __init__(
         self,
         batch_size: int = 16,
-        resize: tuple = (256, 256),
+        resize: tuple[int, int] = (256, 256),
         train_ann_file: str = "data/coco/annotations/instances_train2017.json",
         val_ann_file: str = "data/coco/annotations/instances_val2017.json",
         train_root: str = "data/coco/train2017",
         val_root: str = "data/coco/val2017",
-    ):
+    ) -> None:
         super().__init__()
         self.batch_size = batch_size
         self.resize = resize
@@ -77,128 +81,11 @@ class CocoSegmentation(DataModule):
         self.train_root = train_root
         self.val_root = val_root
 
-    def prepare_data(self) -> None:
-        pass  # COCO requires manual download
-
-    def _setup_fit(self) -> None:
-        self.train = _SegmentationDataset(
-            datasets.CocoDetection(root=self.train_root, annFile=self.train_ann_file),
-            _SegmentationGeometry(self._get_image_transforms()),
+    def _dataset(self, train: bool) -> _SegmentationDataset:
+        source = datasets.CocoDetection(
+            root=self.train_root if train else self.val_root,
+            annFile=self.train_ann_file if train else self.val_ann_file,
         )
-        self.val = _SegmentationDataset(
-            datasets.CocoDetection(root=self.val_root, annFile=self.val_ann_file),
-            _SegmentationGeometry(self._get_image_transforms()),
+        return _SegmentationDataset(
+            source, SegmentationGeometry(normalized_image_transform(self.resize))
         )
-
-    def _setup_validate(self) -> None:
-        self.val = _SegmentationDataset(
-            datasets.CocoDetection(root=self.val_root, annFile=self.val_ann_file),
-            _SegmentationGeometry(self._get_image_transforms()),
-        )
-
-    def _get_image_transforms(self) -> Compose:
-        return transforms.Compose(
-            [
-                transforms.Resize(self.resize),
-                transforms.ToTensor(),
-                transforms.Normalize(
-                    mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)
-                ),
-            ]
-        )
-
-    def get_dataloader(self, train: bool):
-        data = self.train if train else self.val
-        return torch.utils.data.DataLoader(
-            data,
-            batch_size=self.batch_size,
-            shuffle=train,
-            num_workers=self.num_workers,
-            drop_last=True,
-        )
-
-    def _text_labels(self, indices) -> list:
-        labels = [
-            "background",
-            "person",
-            "bicycle",
-            "car",
-            "motorcycle",
-            "airplane",
-            "bus",
-            "train",
-            "truck",
-            "boat",
-            "traffic light",
-            "fire hydrant",
-            "stop sign",
-            "parking meter",
-            "bench",
-            "bird",
-            "cat",
-            "dog",
-            "horse",
-            "sheep",
-            "cow",
-            "elephant",
-            "bear",
-            "zebra",
-            "giraffe",
-            "backpack",
-            "umbrella",
-            "handbag",
-            "tie",
-            "suitcase",
-            "frisbee",
-            "skis",
-            "snowboard",
-            "sports ball",
-            "kite",
-            "baseball bat",
-            "baseball glove",
-            "skateboard",
-            "surfboard",
-            "tennis racket",
-            "bottle",
-            "wine glass",
-            "cup",
-            "fork",
-            "knife",
-            "spoon",
-            "bowl",
-            "banana",
-            "apple",
-            "sandwich",
-            "orange",
-            "broccoli",
-            "carrot",
-            "hot dog",
-            "pizza",
-            "donut",
-            "cake",
-            "chair",
-            "couch",
-            "potted plant",
-            "bed",
-            "dining table",
-            "toilet",
-            "tv",
-            "laptop",
-            "mouse",
-            "remote",
-            "keyboard",
-            "cell phone",
-            "microwave",
-            "oven",
-            "toaster",
-            "sink",
-            "refrigerator",
-            "book",
-            "clock",
-            "vase",
-            "scissors",
-            "teddy bear",
-            "hair drier",
-            "toothbrush",
-        ]
-        return [labels[int(i)] for i in indices]
