@@ -1,4 +1,6 @@
-from emperor.datasets.rl._base import GymEnvironment
+import numpy as np
+
+from emperor.datasets.rl._base import GymEnvironment, Observation
 
 
 class FrozenLake(GymEnvironment):
@@ -33,12 +35,12 @@ class FrozenLake(GymEnvironment):
         )
         self.is_slippery = is_slippery
 
-    def _make_env(self):
-        import gymnasium as gym
+    def _environment_options(self) -> dict[str, bool]:
+        return {"is_slippery": self.is_slippery}
 
-        return gym.make(self.env_id, is_slippery=self.is_slippery)
-
-    def _encode_state(self, tile_index: int) -> list:
-        vec = [0.0] * self.observation_dim
-        vec[tile_index] = 1.0
-        return vec
+    def _encode_state(self, state: Observation) -> list[float]:
+        if isinstance(state, np.ndarray):
+            raise TypeError("FrozenLake requires a discrete tile index.")
+        encoded = [0.0] * self.observation_dim
+        encoded[state] = 1.0
+        return encoded
