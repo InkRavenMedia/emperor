@@ -22,6 +22,41 @@ def decay_policy(config_type=ExponentialDecayConfig, warmup=0):
 
 
 class ForwardScheduleTests(unittest.TestCase):
+    def test_subgroups_replay_the_parent_counter_in_its_buffer_dtype(self) -> None:
+        module = torch.nn.Module()
+        counter = ForwardScheduleCounterOptions.DECAY_STEP
+        module.register_buffer(counter.value, torch.zeros(1, dtype=torch.float64))
+        schedule = ForwardSchedule(module)
+
+        with ForwardSchedule.grouped_calls() as group:
+            with group():
+                schedule.set_value(counter, 3)
+                self.assertEqual(schedule.value(counter).dtype, torch.float64)
+                with ForwardSchedule.grouped_calls() as subgroup:
+                    for progress in (7, 5):
+                        with subgroup():
+                            self.assertEqual(schedule.value(counter).item(), 3)
+                            schedule.set_value(counter, progress)
+                self.assertEqual(schedule.value(counter).item(), 7)
+            with group():
+                self.assertEqual(schedule.value(counter).item(), 0)
+        self.assertEqual(schedule.value(counter).item(), 7)
+
+    def test_recurrent_reads_stay_fixed_and_commit_the_greatest_update(self) -> None:
+        policy = decay_policy()
+        schedule = policy.schedule
+        counter = ForwardScheduleCounterOptions.DECAY_STEP
+        schedule.set_value(counter, 2)
+        with ForwardSchedule.once_per_recurrent_run():
+            self.assertEqual(schedule.run_value(counter).item(), 2)
+            schedule.set_value(counter, 3)
+            schedule.set_run_value(counter, 9)
+            with ForwardSchedule.once_per_recurrent_run():
+                self.assertEqual(schedule.value(counter).item(), 3)
+                self.assertEqual(schedule.run_value(counter).item(), 2)
+                schedule.set_run_value(counter, 5)
+        self.assertEqual(schedule.value(counter).item(), 9)
+
     def test_freezing_and_preservation_without_deferred_counters(self) -> None:
         schedule = decay_policy().schedule
         counter = ForwardScheduleCounterOptions.DECAY_STEP
