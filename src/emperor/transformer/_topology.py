@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Protocol, cast
 from emperor._validation import (
     ValidatorBase,
     _first_adaptive_grouping_path,
-    current_recurrent_batch_first,
 )
 from emperor.attention import MultiHeadAttentionConfig, SelfAttentionConfig
 from emperor.layers import (
@@ -24,8 +23,6 @@ from emperor.transformer._config import (
 )
 
 if TYPE_CHECKING:
-    from torch import Tensor
-
     from emperor.transformer._model import Transformer
 
     class _AttentionChecks(Protocol):
@@ -231,33 +228,4 @@ class TransformerTopologyValidator(ValidatorBase):
                 "A decoder-only Transformer (no encoder_stack_config) must "
                 "configure the decoder layer with cross_attention_config=None; "
                 "cross-attention requires encoder output."
-            )
-
-    @staticmethod
-    def validate_recurrent_layout(
-        layout: TransformerLayout,
-        source: "Tensor | None",
-        target: "Tensor | None",
-    ) -> None:
-        context_axis = current_recurrent_batch_first()
-        for tokens, required_axis in (
-            (source, layout.source_context_axis),
-            (target, layout.target_context_axis),
-        ):
-            if (
-                required_axis is not None
-                and tokens is not None
-                and tokens.ndim == 3
-                and context_axis != required_axis
-            ):
-                raise ValueError(
-                    "The recurrent layout must match batch_first_flag across connected Transformer layers."
-                )
-
-    @staticmethod
-    def validate_expanded_memory_mask(mask: "Tensor", memory_length: int) -> None:
-        if mask.ndim < 2 or mask.size(-1) != memory_length:
-            raise ValueError(
-                "encoder_attention_mask columns must match the expanded encoder "
-                f"memory including generated tokens (expected {memory_length})."
             )

@@ -1,0 +1,232 @@
+"""Validate Transformer inputs, grouped consumers and attention masks before execution."""
+
+from typing import TYPE_CHECKING, Protocol, cast
+
+from torch import Tensor
+
+from emperor._validation import current_recurrent_batch_first
+from emperor.nn import Module
+from emperor.transformer._topology import TransformerLayout
+
+if TYPE_CHECKING:
+    from emperor.transformer._layers.decoder import TransformerDecoderLayer
+    from emperor.transformer._layers.encoder import TransformerEncoderLayer
+    from emperor.transformer._model import Transformer
+
+    class _AttentionInputs(Protocol):
+        batch_first_flag: bool | None
+
+        def validate_attention_masks(
+            self,
+            query: Tensor,
+            source: Tensor,
+            key_padding_mask: Tensor | None,
+            attention_mask: Tensor | None,
+        ) -> None: ...
+
+
+def _batch_first(hidden: Tensor, explicit: bool | None) -> bool:
+    if explicit is not None:
+        return explicit
+    if hidden.ndim != 3:
+        return False
+    layout = current_recurrent_batch_first()
+    if layout is None:
+        raise ValueError(
+            "Batched attention requires batch_first_flag or an explicit "
+            "enclosing recurrent layout."
+        )
+    return layout
+
+
+class TransformerInputValidator:
+    @staticmethod
+    def validate_grouped_consumers(
+        model: "TransformerEncoderLayer | TransformerDecoderLayer",
+        hidden: Tensor,
+        padding_mask: Tensor | None,
+        attention_mask: Tensor | None,
+        *,
+        cross_model: Module | None = None,
+        cross_attention_mask: Tensor | None = None,
+        encoder_output: Tensor | None = None,
+        encoder_padding_mask: Tensor | None = None,
+    ) -> None:
+        explicit_mask = attention_mask is not None or (
+            cross_model is not None and cross_attention_mask is not None
+        )
+        if model.feed_forward_layer.uses_soft_moe and explicit_mask:
+            raise ValueError(
+                "Soft MoE does not support explicit pairwise attention masks."
+            )
+        grouping = model.grouping
+        if not grouping.enabled:
+            return
+
+        # Malformed masks must fail at the attention that owns them, before
+        # grouping checks report an otherwise valid but ineligible mask.
+        attention = cast("_AttentionInputs", model.self_attention_model)
+        if padding_mask is not None or attention_mask is not None:
+            attention.validate_attention_masks(
+                hidden, hidden, padding_mask, attention_mask
+            )
+        if (
+            cross_model is not None
+            and encoder_output is not None
+            and (encoder_padding_mask is not None or cross_attention_mask is not None)
+        ):
+            cross = cast("_AttentionInputs", cross_model)
+            cross.validate_attention_masks(
+                hidden, encoder_output, encoder_padding_mask, cross_attention_mask
+            )
+        batch_first = _batch_first(hidden, attention.batch_first_flag)
+        grouping.validate_sequence(hidden, batch_first=batch_first)
+        grouping.validate_padding(padding_mask)
+        if explicit_mask or model.feed_forward_layer.causal_prefix_flag:
+            raise ValueError(
+                "Adaptive grouping context sharing is restricted after causal or explicitly masked attention."
+            )
+
+    @classmethod
+    def validate_encoder_layer_forward_inputs(
+        cls,
+        model: "TransformerEncoderLayer",
+        source_token_embeddings: "Tensor",
+        source_key_padding_mask: "Tensor | None" = None,
+    ) -> None:
+        cls._validate_last_dim(
+            source_token_embeddings, model.embedding_dim, "source_token_embeddings"
+        )
+        cls._validate_transformer_key_padding_mask_shape(
+            source_token_embeddings,
+            source_key_padding_mask,
+            model.feed_forward_layer.batch_first,
+        )
+
+    @classmethod
+    def validate_decoder_layer_forward_inputs(
+        cls,
+        model: "TransformerDecoderLayer",
+        target_token_embeddings: "Tensor",
+        encoder_output: "Tensor | None",
+        target_key_padding_mask: "Tensor | None" = None,
+    ) -> None:
+        cls._validate_last_dim(
+            target_token_embeddings, model.embedding_dim, "target_token_embeddings"
+        )
+        cls._validate_transformer_key_padding_mask_shape(
+            target_token_embeddings,
+            target_key_padding_mask,
+            model.feed_forward_layer.batch_first,
+        )
+        if model.cross_attention_model is None:
+            return
+        if encoder_output is None:
+            raise ValueError(
+                "TransformerDecoderLayer with cross-attention requires "
+                "encoder_output, received None."
+            )
+        if target_token_embeddings.ndim == 3:
+            cls._validate_decoder_layouts(
+                _batch_first(
+                    target_token_embeddings, model.feed_forward_layer.batch_first
+                ),
+                _batch_first(
+                    target_token_embeddings,
+                    cast(
+                        "_AttentionInputs", model.cross_attention_model
+                    ).batch_first_flag,
+                ),
+            )
+        cls._validate_last_dim(encoder_output, model.embedding_dim, "encoder_output")
+
+    @staticmethod
+    def _validate_decoder_layouts(target: bool | None, cross: bool | None) -> None:
+        if target is not None and cross is not None and target != cross:
+            raise ValueError(
+                "Decoder self-attention and cross-attention must agree on batch_first_flag."
+            )
+
+    @staticmethod
+    def validate_transformer_forward_inputs(
+        model: "Transformer",
+        source_token_embeddings: "Tensor | None",
+        target_token_embeddings: "Tensor | None",
+    ) -> None:
+        if model.encoder_model is not None and source_token_embeddings is None:
+            raise ValueError(
+                "Transformer with an encoder requires source_token_embeddings, "
+                "received None."
+            )
+        if model.decoder_model is not None and target_token_embeddings is None:
+            raise ValueError(
+                "Transformer with a decoder requires target_token_embeddings, "
+                "received None."
+            )
+
+    @staticmethod
+    def _validate_last_dim(
+        tensor: "Tensor | None",
+        expected_dim: int,
+        name: str,
+    ) -> None:
+        if tensor is None:
+            raise ValueError(f"{name} is required, received None.")
+        if tensor.size(-1) != expected_dim:
+            raise ValueError(
+                f"{name} last dimension must be {expected_dim}, received "
+                f"{tensor.size(-1)}."
+            )
+
+    @staticmethod
+    def _validate_transformer_key_padding_mask_shape(
+        hidden: "Tensor",
+        key_padding_mask: "Tensor | None",
+        batch_first: bool | None,
+    ) -> None:
+        if key_padding_mask is None:
+            return
+        if hidden.dim() != 3:
+            expected_shape = (hidden.size(0),)
+        else:
+            batch_first_flag = _batch_first(hidden, batch_first)
+            batch_axis = 0 if batch_first_flag else 1
+            sequence_axis = 1 if batch_first_flag else 0
+            expected_shape = (
+                hidden.size(batch_axis),
+                hidden.size(sequence_axis),
+            )
+        if tuple(key_padding_mask.shape) != expected_shape:
+            raise RuntimeError(
+                f"key_padding_mask must have shape {expected_shape}, got "
+                f"{tuple(key_padding_mask.shape)}."
+            )
+
+    @staticmethod
+    def validate_recurrent_layout(
+        layout: TransformerLayout,
+        source: "Tensor | None",
+        target: "Tensor | None",
+    ) -> None:
+        context_axis = current_recurrent_batch_first()
+        for tokens, required_axis in (
+            (source, layout.source_context_axis),
+            (target, layout.target_context_axis),
+        ):
+            if (
+                required_axis is not None
+                and tokens is not None
+                and tokens.ndim == 3
+                and context_axis != required_axis
+            ):
+                raise ValueError(
+                    "The recurrent layout must match batch_first_flag across connected Transformer layers."
+                )
+
+    @staticmethod
+    def validate_expanded_memory_mask(mask: "Tensor", memory_length: int) -> None:
+        if mask.ndim < 2 or mask.size(-1) != memory_length:
+            raise ValueError(
+                "encoder_attention_mask columns must match the expanded encoder "
+                f"memory including generated tokens (expected {memory_length})."
+            )
