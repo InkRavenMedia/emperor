@@ -12,8 +12,8 @@ from unittest.mock import patch
 from tokenizers import Tokenizer
 from tokenizers.models import WordPiece
 
-from emperor.datasets.text.translation import Multi30kDeEn
-from emperor.datasets.text.translation._download import _download_file
+from emperor.datasets.text.translation import Multi30kDeEn, Multi30kEnDe
+from emperor.datasets.text.translation._download import download_file
 from emperor.datasets.text.translation._manifest import (
     BOS_ID,
     EOS_ID,
@@ -25,7 +25,7 @@ from emperor.datasets.text.translation._manifest import (
     VOCAB_SIZE,
     Multi30kFile,
 )
-from emperor.datasets.text.translation._tokenizer import _TokenizerSupport
+from emperor.datasets.text.translation._tokenizer import TokenizerSupport
 
 
 def _wordpiece_tokenizer(*, stable_special_ids: bool, size: int) -> Tokenizer:
@@ -86,7 +86,7 @@ class _WrongSizeMulti30k(Multi30kDeEn):
         return {token: index for index, token in enumerate(SPECIAL_TOKENS)}
 
 
-class _TokenizerHarness(_TokenizerSupport):
+class _TokenizerHarness(TokenizerSupport):
     pass
 
 
@@ -124,7 +124,7 @@ class TestDownloadEdges(unittest.TestCase):
                 "emperor.datasets.text.translation._download.urllib.request.urlopen",
                 side_effect=open_response,
             ):
-                _download_file("https://example.test/download.gz", destination)
+                download_file("https://example.test/download.gz", destination)
 
             self.assertEqual(destination.read_bytes(), response_bytes)
 
@@ -204,6 +204,55 @@ class TestDownloadEdges(unittest.TestCase):
 
 
 class TestAdapterEdges(unittest.TestCase):
+    def test_invalid_stage_precedes_all_cache_and_provider_work(self) -> None:
+        for cls in (Multi30kDeEn, Multi30kEnDe):
+            with (
+                self.subTest(adapter=cls.__name__),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                data = cls(root=root)
+                with (
+                    patch.object(data, "prepare_data") as prepare,
+                    self.assertRaisesRegex(
+                        ValueError, "Unsupported Multi30k setup stage"
+                    ),
+                ):
+                    data.setup("unsupported")
+                prepare.assert_not_called()
+                self.assertIsNone(data.tokenizer)
+                self.assertFalse(data.cache_dir.exists())
+
+    def test_default_and_prediction_stages_prepare_each_requested_split_once(
+        self,
+    ) -> None:
+        for cls in (Multi30kDeEn, Multi30kEnDe):
+            with (
+                self.subTest(adapter=cls.__name__),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                data = cls(root=root)
+                data.cache_dir.mkdir(parents=True)
+                _wordpiece_tokenizer(stable_special_ids=True, size=4).save(
+                    str(data.tokenizer_path)
+                )
+                requested = []
+
+                def pairs(split, requested=requested):
+                    requested.append(split)
+                    return [("eins", "one")]
+
+                with (
+                    patch.object(data, "prepare_data") as prepare,
+                    patch.object(data, "_read_pairs", side_effect=pairs),
+                ):
+                    data.setup()
+                    self.assertEqual(requested, ["train", "val", "test"])
+                    self.assertEqual(prepare.call_count, 1)
+                    self.assertEqual(len(data.test_dataloader()), 1)
+                    data.setup("predict")
+                    self.assertEqual(requested, ["train", "val", "test", "test"])
+                    self.assertEqual(prepare.call_count, 2)
+
     def test_constructor_stage_and_loader_guards_are_exact(self) -> None:
         with self.assertRaisesRegex(ValueError, "batch_size must be positive"):
             Multi30kDeEn(batch_size=0)
@@ -389,6 +438,15 @@ class TestTokenizerCacheEdges(unittest.TestCase):
             self.assertIn("[unused0]", vocabulary)
             self.assertIn("[unused1]", vocabulary)
             self.assertEqual(len(set(vocabulary)), VOCAB_SIZE)
+
+    def test_required_characters_can_fill_the_whole_vocabulary(self) -> None:
+        data = Multi30kDeEn()
+        data._training_text = lambda: iter(("ab",))
+        with patch("emperor.datasets.text.translation._tokenizer.VOCAB_SIZE", 8):
+            vocabulary = data._deterministic_wordpiece_vocabulary(
+                _IdentityNormalizer(), _WholeTextPreTokenizer()
+            )
+        self.assertEqual(list(vocabulary), [*SPECIAL_TOKENS, "##a", "##b", "a", "b"])
 
     def test_candidate_vocabulary_stops_exactly_at_configured_size(self) -> None:
         alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
