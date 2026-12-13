@@ -3,52 +3,24 @@ from unittest.mock import call, patch
 
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
-from torchtext.data.utils import get_tokenizer
 
+from emperor.datasets._vocabulary import basic_english_tokenizer, build_vocabulary
 from emperor.datasets.text.question_answering._adapter import (
+    QuestionAnsweringAdapter,
+    SQuADv1Dataset,
+    SQuADv2Dataset,
     _QuestionAnswerEncoder,
-    _QuestionAnsweringAdapter,
-    _SQuADv1Dataset,
-    _SQuADv2Dataset,
 )
-from emperor.datasets.text.question_answering._answer_spans import _AnswerSpanAligner
+from emperor.datasets.text.question_answering._answer_spans import AnswerSpanAligner
 from emperor.datasets.text.question_answering._squad_v1 import SQuADv1
 from emperor.datasets.text.question_answering._squad_v2 import SQuADv2
 
 
-class _Vocabulary:
-    def __init__(self, token_sequences) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = ["<unk>", "<pad>", *sorted(tokens)]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def lookup_token(self, index: int) -> str:
-        return self._tokens[index]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    del specials
-    return _Vocabulary(token_sequences)
-
-
 class SQuADDatasetTestCase(unittest.TestCase):
-    dataset_type = _SQuADv1Dataset
+    dataset_type = SQuADv1Dataset
 
     def setUp(self) -> None:
-        self.tokenizer = get_tokenizer("basic_english")
+        self.tokenizer = basic_english_tokenizer()
 
     def sample(
         self,
@@ -79,7 +51,7 @@ class SQuADDatasetTestCase(unittest.TestCase):
             for sample in samples
             for text in (str(sample["context"]), str(sample["question"]))
         )
-        vocab = _Vocabulary(token_sequences)
+        vocab = build_vocabulary(token_sequences, specials=("<unk>", "<pad>"))
         return self.dataset_type(
             samples,
             _QuestionAnswerEncoder(
@@ -88,7 +60,7 @@ class SQuADDatasetTestCase(unittest.TestCase):
                 context_length,
                 question_length,
             ),
-            _AnswerSpanAligner(self.tokenizer, context_length),
+            AnswerSpanAligner(self.tokenizer, context_length),
         )
 
     def assert_span(
@@ -224,7 +196,7 @@ class TestSQuADv1Dataset(SQuADDatasetTestCase):
 
 
 class TestSQuADv2Dataset(SQuADDatasetTestCase):
-    dataset_type = _SQuADv2Dataset
+    dataset_type = SQuADv2Dataset
 
     def test_answerable_example_uses_character_anchored_token_span(self) -> None:
         context = "Before: answer, after."
@@ -274,7 +246,7 @@ class TestSQuADv2Dataset(SQuADDatasetTestCase):
 
 class TestAnswerSpanRejections(unittest.TestCase):
     def setUp(self) -> None:
-        self.aligner = _AnswerSpanAligner(lambda text: text.split(), context_length=8)
+        self.aligner = AnswerSpanAligner(lambda text: text.split(), context_length=8)
 
     def test_mismatched_answer_arrays_raise_the_owned_error(self) -> None:
         with self.assertRaisesRegex(
@@ -325,8 +297,8 @@ class TestAnswerSpanRejections(unittest.TestCase):
 
 class TestQuestionAnsweringAdapter(unittest.TestCase):
     cases = (
-        (SQuADv1, "squad", _SQuADv1Dataset),
-        (SQuADv2, "squad_v2", _SQuADv2Dataset),
+        (SQuADv1, "squad", SQuADv1Dataset),
+        (SQuADv2, "squad_v2", SQuADv2Dataset),
     )
 
     def sample(self, context: str, answer: str) -> dict[str, object]:
@@ -342,7 +314,7 @@ class TestQuestionAnsweringAdapter(unittest.TestCase):
     def test_leaves_declare_only_source_and_answer_policy_variation(self) -> None:
         for dataset_type, source_name, item_dataset_type in self.cases:
             with self.subTest(dataset=dataset_type.__name__):
-                self.assertTrue(issubclass(dataset_type, _QuestionAnsweringAdapter))
+                self.assertTrue(issubclass(dataset_type, QuestionAnsweringAdapter))
                 self.assertEqual(dataset_type._source_name, source_name)
                 self.assertIs(dataset_type._item_dataset_type, item_dataset_type)
 
@@ -367,17 +339,7 @@ class TestQuestionAnsweringAdapter(unittest.TestCase):
                     context_length=4,
                     question_length=4,
                 )
-                with (
-                    patch(
-                        "emperor.datasets.text.question_answering._adapter.load_dataset",
-                        side_effect=source,
-                    ) as load_dataset,
-                    patch(
-                        "emperor.datasets.text.question_answering._adapter."
-                        "build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch("datasets.load_dataset", side_effect=source) as load_dataset:
                     dataset.prepare_data()
                     dataset.setup("fit")
 
@@ -404,7 +366,7 @@ class TestQuestionAnsweringAdapter(unittest.TestCase):
                     dataset.val_dataloader().sampler, SequentialSampler
                 )
                 self.assertTrue(dataset.train_dataloader().drop_last)
-                self.assertTrue(dataset.val_dataloader().drop_last)
+                self.assertFalse(dataset.val_dataloader().drop_last)
 
     def test_fresh_validation_preserves_validation_owned_vocabulary(self) -> None:
         validation_samples = [self.sample("validation answer", "answer")]
@@ -412,17 +374,9 @@ class TestQuestionAnsweringAdapter(unittest.TestCase):
         for dataset_type, source_name, _ in self.cases:
             with self.subTest(dataset=dataset_type.__name__):
                 dataset = dataset_type(context_length=4, question_length=4)
-                with (
-                    patch(
-                        "emperor.datasets.text.question_answering._adapter.load_dataset",
-                        return_value=validation_samples,
-                    ) as load_dataset,
-                    patch(
-                        "emperor.datasets.text.question_answering._adapter."
-                        "build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch(
+                    "datasets.load_dataset", return_value=validation_samples
+                ) as load_dataset:
                     dataset.setup("validate")
 
                 load_dataset.assert_called_once_with(

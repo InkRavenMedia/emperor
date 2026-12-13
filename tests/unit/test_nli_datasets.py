@@ -14,44 +14,18 @@ from emperor.datasets.text.nli._snli import SNLI
 @dataclass(frozen=True)
 class _NLICase:
     dataset_type: type
-    module_name: str
     source_name: str
     validation_split: str
 
 
 _CASES = (
-    _NLICase(SNLI, "emperor.datasets.text.nli._snli", "snli", "validation"),
+    _NLICase(SNLI, "snli", "validation"),
     _NLICase(
         MultiNLI,
-        "emperor.datasets.text.nli._multi_nli",
         "multi_nli",
         "validation_matched",
     ),
 )
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
 
 
 class _NLISource:
@@ -79,19 +53,25 @@ class _NLISource:
 
 
 class NLIDatasetTests(unittest.TestCase):
+    def test_unlabelled_words_contribute_to_vocab_and_invalid_labels_raise(
+        self,
+    ) -> None:
+        source = _NLISource(_CASES[0])
+        source.validation[0]["label"] = 3
+        data = SNLI()
+        with patch("datasets.load_dataset", side_effect=source):
+            data.setup("fit")
+        self.assertNotEqual(data.vocab["ignored"], data.vocab["<unk>"])
+        with self.assertRaises(KeyError):
+            data.val[0]
+
     def test_prepare_fit_filters_unlabelled_samples_and_preserves_batches(self) -> None:
         for case in _CASES:
             with self.subTest(dataset=case.dataset_type.__name__):
                 source = _NLISource(case)
                 dataset = case.dataset_type(batch_size=1, sequence_length=4)
                 dataset.num_workers = 0
-                with (
-                    patch(f"{case.module_name}.load_dataset", side_effect=source),
-                    patch(
-                        f"{case.module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch("datasets.load_dataset", side_effect=source):
                     dataset.prepare_data()
                     dataset.setup("fit")
 
@@ -113,7 +93,9 @@ class NLIDatasetTests(unittest.TestCase):
                 self.assertEqual(hypothesis.dtype, torch.long)
                 self.assertEqual(label.dtype, torch.long)
                 self.assertEqual(label.item(), 0)
-                self.assertEqual(dataset.resolved_metadata.vocab_size, len(dataset.vocab))
+                self.assertEqual(
+                    dataset.resolved_metadata.vocab_size, len(dataset.vocab)
+                )
                 self.assertEqual(dataset.resolved_metadata.num_classes, 3)
                 self.assertIsInstance(dataset.train_dataloader().sampler, RandomSampler)
                 self.assertIsInstance(
@@ -131,13 +113,7 @@ class NLIDatasetTests(unittest.TestCase):
                 source = _NLISource(case)
                 dataset = case.dataset_type(batch_size=1, sequence_length=3)
                 dataset.num_workers = 0
-                with (
-                    patch(f"{case.module_name}.load_dataset", side_effect=source),
-                    patch(
-                        f"{case.module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch("datasets.load_dataset", side_effect=source):
                     dataset.setup("validate")
 
                 self.assertEqual(
@@ -148,7 +124,7 @@ class NLIDatasetTests(unittest.TestCase):
 
                 with (
                     patch(
-                        f"{case.module_name}.load_dataset",
+                        "datasets.load_dataset",
                         side_effect=RuntimeError("unavailable"),
                     ),
                     self.assertRaisesRegex(RuntimeError, "unavailable"),

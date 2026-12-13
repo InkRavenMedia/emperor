@@ -14,7 +14,6 @@ from emperor.datasets.text.summarization._xsum import XSum
 @dataclass(frozen=True)
 class _SummarizationCase:
     dataset_type: type
-    module_name: str
     source_args: tuple[str, ...]
     input_field: str
     target_field: str
@@ -24,7 +23,6 @@ class _SummarizationCase:
 _CASES = (
     _SummarizationCase(
         CnnDailyMail,
-        "emperor.datasets.text.summarization._cnn_dailymail",
         ("cnn_dailymail", "3.0.0"),
         "article",
         "highlights",
@@ -32,45 +30,12 @@ _CASES = (
     ),
     _SummarizationCase(
         XSum,
-        "emperor.datasets.text.summarization._xsum",
         ("xsum",),
         "document",
         "summary",
         {"document_length": 6, "summary_length": 5},
     ),
 )
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials, max_tokens=None) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        ordered = [*specials, *sorted(tokens.difference(specials))]
-        self._tokens = ordered[:max_tokens] if max_tokens is not None else ordered
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def lookup_token(self, index: int) -> str:
-        return self._tokens[index]
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials, max_tokens=None):
-    return _Vocabulary(
-        token_sequences,
-        specials=specials,
-        max_tokens=max_tokens,
-    )
 
 
 class _SummarizationSource:
@@ -93,19 +58,17 @@ class _SummarizationSource:
 
 
 class SummarizationDatasetTests(unittest.TestCase):
+    def test_decoding_requires_a_resolved_vocabulary(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "setup"):
+            XSum()._text_labels([0])
+
     def test_prepare_fit_encodes_boundaries_and_preserves_loader_contract(self) -> None:
         for case in _CASES:
             with self.subTest(dataset=case.dataset_type.__name__):
                 source = _SummarizationSource(case)
                 dataset = case.dataset_type(batch_size=1, **case.length_arguments)
                 dataset.num_workers = 0
-                with (
-                    patch(f"{case.module_name}.load_dataset", side_effect=source),
-                    patch(
-                        f"{case.module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch("datasets.load_dataset", side_effect=source):
                     dataset.prepare_data()
                     dataset.setup("fit")
 
@@ -123,13 +86,19 @@ class SummarizationDatasetTests(unittest.TestCase):
                 self.assertEqual(target_ids.shape, torch.Size([5]))
                 self.assertEqual(source_ids.dtype, torch.long)
                 self.assertEqual(target_ids.dtype, torch.long)
-                self.assertEqual(dataset._text_labels(source_ids[:2]), ["<bos>", "alpha"])
+                self.assertEqual(
+                    dataset._text_labels(source_ids[:2]), ["<bos>", "alpha"]
+                )
                 self.assertEqual(
                     dataset._text_labels(target_ids[:3]),
                     ["<bos>", "short", "alpha"],
                 )
-                self.assertEqual(dataset._text_labels(source_ids[4:]), ["<eos>", "<pad>"])
-                self.assertEqual(dataset.resolved_metadata.vocab_size, len(dataset.vocab))
+                self.assertEqual(
+                    dataset._text_labels(source_ids[4:]), ["<eos>", "<pad>"]
+                )
+                self.assertEqual(
+                    dataset.resolved_metadata.vocab_size, len(dataset.vocab)
+                )
                 self.assertEqual(
                     dataset.resolved_metadata.num_classes,
                     len(dataset.vocab),
@@ -146,13 +115,7 @@ class SummarizationDatasetTests(unittest.TestCase):
                 source = _SummarizationSource(case)
                 dataset = case.dataset_type(batch_size=1, **case.length_arguments)
                 dataset.num_workers = 0
-                with (
-                    patch(f"{case.module_name}.load_dataset", side_effect=source),
-                    patch(
-                        f"{case.module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch("datasets.load_dataset", side_effect=source):
                     dataset.setup("validate")
 
                 self.assertEqual(source.calls, [(case.source_args, "validation")])
@@ -160,7 +123,7 @@ class SummarizationDatasetTests(unittest.TestCase):
 
                 with (
                     patch(
-                        f"{case.module_name}.load_dataset",
+                        "datasets.load_dataset",
                         side_effect=RuntimeError("unavailable"),
                     ),
                     self.assertRaisesRegex(RuntimeError, "unavailable"),
