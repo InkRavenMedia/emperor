@@ -12,6 +12,21 @@ def _sample(tokens: list[str], tags: list[int]) -> dict[str, list]:
 
 
 class TestCoNLLLifecycle(unittest.TestCase):
+    def test_validation_retains_partial_batches_including_short_splits(self) -> None:
+        training = [_sample(["word"], [1])]
+        for count, sizes in [(0, []), (3, [3]), (5, [4, 1])]:
+            with self.subTest(count=count):
+                data = CoNLL2003(batch_size=4)
+                data.num_workers = 0
+                with patch(
+                    "datasets.load_dataset",
+                    side_effect=[training, training * count],
+                ):
+                    data.setup("validate")
+                self.assertEqual(
+                    [len(tokens) for tokens, _ in data.val_dataloader()], sizes
+                )
+
     def test_prepare_fit_samples_loaders_and_labels_are_literal(self) -> None:
         train_samples = [
             _sample(["zebra", "apple", "middle", "tail"], [1]),
@@ -26,7 +41,7 @@ class TestCoNLLLifecycle(unittest.TestCase):
         data = CoNLL2003(batch_size=1, sequence_length=3)
         data.num_workers = 0
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=source,
         ) as load_dataset:
             data.prepare_data()
@@ -56,7 +71,7 @@ class TestCoNLLLifecycle(unittest.TestCase):
         self.assertIsInstance(training_loader.sampler, RandomSampler)
         self.assertIsInstance(validation_loader.sampler, SequentialSampler)
         self.assertTrue(training_loader.drop_last)
-        self.assertTrue(validation_loader.drop_last)
+        self.assertFalse(validation_loader.drop_last)
         self.assertEqual(data._text_labels([0, 8]), ["O", "I-MISC"])
         with self.assertRaises(IndexError):
             CoNLL2003()._text_labels([9])
@@ -94,7 +109,7 @@ class TestCoNLLLifecycle(unittest.TestCase):
 
         with (
             patch(
-                "emperor.datasets.text.ner._conll2003.load_dataset",
+                "datasets.load_dataset",
                 side_effect=source,
             ),
             self.assertRaisesRegex(RuntimeError, "validation unavailable"),

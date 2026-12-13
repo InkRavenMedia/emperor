@@ -1,19 +1,21 @@
 from collections.abc import Sequence
+from typing import TypedDict
 
 
-class _NERSchema:
+class NERSample(TypedDict):
+    tokens: list[str]
+    ner_tags: list[int]
+
+
+class NERSchema:
     _PAD_TOKEN = "<pad>"
     _UNKNOWN_TOKEN = "<unk>"
     _PAD_INDEX = 0
     _UNKNOWN_INDEX = 1
 
-    def __init__(self, training_samples: Sequence[dict]) -> None:
+    def __init__(self, training_samples: Sequence[NERSample]) -> None:
         vocabulary = sorted(
-            {
-                token
-                for sample in training_samples
-                for token in sample["tokens"]
-            }
+            {token for sample in training_samples for token in sample["tokens"]}
         )
         self._tokens = (self._PAD_TOKEN, self._UNKNOWN_TOKEN, *vocabulary)
         self._token_to_index = {
