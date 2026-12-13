@@ -1,5 +1,4 @@
 import math
-from dataclasses import fields
 from typing import cast
 
 import torch
@@ -11,6 +10,7 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.embedding.hierarchical import END_OF_DOCUMENT, END_OF_TOKEN, OUTPUT_SYMBOLS
+from emperor.embedding.hierarchical._config_tree import ByteConfigTree
 from emperor.experts import (
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
@@ -24,15 +24,6 @@ from ._records import (
 )
 
 _INTEGER_DTYPES = {torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64}
-
-
-def _config_items(config, path):
-    if isinstance(config, ConfigBase):
-        yield path, config
-        for field in fields(config):
-            yield from _config_items(
-                getattr(config, field.name), f"{path}.{field.name}"
-            )
 
 
 class HierarchicalByteGenerationValidator:
@@ -142,12 +133,12 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
         return cls._resolve_decoder(cfg)
 
     @classmethod
-    def _resolve_positions(cls, cfg):
+    def _resolve_positions(cls, cfg: HierarchicalByteDecoderConfig) -> None:
         position = cfg.byte_position_config
         if position is None:
             attentions = [
                 child
-                for _, child in _config_items(cfg.decoder_config, "decoder")
+                for _, child in ByteConfigTree(cfg.decoder_config, "decoder").items()
                 if hasattr(child, "batch_first_flag")
             ]
             if attentions and all(
@@ -173,7 +164,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
         cls._positive_integer(
             position.num_embeddings, "byte_position_config.num_embeddings"
         )
-        if position.num_embeddings < cfg.max_token_bytes + 1:
+        if cast(int, position.num_embeddings) < cast(int, cfg.max_token_bytes) + 1:
             raise ValueError(
                 "byte_position_config.num_embeddings must cover max_token_bytes + 1"
             )
@@ -183,7 +174,13 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             )
 
     @classmethod
-    def _resolve_projection(cls, projection, input_dim, output_dim, path):
+    def _resolve_projection(
+        cls,
+        projection: object,
+        input_dim: int | None,
+        output_dim: int | None,
+        path: str,
+    ) -> None:
         if not isinstance(
             projection,
             (
@@ -196,7 +193,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             raise TypeError(
                 f"{path} must build a LayerState model; wrap tensor layers in LayerConfig"
             )
-        for child_path, child in _config_items(projection, path):
+        for child_path, child in ByteConfigTree(projection, path).items():
             if isinstance(child, SoftMixtureOfExpertsConfig):
                 raise ValueError(
                     f"{child_path} cannot use Soft MoE on independent projection rows."
@@ -227,7 +224,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             decoder_config, cfg
         )
         batch_bounds = []
-        for config_path, child_config in _config_items(cfg, "hierarchical"):
+        for config_path, child_config in ByteConfigTree(cfg, "hierarchical").items():
             if not hasattr(child_config, "batch_first_flag"):
                 continue
             batch_bound = cls._resolve_byte_attention(
@@ -264,11 +261,13 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             cls._dimension(decoder_stack, "hidden_dim", byte_embedding_dim, stack_path)
 
     @classmethod
-    def _resolve_decoder_attention_paths(cls, decoder_config, cfg):
-        allowed_attention_paths = set()
-        for config_path, child_config in _config_items(
+    def _resolve_decoder_attention_paths(
+        cls, decoder_config: object, cfg: HierarchicalByteDecoderConfig
+    ) -> set[str]:
+        allowed_attention_paths: set[str] = set()
+        for config_path, child_config in ByteConfigTree(
             decoder_config, "decoder_config"
-        ):
+        ).items():
             if hasattr(child_config, "self_attention_config") and hasattr(
                 child_config, "feed_forward_config"
             ):
@@ -308,8 +307,8 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
         return attention_config.batch_size
 
     @staticmethod
-    def _validate_independence(cfg):
-        for path, child in _config_items(cfg, "hierarchical"):
+    def _validate_independence(cfg: HierarchicalByteDecoderConfig) -> None:
+        for path, child in ByteConfigTree(cfg, "hierarchical").items():
             for name in (
                 "memory_config",
                 "shared_memory_config",

@@ -16,7 +16,7 @@ from emperor.transformer._state import (
     TransformerEncoderLayerState,
 )
 from emperor.transformer._topology import StackConfig
-from emperor.transformer._validation import TransformerValidator, validate_config_family
+from emperor.transformer._validation import TransformerValidator
 
 if TYPE_CHECKING:
     from emperor.layers import LayerState
@@ -31,7 +31,7 @@ class Transformer(Module):
         overrides: TransformerConfig | None = None,
     ) -> None:
         super().__init__()
-        validate_config_family(cfg, overrides, TransformerConfig)
+        self.VALIDATOR.validate_config_family(cfg, overrides, TransformerConfig)
         self.cfg = self._override_config(cfg, overrides)
         self.__layout = self.VALIDATOR.validate_transformer(self)
 

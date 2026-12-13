@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
+from emperor.neuron._cluster.birth import NeuronBirth
 from emperor.neuron._cluster.checkpointing import ClusterCheckpointDelegate
 
 
@@ -146,6 +147,21 @@ class TestNeuronCheckpointTopologyReconciliation(unittest.TestCase):
             ("neuron_2_1_1", "neuron_1_1_1"),
         )
         self.assertIs(target.cluster["neuron_1_1_1"], existing_entry_neuron)
+
+    def test_nested_initialization_restores_each_rng_stream_after_failure(self) -> None:
+        original = torch.random.get_rng_state().clone()
+        with NeuronBirth.isolated_initialization(191):
+            expected = torch.rand(4)
+            outer = torch.random.get_rng_state().clone()
+            with self.assertRaisesRegex(RuntimeError, "birth failed"):
+                with NeuronBirth.isolated_initialization(191):
+                    torch.testing.assert_close(torch.rand(4), expected)
+                    raise RuntimeError("birth failed")
+            torch.testing.assert_close(torch.random.get_rng_state(), outer)
+            with NeuronBirth.isolated_initialization(191):
+                torch.testing.assert_close(torch.rand(4), expected)
+            torch.testing.assert_close(torch.random.get_rng_state(), outer)
+        torch.testing.assert_close(torch.random.get_rng_state(), original)
 
     def test_rebuilding_missing_neurons_preserves_the_rng_stream(self) -> None:
         source = _CheckpointCluster(("neuron_1_1_1", "neuron_2_1_1"))

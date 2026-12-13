@@ -12,10 +12,11 @@ from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
 from emperor.experts import (
     DenseMixtureOfExpertsConfig,
     SoftMixtureOfExpertsConfig,
+    SoftMoERouterConfig,
     SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._routing.soft import SoftMoERouter
-from emperor.linears import LinearLayerConfig
+from emperor.layers import Layer, LayerStack
+from emperor.linears import LinearAbstract, LinearLayerConfig
 from emperor.memory import AttentionDynamicMemoryConfig, DynamicMemoryConfig
 from emperor.sampler import RouterConfig
 from emperor.transformer import FeedForward
@@ -31,6 +32,8 @@ from tests.model_packages.test_mlp_mixer_source_memory import (
     configuration as mixer_configuration,
 )
 from tests.unit.test_expert_soft_moe import scoring_config
+
+SOFT_ROUTER_TYPE = SoftMoERouterConfig().registry_owner()
 
 VARIANTS = ("linear", "linear_adaptive", "expert_linear", "expert_linear_adaptive")
 PACKAGES = tuple(
@@ -178,15 +181,19 @@ def test_soft_feed_forward_and_memory_work_together_in_every_family(name):
         )
     logits.square().mean().backward()
     for feed_forward in feed_forwards:
-        routers = [m for m in feed_forward.modules() if isinstance(m, SoftMoERouter)]
+        routers = [m for m in feed_forward.modules() if isinstance(m, SOFT_ROUTER_TYPE)]
         assert routers
         for router in routers:
             expected_linear_config = LinearLayerConfig
             if name.endswith("adaptive"):
                 expected_linear_config = AdaptiveLinearLayerConfig
+            scoring = router.get_submodule("router.model")
+            assert isinstance(scoring, LayerStack)
             assert all(
-                type(layer.model.cfg) is expected_linear_config
-                for layer in router.router.model.layers
+                isinstance(layer, Layer)
+                and isinstance(layer.model, LinearAbstract)
+                and type(layer.model.cfg) is expected_linear_config
+                for layer in scoring.layers
             )
             assert any(
                 p.grad is not None
@@ -226,15 +233,19 @@ def test_mixer_soft_token_experts_keep_samples_separate_with_memory(
     changed[1] += 20
     torch.testing.assert_close(run_model(model, name, changed)[0][0], logits[0])
     logits.square().sum().backward()
-    routers = [m for m in model.modules() if isinstance(m, SoftMoERouter)]
+    routers = [m for m in model.modules() if isinstance(m, SOFT_ROUTER_TYPE)]
     assert routers
     for router in routers:
         expected_linear_config = LinearLayerConfig
         if variant.endswith("adaptive"):
             expected_linear_config = AdaptiveLinearLayerConfig
+        scoring = router.get_submodule("router.model")
+        assert isinstance(scoring, LayerStack)
         assert all(
-            type(layer.model.cfg) is expected_linear_config
-            for layer in router.router.model.layers
+            isinstance(layer, Layer)
+            and isinstance(layer.model, LinearAbstract)
+            and type(layer.model.cfg) is expected_linear_config
+            for layer in scoring.layers
         )
         assert any(
             p.grad is not None and p.grad.abs().sum() > 0 for p in router.parameters()

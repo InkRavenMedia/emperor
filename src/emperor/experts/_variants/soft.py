@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 import torch
 from torch import Tensor
 
-from emperor._validation import _adaptive_grouping_configs
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.experts._base import MixtureOfExperts
 from emperor.experts._config import SoftMixtureOfExpertsConfig
 from emperor.experts._layers.experts import Experts
@@ -32,9 +32,9 @@ class SoftExperts(Experts):
         config = cast(SoftMixtureOfExpertsConfig, self.cfg)
         expert_stack = deepcopy(cast(LayerStackConfig, config.expert_model_config))
         # A slot group spans one expert's slots in a single sequence.
-        for _, child in _adaptive_grouping_configs(
+        for _, child in AdaptiveGroupingTraversal(
             expert_stack, root="SoftMoE.expert_slots"
-        ):
+        ).configs():
             augmentation = cast("AdaptiveParameterAugmentationConfig", child)
             grouping = cast("SumGroupingConfig", augmentation.grouping_config)
             augmentation.grouping_config = replace(

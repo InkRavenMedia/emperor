@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
 
 import torch
 from lightning.pytorch.callbacks import Callback
@@ -11,13 +12,29 @@ from emperor.monitoring import (
     MonitorTensorHistory,
 )
 
-from .bank_diagnostics import _collect_bank_metrics, _WeightBankDiagnosticFacts
+from .bank_diagnostics import WeightBankDiagnosticFacts
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
     from torch import Tensor
     from torch.nn import Module
     from torch.utils.hooks import RemovableHandle
+
+
+@dataclass(frozen=True)
+class BankLogitsCapture:
+    module_name: str
+    latest: dict[str, Tensor]
+
+    def __call__(
+        self,
+        _generator: Module,
+        _inputs: tuple[object, ...],
+        output: object,
+    ) -> None:
+        logits = output if torch.is_tensor(output) else getattr(output, "hidden", None)
+        if torch.is_tensor(logits):
+            self.latest[self.module_name] = logits.detach()
 
 
 class WeightBankUtilizationMonitorCallback(Callback):
@@ -48,7 +65,16 @@ class WeightBankUtilizationMonitorCallback(Callback):
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.__cleanup()
-        for module_name, bank_module in pl_module.named_modules():
+        try:
+            self.__observe_banks(pl_module)
+        except BaseException:
+            self.__cleanup()
+            raise
+
+    def __observe_banks(self, pl_module: LightningModule) -> None:
+        for module_name, bank_module in cast(
+            "Iterator[tuple[str, Module]]", pl_module.named_modules()
+        ):
             if not self.__is_weighted_bank_module(bank_module):
                 continue
             self._bank_modules.append((module_name, bank_module))
@@ -58,7 +84,7 @@ class WeightBankUtilizationMonitorCallback(Callback):
             generator_model = bank_module.model
             self._hooks.append(
                 generator_model.register_forward_hook(
-                    self.__make_bank_logits_capture_hook(module_name)
+                    BankLogitsCapture(module_name, self._last_bank_logits)
                 )
             )
 
@@ -88,28 +114,6 @@ class WeightBankUtilizationMonitorCallback(Callback):
             ),
         )
 
-    def __make_bank_logits_capture_hook(
-        self,
-        module_name: str,
-    ) -> Callable[[Module, tuple[object, ...], object], None]:
-        def capture_bank_logits(
-            _generator: Module,
-            _inputs: tuple[object, ...],
-            output: object,
-        ) -> None:
-            bank_logits = self.__extract_bank_logits(output)
-            if bank_logits is not None:
-                self._last_bank_logits[module_name] = bank_logits.detach()
-
-        return capture_bank_logits
-
-    @staticmethod
-    def __extract_bank_logits(output: object) -> Tensor | None:
-        if torch.is_tensor(output):
-            return output
-        hidden = getattr(output, "hidden", None)
-        return hidden if torch.is_tensor(hidden) else None
-
     def on_train_batch_end(
         self,
         trainer: Trainer,
@@ -125,7 +129,7 @@ class WeightBankUtilizationMonitorCallback(Callback):
             bank_logits = self._last_bank_logits.pop(module_name, None)
             if bank_logits is None or bank_logits.numel() == 0:
                 continue
-            diagnostic_facts = _collect_bank_metrics(
+            diagnostic_facts = WeightBankDiagnosticFacts.collect(
                 bank_module,
                 bank_logits,
                 dead_slot_utilization_floor=self.DEAD_SLOT_UTILIZATION_FLOOR,
@@ -143,7 +147,7 @@ class WeightBankUtilizationMonitorCallback(Callback):
         self,
         pl_module: LightningModule,
         module_name: str,
-        diagnostic_facts: _WeightBankDiagnosticFacts,
+        diagnostic_facts: WeightBankDiagnosticFacts,
     ) -> None:
         metric_prefix = f"{module_name}/bank"
         for metric in diagnostic_facts.scalars:

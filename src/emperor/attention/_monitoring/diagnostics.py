@@ -56,6 +56,26 @@ class AttentionDiagnosticMetrics:
 class AttentionMonitorAdapter:
     """Capture and canonicalize standard attention weights."""
 
+    @staticmethod
+    def for_module(
+        attention_module: Module,
+    ) -> AttentionMonitorAdapter:
+        from emperor.attention._ops.processing import MaskedAttentionProcessor
+        from emperor.attention._variants.mixture.processing import (
+            MixtureOfAttentionHeadsProcessor,
+        )
+
+        processor = getattr(attention_module, "processor", None)
+        if isinstance(processor, MixtureOfAttentionHeadsProcessor):
+            from emperor.attention._variants.mixture.monitoring import (
+                MixtureAttentionMonitorAdapter,
+            )
+
+            return MixtureAttentionMonitorAdapter()
+        if isinstance(processor, MaskedAttentionProcessor):
+            return _EXACT_ATTENTION_MONITOR_ADAPTER
+        return _DEFAULT_ATTENTION_MONITOR_ADAPTER
+
     @property
     def raw_attention_logit_method_name(self) -> str | None:
         return None
@@ -106,26 +126,6 @@ class ExactAttentionMonitorAdapter(AttentionMonitorAdapter):
 
 _DEFAULT_ATTENTION_MONITOR_ADAPTER = AttentionMonitorAdapter()
 _EXACT_ATTENTION_MONITOR_ADAPTER = ExactAttentionMonitorAdapter()
-
-
-def resolve_attention_monitor_adapter(
-    attention_module: Module,
-) -> AttentionMonitorAdapter:
-    from emperor.attention._ops.processing import MaskedAttentionProcessor
-    from emperor.attention._variants.mixture.processing import (
-        MixtureOfAttentionHeadsProcessor,
-    )
-
-    processor = getattr(attention_module, "processor", None)
-    if isinstance(processor, MixtureOfAttentionHeadsProcessor):
-        from emperor.attention._variants.mixture.monitoring import (
-            MixtureAttentionMonitorAdapter,
-        )
-
-        return MixtureAttentionMonitorAdapter()
-    if isinstance(processor, MaskedAttentionProcessor):
-        return _EXACT_ATTENTION_MONITOR_ADAPTER
-    return _DEFAULT_ATTENTION_MONITOR_ADAPTER
 
 
 class AttentionDiagnostics:

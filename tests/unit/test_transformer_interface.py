@@ -24,7 +24,7 @@ TRANSFORMER_EXPORTS = (
     "TransformerEncoderBlockLayerConfig",
     "TransformerDecoderBlockLayerConfig",
     "TransformerDecoderLayerConfig",
-    "build_soft_moe_stack",
+    "SoftMoEStackBuilder",
     "FeedForward",
     "FeedForwardConfig",
     "SwiGLUFeedForward",
@@ -83,7 +83,7 @@ class TestTransformerInterface(unittest.TestCase):
             "FeedForwardConfig": "emperor.transformer._feed_forward.config",
             "SwiGLUFeedForward": "emperor.transformer._feed_forward.variants.swiglu",
             "SwiGLUFeedForwardConfig": "emperor.transformer._feed_forward.config",
-            "build_soft_moe_stack": "emperor.transformer._feed_forward.soft_moe",
+            "SoftMoEStackBuilder": "emperor.transformer._feed_forward.soft_moe",
         }
         for name, module_name in expected_modules.items():
             with self.subTest(name=name):

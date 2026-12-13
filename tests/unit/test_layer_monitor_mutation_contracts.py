@@ -1,5 +1,6 @@
 import math
 import unittest
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import torch
@@ -22,6 +23,9 @@ from emperor.layers import (
     RecurrentLayerMonitorCallback,
     ResidualConfig,
 )
+from emperor.layers._composition.recurrent.variants.standard.step import (
+    StandardRecurrentStep,
+)
 from emperor.layers._monitoring.diagnostics import (
     _LayerActivationTrackingContext,
     _LayerDropoutTrackingContext,
@@ -34,7 +38,11 @@ from emperor.layers._monitoring.diagnostics import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.monitoring import MonitorEmissionPolicy, MonitorTensorHistory
-from support.monitor import CaptureLightningModule, TrainerStub
+from support.monitor import (
+    CaptureLightningModule,
+    RecordingLightningModule,
+    TrainerStub,
+)
 
 ACTIVATION_METHOD_NAME = "_LayerPostprocessingDelegate__maybe_apply_activation"
 
@@ -339,6 +347,15 @@ class TestLayerMonitorMutationContracts(unittest.TestCase):
                 norm=LayerNormPositionOptions.BEFORE,
             )
         )
+        malformed_paths = (
+            "pipeline.postprocessing.dropout",
+            "pipeline.normalization.module",
+        )
+        for path in malformed_paths:
+            # Pooling with indices returns a tuple for a legitimate tensor input.
+            layer.set_submodule(
+                path, torch.nn.MaxPool1d(1, return_indices=True), strict=True
+            )
         module = CaptureLightningModule(layer=layer)
         callback = LayerControllerMonitorCallback(log_every_n_steps=1)
         callback.on_fit_start(TrainerStub(), module)
@@ -390,17 +407,10 @@ class TestLayerMonitorMutationContracts(unittest.TestCase):
         self.assertIs(mixed_output, mixed_state)
         torch.testing.assert_close(mixed_output.hidden, current + previous)
 
-        dropout_hook = callback._LayerControllerMonitorCallback__make_dropout_hook(
-            "malformed",
-            module,
-        )
-        norm_hook = callback._LayerControllerMonitorCallback__make_layer_norm_hook(
-            "malformed",
-            module,
-        )
         before = list(module.logged)
-        dropout_hook(torch.nn.Identity(), (torch.ones(2),), object())
-        norm_hook(torch.nn.Identity(), (torch.ones(2),), object())
+        for path in malformed_paths:
+            output = layer.get_submodule(path)(torch.ones(1, 2))
+            self.assertIsInstance(output, tuple)
         self.assertEqual(module.logged, before)
 
         callback.on_fit_end(TrainerStub(), module)
@@ -608,6 +618,66 @@ class TestLayerMonitorMutationContracts(unittest.TestCase):
             ["meta", "meta"],
         )
 
+    def test_nested_recurrent_forward_restores_the_parent_observation(self) -> None:
+        recurrent = _recurrent(max_steps=2)
+        module = RecordingLightningModule(recurrent=recurrent)
+        trainer = module.trainer
+        callback = RecurrentLayerMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(trainer, module)
+        self.addCleanup(callback.on_fit_end, trainer, module)
+
+        def run_inner(_block: torch.nn.Module, _inputs: tuple[object, ...]) -> None:
+            reentry.remove()
+            recurrent(LayerState(hidden=torch.ones(3, 2)))
+
+        block = recurrent.get_submodule("step.block_model")
+        with block.register_forward_pre_hook(run_inner) as reentry:
+            recurrent(LayerState(hidden=torch.ones(1, 2)))
+
+        step_counts = [
+            int(value)
+            for name, value in module.logged
+            if name == "recurrent/recurrent/actual_steps"
+        ]
+        self.assertEqual(step_counts, [2, 2])
+
+    def test_recurrent_setup_failure_restores_descriptors_and_retries(self) -> None:
+        class RetryStep(StandardRecurrentStep):
+            unavailable = True
+
+            def set_diagnostic_observer(
+                self,
+                observer: Callable[[torch.Tensor, torch.Tensor], None] | None,
+            ) -> None:
+                if observer is not None and self.unavailable:
+                    self.unavailable = False
+                    raise RuntimeError("deliberate observer failure")
+                super().set_diagnostic_observer(observer)
+
+        class RetryLayer(RecurrentLayer):
+            def _build_step(self) -> RetryStep:
+                return RetryStep(self.cfg)
+
+        first = _recurrent(max_steps=1)
+        second = RetryLayer(first.cfg)
+        module = RecordingLightningModule(first=first, second=second)
+        trainer = module.trainer
+        callback = RecurrentLayerMonitorCallback(log_every_n_steps=1)
+
+        with self.assertRaisesRegex(RuntimeError, "deliberate observer failure"):
+            callback.on_fit_start(trainer, module)
+        self.assertIsNone(first.step.diagnostic_observer)
+        self.assertNotIn("forward", vars(first))
+
+        callback.on_fit_start(trainer, module)
+        first(LayerState(hidden=torch.ones(1, 2)))
+        self.assertIn("first/recurrent/actual_steps", module.logged_tags)
+        callback.on_fit_end(trainer, module)
+        self.assertIsNone(first.step.diagnostic_observer)
+        self.assertIsNone(second.step.diagnostic_observer)
+        self.assertNotIn("forward", vars(first))
+        self.assertNotIn("forward", vars(second))
+
     def test_recurrent_recording_and_wrappers_preserve_values_and_keywords(
         self,
     ) -> None:
@@ -680,16 +750,10 @@ class TestLayerMonitorMutationContracts(unittest.TestCase):
         self.assertEqual(skipped_module.logged, [])
         self.assertNotIn(id(skipped_recurrent), skipped_callback._observations)
         self.assertEqual(skipped_callback._latest_gate_logits, {})
-        self.assertFalse(
-            skipped_callback._RecurrentLayerMonitorCallback__should_sample(
-                skipped_module
-            )
-        )
         skipped_module.global_step = 2
-        self.assertTrue(
-            skipped_callback._RecurrentLayerMonitorCallback__should_sample(
-                skipped_module
-            )
+        skipped_recurrent(LayerState(hidden=torch.ones(1, 2)))
+        self.assert_logged_close(
+            skipped_module, "recurrent/recurrent/actual_steps", 1.0
         )
         skipped_callback.on_fit_end(TrainerStub(), skipped_module)
 

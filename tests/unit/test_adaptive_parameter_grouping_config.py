@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch.utils.checkpoint import checkpoint
 
-from emperor._validation import _adaptive_grouping_configs, _adaptive_grouping_paths
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
@@ -277,7 +277,7 @@ def test_deserialized_unknown_fields_fail_before_initialization(value, grouped):
     ):
         config.build()
     with pytest.raises(ValueError, match="unsupported fields"):
-        tuple(_adaptive_grouping_configs(config, root="root"))
+        tuple(AdaptiveGroupingTraversal(config, root="root").configs())
     torch.testing.assert_close(torch.get_rng_state(), before)
 
 
@@ -285,8 +285,8 @@ def test_discovery_preserves_owner_paths_and_survives_shared_cycles():
     config = bias_linear(SumGroupingConfig(scope=Scope.ROWS, group_count=1)).cfg
     graph = {"first": config, "shared": config}
     graph["cycle"] = graph
-    owners = tuple(_adaptive_grouping_configs(graph, root="root"))
-    paths = _adaptive_grouping_paths(graph, root="root")
+    owners = tuple(AdaptiveGroupingTraversal(graph, root="root").configs())
+    paths = AdaptiveGroupingTraversal(graph, root="root").paths()
     assert len(owners) == 2
     assert owners[0][1] is config.adaptive_augmentation_config
     assert tuple(path for path, _ in owners) == tuple(paths)

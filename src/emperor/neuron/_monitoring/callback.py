@@ -19,7 +19,7 @@ from emperor.neuron._monitoring.diagnostics import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from lightning import LightningModule, Trainer
     from torch import nn
@@ -55,15 +55,72 @@ class _NeuronTrackingContext:
     global_step: int
 
 
-@dataclass(frozen=True)
 class _ForwardReplacement:
-    cluster: NeuronCluster
-    original_instance_forward: object | None
-    had_instance_forward: bool
+    """Capture one cluster's observations and restore its original forward binding."""
+
+    def __init__(
+        self,
+        *,
+        cluster: NeuronCluster,
+        module_name: str,
+        pl_module: LightningModule,
+        is_capture_step: Callable[[LightningModule], bool],
+        observations: dict[str, NeuronObservation],
+        observation_steps: dict[str, int],
+    ) -> None:
+        self.cluster = cluster
+        self.__module_name = module_name
+        self.__pl_module = pl_module
+        self.__is_capture_step = is_capture_step
+        self.__observations = observations
+        self.__observation_steps = observation_steps
+        self.__original_forward = cluster.forward
+        self.__had_instance_forward = "forward" in cluster.__dict__
+        self.__original_instance_forward = cluster.__dict__.get("forward")
+
+    def __call__(
+        self,
+        input: Tensor | SequenceState,
+        return_trace: bool = False,
+    ) -> ClusterOutput:
+        # Invalidate the previous capture even if this forward fails.
+        self.__observations.pop(self.__module_name, None)
+        self.__observation_steps.pop(self.__module_name, None)
+        if not self.__is_capture_step(self.__pl_module):
+            return self.__original_forward(input, return_trace=return_trace)
+
+        previous_loss = getattr(input, "loss", None)
+        incoming_loss = (
+            previous_loss.detach().clone()
+            if isinstance(previous_loss, Tensor)
+            else None
+        )
+        traced_output = self.__original_forward(input, return_trace=True)
+        if isinstance(input, Tensor):
+            routed, auxiliary_loss, trace = cast(
+                "tuple[Tensor, Tensor, NeuronClusterTrace]", traced_output
+            )
+            output = (routed, auxiliary_loss)
+        else:
+            output, trace = cast(
+                "tuple[SequenceState, NeuronClusterTrace]", traced_output
+            )
+            auxiliary_loss = (
+                output.loss if output.loss is not None else output.hidden.new_zeros(())
+            )
+        self.__observations[self.__module_name] = NeuronObservation.capture(
+            trace, auxiliary_loss, incoming_loss, shared_trace=return_trace
+        )
+        self.__observation_steps[self.__module_name] = (
+            int(getattr(self.__pl_module, "global_step", 0)) + 1
+        )
+        if return_trace:
+            return traced_output
+        return output
 
     def restore(self) -> None:
-        if self.had_instance_forward:
-            self.cluster.__dict__["forward"] = self.original_instance_forward
+        if self.__had_instance_forward:
+            self.cluster.__dict__["forward"] = self.__original_instance_forward
         else:
             self.cluster.__dict__.pop("forward", None)
 
@@ -147,60 +204,17 @@ class NeuronClusterMonitorCallback(Callback):
                 "NeuronCluster is already monitored by another "
                 "NeuronClusterMonitorCallback."
             )
-        original_forward = cluster.forward
-        had_instance_forward = "forward" in cluster.__dict__
-        original_instance_forward = cluster.__dict__.get("forward")
-
-        def monitored_forward(
-            input: Tensor | SequenceState,
-            return_trace: bool = False,
-        ) -> ClusterOutput:
-            # Invalidate the previous capture even if this forward fails.
-            self._latest_observations.pop(module_name, None)
-            self._latest_observation_steps.pop(module_name, None)
-            if not self.__is_capture_step(pl_module):
-                return original_forward(input, return_trace=return_trace)
-
-            previous_loss = getattr(input, "loss", None)
-            incoming_loss = (
-                previous_loss.detach().clone()
-                if isinstance(previous_loss, Tensor)
-                else None
-            )
-            traced_output = original_forward(input, return_trace=True)
-            if isinstance(input, Tensor):
-                routed, auxiliary_loss, trace = cast(
-                    "tuple[Tensor, Tensor, NeuronClusterTrace]", traced_output
-                )
-                output = (routed, auxiliary_loss)
-            else:
-                output, trace = cast(
-                    "tuple[SequenceState, NeuronClusterTrace]", traced_output
-                )
-                auxiliary_loss = (
-                    output.loss
-                    if output.loss is not None
-                    else output.hidden.new_zeros(())
-                )
-            self._latest_observations[module_name] = NeuronObservation.capture(
-                trace, auxiliary_loss, incoming_loss, shared_trace=return_trace
-            )
-            self._latest_observation_steps[module_name] = (
-                int(getattr(pl_module, "global_step", 0)) + 1
-            )
-            if return_trace:
-                return traced_output
-            return output
-
-        cluster.__dict__[self._OWNER_ATTRIBUTE] = self
-        cluster.forward = monitored_forward
-        self._forward_replacements.append(
-            _ForwardReplacement(
-                cluster=cluster,
-                original_instance_forward=original_instance_forward,
-                had_instance_forward=had_instance_forward,
-            )
+        replacement = _ForwardReplacement(
+            cluster=cluster,
+            module_name=module_name,
+            pl_module=pl_module,
+            is_capture_step=self.__is_capture_step,
+            observations=self._latest_observations,
+            observation_steps=self._latest_observation_steps,
         )
+        cluster.__dict__[self._OWNER_ATTRIBUTE] = self
+        cluster.forward = replacement
+        self._forward_replacements.append(replacement)
 
     def __is_capture_step(self, pl_module: LightningModule) -> bool:
         if not pl_module.training:

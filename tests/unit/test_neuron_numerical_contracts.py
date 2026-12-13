@@ -5,7 +5,11 @@ import torch
 from torch import nn
 from torch.func import functional_call
 
-from emperor.halting import HaltingHiddenStateModeOptions, HaltingUsageTrackerManager
+from emperor.halting import (
+    HaltingHiddenStateModeOptions,
+    HaltingUsageTrackerManager,
+    StickBreaking,
+)
 from emperor.layers import LayerState
 from emperor.neuron import (
     AxonsConfig,
@@ -17,7 +21,7 @@ from emperor.neuron import (
     TerminalConnectionShapeOptions,
 )
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
-from emperor.neuron._cluster.routing.beam import top_beam_slots
+from emperor.neuron._cluster.routing.beam import BeamSelection
 from emperor.neuron._cluster.routing.delegate import (
     ClusterRoutingDelegate,
 )
@@ -135,7 +139,7 @@ class TestNeuronRoutingLifecycleContracts(unittest.TestCase):
         torch.testing.assert_close(second.grad, torch.ones_like(second))
 
     def test_beam_slot_padding_is_inactive_and_has_zero_probability(self) -> None:
-        path_probabilities, branch_indices = top_beam_slots(
+        path_probabilities, branch_indices = BeamSelection.top_slots(
             torch.tensor([[0.2, -0.4]], dtype=torch.float64), beam_width=3
         )
 
@@ -543,6 +547,7 @@ class TestNeuronRecurrentGradientContract(NeuronTestCase):
             halting_model.halting_gate_model[-1].model.weight_params.copy_(
                 torch.tensor([[0.0, 1.0]], dtype=torch.float64)
             )
+        assert isinstance(halting_model, StickBreaking)
         tracker_manager = HaltingUsageTrackerManager()
         tracker = tracker_manager.attach(halting_model)
         owner = SimpleNamespace(halting_model=halting_model)

@@ -14,45 +14,6 @@ if TYPE_CHECKING:
     from emperor.transformer import TransformerEncoderLayerState
 
 
-def _validate_mask_values(name: str, mask: object) -> None:
-    if mask is None:
-        return
-    if not isinstance(mask, Tensor) or not (
-        mask.dtype == torch.bool or mask.is_floating_point()
-    ):
-        raise TypeError(f"{name} must be a Boolean or floating tensor.")
-    if mask.is_floating_point() and not (mask.isfinite() | mask.isneginf()).all():
-        raise ValueError(f"{name} may contain only finite values or -inf.")
-
-
-def validate_sequence_masks(
-    hidden: Tensor, padding_mask: Tensor | None, attention_mask: Tensor | None
-) -> None:
-    """Check layouts before packing, row selection or empty-batch shortcuts."""
-    batch, length = hidden.shape[:2]
-    _validate_mask_values("key_padding_mask", padding_mask)
-    _validate_mask_values("attention_mask", attention_mask)
-    if padding_mask is not None and padding_mask.shape != (batch, length):
-        raise ValueError(f"key_padding_mask must have shape {(batch, length)}.")
-    if attention_mask is None:
-        return
-    if attention_mask.ndim not in (2, 3) or attention_mask.shape[-2:] != (
-        length,
-        length,
-    ):
-        raise ValueError(
-            "attention_mask must be square over the sequence, with rank 2 or 3."
-        )
-    if attention_mask.ndim == 3:
-        # The attention owner additionally checks its configured number of heads.
-        leading = attention_mask.size(0)
-        if leading != 1 and not (
-            (batch == 0 and leading == 0)
-            or (batch > 0 and leading > 0 and leading % batch == 0)
-        ):
-            raise ValueError("attention_mask leading size must be 1 or batch × heads.")
-
-
 @dataclass(frozen=True)
 class SequenceTokens:
     hidden: Tensor
@@ -60,6 +21,47 @@ class SequenceTokens:
     attention_mask: Tensor | None = None
     preserve_positions: bool = False
     key_bias: Tensor | None = None
+
+    @classmethod
+    def validate_masks(
+        cls, hidden: Tensor, padding_mask: Tensor | None, attention_mask: Tensor | None
+    ) -> None:
+        """Check layouts before packing, row selection or empty-batch shortcuts."""
+        batch, length = hidden.shape[:2]
+        cls.__validate_mask_values("key_padding_mask", padding_mask)
+        cls.__validate_mask_values("attention_mask", attention_mask)
+        if padding_mask is not None and padding_mask.shape != (batch, length):
+            raise ValueError(f"key_padding_mask must have shape {(batch, length)}.")
+        if attention_mask is None:
+            return
+        if attention_mask.ndim not in (2, 3) or attention_mask.shape[-2:] != (
+            length,
+            length,
+        ):
+            raise ValueError(
+                "attention_mask must be square over the sequence, with rank 2 or 3."
+            )
+        if attention_mask.ndim == 3:
+            # The attention owner additionally checks its configured number of heads.
+            leading = attention_mask.size(0)
+            if leading != 1 and not (
+                (batch == 0 and leading == 0)
+                or (batch > 0 and leading > 0 and leading % batch == 0)
+            ):
+                raise ValueError(
+                    "attention_mask leading size must be 1 or batch × heads."
+                )
+
+    @staticmethod
+    def __validate_mask_values(name: str, mask: object) -> None:
+        if mask is None:
+            return
+        if not isinstance(mask, Tensor) or not (
+            mask.dtype == torch.bool or mask.is_floating_point()
+        ):
+            raise TypeError(f"{name} must be a Boolean or floating tensor.")
+        if mask.is_floating_point() and not (mask.isfinite() | mask.isneginf()).all():
+            raise ValueError(f"{name} may contain only finite values or -inf.")
 
     @classmethod
     def from_state(
@@ -139,6 +141,10 @@ class SequenceTokens:
             else None,
         )
 
+    def process_birth_parent(self, parent: Neuron) -> Tensor:
+        result = parent(self.state())
+        return self.restore_expanded_positions(result).hidden
+
     def restore_expanded_positions(
         self, result: TransformerEncoderLayerState
     ) -> TransformerEncoderLayerState:
@@ -176,32 +182,37 @@ class SequenceTokens:
         total = values.sum(dim=1, dtype=accumulation_dtype)
         return (total / count.to(accumulation_dtype)).to(dtype)
 
-
-def read_sequence_history(
-    neuron: Neuron,
-    result: TransformerEncoderLayerState,
-    history: list[SequenceTokens],
-    rows: Tensor | None = None,
-) -> TransformerEncoderLayerState:
-    residual = neuron.sequence_residual
-    if residual is None:
-        return result
-    current = SequenceTokens.from_state(
-        result, preserve_positions=history[0].preserve_positions
-    )
-    sources = [
-        (source if rows is None else source.rows(rows)).pad_to(current.hidden.shape[1])
-        for source in history
-    ]
-    residual_state = residual.new_state(sources[0].hidden)
-    for source in sources[1:]:
-        residual_state.append(source.hidden)
-    padding = [source.padding for source in sources]
-    padding.append(current.padding)
-    residual_state.next_source_padding = torch.stack(padding)
-    mixed = residual(
-        current.hidden,
-        sources[-1].hidden,
-        residual_state=residual_state,
-    )
-    return replace(result, hidden=mixed, key_padding_mask=current.key_padding_mask())
+    @classmethod
+    def read_history(
+        cls,
+        neuron: Neuron,
+        result: TransformerEncoderLayerState,
+        history: list[SequenceTokens],
+        rows: Tensor | None = None,
+    ) -> TransformerEncoderLayerState:
+        residual = neuron.sequence_residual
+        if residual is None:
+            return result
+        current = cls.from_state(
+            result, preserve_positions=history[0].preserve_positions
+        )
+        sources = [
+            (source if rows is None else source.rows(rows)).pad_to(
+                current.hidden.shape[1]
+            )
+            for source in history
+        ]
+        residual_state = residual.new_state(sources[0].hidden)
+        for source in sources[1:]:
+            residual_state.append(source.hidden)
+        padding = [source.padding for source in sources]
+        padding.append(current.padding)
+        residual_state.next_source_padding = torch.stack(padding)
+        mixed = residual(
+            current.hidden,
+            sources[-1].hidden,
+            residual_state=residual_state,
+        )
+        return replace(
+            result, hidden=mixed, key_padding_mask=current.key_padding_mask()
+        )

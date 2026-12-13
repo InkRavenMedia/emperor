@@ -9,10 +9,7 @@ import torch
 from torch import Tensor
 
 from emperor.layers import LayerState
-from emperor.neuron._cluster.routing.sequence_tokens import (
-    SequenceTokens,
-    read_sequence_history,
-)
+from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 from emperor.neuron._cluster.routing.state import (
     CollectedRoutes,
     NeuronClusterRouteState,
@@ -119,7 +116,7 @@ class SequenceVisits:
             neuron = self.owner.cluster[name]
             incoming = tokens.rows(rows)
             result = self.__process_neuron(neuron, incoming)
-            result = read_sequence_history(neuron, result, history, rows)
+            result = SequenceTokens.read_history(neuron, result, history, rows)
             output = SequenceTokens.from_state(
                 result, preserve_positions=tokens.preserve_positions
             )
@@ -138,9 +135,7 @@ class SequenceVisits:
             hidden = self.routing.blend_birth_parent_output(
                 neuron,
                 result.hidden,
-                lambda parent: incoming.restore_expanded_positions(
-                    parent(incoming.state())
-                ).hidden,
+                incoming.process_birth_parent,
             )
         elif self.owner.growth_warmup_steps is not None:
             hidden = self.routing.blend_warming_up_neuron_output(

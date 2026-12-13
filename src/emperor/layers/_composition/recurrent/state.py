@@ -7,12 +7,11 @@ from typing import TYPE_CHECKING, Self
 import torch
 from torch import Tensor, nn
 
-from emperor.layers._state import reduce_auxiliary_loss
+from emperor.layers._state import LayerState
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
     from emperor.layers._composition.residual.base import ResidualState
-    from emperor.layers._state import LayerState
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,30 +65,23 @@ class RecurrentState(ABC):
     def detach(self) -> Self:
         pass
 
+    @staticmethod
+    def new_initial_buffer(output_dim: int, standard_deviation: float) -> Tensor:
+        initial_buffer = torch.empty(output_dim)
+        if standard_deviation == 0:
+            return initial_buffer.zero_()
+        return nn.init.trunc_normal_(
+            initial_buffer,
+            mean=0.0,
+            std=standard_deviation,
+            a=-2.0 * standard_deviation,
+            b=2.0 * standard_deviation,
+        )
 
-def commit_recurrent_output(state: LayerState, output_state: LayerState) -> LayerState:
-    state.hidden = output_state.hidden
-    state.loss = output_state.loss
-    state.commit_recurrent_context(output_state)
-    return state
-
-
-def new_recurrent_initial_buffer(output_dim: int, standard_deviation: float) -> Tensor:
-    initial_buffer = torch.empty(output_dim)
-    if standard_deviation == 0:
-        return initial_buffer.zero_()
-    return nn.init.trunc_normal_(
-        initial_buffer,
-        mean=0.0,
-        std=standard_deviation,
-        a=-2.0 * standard_deviation,
-        b=2.0 * standard_deviation,
-    )
-
-
-def append_auxiliary_loss(
-    losses: tuple[Tensor, ...], output_loss: Tensor | None
-) -> tuple[Tensor, ...]:
-    if output_loss is None:
-        return losses
-    return (*losses, reduce_auxiliary_loss(output_loss))
+    @staticmethod
+    def _append_auxiliary_loss(
+        losses: tuple[Tensor, ...], output_loss: Tensor | None
+    ) -> tuple[Tensor, ...]:
+        if output_loss is None:
+            return losses
+        return (*losses, LayerState.reduce_auxiliary_loss(output_loss))

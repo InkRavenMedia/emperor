@@ -15,8 +15,7 @@ from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank im
     WeightedBankDynamicBias,
 )
 from emperor.augmentations.adaptive_parameters._monitoring.bank_diagnostics import (
-    _collect_bank_metrics,
-    _WeightBankDiagnosticFacts,
+    WeightBankDiagnosticFacts,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.soft_weighted_bank import (  # noqa: E501
     SoftWeightedBankDynamicWeight,
@@ -121,8 +120,8 @@ def collect_facts(
     *,
     dead_slot_utilization_floor: float = 1e-4,
     include_per_slot_scalars: bool = False,
-) -> _WeightBankDiagnosticFacts:
-    facts = _collect_bank_metrics(
+) -> WeightBankDiagnosticFacts:
+    facts = WeightBankDiagnosticFacts.collect(
         bank_module,
         bank_logits,
         dead_slot_utilization_floor=dead_slot_utilization_floor,
@@ -133,7 +132,7 @@ def collect_facts(
     return facts
 
 
-def scalar_map(facts: _WeightBankDiagnosticFacts) -> dict[str, torch.Tensor]:
+def scalar_map(facts: WeightBankDiagnosticFacts) -> dict[str, torch.Tensor]:
     return {metric.suffix: metric.value for metric in facts.scalars}
 
 

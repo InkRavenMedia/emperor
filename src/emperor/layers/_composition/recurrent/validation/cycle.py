@@ -6,14 +6,7 @@ from torch import Tensor
 
 from emperor.layers._composition.recurrent.validation.common import (
     RecurrentCompositionValidator,
-    validate_variant_hidden,
-    validate_variant_state,
 )
-from emperor.layers._composition.recurrent.validation.iteration_schedule import (
-    validate_recurrent_iteration_controls,
-    validate_smooth_iteration_growth_controls,
-)
-from emperor.layers._validation.common import validate_halting_required_update_count
 
 if TYPE_CHECKING:
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
@@ -41,19 +34,20 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
         dimensions = {name: getattr(config, name) for name in dimension_fields}
         cls.validate_dimensions(**dimensions)
 
-    @staticmethod
+    @classmethod
     def _validate_iteration_controls(
+        cls,
         config: RecurrentCompositionConfig,
         *,
         maximum_iterations: int,
         transitions_per_iteration: int,
     ) -> None:
-        validate_recurrent_iteration_controls(
+        cls.ITERATION_VALIDATOR.validate_iteration_controls(
             config,
             maximum_iterations=maximum_iterations,
             transitions_per_iteration=transitions_per_iteration,
         )
-        validate_smooth_iteration_growth_controls(
+        cls.ITERATION_VALIDATOR.validate_smooth_growth(
             config,
             transitions_per_iteration=transitions_per_iteration,
         )
@@ -79,7 +73,7 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
         required_update_count = (
             config.gradient_transition_count + transitions_per_iteration - 1
         ) // transitions_per_iteration
-        validate_halting_required_update_count(
+        cls.HALTING_VALIDATOR.validate_required_update_count(
             config.halting_config,
             required_update_count=required_update_count,
             owner_name=type(config).__name__,
@@ -87,7 +81,9 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
 
     @classmethod
     def validate_state(cls, state: object, expected_feature_dim: int) -> None:
-        validate_variant_state(state, expected_feature_dim, owner_name=cls.OWNER_NAME)
+        cls._validate_variant_state(
+            state, expected_feature_dim, owner_name=cls.OWNER_NAME
+        )
 
     @classmethod
     def validate_transition_output(
@@ -104,7 +100,7 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
                 f"{transition_name} transition block must return LayerState, got "
                 f"{type(output_state).__name__}."
             )
-        validate_variant_hidden(
+        cls._validate_variant_hidden(
             output_state.hidden,
             expected_feature_dim,
             field_name="transition output hidden",

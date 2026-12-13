@@ -30,6 +30,7 @@ from emperor.halting import (
     HaltingUsageTrackerManager,
     SoftHalting,
     SoftHaltingConfig,
+    StickBreaking,
     StickBreakingConfig,
 )
 from emperor.layers import (
@@ -54,7 +55,7 @@ from emperor.layers import (
 )
 from emperor.layers._composition.gate import LayerGate
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
-    blend_recurrent_branch_losses,
+    RecurrentBranchBlend,
 )
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
     RecurrentBranchExecutionPlan,
@@ -3933,11 +3934,8 @@ class TestRecurrentLayer(unittest.TestCase):
         source_loss = torch.tensor(3.0)
         target_loss = torch.tensor(5.0)
 
-        blended_loss = blend_recurrent_branch_losses(
-            common_loss,
-            source_loss,
-            target_loss,
-            0.0,
+        blended_loss = RecurrentBranchBlend(0.0).losses(
+            common_loss, source_loss, target_loss
         )
 
         self.assertIs(blended_loss, source_loss)
@@ -5489,7 +5487,9 @@ class TestRecurrentLayer(unittest.TestCase):
             )
         ).eval()
         tracker_manager = HaltingUsageTrackerManager()
-        tracker = tracker_manager.attach(model.pipeline.halting.model)
+        strategy = model.get_submodule("pipeline.halting.model")
+        assert isinstance(strategy, StickBreaking)
+        tracker = tracker_manager.attach(strategy)
 
         result = model(LayerState(hidden=torch.zeros(1, dim)))
 
@@ -5501,7 +5501,7 @@ class TestRecurrentLayer(unittest.TestCase):
             torch.tensor(0.5),
         )
         torch.testing.assert_close(result.loss, torch.tensor(0.5))
-        tracker_manager.detach(model.pipeline.halting.model)
+        tracker_manager.detach(strategy)
 
     def test_smooth_growth_commits_only_target_branch_halting_usage(self):
         dim = 2
@@ -5525,7 +5525,9 @@ class TestRecurrentLayer(unittest.TestCase):
         for _ in range(4):
             model(LayerState(hidden=torch.zeros(1, dim)))
         tracker_manager = HaltingUsageTrackerManager()
-        tracker = tracker_manager.attach(model.pipeline.halting.model)
+        strategy = model.get_submodule("pipeline.halting.model")
+        assert isinstance(strategy, StickBreaking)
+        tracker = tracker_manager.attach(strategy)
 
         result = model(LayerState(hidden=torch.zeros(1, dim)))
 
@@ -5535,7 +5537,7 @@ class TestRecurrentLayer(unittest.TestCase):
             torch.tensor([1.0, 0.0]),
         )
         self.assertTrue(torch.isfinite(result.hidden).all())
-        tracker_manager.detach(model.pipeline.halting.model)
+        tracker_manager.detach(strategy)
 
     def test_recurrent_halting_preserves_halted_positions(self):
         dim = 2

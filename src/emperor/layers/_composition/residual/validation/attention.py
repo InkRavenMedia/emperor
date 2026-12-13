@@ -10,9 +10,6 @@ from torch import Tensor
 from emperor.layers._composition.residual.validation.common import (
     ResidualConnectionValidator,
 )
-from emperor.layers._composition.residual.validation.model import (
-    validate_residual_model_stack,
-)
 
 if TYPE_CHECKING:
     from emperor.layers._composition.residual.base import (
@@ -53,8 +50,8 @@ class AttentionResidualValidator(ResidualConnectionValidator):
         )
         cls.__validate_query_model_config(config)
 
-    @staticmethod
-    def __validate_query_model_config(config: object) -> None:
+    @classmethod
+    def __validate_query_model_config(cls, config: object) -> None:
         model_config = config.model_config
         if model_config is None:
             return
@@ -69,7 +66,7 @@ class AttentionResidualValidator(ResidualConnectionValidator):
                 "or LinearLayerConfig when provided, "
                 f"got {type(model_config).__name__}."
             )
-        validate_residual_model_stack(
+        cls.MODEL_VALIDATOR.validate_stack(
             model_config, owner_name="AttentionResidualConfig", model_role="query"
         )
 

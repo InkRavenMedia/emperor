@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from emperor._validation import _configuration_visits, _first_adaptive_grouping_path
+from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 from emperor.layers import Layer
 from emperor.transformer.sequence_expansion._validation.state import (
     ExpansionStateValidator,
@@ -27,18 +27,18 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
     def validate_config_family(
         cls, cfg: LayerConfig, overrides: LayerConfig | None
     ) -> None:
+        from emperor.transformer import Transformer
         from emperor.transformer._config import (
             TransformerDecoderBlockLayerConfig,
             TransformerEncoderBlockLayerConfig,
         )
-        from emperor.transformer._validation import validate_config_family
 
         expected = (
             TransformerDecoderBlockLayerConfig
             if cls.DECODER
             else TransformerEncoderBlockLayerConfig
         )
-        validate_config_family(cfg, overrides, expected)
+        Transformer.VALIDATOR.validate_config_family(cfg, overrides, expected)
 
     @classmethod
     def validate(cls, model: Layer) -> None:
@@ -192,14 +192,14 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         # These constraints protect the expanding token stream. The predictor
         # consumes one pooled vector per sample and owns its own model validation.
         token_block_config = replace(block_config, sequence_expansion_config=None)
-        grouping_path = _first_adaptive_grouping_path(
+        grouping_path = AdaptiveGroupingTraversal(
             token_block_config, root=type(block_config).__name__
-        )
+        ).first_path()
         if grouping_path is not None:
             raise ValueError(
                 f"SequenceExpansion does not support adaptive parameter grouping at {grouping_path}."
             )
-        for visit in _configuration_visits(
+        for visit in ConfigurationVisit.walk(
             token_block_config, type(block_config).__name__
         ):
             cls._validate_token_component(visit.config, token_block_config, visit.path)

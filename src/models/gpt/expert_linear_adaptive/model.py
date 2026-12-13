@@ -4,12 +4,12 @@ from typing import TYPE_CHECKING
 import torch.nn as nn
 from torch import Tensor
 
-from emperor.embedding._token_text import TokenTextAdapter
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.embedding.hierarchical.decoder import (
     HierarchicalByteDecoderOutput,
 )
+from emperor.embedding.token_text import TokenTextAdapter
 from emperor.layers import (
     LayerState,
 )

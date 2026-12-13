@@ -2,22 +2,17 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 from typing import cast
 
 import torch
 from torch import Tensor, nn
 
-from emperor._validation import _adaptive_grouping_configs, recurrent_slot_layout
+from emperor._validation import AdaptiveGroupingTraversal, RecurrentSlotLayout
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.config import RecurrentCompressionConfig
 from emperor.layers._composition.recurrent.runtime.sequence_layout import (
-    block_sequence_layout,
-    requires_prefixes,
-    run_prefixes,
-    token_padding_mask,
-)
-from emperor.layers._composition.recurrent.runtime.sequence_layout import (
-    prefix_state as prefix_state,
+    RecurrentSequenceLayout,
 )
 from emperor.layers._state import LayerState
 from emperor.linears import LinearLayerConfig
@@ -72,12 +67,12 @@ class RecurrentTokenCompressor(Module):
     def configure_block(
         self, config: ConfigBase, *, include_row_groups: bool = False
     ) -> ConfigBase:
-        if not any(_adaptive_grouping_configs(config, root="compression")):
+        if not any(AdaptiveGroupingTraversal(config, root="compression").configs()):
             return config
         resolved = deepcopy(config)
-        for _, augmentation in _adaptive_grouping_configs(
+        for _, augmentation in AdaptiveGroupingTraversal(
             resolved, root="compressed block"
-        ):
+        ).configs():
             grouping = augmentation.grouping_config
             if include_row_groups or grouping.scope.name == "SEQUENCE":
                 augmentation.grouping_config = grouping.for_recurrent_slots()
@@ -87,7 +82,9 @@ class RecurrentTokenCompressor(Module):
         self, block: nn.Module, state: LayerState, *, complete_prefix: bool = False
     ) -> LayerState:
         self.__validate_input(state)
-        batch_first, implicit_causal = block_sequence_layout(block, state.hidden)
+        batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
+            block, state.hidden
+        )
         sequence_first = not batch_first and state.hidden.ndim >= 3
         if sequence_first and state.hidden.ndim > 3:
             raise ValueError("Sequence-first attention expects one batch dimension.")
@@ -100,13 +97,14 @@ class RecurrentTokenCompressor(Module):
         if batch_state.hidden.size(-2) == 0:
             return state
 
-        def transition(inputs: LayerState) -> LayerState:
-            return self._process_sequences(block, inputs, sequence_first)
-
-        if not complete_prefix and requires_prefixes(batch_state, implicit_causal):
-            result = run_prefixes(batch_state, transition)
+        layout = RecurrentSequenceLayout(batch_state)
+        if not complete_prefix and layout.requires_prefixes(implicit_causal):
+            transition = partial(
+                self._process_sequences, block, sequence_first=sequence_first
+            )
+            result = layout.run_prefixes(transition)
         else:
-            result = transition(batch_state)
+            result = self._process_sequences(block, batch_state, sequence_first)
 
         restored = result.hidden.reshape_as(batch_first_hidden)
         if sequence_first:
@@ -156,7 +154,7 @@ class RecurrentTokenCompressor(Module):
         unbatched = state.hidden.ndim == 2
         tokens = state.hidden.unsqueeze(0) if unbatched else state.hidden
         batch_size, token_count, _ = tokens.shape
-        padding = token_padding_mask(state)
+        padding = RecurrentSequenceLayout(state).token_padding_mask()
         if padding is not None and unbatched:
             padding = padding.unsqueeze(0)
 
@@ -241,7 +239,7 @@ class RecurrentTokenCompressor(Module):
         slot_state = self._slot_state(
             state, slot_hidden, batch, batch_size, slot_count, sequence_first
         )
-        with recurrent_slot_layout(slot_count, batch_first=not sequence_first):
+        with RecurrentSlotLayout.bind(slot_count, batch_first=not sequence_first):
             result = block(slot_state)
         self.__validate_slot_output(result, slot_hidden)
 
@@ -279,7 +277,7 @@ class RecurrentTokenCompressor(Module):
     def _score(self, features: Tensor) -> LayerState:
         # Adaptive generators may share context or route rows. Keep examples independent.
         if getattr(self.scorer, "adaptive_cfg", None) is not None:
-            with recurrent_slot_layout(features.size(1)):
+            with RecurrentSlotLayout.bind(features.size(1)):
                 example_scores = [
                     LayerState.run_tensor_module(self.scorer, example)
                     for example in features
@@ -294,8 +292,9 @@ class RecurrentTokenCompressor(Module):
             hidden=flat_scores.hidden.reshape(*features.shape[:2], self.max_slots),
         )
 
-    @staticmethod
+    @classmethod
     def _slot_state(
+        cls,
         state: LayerState,
         hidden: Tensor,
         batch: Tensor,
@@ -333,22 +332,24 @@ class RecurrentTokenCompressor(Module):
             updates["encoder_padding_mask"] = encoder_padding.index_select(0, batch)
         cross_mask = getattr(state, "cross_attention_mask", None)
         if cross_mask is not None:
-            updates["cross_attention_mask"] = _slot_cross_attention_mask(
+            updates["cross_attention_mask"] = cls.__slot_cross_attention_mask(
                 cross_mask, batch, batch_size, slot_count
             )
         return replace(state, **updates)
 
-
-def _slot_cross_attention_mask(
-    cross_mask: Tensor, batch_indices: Tensor, batch_size: int, slot_count: int
-) -> Tensor:
-    shared_mask = cross_mask[..., :1, :]
-    if not torch.equal(cross_mask, shared_mask.expand_as(cross_mask)):
-        raise ValueError(
-            "Recurrent compression requires shared cross-attention source restrictions across target positions."
+    @staticmethod
+    def __slot_cross_attention_mask(
+        cross_mask: Tensor, batch_indices: Tensor, batch_size: int, slot_count: int
+    ) -> Tensor:
+        shared_mask = cross_mask[..., :1, :]
+        if not torch.equal(cross_mask, shared_mask.expand_as(cross_mask)):
+            raise ValueError(
+                "Recurrent compression requires shared cross-attention source restrictions across target positions."
+            )
+        if shared_mask.ndim == 3 and shared_mask.size(0) != 1:
+            # Multi-head masks pack batch and head into one axis.
+            per_head = shared_mask.reshape(batch_size, -1, 1, shared_mask.size(-1))
+            shared_mask = per_head.index_select(0, batch_indices).flatten(0, 1)
+        return shared_mask.expand(
+            *shared_mask.shape[:-2], slot_count, shared_mask.size(-1)
         )
-    if shared_mask.ndim == 3 and shared_mask.size(0) != 1:
-        # Multi-head masks pack batch and head into one axis.
-        per_head = shared_mask.reshape(batch_size, -1, 1, shared_mask.size(-1))
-        shared_mask = per_head.index_select(0, batch_indices).flatten(0, 1)
-    return shared_mask.expand(*shared_mask.shape[:-2], slot_count, shared_mask.size(-1))

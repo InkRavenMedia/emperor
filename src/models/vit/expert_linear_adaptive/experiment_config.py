@@ -19,7 +19,6 @@ from emperor.experiments import ImageClassificationReconstructionObjective
 from emperor.experiments.classifier import (
     ImageHeadOptions,
     MaskedImageModelConfig,
-    build_image_head_projection_config,
 )
 from emperor.layers import (
     LayerStackConfig,
@@ -180,7 +179,7 @@ def _classifier_projection(
                 ),
             )
         )
-    return build_image_head_projection_config(option, linear, augmentation)
+    return option.build_projection(linear, augmentation)
 
 
 def _reconstruction_settings(settings: dict[str, Any]) -> dict[str, Any]:

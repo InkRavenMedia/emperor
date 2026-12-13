@@ -22,8 +22,6 @@ from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions,
     ImageHeadOptions,
     ImageHeadResidualOptions,
-    build_image_head_projection_config,
-    configure_image_head_generator,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -194,8 +192,7 @@ class MixedImageClassifierConfig(ModelConfig):
             bias_flag, adaptive = self._default_adaptive_augmentation(
                 router_layer, bias_flag
             )
-        projection = build_image_head_projection_config(
-            self.mixed_image_head_option,
+        projection = self.mixed_image_head_option.build_projection(
             LinearLayerConfig(
                 input_dim=self.hidden_dim,
                 output_dim=self.output_dim,
@@ -255,7 +252,7 @@ class MixedImageClassifierConfig(ModelConfig):
                 residual_config=AdditiveResidualConfig(),
             )
             last_layer_bias_option = LastLayerBiasOptions.DISABLED
-        return configure_image_head_generator(
+        return ImageHeadOptions.configure_generator(
             LayerStackConfig(
                 num_layers=depth,
                 hidden_dim=self.hidden_dim,

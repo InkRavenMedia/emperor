@@ -14,8 +14,6 @@ from emperor.experiments.classifier import (
     ImageHeadOptions,
     MaskedImageModelConfig,
     ReconstructionHeadBiasOptions,
-    build_image_head_projection_config,
-    configure_image_head_generator,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -84,7 +82,7 @@ def _decoder_bias(
         and not isinstance(bias, GeneratorDynamicBiasConfig)
     ):
         bias = GeneratorDynamicBiasConfig()
-    stack = configure_image_head_generator(
+    stack = ImageHeadOptions.configure_generator(
         (native_bias.model_config if native_bias is not None else None) or shared_stack,
         depth=config.reconstruction_head_bias_generator_depth,
         residual_option=config.reconstruction_head_residual_option,
@@ -108,8 +106,7 @@ def resolve_reconstruction_head(
         config.reconstruction_head_option is ImageHeadOptions.LINEAR
         or explicit is not None
     ):
-        return build_image_head_projection_config(
-            config.reconstruction_head_option,
+        return config.reconstruction_head_option.build_projection(
             linear,
             explicit,
             bias_option=config.reconstruction_head_bias_option,
@@ -137,7 +134,7 @@ def resolve_reconstruction_head(
             num_experts=MaskedImageModelConfig.DEFAULT_RECONSTRUCTION_HEAD_BANK_SIZE
         )
     )
-    weight_stack = configure_image_head_generator(
+    weight_stack = ImageHeadOptions.configure_generator(
         (native_weight.model_config if native_weight else None) or shared_stack,
         depth=config.reconstruction_head_matrix_scorer_depth,
         residual_option=config.reconstruction_head_residual_option,
@@ -154,8 +151,7 @@ def resolve_reconstruction_head(
         model_config=weight_stack,
     )
     bias_flag, bias = _decoder_bias(config, projection, shared_stack)
-    return build_image_head_projection_config(
-        config.reconstruction_head_option,
+    return config.reconstruction_head_option.build_projection(
         replace(linear, bias_flag=bias_flag),
         AdaptiveParameterAugmentationConfig(
             weight_config=weight,

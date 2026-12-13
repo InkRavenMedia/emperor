@@ -40,15 +40,6 @@ class _PatchStages(Protocol):
     def image_encoder_schedule(self) -> tuple[int, list[ConfigBase]]: ...
 
 
-def _image_patch(stages: ConfigBase | None) -> PatchConfig | None:
-    patch = getattr(stages, "patch_config", None)
-    if patch is None and not isinstance(stages, _PatchStages):
-        return None
-    if not isinstance(patch, PatchConfig):
-        raise TypeError("Image reconstruction requires an image patch embedding.")
-    return patch
-
-
 @dataclass
 class MaskedImageModelConfig(ModelConfig):
     """Image geometry and native encoder stages for masked pixel reconstruction."""
@@ -90,7 +81,16 @@ class MaskedImageModelConfig(ModelConfig):
 
     @property
     def image_patch(self) -> PatchConfig | None:
-        return _image_patch(self.experiment_config)
+        return self.__image_patch(self.experiment_config)
+
+    @staticmethod
+    def __image_patch(stages: ConfigBase | None) -> PatchConfig | None:
+        patch = getattr(stages, "patch_config", None)
+        if patch is None and not isinstance(stages, _PatchStages):
+            return None
+        if not isinstance(patch, PatchConfig):
+            raise TypeError("Image reconstruction requires an image patch embedding.")
+        return patch
 
     def validate_patch_reconstruction(self, *, output_dim: int | None) -> None:
         """Check the resolved encoder and grid before allocating either model."""
@@ -160,7 +160,7 @@ class MaskedImageModelConfig(ModelConfig):
         stages = backbone.experiment_config
         if stages is None:
             raise ValueError("Masked-image pretraining requires native encoder stages.")
-        patch = _image_patch(stages)
+        patch = cls.__image_patch(stages)
         if patch is not None:
             if patch.num_input_channels != channels:
                 raise ValueError(

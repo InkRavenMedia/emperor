@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, cast
 
 from emperor.layers._composition.recurrent.runtime.step import RecurrentStep
-from emperor.layers._composition.recurrent.state import new_recurrent_initial_buffer
+from emperor.layers._composition.recurrent.state import RecurrentState
 from emperor.layers._composition.recurrent.validation import (
     HierarchicalReasoningModelRecurrentValidator,
 )
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
         HierarchicalReasoningModelRecurrentConfig,
     )
     from emperor.layers._state import LayerState
-    from emperor.nn import Module
 
 
 class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelState]):
@@ -40,8 +40,8 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
 
     def __register_initial_buffers(self) -> None:
         for buffer_name in ("high_initial", "low_initial"):
-            initial_buffer = new_recurrent_initial_buffer(
-                self.cfg.output_dim, self.initialization_standard_deviation
+            initial_buffer = RecurrentState.new_initial_buffer(
+                cast(int, self.cfg.output_dim), self.initialization_standard_deviation
             )
             self.register_buffer(buffer_name, initial_buffer, persistent=True)
 
@@ -86,7 +86,7 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
             high_index = recurrent_state.transition_index // (self.low_cycles + 1)
             return self.pipeline.process_recurrent_transition(
                 recurrent_state.layer_state_for_transition(high_input),
-                run_model=lambda state: self.__run_block(state, self.high_model),
+                run_model=partial(self.__run_block, update_high=True),
                 recurrent_state=recurrent_state,
                 residual_step_index=high_index,
                 target_state=target_state,
@@ -95,14 +95,15 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
             recurrent_state.low + recurrent_state.high + recurrent_state.fixed_input
         )
         return self.__run_block(
-            recurrent_state.layer_state_for_transition(low_input), self.low_model
+            recurrent_state.layer_state_for_transition(low_input), update_high=False
         )
 
     def __updates_high(self, transition_index: int) -> bool:
         phase_index = transition_index % (self.low_cycles + 1)
         return phase_index >= self.low_cycles
 
-    def __run_block(self, state: LayerState, block: Module) -> LayerState:
+    def __run_block(self, state: LayerState, *, update_high: bool) -> LayerState:
+        block = self.high_model if update_high else self.low_model
         block_input = state.hidden
         output_state = self._call_transition_block(block, state)
         self.VALIDATOR.validate_transition_output(

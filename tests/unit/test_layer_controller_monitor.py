@@ -25,6 +25,7 @@ from emperor.linears import LinearLayerConfig
 from support.monitor import (
     CaptureLightningModule,
     NoExperimentLightningModule,
+    RecordingLightningModule,
     TrainerStub,
     orchestration_calls,
     same_bound_method,
@@ -274,6 +275,22 @@ class TestLayerControllerMonitorCallback(unittest.TestCase):
         self.assertEqual(module.logged_tags.count("layer/gate/output_mean"), 1)
         callback.on_fit_end(TrainerStub(), module)
         self.assertEqual(callback._wrapped_methods, [])
+
+    def test_independent_controllers_can_detach_in_registration_order(self) -> None:
+        layer = self.layer()
+        module = RecordingLightningModule(layer=layer)
+        first = LayerControllerMonitorCallback(log_every_n_steps=1)
+        second = LayerControllerMonitorCallback(log_every_n_steps=1)
+        postprocessing = layer.pipeline.postprocessing
+        first.on_fit_start(module.trainer, module)
+        second.on_fit_start(module.trainer, module)
+        first.on_fit_end(module.trainer, module)
+        layer(self.state())
+        self.assertEqual(module.logged_tags.count("layer/activation/zero_fraction"), 1)
+        second.on_fit_end(module.trainer, module)
+        self.assertNotIn(ACTIVATION_METHOD_NAME, vars(postprocessing))
+        layer(self.state())
+        self.assertEqual(module.logged_tags.count("layer/activation/zero_fraction"), 1)
 
     def test_partial_setup_failure_restores_real_hooks_for_retry(self):
         first_layer = self.layer()
@@ -536,7 +553,9 @@ class TestLayerControllerMonitorCallback(unittest.TestCase):
         layer = self.layer()
         module = CaptureLightningModule(layer=layer)
         callback = LayerControllerMonitorCallback(log_every_n_steps=1)
-        original_activation = getattr(layer.pipeline.postprocessing, ACTIVATION_METHOD_NAME)
+        original_activation = getattr(
+            layer.pipeline.postprocessing, ACTIVATION_METHOD_NAME
+        )
 
         callback.on_fit_start(TrainerStub(), module)
         self.assertTrue(callback._wrapped_methods)

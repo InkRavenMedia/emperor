@@ -210,7 +210,8 @@ class TestNeuronClusterIntegrity(NeuronTestCase):
         model = self.config(growth_threshold=1, growth_local_maturity_flag=True).build()
         counters = model._NeuronCluster__plasticity.counters
         with patch(
-            "emperor.neuron._cluster.counters.distributed_training", return_value=True
+            "emperor.neuron._cluster.counters.GrowthCounters.is_distributed",
+            return_value=True,
         ):
             with self.assertRaisesRegex(RuntimeError, "matching forward baseline"):
                 counters.synchronize_maturity(None)

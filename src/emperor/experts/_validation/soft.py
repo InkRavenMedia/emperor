@@ -6,11 +6,9 @@ import torch
 from torch import Tensor
 
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    ConfigurationVisit,
     ValidatorBase,
-    _adaptive_grouping_configs,
-    _adaptive_grouping_paths,  # pyright: ignore[reportPrivateUsage]
-    _configuration_visits,  # pyright: ignore[reportPrivateUsage]
-    _validate_adaptive_sequence_input,
 )
 from emperor.experts._config import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
 from emperor.experts._validation.mixture import MixtureOfExpertsValidator
@@ -136,13 +134,15 @@ class SoftMoEValidator(ValidatorBase):
 
     @staticmethod
     def has_grouping(config: object) -> bool:
-        return bool(_adaptive_grouping_paths(config, root="SoftMoE"))
+        return bool(AdaptiveGroupingTraversal(config, root="SoftMoE").paths())
 
     @staticmethod
     def validate_grouping_stack(config: object, *, input_order: str) -> None:
         from emperor.augmentations.adaptive_parameters import SumGroupingConfig
 
-        for path, augmentation in _adaptive_grouping_configs(config, root="SoftMoE"):
+        for path, augmentation in AdaptiveGroupingTraversal(
+            config, root="SoftMoE"
+        ).configs():
             grouping = getattr(augmentation, "grouping_config", None)
             if (
                 type(grouping) is not SumGroupingConfig
@@ -167,16 +167,15 @@ class SoftMoEValidator(ValidatorBase):
             raise ValueError(
                 "Soft MoE adaptive grouping is unsupported for causal prefixes."
             )
-        _validate_adaptive_sequence_input(
-            model.router_config.model_config,
-            root="SoftMoE.router",
-            sequence_length=inputs.size(1),
-            input_order="BATCH_FIRST",
+        AdaptiveGroupingTraversal(
+            model.router_config.model_config, root="SoftMoE.router"
+        ).validate_sequence_input(
+            sequence_length=inputs.size(1), input_order="BATCH_FIRST"
         )
 
     @staticmethod
     def validate_no_controllers(config: object) -> None:
-        for visit in _configuration_visits(config, "SoftMoE"):
+        for visit in ConfigurationVisit.walk(config, "SoftMoE"):
             for name in (
                 "gate_config",
                 "halting_config",

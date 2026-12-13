@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Protocol, TypeVar, cast
 
 from torch import Tensor
 
-from emperor._validation import _adaptive_grouping_configs
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.attention._variants.mixer.validation import MixerAttentionValidator
 from emperor.config import ConfigBase
 from emperor.nn import Module
@@ -49,9 +49,9 @@ class MixerProcessor(Module):
         model_config = cast(ConfigBase, self.cfg.mixing_model_config)
         mixing_config = self.__prepare_model_config(model_config)
         # Replacing grouping clears recurrent slot layout. Mixer rows are embedding channels.
-        for _, config in _adaptive_grouping_configs(
+        for _, config in AdaptiveGroupingTraversal(
             mixing_config, root="MixerAttention.mixing_model"
-        ):
+        ).configs():
             augmentation = cast("AdaptiveParameterAugmentationConfig", config)
             grouping = cast("GroupingConfig", augmentation.grouping_config)
             augmentation.grouping_config = replace(grouping)

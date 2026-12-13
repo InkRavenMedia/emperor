@@ -6,10 +6,7 @@ import torch
 from torch import Tensor
 
 from emperor.layers import LayerState
-from emperor.transformer.sequence_expansion._layout import (
-    align_valid_tokens,
-    append_valid_tokens,
-)
+from emperor.transformer.sequence_expansion._layout import ExpandedTokenLayout
 
 
 @dataclass(frozen=True)
@@ -77,6 +74,13 @@ class SequenceExpansionState(LayerState, ABC):
     @abstractmethod
     def expansion_padding_mask(self, value: Tensor | None) -> None:
         """Replace the padding associated with the new token layout."""
+
+    @property
+    def expansion_context(self) -> dict[str, tuple[SequenceExpansionRecord, ...]]:
+        """Only provide expansion records to a block when tokens were generated."""
+        if self.sequence_expansions:
+            return {"sequence_expansions": self.sequence_expansions}
+        return {}
 
     @property
     def expansion_position_offset(self) -> Tensor | None:
@@ -149,9 +153,8 @@ class SequenceExpansionState(LayerState, ABC):
         else:
             source = self.__matching_state(source_state)
             source_padding = source.__resolve_padding_mask()
-        return align_valid_tokens(
-            hidden, source_padding, self.__resolve_padding_mask(), initial=initial
-        )
+        layout = ExpandedTokenLayout(hidden, source_padding)
+        return layout.align_to(self.__resolve_padding_mask(), initial=initial)
 
     def __matching_state(self, state: LayerState) -> Self:
         if not isinstance(state, type(self)):
@@ -207,9 +210,8 @@ class SequenceExpansionState(LayerState, ABC):
             return super().merge_recurrent_tokens(selected, hidden)
         base_padding_mask = self.__resolve_padding_mask()
         generated_hidden, generated_padding = self.__selected_generated_tokens(selected)
-        hidden, merged_padding = append_valid_tokens(
-            hidden, base_padding_mask, generated_hidden, generated_padding
-        )
+        layout = ExpandedTokenLayout(hidden, base_padding_mask)
+        hidden, merged_padding = layout.append(generated_hidden, generated_padding)
         merged_state = replace(
             self,
             hidden=hidden,

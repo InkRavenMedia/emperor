@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 import torch
@@ -70,7 +70,11 @@ class _LinearCaptureLifecycle:
 
     def begin_fit(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.close()
-        self.__refresh_linear_modules(trainer, pl_module)
+        try:
+            self.__refresh_linear_modules(trainer, pl_module)
+        except BaseException:
+            self.close()
+            raise
 
     def begin_train_batch(
         self,
@@ -139,28 +143,24 @@ class _LinearCaptureLifecycle:
     def __should_sample(self, target_step: int) -> bool:
         return target_step % self.log_every_n_steps == 0
 
-    def __make_linear_discovery_hook(
+    def __discover_linear_module(
         self,
         trainer: Trainer,
         pl_module: LightningModule,
-    ) -> Callable[[Module, tuple[object, ...]], None]:
-        def discover_linear_module(
-            candidate: Module,
-            _inputs: tuple[object, ...],
-        ) -> None:
-            if not isinstance(candidate, LinearAbstract):
+        candidate: Module,
+        _inputs: tuple[object, ...],
+    ) -> None:
+        if not isinstance(candidate, LinearAbstract):
+            return
+        tracked_name = self._linear_module_names.get(id(candidate))
+        if tracked_name is not None:
+            try:
+                still_tracked = pl_module.get_submodule(tracked_name) is candidate
+            except AttributeError:
+                still_tracked = False
+            if still_tracked:
                 return
-            tracked_name = self._linear_module_names.get(id(candidate))
-            if tracked_name is not None:
-                try:
-                    still_tracked = pl_module.get_submodule(tracked_name) is candidate
-                except AttributeError:
-                    still_tracked = False
-                if still_tracked:
-                    return
-            self.__refresh_linear_modules(trainer, pl_module)
-
-        return discover_linear_module
+        self.__refresh_linear_modules(trainer, pl_module)
 
     def __refresh_linear_modules(
         self,
@@ -181,49 +181,47 @@ class _LinearCaptureLifecycle:
         for module_name, linear_layer in current_modules.items():
             if self._linear_modules.get(module_name) is linear_layer:
                 continue
-            self._linear_modules[module_name] = linear_layer
             self._hooks[module_name] = linear_layer.register_forward_hook(
-                self.__make_forward_stats_hook(trainer, module_name, linear_layer),
+                partial(
+                    self.__collect_forward_stats, trainer, module_name, linear_layer
+                ),
                 with_kwargs=True,
             )
+            self._linear_modules[module_name] = linear_layer
         self._linear_module_names = {
             id(linear_layer): module_name
             for module_name, linear_layer in current_modules.items()
         }
 
-    def __make_forward_stats_hook(
+    def __collect_forward_stats(
         self,
         trainer: Trainer,
         module_name: str,
         linear_layer: LinearAbstract,
-    ) -> Callable[[Module, tuple[object, ...], dict[str, object], object], None]:
-        def collect_forward_stats(
-            _linear_layer: Module,
-            inputs: tuple[object, ...],
-            kwargs: dict[str, object],
-            output: object,
-        ) -> None:
-            if not trainer.training:
-                return
-            target_step = int(trainer.global_step) + 1
-            if not self.__should_sample(target_step):
-                return
-            module_key = id(linear_layer)
-            self._activation_modules[(target_step, module_key)] = (
-                module_name,
-                linear_layer,
+        _linear_layer: Module,
+        inputs: tuple[object, ...],
+        kwargs: dict[str, object],
+        output: object,
+    ) -> None:
+        if not trainer.training:
+            return
+        target_step = int(trainer.global_step) + 1
+        if not self.__should_sample(target_step):
+            return
+        module_key = id(linear_layer)
+        self._activation_modules[(target_step, module_key)] = (
+            module_name,
+            linear_layer,
+        )
+        input_tensor = inputs[0] if inputs and torch.is_tensor(inputs[0]) else None
+        if input_tensor is None and torch.is_tensor(kwargs.get("X")):
+            input_tensor = kwargs["X"]
+        if input_tensor is not None:
+            self.__activation_moments(target_step, module_key, "input").add(
+                input_tensor
             )
-            input_tensor = inputs[0] if inputs and torch.is_tensor(inputs[0]) else None
-            if input_tensor is None and torch.is_tensor(kwargs.get("X")):
-                input_tensor = kwargs["X"]
-            if input_tensor is not None:
-                self.__activation_moments(target_step, module_key, "input").add(
-                    input_tensor
-                )
-            if torch.is_tensor(output):
-                self.__activation_moments(target_step, module_key, "output").add(output)
-
-        return collect_forward_stats
+        if torch.is_tensor(output):
+            self.__activation_moments(target_step, module_key, "output").add(output)
 
     def __activation_moments(
         self,
@@ -480,5 +478,5 @@ class _LinearCaptureLifecycle:
     ) -> None:
         if self._discovery_hook is None:
             self._discovery_hook = register_module_forward_pre_hook(
-                self.__make_linear_discovery_hook(trainer, pl_module),
+                partial(self.__discover_linear_module, trainer, pl_module),
             )

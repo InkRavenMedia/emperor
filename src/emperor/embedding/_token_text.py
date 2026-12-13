@@ -58,19 +58,11 @@ class TokenTextAdapter(nn.Module):
             tokens = [tokenizer.id_to_token(index) for index in range(vocabulary_size)]
             self.bind(tokens)
             return
-        if hasattr(vocabulary, "get_itos"):
-            tokens = vocabulary.get_itos()
-        elif hasattr(vocabulary, "itos"):
-            tokens = vocabulary.itos
-        elif hasattr(vocabulary, "lookup_token"):
-            tokens = [
-                vocabulary.lookup_token(index) for index in range(len(vocabulary))
-            ]
-        else:
+        if not hasattr(vocabulary, "lookup_token"):
             raise TypeError(
                 "Datamodule vocabulary must expose token strings in ID order."
             )
-        self.bind(tokens)
+        self.bind([vocabulary.lookup_token(index) for index in range(len(vocabulary))])
 
     def forward(self, input_ids: Tensor) -> list[list[str]]:
         if self.token_texts is None:

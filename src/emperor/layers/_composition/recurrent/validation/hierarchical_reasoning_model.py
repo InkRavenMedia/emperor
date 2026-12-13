@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import fields
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.validation.common import (
     RECURRENT_SHARED_OPTIONAL_FIELDS,
-    validate_initialization_standard_deviation,
-    validate_variant_hidden,
 )
 from emperor.layers._composition.recurrent.validation.cycle import (
     RecurrentCycleValidator,
@@ -34,18 +32,18 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
 
     @classmethod
     def validate(cls, model: object) -> None:
-        config = model.cfg
+        config = cast("HierarchicalReasoningModelRecurrentConfig", model.cfg)
         cls.__validate_config_fields(config)
-        transitions_per_iteration = config.low_cycles + 1
+        transitions_per_iteration = cast(int, config.low_cycles) + 1
         cls._validate_iteration_controls(
             config,
-            maximum_iterations=config.high_cycles,
+            maximum_iterations=cast(int, config.high_cycles),
             transitions_per_iteration=transitions_per_iteration,
         )
         cls._validate_stable_dimensions(config)
         cls._validate_cycle_controllers(config, transitions_per_iteration)
         cls.__validate_block_configs(config)
-        validate_initialization_standard_deviation(
+        cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation
         )
         cls._validate_runtime_owner(model, config)
@@ -92,13 +90,14 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
                     "output_dim for HierarchicalReasoningModelRecurrentConfig."
                 )
 
-    @staticmethod
+    @classmethod
     def validate_hidden(
+        cls,
         hidden: object,
         expected_feature_dim: int,
         field_name: str,
     ) -> None:
-        validate_variant_hidden(
+        cls._validate_variant_hidden(
             hidden,
             expected_feature_dim,
             field_name=field_name,

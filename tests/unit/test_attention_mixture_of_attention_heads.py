@@ -5,7 +5,7 @@ import torch
 
 from emperor.attention import SparseTopKAttentionConfig
 from emperor.attention._monitoring.diagnostics import (
-    resolve_attention_monitor_adapter,
+    AttentionMonitorAdapter,
 )
 from emperor.attention._runtime import (
     AttentionRuntimeLayout,
@@ -125,7 +125,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
             MixtureOfAttentionHeadsZeroAttention,
         )
         self.assertIsInstance(
-            resolve_attention_monitor_adapter(model),
+            AttentionMonitorAdapter.for_module(model),
             MixtureAttentionMonitorAdapter,
         )
         self.assertFalse(hasattr(model, "_MONITOR_ADAPTER"))

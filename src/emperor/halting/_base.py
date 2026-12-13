@@ -2,7 +2,7 @@ from abc import ABC
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
-from torch import Tensor
+from torch import Tensor, nn
 
 from emperor.halting._interface import HaltingInterface
 from emperor.nn import Module
@@ -48,6 +48,11 @@ class HaltingBase(Module, HaltingInterface[StateT], Generic[StateT], ABC):
         current_hidden: Tensor,
     ) -> tuple[Tensor, Tensor]:
         raise NotImplementedError
+
+    @staticmethod
+    def _zero_gate_parameters(gate: nn.Module) -> None:
+        for parameter in gate.parameters():
+            nn.init.zeros_(parameter)
 
     def _apply_ponder_cost_weight(
         self,

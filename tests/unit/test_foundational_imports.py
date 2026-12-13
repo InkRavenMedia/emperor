@@ -129,17 +129,15 @@ import json
 import emperor.experiments as experiments
 from emperor.experiments import (
     ExperimentTask,
-    experiment_task_label,
-    experiment_task_name,
-    resolve_experiment_task,
+    ImageClassificationReconstructionObjective,
 )
 
 print(json.dumps({
     "all": experiments.__all__,
     "experiment_task": ExperimentTask.__module__,
-    "experiment_task_label": experiment_task_label.__module__,
-    "experiment_task_name": experiment_task_name.__module__,
-    "resolve_experiment_task": resolve_experiment_task.__module__,
+    "objective": ImageClassificationReconstructionObjective.__module__,
+    "resolved": ExperimentTask.resolve("image_classification").command_name,
+    "label": ExperimentTask.IMAGE_CLASSIFICATION.label,
 }))
 """
         )
@@ -149,14 +147,13 @@ print(json.dumps({
             {
                 "all": [
                     "ExperimentTask",
-                    "experiment_task_label",
-                    "experiment_task_name",
-                    "resolve_experiment_task",
+                    "ImageClassificationReconstructionObjective",
+                    "IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS",
                 ],
                 "experiment_task": "emperor.experiments._tasks",
-                "experiment_task_label": "emperor.experiments._tasks",
-                "experiment_task_name": "emperor.experiments._tasks",
-                "resolve_experiment_task": "emperor.experiments._tasks",
+                "objective": "emperor.experiments._tasks",
+                "resolved": "image-classification",
+                "label": "Image Classification",
             },
         )
 
@@ -186,10 +183,6 @@ print(json.dumps({
                     "SoftSlotRouting",
                     "ForwardSchedule",
                     "ForwardScheduleCounterOptions",
-                    "freeze_forward_schedules",
-                    "grouped_forward_calls",
-                    "once_per_recurrent_run",
-                    "preserve_forward_schedule_updates",
                 ],
                 "ipython_display": False,
                 "matplotlib_pyplot": True,
@@ -261,6 +254,7 @@ print(json.dumps({
                     "MonitorSettings",
                     "MonitorEmissionPolicy",
                     "MonitorTensorHistory",
+                    "MonitorMethodBindings",
                 ],
                 "lightning": False,
                 "option_owner": "emperor.monitoring._metadata",

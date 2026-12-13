@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -16,9 +16,9 @@ from emperor.neuron._cluster.routing.state import (
     NeuronClusterRouteState,
     RouteStateDelegate,
 )
-from emperor.neuron._terminal.core import RouteObserver, sample_coordinate_routes
+from emperor.neuron._terminal.core import RouteObserver, Terminal
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
-from emperor.nn import freeze_forward_schedules
+from emperor.nn import ForwardSchedule
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -154,7 +154,7 @@ class ClusterRoutingDelegate:
     def route_entry_input(
         self, input: Tensor, *, observe_routes: RouteObserver | None = None
     ) -> tuple[Tensor, Tensor, Tensor]:
-        return sample_coordinate_routes(
+        return Terminal.sample_coordinate_routes(
             self.__owner.entry_sampler,
             input,
             self.__owner.entry_coordinates,
@@ -252,7 +252,7 @@ class ClusterRoutingDelegate:
             return self.blend_birth_parent_output(
                 neuron,
                 processed_output,
-                lambda parent: self.__process_tensor(parent, hidden),
+                partial(self.__process_tensor, hidden=hidden),
             )
         return self.blend_warming_up_neuron_output(neuron, hidden, processed_output)
 
@@ -277,7 +277,7 @@ class ClusterRoutingDelegate:
 
     def routed_processing_context(self) -> AbstractContextManager[None]:
         if self.local_maturity_enabled and not self.__owner.training:
-            return freeze_forward_schedules()
+            return ForwardSchedule.freeze()
         return nullcontext()
 
     def record_routed_training_call(self, neuron: Neuron) -> None:
@@ -302,7 +302,7 @@ class ClusterRoutingDelegate:
         parent = self.__owner.cluster[self.__topology.neuron_name(*coordinate)]
         with (
             torch.no_grad(),
-            freeze_forward_schedules(),
+            ForwardSchedule.freeze(),
             self.__reference_state.isolate_reference_forward(parent),
         ):
             parent_output = process_parent(parent).detach()

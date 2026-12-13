@@ -6,8 +6,6 @@ from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions,
     ImageHeadOptions,
     ImageHeadResidualOptions,
-    build_image_head_projection_config,
-    configure_image_head_generator,
 )
 from emperor.experiments.classifier._joint import (
     JointImageClassifier,
@@ -44,6 +42,4 @@ __all__ = (
     "ReconstructionHeadBiasOptions",
     "ReconstructionHeadOptions",
     "ReconstructionHeadResidualOptions",
-    "build_image_head_projection_config",
-    "configure_image_head_generator",
 )

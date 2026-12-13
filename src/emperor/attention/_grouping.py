@@ -4,12 +4,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 
-from emperor._validation import (
-    _adaptive_grouping_configs,
-    _adaptive_grouping_visits,
-    _validate_adaptive_sequence_input,
-    _validate_grouped_row_preservation,
-)
+from emperor._validation import AdaptiveGroupingTraversal
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
@@ -51,7 +46,7 @@ class AttentionGroupingValidator:
         cls, model: "MultiHeadAttentionAbstract"
     ) -> None:
         for root, config in cls.grouping_configuration_roots(model):
-            for visit in _adaptive_grouping_visits(config, root=root):
+            for visit in AdaptiveGroupingTraversal(config, root=root).visits():
                 path = visit.path
                 augmentation = cast("AdaptiveParameterAugmentationConfig", visit.config)
                 grouping = cast("GroupingConfig", augmentation.grouping_config)
@@ -79,7 +74,9 @@ class AttentionGroupingValidator:
                     raise ValueError(
                         f"Adaptive grouping context sharing is restricted by causal attention at {path}."
                     )
-        _validate_grouped_row_preservation(model.cfg, root=type(model.cfg).__name__)
+        AdaptiveGroupingTraversal(
+            model.cfg, root=type(model.cfg).__name__
+        ).validate_row_preservation()
 
     @classmethod
     def resolve_grouped_projection_roots(
@@ -89,7 +86,8 @@ class AttentionGroupingValidator:
         return tuple(
             (root, config)
             for root, config in cls.grouping_configuration_roots(model)
-            if next(_adaptive_grouping_configs(config, root=root), None) is not None
+            if next(AdaptiveGroupingTraversal(config, root=root).configs(), None)
+            is not None
         )
 
     @classmethod
@@ -124,9 +122,7 @@ class AttentionGroupingValidator:
         if layout is None:
             raise RuntimeError("Attention grouping requires resolved runtime layout.")
         for root, config in roots:
-            _validate_adaptive_sequence_input(
-                config,
-                root=root,
+            AdaptiveGroupingTraversal(config, root=root).validate_sequence_input(
                 sequence_length=layout.target_sequence_length,
                 input_order="SEQUENCE_FIRST",
             )

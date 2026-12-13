@@ -2,9 +2,9 @@
 
 from torch import Tensor, nn
 
-from emperor.embedding._token_text import TokenTextAdapter
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
+from emperor.embedding.token_text import TokenTextAdapter
 from emperor.layers import LayerState
 
 

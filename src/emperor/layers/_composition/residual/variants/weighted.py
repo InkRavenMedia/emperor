@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
-import torch.nn as nn
 from torch import Tensor
 
 from emperor.layers._composition.residual.base import (
@@ -14,13 +13,13 @@ from emperor.layers._composition.residual.base import (
 )
 from emperor.layers._composition.residual.config import WeightedResidualConfig
 from emperor.layers._composition.residual.variants.coefficient import (
-    resolve_mix_coefficient,
+    ResidualMixCoefficient,
 )
 from emperor.layers._options import ActivationOptions
 
 if TYPE_CHECKING:
-    from emperor.layers import LayerStack, LayerStackConfig
-    from emperor.linears import LinearAbstract, LinearLayerConfig
+    from emperor.layers import LayerStackConfig
+    from emperor.linears import LinearLayerConfig
 
 
 class WeightedResidual(ResidualConnectionAbstract):
@@ -31,23 +30,14 @@ class WeightedResidual(ResidualConnectionAbstract):
     ) -> None:
         super().__init__(cfg, overrides)
         self.coefficient_activation: ActivationOptions = self.cfg.coefficient_activation
-        self.model_config: LayerStackConfig | LinearLayerConfig | None = (
-            self.cfg.model_config
+        self.model_config = cast(
+            "LayerStackConfig | LinearLayerConfig | None", self.cfg.model_config
         )
-        self.raw_weight: nn.Parameter | None = None
-        self.model: LayerStack | LinearAbstract | None = None
-        self.__initialize_scalar_weight_or_coefficient_model()
-
-    def __initialize_scalar_weight_or_coefficient_model(self) -> None:
-        if self.model_config is None:
-            initial_raw_coefficient = self._initial_raw_mix_coefficient()
-            self.raw_weight = nn.Parameter(initial_raw_coefficient)
-            return
-
-        self.model = self._build_from_config(
+        self.raw_weight, self.model = ResidualMixCoefficient.build(
             self.model_config,
-            input_dim=self.residual_dim * 2,
-            output_dim=self.residual_dim,
+            self.residual_dim,
+            initialize_scalar=self._initial_raw_mix_coefficient,
+            build_model=self._build_from_config,
         )
 
     @staticmethod
@@ -63,9 +53,8 @@ class WeightedResidual(ResidualConnectionAbstract):
         residual_weight = self._resolve_mix_coefficient(current, previous)
         return previous + residual_weight * current
 
-    def _resolve_mix_coefficient(
-        self,
-        current: Tensor,
-        previous: Tensor,
-    ) -> Tensor:
-        return resolve_mix_coefficient(self, current, previous)
+    def _resolve_mix_coefficient(self, current: Tensor, previous: Tensor) -> Tensor:
+        raw_weight = ResidualMixCoefficient.raw(self, current, previous)
+        if self.coefficient_activation == ActivationOptions.DISABLED:
+            return raw_weight
+        return self.coefficient_activation(raw_weight)

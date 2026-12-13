@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import torch
 from torch import Tensor
 
-from emperor.neuron._cluster.counters import distributed_training
+from emperor.neuron._cluster.counters import GrowthCounters
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -18,24 +18,24 @@ if TYPE_CHECKING:
         def manual_seed(self, seed: int) -> object: ...
 
 
-@contextmanager
-def isolated_initialization(seed: int | None = None) -> Generator[None, None, None]:
-    """Keep transient initialization and synchronized births off the caller's RNG stream."""
-    devices = (
-        list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
-    )
-    random = cast("_RandomState", torch.random)
-    with random.fork_rng(devices=devices):
-        if seed is not None:
-            random.manual_seed(seed)
-        yield
-
-
 class NeuronBirth:
     """Initialize a fresh child using the parent's runtime and optional parameter policy."""
 
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
+
+    @staticmethod
+    @contextmanager
+    def isolated_initialization(seed: int | None = None) -> Generator[None, None, None]:
+        """Keep transient initialization and synchronized births off the caller's RNG stream."""
+        devices = (
+            list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
+        )
+        random = cast("_RandomState", torch.random)
+        with random.fork_rng(devices=devices):
+            if seed is not None:
+                random.manual_seed(seed)
+            yield
 
     def initialize(
         self,
@@ -44,11 +44,11 @@ class NeuronBirth:
         z: int,
         parent_neuron: Neuron,
     ) -> Neuron:
-        if not distributed_training():
+        if not GrowthCounters.is_distributed():
             return self.__initialize_grown_neuron(x, y, z, parent_neuron)
 
         shared_seed = self.__broadcast_growth_seed_from_first_rank()
-        with isolated_initialization(shared_seed):
+        with self.isolated_initialization(shared_seed):
             return self.__initialize_grown_neuron(x, y, z, parent_neuron)
 
     def __initialize_grown_neuron(

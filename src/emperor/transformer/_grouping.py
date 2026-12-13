@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import torch
 from torch import Tensor
 
-from emperor._validation import _adaptive_grouping_visits
+from emperor._validation import AdaptiveGroupingTraversal
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
@@ -40,7 +40,7 @@ class GroupedConsumers:
     def resolve(cls, config: object, *, root: str) -> "GroupedConsumers":
         enabled = False
         direct: list[tuple[str, AdaptiveParameterAugmentationConfig]] = []
-        for visit in _adaptive_grouping_visits(config, root=root):
+        for visit in AdaptiveGroupingTraversal(config, root=root).visits():
             enabled = True
             if visit.expert_path is None:
                 # Copy the mutable layout and its recurrent-slot binding without
@@ -89,12 +89,12 @@ class GroupedConsumers:
             )
 
     def validate_padding(self, padding: Tensor | None) -> None:
-        if self.enabled and padding is not None and excluded_tokens(padding).any():
+        if self.enabled and padding is not None and self.excluded_tokens(padding).any():
             raise ValueError(
                 "Adaptive grouping requires all-valid inputs; target padding mask excludes positions."
             )
 
-
-def excluded_tokens(padding: Tensor) -> Tensor:
-    """Finite additive values bias attention and leave the token present."""
-    return padding if padding.dtype == torch.bool else padding.isneginf()
+    @staticmethod
+    def excluded_tokens(padding: Tensor) -> Tensor:
+        """Finite additive values bias attention and leave the token present."""
+        return padding if padding.dtype == torch.bool else padding.isneginf()

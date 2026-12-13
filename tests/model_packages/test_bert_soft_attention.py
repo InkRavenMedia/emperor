@@ -12,8 +12,7 @@ from emperor.augmentations.adaptive_parameters import (
     GeneratorDynamicBiasConfig,
     OuterProductDynamicWeightConfig,
 )
-from emperor.experts import SoftMixtureOfExpertsConfig
-from emperor.experts._routing.soft import SoftMoERouter
+from emperor.experts import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
 from emperor.sampler import RouterConfig
 from models.catalog import model_package
 from tests.model_packages.test_bert_hierarchical_soft_moe import (
@@ -22,6 +21,8 @@ from tests.model_packages.test_bert_hierarchical_soft_moe import (
     inputs,
 )
 from tests.unit.test_expert_soft_moe import scoring_config
+
+SOFT_ROUTER_TYPE = SoftMoERouterConfig().registry_owner()
 
 EXPERT_BERT_PACKAGES = ("bert/expert_linear", "bert/expert_linear_adaptive")
 
@@ -142,13 +143,13 @@ def test_attention_and_feed_forward_routing_are_independent(
         if isinstance(module, selected().registry_owner())
     )
     assert (
-        isinstance(getattr(attention.projector, "soft_router", None), SoftMoERouter)
+        isinstance(getattr(attention.projector, "soft_router", None), SOFT_ROUTER_TYPE)
         == soft_attention
     )
     feed_forward_routers = [
         module
         for name, module in model.named_modules()
-        if "feed_forward" in name and isinstance(module, SoftMoERouter)
+        if "feed_forward" in name and isinstance(module, SOFT_ROUTER_TYPE)
     ]
     assert bool(feed_forward_routers) == soft_feed_forward
     if soft_attention:
@@ -172,7 +173,7 @@ def test_attention_and_feed_forward_routing_are_independent(
     total_loss.backward()
     assert torch.isfinite(total_loss)
     for module in model.modules():
-        if isinstance(module, SoftMoERouter):
+        if isinstance(module, SOFT_ROUTER_TYPE):
             gradients = [
                 parameter.grad
                 for parameter in module.parameters()

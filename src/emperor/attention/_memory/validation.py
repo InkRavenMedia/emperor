@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor._validation import _adaptive_grouping_configs, _configuration_visits
+from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 
 if TYPE_CHECKING:
     from emperor.attention._memory.config import AttentionSourceMemoryConfig
@@ -101,11 +101,15 @@ class AttentionSourceMemoryValidator:
             raise ValueError(
                 "Attention memory models must preserve independent rows; use a linear, layer, layer-stack, or recurrent-layer configuration."
             )
-        if any(_adaptive_grouping_configs(config, root="source_memory.model_config")):
+        if any(
+            AdaptiveGroupingTraversal(
+                config, root="source_memory.model_config"
+            ).configs()
+        ):
             raise ValueError(
                 "Attention memory models require independent rows; adaptive parameter grouping is unsupported inside their generators or scorers."
             )
-        for visit in _configuration_visits(config, "source_memory.model_config"):
+        for visit in ConfigurationVisit.walk(config, "source_memory.model_config"):
             if isinstance(
                 visit.config,
                 (

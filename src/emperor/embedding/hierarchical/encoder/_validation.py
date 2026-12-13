@@ -1,5 +1,4 @@
-from collections.abc import Sequence
-from dataclasses import fields
+from collections.abc import Iterator, Sequence
 
 import torch
 from torch import Tensor
@@ -10,37 +9,16 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.embedding.hierarchical import END_OF_DOCUMENT, END_OF_TOKEN
+from emperor.embedding.hierarchical._config_tree import ByteConfigTree
 from emperor.embedding.hierarchical.encoder._config import (
     HierarchicalByteEmbeddingConfig,
 )
-from emperor.experts import MixtureOfExpertsLayerConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsLayerConfig,
+    MixtureOfExpertsModelConfig,
+    SoftMixtureOfExpertsConfig,
+)
 from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
-
-
-def _config_items(config: object, path: str):
-    if isinstance(config, ConfigBase):
-        yield path, config
-        for field in fields(config):
-            yield from _config_items(
-                getattr(config, field.name), f"{path}.{field.name}"
-            )
-
-
-def _byte_attention_paths(config, path: str):
-    if not isinstance(config, ConfigBase):
-        return
-    if hasattr(config, "attention_config") and hasattr(config, "feed_forward_config"):
-        yield f"{path}.attention_config"
-        return
-    for name in (
-        "encoder_stack_config",
-        "layer_config",
-        "layer_model_config",
-        "block_config",
-        "high_block_config",
-        "low_block_config",
-    ):
-        yield from _byte_attention_paths(getattr(config, name, None), f"{path}.{name}")
 
 
 class HierarchicalByteEmbeddingValidator:
@@ -99,7 +77,7 @@ class HierarchicalByteEmbeddingValidator:
         if position is None:
             attentions = [
                 child
-                for _, child in _config_items(cfg.encoder_config, "encoder")
+                for _, child in ByteConfigTree(cfg.encoder_config, "encoder").items()
                 if hasattr(child, "batch_first_flag")
             ]
             if attentions and all(
@@ -141,9 +119,9 @@ class HierarchicalByteEmbeddingValidator:
         cls._validate_encoder_stack(encoder_config, encoder_stack)
         cls._resolve_encoder_stack_dimensions(encoder_stack, cfg.byte_embedding_dim)
         batch_bounds = []
-        for config_path, child_config in _config_items(
+        for config_path, child_config in ByteConfigTree(
             encoder_config, "encoder_config"
-        ):
+        ).items():
             if hasattr(child_config, "attention_config") and hasattr(
                 child_config, "feed_forward_config"
             ):
@@ -220,6 +198,13 @@ class HierarchicalByteEmbeddingValidator:
             raise TypeError(
                 "projection_config must build a LayerState model; wrap tensor layers in LayerConfig"
             )
+        for child_path, child in ByteConfigTree(
+            projection, "projection_config"
+        ).items():
+            if isinstance(child, SoftMixtureOfExpertsConfig):
+                raise ValueError(
+                    f"{child_path} cannot use Soft MoE on independent projection rows."
+                )
         cls._dimension(
             projection, "input_dim", cfg.byte_embedding_dim, "projection_config"
         )
@@ -241,12 +226,31 @@ class HierarchicalByteEmbeddingValidator:
                 "projection_config.stack_config",
             )
 
-    @staticmethod
-    def _validate_independence(cfg: ConfigBase) -> None:
-        attention_paths = set(
-            _byte_attention_paths(cfg.encoder_config, "hierarchical.encoder_config")
-        )
-        for path, child in _config_items(cfg, "hierarchical"):
+    @classmethod
+    def _byte_attention_paths(cls, tree: ByteConfigTree) -> Iterator[str]:
+        config = tree.config
+        if not isinstance(config, ConfigBase):
+            return
+        if hasattr(config, "attention_config") and hasattr(
+            config, "feed_forward_config"
+        ):
+            yield f"{tree.path}.attention_config"
+            return
+        for name in (
+            "encoder_stack_config",
+            "layer_config",
+            "layer_model_config",
+            "block_config",
+            "high_block_config",
+            "low_block_config",
+        ):
+            yield from cls._byte_attention_paths(tree.optional_child(name))
+
+    @classmethod
+    def _validate_independence(cls, cfg: HierarchicalByteEmbeddingConfig) -> None:
+        encoder = ByteConfigTree(cfg.encoder_config, "hierarchical.encoder_config")
+        attention_paths = set(cls._byte_attention_paths(encoder))
+        for path, child in ByteConfigTree(cfg, "hierarchical").items():
             if hasattr(child, "batch_first_flag") and path not in attention_paths:
                 raise ValueError(
                     f"{path}: attention is only supported on the byte encoder sequence axis"

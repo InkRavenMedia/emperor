@@ -107,6 +107,13 @@ class _LayerDropoutTrackingContext:
     input_values: Tensor
     output_values: Tensor
 
+    def dropped_nonzero_fraction(self) -> Tensor | None:
+        nonzero_input = self.input_values != 0.0
+        if not nonzero_input.any():
+            return None
+        dropped = (self.output_values == 0.0) & nonzero_input
+        return dropped.float().sum() / nonzero_input.float().sum().clamp_min(1.0)
+
 
 @dataclass(frozen=True)
 class _LayerNormTrackingContext:
@@ -132,36 +139,31 @@ class _LayerResidualTrackingContext:
     previous_values: Tensor
 
 
-def signed_saturation_fraction(values: Tensor) -> Tensor:
-    saturated = (values < -0.99) | (values > 0.99)
-    return saturated.float().mean()
+@dataclass(frozen=True)
+class LayerSignal:
+    """Statistics of a detached layer or gate signal."""
 
+    values: Tensor
 
-def gate_saturation_fraction(effective_values: Tensor) -> Tensor:
-    saturated = (effective_values < 0.01) | (effective_values > 0.99)
-    return saturated.float().mean()
+    def signed_saturation_fraction(self) -> Tensor:
+        saturated = (self.values < -0.99) | (self.values > 0.99)
+        return saturated.float().mean()
 
+    def gate_saturation_fraction(self) -> Tensor:
+        saturated = (self.values < 0.01) | (self.values > 0.99)
+        return saturated.float().mean()
 
-def dropped_nonzero_fraction(
-    input_values: Tensor, output_values: Tensor
-) -> Tensor | None:
-    nonzero_input = input_values != 0.0
-    if not nonzero_input.any():
-        return None
-    dropped = (output_values == 0.0) & nonzero_input
-    return dropped.float().sum() / nonzero_input.float().sum().clamp_min(1.0)
-
-
-def norm_ratio(values: Tensor, reference: Tensor) -> Tensor:
-    return cast("Tensor", values.norm() / reference.norm().clamp_min(1e-6))
+    def norm_ratio(self, reference: Tensor) -> Tensor:
+        return cast("Tensor", self.values.norm() / reference.norm().clamp_min(1e-6))
 
 
 class _RecurrentDiagnostics:
-    @staticmethod
+    @classmethod
     def calculate(
+        cls,
         observation: _RecurrentObservation,
     ) -> _RecurrentDiagnosticMetrics | None:
-        step_deltas = _flatten_observations(observation.step_deltas)
+        step_deltas = cls.__flatten_observations(observation.step_deltas)
         if not step_deltas:
             return None
         step_delta_means = torch.stack(
@@ -171,7 +173,7 @@ class _RecurrentDiagnostics:
             [step_delta.max() for step_delta in step_deltas]
         ).max()
         gate_values = (
-            torch.cat(_flatten_observations(observation.gate_values))
+            torch.cat(cls.__flatten_observations(observation.gate_values))
             if observation.gate_values
             else None
         )
@@ -183,6 +185,6 @@ class _RecurrentDiagnostics:
             gate_values=gate_values,
         )
 
-
-def _flatten_observations(values: list[Tensor]) -> list[Tensor]:
-    return [value.detach().float().reshape(-1) for value in values]
+    @staticmethod
+    def __flatten_observations(values: list[Tensor]) -> list[Tensor]:
+        return [value.detach().float().reshape(-1) for value in values]

@@ -19,6 +19,8 @@ from emperor.parametric import (
 )
 from emperor.parametric._monitoring import _ParametricDiagnostics
 from emperor.parametric._validation import ParametricLayerValidator
+from support.monitor import RecordingLightningModule
+from unit import test_parametric_monitor
 
 
 class ParametricCommitRegressionTests(unittest.TestCase):
@@ -403,27 +405,26 @@ class ParametricCommitRegressionTests(unittest.TestCase):
         ):
             first_monitor.on_fit_start(trainer, object())
 
-        self.assertEqual(first_monitor._wrapped_methods, [])
-        self.assertEqual(second_monitor._wrapped_methods, [])
+        self.assertEqual(vars(first_monitor)["_captures"], [])
+        self.assertEqual(vars(second_monitor)["_captures"], [])
 
     def test_failed_monitored_forward_releases_its_observation(self) -> None:
         monitor = ParametricLayerMonitorCallback(log_every_n_steps=1)
 
-        def fail_forward() -> None:
-            raise RuntimeError("deliberate layer failure")
+        class FailingLayer(ParametricLayer):
+            def forward(
+                self, input: torch.Tensor, skip_mask: torch.Tensor | None = None
+            ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
+                raise RuntimeError("deliberate layer failure")
 
-        parametric_layer = SimpleNamespace(forward=fail_forward)
-        pl_module = SimpleNamespace(global_step=0)
-        monitor._ParametricLayerMonitorCallback__wrap_forward(
-            "parametric",
-            parametric_layer,
-            pl_module,
-        )
-
+        fixture = test_parametric_monitor.TestParametricLayerMonitorCallback()
+        layer = FailingLayer(fixture.parametric_config())
+        owner = RecordingLightningModule(parametric=layer)
+        monitor.on_fit_start(owner.trainer, owner)
+        self.addCleanup(monitor.on_fit_end, owner.trainer, owner)
         with self.assertRaisesRegex(RuntimeError, "^deliberate layer failure$"):
-            parametric_layer.forward()
-
-        self.assertEqual(monitor._observations, {})
+            layer(fixture.input())
+        self.assertIsNone(vars(monitor)["_captures"][0].active)
 
 
 if __name__ == "__main__":

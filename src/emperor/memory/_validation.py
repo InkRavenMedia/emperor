@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from emperor._validation import ValidatorBase, _adaptive_grouping_configs
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.layers import LayerStackConfig
 from emperor.memory._config import MemoryPositionOptions
 
@@ -78,7 +78,9 @@ class DynamicMemoryValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @staticmethod
     def validate_source_memory_config(config: object) -> None:
-        if any(_adaptive_grouping_configs(config, root="source_memory_config")):
+        if any(
+            AdaptiveGroupingTraversal(config, root="source_memory_config").configs()
+        ):
             raise ValueError(
                 "Attention source memory requires independent token rows; grouping is unsupported."
             )

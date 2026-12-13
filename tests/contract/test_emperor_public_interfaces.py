@@ -141,6 +141,35 @@ print(json.dumps(loaded))
             dict.fromkeys(FORBIDDEN_LIGHTWEIGHT_DEPENDENCIES, False),
         )
 
+    def test_emperor_modules_do_not_republish_methods_as_functions(self) -> None:
+        completed = self.run_fresh_python(
+            """
+import importlib
+import inspect
+import json
+from pathlib import Path
+from emperor.config import ConfigBase, optional_field
+
+assert optional_field.__module__ == "emperor.config._base"
+assert optional_field.__qualname__ == "optional_field"
+assert not hasattr(ConfigBase, "optional_field")
+aliases = []
+for path in sorted(Path("src/emperor").rglob("*.py")):
+    name = ".".join(path.with_suffix("").parts[1:]).removesuffix(".__init__")
+    module = importlib.import_module(name)
+    for symbol, value in vars(module).items():
+        if value is optional_field and symbol == "optional_field":
+            continue
+        if not (inspect.isfunction(value) or inspect.ismethod(value)):
+            continue
+        if (value.__module__ or "").split(".")[0] == "emperor":
+            aliases.append(f"{name}.{symbol} = {value.__module__}.{value.__qualname__}")
+print(json.dumps(aliases))
+"""
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout), [])
+
     def test_retired_package_root_exports_fail_immediately(self) -> None:
         retired_exports = sorted(
             (

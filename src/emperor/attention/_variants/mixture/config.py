@@ -44,6 +44,40 @@ class SparseTopKAttentionConfig(MixtureAttentionConfig):
     def kv_has_expert_axis(self) -> bool:
         return self.use_kv_expert_models_flag is True
 
+    @staticmethod
+    def projection_experts_config(
+        template: "SparseTopKMixtureOfExpertsConfig",
+    ) -> "SparseTopKMixtureOfExpertsConfig":
+        """Attention samples once and applies the weights only in the output reduction."""
+        from emperor.experts import RoutingInitializationMode
+
+        return replace(
+            template,
+            routing_initialization_mode=RoutingInitializationMode.DISABLED,
+            sampler_config=None,
+            weighted_parameters_flag=False,
+            compute_expert_mixture_flag=False,
+        )
+
+    @staticmethod
+    def reduction_experts_config(
+        template: "SparseTopKMixtureOfExpertsConfig",
+    ) -> "SparseTopKMixtureOfExpertsConfig":
+        """Combine the same assignments in token order after output projection."""
+        from emperor.experts import (
+            ExpertWeightingPositionOptions,
+            RoutingInitializationMode,
+        )
+
+        return replace(
+            template,
+            routing_initialization_mode=RoutingInitializationMode.DISABLED,
+            sampler_config=None,
+            weighted_parameters_flag=True,
+            compute_expert_mixture_flag=True,
+            weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
+        )
+
     def _registry_owner(self) -> type:
         from emperor.attention._variants.mixture.layer import SparseTopKAttention
 
@@ -66,37 +100,3 @@ class SoftMixtureAttentionConfig(MixtureAttentionConfig):
         from emperor.attention._variants.mixture.layer import SoftMixtureAttention
 
         return SoftMixtureAttention
-
-
-def projection_experts_config(
-    template: "SparseTopKMixtureOfExpertsConfig",
-) -> "SparseTopKMixtureOfExpertsConfig":
-    """Attention samples once and applies the weights only in the output reduction."""
-    from emperor.experts import RoutingInitializationMode
-
-    return replace(
-        template,
-        routing_initialization_mode=RoutingInitializationMode.DISABLED,
-        sampler_config=None,
-        weighted_parameters_flag=False,
-        compute_expert_mixture_flag=False,
-    )
-
-
-def reduction_experts_config(
-    template: "SparseTopKMixtureOfExpertsConfig",
-) -> "SparseTopKMixtureOfExpertsConfig":
-    """Combine the same assignments in token order after output projection."""
-    from emperor.experts import (
-        ExpertWeightingPositionOptions,
-        RoutingInitializationMode,
-    )
-
-    return replace(
-        template,
-        routing_initialization_mode=RoutingInitializationMode.DISABLED,
-        sampler_config=None,
-        weighted_parameters_flag=True,
-        compute_expert_mixture_flag=True,
-        weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
-    )

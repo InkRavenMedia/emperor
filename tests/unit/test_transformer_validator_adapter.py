@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from typing import Never
 
 import torch
 
@@ -14,6 +15,32 @@ from unit.test_transformer import decoder_stack, encoder_stack
 
 
 class TestTransformerValidatorAdapter(unittest.TestCase):
+    def test_construction_resolves_the_layout_through_the_selected_validator(
+        self,
+    ) -> None:
+        class RejectingLayout(TransformerValidator):
+            @staticmethod
+            def _resolve_layout(
+                encoder: tuple[object, ...], decoder: tuple[object, ...]
+            ) -> Never:
+                raise RuntimeError(
+                    f"layout received {len(encoder)} encoder and {len(decoder)} decoder layers"
+                )
+
+        class RestrictedTransformer(Transformer):
+            VALIDATOR = RejectingLayout
+
+        config = TransformerConfig(
+            encoder_stack_config=encoder_stack(num_layers=1),
+            decoder_stack_config=decoder_stack(num_layers=1),
+        )
+        before = torch.random.get_rng_state()
+        with self.assertRaisesRegex(
+            RuntimeError, "layout received 1 encoder and 1 decoder layers"
+        ):
+            RestrictedTransformer(config)
+        self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
     def test_transformer_modules_share_the_validator_adapter(self):
         module_types = (
             Transformer,

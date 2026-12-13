@@ -3,6 +3,7 @@ import inspect
 import textwrap
 
 import torch
+from lightning import LightningModule, Trainer
 
 
 def orchestration_calls(method):
@@ -83,3 +84,36 @@ class NoExperimentLightningModule(CaptureLightningModule):
 class TrainerStub:
     def __init__(self, global_step=0):
         self.global_step = global_step
+
+
+class RecordingLightningModule(LightningModule):
+    """Exercise installed monitor hooks without starting a training loop."""
+
+    def __init__(self, **modules: torch.nn.Module) -> None:
+        super().__init__()
+        self.logged: list[tuple[str, torch.Tensor]] = []
+        for name, module in modules.items():
+            self.add_module(name, module)
+        self.trainer = Trainer(
+            accelerator="cpu",
+            devices=1,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            max_epochs=0,
+        )
+
+    def log(self, name: str, value: object, *args: object, **kwargs: object) -> None:
+        if not isinstance(value, (torch.Tensor, float, int)):
+            raise TypeError(f"Expected a numerical monitor value for {name}")
+        self.logged.append((name, torch.as_tensor(value).detach().clone()))
+
+    @property
+    def logged_tags(self) -> list[str]:
+        return [name for name, _ in self.logged]
+
+    @staticmethod
+    def forward_hook_ids(module: torch.nn.Module) -> tuple[int, ...]:
+        """Snapshot registered hook IDs without retaining bound callbacks."""
+        return tuple(vars(module)["_forward_hooks"])

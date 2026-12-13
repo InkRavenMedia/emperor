@@ -4,14 +4,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Generic
 
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
-    accumulate_caller_loss_once,
-    blend_recurrent_branch_results,
+    RecurrentBranchBlend,
 )
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
     RecurrentBranchExecutionPlan,
     RecurrentNestedSmoothHandoffExecutionPlan,
     RecurrentSmoothHandoffExecutionPlan,
-    gradient_context_for_step,
 )
 from emperor.layers._composition.recurrent.runtime.runtime_state import (
     RecurrentRuntimeStateGuard,
@@ -20,7 +18,7 @@ from emperor.layers._composition.recurrent.runtime.step import (
     RecurrentStateT,
     RecurrentStep,
 )
-from emperor.layers._composition.recurrent.state import commit_recurrent_output
+from emperor.layers._state import LayerState
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -31,7 +29,6 @@ if TYPE_CHECKING:
         RecurrentIterationExecutionPlan,
         RecurrentIterationSchedule,
     )
-    from emperor.layers._state import LayerState
 
 
 class RecurrentDepthHandoff(Generic[RecurrentStateT]):
@@ -59,12 +56,15 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 blended = self.__run_depth_plan(
                     recurrent_state, execution_plan, runtime_modules
                 )
-                result = accumulate_caller_loss_once(state.loss, blended)
-                commit_recurrent_output(state, result)
+                # The two branches share one caller. Add its loss only after blending.
+                result = replace(
+                    blended, loss=LayerState.sum_losses(state.loss, blended.loss)
+                )
+                state.commit_recurrent_output(result)
                 self.schedule.record_successful_forward()
                 return state
         except BaseException:
-            commit_recurrent_output(state, original_state)
+            state.commit_recurrent_output(original_state)
             raise
 
     def __run_depth_plan(
@@ -93,7 +93,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 recurrent_state = recurrent_state.detach()
             transition_index = recurrent_state.transition_index
             tracks_gradients = branch.tracks_gradients(transition_index)
-            with gradient_context_for_step(tracks_gradients):
+            with RecurrentBranchExecutionPlan.gradient_context_for_step(
+                tracks_gradients
+            ):
                 recurrent_state = self.step(
                     recurrent_state, tracks_gradients, observe_transitions
                 )
@@ -113,8 +115,8 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         if recurrent_state.transition_index == source_transition_index:
             return source_result
         target_result = self.step.finalize(recurrent_state)
-        return blend_recurrent_branch_results(
-            source_result, target_result, plan.transition_weight
+        return RecurrentBranchBlend(plan.transition_weight).combine(
+            source_result, target_result
         )
 
     def __run_branched_depths(
@@ -133,10 +135,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         )
         target_state = self.__run_steps(target_state, plan.target_branch)
         target_result = self.step.finalize(target_state)
-        return blend_recurrent_branch_results(
+        return RecurrentBranchBlend(plan.transition_weight).combine(
             source_result,
             target_result,
-            plan.transition_weight,
             common_prefix=common_state,
         )
 
@@ -151,7 +152,7 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
             recurrent_state = recurrent_state.detach()
         transition_index = recurrent_state.transition_index
         tracks_gradients = source_branch.tracks_gradients(transition_index)
-        with gradient_context_for_step(tracks_gradients):
+        with RecurrentBranchExecutionPlan.gradient_context_for_step(tracks_gradients):
             target_state = self.step.fork(recurrent_state)
             output_state = self.step.compute_output(
                 recurrent_state, target_state=target_state

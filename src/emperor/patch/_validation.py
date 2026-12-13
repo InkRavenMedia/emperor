@@ -4,11 +4,7 @@ from typing import TYPE_CHECKING
 
 from torch import Tensor
 
-from emperor._validation import (
-    ValidatorBase,
-    _adaptive_grouping_configs,
-    _validate_adaptive_sequence_input,
-)
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.config import ConfigBase, ModelConfig
 from emperor.layers import (
     LastLayerBiasOptions,
@@ -141,8 +137,8 @@ class PatchValidator(ValidatorBase):
         stack = config.embedding_stack_config
         groups: list[tuple[str, GroupingConfig]] = []
         root = "embedding_stack_config"
-        for path, augmentation in _adaptive_grouping_configs(
-            stack, root=root, direct_only=True
+        for path, augmentation in AdaptiveGroupingTraversal(stack, root=root).configs(
+            direct_only=True
         ):
             from emperor.augmentations.adaptive_parameters import (
                 AdaptiveParameterAugmentationConfig,
@@ -159,11 +155,8 @@ class PatchValidator(ValidatorBase):
                 raise ValueError(
                     f"{path} requires SEQUENCE grouping for per-image patches."
                 )
-            _validate_adaptive_sequence_input(
-                stack,
-                root=root,
-                sequence_length=first.sequence_length,
-                input_order="BATCH_FIRST",
+            AdaptiveGroupingTraversal(stack, root=root).validate_sequence_input(
+                sequence_length=first.sequence_length, input_order="BATCH_FIRST"
             )
         return tuple(groups)
 

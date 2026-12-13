@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from emperor._validation import ValidatorBase, _validate_grouped_row_preservation
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.config import ConfigBase
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._composition.residual.validation import ResidualConnectionValidator
@@ -16,9 +16,8 @@ from emperor.layers._pipeline.delegates.validation import (
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
-    _matches_config_contract,
-    _validate_no_grouping_with_context_controllers,
-    validate_layer_halting_owner,
+    LayerControllerValidator,
+    LayerHaltingValidator,
 )
 
 if TYPE_CHECKING:
@@ -32,6 +31,9 @@ if TYPE_CHECKING:
 
 
 class LayerValidator(ValidatorBase):
+    CONTROLLER_VALIDATOR = LayerControllerValidator
+    HALTING_VALIDATOR = LayerHaltingValidator
+
     @staticmethod
     def validate_sequence_input(hidden: Tensor) -> None:
         if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3:
@@ -92,11 +94,13 @@ class LayerValidator(ValidatorBase):
         cls._validate_residual_with_strided_model(cfg)
         cls._validate_halting_config(cfg.halting_config)
         cls._validate_memory_config(cfg.memory_config)
-        _validate_grouped_row_preservation(cfg, root=type(cfg).__name__)
+        AdaptiveGroupingTraversal(
+            cfg, root=type(cfg).__name__
+        ).validate_row_preservation()
         cls._validate_halting_dimensions(
             cfg.input_dim, cfg.output_dim, cfg.halting_config
         )
-        _validate_no_grouping_with_context_controllers(
+        cls.CONTROLLER_VALIDATOR.validate_grouping(
             cfg,
             owner_name="LayerConfig",
             controllers=(("memory_config", cfg.memory_config),),
@@ -194,30 +198,36 @@ class LayerValidator(ValidatorBase):
             owner_name="LayerConfig",
         )
 
-    @staticmethod
+    @classmethod
     def _validate_halting_config(
+        cls,
         halting_config: HaltingConfig | None,
     ) -> None:
         if halting_config is None:
             return
-        if not _matches_config_contract(halting_config, _HALTING_CONFIG_FIELDS):
+        if not cls.CONTROLLER_VALIDATOR.matches_config_contract(
+            halting_config, _HALTING_CONFIG_FIELDS
+        ):
             raise TypeError(
                 "halting_config must be an instance of HaltingConfig, "
                 f"got {type(halting_config).__name__}"
             )
-        validate_layer_halting_owner(
+        cls.HALTING_VALIDATOR.validate_layer_owner(
             halting_config,
             field_name="halting_config",
             owner_name="LayerConfig",
         )
 
-    @staticmethod
+    @classmethod
     def _validate_memory_config(
-        memory_config,
+        cls,
+        memory_config: object,
     ) -> None:
         if memory_config is None:
             return
-        if not _matches_config_contract(memory_config, _MEMORY_CONFIG_FIELDS):
+        if not cls.CONTROLLER_VALIDATOR.matches_config_contract(
+            memory_config, _MEMORY_CONFIG_FIELDS
+        ):
             raise TypeError(
                 f"memory_config must be an instance of DynamicMemoryConfig, "
                 f"got {type(memory_config).__name__}."

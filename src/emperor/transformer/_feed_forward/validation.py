@@ -7,9 +7,9 @@ import torch
 from torch import Tensor
 
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    ConfigurationVisit,
     ValidatorBase,
-    _configuration_visits,
-    _validate_grouped_row_preservation,
 )
 from emperor.config import ConfigBase
 from emperor.transformer._feed_forward.config import (
@@ -18,30 +18,8 @@ from emperor.transformer._feed_forward.config import (
 )
 
 if TYPE_CHECKING:
+    from emperor.experts import SoftMixtureOfExpertsConfig
     from emperor.transformer._feed_forward.variants.standard import FeedForward
-
-
-def validate_layer_template(config: object, *, embedding_dim: int) -> bool:
-    """Check the bound layer widths and report whether Soft MoE owns grouping."""
-    from emperor.transformer._feed_forward.variants.standard import FeedForward
-    from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
-
-    if not isinstance(config, (FeedForwardConfig, SwiGLUFeedForwardConfig)):
-        raise TypeError(
-            "feed_forward_config must be FeedForwardConfig or SwiGLUFeedForwardConfig."
-        )
-
-    # Layer supplies both widths. Check that binding before attention allocates
-    # parameters without writing the inferred dimensions back to the template.
-    bound = replace(config, input_dim=embedding_dim, output_dim=embedding_dim)
-    if isinstance(bound, SwiGLUFeedForwardConfig):
-        SwiGLUFeedForward.VALIDATOR.validate_config(bound)
-        return False
-
-    validator = FeedForward.VALIDATOR
-    uses_soft_moe = validator.uses_soft_moe(bound.stack_config)
-    validator.validate_config(bound, uses_soft_moe=uses_soft_moe)
-    return uses_soft_moe
 
 
 class SwiGLUFeedForwardValidator:
@@ -67,12 +45,49 @@ class SwiGLUFeedForwardValidator:
 
 class FeedForwardValidator(ValidatorBase):
     @staticmethod
+    def validate_layer_template(config: object, *, embedding_dim: int) -> bool:
+        """Check the bound layer widths and report whether Soft MoE owns grouping."""
+        from emperor.transformer._feed_forward.variants.standard import FeedForward
+        from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
+
+        if not isinstance(config, (FeedForwardConfig, SwiGLUFeedForwardConfig)):
+            raise TypeError(
+                "feed_forward_config must be FeedForwardConfig or SwiGLUFeedForwardConfig."
+            )
+
+        # Layer supplies both widths. Check that binding before attention allocates
+        # parameters without writing the inferred dimensions back to the template.
+        bound = replace(config, input_dim=embedding_dim, output_dim=embedding_dim)
+        if isinstance(bound, SwiGLUFeedForwardConfig):
+            SwiGLUFeedForward.VALIDATOR.validate_config(bound)
+            return False
+
+        validator = FeedForward.VALIDATOR
+        uses_soft_moe = validator.uses_soft_moe(bound.stack_config)
+        validator.validate_config(bound, uses_soft_moe=uses_soft_moe)
+        return uses_soft_moe
+
+    @staticmethod
+    def validate_soft_moe_template(
+        template: object,
+    ) -> "SoftMixtureOfExpertsConfig | None":
+        from emperor.experts import SoftMixtureOfExpertsConfig
+
+        if template is not None and not isinstance(
+            template, SoftMixtureOfExpertsConfig
+        ):
+            raise TypeError(
+                "Feed-forward soft_moe_config must be a SoftMixtureOfExpertsConfig."
+            )
+        return template
+
+    @staticmethod
     def uses_soft_moe(config: object) -> bool:
         from emperor.experts import SoftMixtureOfExpertsConfig
 
         return any(
             isinstance(visit.config, SoftMixtureOfExpertsConfig)
-            for visit in _configuration_visits(config, "FeedForward")
+            for visit in ConfigurationVisit.walk(config, "FeedForward")
         )
 
     @classmethod
@@ -96,9 +111,9 @@ class FeedForwardValidator(ValidatorBase):
             raise ValueError(
                 "Soft MoE FeedForward requires a direct MixtureOfExpertsModelConfig, preserving sequence and mask ownership."
             )
-        _validate_grouped_row_preservation(
+        AdaptiveGroupingTraversal(
             config.stack_config, root="FeedForward.stack_config"
-        )
+        ).validate_row_preservation()
 
     @staticmethod
     def _validate_stack_config_type(stack_config: ConfigBase | None) -> None:

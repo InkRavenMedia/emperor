@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor, nn
 
-from emperor.neuron._cluster.birth import isolated_initialization
+from emperor.neuron._cluster.birth import NeuronBirth
 from emperor.neuron._cluster.checkpoint_plan import CheckpointPlanner
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ class ClusterCheckpointDelegate:
         )
         reconstructed_neurons: dict[str, Neuron] = {}
         if missing_neuron_names:
-            with isolated_initialization():
+            with NeuronBirth.isolated_initialization():
                 reconstructed_neurons = {
                     neuron_name: self.__owner.initialize_neuron(
                         *self.__topology.parse_neuron_name(neuron_name)

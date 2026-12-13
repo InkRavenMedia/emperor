@@ -8,10 +8,9 @@ from emperor.transformer._config import TransformerDecoderLayerConfig
 from emperor.transformer._layers.sublayers import (
     FeedForwardLayer,
     TransformerSublayer,
-    build_sublayer_config,
 )
 from emperor.transformer._state import TransformerDecoderLayerState
-from emperor.transformer._validation import TransformerValidator, validate_config_family
+from emperor.transformer._validation import TransformerValidator
 
 if TYPE_CHECKING:
     from emperor.transformer._config import DecoderSelfAttentionConfig
@@ -65,7 +64,9 @@ class TransformerDecoderLayer(Module):
         overrides: "TransformerDecoderLayerConfig | None" = None,
     ) -> None:
         super().__init__()
-        validate_config_family(cfg, overrides, TransformerDecoderLayerConfig)
+        self.VALIDATOR.validate_config_family(
+            cfg, overrides, TransformerDecoderLayerConfig
+        )
         self.cfg = self._override_config(cfg, overrides)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.layer_norm_position = self.cfg.layer_norm_position
@@ -77,7 +78,7 @@ class TransformerDecoderLayer(Module):
         )
 
         self.self_attention_layer = _DecoderSelfAttentionLayer(
-            build_sublayer_config(
+            TransformerSublayer.build_config(
                 embedding_dim=self.embedding_dim,
                 owner_config=self.cfg,
                 model_config=attention_config,
@@ -85,7 +86,7 @@ class TransformerDecoderLayer(Module):
         )
         self.cross_attention_layer = self.__build_cross_attention_layer()
         self.feed_forward_layer = FeedForwardLayer(
-            build_sublayer_config(
+            TransformerSublayer.build_config(
                 embedding_dim=self.embedding_dim,
                 owner_config=self.cfg,
                 model_config=self.cfg.feed_forward_config,
@@ -98,7 +99,7 @@ class TransformerDecoderLayer(Module):
         if self.cfg.cross_attention_config is None:
             return None
         return _DecoderCrossAttentionLayer(
-            build_sublayer_config(
+            TransformerSublayer.build_config(
                 embedding_dim=self.embedding_dim,
                 owner_config=self.cfg,
                 model_config=self.cfg.cross_attention_config,

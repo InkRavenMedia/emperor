@@ -10,7 +10,7 @@ from emperor.embedding.hierarchical import (
     END_OF_TOKEN,
     OUTPUT_SYMBOLS,
 )
-from emperor.nn import freeze_forward_schedules
+from emperor.nn import ForwardSchedule
 
 from ._records import (
     ByteTokenGenerationOutput,
@@ -41,7 +41,7 @@ class HierarchicalByteGenerator:
         training_states = [(child, child.training) for child in self.model.modules()]
         try:
             self.model.eval()
-            with torch.no_grad(), freeze_forward_schedules():
+            with torch.no_grad(), ForwardSchedule.freeze():
                 return self.__generate_bytes(
                     conditioning, prefix_bytes, max_new_bytes, options, generator
                 )

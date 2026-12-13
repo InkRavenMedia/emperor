@@ -26,6 +26,7 @@ from emperor.nn import Module
 from support.monitor import (
     CaptureLightningModule,
     NoExperimentLightningModule,
+    RecordingLightningModule,
     TrainerStub,
     orchestration_calls,
     same_bound_method,
@@ -295,6 +296,39 @@ class TestRecurrentLayerMonitorCallback(unittest.TestCase):
         recurrent(self.state())
         self.assertIn("recurrent/recurrent/actual_steps", module.logged_tags)
         callback.on_fit_end(TrainerStub(), module)
+
+    def test_two_monitors_preserve_step_counts_and_the_previous_observer(self) -> None:
+        transitions: list[torch.Tensor] = []
+
+        def record_step(previous: torch.Tensor, current: torch.Tensor) -> None:
+            transitions.append(current - previous)
+
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(removal_order=order):
+                recurrent = self.recurrent(with_gate=False)
+                module = RecordingLightningModule(layer=recurrent)
+                trainer = module.trainer
+                recurrent.step.set_diagnostic_observer(record_step)
+                callbacks = [
+                    RecurrentLayerMonitorCallback(log_every_n_steps=1) for _ in order
+                ]
+                for callback in callbacks:
+                    callback.on_fit_start(trainer, module)
+                for index, remaining in zip((*order, None), (2, 1, 0), strict=True):
+                    module.logged.clear()
+                    transitions.clear()
+                    recurrent(self.state())
+                    actual_steps = [
+                        float(value)
+                        for tag, value in module.logged
+                        if tag == "layer/recurrent/actual_steps"
+                    ]
+                    self.assertEqual(actual_steps, [3.0] * remaining)
+                    self.assertEqual(len(transitions), 3)
+                    if index is not None:
+                        callbacks[index].on_fit_end(trainer, module)
+                self.assertIs(recurrent.step.diagnostic_observer, record_step)
+                self.assertNotIn("forward", vars(recurrent))
 
     def test_repeated_fit_start_replaces_existing_instrumentation(self):
         recurrent = self.recurrent()

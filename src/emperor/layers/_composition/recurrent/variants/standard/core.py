@@ -5,16 +5,15 @@ from emperor.layers._composition.recurrent.base import RecurrentCompositionAbstr
 from emperor.layers._composition.recurrent.config import RecurrentLayerConfig
 from emperor.layers._composition.recurrent.runtime.handoff import RecurrentDepthHandoff
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+    RecurrentBranchExecutionPlan,
     RecurrentIterationSchedule,
-    gradient_context_for_step,
 )
-from emperor.layers._composition.recurrent.state import commit_recurrent_output
 from emperor.layers._composition.recurrent.validation import RecurrentLayerValidator
 from emperor.layers._composition.recurrent.variants.standard.step import (
     StandardRecurrentStep,
 )
 from emperor.layers._state import LayerState
-from emperor.nn import once_per_recurrent_run
+from emperor.nn import ForwardSchedule
 
 
 class RecurrentLayer(RecurrentCompositionAbstract):
@@ -44,7 +43,7 @@ class RecurrentLayer(RecurrentCompositionAbstract):
 
     def forward(self, state: LayerState) -> LayerState:
         self.VALIDATOR.validate_state(state, self.input_dim)
-        with once_per_recurrent_run():
+        with ForwardSchedule.once_per_recurrent_run():
             if self.recurrent_iteration_schedule.transitioning:
                 return self.handoff.run_and_blend_depth_results(
                     state, runtime_modules=self.modules
@@ -64,8 +63,10 @@ class RecurrentLayer(RecurrentCompositionAbstract):
             tracks_gradients = recurrent_state.tracks_gradients(
                 self.recurrent_iteration_schedule.no_gradient_transition_count
             )
-            with gradient_context_for_step(tracks_gradients):
+            with RecurrentBranchExecutionPlan.gradient_context_for_step(
+                tracks_gradients
+            ):
                 recurrent_state = self.step(recurrent_state, tracks_gradients)
 
         output_state = self.step.finalize(recurrent_state)
-        return commit_recurrent_output(state, output_state)
+        return state.commit_recurrent_output(output_state)
