@@ -8,6 +8,12 @@ from emperor.layers._composition.recurrent.config import (
     RecurrentLayerConfig,
     TinyRecursiveModelRecurrentConfig,
 )
+from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+    RecurrentIterationSchedule,
+)
+from emperor.layers._composition.recurrent.runtime.runtime_state import (
+    RecurrentRuntimeStateGuard,
+)
 from emperor.layers._composition.recurrent.variants.standard import RecurrentLayer
 from emperor.layers._composition.residual.config import (
     AdditiveResidualConfig,
@@ -67,4 +73,6 @@ __all__ = (
     "RecurrentLayer",
     "LayerControllerMonitorCallback",
     "RecurrentLayerMonitorCallback",
+    "RecurrentIterationSchedule",
+    "RecurrentRuntimeStateGuard",
 )

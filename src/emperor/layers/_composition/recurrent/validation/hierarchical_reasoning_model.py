@@ -7,20 +7,15 @@ from torch import Tensor
 
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.validation.common import (
-    _RECURRENT_SHARED_OPTIONAL_FIELDS,
-    RecurrentCompositionValidator,
-    _validate_initialization_standard_deviation,
-    _validate_variant_hidden,
-    _validate_variant_state,
-    _validate_variant_transition_output,
+    RECURRENT_SHARED_OPTIONAL_FIELDS,
+    validate_initialization_standard_deviation,
+    validate_variant_hidden,
+)
+from emperor.layers._composition.recurrent.validation.cycle import (
+    RecurrentCycleValidator,
 )
 from emperor.layers._composition.recurrent.validation.iteration_schedule import (
-    _GRADIENT_WINDOW_FIELDS,
-    _validate_recurrent_iteration_controls,
-    _validate_smooth_iteration_growth_controls,
-)
-from emperor.layers._validation.common import (
-    _validate_halting_required_update_count,
+    GRADIENT_WINDOW_FIELDS,
 )
 
 if TYPE_CHECKING:
@@ -29,10 +24,12 @@ if TYPE_CHECKING:
     )
 
 
-class HierarchicalReasoningModelRecurrentValidator(RecurrentCompositionValidator):
+class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
+    OWNER_NAME = "HierarchicalReasoningModelRecurrent"
+    TRANSITION_NAME = "Hierarchical Reasoning Model"
     OPTIONAL_FIELDS = {
-        *_RECURRENT_SHARED_OPTIONAL_FIELDS,
-        *_GRADIENT_WINDOW_FIELDS,
+        *RECURRENT_SHARED_OPTIONAL_FIELDS,
+        *GRADIENT_WINDOW_FIELDS,
     }
 
     @classmethod
@@ -40,14 +37,18 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCompositionValidator
         config = model.cfg
         cls.__validate_config_fields(config)
         transitions_per_iteration = config.low_cycles + 1
-        cls.__validate_iteration_controls(config, transitions_per_iteration)
-        cls.__validate_stable_dimensions(config)
-        cls.__validate_controllers(config, transitions_per_iteration)
+        cls._validate_iteration_controls(
+            config,
+            maximum_iterations=config.high_cycles,
+            transitions_per_iteration=transitions_per_iteration,
+        )
+        cls._validate_stable_dimensions(config)
+        cls._validate_cycle_controllers(config, transitions_per_iteration)
         cls.__validate_block_configs(config)
-        _validate_initialization_standard_deviation(
+        validate_initialization_standard_deviation(
             config.initialization_standard_deviation
         )
-        cls.__validate_runtime_owner(model, config)
+        cls._validate_runtime_owner(model, config)
 
     @classmethod
     def __validate_config_fields(
@@ -63,66 +64,7 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCompositionValidator
                 "HierarchicalReasoningModelRecurrentConfig, "
                 f"got {type(config).__name__}."
             )
-        cls.validate_required_fields(config)
-        for field_name in ("input_dim", "output_dim", "high_cycles", "low_cycles"):
-            value = getattr(config, field_name)
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise TypeError(
-                    f"{field_name} must be int for HierarchicalReasoningModelRecurrentConfig, "
-                    f"got {type(value).__name__}"
-                )
-        cls.validate_dimensions(
-            input_dim=config.input_dim,
-            output_dim=config.output_dim,
-            high_cycles=config.high_cycles,
-            low_cycles=config.low_cycles,
-        )
-
-    @staticmethod
-    def __validate_iteration_controls(
-        config: HierarchicalReasoningModelRecurrentConfig,
-        transitions_per_iteration: int,
-    ) -> None:
-        _validate_recurrent_iteration_controls(
-            config,
-            maximum_iterations=config.high_cycles,
-            transitions_per_iteration=transitions_per_iteration,
-        )
-        _validate_smooth_iteration_growth_controls(
-            config,
-            transitions_per_iteration=transitions_per_iteration,
-        )
-
-    @staticmethod
-    def __validate_stable_dimensions(
-        config: HierarchicalReasoningModelRecurrentConfig,
-    ) -> None:
-        if config.input_dim != config.output_dim:
-            raise ValueError(
-                "input_dim and output_dim must be equal for HierarchicalReasoningModelRecurrentConfig, "
-                f"got input_dim={config.input_dim} and "
-                f"output_dim={config.output_dim}."
-            )
-
-    @classmethod
-    def __validate_controllers(
-        cls,
-        config: HierarchicalReasoningModelRecurrentConfig,
-        transitions_per_iteration: int,
-    ) -> None:
-        cls._validate_recurrent_controller_config(config)
-        if (
-            config.gradient_transition_count is not None
-            and config.halting_config is not None
-        ):
-            required_update_count = (
-                config.gradient_transition_count + transitions_per_iteration - 1
-            ) // transitions_per_iteration
-            _validate_halting_required_update_count(
-                config.halting_config,
-                required_update_count=required_update_count,
-                owner_name=type(config).__name__,
-            )
+        cls._validate_cycle_dimensions(config, "high_cycles", "low_cycles")
 
     @staticmethod
     def __validate_block_configs(
@@ -151,31 +93,12 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCompositionValidator
                 )
 
     @staticmethod
-    def __validate_runtime_owner(
-        model: object, config: HierarchicalReasoningModelRecurrentConfig
-    ) -> None:
-        expected_owner = config.registry_owner()
-        if not isinstance(model, expected_owner):
-            raise TypeError(
-                f"{type(config).__name__} builds {expected_owner.__name__}, not "
-                f"{type(model).__name__}."
-            )
-
-    @classmethod
-    def validate_state(cls, state: object, expected_feature_dim: int) -> None:
-        _validate_variant_state(
-            state,
-            expected_feature_dim,
-            owner_name="HierarchicalReasoningModelRecurrent",
-        )
-
-    @staticmethod
     def validate_hidden(
         hidden: object,
         expected_feature_dim: int,
         field_name: str,
     ) -> None:
-        _validate_variant_hidden(
+        validate_variant_hidden(
             hidden,
             expected_feature_dim,
             field_name=field_name,
@@ -200,18 +123,3 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCompositionValidator
                 name=buffer_name,
                 expected_feature_dim=expected_feature_dim,
             )
-
-    @classmethod
-    def validate_transition_output(
-        cls,
-        output_state: object,
-        transition_input: Tensor,
-        expected_feature_dim: int,
-    ) -> None:
-        _validate_variant_transition_output(
-            output_state,
-            transition_input,
-            expected_feature_dim=expected_feature_dim,
-            owner_name="HierarchicalReasoningModelRecurrent",
-            transition_name="Hierarchical Reasoning Model",
-        )

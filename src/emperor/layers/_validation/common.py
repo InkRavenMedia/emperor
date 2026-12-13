@@ -68,15 +68,29 @@ def _minimum_halting_steps(halting_config, owner_name: str) -> int:
     if configured is None:
         return 1
     minimum = _positive_step_count(configured, "min_steps")
-    if minimum > 1:
-        strategy = halting_config._registry_owner()
-        if getattr(strategy, "supports_minimum_step_delay", False) is not True:
-            raise ValueError(
-                f"halting_config.min_steps={minimum} requires minimum-step delay "
-                f"support for {owner_name}. Strategy {strategy.__name__} can halt "
-                "on its first step."
-            )
+    if minimum == 1:
+        return minimum
+
+    strategy = halting_config._registry_owner()
+    if getattr(strategy, "supports_minimum_step_delay", False) is not True:
+        raise ValueError(
+            f"halting_config.min_steps={minimum} requires minimum-step delay "
+            f"support for {owner_name}. Strategy {strategy.__name__} can halt "
+            "on its first step."
+        )
     return minimum
+
+
+def validate_layer_halting_owner(
+    halting_config: ConfigBase, *, field_name: str, owner_name: str
+) -> None:
+    """Ordinary layers and stacks do not expose a recurrent step limit."""
+    _validate_halting_lifecycle_owner(
+        halting_config, field_name=field_name, owner_name=owner_name
+    )
+    _validate_halting_owner_step_contract(
+        halting_config, owner_step_limit=None, owner_name=owner_name
+    )
 
 
 def _validate_halting_owner_step_contract(
@@ -100,8 +114,8 @@ def _validate_halting_owner_step_contract(
         )
 
 
-def _validate_halting_required_update_count(
-    halting_config,
+def validate_halting_required_update_count(
+    halting_config: ConfigBase,
     *,
     required_update_count: int,
     owner_name: str,

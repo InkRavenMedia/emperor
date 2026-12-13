@@ -11,7 +11,7 @@ from emperor.layers._composition.recurrent.config import (
     TinyRecursiveModelRecurrentConfig,
 )
 
-_GRADIENT_WINDOW_FIELDS = {
+GRADIENT_WINDOW_FIELDS = {
     "no_gradient_transition_count",
     "gradient_transition_count",
 }
@@ -36,7 +36,7 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
             transitions_per_iteration = config.latent_updates_per_answer_update + 1
         else:
             transitions_per_iteration = config.low_cycles + 1
-        _validate_smooth_iteration_growth_controls(
+        validate_smooth_iteration_growth_controls(
             config,
             transitions_per_iteration=transitions_per_iteration,
         )
@@ -60,13 +60,14 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
         return progress
 
 
-def _validate_recurrent_iteration_controls(
-    config: object,
+def validate_recurrent_iteration_controls(
+    config: RecurrentCompositionConfig,
     maximum_iterations: int,
     transitions_per_iteration: int,
 ) -> None:
-    initial_iterations = config.initial_iterations
-    _validate_positive_integer("initial_iterations", initial_iterations)
+    initial_iterations = _positive_integer(
+        "initial_iterations", config.initial_iterations
+    )
     if initial_iterations > maximum_iterations:
         raise ValueError(
             "initial_iterations must be less than or equal to the variant's "
@@ -77,54 +78,58 @@ def _validate_recurrent_iteration_controls(
         "iteration_increment",
         "forward_calls_before_iteration_increment",
     ):
-        _validate_positive_integer(field_name, getattr(config, field_name))
+        _positive_integer(field_name, getattr(config, field_name))
 
     minimum_transition_count = initial_iterations * transitions_per_iteration
     no_gradient_count = config.no_gradient_transition_count
     gradient_count = config.gradient_transition_count
-    _validate_gradient_window_counts(
-        no_gradient_count, gradient_count, minimum_transition_count
-    )
+    if no_gradient_count is not None:
+        _validate_gradient_free_prefix(no_gradient_count, minimum_transition_count)
+    if gradient_count is not None:
+        _positive_integer("gradient_transition_count", gradient_count)
+        _validate_gradient_suffix(
+            gradient_count, no_gradient_count, minimum_transition_count
+        )
 
 
-def _validate_gradient_window_counts(
-    no_gradient_count: object,
-    gradient_count: object,
+def _validate_gradient_free_prefix(
+    no_gradient_count: object, minimum_transition_count: int
+) -> None:
+    if isinstance(no_gradient_count, bool) or not isinstance(no_gradient_count, int):
+        raise TypeError(
+            "no_gradient_transition_count must be int, "
+            f"got {type(no_gradient_count).__name__}."
+        )
+    if no_gradient_count < 0:
+        raise ValueError(
+            "no_gradient_transition_count must be greater than or equal to 0."
+        )
+    if no_gradient_count >= minimum_transition_count:
+        raise ValueError(
+            "no_gradient_transition_count must be less than the minimum active "
+            f"{minimum_transition_count} transitions so at least one transition "
+            "uses gradients."
+        )
+
+
+def _validate_gradient_suffix(
+    gradient_count: int,
+    no_gradient_count: int | None,
     minimum_transition_count: int,
 ) -> None:
+    if gradient_count > minimum_transition_count:
+        raise ValueError(
+            "gradient_transition_count must be less than or equal to the "
+            f"minimum active transition count of {minimum_transition_count}."
+        )
     if no_gradient_count is not None:
-        if isinstance(no_gradient_count, bool) or not isinstance(
-            no_gradient_count, int
-        ):
-            raise TypeError(
-                "no_gradient_transition_count must be int, "
-                f"got {type(no_gradient_count).__name__}."
-            )
-        if no_gradient_count < 0:
-            raise ValueError(
-                "no_gradient_transition_count must be greater than or equal to 0."
-            )
-        if no_gradient_count >= minimum_transition_count:
-            raise ValueError(
-                "no_gradient_transition_count must be less than the minimum active "
-                f"{minimum_transition_count} transitions so at least one transition "
-                "uses gradients."
-            )
-    if gradient_count is not None:
-        _validate_positive_integer("gradient_transition_count", gradient_count)
-        if gradient_count > minimum_transition_count:
-            raise ValueError(
-                "gradient_transition_count must be less than or equal to the "
-                f"minimum active transition count of {minimum_transition_count}."
-            )
-    if gradient_count is not None and no_gradient_count is not None:
         raise ValueError(
             "gradient_transition_count and no_gradient_transition_count are "
             "mutually exclusive."
         )
 
 
-def _validate_smooth_iteration_growth_controls(
+def validate_smooth_iteration_growth_controls(
     config: RecurrentCompositionConfig,
     transitions_per_iteration: int,
 ) -> None:
@@ -147,31 +152,27 @@ def _validate_smooth_gradient_window(
 ) -> None:
     gradient_count = config.gradient_transition_count
     no_gradient_count = config.no_gradient_transition_count
-    if gradient_count is None and no_gradient_count is None:
-        raise ValueError(
-            "smooth iteration growth requires either gradient_transition_count or "
-            "explicit no_gradient_transition_count=0."
-        )
-    if gradient_count is not None:
-        _validate_positive_integer("gradient_transition_count", gradient_count)
-        initial_iterations = config.initial_iterations
-        _validate_positive_integer("initial_iterations", initial_iterations)
-        minimum_transition_count = initial_iterations * transitions_per_iteration
-        if gradient_count > minimum_transition_count:
+    if gradient_count is None:
+        if no_gradient_count is None:
             raise ValueError(
-                "gradient_transition_count must be less than or equal to the "
-                f"minimum active transition count of {minimum_transition_count}."
+                "smooth iteration growth requires either gradient_transition_count or "
+                "explicit no_gradient_transition_count=0."
             )
-    elif no_gradient_count != 0:
-        raise ValueError(
-            "smooth iteration growth only supports "
-            "no_gradient_transition_count equal to 0."
-        )
-    if gradient_count is not None and no_gradient_count is not None:
-        raise ValueError(
-            "gradient_transition_count and no_gradient_transition_count are "
-            "mutually exclusive."
-        )
+        if no_gradient_count != 0:
+            raise ValueError(
+                "smooth iteration growth only supports "
+                "no_gradient_transition_count equal to 0."
+            )
+        return
+
+    _positive_integer("gradient_transition_count", gradient_count)
+    initial_iterations = _positive_integer(
+        "initial_iterations", config.initial_iterations
+    )
+    minimum_transition_count = initial_iterations * transitions_per_iteration
+    _validate_gradient_suffix(
+        gradient_count, no_gradient_count, minimum_transition_count
+    )
 
 
 def _validate_smooth_growth_cadence(config: RecurrentCompositionConfig) -> None:
@@ -201,8 +202,9 @@ def _validate_smooth_growth_cadence(config: RecurrentCompositionConfig) -> None:
         raise ValueError("smooth iteration growth does not support memory_config.")
 
 
-def _validate_positive_integer(field_name: str, value: object) -> None:
+def _positive_integer(field_name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{field_name} must be int, got {type(value).__name__}.")
     if value <= 0:
         raise ValueError(f"{field_name} must be greater than or equal to 1.")
+    return value

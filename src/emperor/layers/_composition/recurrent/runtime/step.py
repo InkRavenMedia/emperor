@@ -76,7 +76,11 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         tracks_gradients: bool,
         observe_transition: bool = True,
     ) -> RecurrentStateT:
-        pass
+        with self._observe_model(observe_transition):
+            output_state = self.compute_output(recurrent_state)
+        return self.update_state(
+            recurrent_state, output_state, tracks_gradients, observe_transition
+        )
 
     @abstractmethod
     def initialize_recurrent_state(

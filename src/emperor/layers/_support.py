@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from torch import Tensor
 
-from emperor.layers._state import LayerState
+from emperor.layers._state import (
+    LayerState,
+    accumulate_auxiliary_loss,
+    reduce_auxiliary_loss,
+)
 from emperor.nn import Module
 
 
@@ -20,11 +24,11 @@ class LayerModuleBase(Module):
         return Layer.run_model_on_sequence_rows(self, hidden)
 
     def _reduce_auxiliary_loss(self, loss: Tensor) -> Tensor:
-        return loss if loss.dim() == 0 else loss.mean()
+        return reduce_auxiliary_loss(loss)
 
     def _accumulate_auxiliary_loss(
         self,
         loss: Tensor | None,
         auxiliary_loss: Tensor,
     ) -> Tensor:
-        return auxiliary_loss if loss is None else loss + auxiliary_loss
+        return accumulate_auxiliary_loss(loss, auxiliary_loss)

@@ -145,6 +145,8 @@ class TestLayer(unittest.TestCase):
             "RecurrentLayer",
             "LayerControllerMonitorCallback",
             "RecurrentLayerMonitorCallback",
+            "RecurrentIterationSchedule",
+            "RecurrentRuntimeStateGuard",
         }
 
         self.assertEqual(set(layer_package.__all__), expected_exports)
@@ -581,7 +583,9 @@ class TestLayer(unittest.TestCase):
         self.assertEqual(layer.input_dim, cfg.input_dim)
         self.assertEqual(layer.output_dim, cfg.output_dim)
         self.assertIs(layer.cfg, cfg)
-        self.assertEqual(layer.pipeline.postprocessing.activation_function, cfg.activation)
+        self.assertEqual(
+            layer.pipeline.postprocessing.activation_function, cfg.activation
+        )
         self.assertEqual(layer.pipeline.residual.config, cfg.residual_config)
         self.assertEqual(
             layer.pipeline.postprocessing.dropout_probability,
@@ -591,7 +595,9 @@ class TestLayer(unittest.TestCase):
         self.assertEqual(layer.pipeline.postprocessing.gate_config, cfg.gate_config)
         self.assertIsNotNone(layer.pipeline.postprocessing.gate)
         self.assertEqual(layer.pipeline.postprocessing.gate.gate_dim, cfg.output_dim)
-        self.assertEqual(layer.pipeline.postprocessing.gate.option, LayerGateOptions.MULTIPLIER)
+        self.assertEqual(
+            layer.pipeline.postprocessing.gate.option, LayerGateOptions.MULTIPLIER
+        )
         self.assertEqual(layer.pipeline.halting.config, cfg.halting_config)
         self.assertEqual(layer.pipeline.memory.config, cfg.memory_config)
         self.assertEqual(layer.cfg.layer_model_config, cfg.layer_model_config)
@@ -636,7 +642,9 @@ class TestLayer(unittest.TestCase):
 
         self.assertEqual(layer.input_dim, 16)
         self.assertEqual(layer.output_dim, 32)
-        self.assertEqual(layer.pipeline.postprocessing.activation_function, cfg.activation)
+        self.assertEqual(
+            layer.pipeline.postprocessing.activation_function, cfg.activation
+        )
         self.assertEqual(
             layer.pipeline.postprocessing.dropout_probability,
             cfg.dropout_probability,
@@ -983,10 +991,13 @@ class TestLayer(unittest.TestCase):
 
                 self.assertEqual(result, expected_dim)
                 if expected_dim is not None:
-                    self.assertIsInstance(layer.pipeline.normalization.module, nn.RMSNorm)
+                    self.assertIsInstance(
+                        layer.pipeline.normalization.module, nn.RMSNorm
+                    )
                     self.assertEqual(layer.pipeline.normalization.module.eps, 1e-5)
                     self.assertEqual(
-                        set(layer.pipeline.normalization.module.state_dict()), {"weight"}
+                        set(layer.pipeline.normalization.module.state_dict()),
+                        {"weight"},
                     )
 
     def test_normalization_options_round_trip_by_name(self):
@@ -1227,7 +1238,9 @@ class TestLayer(unittest.TestCase):
                 )
                 layer = Layer(cfg)
                 x = torch.randn(batch_size, input_dim)
-                result = layer.pipeline.postprocessing.process(LayerState(hidden=x)).hidden
+                result = layer.pipeline.postprocessing.process(
+                    LayerState(hidden=x)
+                ).hidden
 
                 self.assertEqual(result.shape, (batch_size, input_dim))
                 if activation == ActivationOptions.DISABLED:
@@ -1663,7 +1676,9 @@ class TestLayer(unittest.TestCase):
         self.assertTrue(torch.any(x.grad.abs() > 0))
         self.assertIsNotNone(layer.model.weight_params.grad)
         self.assertTrue(torch.any(layer.model.weight_params.grad.abs() > 0))
-        gate_weight_grad = layer.pipeline.postprocessing.gate.model[0].model.weight_params.grad
+        gate_weight_grad = layer.pipeline.postprocessing.gate.model[
+            0
+        ].model.weight_params.grad
         self.assertIsNotNone(gate_weight_grad)
         self.assertTrue(torch.any(gate_weight_grad.abs() > 0))
 
@@ -1690,7 +1705,9 @@ class TestLayer(unittest.TestCase):
         result = layer(LayerState(hidden=x))
         result.hidden.sum().backward()
 
-        gate_weight_grad = layer.pipeline.postprocessing.gate.model[0].model.weight_params.grad
+        gate_weight_grad = layer.pipeline.postprocessing.gate.model[
+            0
+        ].model.weight_params.grad
         self.assertIsNotNone(gate_weight_grad)
         self.assertTrue(torch.any(gate_weight_grad.abs() > 0))
 
@@ -1722,7 +1739,9 @@ class TestLayer(unittest.TestCase):
 
                 self.assertIsNotNone(layer.pipeline.residual.connection.raw_weight.grad)
                 self.assertTrue(
-                    torch.any(layer.pipeline.residual.connection.raw_weight.grad.abs() > 0)
+                    torch.any(
+                        layer.pipeline.residual.connection.raw_weight.grad.abs() > 0
+                    )
                 )
 
     def test_postprocessing_dropout_respects_training_mode(self):

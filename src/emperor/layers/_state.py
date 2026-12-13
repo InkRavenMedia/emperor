@@ -21,6 +21,18 @@ def get_module_auxiliary_loss(module: Module) -> Tensor | None:
     return cast("Tensor | None", get_loss())
 
 
+def reduce_auxiliary_loss(loss: Tensor) -> Tensor:
+    return loss if loss.dim() == 0 else loss.mean()
+
+
+def accumulate_auxiliary_loss(
+    accumulated_loss: Tensor | None, auxiliary_loss: Tensor
+) -> Tensor:
+    if accumulated_loss is None:
+        return auxiliary_loss
+    return accumulated_loss + auxiliary_loss
+
+
 @dataclass
 class LayerState:
     hidden: Tensor

@@ -10,6 +10,9 @@ from torch import Tensor
 from emperor.layers._composition.residual.validation.common import (
     ResidualConnectionValidator,
 )
+from emperor.layers._composition.residual.validation.model import (
+    validate_residual_model_stack,
+)
 
 if TYPE_CHECKING:
     from emperor.layers._composition.residual.base import (
@@ -50,12 +53,12 @@ class AttentionResidualValidator(ResidualConnectionValidator):
         )
         cls.__validate_query_model_config(config)
 
-    @classmethod
-    def __validate_query_model_config(cls, config: object) -> None:
+    @staticmethod
+    def __validate_query_model_config(config: object) -> None:
         model_config = config.model_config
         if model_config is None:
             return
-        from emperor.layers import LayerConfig, LayerStackConfig
+        from emperor.layers import LayerStackConfig
         from emperor.linears import LinearLayerConfig
 
         if isinstance(model_config, LinearLayerConfig):
@@ -66,38 +69,9 @@ class AttentionResidualValidator(ResidualConnectionValidator):
                 "or LinearLayerConfig when provided, "
                 f"got {type(model_config).__name__}."
             )
-        layer_config = model_config.layer_config
-        if type(layer_config) is not LayerConfig:
-            raise TypeError(
-                "AttentionResidualConfig.model_config.layer_config must be "
-                f"exactly LayerConfig, got {type(layer_config).__name__}."
-            )
-        if not isinstance(layer_config.layer_model_config, LinearLayerConfig):
-            raise TypeError(
-                "AttentionResidualConfig.model_config.layer_config."
-                "layer_model_config must be LinearLayerConfig, "
-                f"got {type(layer_config.layer_model_config).__name__}."
-            )
-        cls.__validate_query_model_controllers(model_config, layer_config)
-
-    @staticmethod
-    def __validate_query_model_controllers(
-        model_config: object, layer_config: object
-    ) -> None:
-        nested_configs = {
-            "layer_config.gate_config": layer_config.gate_config,
-            "layer_config.halting_config": layer_config.halting_config,
-            "layer_config.memory_config": layer_config.memory_config,
-            "shared_gate_config": model_config.shared_gate_config,
-            "shared_halting_config": model_config.shared_halting_config,
-            "shared_memory_config": model_config.shared_memory_config,
-        }
-        for path, nested_config in nested_configs.items():
-            if nested_config is not None:
-                raise ValueError(
-                    f"AttentionResidualConfig.model_config.{path} must be None "
-                    "for a residual query model."
-                )
+        validate_residual_model_stack(
+            model_config, owner_name="AttentionResidualConfig", model_role="query"
+        )
 
     @staticmethod
     def validate_query_model_output(query: object, current: Tensor) -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from lightning.pytorch.callbacks import Callback
@@ -12,11 +12,13 @@ from emperor.layers._monitoring.callbacks._hooks import (
     _MethodReplacement,
     _remove_hooks,
     _restore_method_replacements,
+    validate_positive_option,
 )
 from emperor.layers._monitoring.diagnostics import (
     _RecurrentDiagnostics,
     _RecurrentObservation,
     _RecurrentTrackingContext,
+    gate_saturation_fraction,
 )
 from emperor.monitoring import MonitorEmissionPolicy, MonitorTensorHistory
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
         RecurrentIterationScheduleSnapshot,
     )
+    from emperor.layers._monitoring.diagnostics import MonitoredRecurrentLayer
 
 
 class RecurrentLayerMonitorCallback(Callback):
@@ -42,28 +45,18 @@ class RecurrentLayerMonitorCallback(Callback):
         log_per_step_scalars: bool = False,
     ) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive("history_size", history_size)
+        validate_positive_option("log_every_n_steps", log_every_n_steps)
+        validate_positive_option("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_step_scalars = log_per_step_scalars
         self._hooks: list[RemovableHandle] = []
         self._wrapped_methods: list[_MethodReplacement] = []
-        self._observed_recurrent_layers: list[Module] = []
+        self._observed_recurrent_layers: list[MonitoredRecurrentLayer] = []
         self._observations: dict[int, _RecurrentObservation] = {}
         self._delta_history: dict[str, MonitorTensorHistory] = {}
         self._latest_gate_logits: dict[int, Tensor] = {}
         self._emission_policy = MonitorEmissionPolicy()
-
-    @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.layers._composition.recurrent.base import (
@@ -76,12 +69,15 @@ class RecurrentLayerMonitorCallback(Callback):
                 continue
             if not recurrent_layer.supports_recurrent_diagnostics:
                 continue
+            monitored_layer = cast("MonitoredRecurrentLayer", recurrent_layer)
             self._delta_history[module_name] = MonitorTensorHistory(self.history_size)
-            self.__attach_recurrent_gate_hook(recurrent_layer, pl_module)
-            self.__attach_recurrent_observer(recurrent_layer)
-            self.__wrap_forward(module_name, recurrent_layer, pl_module)
+            self.__attach_recurrent_gate_hook(monitored_layer, pl_module)
+            self.__attach_recurrent_observer(monitored_layer)
+            self.__wrap_forward(module_name, monitored_layer, pl_module)
 
-    def __attach_recurrent_observer(self, recurrent_layer: Module) -> None:
+    def __attach_recurrent_observer(
+        self, recurrent_layer: MonitoredRecurrentLayer
+    ) -> None:
         def observe_step(previous_hidden: Tensor, output_hidden: Tensor) -> None:
             observation = self._observations.get(id(recurrent_layer))
             if observation is None:
@@ -98,7 +94,7 @@ class RecurrentLayerMonitorCallback(Callback):
 
     def __attach_recurrent_gate_hook(
         self,
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         pl_module: LightningModule,
     ) -> None:
         recurrent_gate = self.__recurrent_gate(recurrent_layer)
@@ -112,39 +108,27 @@ class RecurrentLayerMonitorCallback(Callback):
         )
 
     @staticmethod
-    def __recurrent_gate(recurrent_layer: Module) -> LayerGate | None:
+    def __recurrent_gate(recurrent_layer: MonitoredRecurrentLayer) -> LayerGate | None:
         pipeline = getattr(recurrent_layer, "pipeline", None)
         return pipeline.postprocessing.gate if pipeline is not None else None
 
     def __wrap_forward(
         self,
         module_name: str,
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         pl_module: LightningModule,
     ) -> None:
         original_forward = recurrent_layer.forward
 
         def monitored_forward(*args: object, **kwargs: object) -> object:
-            layer_id = id(recurrent_layer)
-            should_sample = self.__should_sample(pl_module)
-            if should_sample:
-                observation = _RecurrentObservation()
-                self._observations[layer_id] = observation
-                schedule_snapshot = (
-                    recurrent_layer.recurrent_iteration_schedule.snapshot()
-                )
-            else:
-                observation = None
-                schedule_snapshot = None
-                self._observations.pop(layer_id, None)
-            self._latest_gate_logits.pop(layer_id, None)
+            sample = self.__begin_observation(recurrent_layer, pl_module)
             try:
                 output = original_forward(*args, **kwargs)
             except BaseException:
-                self._observations.pop(layer_id, None)
-                self._latest_gate_logits.pop(layer_id, None)
+                self.__discard_observation(id(recurrent_layer))
                 raise
-            if observation is not None:
+            if sample is not None:
+                observation, schedule_snapshot = sample
                 self.__emit_observation(
                     pl_module,
                     module_name,
@@ -162,17 +146,35 @@ class RecurrentLayerMonitorCallback(Callback):
             monitored_forward,
         )
 
+    def __begin_observation(
+        self,
+        recurrent_layer: MonitoredRecurrentLayer,
+        pl_module: LightningModule,
+    ) -> tuple[_RecurrentObservation, RecurrentIterationScheduleSnapshot] | None:
+        layer_id = id(recurrent_layer)
+        if not self.__should_sample(pl_module):
+            self.__discard_observation(layer_id)
+            return None
+
+        observation = _RecurrentObservation()
+        self._observations[layer_id] = observation
+        # A successful forward may advance the schedule before metrics are emitted.
+        schedule_snapshot = recurrent_layer.recurrent_iteration_schedule.snapshot()
+        self._latest_gate_logits.pop(layer_id, None)
+        return observation, schedule_snapshot
+
+    def __discard_observation(self, layer_id: int) -> None:
+        self._observations.pop(layer_id, None)
+        self._latest_gate_logits.pop(layer_id, None)
+
     def __record_recurrent_step(
         self,
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         observation: _RecurrentObservation,
         previous_hidden: Tensor,
         output_hidden: Tensor,
     ) -> None:
-        hidden_delta = output_hidden.detach().float() - previous_hidden.detach().float()
-        observation.step_deltas.append(
-            hidden_delta.reshape(hidden_delta.shape[0], -1).norm(dim=-1)
-        )
+        observation.record_hidden_delta(previous_hidden, output_hidden)
         gate_logits = self._latest_gate_logits.pop(id(recurrent_layer), None)
         if gate_logits is None:
             return
@@ -184,7 +186,7 @@ class RecurrentLayerMonitorCallback(Callback):
 
     @staticmethod
     def __effective_recurrent_gate_values(
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         gate_logits: Tensor,
     ) -> Tensor:
         recurrent_gate = RecurrentLayerMonitorCallback.__recurrent_gate(recurrent_layer)
@@ -194,7 +196,7 @@ class RecurrentLayerMonitorCallback(Callback):
 
     def __make_gate_hook(
         self,
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         pl_module: LightningModule,
     ) -> Callable[[Module, tuple[object, ...], object], None]:
         def capture_gate_logits(
@@ -221,7 +223,7 @@ class RecurrentLayerMonitorCallback(Callback):
         self,
         pl_module: LightningModule,
         module_name: str,
-        recurrent_layer: Module,
+        recurrent_layer: MonitoredRecurrentLayer,
         observation: _RecurrentObservation,
         schedule_snapshot: RecurrentIterationScheduleSnapshot | None = None,
     ) -> None:
@@ -307,42 +309,24 @@ class RecurrentLayerMonitorCallback(Callback):
     def __track_convergence_ratio(context: _RecurrentTrackingContext) -> None:
         if context.metrics is None:
             return
-        step_delta_means = context.metrics.step_delta_means
         context.pl_module.log(
             f"{context.metric_prefix}/convergence_ratio",
-            step_delta_means[-1] / step_delta_means[0].clamp_min(1e-12),
+            context.metrics.convergence_ratio,
         )
 
     @staticmethod
     def __track_maximum_step_fraction(context: _RecurrentTrackingContext) -> None:
-        if context.metrics is None:
+        fraction = context.maximum_step_fraction()
+        if fraction is None:
             return
-        schedule_snapshot = context.schedule_snapshot
-        active_transition_count = (
-            schedule_snapshot.active_transition_count
-            if schedule_snapshot is not None
-            else context.recurrent_layer.recurrent_iteration_schedule.active_transition_count
-        )
-        maximum_steps = max(
-            float(active_transition_count),
-            1.0,
-        )
         context.pl_module.log(
             f"{context.metric_prefix}/max_step_fraction",
-            torch.tensor(
-                context.metrics.actual_steps / maximum_steps,
-                device=context.device,
-            ),
+            torch.tensor(fraction, device=context.device),
         )
 
     @staticmethod
     def __track_settled_steps(context: _RecurrentTrackingContext) -> None:
-        iteration_schedule = context.recurrent_layer.recurrent_iteration_schedule
-        schedule_snapshot = context.schedule_snapshot or iteration_schedule.snapshot()
-        settled_steps = (
-            schedule_snapshot.settled_iterations
-            * iteration_schedule.transitions_per_iteration
-        )
+        settled_steps = context.settled_steps()
         context.pl_module.log(
             f"{context.metric_prefix}/settled_steps",
             torch.tensor(float(settled_steps), device=context.device),
@@ -350,8 +334,7 @@ class RecurrentLayerMonitorCallback(Callback):
 
     @staticmethod
     def __track_active_steps(context: _RecurrentTrackingContext) -> None:
-        iteration_schedule = context.recurrent_layer.recurrent_iteration_schedule
-        schedule_snapshot = context.schedule_snapshot or iteration_schedule.snapshot()
+        schedule_snapshot = context.observed_schedule()
         context.pl_module.log(
             f"{context.metric_prefix}/active_steps",
             torch.tensor(
@@ -364,8 +347,7 @@ class RecurrentLayerMonitorCallback(Callback):
     def __track_depth_transition_active(
         context: _RecurrentTrackingContext,
     ) -> None:
-        iteration_schedule = context.recurrent_layer.recurrent_iteration_schedule
-        schedule_snapshot = context.schedule_snapshot or iteration_schedule.snapshot()
+        schedule_snapshot = context.observed_schedule()
         context.pl_module.log(
             f"{context.metric_prefix}/depth_transition_active",
             torch.tensor(
@@ -378,8 +360,7 @@ class RecurrentLayerMonitorCallback(Callback):
     def __track_depth_transition_weight(
         context: _RecurrentTrackingContext,
     ) -> None:
-        iteration_schedule = context.recurrent_layer.recurrent_iteration_schedule
-        schedule_snapshot = context.schedule_snapshot or iteration_schedule.snapshot()
+        schedule_snapshot = context.observed_schedule()
         context.pl_module.log(
             f"{context.metric_prefix}/depth_transition_weight",
             torch.tensor(
@@ -402,32 +383,34 @@ class RecurrentLayerMonitorCallback(Callback):
 
     @staticmethod
     def __track_gate_open_mean(context: _RecurrentTrackingContext) -> None:
-        if context.metrics is None or context.metrics.gate_values is None:
+        gate_values = context.gate_values
+        if gate_values is None:
             return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/open_mean",
-            context.metrics.gate_values.mean(),
+            gate_values.mean(),
         )
 
     @staticmethod
     def __track_gate_open_fraction(context: _RecurrentTrackingContext) -> None:
-        if context.metrics is None or context.metrics.gate_values is None:
+        gate_values = context.gate_values
+        if gate_values is None:
             return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/open_fraction",
-            (context.metrics.gate_values > 0.5).float().mean(),
+            (gate_values > 0.5).float().mean(),
         )
 
     @staticmethod
     def __track_gate_saturation_fraction(
         context: _RecurrentTrackingContext,
     ) -> None:
-        if context.metrics is None or context.metrics.gate_values is None:
+        gate_values = context.gate_values
+        if gate_values is None:
             return
-        gate_values = context.metrics.gate_values
         context.pl_module.log(
             f"{context.metric_prefix}/gate/saturation_fraction",
-            ((gate_values < 0.01) | (gate_values > 0.99)).float().mean(),
+            gate_saturation_fraction(gate_values),
         )
 
     def __track_hidden_delta_history(

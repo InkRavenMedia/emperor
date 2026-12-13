@@ -20,9 +20,10 @@ class InnerThinkingTokenSelection:
     sequence_length: int
 
     def gather_hidden(self, hidden: Tensor) -> Tensor:
-        return hidden.gather(
-            -2, self.indices.unsqueeze(-1).expand(*self.indices.shape, hidden.shape[-1])
+        feature_indices = self.indices.unsqueeze(-1).expand(
+            *self.indices.shape, hidden.shape[-1]
         )
+        return hidden.gather(-2, feature_indices)
 
     def scatter_update(self, previous_hidden: Tensor, update: Tensor) -> Tensor:
         valid_token_update = torch.where(self.valid.unsqueeze(-1), update, 0)
@@ -35,25 +36,35 @@ class InnerThinkingTokenSelection:
         updates.update(self.__select_attention_masks(state, attention_heads))
         return replace(state, **updates)
 
+    def apply_compression_masks(
+        self, state: LayerState, sampled_state: LayerState
+    ) -> None:
+        for name in ("input_mask", "skip_mask"):
+            mask = getattr(state, name, None)
+            if mask is None:
+                continue
+            selected_mask = self.gather_hidden(mask) & self.valid.unsqueeze(-1)
+            setattr(sampled_state, name, selected_mask)
+
     def __select_padding_masks(self, state: LayerState) -> dict[str, Tensor]:
-        selected_masks = {}
+        selected_masks: dict[str, Tensor] = {}
         for name in ("key_padding_mask", "target_key_padding_mask"):
-            if hasattr(state, name):
-                mask = getattr(state, name)
-                if mask is not None:
-                    selected_mask = mask.gather(-1, self.indices)
-                    invalid_token_fill = (
-                        True if mask.dtype == torch.bool else -torch.inf
-                    )
-                    selected_masks[name] = selected_mask.masked_fill(
-                        ~self.valid, invalid_token_fill
-                    )
+            if not hasattr(state, name):
+                continue
+            mask = getattr(state, name)
+            if mask is None:
+                continue
+            selected_mask = mask.gather(-1, self.indices)
+            invalid_token_fill = True if mask.dtype == torch.bool else -torch.inf
+            selected_masks[name] = selected_mask.masked_fill(
+                ~self.valid, invalid_token_fill
+            )
         return selected_masks
 
     def __select_attention_masks(
         self, state: LayerState, attention_heads: int
     ) -> dict[str, Tensor]:
-        selected_masks = {}
+        selected_masks: dict[str, Tensor] = {}
         for name in ("attention_mask", "target_attention_mask", "cross_attention_mask"):
             mask = getattr(state, name, None)
             if mask is not None:
@@ -87,16 +98,17 @@ class InnerThinkingTokenSelection:
         attention_branch_indices = sequence_indices.repeat_interleave(
             attention_heads, dim=0
         )
-        selected_mask = expanded_mask.gather(
-            1, attention_branch_indices.unsqueeze(-1).expand(-1, -1, mask.shape[-1])
+        query_indices = attention_branch_indices.unsqueeze(-1).expand(
+            -1, -1, mask.shape[-1]
         )
+        selected_mask = expanded_mask.gather(1, query_indices)
+        # Cross-attention keeps the complete source sequence.
         if select_keys:
-            selected_mask = selected_mask.gather(
-                2,
-                attention_branch_indices.unsqueeze(1).expand(
-                    -1, selected_token_count, -1
-                ),
+            key_indices = attention_branch_indices.unsqueeze(1).expand(
+                -1, selected_token_count, -1
             )
+            selected_mask = selected_mask.gather(2, key_indices)
+
         is_unbatched_selection = self.indices.ndim == 1
         is_shared_attention_mask = mask.ndim == 2
         if is_unbatched_selection and is_shared_attention_mask:

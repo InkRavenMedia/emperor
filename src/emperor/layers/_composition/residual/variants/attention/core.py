@@ -132,10 +132,11 @@ class AttentionResidual(ResidualConnectionAbstract):
         depth_attention_logits = torch.sum(query_weighted_source_keys, dim=-1)
         if padding_mask is None:
             return torch.softmax(depth_attention_logits, dim=0)
-        logits = depth_attention_logits.masked_fill(
+        masked_depth_logits = depth_attention_logits.masked_fill(
             padding_mask, torch.finfo(depth_attention_logits.dtype).min
         )
-        return torch.softmax(logits, dim=0).masked_fill(padding_mask, 0)
+        depth_weights = torch.softmax(masked_depth_logits, dim=0)
+        return depth_weights.masked_fill(padding_mask, 0)
 
     @staticmethod
     def __mix_depth_weighted_residual_sources(

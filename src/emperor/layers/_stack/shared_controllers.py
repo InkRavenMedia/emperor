@@ -53,12 +53,8 @@ class LayerStackSharedControllers(Module):
         config = self.gate_config
         if config is None:
             return
-        shared_model = self.VALIDATOR.validate_shared_gate_model(
-            self._build_from_config(
-                config,
-                gate_dim=self.output_dim,
-            )
-        )
+        model = self._build_from_config(config, gate_dim=self.output_dim)
+        shared_model = self.VALIDATOR.validate_shared_gate_model(model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_gate(  # pyright: ignore[reportPrivateUsage]
                 config,
@@ -72,12 +68,8 @@ class LayerStackSharedControllers(Module):
         config = self.halting_config
         if config is None:
             return
-        shared_model = self.VALIDATOR.validate_shared_halting_model(
-            self._build_from_config(
-                config,
-                input_dim=self.output_dim,
-            )
-        )
+        model = self._build_from_config(config, input_dim=self.output_dim)
+        shared_model = self.VALIDATOR.validate_shared_halting_model(model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_halting(  # pyright: ignore[reportPrivateUsage]
                 shared_model
@@ -90,13 +82,12 @@ class LayerStackSharedControllers(Module):
         config = self.memory_config
         if config is None:
             return
-        shared_model = self.VALIDATOR.validate_shared_memory_model(
-            self._build_from_config(
-                config,
-                input_dim=self.input_dim,
-                output_dim=self.output_dim,
-            )
+        model = self._build_from_config(
+            config,
+            input_dim=self.input_dim,
+            output_dim=self.output_dim,
         )
+        shared_model = self.VALIDATOR.validate_shared_memory_model(model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_memory(  # pyright: ignore[reportPrivateUsage]
                 shared_model
