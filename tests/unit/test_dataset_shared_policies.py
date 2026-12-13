@@ -4,6 +4,18 @@ from torch.utils.data import TensorDataset
 
 from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import basic_english_tokenizer, build_vocabulary
+from emperor.datasets.image.classification import Mnist
+
+
+def test_grayscale_visualization_keeps_batch_and_both_spatial_axes(monkeypatch):
+    captured = []
+    monkeypatch.setattr(
+        "emperor.datasets._base.show_images",
+        lambda images, *args, **kwargs: captured.append(images),
+    )
+    images = torch.arange(24).reshape(2, 1, 3, 4)
+    Mnist(batch_size=2).visualize((images, torch.tensor([2, 3])))
+    torch.testing.assert_close(captured[0], images[:, 0])
 
 
 def test_real_vocabulary_preserves_frequency_ties_and_capped_unknowns():

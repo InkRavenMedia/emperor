@@ -1,12 +1,17 @@
-import torch
-from lightning import LightningDataModule
+from collections.abc import Iterable, Sequence
 
-from emperor.datasets._metadata import _ResolvedDatasetMetadata
-from emperor.datasets._visualization import show_images
+from lightning import LightningDataModule
+from torch import Tensor
+from torch.utils.data import DataLoader, TensorDataset
+
+from emperor.datasets._metadata import ResolvedDatasetMetadata
+from emperor.datasets._visualization import display_images, show_images
 
 
 class DataModule(LightningDataModule):
-    """The base class of data."""
+    """Dispatch supported stages and check loader readiness for one dataset."""
+
+    batch_size: int
 
     _SETUP_HOOKS = {
         "fit": "_setup_fit",
@@ -17,16 +22,16 @@ class DataModule(LightningDataModule):
 
     def __init__(
         self,
-        root="data",
-        num_workers=4,
-    ):
+        root: str = "data",
+        num_workers: int = 4,
+    ) -> None:
         super().__init__()
         self.root = root
         self.num_workers = num_workers
-        self._resolved_metadata = _ResolvedDatasetMetadata()
+        self._resolved_metadata = ResolvedDatasetMetadata()
 
     @property
-    def resolved_metadata(self) -> _ResolvedDatasetMetadata:
+    def resolved_metadata(self) -> ResolvedDatasetMetadata:
         return self._resolved_metadata
 
     @property
@@ -99,15 +104,15 @@ class DataModule(LightningDataModule):
             "The method '_setup_test' must be implemented in the subclass."
         )
 
-    def get_dataloader(self, train):
+    def get_dataloader(self, train: bool) -> DataLoader[object]:
         raise NotImplementedError
 
-    def train_dataloader(self):
+    def train_dataloader(self) -> DataLoader[object]:
         self._require_stage_support("fit")
         self._require_dataset("train", "call setup('fit')")
         return self.get_dataloader(train=True)
 
-    def val_dataloader(self):
+    def val_dataloader(self) -> DataLoader[object]:
         if not self._supported_stages().intersection({"fit", "validate"}):
             raise NotImplementedError(
                 f"{type(self).__name__} does not support validation data"
@@ -118,12 +123,12 @@ class DataModule(LightningDataModule):
         )
         return self.get_dataloader(train=False)
 
-    def test_dataloader(self):
+    def test_dataloader(self) -> DataLoader[object]:
         self._require_stage_support("test")
         self._require_dataset("test", "call setup('test')")
         return self._get_test_dataloader()
 
-    def _get_test_dataloader(self):
+    def _get_test_dataloader(self) -> DataLoader[object]:
         raise NotImplementedError(
             f"{type(self).__name__} must implement '_get_test_dataloader'"
         )
@@ -141,23 +146,27 @@ class DataModule(LightningDataModule):
                 f"{setup_hint} before requesting its loader"
             )
 
-    def get_tensorloader(  # noqa: B008 - preserves the historical public default
+    def get_tensorloader(
         self,
-        tensors,
-        train,
-        indices=slice(0, None),  # noqa: B008
-    ):
-        tensors = tuple(a[indices] for a in tensors)
-        dataset = torch.utils.data.TensorDataset(*tensors)
-        return torch.utils.data.DataLoader(dataset, self.batch_size, shuffle=train)
+        tensors: Iterable[Tensor],
+        train: bool,
+        indices: slice = slice(0, None),  # noqa: B008
+    ) -> DataLoader[object]:
+        dataset = TensorDataset(*(tensor[indices] for tensor in tensors))
+        return DataLoader(dataset, self.batch_size, shuffle=train)
 
-    def visualize(self, batch, nrows=1, ncols=8, labels=None):
-        X, y = batch
-        if not labels:
-            labels = self._text_labels(y)
-        show_images(X.squeeze(1).permute(0, 2, 3, 1), nrows, ncols, titles=labels)
+    def visualize(
+        self,
+        batch: tuple[Tensor, Tensor],
+        nrows: int = 1,
+        ncols: int = 8,
+        labels: Sequence[str] | None = None,
+    ) -> None:
+        images, targets = batch
+        titles = labels or self._text_labels(targets)
+        show_images(display_images(images), nrows, ncols, titles=titles)
 
-    def _text_labels(self, indices) -> list:
+    def _text_labels(self, indices: Iterable[int | Tensor]) -> list[str]:
         raise NotImplementedError(
             "The 'test_labels' method must be implemented in the subclass."
         )
