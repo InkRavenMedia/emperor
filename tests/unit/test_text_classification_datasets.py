@@ -1,9 +1,11 @@
-from __future__ import annotations
+"""Use torchtext's actual file layout, tokenizer and vocabulary on tiny corpora."""
 
-import unittest
-from dataclasses import dataclass
+import io
+import tarfile
+from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
@@ -12,174 +14,121 @@ from emperor.datasets.text.classification._dbpedia import DBpedia
 from emperor.datasets.text.classification._imdb import IMDB
 from emperor.datasets.text.classification._yelp_review_full import YelpReviewFull
 
-
-@dataclass(frozen=True)
-class _ClassificationCase:
-    dataset_type: type
-    source_target: str
-    vocabulary_target: str
-    source_labels: tuple[object, object]
-    expected_labels: tuple[int, int]
-    expected_text_labels: tuple[str, str]
+_DOWNLOAD = "torchtext.datasets.text_classification.download_from_url"
+_IMDB = "torchtext.datasets.IMDB.download"
 
 
-_CASES = (
-    _ClassificationCase(
-        AgNews,
-        "emperor.datasets.text.classification._ag_news.AgNewsDataset",
-        "emperor.datasets.text.classification._ag_news.build_vocab_from_iterator",
-        (1, 4),
-        (0, 3),
-        ("World", "Sci/Tech"),
-    ),
-    _ClassificationCase(
-        DBpedia,
-        "emperor.datasets.text.classification._dbpedia.DBpediaDataset",
-        "emperor.datasets.text.classification._dbpedia.build_vocab_from_iterator",
-        (1, 14),
-        (0, 13),
-        ("Company", "Written Work"),
-    ),
-    _ClassificationCase(
-        IMDB,
-        "emperor.datasets.text.classification._imdb.IMDBDataset",
-        "emperor.datasets.text.classification._imdb.build_vocab_from_iterator",
-        ("neg", "pos"),
-        (0, 1),
-        ("negative", "positive"),
-    ),
-    _ClassificationCase(
-        YelpReviewFull,
-        "emperor.datasets.text.classification._yelp_review_full.YelpReviewFullDataset",
-        "emperor.datasets.text.classification._yelp_review_full.build_vocab_from_iterator",
-        (1, 5),
-        (0, 4),
-        ("1 star", "5 stars"),
-    ),
+def _csv_archive(path: Path, train: str, test: str) -> Path:
+    archive = path / "corpus.tar.gz"
+    with tarfile.open(archive, "w:gz") as data:
+        for split, rows in (("train", train), ("test", test)):
+            member = tarfile.TarInfo(f"data/{split}.csv")
+            member.size = len(rows.encode())
+            data.addfile(member, io.BytesIO(rows.encode()))
+    return archive
+
+
+def _reviews(path: Path) -> Path:
+    for split, reviews in [
+        ("train", ("Alpha beta", "gamma delta")),
+        ("test", ("alpha unseen", "delta beta")),
+    ]:
+        for label, text in zip(("pos", "neg"), reviews, strict=True):
+            folder = path / split / label
+            folder.mkdir(parents=True)
+            (folder / "review.txt").write_text(text)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("adapter", "labels", "names"),
+    [
+        (AgNews, [0, 3], ["World", "Sci/Tech"]),
+        (DBpedia, [0, 13], ["Company", "Written Work"]),
+        (YelpReviewFull, [0, 4], ["1 star", "5 stars"]),
+        (IMDB, [1, 0], ["positive", "negative"]),
+    ],
 )
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
-
-
-class _TextSource:
-    def __init__(self, case: _ClassificationCase) -> None:
-        self.case = case
-        self.calls: list[str] = []
-        self.train = (
-            (case.source_labels[0], "alpha beta"),
-            (case.source_labels[1], "gamma delta"),
+def test_real_source_labels_and_training_schema(tmp_path, adapter, labels, names):
+    if adapter is IMDB:
+        target = _IMDB
+        path = _reviews(tmp_path)
+        validation_labels = labels
+    else:
+        target = _DOWNLOAD
+        last = labels[-1] + 1
+        path = _csv_archive(
+            tmp_path,
+            f'1,"Alpha","beta"\n{last},gamma delta\n',
+            f"{last},alpha unseen\n1,delta beta\n",
         )
-        self.validation = (
-            (case.source_labels[1], "alpha unseen"),
-            (case.source_labels[0], "delta beta"),
-        )
-
-    def __call__(self, *, root: str, split: str):
-        self.calls.append(split)
-        return self.train if split == "train" else self.validation
-
-
-class TextClassificationDatasetTests(unittest.TestCase):
-    def test_prepare_fit_and_loader_contracts_are_consistent(self) -> None:
-        for case in _CASES:
-            with self.subTest(dataset=case.dataset_type.__name__):
-                source = _TextSource(case)
-                dataset = case.dataset_type(batch_size=2, sequence_length=5)
-                dataset.num_workers = 0
-                with (
-                    patch(case.source_target, side_effect=source),
-                    patch(
-                        case.vocabulary_target,
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
-                    dataset.prepare_data()
-                    dataset.setup("fit")
-
-                self.assertEqual(
-                    source.calls,
-                    ["train", "test", "train", "train", "test"],
-                )
-                train_inputs, train_labels = dataset.train.tensors
-                validation_inputs, validation_labels = dataset.val.tensors
-                self.assertEqual(train_inputs.shape, torch.Size([2, 5]))
-                self.assertEqual(validation_inputs.shape, torch.Size([2, 5]))
-                self.assertEqual(train_inputs.dtype, torch.long)
-                self.assertEqual(train_labels.dtype, torch.long)
-                torch.testing.assert_close(
-                    train_labels,
-                    torch.tensor(case.expected_labels),
-                )
-                torch.testing.assert_close(
-                    validation_labels,
-                    torch.tensor(case.expected_labels[::-1]),
-                )
-                self.assertEqual(
-                    dataset.resolved_metadata.vocab_size,
-                    len(dataset.vocab),
-                )
-                self.assertEqual(
-                    dataset.resolved_metadata.num_classes,
-                    dataset.num_classes,
-                )
-                self.assertIsInstance(dataset.train_dataloader().sampler, RandomSampler)
-                self.assertIsInstance(
-                    dataset.val_dataloader().sampler,
-                    SequentialSampler,
-                )
-                self.assertEqual(
-                    dataset._text_labels(case.expected_labels),
-                    list(case.expected_text_labels),
-                )
-
-    def test_validation_rebuilds_training_schema_and_propagates_source_errors(
-        self,
-    ) -> None:
-        for case in _CASES:
-            with self.subTest(dataset=case.dataset_type.__name__):
-                source = _TextSource(case)
-                dataset = case.dataset_type(batch_size=1, sequence_length=4)
-                dataset.num_workers = 0
-                with (
-                    patch(case.source_target, side_effect=source),
-                    patch(
-                        case.vocabulary_target,
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
-                    dataset.setup("validate")
-
-                self.assertEqual(source.calls, ["train", "test"])
-                self.assertEqual(len(dataset.val_dataloader()), 2)
-
-                with (
-                    patch(case.source_target, side_effect=RuntimeError("unavailable")),
-                    self.assertRaisesRegex(RuntimeError, "unavailable"),
-                ):
-                    case.dataset_type().setup("validate")
+        validation_labels = labels[::-1]
+    dataset = adapter(batch_size=2, sequence_length=5)
+    dataset.root = str(tmp_path)
+    dataset.num_workers = 0
+    with patch(target, return_value=str(path)) as download:
+        dataset.prepare_data()
+        download.assert_called_once()
+        dataset.setup("validate")
+        vocab = dataset.vocab
+        assert vocab.lookup_token(2) == "alpha"
+        dataset.setup("fit")
+        assert dataset.vocab is vocab
+    inputs, train_labels = dataset.train.tensors
+    assert inputs.shape == (2, 5)
+    assert inputs.dtype == train_labels.dtype == torch.long
+    torch.testing.assert_close(train_labels, torch.tensor(labels))
+    assert next(iter(dataset.train_dataloader()))[0].shape == (2, 5)
+    assert (
+        dataset.resolved_metadata.vocab_size
+        == dataset.resolved_metadata.flattened_input_dim
+        == len(vocab)
+        == 6
+    )
+    assert dataset.resolved_metadata.num_classes == dataset.num_classes
+    assert dataset._text_labels(labels) == names
+    assert isinstance(dataset.train_dataloader().sampler, RandomSampler)
+    dataset.batch_size = 3
+    assert isinstance(dataset.val_dataloader().sampler, SequentialSampler)
+    val_inputs, targets = next(iter(dataset.val_dataloader()))
+    torch.testing.assert_close(targets, torch.tensor(validation_labels))
+    torch.testing.assert_close(
+        val_inputs, torch.tensor([[2, 0, 1, 1, 1], [4, 3, 1, 1, 1]])
+    )
+    with (
+        patch(target, side_effect=RuntimeError("unavailable")),
+        pytest.raises(RuntimeError, match="unavailable"),
+    ):
+        failed = adapter()
+        failed.root = str(tmp_path)
+        failed.setup("validate")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_empty_validation_and_invalid_geometry(tmp_path):
+    with pytest.raises(ValueError):
+        AgNews(sequence_length=0)
+    with pytest.raises(ValueError):
+        IMDB(batch_size=0)
+    dataset = AgNews(sequence_length=1)
+    dataset.root = str(tmp_path)
+    dataset.num_workers = 0
+    with patch(
+        _DOWNLOAD, return_value=str(_csv_archive(tmp_path, "1,word more\n", ""))
+    ):
+        dataset.setup()
+    assert dataset.train.tensors[0].shape == (1, 1)
+    assert dataset.val.tensors[0].shape == (0, 1)
+    assert list(dataset.val_dataloader()) == []
+
+
+def test_required_split_must_be_present(tmp_path):
+    archive = tmp_path / "empty.tar"
+    with tarfile.open(archive, "w"):
+        pass
+    with (
+        patch(_DOWNLOAD, return_value=str(archive)),
+        pytest.raises(FileNotFoundError, match="train.csv"),
+    ):
+        dataset = AgNews()
+        dataset.root = str(tmp_path)
+        dataset.setup()
