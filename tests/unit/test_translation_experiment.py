@@ -7,11 +7,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from emperor.config import ModelConfig
-from emperor.experiments import (
-    ExperimentTask,
-)
+from emperor.experiments import ExperimentTask
 from emperor.experiments.translation import TranslationExperiment
-from emperor.experiments.translation._metrics import _translation_step_metrics
 from emperor.experiments.translation._records import TranslationStepOutput
 from model_runtime.task_behavior import experiment_task_behavior
 from models.catalog import model_package
@@ -237,7 +234,7 @@ class TestTranslationExperiment(unittest.TestCase):
             auxiliary_loss=torch.tensor(0.0, dtype=torch.float64),
         )
 
-        metrics = _translation_step_metrics("validation", output, pad_token_id=0)
+        metrics = output.metrics("validation", pad_token_id=0)
 
         torch.testing.assert_close(
             metrics["validation/token_accuracy"],
@@ -402,6 +399,32 @@ class TestTranslationExperiment(unittest.TestCase):
                 )
                 self.assertAlmostEqual(schedule(step), expected_factor)
 
+    @staticmethod
+    def configured_schedule(model: Model) -> torch.optim.lr_scheduler.LambdaLR:
+        options = model.configure_optimizers()["lr_scheduler"]
+        assert isinstance(options, dict)
+        scheduler = options["scheduler"]
+        assert type(scheduler) is torch.optim.lr_scheduler.LambdaLR
+        return scheduler
+
+    def test_translation_schedule_round_trip_retains_only_scheduler_state(self):
+        model = self.preset()
+        scheduler = self.configured_schedule(model)
+        state = scheduler.state_dict()
+        self.assertIs(type(scheduler), torch.optim.lr_scheduler.LambdaLR)
+        self.assertEqual(state["lr_lambdas"], [{}])
+
+        restored = self.preset()
+        resumed = self.configured_schedule(restored)
+        resumed.load_state_dict(state)
+        self.assertEqual(resumed.state_dict(), state)
+        for step in (0, model.warmup_steps - 1, model.warmup_steps * 3):
+            self.assertEqual(resumed.lr_lambdas[0](step), scheduler.lr_lambdas[0](step))
+
+        restored.model_dim *= 4
+        self.assertEqual(resumed.lr_lambdas[0](0), scheduler.lr_lambdas[0](0) / 2)
+        self.assertEqual(resumed.state_dict(), state)
+
     def test_random_translation_data_is_deterministic_and_decodes_numerically(self):
         model = self.preset()
         data = RandomTranslationDataModule(
@@ -429,9 +452,7 @@ class TestTranslationExperiment(unittest.TestCase):
         package = model_package("transformer/linear")
         experiment = Experiment(model_package=package)
         self.assertEqual(experiment.experiment_task, ExperimentTask.TEXT_TRANSLATION)
-        self.assertEqual(
-            experiment.experiment_task.command_name, "text-translation"
-        )
+        self.assertEqual(experiment.experiment_task.command_name, "text-translation")
         behavior = experiment_task_behavior(experiment.experiment_task)
         self.assertGreater(
             behavior.ranking_score({"metrics": {"validation/bleu": 12.0}}),

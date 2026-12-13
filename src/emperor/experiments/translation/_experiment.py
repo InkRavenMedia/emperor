@@ -6,11 +6,11 @@ import torch
 import torch.nn as nn
 from lightning import LightningModule
 from torch import Tensor
+from torchmetrics.text import SacreBLEUScore
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 
 from ._config_validation import _TranslationConfigValidator
-from ._metrics import _corpus_bleu, _translation_step_metrics
 from ._records import TranslationBatch, TranslationStepOutput
 
 if TYPE_CHECKING:
@@ -181,7 +181,7 @@ class TranslationExperiment(LightningModule):
         prog_bar: bool,
     ) -> None:
         self.log_dict(
-            _translation_step_metrics(stage, output, self.pad_token_id),
+            output.metrics(stage, self.pad_token_id),
             prog_bar=prog_bar,
             on_step=stage == "train",
             on_epoch=True,
@@ -224,8 +224,16 @@ class TranslationExperiment(LightningModule):
     ) -> None:
         if not self.generation_metrics_flag or not predictions:
             return
-        bleu = _corpus_bleu(predictions, references, self.device)
+        metric = SacreBLEUScore(tokenize="13a").to(self.device)
+        bleu = metric(predictions, [[reference] for reference in references])
         self.log(f"{stage}/bleu", bleu, prog_bar=True, on_epoch=True)
+
+    def _inverse_square_root_schedule(self, step: int) -> float:
+        safe_step = max(1, step + 1)
+        return self.model_dim**-0.5 * min(
+            safe_step**-0.5,
+            safe_step * self.warmup_steps**-1.5,
+        )
 
     def configure_optimizers(self):
         optimizer = torch.optim.Adam(
@@ -235,16 +243,11 @@ class TranslationExperiment(LightningModule):
             eps=1e-9,
         )
 
-        def inverse_square_root_schedule(step: int) -> float:
-            safe_step = max(1, step + 1)
-            return self.model_dim**-0.5 * min(
-                safe_step**-0.5,
-                safe_step * self.warmup_steps**-1.5,
-            )
-
+        # LambdaLR stores an empty method dictionary per group. No experiment
+        # state enters the checkpoint, and restored schedules use live settings.
         scheduler = torch.optim.lr_scheduler.LambdaLR(
             optimizer,
-            lr_lambda=inverse_square_root_schedule,
+            lr_lambda=self._inverse_square_root_schedule,
         )
         return {
             "optimizer": optimizer,
