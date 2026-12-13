@@ -40,14 +40,24 @@ class ModelPackageAdapter:
         return options.RuntimeOptions
 
     def bind_runtime_defaults(self, values: Mapping[str, object] | None) -> Any:
-        defaults = import_module(".runtime_defaults", self.package_name)
         if self.cluster_stage is not None and values:
-            values = {
-                key: value
-                for key, value in values.items()
-                if not key.startswith("cluster_")
-            }
+            values, _ = self._split_cluster_overrides(values)
+        return self._bind_backbone_defaults(values)
+
+    def _bind_backbone_defaults(self, values: Mapping[str, object] | None) -> Any:
+        defaults = import_module(".runtime_defaults", self.package_name)
         return defaults.runtime_from_flat(values)
+
+    def _split_cluster_overrides(
+        self, values: object
+    ) -> tuple[dict[str, object], ClusterOptions | None]:
+        from model_runtime.packages.runtime_values import runtime_default_mapping
+        from models._cluster_config import pop_optional_cluster_options
+
+        overrides = runtime_default_mapping(values, package=self.package_name)
+        config_module = import_module(".config", self.package_name)
+        options = pop_optional_cluster_options(overrides, config_module)
+        return overrides, options
 
     def load_preset_type(self) -> type[Any]:
         presets = import_module(".presets", self.package_name)
@@ -66,11 +76,9 @@ class ModelPackageAdapter:
     ) -> ModelConfig:
         options = None
         if self.cluster_stage is not None:
-            from models._cluster_config import pop_optional_cluster_options
-
-            overrides = dict(kwargs.get("config_overrides") or {})
-            config_module = import_module(".config", self.package_name)
-            options = pop_optional_cluster_options(overrides, config_module)
+            overrides, options = self._split_cluster_overrides(
+                kwargs.get("config_overrides")
+            )
             kwargs["config_overrides"] = overrides
         configs = presets.get_config(preset, dataset, **kwargs)
         if len(configs) != 1:
@@ -87,6 +95,10 @@ class ModelPackageAdapter:
     ) -> ModelConfig:
         assert self.cluster_stage is not None
         experiment = config.experiment_config
+        if experiment is None or config.hidden_dim is None:
+            raise ValueError(
+                "Neuron clustering requires experiment_config and hidden_dim."
+            )
         stage = getattr(experiment, self.cluster_stage, None)
         if stage is None:
             raise ValueError(f"{self.cluster_stage} is required for Neuron clustering.")

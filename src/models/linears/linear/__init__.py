@@ -24,16 +24,10 @@ class _ModelPackageAdapter(TensorClusterPackageAdapter):
 
         return LinearBuildSettings
 
-    def bind_runtime_defaults(self, values):
+    def _bind_backbone_defaults(self, values: Mapping[str, object] | None) -> object:
         from .runtime_defaults import build_settings_from_flat
 
-        return build_settings_from_flat(
-            {
-                key: value
-                for key, value in (values or {}).items()
-                if not key.startswith("cluster_")
-            }
-        )
+        return build_settings_from_flat(values)
 
 
 def _checkpoint_config_interpreter(

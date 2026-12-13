@@ -26,7 +26,7 @@ from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerEncoderLayerConfig
 from models._projection_model import projection_stack_config
-from models._sequence_expansion import _expansion_schedule
+from models._sequence_expansion import expansion_schedule
 
 
 def _attention_projection(
@@ -35,7 +35,7 @@ def _attention_projection(
     encoder = getattr(config.experiment_config, "encoder_config", None)
     if isinstance(encoder, NeuronClusterConfig):
         encoder = encoder.neuron_config.nucleus_config.model_config
-    _, layers = _expansion_schedule(encoder)
+    _, layers = expansion_schedule(encoder)
     for layer in layers:
         if not isinstance(layer, TransformerEncoderLayerConfig):
             continue
