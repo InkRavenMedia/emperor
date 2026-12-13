@@ -35,7 +35,7 @@ class TestCoNLL2003SchemaOwnership(unittest.TestCase):
         data = CoNLL2003(batch_size=1, sequence_length=4)
 
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=self.datasets(train_samples, validation_samples),
         ):
             data._setup_fit()
@@ -60,12 +60,12 @@ class TestCoNLL2003SchemaOwnership(unittest.TestCase):
         loader = self.datasets(train_samples, validation_samples)
 
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=loader,
         ):
             fitted._setup_fit()
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=loader,
         ) as load_dataset:
             restored._setup_validate()
@@ -85,13 +85,13 @@ class TestCoNLL2003SchemaOwnership(unittest.TestCase):
         loader = self.datasets(train_samples, validation_samples)
 
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=loader,
         ):
             data._setup_fit()
         original_schema = data.schema
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=loader,
         ) as load_dataset:
             data._setup_validate()
@@ -106,7 +106,7 @@ class TestCoNLL2003SchemaOwnership(unittest.TestCase):
         validation_samples = [_sample(["shared", "unknown"])]
 
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=self.datasets(
                 [_sample(["shared", "zebra"])],
                 validation_samples,
@@ -114,7 +114,7 @@ class TestCoNLL2003SchemaOwnership(unittest.TestCase):
         ):
             first._setup_fit()
         with patch(
-            "emperor.datasets.text.ner._conll2003.load_dataset",
+            "datasets.load_dataset",
             side_effect=self.datasets(
                 [_sample(["alpha", "shared", "beta"])],
                 validation_samples,
