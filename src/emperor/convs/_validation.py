@@ -5,6 +5,7 @@ from torch import Tensor
 from emperor._validation import ValidatorBase
 
 if TYPE_CHECKING:
+    from emperor.convs._config import Conv2dLayerConfig
     from emperor.convs._layer import Conv2dLayer
 
 
@@ -16,19 +17,30 @@ class Conv2dLayerValidator(ValidatorBase):
         cls.validate_required_fields(model.cfg)
         cls.validate_field_types(model.cfg)
         cls.validate_dimensions(input_dim=model.input_dim, output_dim=model.output_dim)
-        cls._validate_kernel_parameters(model)
+        cls.kernel_parameters(model.cfg)
+
+    @classmethod
+    def kernel_parameters(cls, config: "Conv2dLayerConfig") -> tuple[int, int, int]:
+        return (
+            cls._kernel_value("kernel_size", config.kernel_size, minimum=1),
+            cls._kernel_value("stride", config.stride, minimum=1),
+            cls._kernel_value("padding", config.padding, minimum=0),
+        )
 
     @staticmethod
-    def _validate_kernel_parameters(model: "Conv2dLayer") -> None:
-        if model.kernel_size < 1:
-            raise ValueError(f"kernel_size must be >= 1, received {model.kernel_size}")
-        if model.stride < 1:
-            raise ValueError(f"stride must be >= 1, received {model.stride}")
-        if model.padding < 0:
-            raise ValueError(f"padding must be >= 0, received {model.padding}")
+    def _kernel_value(name: str, value: object, *, minimum: int) -> int:
+        if value is None:
+            raise ValueError(f"{name} is required for Conv2dLayerConfig, received None")
+        if type(value) is not int:
+            raise TypeError(
+                f"{name} must be int for Conv2dLayerConfig, got {type(value).__name__}"
+            )
+        if value < minimum:
+            raise ValueError(f"{name} must be >= {minimum}, received {value}")
+        return value
 
     @staticmethod
-    def validate_forward_inputs(X: Tensor, expected_input_channels: int) -> None:
+    def validate_forward_inputs(X: object, expected_input_channels: int) -> None:
         if not isinstance(X, Tensor):
             raise TypeError(
                 f"Input Error: forward input must be a Tensor, "

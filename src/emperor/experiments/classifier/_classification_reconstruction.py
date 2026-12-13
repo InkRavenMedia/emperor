@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import torch
 import torch.distributed as dist
@@ -22,6 +23,10 @@ from emperor.experiments._tasks import (
     experiment_task_name,
 )
 
+if TYPE_CHECKING:
+    from emperor.linears import LinearLayerConfig
+    from emperor.patch import PatchConfig
+
 _Batch = tuple[Tensor, Tensor, Tensor]
 _Stage = Literal["train", "validation", "test"]
 _CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
@@ -36,11 +41,59 @@ def _stable_head_repr(representation: str) -> str:
     return re.sub(r"(<function \S+) at 0x[0-9a-fA-F]+>", r"\1>", representation)
 
 
+class _ImageTaskSettings(Protocol):
+    objective: ImageClassificationReconstructionObjective
+    class_vocabulary: str
+    source_names: tuple[str, ...] | None
+    image_height: int
+    image_width: int
+    mask_ratio: float
+    mask_block_size: int
+    classifier_head_config: LinearLayerConfig | None
+    reconstruction_head_config: LinearLayerConfig | None
+    reconstruction_loss_weight: float
+    learning_rate: float | None
+
+    @property
+    def image_patch(self) -> PatchConfig | None: ...
+
+
+class _ImageTaskNetwork(Protocol):
+    @property
+    def cfg(self) -> _ImageTaskSettings: ...
+
+    def spatial_mask(self, images: Tensor, *, deterministic: bool) -> Tensor: ...
+
+    def __call__(
+        self, images: Tensor, *, mask: Tensor | None, classify: bool, reconstruct: bool
+    ) -> tuple[Tensor | None, Tensor | None, Tensor | None]: ...
+
+
+def _patch_geometry_identity(config: _ImageTaskSettings) -> dict[str, object]:
+    """Bind exact resume to pixel positions even when token and weight shapes agree."""
+    patch = config.image_patch
+    if patch is None:
+        raise ValueError("The joint image task requires a patch projection.")
+    height, width = config.image_height, config.image_width
+    geometry = patch.geometry()
+    return {
+        "projection": type(patch).__name__,
+        "image_size": (height, width),
+        "patch_size": geometry.patch_size,
+        "stride": geometry.stride,
+        "padding": geometry.padding,
+        "grid": geometry.grid(height, width),
+        "prefix_tokens": geometry.prefix_tokens,
+    }
+
+
 class ImageClassificationReconstructionExperiment(LightningModule):
-    def __init__(self, network, *, package_key: str) -> None:
+    def __init__(self, network: _ImageTaskNetwork, *, package_key: str) -> None:
         super().__init__()
         self.network = network
         self.cfg = network.cfg
+        if self.cfg.source_names is None:
+            raise ValueError("The joint image task requires the dataset source names.")
         objective = self.cfg.objective
         self._use_classifier = (
             objective is not ImageClassificationReconstructionObjective.RECONSTRUCTION
@@ -54,7 +107,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             else 1.0
         )
         self._checkpoint_identity: dict[str, Any] = {
-            "version": 1,
+            "version": 2,
             "task": experiment_task_name(
                 ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
             ),
@@ -62,6 +115,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             "objective": objective.value,
             "class_vocabulary": self.cfg.class_vocabulary,
             "source_names": tuple(self.cfg.source_names),
+            "patch_geometry": _patch_geometry_identity(self.cfg),
             # The resolved native projection configs include geometry, bank
             # cardinality, and scorer settings. Keep the payload weights-only safe.
             "classifier_head": _stable_head_repr(repr(self.cfg.classifier_head_config)),
@@ -85,7 +139,6 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         self._source_totals: dict[_Stage, Tensor] = {}
         self._restored_train_totals: Tensor | None = None
         self._restored_train_source_totals: Tensor | None = None
-        self._train_source_totals_complete = True
 
     def forward(
         self,
@@ -168,25 +221,22 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             hits = scores.detach().argmax(1) == class_labels
             class_hits = hits.sum()
             class_count = class_labels.numel()
-            track_source_totals = self._source_metrics_enabled(stage)
-            if track_source_totals or log_training_metrics:
-                # Each source row accumulates count, hits, and cross-entropy sum.
-                observations = torch.stack(
-                    (torch.ones_like(class_labels), hits, class_losses.detach()), dim=1
+            # Each source row accumulates count, hits, and cross-entropy sum.
+            observations = torch.stack(
+                (torch.ones_like(class_labels), hits, class_losses.detach()), dim=1
+            )
+            source_totals = self._stage_source_totals(stage)
+            source_totals.index_add_(
+                0, source_ids[labeled], observations.to(source_totals.dtype)
+            )
+            if log_training_metrics:
+                interval_totals = self._training_interval_source_totals
+                if interval_totals is None:
+                    interval_totals = self._new_totals(_SOURCE_TOTALS_SHAPE)
+                    self._training_interval_source_totals = interval_totals
+                interval_totals.index_add_(
+                    0, source_ids[labeled], observations.to(interval_totals.dtype)
                 )
-                if track_source_totals:
-                    source_totals = self._stage_source_totals(stage)
-                    source_totals.index_add_(
-                        0, source_ids[labeled], observations.to(source_totals.dtype)
-                    )
-                if log_training_metrics:
-                    interval_totals = self._training_interval_source_totals
-                    if interval_totals is None:
-                        interval_totals = self._new_totals(_SOURCE_TOTALS_SHAPE)
-                        self._training_interval_source_totals = interval_totals
-                    interval_totals.index_add_(
-                        0, source_ids[labeled], observations.to(interval_totals.dtype)
-                    )
 
         losses = torch.stack((class_loss, reconstruction_loss, auxiliary_sum))
         counts = targets.new_tensor((class_count, masked_count, auxiliary_count))
@@ -229,11 +279,6 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             self._source_totals[stage] = self._new_totals(_SOURCE_TOTALS_SHAPE)
         return self._source_totals[stage]
 
-    def _source_metrics_enabled(self, stage: _Stage) -> bool:
-        return self._use_classifier and (
-            stage != "train" or self._train_source_totals_complete
-        )
-
     def _reset_epoch_totals(self, stage: _Stage) -> None:
         self._totals[stage] = self._new_totals(_POOLED_TOTALS_SHAPE)
         self._source_totals.pop(stage, None)
@@ -260,10 +305,9 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         if has_class_samples:
             metrics[f"{stage}/class_accuracy"] = totals[0, 3] / counts[0]
             metrics[f"{stage}/class_loss"] = classification
-            if self._source_metrics_enabled(stage):
-                metrics.update(
-                    self._source_metrics(stage, self._stage_source_totals(stage))
-                )
+            metrics.update(
+                self._source_metrics(stage, self._stage_source_totals(stage))
+            )
         if has_masked_values:
             metrics[f"{stage}/reconstruction_loss"] = reconstruction
         return metrics
@@ -345,7 +389,6 @@ class ImageClassificationReconstructionExperiment(LightningModule):
 
     def on_train_epoch_start(self) -> None:
         self._reset_epoch_totals("train")
-        self._train_source_totals_complete = True
 
     def on_validation_epoch_start(self) -> None:
         self._reset_epoch_totals("validation")
@@ -363,33 +406,28 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         self.log_dict(self._epoch_metrics("test"), batch_size=1)
 
     def configure_optimizers(self):
+        if self.cfg.learning_rate is None:
+            raise ValueError("The joint image task requires a learning rate.")
         return torch.optim.Adam(self.parameters(), lr=self.cfg.learning_rate)
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        checkpoint[_CHECKPOINT_IDENTITY] = self._checkpoint_identity.copy()
+        checkpoint[_CHECKPOINT_IDENTITY] = deepcopy(self._checkpoint_identity)
         if "train" in self._totals:
             checkpoint[_CHECKPOINT_TRAIN_TOTALS] = self._combined_totals(
                 self._totals["train"]
             ).cpu()
-            if self._source_metrics_enabled("train"):
+            if self._use_classifier:
                 checkpoint[_CHECKPOINT_TRAIN_SOURCE_TOTALS] = self._combined_totals(
                     self._stage_source_totals("train")
                 ).cpu()
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         identity = checkpoint.get(_CHECKPOINT_IDENTITY)
-        if isinstance(identity, dict):
-            # Existing checkpoints may still have the original activation reprs.
-            identity = identity.copy()
-            for field in ("classifier_head", "reconstruction_head"):
-                representation = identity.get(field)
-                if isinstance(representation, str):
-                    identity[field] = _stable_head_repr(representation)
         if identity != self._checkpoint_identity:
             raise ValueError(
                 "Checkpoint must match this image classification and reconstruction "
                 "task, package, objective, vocabulary, source tuple and active heads, "
-                "including the active masking settings and joint loss weight."
+                "including patch geometry, active masking settings and joint loss weight."
             )
         train_totals = checkpoint.get(_CHECKPOINT_TRAIN_TOTALS)
         if train_totals is not None and (
@@ -398,6 +436,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         ):
             raise ValueError("Checkpoint contains invalid image task metric totals.")
         source_totals = checkpoint.get(_CHECKPOINT_TRAIN_SOURCE_TOTALS)
+        if (source_totals is not None) != (
+            self._use_classifier and train_totals is not None
+        ):
+            raise ValueError(
+                "Checkpoint must contain matching image task and source metrics "
+                "when resuming a classification epoch."
+            )
         if source_totals is not None and (
             not isinstance(source_totals, Tensor)
             or source_totals.shape != _SOURCE_TOTALS_SHAPE
@@ -407,6 +452,3 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             )
         self._restored_train_totals = train_totals
         self._restored_train_source_totals = source_totals
-        # A legacy mid-epoch checkpoint has pooled coverage only. Publish the
-        # source breakdown again when Lightning starts the next whole epoch.
-        self._train_source_totals_complete = source_totals is not None

@@ -1,5 +1,6 @@
 from enum import StrEnum
 
+from emperor.config import ConfigBase
 from emperor.convs import Conv2dLayerConfig
 from emperor.layers import (
     ActivationOptions,
@@ -8,13 +9,34 @@ from emperor.layers import (
     LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
+    RecurrentCompositionConfig,
 )
-from emperor.patch import ConvPatchEmbeddingConfig
+from emperor.neuron import NeuronClusterConfig
+from emperor.patch import ConvPatchEmbeddingConfig, PatchConfig
+from models._sequence_expansion import expansion_schedule
 
 
 class ImagePatchEmbedding(StrEnum):
     LINEAR = "linear"
     CNN = "cnn"
+
+
+class ImagePatchStages(ConfigBase):
+    """Expose the native encoder schedule to both reconstruction and head selection."""
+
+    encoder_config: (
+        LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
+    ) = None
+
+    def image_encoder_schedule(self) -> tuple[int, list[ConfigBase]]:
+        encoder: ConfigBase | None = self.encoder_config
+        if isinstance(encoder, NeuronClusterConfig):
+            neuron = encoder.neuron_config
+            nucleus = neuron.nucleus_config if neuron is not None else None
+            encoder = nucleus.model_config if nucleus is not None else None
+        if encoder is None:
+            raise ValueError("A patch decoder requires an image encoder.")
+        return expansion_schedule(encoder)
 
 
 def image_patch_stride(
@@ -36,10 +58,19 @@ def image_patch_stride(
     return patch_size
 
 
-def image_patch_count(image_height: int, patch_size: int, stride: int | None) -> int:
-    stride = image_patch_stride(image_height, patch_size, stride)
-    patches_per_axis = (image_height - patch_size) // stride + 1
-    return patches_per_axis**2
+def image_token_counts(
+    image_height: int, patch_size: int, stride: int | None, *, class_token_flag: bool
+) -> tuple[int, int]:
+    """Return spatial and total token counts for the square image presets."""
+    geometry = PatchConfig.window_geometry(
+        patch_size,
+        image_patch_stride(image_height, patch_size, stride),
+        class_token_flag=class_token_flag,
+    )
+    return (
+        geometry.patch_count(image_height, image_height),
+        geometry.sequence_length(image_height, image_height),
+    )
 
 
 def build_conv_patch_config(
@@ -50,7 +81,7 @@ def build_conv_patch_config(
     stride: int,
     bias_flag: bool,
     dropout_probability: float,
-    class_token_flag: bool | None = None,
+    class_token_flag: bool,
     layer_dropout_probability: float = 0.0,
 ) -> ConvPatchEmbeddingConfig:
     return ConvPatchEmbeddingConfig(

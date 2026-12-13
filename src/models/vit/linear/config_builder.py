@@ -87,12 +87,12 @@ class VitLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOptions])
         self.encoder_recurrent_controller_options = (
             self.runtime.recurrent_controller_options
         )
-        self.sequence_length = self.__sequence_length()
+        self.patch_count, self.sequence_length = self.__patch_token_counts()
 
-    def __sequence_length(self) -> int:
+    def __patch_token_counts(self) -> tuple[int, int]:
         patch_config_dependencies = self.__patch_config_dependencies()
         patch_config_factory = PatchConfigFactory(patch_config_dependencies)
-        return patch_config_factory.sequence_length
+        return patch_config_factory.token_counts()
 
     def build(self) -> "ModelConfig":
         patch_config = self.__patch_config()
@@ -131,7 +131,7 @@ class VitLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOptions])
             options = vit_positional_embedding_options(config)
         return build_position_config(
             options.option,
-            num_embeddings=self.sequence_length - 1,
+            num_embeddings=self.patch_count,
             embedding_dim=self.hidden_dim,
             padding_idx=options.padding_idx,
             auto_expand_flag=options.auto_expand_flag,

@@ -21,6 +21,10 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
     def __init__(self, config: ImageClassificationReconstructionModelConfig) -> None:
         super().__init__()
         self.cfg = config
+        if config.reconstruction_head_config is not None:
+            config.validate_patch_reconstruction(
+                output_dim=config.reconstruction_head_config.output_dim
+            )
         self.encoder = ImageTokenBackbone()
         self.encoder.build_backbone(config)
         class_head = config.classifier_head_config

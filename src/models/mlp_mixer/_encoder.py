@@ -27,7 +27,7 @@ from emperor.transformer import (
     build_soft_moe_stack,
 )
 from models import _sequence_expansion
-from models._image_patches import image_patch_count
+from models._image_patches import image_token_counts
 from models.mlp_mixer._component_factory import BuildResidual
 from models.mlp_mixer._settings import ImageReadout
 
@@ -79,10 +79,13 @@ _Settings = TypeVar("_Settings", bound=_EncoderSettings)
 
 
 def patch_sequence_length(runtime: _ImageGrid) -> int:
-    patch_count = image_patch_count(
-        runtime.image_height, runtime.image_patch_size, runtime.image_patch_stride
+    _, sequence_length = image_token_counts(
+        runtime.image_height,
+        runtime.image_patch_size,
+        runtime.image_patch_stride,
+        class_token_flag=runtime.image_readout == ImageReadout.CLS,
     )
-    return patch_count + int(runtime.image_readout == ImageReadout.CLS)
+    return sequence_length
 
 
 def build_token_attention(

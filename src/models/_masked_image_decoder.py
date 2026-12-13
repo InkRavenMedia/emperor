@@ -23,19 +23,18 @@ from emperor.layers import (
     LayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerEncoderLayerConfig
+from models._image_patches import ImagePatchStages
 from models._projection_model import projection_stack_config
-from models._sequence_expansion import expansion_schedule
 
 
 def _attention_projection(
     config: MaskedImageModelConfig,
 ) -> AdaptiveLinearLayerConfig | None:
-    encoder = getattr(config.experiment_config, "encoder_config", None)
-    if isinstance(encoder, NeuronClusterConfig):
-        encoder = encoder.neuron_config.nucleus_config.model_config
-    _, layers = expansion_schedule(encoder)
+    stages = config.experiment_config
+    if not isinstance(stages, ImagePatchStages):
+        return None
+    _, layers = stages.image_encoder_schedule()
     for layer in layers:
         if not isinstance(layer, TransformerEncoderLayerConfig):
             continue

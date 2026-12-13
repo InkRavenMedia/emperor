@@ -1,115 +1,183 @@
+from copy import copy
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from torch import Tensor
 
-from emperor._validation import ValidatorBase
+from emperor._validation import (
+    ValidatorBase,
+    _adaptive_grouping_configs,
+    _validate_adaptive_sequence_input,
+)
+from emperor.config import ConfigBase, ModelConfig
+from emperor.layers import (
+    LastLayerBiasOptions,
+    LayerStack,
+    LayerStackConfig,
+    MirroredLayerStackConfig,
+)
+from emperor.linears import LinearLayerConfig
+from emperor.patch._config import (
+    ConvPatchEmbeddingConfig,
+    LinearPatchEmbeddingConfig,
+    PatchConfig,
+)
 
 if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters import GroupingConfig
     from emperor.patch._base import PatchBase
 
 
 class PatchValidator(ValidatorBase):
-    OPTIONAL_FIELDS = {"override_config", "class_token_flag"}
+    OPTIONAL_FIELDS = {"class_token_flag"}
 
     @classmethod
-    def validate(cls, model: "PatchBase") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
-        dimensions = {
-            "embedding_dim": model.embedding_dim,
-            "num_input_channels": model.num_input_channels,
-            "patch_size": model.patch_size,
-        }
-        if hasattr(model.cfg, "stride"):
-            dimensions["stride"] = model.cfg.stride
+    def validate(cls, model: "PatchBase[PatchConfig]") -> None:
+        config = model.cfg
+        cls.validate_required_fields(config)
+        cls.validate_field_types(config)
+        assert config.num_input_channels is not None
+        assert config.embedding_dim is not None
+        assert config.patch_size is not None
+        assert config.dropout_probability is not None
         cls.validate_dimensions(
-            **dimensions,
+            embedding_dim=config.embedding_dim,
+            num_input_channels=config.num_input_channels,
+            patch_size=config.patch_size,
         )
-        if hasattr(model.cfg, "padding") and model.cfg.padding < 0:
-            raise ValueError(
-                "padding must be greater than or equal to 0, "
-                f"received {model.cfg.padding}"
-            )
-        cls._validate_dropout_probability(model.dropout_probability)
-        cls._validate_class_token_flag(model.cfg.class_token_flag)
-        cls._validate_stack_config_types(model.cfg)
-        cls._validate_convolutional_patch_geometry(model.cfg)
-
-    @staticmethod
-    def _validate_stack_config_types(config) -> None:
-        from emperor.layers import LayerStackConfig
-
-        for field_name in ("embedding_stack_config", "conv_stack_config"):
-            if not hasattr(config, field_name):
-                continue
-            stack_config = getattr(config, field_name)
-            if not isinstance(stack_config, LayerStackConfig):
-                raise TypeError(
-                    f"{field_name} must be an instance of LayerStackConfig for "
-                    f"{type(config).__name__}, got {type(stack_config).__name__}"
+        if isinstance(config, LinearPatchEmbeddingConfig):
+            assert config.stride is not None
+            assert config.padding is not None
+            cls.validate_dimensions(stride=config.stride)
+            if config.padding < 0:
+                raise ValueError(
+                    "padding must be greater than or equal to 0, "
+                    f"received {config.padding}"
                 )
+        cls._validate_dropout_probability(config.dropout_probability)
+        cls._validate_class_token_flag(config.class_token_flag)
+        if isinstance(config, LinearPatchEmbeddingConfig):
+            cls._validate_stack(
+                config.embedding_stack_config,
+                field="embedding_stack_config",
+                config=config,
+                input_dim=config.num_input_channels * config.patch_size**2,
+                output_dim=config.embedding_dim,
+            )
+        elif isinstance(config, ConvPatchEmbeddingConfig):
+            cls._validate_stack(
+                config.conv_stack_config,
+                field="conv_stack_config",
+                config=config,
+                input_dim=config.num_input_channels,
+                output_dim=config.embedding_dim,
+            )
 
     @classmethod
-    def _validate_convolutional_patch_geometry(cls, config) -> None:
-        if not hasattr(config, "conv_stack_config"):
-            return
-
+    def _validate_stack(
+        cls,
+        stack: object,
+        *,
+        field: str,
+        config: PatchConfig,
+        input_dim: int,
+        output_dim: int,
+    ) -> None:
         from emperor.convs import Conv2dLayerConfig
 
-        stack_config = config.conv_stack_config
-        layer_config = getattr(stack_config, "layer_config", None)
-        layer_model_config = getattr(layer_config, "layer_model_config", None)
-        if not isinstance(layer_model_config, Conv2dLayerConfig):
+        if not isinstance(stack, LayerStackConfig):
             raise TypeError(
-                "conv_stack_config.layer_config.layer_model_config must be an "
-                "instance of Conv2dLayerConfig for ConvPatchEmbeddingConfig, got "
-                f"{type(layer_model_config).__name__}"
+                f"{field} must be an instance of LayerStackConfig for "
+                f"{type(config).__name__}, got {type(stack).__name__}"
             )
-
-        effective_patch_size = cls._effective_convolutional_patch_size(
-            stack_config,
-            layer_model_config,
+        resolved = replace(stack, input_dim=input_dim, output_dim=output_dim)
+        LayerStack.VALIDATOR.validate_config(resolved)
+        assert resolved.layer_config is not None
+        projection = cls._validate_projection_type(
+            resolved.layer_config.layer_model_config, field
         )
-        if effective_patch_size is None or config.patch_size == effective_patch_size:
-            return
-        raise ValueError(
-            "patch_size must match the effective convolutional receptive field "
-            "for ConvPatchEmbeddingConfig, got "
-            f"patch_size={config.patch_size} and "
-            f"effective_patch_size={effective_patch_size}"
-        )
+        if isinstance(config, LinearPatchEmbeddingConfig) and isinstance(
+            projection, (Conv2dLayerConfig, PatchConfig, ModelConfig)
+        ):
+            raise TypeError(
+                f"{field}.layer_config.layer_model_config must accept 2D patch rows, "
+                f"got {type(projection).__name__}"
+            )
+        if isinstance(projection, (LinearLayerConfig, Conv2dLayerConfig)):
+            cls._validate_bias(projection.bias_flag, resolved, field)
 
     @staticmethod
-    def _effective_convolutional_patch_size(
-        stack_config,
-        layer_model_config,
-    ) -> int | None:
-        from emperor.layers import MirroredLayerStackConfig
+    def _validate_projection_type(projection: object, field: str) -> ConfigBase:
+        path = f"{field}.layer_config.layer_model_config"
+        if projection is None:
+            raise ValueError(f"{path} is required")
+        if not isinstance(projection, ConfigBase):
+            raise TypeError(
+                f"{path} must be an instance of ConfigBase, got {type(projection).__name__}"
+            )
+        return projection
 
-        num_layers = stack_config.num_layers
-        kernel_size = layer_model_config.kernel_size
-        stride = layer_model_config.stride
+    @staticmethod
+    def _validate_bias(value: object, stack: LayerStackConfig, field: str) -> None:
+        # A forced output bias supplies the only bias in a single physical layer.
         if (
-            type(num_layers) is not int
-            or num_layers < 1
-            or type(kernel_size) is not int
-            or kernel_size < 1
-            or type(stride) is not int
-            or stride < 1
+            stack.num_layers == 1
+            and not isinstance(stack, MirroredLayerStackConfig)
+            and stack.last_layer_bias_option
+            in (LastLayerBiasOptions.ENABLED, LastLayerBiasOptions.DISABLED)
         ):
-            return None
+            return
+        path = f"{field}.layer_config.layer_model_config.bias_flag"
+        if value is None:
+            raise ValueError(f"{path} is required")
+        if not isinstance(value, bool):
+            raise TypeError(f"{path} must be bool, got {type(value).__name__}")
 
-        physical_layer_count = (
-            num_layers * 2
-            if isinstance(stack_config, MirroredLayerStackConfig)
-            else num_layers
-        )
-        effective_patch_size = 1
-        effective_stride = 1
-        for _ in range(physical_layer_count):
-            effective_patch_size += (kernel_size - 1) * effective_stride
-            effective_stride *= stride
-        return effective_patch_size
+    @staticmethod
+    def validated_patch_groups(
+        config: LinearPatchEmbeddingConfig,
+    ) -> tuple[tuple[str, "GroupingConfig"], ...]:
+        """Resolve direct row layouts once, excluding routed expert inputs."""
+        stack = config.embedding_stack_config
+        groups: list[tuple[str, GroupingConfig]] = []
+        root = "embedding_stack_config"
+        for path, augmentation in _adaptive_grouping_configs(
+            stack, root=root, direct_only=True
+        ):
+            from emperor.augmentations.adaptive_parameters import (
+                AdaptiveParameterAugmentationConfig,
+            )
+
+            assert isinstance(augmentation, AdaptiveParameterAugmentationConfig)
+            grouping = augmentation.grouping_config
+            assert grouping is not None
+            groups.append((path, copy(grouping)))
+
+        if groups:
+            path, first = groups[0]
+            if first.sequence_length is None:
+                raise ValueError(
+                    f"{path} requires SEQUENCE grouping for per-image patches."
+                )
+            _validate_adaptive_sequence_input(
+                stack,
+                root=root,
+                sequence_length=first.sequence_length,
+                input_order="BATCH_FIRST",
+            )
+        return tuple(groups)
+
+    @staticmethod
+    def validate_patch_count(
+        groups: tuple[tuple[str, "GroupingConfig"], ...], patch_count: int
+    ) -> None:
+        for path, grouping in groups:
+            length = grouping.effective_sequence_length()
+            if length != patch_count:
+                raise ValueError(
+                    f"{path} sequence_length={length} does not match actual "
+                    f"patch count {patch_count} per image."
+                )
 
     @staticmethod
     def _validate_dropout_probability(value: float) -> None:
@@ -119,7 +187,7 @@ class PatchValidator(ValidatorBase):
             )
 
     @staticmethod
-    def _validate_class_token_flag(value: bool | None) -> None:
+    def _validate_class_token_flag(value: object) -> None:
         if value is not None and not isinstance(value, bool):
             raise TypeError(
                 "class_token_flag must be bool or None for PatchConfig, got "
@@ -127,7 +195,7 @@ class PatchValidator(ValidatorBase):
             )
 
     @staticmethod
-    def validate_forward_inputs(model: "PatchBase", X: Tensor) -> None:
+    def validate_forward_inputs(model: "PatchBase[PatchConfig]", X: object) -> None:
         if not isinstance(X, Tensor):
             raise TypeError(
                 f"Input Error: forward input must be a Tensor, "

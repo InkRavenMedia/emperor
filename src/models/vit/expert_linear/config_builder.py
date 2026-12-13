@@ -153,7 +153,9 @@ class _VitExpertLinearConfigBuilderImplementation:
         self.expert_attention_use_kv_expert_models_flag = (
             expert_attention_use_kv_expert_models_flag
         )
-        self.sequence_length = self.__patch_config_factory().sequence_length
+        self.patch_count, self.sequence_length = (
+            self.__patch_config_factory().token_counts()
+        )
 
     def build(self) -> "ModelConfig":
         patch_config = self.__patch_config()
@@ -194,7 +196,7 @@ class _VitExpertLinearConfigBuilderImplementation:
             options = vit_positional_embedding_options(config)
         return build_position_config(
             options.option,
-            num_embeddings=self.sequence_length - 1,
+            num_embeddings=self.patch_count,
             embedding_dim=self.hidden_dim,
             padding_idx=options.padding_idx,
             auto_expand_flag=options.auto_expand_flag,
