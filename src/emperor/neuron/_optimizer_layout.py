@@ -8,13 +8,7 @@ from dataclasses import dataclass
 from torch import nn
 from torch.optim import Optimizer
 
-from emperor.neuron._optimizer_state import (
-    StateRecord,
-    is_list,
-    is_name_list,
-    is_record_list,
-    is_state_record,
-)
+from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
 
 OPTIMIZER_LAYOUT_CHECKPOINT_KEY = "emperor_neuron_optimizer_layout"
 _OPTIMIZER_LAYOUT_VERSION = 1
@@ -36,8 +30,8 @@ class _SavedGroup:
     ) -> _SavedGroup:
         parameter_ids = payload.get("params")
         if (
-            not is_name_list(names)
-            or not is_list(parameter_ids)
+            not OptimizerStateSchema.is_name_list(names)
+            or not OptimizerStateSchema.is_list(parameter_ids)
             or len(names) != len(parameter_ids)
         ):
             raise RuntimeError("Invalid named Neuron optimizer group metadata.")
@@ -51,7 +45,8 @@ class _SavedGroup:
             seen_ids.add(parameter_id)
         parameter_names = payload.get("param_names")
         if parameter_names is not None and (
-            not is_name_list(parameter_names) or len(parameter_names) != len(names)
+            not OptimizerStateSchema.is_name_list(parameter_names)
+            or len(parameter_names) != len(names)
         ):
             raise RuntimeError("Invalid named Neuron optimizer param_names metadata.")
         return cls(payload, names, parameter_ids, parameter_names)
@@ -122,9 +117,9 @@ class NeuronOptimizerNamedLayout:
         parameter_names_by_id: dict[int, str],
     ) -> StateRecord:
         saved_groups = saved_state.get("param_groups")
-        if not is_record_list(saved_groups) or len(saved_groups) != len(
-            optimizer.param_groups
-        ):
+        if not OptimizerStateSchema.is_record_list(saved_groups) or len(
+            saved_groups
+        ) != len(optimizer.param_groups):
             raise RuntimeError(
                 "Cannot save Neuron optimizer layout metadata: the live and "
                 "serialized parameter-group counts differ."
@@ -138,7 +133,9 @@ class NeuronOptimizerNamedLayout:
             optimizer.param_groups, saved_groups, names_by_group, strict=True
         ):
             saved_ids = saved_group.get("params")
-            if not is_list(saved_ids) or len(saved_ids) != len(names):
+            if not OptimizerStateSchema.is_list(saved_ids) or len(saved_ids) != len(
+                names
+            ):
                 raise RuntimeError(
                     "Cannot save Neuron optimizer layout metadata: a live and "
                     "serialized parameter-group size differs."
@@ -146,7 +143,8 @@ class NeuronOptimizerNamedLayout:
             for group, source in ((live_group, "live"), (saved_group, "serialized")):
                 labels = group.get("param_names")
                 if labels is not None and (
-                    not is_name_list(labels) or len(labels) != len(names)
+                    not OptimizerStateSchema.is_name_list(labels)
+                    or len(labels) != len(names)
                 ):
                     raise RuntimeError(
                         "Cannot save Neuron optimizer layout metadata: "
@@ -224,7 +222,10 @@ class NeuronOptimizerNamedLayout:
     def __validated_optimizer_layouts(
         saved_optimizer_states: Sequence[StateRecord], layout: object
     ) -> list[StateRecord]:
-        if not is_state_record(layout) or set(layout) != {"version", "optimizers"}:
+        if not OptimizerStateSchema.is_state_record(layout) or set(layout) != {
+            "version",
+            "optimizers",
+        }:
             raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
         version = layout["version"]
         if type(version) is not int or version != _OPTIMIZER_LAYOUT_VERSION:
@@ -232,7 +233,7 @@ class NeuronOptimizerNamedLayout:
                 f"Unsupported named Neuron optimizer layout metadata version: {version!r}."
             )
         layouts = layout["optimizers"]
-        if not is_record_list(layouts):
+        if not OptimizerStateSchema.is_record_list(layouts):
             raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
         if len(saved_optimizer_states) != len(layouts):
             raise RuntimeError(
@@ -296,8 +297,8 @@ class NeuronOptimizerNamedLayout:
         groups = saved_state.get("param_groups")
         names = metadata["parameter_names"]
         if (
-            not is_record_list(groups)
-            or not is_list(names)
+            not OptimizerStateSchema.is_record_list(groups)
+            or not OptimizerStateSchema.is_list(names)
             or len(groups) != len(names)
         ):
             raise RuntimeError("Invalid named Neuron optimizer group metadata.")
@@ -337,15 +338,15 @@ class OptimizerCheckpoint:
     @classmethod
     def read(cls, checkpoint: StateRecord) -> OptimizerCheckpoint | None:
         optimizer_states = checkpoint.get("optimizer_states")
-        if not is_list(optimizer_states):
+        if not OptimizerStateSchema.is_list(optimizer_states):
             return None
-        if not is_record_list(optimizer_states):
+        if not OptimizerStateSchema.is_record_list(optimizer_states):
             raise RuntimeError("Invalid Neuron optimizer checkpoint states.")
         scheduler_states = checkpoint.get("lr_schedulers", [])
-        if not is_record_list(scheduler_states):
+        if not OptimizerStateSchema.is_record_list(scheduler_states):
             raise RuntimeError("Invalid Neuron scheduler checkpoint states.")
         layout = checkpoint.get(OPTIMIZER_LAYOUT_CHECKPOINT_KEY)
-        if layout is not None and not is_state_record(layout):
+        if layout is not None and not OptimizerStateSchema.is_state_record(layout):
             raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
         saved = cls(optimizer_states, scheduler_states, layout)
         if optimizer_states or layout is not None:

@@ -7,8 +7,7 @@ from emperor.neuron._optimizer_scheduler import (
     NeuronSchedulerCheckpointReconciler,
     NeuronSchedulerMutationTransaction,
     SchedulerGroupLoadBinding,
-    preflight_scheduler_group_removal,
-    remove_scheduler_groups,
+    SchedulerGroupRemoval,
 )
 
 
@@ -23,17 +22,13 @@ class TestNeuronSchedulerTopology(unittest.TestCase):
         )
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
 
-        preflight_scheduler_group_removal(
+        removal = SchedulerGroupRemoval.plan(
             scheduler,
             (1,),
             previous_group_count=2,
         )
         optimizer.param_groups.pop()
-        remove_scheduler_groups(
-            scheduler,
-            (1,),
-            previous_group_count=2,
-        )
+        removal.apply()
 
         self.assertEqual(scheduler.base_lrs, [0.1])
         self.assertEqual(scheduler.get_last_lr(), [0.1])

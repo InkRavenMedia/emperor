@@ -16,8 +16,7 @@ from emperor.neuron._optimizer_layout import (
 from emperor.neuron._optimizer_scheduler import (
     NeuronSchedulerCheckpointReconciler,
     SchedulerGroupLoadBinding,
-    preflight_scheduler_group_removal,
-    remove_scheduler_groups,
+    SchedulerGroupRemoval,
 )
 
 
@@ -423,17 +422,13 @@ class TestNeuronOptimizerSchedulerEdges(unittest.TestCase):
         original_groups = tuple(optimizer.param_groups)
         removed_group_indices = (1, 3)
 
-        preflight_scheduler_group_removal(
+        removal = SchedulerGroupRemoval.plan(
             scheduler,
             removed_group_indices,
             previous_group_count=4,
         )
         optimizer.param_groups[:] = [original_groups[0], original_groups[2]]
-        remove_scheduler_groups(
-            scheduler,
-            removed_group_indices,
-            previous_group_count=4,
-        )
+        removal.apply()
 
         self.assertEqual(scheduler.base_lrs, [0.01, 0.03])
         self.assertEqual(scheduler.max_lrs, [0.11, 0.13])
@@ -445,7 +440,7 @@ class TestNeuronOptimizerSchedulerEdges(unittest.TestCase):
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
 
         with self.assertRaisesRegex(RuntimeError, "group-removal indices"):
-            preflight_scheduler_group_removal(
+            SchedulerGroupRemoval.plan(
                 scheduler,
                 (0, 0),
                 previous_group_count=1,

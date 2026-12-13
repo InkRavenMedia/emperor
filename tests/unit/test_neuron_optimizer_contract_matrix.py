@@ -18,8 +18,7 @@ from emperor.neuron._optimizer_scheduler import (
     NeuronSchedulerCheckpointReconciler,
     NeuronSchedulerMutationTransaction,
     SchedulerGroupLoadBinding,
-    preflight_scheduler_group_removal,
-    remove_scheduler_groups,
+    SchedulerGroupRemoval,
 )
 
 
@@ -281,17 +280,13 @@ class TestSchedulerCheckpointValidation(unittest.TestCase):
         optimizer, scheduler = self.nested_fixture()
         original_groups = tuple(optimizer.param_groups)
 
-        preflight_scheduler_group_removal(
+        removal = SchedulerGroupRemoval.plan(
             scheduler,
             (1,),
             previous_group_count=2,
         )
         optimizer.param_groups[:] = [original_groups[0]]
-        remove_scheduler_groups(
-            scheduler,
-            (1,),
-            previous_group_count=2,
-        )
+        removal.apply()
 
         for child in scheduler._schedulers:
             self.assertEqual(len(child.base_lrs), 1)
@@ -299,17 +294,13 @@ class TestSchedulerCheckpointValidation(unittest.TestCase):
 
         first_child = scheduler._schedulers[0]
         first_child.base_lrs[:] = [0.1]
-        remove_scheduler_groups(
-            first_child,
-            (),
-            previous_group_count=1,
-        )
+        SchedulerGroupRemoval(first_child, (), previous_group_count=1).apply()
         self.assertEqual(first_child.base_lrs, [0.1])
 
         optimizer, scheduler = self.nested_fixture()
         scheduler._schedulers[0].base_lrs.append(0.3)
         with self.assertRaisesRegex(RuntimeError, "base_lrs has 3 entries"):
-            preflight_scheduler_group_removal(
+            SchedulerGroupRemoval.plan(
                 scheduler,
                 (1,),
                 previous_group_count=2,
@@ -320,7 +311,7 @@ class TestSchedulerCheckpointValidation(unittest.TestCase):
                 self.subTest(indices=invalid_indices),
                 self.assertRaisesRegex(RuntimeError, "group-removal indices"),
             ):
-                preflight_scheduler_group_removal(
+                SchedulerGroupRemoval.plan(
                     scheduler._schedulers[1],
                     invalid_indices,
                     previous_group_count=2,
