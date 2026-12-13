@@ -1,0 +1,270 @@
+schema_version = 1
+scope = "Class ownership migration. Offline CPU, pytest -m 'not training'. No training, optimizer steps or downloads."
+selection = "The focused and integration files in emperor_test_manifest.toml. Local worker cases used loopback and were combined before coverage reporting."
+threshold = 100
+certification = "Measurements only. Family certification remains governed by the manifest. Patch has its own complete evidence."
+
+[families.foundations]
+files = 21
+selected_files = 11
+loopback_cases = 0
+covered_statements = 984
+statements = 984
+covered_branches = 310
+branches = 310
+passed = 155
+failed = 0
+skipped = 0
+subtests = 52
+coverage_gate = "pass"
+mutation_gate = "failed"
+mutation_counts = { generated = 1020, killed = 971, survived = 49 }
+
+[families.linears]
+files = 10
+selected_files = 4
+loopback_cases = 1
+covered_statements = 650
+statements = 653
+covered_branches = 187
+branches = 190
+passed = 114
+failed = 0
+skipped = 0
+subtests = 387
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 1159, killed = 1042, survived = 116, no_tests = 1, stale_equivalences = 2 }
+
+[families.convs]
+files = 4
+selected_files = 3
+loopback_cases = 0
+covered_statements = 71
+statements = 73
+covered_branches = 10
+branches = 12
+passed = 126
+failed = 0
+skipped = 0
+subtests = 483
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 88, killed = 85, survived = 3 }
+
+[families.embedding]
+files = 35
+selected_files = 16
+loopback_cases = 0
+covered_statements = 1681
+statements = 1731
+covered_branches = 528
+branches = 578
+passed = 293
+failed = 0
+skipped = 2
+subtests = 335
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 3574, killed = 3130, survived = 444 }
+
+[families.halting]
+files = 12
+selected_files = 15
+loopback_cases = 0
+covered_statements = 842
+statements = 880
+covered_branches = 190
+branches = 216
+passed = 109
+failed = 0
+skipped = 1
+subtests = 156
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 1745, killed = 1482, survived = 170, no_tests = 93 }
+
+[families.memory]
+files = 13
+selected_files = 9
+loopback_cases = 0
+covered_statements = 693
+statements = 699
+covered_branches = 147
+branches = 152
+passed = 109
+failed = 0
+skipped = 0
+subtests = 181
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 1134, killed = 1096, survived = 26, no_tests = 12 }
+
+[families.sampler]
+files = 17
+selected_files = 19
+loopback_cases = 0
+covered_statements = 1147
+statements = 1162
+covered_branches = 230
+branches = 240
+passed = 238
+failed = 0
+skipped = 0
+subtests = 346
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 2035, killed = 1901, survived = 131, no_tests = 3 }
+
+[families.layers]
+files = 92
+selected_files = 39
+loopback_cases = 0
+covered_statements = 4546
+statements = 4619
+covered_branches = 1038
+branches = 1104
+passed = 1053
+failed = 1
+skipped = 0
+subtests = 2353
+coverage_gate = "incomplete"
+mutation_gate = "blocked"
+mutation_blocker = "FAILED tests/unit/test_inspection_shape_trace.py::InspectionShapeTraceTests::test_variable_trace_records_same_shape_reassignments_and_source_locations"
+
+[families.adaptive_parameters]
+files = 93
+selected_files = 43
+loopback_cases = 0
+covered_statements = 3123
+statements = 3177
+covered_branches = 638
+branches = 664
+passed = 1234
+failed = 0
+skipped = 5
+subtests = 3047
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 4104, killed = 3579, survived = 396, no_tests = 129 }
+
+[families.experts]
+files = 27
+selected_files = 19
+loopback_cases = 0
+covered_statements = 1165
+statements = 1165
+covered_branches = 320
+branches = 320
+passed = 624
+failed = 0
+skipped = 0
+subtests = 1402
+coverage_gate = "pass"
+mutation_gate = "interrupted"
+mutation_note = "Stopped at the requested handoff. Unchecked cases are listed separately."
+mutation_counts = { generated = 2402, killed = 866, survived = 183, not_checked = 1353, stale_equivalences = 32 }
+
+[families.parametric]
+files = 16
+selected_files = 12
+loopback_cases = 0
+covered_statements = 1222
+statements = 1247
+covered_branches = 300
+branches = 322
+passed = 136
+failed = 0
+skipped = 0
+subtests = 87
+coverage_gate = "incomplete"
+mutation_gate = "failed"
+mutation_counts = { generated = 2111, killed = 1874, survived = 237, stale_equivalences = 20 }
+
+[families.attention]
+files = 63
+selected_files = 52
+loopback_cases = 0
+covered_statements = 3073
+statements = 3077
+covered_branches = 741
+branches = 742
+passed = 1166
+failed = 0
+skipped = 4
+subtests = 976
+coverage_gate = "incomplete"
+mutation_gate = "blocked"
+mutation_note = "Stopped at the requested handoff. Unchecked cases are listed separately."
+supplemental_status = "interrupted"
+mutation_blocker = "Mutmut resolves its source directory relative to the changed working directory of a test."
+supplemental_scope = "Same selection and mutant names with the instrumented source path anchored in the temporary tree."
+supplemental_mutation_counts = { generated = 6291, killed = 3644, survived = 310, no_tests = 27, not_checked = 2310, stale_equivalences = 27 }
+
+[families.transformer]
+files = 41
+selected_files = 30
+loopback_cases = 0
+covered_statements = 2279
+statements = 2279
+covered_branches = 634
+branches = 634
+passed = 1061
+failed = 0
+skipped = 0
+subtests = 2978
+coverage_gate = "pass"
+mutation_gate = "not started"
+mutation_note = "The run was still queued when partial results were requested."
+
+[families.neuron]
+files = 56
+selected_files = 79
+loopback_cases = 13
+covered_statements = 4900
+statements = 4900
+covered_branches = 1362
+branches = 1362
+passed = 950
+failed = 0
+skipped = 0
+subtests = 17637
+coverage_gate = "pass"
+mutation_gate = "interrupted"
+mutation_note = "Stopped at the requested handoff. Unchecked cases are listed separately."
+mutation_counts = { generated = 8555, killed = 4375, survived = 639, no_tests = 11, not_checked = 3530 }
+
+[families.datasets]
+files = 107
+selected_files = 39
+loopback_cases = 2
+covered_statements = 3731
+statements = 3731
+covered_branches = 580
+branches = 580
+passed = 358
+failed = 0
+skipped = 1
+subtests = 487
+coverage_gate = "pass"
+mutation_gate = "blocked"
+mutation_blocker = "Mutmut resolves its source directory relative to the changed working directory of a test."
+supplemental_scope = "Same selection and mutant names with the instrumented source path anchored in the temporary tree."
+supplemental_mutation_counts = { generated = 5640, killed = 4431, survived = 1204, timeout = 5 }
+
+[families.experiments]
+files = 40
+selected_files = 27
+loopback_cases = 0
+covered_statements = 2120
+statements = 2270
+covered_branches = 470
+branches = 586
+passed = 507
+failed = 1
+skipped = 0
+subtests = 390
+coverage_gate = "incomplete"
+mutation_gate = "blocked"
+mutation_blocker = "Mutmut resolves its source directory relative to the changed working directory of a test."
+supplemental_blocker = "The experiment monitor list assertion fails during the initial run."
