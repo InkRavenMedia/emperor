@@ -3,10 +3,12 @@ import unittest
 import torch
 from torch import nn
 
+from emperor._validation import RecurrentSlotLayout
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterInputOrderOptions,
     AdaptiveParameterMonitorCallback,
     AdditiveDynamicBiasConfig,
     ExponentialDecayConfig,
@@ -14,6 +16,7 @@ from emperor.augmentations.adaptive_parameters import (
     MultiplicativeDynamicBiasConfig,
     OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
+    SumGroupingConfig,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -32,7 +35,7 @@ from emperor.layers import (
     LayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
-from support.adaptive_grouping import grouping_value
+from support.adaptive_grouping import bias_linear, grouping_value
 from support.monitor import RecordingLightningModule
 
 
@@ -136,6 +139,50 @@ class BatchedDiverseOption(nn.Module):
 
 
 class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
+    @torch.no_grad()
+    def test_recurrent_chunk_metrics_follow_the_active_grouping_scope(self) -> None:
+        rows = torch.arange(12, dtype=torch.float32).reshape(6, 2)
+        sequences = SumGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+            input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
+            sequence_length=8,
+            chunk_size=2,
+        )
+        flat = SumGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.ROWS, chunk_size=2
+        )
+
+        # Two three-slot sequences each need one padding row. A scorer
+        # grouping the same six rows together needs none.
+        for grouping, contexts, padding in ((sequences, 4, 2), (flat, 3, 0)):
+            with self.subTest(scope=grouping.scope):
+                layer = bias_linear(grouping.for_recurrent_slots())
+                layer.eval()
+                host = RecordingLightningModule(adaptive=layer)
+                monitor = AdaptiveParameterMonitorCallback(log_every_n_steps=1)
+                with RecurrentSlotLayout.bind(3, batch_first=True):
+                    expected = layer(rows)
+                    monitor.on_fit_start(host.trainer, host)
+                    try:
+                        actual = layer(rows)
+                    finally:
+                        monitor.on_fit_end(host.trainer, host)
+
+                torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+                prefix = "adaptive.adaptive_behaviour/grouping/batch/"
+                self.assertEqual(
+                    [
+                        (key.removeprefix(prefix), value.item())
+                        for key, value in host.logged
+                        if key.startswith(prefix)
+                    ],
+                    [
+                        ("real_row_count", 6),
+                        ("context_count", contexts),
+                        ("padding_row_count", padding),
+                    ],
+                )
+
     def test_partial_registration_is_reversed_before_retry(self) -> None:
         owner = RecordingLightningModule()
         trainer = owner.trainer

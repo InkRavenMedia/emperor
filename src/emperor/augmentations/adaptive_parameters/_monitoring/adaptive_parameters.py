@@ -10,6 +10,7 @@ from lightning.pytorch.callbacks import Callback
 
 from emperor.monitoring import MonitorEmissionPolicy
 
+from .._grouping.options import AdaptiveParameterGroupingScopeOptions
 from .parameter_diagnostics import (
     AdaptiveParameterDiagnosticFacts,
     AdaptiveParameterObservation,
@@ -52,7 +53,12 @@ class _AugmentationObserver:
         # Only fixed-size groups register this hook.
         grouping = cast("GroupingConfig", augmentation.grouping_config)
         size = cast(int, grouping.chunk_size)
-        length = grouping.sequence_length
+        # A recurrent scorer can group all rows even inside a slot layout.
+        length = (
+            grouping.effective_sequence_length()
+            if grouping.scope is AdaptiveParameterGroupingScopeOptions.SEQUENCE
+            else None
+        )
         contexts = (
             (real_rows + size - 1) // size
             if length is None

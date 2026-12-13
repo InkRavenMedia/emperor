@@ -7,6 +7,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdditiveDynamicBiasConfig,
+    GroupingConfig,
     MaskDimensionOptions,
     OuterProductDynamicWeightConfig,
     PerAxisScoreMaskConfig,
@@ -49,7 +50,7 @@ def linear_stack_config(input_dim: int, output_dim: int) -> LayerStackConfig:
     )
 
 
-def bias_linear(grouping_config=None):
+def bias_linear(grouping_config: GroupingConfig | None = None):
     model = AdaptiveLinearLayerConfig(
         input_dim=2,
         output_dim=2,
