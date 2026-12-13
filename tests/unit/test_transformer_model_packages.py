@@ -11,7 +11,7 @@ import torch.nn as nn
 
 from emperor.attention._memory.model import AttentionSourceMemory
 from emperor.attention._variants.independent.layer import IndependentAttention
-from emperor.attention._variants.mixture.layer import MixtureOfAttentionHeads
+from emperor.attention._variants.mixture.layer import SparseTopKAttention
 from emperor.attention._variants.self_attention.layer import SelfAttention
 from emperor.augmentations.adaptive_parameters import (
     StandardDynamicDiagonalConfig,
@@ -22,7 +22,7 @@ from emperor.augmentations.adaptive_parameters._diagonals.variants.standard impo
 from emperor.augmentations.adaptive_parameters._linear_adapter import (
     AdaptiveLinearLayer,
 )
-from emperor.experts._layers.mixture import MixtureOfExperts
+from emperor.experts._base import MixtureOfExperts
 from emperor.halting import StickBreaking
 from emperor.layers import (
     ActivationOptions,
@@ -112,8 +112,8 @@ class TestTransformerModelPackages(unittest.TestCase):
             (
                 TransformerExpertLinearConfigBuilder,
                 ExpertLinearModel,
-                MixtureOfAttentionHeads,
-                MixtureOfAttentionHeads,
+                SparseTopKAttention,
+                SparseTopKAttention,
                 LinearLayer,
                 False,
                 True,
@@ -121,8 +121,8 @@ class TestTransformerModelPackages(unittest.TestCase):
             (
                 TransformerExpertLinearAdaptiveConfigBuilder,
                 ExpertLinearAdaptiveModel,
-                MixtureOfAttentionHeads,
-                MixtureOfAttentionHeads,
+                SparseTopKAttention,
+                SparseTopKAttention,
                 AdaptiveLinearLayer,
                 True,
                 True,
@@ -1140,10 +1140,14 @@ class TestTransformerModelPackages(unittest.TestCase):
     def test_path_halting_controllers_disable_binary_head_bias(self):
         for builder_type, *_rest in self.package_cases():
             with self.subTest(package=builder_type.__name__):
+                options = {}
+                if "Expert" in builder_type.__name__:
+                    options["expert_attention_use_kv_expert_models_flag"] = False
                 cfg = self.preset(
                     builder_type,
                     attn_stack_halting_flag=True,
                     ff_stack_halting_flag=True,
+                    **options,
                 )
                 encoder = cfg.experiment_config.encoder_config
                 encoder = getattr(encoder, "block_config", encoder)

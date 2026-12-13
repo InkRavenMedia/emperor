@@ -4,28 +4,34 @@ import pytest
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from support.adaptive_grouping_variants import reference_mixture, variable_chunk_stack
 
 
 def mixture_config(top_k=1, num_experts=3):
-    return MixtureOfExpertsConfig(
+    common = dict(
         input_dim=2,
         output_dim=2,
-        top_k=top_k,
         num_experts=num_experts,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=True,
         weighted_parameters_flag=True,
         weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=None,
         expert_model_config=variable_chunk_stack(),
+    )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        **common,
+        top_k=top_k,
+        capacity_factor=0.0,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
     )
 
 
@@ -79,9 +85,6 @@ def routed_model_config(mode):
     return MixtureOfExpertsModelConfig(
         input_dim=2,
         output_dim=2,
-        top_k=1,
-        routing_initialization_mode=mode,
-        sampler_config=sampler,
         stack_config=stack,
     )
 
@@ -100,7 +103,6 @@ def test_real_layer_and_shared_routing_backward_and_generated_masks(mode):
     )
     state.hidden.square().sum().backward()
     assert torch.isfinite(inputs.grad).all()
-    config.sampler_config.threshold = 1.0
     config.stack_config.layer_config.layer_model_config.sampler_config.threshold = 1.0
     masked = config.build().double().eval()
     calls = []
@@ -125,7 +127,7 @@ def test_shared_routing_rejects_supplied_inactive_mask_before_grouped_router():
     from emperor.experts import MixtureOfExpertsLayerState
 
     config = routed_model_config(RoutingInitializationMode.SHARED)
-    config.sampler_config.router_config.model_config = replace(
+    config.stack_config.layer_config.layer_model_config.sampler_config.router_config.model_config = replace(
         variable_chunk_stack(), output_dim=3
     )
     model = config.build().double().eval()
@@ -168,24 +170,26 @@ def test_real_experts_restore_unequal_assignments_and_gradients():
     assert all(p.grad is None for p in model.expert_modules[2].parameters())
 
 
-@pytest.mark.parametrize("top_k", [1, 2, 3])
 @pytest.mark.parametrize("before", [False, True])
 @pytest.mark.parametrize(
-    "capacity,fallback",
+    "top_k,capacity,fallback",
     [
-        (0.0, DroppedTokenOptions.ZEROS),
-        (0.5, DroppedTokenOptions.ZEROS),
-        (0.5, DroppedTokenOptions.IDENTITY),
+        (1, 0.0, DroppedTokenOptions.ZEROS),
+        (2, 0.0, DroppedTokenOptions.ZEROS),
+        (3, 0.0, None),
+        (1, 0.5, DroppedTokenOptions.ZEROS),
+        (2, 0.5, DroppedTokenOptions.ZEROS),
+        (1, 0.5, DroppedTokenOptions.IDENTITY),
+        (2, 0.5, DroppedTokenOptions.IDENTITY),
     ],
 )
 def test_weighting_capacity_and_assignment_gradients_match_real_chunk_reference(
     top_k, before, capacity, fallback
 ):
-    if top_k == 3 and capacity:
-        pytest.skip("Dense routing does not support capacity limiting")
     config = mixture_config(top_k)
-    config.capacity_factor = capacity
-    config.dropped_token_behavior = fallback
+    if isinstance(config, SparseTopKMixtureOfExpertsConfig):
+        config.capacity_factor = capacity
+        config.dropped_token_behavior = fallback
     if before:
         config.weighting_position_option = ExpertWeightingPositionOptions.BEFORE_EXPERTS
     model = config.build().double().eval()
@@ -211,11 +215,11 @@ def test_weighting_capacity_and_assignment_gradients_match_real_chunk_reference(
 
 
 def test_map_reduce_and_skip_mask_contracts():
-    from emperor.experts._layers.map import MixtureOfExpertsMap
-    from emperor.experts._layers.reduce import MixtureOfExpertsReduce
-
-    mapping = MixtureOfExpertsMap(mixture_config(2)).double().eval()
-    reduction = MixtureOfExpertsReduce(mixture_config(2)).double().eval()
+    map_config = mixture_config(2)
+    map_config.compute_expert_mixture_flag = False
+    map_config.weighted_parameters_flag = False
+    mapping = map_config.build().double().eval()
+    reduction = mixture_config(2).build().double().eval()
     inputs = torch.randn(13, 2, dtype=torch.float64, requires_grad=True)
     indices = (torch.arange(13)[:, None] + torch.arange(2)) % 3
     probabilities = torch.full((13, 2), 0.4, dtype=torch.float64)
@@ -223,7 +227,7 @@ def test_map_reduce_and_skip_mask_contracts():
     torch.testing.assert_close(
         mapped, reference_mixture(mapping, inputs, probabilities, indices)
     )
-    actual, _, _ = reduction(mapped, probabilities, indices)
+    actual, _, _ = reduction.forward_assignments(mapped, probabilities, indices)
     expected = reference_mixture(
         reduction, mapped, probabilities, indices, reduce_input=True
     )
@@ -232,6 +236,6 @@ def test_map_reduce_and_skip_mask_contracts():
     assert torch.isfinite(inputs.grad).all()
     inactive = torch.ones(13, 1)
     inactive[1] = 0
-    for model, rows in ((mapping, inputs), (reduction, mapped)):
+    for model, rows in ((mapping, inputs), (reduction.forward_assignments, mapped)):
         with pytest.raises(ValueError, match="all-active skip_mask"):
             model(rows, probabilities, indices, inactive)

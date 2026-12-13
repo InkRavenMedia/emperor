@@ -6,9 +6,9 @@ from torch import Tensor
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from support.attention import build_attention_config
@@ -498,11 +498,11 @@ class TestRelativePositionAttentionOracle(unittest.TestCase):
     ) -> None:
         for config_class in (
             SelfAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
             with self.subTest(config_class=config_class):
                 mixture_options = {}
-                if config_class is MixtureOfAttentionHeadsConfig:
+                if config_class is SparseTopKAttentionConfig:
                     mixture_options = {
                         "use_kv_expert_models_flag": False,
                         "experts_top_k": 1,
@@ -532,7 +532,7 @@ class TestRelativePositionAttentionOracle(unittest.TestCase):
                 ).build()
                 model.eval()
                 with torch.no_grad():
-                    if config_class is MixtureOfAttentionHeadsConfig:
+                    if config_class is SparseTopKAttentionConfig:
                         for parameter in model.parameters():
                             parameter.zero_()
                         for expert in model.projector.query_model.expert_modules:
@@ -596,7 +596,7 @@ class TestRelativePositionAttentionOracle(unittest.TestCase):
                         max_positions=relative.max_positions,
                     )
                 )
-                if config_class is MixtureOfAttentionHeadsConfig:
+                if config_class is SparseTopKAttentionConfig:
                     reference_output = reference_output * 0.5
 
                 torch.testing.assert_close(
@@ -653,7 +653,7 @@ class TestAsymmetricMixtureAttentionOracle(unittest.TestCase):
         self,
     ) -> None:
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=2,
             embedding_dim=6,
@@ -764,7 +764,7 @@ class TestAsymmetricMixtureAttentionOracle(unittest.TestCase):
         source_length = 6
         embedding_dim = 6
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=batch_size,
             num_heads=num_heads,
             embedding_dim=embedding_dim,
@@ -845,9 +845,9 @@ class TestAsymmetricMixtureAttentionOracle(unittest.TestCase):
         )
         self.assertIsNone(weights)
         torch.testing.assert_close(auxiliary_loss, auxiliary_loss.new_zeros(()))
-        self.assertIsNone(model.projector.probabilities)
-        self.assertIsNone(model.projector.indices)
-        self.assertIsNone(model.projector.skip_mask)
+        self.assertFalse(hasattr(model.projector, "probabilities"))
+        self.assertFalse(hasattr(model.projector, "indices"))
+        self.assertFalse(hasattr(model.projector, "skip_mask"))
 
         marker = torch.arange(
             1,

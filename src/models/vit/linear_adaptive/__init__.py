@@ -17,7 +17,7 @@ class _ModelPackageAdapter(ModelPackageAdapter):
 
 
 _INSPECTION_LIMITS = InspectionConstructionLimits(
-    matrix_bank_estimate_when_true="CLUSTER_FLAG",
+    matrix_bank_estimate_when=("CLUSTER_FLAG", True),
     field_product_limits=cluster_field_product_limits(enabled_when="CLUSTER_FLAG"),
 )
 

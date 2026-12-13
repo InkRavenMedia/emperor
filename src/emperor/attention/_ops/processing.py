@@ -1,11 +1,12 @@
 """Private attention processing operations."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+import torch
 import torch.nn.functional as F
-from torch import Tensor
+from torch import Tensor, nn
 
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     from emperor.attention._ops.projection import ProjectorBase
     from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.attention._runtime import (
+        AttentionProjectionState,
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
@@ -20,50 +22,45 @@ if TYPE_CHECKING:
 
 class ProcessorBase(Module):
     VALIDATOR = AttentionValidatorBase
+    projector: "ProjectorBase"
 
     def __init__(
         self,
         cfg: "MultiHeadAttentionConfig",
         projector: "ProjectorBase",
         reshaper: "ReshaperBase",
-    ):
+    ) -> None:
         super().__init__()
         self.cfg = cfg
         object.__setattr__(self, "projector", projector)
         self.reshaper = reshaper
-        self.num_heads: int = self.cfg.num_heads
-        self.batch_size: int = self.cfg.batch_size
-        self.embedding_dim: int = self.cfg.embedding_dim
-        self.dropout_probability: float = self.cfg.dropout_probability
-        self.target_sequence_length: int = self.cfg.target_sequence_length
-        self.query_key_projection_dim: int = (
-            self.cfg.query_key_projection_dim or self.embedding_dim
+        self.num_heads = cast(int, cfg.num_heads)
+        self.batch_size = cast(int, cfg.batch_size)
+        self.embedding_dim = cast(int, cfg.embedding_dim)
+        self.dropout_probability = cast(float, cfg.dropout_probability)
+        self.target_sequence_length = cast(int, cfg.target_sequence_length)
+        self.query_key_projection_dim = (
+            cfg.query_key_projection_dim or self.embedding_dim
         )
-        self.value_projection_dim: int = (
-            self.cfg.value_projection_dim or self.embedding_dim
-        )
-        self.average_attention_weights_flag: bool = (
-            self.cfg.average_attention_weights_flag
-        )
-        self.return_attention_weights_flag: bool = (
-            self.cfg.return_attention_weights_flag
-        )
-        self.source_memory_flag: bool = self.cfg.source_memory_flag
-        self.qk_head_dim, self.v_head_dim = self.__resolve_qkv_head_dim()
-        self.relative_positional_embedding = (
-            self.__maybe_initialize_relative_positional_embedding()
+        self.value_projection_dim = cfg.value_projection_dim or self.embedding_dim
+        self.qk_head_dim = self.query_key_projection_dim // self.num_heads
+        self.v_head_dim = self.value_projection_dim // self.num_heads
+        relative_config = cfg.relative_positional_embedding_config
+        self.relative_positional_embedding: nn.Module | None = (
+            relative_config.build() if relative_config is not None else None
         )
 
-    def __resolve_qkv_head_dim(self) -> tuple[int, int]:
+    def _resolve_batch_size(self, layout: "AttentionRuntimeLayout | None") -> int:
+        return layout.batch_size if layout is not None else self.batch_size
+
+    def _resolve_target_sequence_length(
+        self, layout: "AttentionRuntimeLayout | None"
+    ) -> int:
         return (
-            self.query_key_projection_dim // self.num_heads,
-            self.value_projection_dim // self.num_heads,
+            layout.target_sequence_length
+            if layout is not None
+            else self.target_sequence_length
         )
-
-    def __maybe_initialize_relative_positional_embedding(self):
-        if self.cfg.relative_positional_embedding_config is not None:
-            return self.cfg.relative_positional_embedding_config.build()
-        return None
 
     def _is_single_batch(self, attention_output: Tensor) -> bool:
         return attention_output.size(0) == 1
@@ -117,9 +114,7 @@ class ProcessorBase(Module):
         real_source_sequence_length: int,
         runtime_layout: "AttentionRuntimeLayout | None",
     ) -> tuple[Tensor, tuple[int, ...]]:
-        batch_size = (
-            runtime_layout.batch_size if runtime_layout is not None else self.batch_size
-        )
+        batch_size = self._resolve_batch_size(runtime_layout)
         target_sequence_length = query.size(-2)
         branch_count = query.size(0)
         expected_branch_count = batch_size * self.num_heads
@@ -157,15 +152,14 @@ class ProcessorBase(Module):
     def _compute_attention_output(
         self,
         weighted_values: Tensor,
+        state: "AttentionProjectionState",
         runtime_layout: "AttentionRuntimeLayout | None" = None,
     ) -> Tensor:
         attention_output = self.projector.compute_output_projection(
-            weighted_values,
+            weighted_values, state
         )
         embedding_dim = self.embedding_dim
-        batch_size = (
-            runtime_layout.batch_size if runtime_layout is not None else self.batch_size
-        )
+        batch_size = self._resolve_batch_size(runtime_layout)
         target_sequence_length = (
             runtime_layout.target_sequence_length
             if runtime_layout is not None
@@ -178,3 +172,36 @@ class ProcessorBase(Module):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> tuple[Tensor, Tensor | None]:
         raise NotImplementedError("compute_attention must be implemented by subclass.")
+
+
+class MaskedAttentionProcessor(ProcessorBase):
+    """Attention with explicit score, normalization and dropout stages."""
+
+    def _compute_masked_attention_weights(
+        self, attention_inputs: "MultiHeadAttentionInputs"
+    ) -> Tensor:
+        logits = self._compute_raw_masked_attention_logits(attention_inputs)
+        weights = self._compute_normalized_attention_weights(logits)
+        return F.dropout(weights, p=self.dropout_probability, training=self.training)
+
+    def _compute_raw_masked_attention_logits(
+        self, attention_inputs: "MultiHeadAttentionInputs"
+    ) -> Tensor:
+        raise NotImplementedError
+
+    @staticmethod
+    def _compute_normalized_attention_weights(raw_attention_logits: Tensor) -> Tensor:
+        fully_masked_rows = torch.isneginf(raw_attention_logits).all(
+            dim=-1, keepdim=True
+        )
+        safe_logits = raw_attention_logits.masked_fill(fully_masked_rows, 0.0)
+        weights = F.softmax(safe_logits, dim=-1)
+        return weights.masked_fill(fully_masked_rows, 0.0)
+
+    @staticmethod
+    def _scale_query(query: Tensor) -> Tensor:
+        return query * query.size(-1) ** -0.5
+
+    @staticmethod
+    def _add_attention_mask(logits: Tensor, mask: Tensor | None) -> Tensor:
+        return logits if mask is None else logits + mask

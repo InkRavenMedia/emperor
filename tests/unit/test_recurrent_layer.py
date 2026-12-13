@@ -16,10 +16,10 @@ from emperor.config import ConfigBase, optional_field
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.experts._model import MixtureOfExpertsModel
 from emperor.halting import (
@@ -874,9 +874,6 @@ class TestRecurrentLayer(unittest.TestCase):
         return MixtureOfExpertsModelConfig(
             input_dim=config_dim,
             output_dim=config_dim,
-            top_k=top_k,
-            routing_initialization_mode=RoutingInitializationMode.LAYER,
-            sampler_config=None,
             stack_config=LayerStackConfig(
                 input_dim=dim,
                 hidden_dim=dim,
@@ -891,7 +888,7 @@ class TestRecurrentLayer(unittest.TestCase):
                     dropout_probability=0.0,
                     gate_config=None,
                     halting_config=None,
-                    layer_model_config=MixtureOfExpertsConfig(
+                    layer_model_config=SparseTopKMixtureOfExpertsConfig(
                         input_dim=dim,
                         output_dim=dim,
                         top_k=top_k,
@@ -2319,7 +2316,9 @@ class TestRecurrentLayer(unittest.TestCase):
         actual = restored(LayerState(hidden=inputs.clone())).hidden
         torch.testing.assert_close(actual, expected)
 
-    def test_recurrent_pipeline_owns_controllers_and_restores_checkpoint_continuation(self):
+    def test_recurrent_pipeline_owns_controllers_and_restores_checkpoint_continuation(
+        self,
+    ):
         config = self.recurrent_config(
             dim=2,
             max_steps=2,
@@ -4069,12 +4068,8 @@ class TestRecurrentLayer(unittest.TestCase):
         starting_update_step = smooth_halting.update_step.clone()
         source_model = build_model(3, smooth=False)
         target_model = build_model(4, smooth=False)
-        source_model.pipeline.halting.model.load_state_dict(
-            smooth_halting.state_dict()
-        )
-        target_model.pipeline.halting.model.load_state_dict(
-            smooth_halting.state_dict()
-        )
+        source_model.pipeline.halting.model.load_state_dict(smooth_halting.state_dict())
+        target_model.pipeline.halting.model.load_state_dict(smooth_halting.state_dict())
 
         torch.manual_seed(31)
         source_result = source_model(LayerState(hidden=torch.zeros(1, dim)))

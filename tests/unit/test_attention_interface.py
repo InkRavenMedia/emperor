@@ -13,10 +13,11 @@ import torch
 from emperor.attention import (
     IndependentAttentionConfig,
     MixerAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._runtime import (
     MultiHeadAttentionInputs,
@@ -32,7 +33,8 @@ EXPECTED_EXPORTS = (
     "SelfAttentionConfig",
     "SelfAttentionProjectionStrategy",
     "IndependentAttentionConfig",
-    "MixtureOfAttentionHeadsConfig",
+    "SparseTopKAttentionConfig",
+    "SoftMixtureAttentionConfig",
     "MixerAttentionConfig",
     "AttentionLayerState",
     "AttentionMonitorCallback",
@@ -46,7 +48,8 @@ EXPECTED_OWNERS = {
         "emperor.attention._variants.self_attention.config"
     ),
     "IndependentAttentionConfig": ("emperor.attention._variants.independent.config"),
-    "MixtureOfAttentionHeadsConfig": "emperor.attention._variants.mixture.config",
+    "SoftMixtureAttentionConfig": "emperor.attention._variants.mixture.config",
+    "SparseTopKAttentionConfig": "emperor.attention._variants.mixture.config",
     "MixerAttentionConfig": "emperor.attention._variants.mixer.config",
     "AttentionLayerState": "emperor.attention._state",
     "AttentionMonitorCallback": "emperor.attention._monitoring.callback",
@@ -65,8 +68,6 @@ BASE_CONFIG_FIELDS = (
     "zero_attention_flag",
     "causal_attention_mask_flag",
     "add_key_value_bias_flag",
-    "average_attention_weights_flag",
-    "return_attention_weights_flag",
     "batch_first_flag",
     "projection_model_config",
     "relative_positional_embedding_config",
@@ -119,7 +120,7 @@ FIXTURES = (
     ),
     AttentionFixture(
         "mixture_shared_kv",
-        MixtureOfAttentionHeadsConfig,
+        SparseTopKAttentionConfig,
         (
             -0.5288931771536676,
             -0.4772958568800849,
@@ -129,7 +130,7 @@ FIXTURES = (
     ),
     AttentionFixture(
         "mixture_expert_kv",
-        MixtureOfAttentionHeadsConfig,
+        SparseTopKAttentionConfig,
         (
             0.1605987075211371,
             -0.3674997315156712,
@@ -294,7 +295,7 @@ def _fixture_config(fixture: AttentionFixture) -> MultiHeadAttentionConfig:
     )
     if fixture.config_class is SelfAttentionConfig:
         kwargs["self_attention_projection_strategy"] = fixture.projection_strategy
-    if fixture.config_class is MixtureOfAttentionHeadsConfig:
+    if fixture.config_class is SparseTopKAttentionConfig:
         kwargs.update(
             use_kv_expert_models_flag=fixture.use_kv_expert_models_flag,
             experts_top_k=1,
@@ -321,7 +322,7 @@ def _fixture_inputs(fixture: AttentionFixture):
     key = torch.randn(2, 1, 2, generator=generator, dtype=torch.float64)
     value = torch.randn(2, 1, 2, generator=generator, dtype=torch.float64)
     if fixture.config_class is SelfAttentionConfig or (
-        fixture.config_class is MixtureOfAttentionHeadsConfig
+        fixture.config_class is SparseTopKAttentionConfig
         and fixture.use_kv_expert_models_flag
     ):
         return query, query, query
@@ -416,7 +417,7 @@ print(json.dumps({
             "AttentionValidatorBase",
             "IndependentAttention",
             "IndependentProcessor",
-            "MixtureOfAttentionHeads",
+            "SparseTopKAttention",
             "MixerAttention",
             "MultiHeadAttentionAbstract",
             "MultiHeadAttentionInputs",
@@ -496,10 +497,20 @@ print(json.dumps({
         )
         self.assertEqual(
             tuple(field.name for field in fields(SelfAttentionConfig)),
-            (*BASE_CONFIG_FIELDS, "projection_strategy", "rotary_base"),
+            (
+                *BASE_CONFIG_FIELDS,
+                "average_attention_weights_flag",
+                "return_attention_weights_flag",
+                "projection_strategy",
+                "rotary_base",
+            ),
         )
         self.assertEqual(
-            tuple(field.name for field in fields(MixtureOfAttentionHeadsConfig)),
+            tuple(field.name for field in fields(SoftMixtureAttentionConfig)),
+            (*BASE_CONFIG_FIELDS, "experts_config"),
+        )
+        self.assertEqual(
+            tuple(field.name for field in fields(SparseTopKAttentionConfig)),
             (*BASE_CONFIG_FIELDS, "experts_config", "use_kv_expert_models_flag"),
         )
         self.assertEqual(
@@ -524,6 +535,7 @@ print(json.dumps({
                 "static_value",
                 "runtime_layout",
                 "merged_attention_mask",
+                "projection_state",
             ),
         )
         self.assertEqual(

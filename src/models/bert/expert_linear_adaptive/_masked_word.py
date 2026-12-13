@@ -4,7 +4,11 @@ from typing import cast
 import torch
 from torch import Tensor
 
-from emperor.attention import MixtureOfAttentionHeadsConfig, SelfAttentionConfig
+from emperor.attention import (
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.embedding.hierarchical import (
     HierarchicalByteDecoderConfig,
     HierarchicalByteEmbeddingConfig,
@@ -67,7 +71,8 @@ def build_masked_word_decoder(
     layer = cast(TransformerEncoderLayerConfig, block.layer_model_config)
     embedding_dim = layer.embedding_dim
     encoder_attention = cast(
-        SelfAttentionConfig | MixtureOfAttentionHeadsConfig, layer.attention_config
+        SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig,
+        layer.attention_config,
     )
     causal_attention_config = replace(
         encoder_attention, causal_attention_mask_flag=True

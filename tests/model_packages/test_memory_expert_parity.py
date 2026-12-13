@@ -3,8 +3,17 @@
 import pytest
 import torch
 
+from emperor.attention import (
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
-from emperor.experts import SoftMoEConfig
+from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.experts._routing.soft import SoftMoERouter
 from emperor.linears import LinearLayerConfig
 from emperor.memory import AttentionDynamicMemoryConfig, DynamicMemoryConfig
@@ -45,7 +54,7 @@ def memory_roles(name):
 
 
 def soft_routing():
-    return SoftMoEConfig(
+    return SoftMixtureOfExpertsConfig(
         num_experts=2,
         slots_per_expert=2,
         router_config=RouterConfig(
@@ -64,6 +73,84 @@ def inputs_for(name):
     if name.startswith(("vit", "mlp_mixer")):
         return torch.randn(2, 1, 8, 8)
     return torch.tensor([[1, 2, 3, 4], [4, 3, 2, 1]])
+
+
+@pytest.mark.parametrize("name", [name for name in PACKAGES if "expert" in name])
+@pytest.mark.parametrize(
+    "choice", (DenseMixtureOfExpertsConfig, SparseTopKMixtureOfExpertsConfig)
+)
+def test_token_selection_rejects_an_explicit_soft_template(name, choice):
+    with pytest.raises(ValueError, match="expert_option.*soft_moe_config"):
+        configuration(name, expert_option=choice, soft_moe_config=soft_routing())
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["bert/expert_linear", "gpt/expert_linear_adaptive", "vit/expert_linear"],
+)
+def test_sparse_attention_rejects_a_soft_template(name):
+    with pytest.raises(ValueError, match="attention_soft_moe_config.*attention_option"):
+        configuration(
+            name,
+            attention_option=SparseTopKAttentionConfig,
+            attention_soft_moe_config=soft_routing(),
+        )
+
+
+@pytest.mark.parametrize(
+    "conflict",
+    [
+        {"attention_soft_moe_config": soft_routing()},
+        {"expert_attention_use_kv_expert_models_flag": True},
+        {"attention_soft_moe_scoring_hidden_dim": 8},
+    ],
+)
+def test_self_attention_rejects_expert_controls(conflict):
+    with pytest.raises(ValueError, match="attention_soft_moe_|expert key/value"):
+        configuration(
+            "vit/expert_linear_adaptive",
+            attention_option=SelfAttentionConfig,
+            **conflict,
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        name
+        for name in PACKAGES
+        if "expert" in name and not name.startswith("mlp_mixer")
+    ],
+)
+def test_sparse_attention_rejects_soft_only_controls(name):
+    with pytest.raises(ValueError, match="attention_soft_moe_slots_per_expert"):
+        model_package(name).bind_runtime_defaults(
+            {
+                "attention_option": SparseTopKAttentionConfig,
+                "attention_soft_moe_slots_per_expert": 3,
+            }
+        )
+
+
+def test_attention_router_template_rejects_an_ignored_flat_override():
+    with pytest.raises(ValueError, match="attention_soft_moe_scoring_hidden_dim"):
+        configuration(
+            "gpt/expert_linear",
+            attention_option=SoftMixtureAttentionConfig,
+            attention_soft_moe_config=soft_routing(),
+            attention_soft_moe_scoring_hidden_dim=7,
+        )
+
+
+def test_explicitly_disabled_token_mixer_rejects_its_soft_template():
+    with pytest.raises(
+        ValueError, match="token_mixer_expert_option.*token_mixer_soft_moe_config"
+    ):
+        configuration(
+            "mlp_mixer/expert_linear",
+            token_mixer_expert_option=None,
+            token_mixer_soft_moe_config=soft_routing(),
+        )
 
 
 @pytest.mark.parametrize("name", PACKAGES)
@@ -371,6 +458,7 @@ def test_gpt_soft_feed_forward_with_memory_recurrence_padding_and_generation(var
         recurrent_max_steps=2,
     )
     if "expert" in variant:
+        updates["attention_option"] = SoftMixtureAttentionConfig
         updates["attention_soft_moe_config"] = soft_routing()
     package = model_package(name)
     model = package.build_model(configuration(name, **updates)).eval()

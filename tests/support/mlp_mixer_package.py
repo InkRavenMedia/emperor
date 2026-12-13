@@ -270,6 +270,11 @@ class MlpMixerPackageContractMixin:
             "HALTING_OUTPUT_DIM",
             "EXPERT_HALTING_OUTPUT_DIM",
         }
+        if self.EXPERT:
+            # Mixer exposes a shared slot count and a token-branch override.
+            self.assertIn("SOFT_MOE_SLOTS_PER_EXPERT", target_fields)
+            self.assertIn("TOKEN_MIXER_SOFT_MOE_SLOTS_PER_EXPERT", target_fields)
+            exclusions.add("SLOTS_PER_EXPERT")
         if self.ADAPTIVE:
             exclusions.update(
                 field

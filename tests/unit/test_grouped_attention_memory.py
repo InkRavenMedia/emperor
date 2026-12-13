@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from emperor.attention import AttentionSourceMemoryConfig
+from emperor.attention import AttentionSourceMemoryConfig, SoftMixtureAttentionConfig
 from emperor.attention._memory.model import AttentionSourceMemory
 from emperor.augmentations.adaptive_parameters import SumGroupingConfig
 from tests.unit.test_attention_source_memory import attention_config
@@ -30,11 +30,7 @@ def grouped_config(*, chunk=2, **overrides):
     )
 
 
-def test_memory_config_preserves_its_previous_serialized_owner():
-    legacy_config_reference = (
-        b"cemperor.attention._config\nAttentionSourceMemoryConfig\n."
-    )
-    assert pickle.loads(legacy_config_reference) is AttentionSourceMemoryConfig
+def test_memory_config_roundtrips_with_its_current_owner():
     config = AttentionSourceMemoryConfig(
         grouping_config=SumGroupingConfig(chunk_size=2)
     )
@@ -52,15 +48,15 @@ def test_standalone_memory_requires_explicit_context_configuration():
 def test_enabled_attention_memory_cannot_fall_back_to_token_projections(variant):
     from emperor.attention import (
         IndependentAttentionConfig,
-        MixtureOfAttentionHeadsConfig,
         SelfAttentionConfig,
+        SparseTopKAttentionConfig,
     )
     from tests.support.attention import build_attention_config
 
     config_type = {
         "self": SelfAttentionConfig,
         "independent": IndependentAttentionConfig,
-        "mixture": MixtureOfAttentionHeadsConfig,
+        "mixture": SparseTopKAttentionConfig,
     }[variant]
     config = build_attention_config(config_type)
     config.source_memory_flag = True
@@ -304,9 +300,9 @@ def test_attention_paths_shapes_gradients_batch_independence_and_checkpoints(
 ):
     from emperor.attention import (
         IndependentAttentionConfig,
-        MixtureOfAttentionHeadsConfig,
         SelfAttentionConfig,
         SelfAttentionProjectionStrategy,
+        SparseTopKAttentionConfig,
     )
     from tests.support.attention import build_attention_config
     from tests.unit.test_expert_soft_moe import expert_config
@@ -314,8 +310,10 @@ def test_attention_paths_shapes_gradients_batch_independence_and_checkpoints(
     cls = (
         IndependentAttentionConfig
         if mode == "independent"
-        else MixtureOfAttentionHeadsConfig
-        if mode in {"shared_kv", "expert_kv", "soft"}
+        else SoftMixtureAttentionConfig
+        if mode == "soft"
+        else SparseTopKAttentionConfig
+        if mode in {"shared_kv", "expert_kv"}
         else SelfAttentionConfig
     )
     config = build_attention_config(

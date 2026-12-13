@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SparseTopKAttentionConfig
 from support.adaptive_grouping import linear_stack_config
 from support.adaptive_grouping_variants import reference_mixture, variable_chunk_stack
 from support.attention import build_attention_config
@@ -11,7 +11,7 @@ from support.attention import build_attention_config
 
 def attention_config(top_k=1, expert_kv=True):
     config = build_attention_config(
-        config_class=MixtureOfAttentionHeadsConfig,
+        config_class=SparseTopKAttentionConfig,
         batch_size=2,
         num_heads=1,
         embedding_dim=2,
@@ -24,7 +24,7 @@ def attention_config(top_k=1, expert_kv=True):
     config.experts_config.expert_model_config = variable_chunk_stack()
     config.use_kv_expert_models_flag = expert_kv
     config.target_dtype = torch.float64
-    config.projection_model_config = linear_stack_config(2, 2)
+    config.projection_model_config = None if expert_kv else linear_stack_config(2, 2)
     return config
 
 
@@ -38,7 +38,7 @@ def test_routed_attention_chunking_runs_forward_and_backward(top_k, expert_kv):
     (output.square().sum() + loss).backward()
     assert torch.isfinite(query.grad).all()
     assert any(parameter.grad is not None for parameter in model.parameters())
-    assert model.projector.indices is None
+    assert not hasattr(model.projector, "indices")
 
 
 @pytest.mark.parametrize("expert_kv", [False, True])
@@ -169,4 +169,4 @@ def test_restrictive_attention_inputs_reject_before_grouped_generation(restricti
             )
     finally:
         hook.remove()
-    assert not calls and model.projector.indices is None
+    assert not calls and not hasattr(model.projector, "indices")

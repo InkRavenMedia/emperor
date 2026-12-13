@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TypedDict, cast
 
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AxisMaskConfig,
     BankExpansionFactorOptions,
@@ -17,8 +18,9 @@ from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -181,6 +183,9 @@ def resolve_experts_controller_stack_options(
 
 @dataclass(frozen=True, slots=True)
 class ExpertsMixtureOptions:
+    slots_per_expert: int = field(default=4, kw_only=True)
+    feed_forward_capacity_factor: float | None = field(default=None, kw_only=True)
+    expert_option: type[MixtureOfExpertsConfig]
     top_k: int
     num_experts: int
     capacity_factor: float
@@ -616,7 +621,12 @@ class TransformerPositionalEmbeddingOptions:
 
 @dataclass(frozen=True, slots=True)
 class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
-    attention_soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
+    attention_option: (
+        type[SparseTopKAttentionConfig] | type[SoftMixtureAttentionConfig]
+    ) = field(default=SparseTopKAttentionConfig, kw_only=True)
+    attention_soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
+        default=None, kw_only=True
+    )
     num_heads: int
     num_layers: int
     bias_flag: bool
@@ -631,7 +641,9 @@ class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
 
 @dataclass(frozen=True, slots=True)
 class TransformerFeedForwardOptions:
-    soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
+    soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
+        default=None, kw_only=True
+    )
     num_layers: int
     bias_flag: bool
 
@@ -991,6 +1003,7 @@ class PresetValues(TypedDict, total=False):
     stack_gate_flag: bool
     stack_halting_flag: bool
     stack_num_layers: int
+    expert_option: type[MixtureOfExpertsConfig]
     top_k: int
     weight_decay_rate: float
     weight_decay_option: type[DecayConfig] | None

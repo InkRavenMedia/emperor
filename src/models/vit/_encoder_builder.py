@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from typing import Final, Generic, Protocol, Self, TypeVar, cast
 
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.config import ConfigBase
-from emperor.experts import MixtureOfExpertsModelConfig, SoftMoEConfig
+from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -31,6 +32,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
+from models._attention_experts import ProjectionFactory
 from models._linear_stack import LayerStackSettings, LinearStackFactory
 from models._residual_stack import ResidualStackSettings, build_residual_config
 
@@ -50,7 +52,7 @@ class _AttentionSettings(Protocol):
 
 
 class _FeedForwardSettings(Protocol):
-    soft_moe_config: Final[SoftMoEConfig | None]
+    soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
 
 
 class _EncoderStackSettings(Protocol):
@@ -120,8 +122,8 @@ class ExpertFactory(Protocol[_StackIn]):
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config: LayerStackConfig | RecurrentLayerConfig,
-    ) -> MixtureOfAttentionHeadsConfig | None: ...
+        projection_factory: ProjectionFactory,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig | None: ...
 
     def build_feed_forward_base_stack_config(
         self,
@@ -396,17 +398,16 @@ class VisionEncoderBuilder(
 
     def _build_attention_config(
         self,
-    ) -> SelfAttentionConfig | MixtureOfAttentionHeadsConfig:
+    ) -> SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig:
         encoder_options = self.encoder_options
         attention_options = self.attention_options
         source_memory_flag = attention_options.source_memory_flag
-        projection_model_config = self._build_attention_projection_stack_config()
         if self.expert_config_factory is not None:
             attention_config = self.expert_config_factory.build_attention_config(
                 batch_size=self.batch_size,
                 hidden_dim=self.hidden_dim,
                 sequence_length=self.sequence_length,
-                projection_model_config=projection_model_config,
+                projection_factory=self._build_attention_projection_stack_config,
             )
             if attention_config is not None:
                 attention_config.source_memory_flag = source_memory_flag
@@ -416,6 +417,7 @@ class VisionEncoderBuilder(
                     )
                 )
                 return attention_config
+        projection_model_config = self._build_attention_projection_stack_config()
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options, projection_model_config
         )

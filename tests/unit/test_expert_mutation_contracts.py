@@ -3,18 +3,16 @@ import unittest
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerState,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
 from emperor.experts._routing.capacity import ExpertCapacityHandler
 from emperor.experts._routing.weighting import ExpertWeightingHandler
-from emperor.experts._validation.mixture import MixtureOfExpertsValidator
+from emperor.experts._token import TokenMixtureOfExperts
 from emperor.experts._validation.model import MixtureOfExpertsModelValidator
 from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
 from emperor.layers import (
@@ -36,7 +34,7 @@ from unit.test_expert_behavioral_contracts import (
 
 
 def _copy_expert_weights(
-    model: MixtureOfExperts,
+    model: TokenMixtureOfExperts,
     weights: tuple[torch.Tensor, ...],
 ) -> None:
     with torch.no_grad():
@@ -127,12 +125,21 @@ class ExpertMutationContractTests(unittest.TestCase):
             callback()
         self.assertEqual(str(error.exception), expected_message)
 
-    def test_dense_map_uses_sample_major_order_and_forces_default_overrides(
+    def test_dense_map_uses_sample_major_order_and_explicit_overrides(
         self,
     ) -> None:
         config = _mixture_config()
         config.routing_initialization_mode = RoutingInitializationMode.LAYER
-        model = MixtureOfExpertsMap(config)
+        overrides = DenseMixtureOfExpertsConfig(
+            weighted_parameters_flag=False,
+            compute_expert_mixture_flag=False,
+            routing_initialization_mode=RoutingInitializationMode.DISABLED,
+        )
+        model = config.build(overrides)
+        self.assertEqual(
+            config.routing_initialization_mode, RoutingInitializationMode.LAYER
+        )
+        self.assertTrue(config.compute_expert_mixture_flag)
         weights = (
             torch.tensor([[1.0, 0.0], [0.0, 2.0]]),
             torch.tensor([[0.0, 1.0], [3.0, 0.0]]),
@@ -154,50 +161,38 @@ class ExpertMutationContractTests(unittest.TestCase):
         )
 
         torch.testing.assert_close(output, expected)
-        self.assertFalse(model.weighted_parameters_flag)
+        self.assertFalse(model.cfg.weighted_parameters_flag)
         self.assertFalse(model.compute_expert_mixture_flag)
         self.assertEqual(
             model.routing_initialization_mode,
             RoutingInitializationMode.DISABLED,
         )
-        self.assertIsNone(model.routing_positions)
-        self.assertIsNone(model.sample_probabilities)
+        self.assertIsNone(model.sampler)
         self.assertEqual(loss.item(), 0.0)
         output.square().sum().backward()
         self.assertGreater(inputs.grad.abs().sum().item(), 0.0)
 
-        explicit_config = _mixture_config()
-        explicit_config.routing_initialization_mode = RoutingInitializationMode.LAYER
-        explicit = MixtureOfExpertsMap(
-            explicit_config,
-            MixtureOfExpertsConfig(
-                routing_initialization_mode=RoutingInitializationMode.LAYER
-            ),
-        )
-        self.assertEqual(
-            explicit.routing_initialization_mode,
-            RoutingInitializationMode.DISABLED,
-        )
-
-    def test_reduce_forces_defaults_but_preserves_unforced_explicit_overrides(
-        self,
-    ) -> None:
+    def test_reduce_preserves_unforced_explicit_overrides(self) -> None:
         config = _mixture_config()
         config.weighted_parameters_flag = False
         config.compute_expert_mixture_flag = False
         config.weighting_position_option = ExpertWeightingPositionOptions.BEFORE_EXPERTS
         config.routing_initialization_mode = RoutingInitializationMode.LAYER
-        model = MixtureOfExpertsReduce(
-            config,
-            MixtureOfExpertsConfig(input_dim=3, output_dim=3),
+        overrides = DenseMixtureOfExpertsConfig(
+            input_dim=3,
+            output_dim=3,
+            compute_expert_mixture_flag=True,
+            weighted_parameters_flag=True,
+            weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
+            routing_initialization_mode=RoutingInitializationMode.DISABLED,
         )
-
+        model = config.build(overrides)
         self.assertEqual(model.input_dim, 3)
         self.assertEqual(model.output_dim, 3)
-        self.assertTrue(model.weighted_parameters_flag)
+        self.assertTrue(model.cfg.weighted_parameters_flag)
         self.assertTrue(model.compute_expert_mixture_flag)
         self.assertEqual(
-            model.weighting_position_option,
+            model.cfg.weighting_position_option,
             ExpertWeightingPositionOptions.AFTER_EXPERTS,
         )
         self.assertEqual(
@@ -205,22 +200,20 @@ class ExpertMutationContractTests(unittest.TestCase):
             RoutingInitializationMode.DISABLED,
         )
 
-        default_model = MixtureOfExpertsReduce(config)
-        self.assertTrue(default_model.weighted_parameters_flag)
-        self.assertTrue(default_model.compute_expert_mixture_flag)
+        self.assertFalse(config.weighted_parameters_flag)
+        self.assertFalse(config.compute_expert_mixture_flag)
         self.assertEqual(
-            default_model.weighting_position_option,
-            ExpertWeightingPositionOptions.AFTER_EXPERTS,
+            config.weighting_position_option,
+            ExpertWeightingPositionOptions.BEFORE_EXPERTS,
         )
         self.assertEqual(
-            default_model.routing_initialization_mode,
-            RoutingInitializationMode.DISABLED,
+            config.routing_initialization_mode, RoutingInitializationMode.LAYER
         )
 
     def test_sparse_reduce_restores_routing_order_before_exact_weighted_sum(
         self,
     ) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config(top_k=2, num_experts=3))
+        model = _mixture_config(top_k=2, num_experts=3).build()
         weights = (
             torch.tensor([[1.0, 0.0], [0.0, 2.0]]),
             torch.tensor([[0.0, 1.0], [3.0, 0.0]]),
@@ -245,7 +238,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             .sum(dim=1)
         )
 
-        output, _skip_mask, loss = model(
+        output, _skip_mask, loss = model.forward_assignments(
             flattened_map_output,
             probabilities=probabilities,
             indices=indices,
@@ -258,7 +251,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assertGreater(flattened_map_output.grad.abs().sum().item(), 0.0)
 
     def test_sparse_reduce_does_not_execute_an_unselected_expert(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config(top_k=1, num_experts=3))
+        model = _mixture_config(top_k=1, num_experts=3).build()
         weights = (
             torch.tensor([[1.0, 0.0], [0.0, 1.0]]),
             torch.tensor([[2.0, 0.0], [0.0, 3.0]]),
@@ -267,7 +260,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         _copy_expert_weights(model, weights)
         inputs = torch.tensor([[1.0, 2.0], [3.0, 4.0]], requires_grad=True)
 
-        output, _skip_mask, loss = model(
+        output, _skip_mask, loss = model.forward_assignments(
             inputs,
             probabilities=torch.ones(2),
             indices=torch.tensor([0, 1]),
@@ -284,7 +277,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assertIsNone(model.expert_modules[2][0].model.weight_params.grad)
 
     def test_sparse_forward_rejects_duplicate_expert_ids_per_sample(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=2, num_experts=3))
+        model = _mixture_config(top_k=2, num_experts=3).build()
 
         self.assert_exact_error(
             ValueError,
@@ -299,7 +292,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         )
 
     def test_sparse_forward_detects_a_duplicate_after_the_first_route(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=3, num_experts=4))
+        model = _mixture_config(top_k=3, num_experts=4).build()
 
         self.assert_exact_error(
             ValueError,
@@ -314,7 +307,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         )
 
     def test_sparse_forward_rejects_an_empty_input_batch(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
+        model = _mixture_config(top_k=1, num_experts=2).build()
 
         self.assert_exact_error(
             ValueError,
@@ -335,7 +328,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             num_experts=3,
         )
         config.capacity_factor = 1.0
-        model = MixtureOfExperts(config)
+        model = config.build()
         _copy_expert_weights(
             model,
             (
@@ -386,7 +379,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         self,
     ) -> None:
         handler = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
+            SparseTopKMixtureOfExpertsConfig(
                 capacity_factor=0.5,
                 num_experts=4,
                 top_k=1,
@@ -394,9 +387,10 @@ class ExpertMutationContractTests(unittest.TestCase):
             )
         )
         torch.manual_seed(7)
-        kept, dropped = handler.maybe_apply_capacity_limit_token_indices(
+        kept, dropped = handler.split(
             torch.tensor([0, 1]),
             batch_size=4,
+            training=True,
         )
         self.assertEqual(handler.top_k, 1)
         self.assertEqual(kept.numel(), 1)
@@ -413,7 +407,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             num_experts=2,
         )
         config.capacity_factor = 1.0
-        model = MixtureOfExperts(config)
+        model = config.build()
         _copy_expert_weights(model, (torch.tensor([[2.0]]), torch.tensor([[3.0]])))
         torch.manual_seed(11)
         output, _, _ = model(
@@ -426,9 +420,9 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assertEqual(torch.count_nonzero(output).item(), 1)
         self.assertIn(output.abs().sum().item(), (4.0, 10.0))
 
-    def test_capacity_token_api_defaults_to_training_shuffle(self) -> None:
+    def test_training_capacity_preserves_the_exact_seeded_permutation(self) -> None:
         capacity = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
+            SparseTopKMixtureOfExpertsConfig(
                 capacity_factor=1.0,
                 num_experts=2,
                 top_k=1,
@@ -441,16 +435,17 @@ class ExpertMutationContractTests(unittest.TestCase):
         expected_shuffle = torch.randperm(token_indices.numel())
         torch.manual_seed(seed)
 
-        capacity.maybe_apply_capacity_limit_token_indices(
+        retained, dropped = capacity.split(
             token_indices,
             batch_size=4,
+            training=True,
         )
 
-        torch.testing.assert_close(capacity.shuffle_indices, expected_shuffle)
+        torch.testing.assert_close(torch.cat((retained, dropped)), expected_shuffle)
 
     def test_evaluation_capacity_shuffle_preserves_meta_device(self) -> None:
         capacity = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
+            SparseTopKMixtureOfExpertsConfig(
                 capacity_factor=1.0,
                 num_experts=4,
                 top_k=1,
@@ -459,7 +454,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         )
         token_indices = torch.empty(2, dtype=torch.long, device="meta")
 
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
+        kept, dropped = capacity.split(
             token_indices,
             batch_size=4,
             training=False,
@@ -467,18 +462,16 @@ class ExpertMutationContractTests(unittest.TestCase):
 
         self.assertEqual(kept.device.type, "meta")
         self.assertEqual(dropped.device.type, "meta")
-        self.assertEqual(capacity.shuffle_indices.device.type, "meta")
 
     def test_map_preserves_unforced_caller_overrides(self) -> None:
-        overrides = MixtureOfExpertsConfig(capacity_factor=1.5)
-
-        model = MixtureOfExpertsMap(
-            _mixture_config(top_k=1, num_experts=2),
-            overrides,
-        )
-
-        self.assertEqual(model.capacity_factor, 1.5)
-        self.assertFalse(model.weighted_parameters_flag)
+        overrides = SparseTopKMixtureOfExpertsConfig(capacity_factor=1.5)
+        config = _mixture_config(top_k=1, num_experts=2)
+        config.weighted_parameters_flag = False
+        config.compute_expert_mixture_flag = False
+        model = config.build(overrides)
+        self.assertEqual(model.cfg.capacity_factor, 1.5)
+        self.assertEqual(config.capacity_factor, 0.0)
+        self.assertFalse(model.cfg.weighted_parameters_flag)
         self.assertFalse(model.compute_expert_mixture_flag)
         self.assertEqual(
             model.routing_initialization_mode,
@@ -486,40 +479,39 @@ class ExpertMutationContractTests(unittest.TestCase):
         )
         self.assertEqual(overrides.capacity_factor, 1.5)
 
-    def test_capacity_shuffle_state_is_scoped_to_one_token_routing_pair(
-        self,
-    ) -> None:
-        capacity = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
-                capacity_factor=1.0,
-                num_experts=2,
-                top_k=1,
-                dropped_token_behavior=DroppedTokenOptions.ZEROS,
-            )
-        )
+    def test_capacity_limit_is_scoped_to_the_current_expert(self) -> None:
+        capacity = ExpertCapacityHandler(_mixture_config(top_k=1, num_experts=2))
+        capacity.capacity_factor = 1.0
         torch.manual_seed(13)
-        capacity.maybe_apply_capacity_limit_token_indices(
-            torch.tensor([0, 1, 2]),
-            batch_size=2,
+        kept, dropped = capacity.split(
+            torch.tensor([0, 1, 2]), batch_size=2, training=True
         )
-        self.assertIsNotNone(capacity.shuffle_indices)
-
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
-            torch.tensor([7]),
-            batch_size=2,
-        )
-
+        self.assertEqual((kept.numel(), dropped.numel()), (1, 2))
+        kept, dropped = capacity.split(torch.tensor([7]), batch_size=2, training=True)
         self.assertEqual(kept.tolist(), [7])
         self.assertEqual(dropped.numel(), 0)
-        self.assertIsNone(capacity.shuffle_indices)
-        routing, dropped_routing = (
-            capacity.maybe_apply_capacity_limit_routing_positions(
-                torch.tensor([5]),
-                batch_size=2,
-            )
+
+    def test_reduce_uses_all_assignments_after_overflow_on_the_same_bank(self) -> None:
+        config = _mixture_config(input_dim=1, output_dim=1, top_k=1, num_experts=2)
+        config.capacity_factor = 0.5
+        model = config.build().eval()
+        _copy_expert_weights(model, (torch.tensor([[2.0]]), torch.tensor([[3.0]])))
+        inputs = torch.arange(1, 5, dtype=torch.float32).unsqueeze(1).requires_grad_()
+        probabilities = torch.ones(4)
+        outputs, _, _ = model(inputs, probabilities, torch.ones(4, dtype=torch.long))
+        torch.testing.assert_close(
+            outputs.flatten(), torch.tensor([3.0, 0.0, 0.0, 0.0])
         )
-        self.assertEqual(routing.tolist(), [5])
-        self.assertEqual(dropped_routing.numel(), 0)
+        reduced, _, _ = model.forward_assignments(
+            inputs, probabilities, torch.tensor([0, 0, 1, 1])
+        )
+        torch.testing.assert_close(
+            reduced.flatten(), torch.tensor([2.0, 4.0, 9.0, 12.0])
+        )
+        reduced.sum().backward()
+        torch.testing.assert_close(
+            inputs.grad.flatten(), torch.tensor([2.0, 2.0, 3.0, 3.0])
+        )
 
     def test_capacity_keeps_a_later_within_capacity_expert_aligned(self) -> None:
         config = _mixture_config(
@@ -529,7 +521,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             num_experts=3,
         )
         config.capacity_factor = 1.0
-        model = MixtureOfExperts(config)
+        model = config.build()
         _copy_expert_weights(
             model,
             (
@@ -564,7 +556,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             num_experts=2,
         )
         config.capacity_factor = 1.0
-        model = MixtureOfExperts(config)
+        model = config.build()
         _copy_expert_weights(model, (torch.tensor([[1.0]]), torch.tensor([[1.0]])))
         torch.manual_seed(11)
 
@@ -574,7 +566,6 @@ class ExpertMutationContractTests(unittest.TestCase):
             indices=torch.tensor([0, 0]),
         )
 
-        self.assertIsNone(model.capacity_handler.shuffle_indices)
         torch.testing.assert_close(
             output,
             torch.tensor([[0.0], [4.5]]),
@@ -584,7 +575,7 @@ class ExpertMutationContractTests(unittest.TestCase):
 
     def test_capacity_empty_outputs_and_shuffle_preserve_meta_device(self) -> None:
         capacity = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
+            SparseTopKMixtureOfExpertsConfig(
                 capacity_factor=0.0,
                 num_experts=2,
                 top_k=1,
@@ -592,16 +583,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             )
         )
         meta_indices = torch.empty(0, dtype=torch.long, device="meta")
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
-            meta_indices,
-            batch_size=0,
-        )
-        self.assertEqual(kept.device.type, "meta")
-        self.assertEqual(dropped.device.type, "meta")
-        kept, dropped = capacity.maybe_apply_capacity_limit_routing_positions(
-            meta_indices,
-            batch_size=0,
-        )
+        kept, dropped = capacity.split(meta_indices, batch_size=0, training=False)
         self.assertEqual(kept.device.type, "meta")
         self.assertEqual(dropped.device.type, "meta")
         self.assertEqual(kept.dtype, torch.long)
@@ -610,99 +592,31 @@ class ExpertMutationContractTests(unittest.TestCase):
         capacity.capacity_factor = 1.0
         capacity.num_experts = 4
         torch.manual_seed(5)
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
+        kept, dropped = capacity.split(
             torch.empty(2, dtype=torch.long, device="meta"),
             batch_size=4,
-        )
-        self.assertEqual(kept.device.type, "meta")
-        self.assertEqual(dropped.device.type, "meta")
-        self.assertEqual(capacity.shuffle_indices.device.type, "meta")
-
-    def test_private_split_records_preserve_dtype_and_device_metadata(self) -> None:
-        dense = MixtureOfExperts(_mixture_config())
-        dense_records = dense.expert_modules._Experts__split_tokens_per_expert(
-            torch.ones(2, 2, dtype=torch.float64),
-            torch.ones(2, 2, dtype=torch.float64),
-            None,
-        )
-        for record in dense_records:
-            self.assertEqual(record.dropped_samples.dtype, torch.float64)
-            self.assertEqual(record.dropped_samples.device.type, "cpu")
-
-        dense_meta_records = dense.expert_modules._Experts__split_tokens_per_expert(
-            torch.empty(2, 2, device="meta"),
-            torch.empty(2, 2, device="meta"),
-            None,
-        )
-        for record in dense_meta_records:
-            self.assertEqual(record.dropped_samples.device.type, "meta")
-
-        reduced = MixtureOfExpertsReduce(_mixture_config())
-        reduce_records = (
-            reduced.expert_modules._Experts__build_assignment_expert_inputs(
-                torch.ones(4, 2, dtype=torch.float64),
-                torch.ones(2, 2, dtype=torch.float64),
-                None,
-            )
-        )
-        for expert_index, record in enumerate(reduce_records):
-            self.assertEqual(record.dropped_samples.dtype, torch.float64)
-            self.assertEqual(
-                record.expert_routing_positions.tolist(),
-                [expert_index, expert_index + 2],
-            )
-            self.assertEqual(record.dropped_routing_positions.dtype, torch.long)
-            self.assertEqual(record.dropped_routing_positions.numel(), 0)
-
-        reduce_meta_records = (
-            reduced.expert_modules._Experts__build_assignment_expert_inputs(
-                torch.empty(4, 2, device="meta"),
-                torch.empty(2, 2, device="meta"),
-                None,
-            )
-        )
-        for record in reduce_meta_records:
-            self.assertEqual(record.dropped_samples.device.type, "meta")
-            self.assertEqual(record.expert_routing_positions.device.type, "meta")
-            self.assertEqual(record.dropped_routing_positions.device.type, "meta")
-
-        capacity = ExpertCapacityHandler(
-            MixtureOfExpertsConfig(
-                capacity_factor=0.0,
-                num_experts=2,
-                top_k=1,
-                dropped_token_behavior=DroppedTokenOptions.ZEROS,
-            )
-        )
-        meta_indices = torch.empty(0, dtype=torch.long, device="meta")
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
-            meta_indices,
-            batch_size=0,
-        )
-        self.assertEqual(kept.device.type, "meta")
-        self.assertEqual(dropped.device.type, "meta")
-        kept, dropped = capacity.maybe_apply_capacity_limit_routing_positions(
-            meta_indices,
-            batch_size=0,
+            training=True,
         )
         self.assertEqual(kept.device.type, "meta")
         self.assertEqual(dropped.device.type, "meta")
 
-        capacity.capacity_factor = 1.0
-        capacity.num_experts = 4
-        torch.manual_seed(5)
-        kept, dropped = capacity.maybe_apply_capacity_limit_token_indices(
-            torch.empty(2, dtype=torch.long, device="meta"),
-            batch_size=4,
-        )
-        self.assertEqual(kept.device.type, "meta")
-        self.assertEqual(dropped.device.type, "meta")
-        self.assertEqual(capacity.shuffle_indices.device.type, "meta")
+    def test_dense_and_reduce_rows_preserve_dtype_and_device_metadata(self) -> None:
+        for device in ("cpu", "meta"):
+            with self.subTest(device=device):
+                bank = _mixture_config().build().expert_modules.double().to(device)
+                probabilities = torch.ones(2, 2, dtype=torch.float64, device=device)
+                samples = torch.ones(2, 2, dtype=torch.float64, device=device)
+                dense, _ = bank(samples, probabilities)
+                reduced, _ = bank.forward_assignments(dense, probabilities)
+                for rows in (dense, reduced):
+                    self.assertEqual(tuple(rows.shape), (4, 2))
+                    self.assertEqual(rows.dtype, torch.float64)
+                    self.assertEqual(rows.device.type, device)
 
     def test_expert_stack_and_owned_router_use_outer_input_dimension(self) -> None:
         config = _mixture_config()
         config.expert_model_config = _linear_stack(7, 9)
-        model = MixtureOfExperts(config)
+        model = config.build()
         for expert in model.expert_modules:
             self.assertEqual(expert.input_dim, 2)
             self.assertEqual(expert.output_dim, 2)
@@ -712,7 +626,7 @@ class ExpertMutationContractTests(unittest.TestCase):
         owned_config = _mixture_config(top_k=1, num_experts=2)
         owned_config.routing_initialization_mode = RoutingInitializationMode.LAYER
         owned_config.sampler_config = _owned_sampler_config()
-        owned = MixtureOfExperts(owned_config)
+        owned = owned_config.build()
         self.assertIsNotNone(owned.sampler)
         self.assertIsNotNone(owned.sampler.router)
         self.assertEqual(owned.sampler.router.input_dim, 2)
@@ -734,8 +648,9 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assertEqual(result.loss.item(), 2.0)
 
         shared_config = _mixture_model_config()
-        shared_config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        shared_config.sampler_config = _owned_sampler_config()
+        leaf = shared_config.stack_config.layer_config.layer_model_config
+        leaf.routing_initialization_mode = RoutingInitializationMode.SHARED
+        leaf.sampler_config = _owned_sampler_config()
         shared = shared_config.build()
         self.assertIsNotNone(shared.shared_sampler)
         self.assertIsNotNone(shared.shared_sampler.router)
@@ -744,7 +659,7 @@ class ExpertMutationContractTests(unittest.TestCase):
     def test_nested_real_expert_auxiliary_losses_are_summed(self) -> None:
         outer_config = _mixture_config(top_k=1, num_experts=2)
         outer_config.expert_model_config = _halting_expert_stack()
-        model = MixtureOfExperts(outer_config)
+        model = outer_config.build()
         model.eval()
 
         inputs = torch.tensor([[1.0, 2.0], [3.0, -1.0], [2.0, 0.5], [-2.0, 4.0]])
@@ -770,147 +685,79 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assertGreater(loss.item(), 0.0)
 
     def test_exact_configuration_validation_errors(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
-
-        model.expert_model_config = object()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'expert_model_config' must be of type "
-            "LayerStackConfig or RecurrentCompositionConfig, received type object",
-            lambda: MixtureOfExpertsValidator.validate_forward_reference_types(model),
-        )
-        model.expert_model_config = model.cfg.expert_model_config
-
-        model.weighting_position_option = object()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'weighting_position_option' must be of type "
-            "ExpertWeightingPositionOptions, received type object",
-            lambda: MixtureOfExpertsValidator.validate_forward_reference_types(model),
-        )
-        model.weighting_position_option = ExpertWeightingPositionOptions.AFTER_EXPERTS
-
-        model.routing_initialization_mode = object()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'routing_initialization_mode' must be of type "
-            "RoutingInitializationMode, received type object",
-            lambda: MixtureOfExpertsValidator.validate_forward_reference_types(model),
-        )
-        model.routing_initialization_mode = RoutingInitializationMode.DISABLED
-
-        model.cfg.dropped_token_behavior = object()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'dropped_token_behavior' must be of type "
-            "DroppedTokenOptions, received type object",
-            lambda: MixtureOfExpertsValidator.validate_forward_reference_types(model),
-        )
-        model.cfg.dropped_token_behavior = DroppedTokenOptions.ZEROS
+        invalid_fields = {
+            "expert_model_config": (
+                "Configuration Error: 'expert_model_config' must be of type "
+                "LayerStackConfig or RecurrentCompositionConfig, received type object"
+            ),
+            "weighting_position_option": (
+                "weighting_position_option must be ExpertWeightingPositionOptions "
+                "for SparseTopKMixtureOfExpertsConfig, got object"
+            ),
+            "routing_initialization_mode": (
+                "routing_initialization_mode must be RoutingInitializationMode "
+                "for SparseTopKMixtureOfExpertsConfig, got object"
+            ),
+            "dropped_token_behavior": (
+                "Configuration Error: 'dropped_token_behavior' must be of type "
+                "DroppedTokenOptions, received type object"
+            ),
+        }
+        for field_name, expected_message in invalid_fields.items():
+            with self.subTest(field=field_name):
+                config = _mixture_config(top_k=1)
+                setattr(config, field_name, object())
+                self.assert_exact_error(TypeError, expected_message, config.build)
 
         for field_name in ("input_dim", "output_dim", "top_k", "num_experts"):
-            original = getattr(model, field_name)
-            setattr(model, field_name, 0)
+            with self.subTest(field=field_name):
+                config = _mixture_config(top_k=1)
+                setattr(config, field_name, 0)
+                self.assert_exact_error(
+                    ValueError,
+                    f"Configuration Error: '{field_name}' must be a positive integer, "
+                    "received 0.",
+                    config.build,
+                )
+
+        config = _mixture_config(top_k=1)
+        for width in (2, 3):
+            config.top_k = width
             self.assert_exact_error(
                 ValueError,
-                f"Configuration Error: '{field_name}' must be a positive integer, "
-                "received 0.",
-                lambda: MixtureOfExpertsValidator.validate_dimensions(model),
+                "Configuration Error: 'top_k' must be less than 'num_experts' for "
+                f"sparse MixtureOfExperts, received top_k={width}, num_experts=2.",
+                config.build,
             )
-            setattr(model, field_name, original)
-
-        model.top_k = 3
-        self.assert_exact_error(
-            ValueError,
-            "Configuration Error: 'top_k' cannot exceed 'num_experts' for "
-            "MixtureOfExperts, received top_k=3, num_experts=2.",
-            lambda: MixtureOfExpertsValidator.validate_dimensions(model),
-        )
-        model.top_k = 1
-
-        model.capacity_factor = -0.25
+        config.top_k = 1
+        config.capacity_factor = -0.25
         self.assert_exact_error(
             ValueError,
             "Configuration Error: 'capacity_factor' must be >= 0.0, received -0.25",
-            lambda: MixtureOfExpertsValidator.validate_capacity_factor_is_non_negative(
-                model
-            ),
+            config.build,
         )
-        model.capacity_factor = 0.5
-        model.top_k = model.num_experts
-        self.assert_exact_error(
-            ValueError,
-            "Configuration Error: 'capacity_factor' cannot be > 0.0 when "
-            "'top_k' equals 'num_experts'. When top_k == num_experts all tokens "
-            "pass through all experts unconditionally, so capacity limiting has "
-            "no effect and dropped tokens cannot occur.",
-            lambda: (
-                MixtureOfExpertsValidator.validate_capacity_factor_consistent_with_top_k(
-                    model
-                )
-            ),
-        )
-        model.top_k = 1
-        model.output_dim = 3
+        config.capacity_factor = 0.5
+        config.output_dim = 3
         self.assert_exact_error(
             ValueError,
             "Configuration Error: 'input_dim' must equal 'output_dim' when "
             "'capacity_factor' > 0.0, because dropped tokens pass through as "
             "identity and must match the expert output shape. Got "
             "input_dim=2, output_dim=3",
-            lambda: MixtureOfExpertsValidator.validate_dims_match_when_capacity_enabled(
-                model
-            ),
+            config.build,
         )
 
     def test_exact_owned_routing_and_model_validation_errors(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
-        model.routing_initialization_mode = RoutingInitializationMode.LAYER
-        model.sampler_config = object()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'sampler_config' must be of type SamplerConfig "
-            "when 'routing_initialization_mode' is LAYER, received type object",
-            lambda: MixtureOfExpertsValidator.validate_owned_routing_config_types(
-                model
-            ),
-        )
-        model.sampler_config = _sampler_config()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'sampler_config.router_config' must be of type "
-            "RouterConfig when 'routing_initialization_mode' is LAYER, received "
-            "type NoneType",
-            lambda: MixtureOfExpertsValidator.validate_owned_routing_config_types(
-                model
-            ),
-        )
-
-        model.routing_initialization_mode = RoutingInitializationMode.DISABLED
-        self.assert_exact_error(
-            ValueError,
-            "Invalid configuration: `routing_initialization_mode` must be "
-            "`RoutingInitializationMode.LAYER` to initialize the `RouterModel` and "
-            "`SamplerModel` when `indices` are not provided. Current option: "
-            "RoutingInitializationMode.DISABLED",
-            lambda: MixtureOfExpertsValidator.validate_sampler_is_initialized(model),
-        )
-        model.sampler_config = None
-        self.assert_exact_error(
-            ValueError,
-            "Configuration Error: `sampler_config` must be defined to properly "
-            "initialize and utilize the sampler model in the mixture of experts "
-            "layer.",
-            lambda: MixtureOfExpertsValidator.validate_sampler_config_exists(model),
-        )
-        model.sampler_config = _sampler_config()
-        self.assert_exact_error(
-            ValueError,
-            "Configuration Error: `sampler_config.router_config` must be defined "
-            "to properly initialize and utilize the router model in the mixture "
-            "of experts layer.",
-            lambda: MixtureOfExpertsValidator.validate_router_config_exists(model),
-        )
+        config = _mixture_config(top_k=1)
+        config.routing_initialization_mode = RoutingInitializationMode.LAYER
+        for invalid in (None, object()):
+            config.sampler_config = invalid
+            self.assert_exact_error(
+                TypeError,
+                "Configuration Error: 'sampler_config' must be of type SamplerConfig "
+                f"when 'routing_initialization_mode' is LAYER, received type {type(invalid).__name__}",
+                config.build,
+            )
 
         wrapper = _mixture_model_config().build()
         wrapper.cfg = object()
@@ -928,100 +775,71 @@ class ExpertMutationContractTests(unittest.TestCase):
             "received type object",
             lambda: MixtureOfExpertsModelValidator.validate_stack_config_type(wrapper),
         )
-        wrapper.routing_initialization_mode = RoutingInitializationMode.SHARED
-        wrapper.sampler_config = object()
+        shared = _mixture_model_config()
+        leaf = shared.stack_config.layer_config.layer_model_config
+        leaf.routing_initialization_mode = RoutingInitializationMode.SHARED
+        leaf.sampler_config = object()
         self.assert_exact_error(
             TypeError,
-            "Configuration Error: 'sampler_config' must be of type SamplerConfig "
-            "when 'routing_initialization_mode' is SHARED, received type object",
-            lambda: (
-                MixtureOfExpertsModelValidator.validate_shared_routing_config_when_shared(
-                    wrapper
-                )
-            ),
-        )
-        wrapper.sampler_config = _sampler_config()
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'sampler_config.router_config' must be of type "
-            "RouterConfig when 'routing_initialization_mode' is SHARED, received "
-            "type NoneType",
-            lambda: (
-                MixtureOfExpertsModelValidator.validate_shared_routing_config_when_shared(
-                    wrapper
-                )
-            ),
+            "Shared token routing requires sampler_config to be a SamplerConfig.",
+            shared.build,
         )
 
-    def test_router_type_errors_report_the_actual_invalid_type(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
-        model.routing_initialization_mode = RoutingInitializationMode.LAYER
-        model.sampler_config = _sampler_config()
-        model.sampler_config.router_config = object()  # type: ignore[assignment]
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'sampler_config.router_config' must be of type "
-            "RouterConfig when 'routing_initialization_mode' is LAYER, received "
-            "type object",
-            lambda: MixtureOfExpertsValidator.validate_owned_routing_config_types(
-                model
-            ),
-        )
-
-        wrapper = _mixture_model_config().build()
-        wrapper.routing_initialization_mode = RoutingInitializationMode.SHARED
-        wrapper.sampler_config = _sampler_config()
-        wrapper.sampler_config.router_config = object()  # type: ignore[assignment]
-        self.assert_exact_error(
-            TypeError,
-            "Configuration Error: 'sampler_config.router_config' must be of type "
-            "RouterConfig when 'routing_initialization_mode' is SHARED, received "
-            "type object",
-            lambda: (
-                MixtureOfExpertsModelValidator.validate_shared_routing_config_when_shared(
-                    wrapper
-                )
-            ),
-        )
+    def test_router_type_errors_for_layer_and_shared_ownership(self) -> None:
+        config = _mixture_config(top_k=1)
+        config.routing_initialization_mode = RoutingInitializationMode.LAYER
+        config.sampler_config = _sampler_config()
+        shared = _mixture_model_config()
+        leaf = shared.stack_config.layer_config.layer_model_config
+        leaf.routing_initialization_mode = RoutingInitializationMode.SHARED
+        leaf.sampler_config = config.sampler_config
+        for invalid in (None, object()):
+            config.sampler_config.router_config = invalid
+            self.assert_exact_error(
+                TypeError,
+                "Configuration Error: 'sampler_config.router_config' must be of type "
+                "RouterConfig when 'routing_initialization_mode' is LAYER, received "
+                f"type {type(invalid).__name__}",
+                config.build,
+            )
+            self.assert_exact_error(
+                TypeError,
+                "Shared sampler_config.router_config must be a RouterConfig.",
+                shared.build,
+            )
 
     def test_exact_runtime_validation_errors_and_singleton_boundaries(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
+        model = _mixture_config(top_k=1, num_experts=2).build()
         self.assert_exact_error(
             TypeError,
             "Input Error: 'input_batch' must be a Tensor for MixtureOfExperts, "
             "received list.",
-            lambda: MixtureOfExpertsValidator.validate_input_batch(model, []),
+            lambda: model.VALIDATOR.validate_input_batch(model, []),
         )
         self.assert_exact_error(
             ValueError,
             "Input Error: MixtureOfExperts expects a 2D input tensor "
             "(batch_size, input_dim), received a 1D tensor with shape (2,).",
-            lambda: MixtureOfExpertsValidator.validate_input_batch(
-                model, torch.ones(2)
-            ),
+            lambda: model.VALIDATOR.validate_input_batch(model, torch.ones(2)),
         )
         self.assert_exact_error(
             ValueError,
             "Input Error: input feature dimension must match 'input_dim' for "
             "MixtureOfExperts, received input_dim=2 and input shape (3, 4).",
-            lambda: MixtureOfExpertsValidator.validate_input_batch(
-                model, torch.ones(3, 4)
-            ),
+            lambda: model.VALIDATOR.validate_input_batch(model, torch.ones(3, 4)),
         )
 
         self.assert_exact_error(
             TypeError,
             "Input Error: 'probabilities' must be a Tensor for MixtureOfExperts, "
             "received list.",
-            lambda: MixtureOfExpertsValidator.validate_probabilities(
-                model, torch.ones(3, 2), []
-            ),
+            lambda: model.VALIDATOR.validate_probabilities(model, torch.ones(3, 2), []),
         )
         self.assert_exact_error(
             ValueError,
             "Input Error: 'probabilities' batch dimension must match input_batch, "
             "received probabilities shape (2,) and input_batch shape (3, 2).",
-            lambda: MixtureOfExpertsValidator.validate_probabilities(
+            lambda: model.VALIDATOR.validate_probabilities(
                 model, torch.ones(3, 2), torch.ones(2)
             ),
         )
@@ -1029,11 +847,11 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'probabilities' routing dimension must match top_k, "
             "received top_k=1 and probabilities shape (3, 2).",
-            lambda: MixtureOfExpertsValidator.validate_probabilities(
+            lambda: model.VALIDATOR.validate_probabilities(
                 model, torch.ones(3, 2), torch.ones(3, 2)
             ),
         )
-        MixtureOfExpertsValidator.validate_probabilities(
+        model.VALIDATOR.validate_probabilities(
             model,
             torch.ones(3, 2),
             torch.ones(3, 1),
@@ -1043,7 +861,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             TypeError,
             "Input Error: 'indices' must contain integer expert ids for "
             "MixtureOfExperts, received dtype torch.float32.",
-            lambda: MixtureOfExpertsValidator.validate_indices_dtype_and_range(
+            lambda: model.VALIDATOR.validate_indices_dtype_and_range(
                 model, torch.tensor([0.0])
             ),
         )
@@ -1051,11 +869,11 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'indices' values must be in [0, num_experts), received "
             "num_experts=2 and indices range [2, 2].",
-            lambda: MixtureOfExpertsValidator.validate_indices_dtype_and_range(
+            lambda: model.VALIDATOR.validate_indices_dtype_and_range(
                 model, torch.tensor([2])
             ),
         )
-        MixtureOfExpertsValidator.validate_indices_dtype_and_range(
+        model.VALIDATOR.validate_indices_dtype_and_range(
             model,
             torch.empty(0, dtype=torch.long),
         )
@@ -1069,7 +887,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             external_message,
             lambda: (
-                MixtureOfExpertsValidator.validate_external_probabilities_are_not_given(
+                model.VALIDATOR.validate_external_probabilities_are_not_given(
                     torch.ones(1), None
                 )
             ),
@@ -1078,7 +896,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             external_message,
             lambda: (
-                MixtureOfExpertsValidator.validate_external_probabilities_are_not_given(
+                model.VALIDATOR.validate_external_probabilities_are_not_given(
                     None, torch.zeros(1, dtype=torch.long)
                 )
             ),
@@ -1088,33 +906,32 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assert_exact_error(
             ValueError,
             external_message,
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: model.VALIDATOR.validate_external_routing_inputs(
                 model, torch.ones(1), None
             ),
         )
         self.assert_exact_error(
             ValueError,
             external_message,
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: model.VALIDATOR.validate_external_routing_inputs(
                 model, None, torch.zeros(1, dtype=torch.long)
             ),
         )
 
         self.assert_exact_error(
             ValueError,
-            "Missing input: `probabilities` must be supplied when `indices` are "
-            "used to ensure accurate weighting and processing of inputs.",
-            lambda: MixtureOfExpertsValidator.validate_probabilities_exist(None),
+            "Expert weighting requires routing probabilities.",
+            lambda: model.expert_modules.weighting.apply_after(torch.ones(1, 2), None),
         )
 
     def test_exact_indices_and_reduce_delegated_validation_errors(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
+        model = _mixture_config(top_k=1, num_experts=2).build()
         inputs = torch.ones(3, 2)
         self.assert_exact_error(
             ValueError,
             "Input Error: 'indices' must be a 1D or 2D tensor for "
             "MixtureOfExperts, received a 3D tensor with shape (3, 1, 1).",
-            lambda: MixtureOfExpertsValidator.validate_indices(
+            lambda: model.VALIDATOR.validate_indices(
                 model, inputs, torch.zeros(3, 1, 1, dtype=torch.long)
             ),
         )
@@ -1122,7 +939,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'indices' batch dimension must match input_batch, "
             "received indices shape (2,) and input_batch shape (3, 2).",
-            lambda: MixtureOfExpertsValidator.validate_indices(
+            lambda: model.VALIDATOR.validate_indices(
                 model, inputs, torch.zeros(2, dtype=torch.long)
             ),
         )
@@ -1130,19 +947,18 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'indices' routing dimension must match top_k, received "
             "top_k=1 and indices shape (3, 2).",
-            lambda: MixtureOfExpertsValidator.validate_indices(
+            lambda: model.VALIDATOR.validate_indices(
                 model, inputs, torch.zeros(3, 2, dtype=torch.long)
             ),
         )
 
-        reduced = MixtureOfExpertsReduce(_mixture_config(top_k=2, num_experts=3))
+        reduced = _mixture_config(top_k=2, num_experts=3).build()
         reduced_inputs = torch.ones(4, 2)
         self.assert_exact_error(
             ValueError,
             "Input Error: 'probabilities' must be a 1D or 2D tensor for "
             "MixtureOfExperts, received a 3D tensor with shape (2, 2, 1).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 reduced_inputs,
                 torch.ones(2, 2, 1),
                 torch.tensor([[0, 1], [1, 2]]),
@@ -1152,8 +968,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'probabilities' routing dimension must match top_k, "
             "received top_k=2 and probabilities shape (4, 1).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 reduced_inputs,
                 torch.ones(4, 1),
                 torch.tensor([[0, 1], [1, 2]]),
@@ -1163,8 +978,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'indices' must be a 1D or 2D tensor for "
             "MixtureOfExperts, received a 3D tensor with shape (2, 2, 1).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 reduced_inputs,
                 torch.ones(2, 2),
                 torch.zeros(2, 2, 1, dtype=torch.long),
@@ -1174,16 +988,47 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Input Error: 'indices' routing dimension must match top_k, received "
             "top_k=2 and indices shape (4, 1).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 reduced_inputs,
                 torch.ones(2, 2),
                 torch.zeros(4, 1, dtype=torch.long),
             ),
         )
 
+    def test_unsupported_routing_modes_fail_before_sampler_and_experts(self) -> None:
+        config = _mixture_config(top_k=1)
+        config.routing_initialization_mode = RoutingInitializationMode.LAYER
+        config.sampler_config = _owned_sampler_config(input_dim=2)
+        model = config.build()
+        executed = []
+        for child in (model.sampler.router, *model.expert_modules):
+            child.register_forward_pre_hook(
+                lambda module, args: executed.append(module)
+            )
+
+        inputs = torch.ones(3, 2)
+        with self.assertRaisesRegex(ValueError, "Causal prefix"):
+            model(inputs, causal_prefix_flag=True)
+        with self.assertRaisesRegex(ValueError, "require external routing"):
+            model(inputs, preassigned=True)
+        self.assertEqual(executed, [])
+
+    def test_sparse_bank_requires_ids_for_preassigned_rows(self) -> None:
+        bank = _mixture_config(top_k=1).build().expert_modules
+        with self.assertRaisesRegex(ValueError, "requires expert indices"):
+            bank.forward_assignments(torch.ones(3, 2), torch.ones(3))
+
+    def test_output_weighting_leaves_expert_inputs_untouched(self) -> None:
+        handler = ExpertWeightingHandler(_mixture_config())
+        rows = torch.tensor([[2.0, 3.0], [5.0, 7.0]])
+        weights = torch.tensor([0.25, 0.75])
+        self.assertIs(handler.apply_before(rows, weights), rows)
+        torch.testing.assert_close(
+            handler.apply_after(rows, weights), rows * weights[:, None]
+        )
+
     def test_layer_owned_routing_rejects_each_single_external_input(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
+        model = _mixture_config(top_k=1, num_experts=2).build()
         model.routing_initialization_mode = RoutingInitializationMode.LAYER
         message = (
             "`probabilities` and `indices` must both be None when the "
@@ -1193,25 +1038,25 @@ class ExpertMutationContractTests(unittest.TestCase):
         self.assert_exact_error(
             ValueError,
             message,
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: model.VALIDATOR.validate_external_routing_inputs(
                 model, torch.ones(1), None
             ),
         )
         self.assert_exact_error(
             ValueError,
             message,
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: model.VALIDATOR.validate_external_routing_inputs(
                 model, None, torch.zeros(1, dtype=torch.long)
             ),
         )
 
     def test_exact_external_and_reduce_validation_errors(self) -> None:
-        sparse = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
+        sparse = _mixture_config(top_k=1, num_experts=2).build()
         self.assert_exact_error(
             ValueError,
             "Missing input: 'probabilities' must be supplied when external routing "
             "is used by MixtureOfExperts.",
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: sparse.VALIDATOR.validate_external_routing_inputs(
                 sparse, None, torch.tensor([0])
             ),
         )
@@ -1219,31 +1064,29 @@ class ExpertMutationContractTests(unittest.TestCase):
             ValueError,
             "Missing input: 'indices' must be supplied when external sparse routing "
             "is used by MixtureOfExperts.",
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            lambda: sparse.VALIDATOR.validate_external_routing_inputs(
                 sparse, torch.ones(1), None
             ),
         )
-        dense = MixtureOfExperts(_mixture_config())
+        dense = _mixture_config().build()
         self.assert_exact_error(
             ValueError,
-            "Input Error: 'indices' must be None when 'top_k' equals 'num_experts' "
-            "for dense MixtureOfExperts routing.",
-            lambda: MixtureOfExpertsValidator.validate_external_routing_inputs(
+            "Input Error: 'indices' must be None for dense MixtureOfExperts routing.",
+            lambda: dense.VALIDATOR.validate_external_routing_inputs(
                 dense,
                 torch.ones(1, 2),
                 torch.tensor([[0, 1]]),
             ),
         )
 
-        reduced = MixtureOfExpertsReduce(_mixture_config(top_k=2, num_experts=3))
+        reduced = _mixture_config(top_k=2, num_experts=3).build()
         inputs = torch.ones(4, 2)
         self.assert_exact_error(
             ValueError,
             "Input Error: 'probabilities' must contain one routing weight per "
             "flattened reduce input sample, received probabilities shape (3, 2) "
             "and input_batch shape (4, 2).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 inputs,
                 torch.ones(3, 2),
                 torch.tensor([[0, 1], [1, 2]]),
@@ -1254,8 +1097,7 @@ class ExpertMutationContractTests(unittest.TestCase):
             "Input Error: 'indices' must contain one expert id per flattened "
             "reduce input sample, received indices shape (3, 2) and input_batch "
             "shape (4, 2).",
-            lambda: MixtureOfExpertsValidator.validate_reduce_forward_inputs(
-                reduced,
+            lambda: reduced.forward_assignments(
                 inputs,
                 torch.ones(2, 2),
                 torch.tensor([[0, 1], [1, 2], [2, 0]]),
@@ -1265,9 +1107,8 @@ class ExpertMutationContractTests(unittest.TestCase):
         handler = ExpertWeightingHandler(_mixture_config(top_k=1, num_experts=2))
         self.assert_exact_error(
             ValueError,
-            "Missing input: `probabilities` must be supplied when `indices` are "
-            "used to ensure accurate weighting and processing of inputs.",
-            lambda: handler.maybe_apply_probabilities_after(torch.ones(1, 2), None),
+            "Expert weighting requires routing probabilities.",
+            lambda: handler.apply_after(torch.ones(1, 2), None),
         )
 
 

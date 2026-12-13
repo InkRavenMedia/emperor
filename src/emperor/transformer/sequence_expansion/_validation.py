@@ -249,8 +249,9 @@ class _TransformerExpansionBlockValidator(Layer.VALIDATOR):
     def __validate_self_attention(cls, attention_config) -> None:
         from emperor.attention import (
             MixerAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
             SelfAttentionConfig,
+            SoftMixtureAttentionConfig,
+            SparseTopKAttentionConfig,
         )
 
         if isinstance(attention_config, MixerAttentionConfig):
@@ -262,13 +263,18 @@ class _TransformerExpansionBlockValidator(Layer.VALIDATOR):
 
         if (
             not isinstance(
-                attention_config, (SelfAttentionConfig, MixtureOfAttentionHeadsConfig)
+                attention_config,
+                (
+                    SelfAttentionConfig,
+                    SparseTopKAttentionConfig,
+                    SoftMixtureAttentionConfig,
+                ),
             )
             or attention_config.batch_first_flag is not True
             or (not cls.DECODER and attention_config.causal_attention_mask_flag)
         ):
             raise ValueError(
-                "SequenceExpansion requires batch-first SelfAttentionConfig or MixtureOfAttentionHeadsConfig (noncausal for encoders)."
+                "SequenceExpansion requires batch-first SelfAttentionConfig, SparseTopKAttentionConfig or SoftMixtureAttentionConfig (noncausal for encoders)."
             )
         if (
             attention_config.relative_positional_embedding_config is not None
@@ -298,18 +304,22 @@ class _TransformerExpansionBlockValidator(Layer.VALIDATOR):
             return
         from emperor.attention import (
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         )
 
         if (
             not isinstance(
                 cross_attention_config,
-                (IndependentAttentionConfig, MixtureOfAttentionHeadsConfig),
+                (IndependentAttentionConfig, SparseTopKAttentionConfig),
             )
             or cross_attention_config.batch_first_flag is not True
+            or (
+                isinstance(cross_attention_config, SparseTopKAttentionConfig)
+                and cross_attention_config.kv_has_expert_axis
+            )
         ):
             raise ValueError(
-                "SequenceExpansion requires batch-first IndependentAttentionConfig or MixtureOfAttentionHeadsConfig for cross-attention."
+                "SequenceExpansion requires batch-first IndependentAttentionConfig or SparseTopKAttentionConfig with shared key/value projections for cross-attention."
             )
         if (
             cross_attention_config.relative_positional_embedding_config is not None

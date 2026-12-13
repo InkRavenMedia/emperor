@@ -124,3 +124,27 @@ def test_precomputed_dispatch_and_combine_weights_must_match():
         routing.compress_with_routing_weights(
             torch.ones(2, 5, 4), torch.ones(2, 5, 3), torch.ones(2, 5, 1)
         )
+
+
+@pytest.mark.parametrize("leading_padding", [False, True])
+@pytest.mark.parametrize(
+    "values", [[1e8] * 3, [-1e8, 0.0, 0.0], [-3e38, 3e38, 3e38], [1e8, 1e8, -1e8]]
+)
+def test_causal_prefix_dispatch_preserves_large_common_offsets(leading_padding, values):
+    logits = torch.tensor(values).reshape(1, 3, 1).requires_grad_()
+    mask = torch.tensor([[[False], [True], [True]]]) if leading_padding else None
+    tokens = torch.tensor([[[1.0], [2.0], [6.0]]])
+    routing = SoftSlotRouting(mask, causal_prefix_flag=True)
+    slots = routing.compress_tokens(tokens, logits)
+    first = 1 if leading_padding else 0
+    reference = torch.stack(
+        [
+            (logits[0, first:end].double().softmax(dim=0) * tokens[0, first:end]).sum()
+            for end in range(first + 1, 4)
+        ]
+    ).float()
+    result = slots.flatten()[first:]
+    torch.testing.assert_close(result, reference)
+    (actual_grad,) = torch.autograd.grad(result.sum(), logits)
+    (reference_grad,) = torch.autograd.grad(reference.sum(), logits)
+    torch.testing.assert_close(actual_grad, reference_grad)

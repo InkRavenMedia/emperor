@@ -5,7 +5,7 @@ from typing import Final, Protocol, TypeVar, cast
 
 from emperor.attention import AttentionSourceMemoryConfig, MixerAttentionConfig
 from emperor.config import ConfigBase
-from emperor.experts import MixtureOfExpertsModelConfig, SoftMoEConfig
+from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -24,8 +24,8 @@ from emperor.transformer import (
     FeedForwardConfig,
     TransformerEncoderBlockLayerConfig,
     TransformerEncoderLayerConfig,
+    build_soft_moe_stack,
 )
-from emperor.transformer._soft_moe_config import build_soft_moe_stack
 from models import _sequence_expansion
 from models._image_patches import image_patch_count
 from models.mlp_mixer._component_factory import BuildResidual
@@ -53,7 +53,7 @@ class _EncoderSettings(Protocol):
     mixer_residual_model_flag: Final[bool]
     mixer_residual_rms_norm_epsilon: Final[float | None]
     normalization: Final[NormalizationOptions]
-    soft_moe_config: Final[SoftMoEConfig | None]
+    soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
     stack_apply_output_postprocessing_flag: Final[bool]
     stack_dropout_probability: Final[float]
     stack_last_layer_bias_option: Final[LastLayerBiasOptions]
@@ -62,7 +62,7 @@ class _EncoderSettings(Protocol):
     stack_residual_connection_option: Final[type[ResidualConfig] | None]
     stack_residual_model_flag: Final[bool]
     stack_residual_rms_norm_epsilon: Final[float | None]
-    token_mixer_soft_moe_config: Final[SoftMoEConfig | None]
+    token_mixer_soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
     token_mixer_source_memory_flag: Final[bool]
     token_mixer_source_memory_test_time_training_learning_rate: Final[float | None]
     token_mixer_source_memory_test_time_training_num_inner_steps: Final[int | None]

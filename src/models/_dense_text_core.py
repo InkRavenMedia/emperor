@@ -5,7 +5,7 @@ from typing import Final, Protocol, cast
 
 from emperor.attention import SelfAttentionConfig
 from emperor.config import ConfigBase
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -48,7 +48,7 @@ class _Attention(Protocol):
 
 
 class _FeedForward(Protocol):
-    soft_moe_config: Final[SoftMoEConfig | None]
+    soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
 
 
 class _MainStack(Protocol):

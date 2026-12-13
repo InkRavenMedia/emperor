@@ -84,8 +84,13 @@ def reference_mixture(model, inputs, probabilities, indices, *, reduce_input=Fal
     """Independent real-member affine equations; no production grouping helpers."""
     import torch
 
-    from emperor.experts import DroppedTokenOptions, ExpertWeightingPositionOptions
+    from emperor.experts import (
+        DroppedTokenOptions,
+        ExpertWeightingPositionOptions,
+        SparseTopKMixtureOfExpertsConfig,
+    )
 
+    sparse = isinstance(model.cfg, SparseTopKMixtureOfExpertsConfig)
     top_k = model.top_k
     if indices is None:
         indices = torch.arange(model.num_experts).expand(inputs.size(0), -1)
@@ -97,19 +102,22 @@ def reference_mixture(model, inputs, probabilities, indices, *, reduce_input=Fal
         positions = (indices == expert_index).nonzero().flatten()
         part = rows[positions]
         before = (
-            model.weighting_position_option
+            model.cfg.weighting_position_option
             is ExpertWeightingPositionOptions.BEFORE_EXPERTS
         )
-        if before and model.weighted_parameters_flag:
+        if before and model.cfg.weighted_parameters_flag:
             part = part * probabilities[positions, None]
         capacity = len(positions)
-        if model.capacity_factor and not reduce_input:
+        if sparse and model.cfg.capacity_factor and not reduce_input:
             import math
 
             capacity = max(
                 1,
                 math.ceil(
-                    inputs.size(0) * top_k / model.num_experts * model.capacity_factor
+                    inputs.size(0)
+                    * top_k
+                    / model.num_experts
+                    * model.cfg.capacity_factor
                 ),
             )
         linear = stack[0].model
@@ -125,12 +133,12 @@ def reference_mixture(model, inputs, probabilities, indices, *, reduce_input=Fal
             continue
         retained = torch.cat(computed)
         dropped = part[capacity:]
-        if model.cfg.dropped_token_behavior is DroppedTokenOptions.ZEROS:
+        if sparse and model.cfg.dropped_token_behavior is DroppedTokenOptions.ZEROS:
             dropped = torch.zeros_like(dropped)
         output = output.index_copy(0, positions, torch.cat((retained, dropped)))
     if (
-        model.weighted_parameters_flag
-        and model.weighting_position_option
+        model.cfg.weighted_parameters_flag
+        and model.cfg.weighting_position_option
         is ExpertWeightingPositionOptions.AFTER_EXPERTS
     ):
         output = output * probabilities[:, None]

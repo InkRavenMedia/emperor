@@ -629,6 +629,13 @@ class TestProjectCatalogCli(unittest.TestCase):
                 "  --datasets cifar10",
                 "  --datasets cifar100",
                 "  --experiment-task mixed-image-classification --datasets mixed-image-classification",
+                "  --experiment-task masked-image-pretraining --datasets mixed-image-classification",
+                "  --experiment-task masked-image-pretraining --datasets mnist",
+                "  --experiment-task masked-image-pretraining --datasets fashion-mnist",
+                "  --experiment-task masked-image-pretraining --datasets cifar10",
+                "  --experiment-task masked-image-pretraining --datasets cifar100",
+                "  --experiment-task masked-image-pretraining --datasets joint-image-classification-with-svhn",
+                "  --experiment-task masked-image-pretraining --datasets joint-image-classification",
             ],
         )
 

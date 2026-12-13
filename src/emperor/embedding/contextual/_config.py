@@ -6,7 +6,7 @@ from emperor.config import ConfigBase, optional_field
 if TYPE_CHECKING:
     from emperor.embedding.absolute import TextLearnedPositionalEmbeddingConfig
     from emperor.embedding.relative import DynamicPositionalBiasConfig
-    from emperor.experts import MixtureOfExpertsConfig
+    from emperor.experts import TokenMixtureOfExpertsConfig
 
 
 @dataclass
@@ -33,8 +33,8 @@ class ByteContextualEmbeddingConfig(ConfigBase):
         metadata={"help": "Maximum UTF-8 bytes retained for each token."},
     )
     hidden_dim: int | None = optional_field("Contextual embedding dimension.")
-    byte_moe_config: "MixtureOfExpertsConfig | None" = optional_field(
-        "Independent mixture-of-experts configuration for byte features."
+    byte_moe_config: "TokenMixtureOfExpertsConfig | None" = optional_field(
+        "Independent token mixture configuration for byte features."
     )
     positional_embedding_config: "TextLearnedPositionalEmbeddingConfig | None" = (
         optional_field("Learned text positional embedding configuration.")
@@ -42,8 +42,8 @@ class ByteContextualEmbeddingConfig(ConfigBase):
     prefix_kernel_config: CausalPrefixKernelConfig | None = optional_field(
         "Inclusive-causal prefix kernel configuration."
     )
-    context_moe_config: "MixtureOfExpertsConfig | None" = optional_field(
-        "Independent mixture-of-experts configuration for contextual features."
+    context_moe_config: "TokenMixtureOfExpertsConfig | None" = optional_field(
+        "Independent token mixture configuration for contextual features."
     )
     residual_scale_initial_value: float = field(
         default=1e-3,

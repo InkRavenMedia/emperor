@@ -193,28 +193,33 @@ class _InspectionPreflight:
                 if not key.startswith("cluster_")
             }
 
-    def _runtime_flag(self, flag: str, label: str) -> bool:
-        if flag not in self._supported_keys:
+    def _runtime_value(self, key: str, label: str) -> object:
+        if key not in self._supported_keys:
             raise InspectionError(
-                f"Inspection {label} declares unknown Runtime Defaults field '{flag}'."
+                f"Inspection {label} declares unknown Runtime Defaults field '{key}'."
             )
-        parameter = self._spec.model_parameter(flag)
+        parameter = self._spec.model_parameter(key)
         lock = self._spec.locks_for_preset(self._preset).get(parameter)
-        value = (
+        return (
             lock.value
             if lock is not None
-            else self._overrides.get(parameter, self._spec.current_value(flag))
+            else self._overrides.get(parameter, self._spec.current_value(key))
         )
+
+    def _runtime_flag(self, flag: str, label: str) -> bool:
+        value = self._runtime_value(flag, label)
         if not isinstance(value, bool):
             raise InspectionError(f"Inspection {label} requires a boolean '{flag}'.")
         return value
 
     def _uses_separate_matrix_banks(self) -> bool:
-        if flag := self._limits.matrix_bank_estimate_when_true:
-            return self._runtime_flag(flag, "matrix-bank estimate")
-        if flag := self._limits.matrix_bank_estimate_when_false:
-            return not self._runtime_flag(flag, "matrix-bank estimate")
-        return False
+        condition = self._limits.matrix_bank_estimate_when
+        if condition is None:
+            return False
+        key, expected = condition
+        if isinstance(expected, bool):
+            return self._runtime_flag(key, "matrix-bank estimate") is expected
+        return self._runtime_value(key, "matrix-bank estimate") is expected
 
     def validate(self) -> int:
         self._validate_maximum_declarations()

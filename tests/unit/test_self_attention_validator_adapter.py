@@ -33,7 +33,7 @@ class TestSelfAttentionValidatorAdapter(unittest.TestCase):
     def test_runtime_orchestration_dispatches_through_subclass(self):
         class RejectingValidator(SelfAttentionValidator):
             @staticmethod
-            def validate_query_key_value_are_same_tensor(query, key, value):
+            def validate_key_value_identity(key, value):
                 raise RuntimeError("substituted runtime validator was called")
 
         model = SelfAttention(build_attention_config(SelfAttentionConfig))

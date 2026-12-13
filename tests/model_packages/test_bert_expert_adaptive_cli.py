@@ -7,12 +7,14 @@ import pytest
 import torch
 from torch import nn
 
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     ExponentialDecayConfig,
     SumGroupingConfig,
 )
 from emperor.datasets.text.bert_pretraining import WikiText2BertPretraining
+from emperor.experts import SoftMixtureOfExpertsConfig, SparseTopKMixtureOfExpertsConfig
 from models.catalog import model_package
 from tests.model_packages.test_bert_hierarchical_soft_moe import (
     TOKEN_TEXTS,
@@ -106,7 +108,7 @@ def test_grouped_bert_adaptive_architecture():
         (True, True, True),
     ],
 )
-def test_component_flags_enable_independent_paths(
+def test_component_options_enable_independent_paths(
     attention, feed_forward, hierarchical
 ):
     package = model_package(PACKAGE_NAME)
@@ -121,8 +123,12 @@ def test_component_flags_enable_independent_paths(
             "stack_num_layers": 1,
             "num_experts": 3,
             "top_k": 2,
-            "attention_soft_moe_flag": attention,
-            "soft_moe_flag": feed_forward,
+            "attention_option": SoftMixtureAttentionConfig
+            if attention
+            else SparseTopKAttentionConfig,
+            "expert_option": SoftMixtureOfExpertsConfig
+            if feed_forward
+            else SparseTopKMixtureOfExpertsConfig,
             "soft_moe_slots_per_expert": 3,
             "soft_moe_scoring_hidden_dim": 12,
             "soft_moe_scoring_num_layers": 1,
@@ -184,13 +190,13 @@ def test_component_dimensions_reject_zero(field):
         model_package(PACKAGE_NAME).build_configuration(config_overrides={field: 0})
 
 
-def test_explicit_component_configs_keep_their_settings_when_flags_are_enabled():
+def test_explicit_component_configs_keep_their_settings_when_selected():
     model_configuration = configuration(
         PACKAGE_NAME,
         attention_soft_moe_config=attention_routing_config(),
         expert_attention_use_kv_expert_models_flag=False,
-        attention_soft_moe_flag=True,
-        soft_moe_flag=True,
+        attention_option=SoftMixtureAttentionConfig,
+        expert_option=SoftMixtureOfExpertsConfig,
         hierarchical_embedding_flag=True,
         soft_moe_slots_per_expert=7,
         soft_moe_scoring_hidden_dim=24,

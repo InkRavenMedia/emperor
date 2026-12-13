@@ -6,9 +6,9 @@ import torch
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.batching import BatchDimensionManager
 from emperor.attention._ops.bias import KeyValueBias
@@ -19,7 +19,7 @@ from emperor.attention._variants.independent.layer import IndependentAttention
 from emperor.attention._variants.independent.validation import (
     IndependentAttentionValidator,
 )
-from emperor.attention._variants.mixture.layer import MixtureOfAttentionHeads
+from emperor.attention._variants.mixture.layer import SparseTopKAttention
 from emperor.attention._variants.self_attention.layer import SelfAttention
 from support.attention import build_attention_config
 
@@ -97,23 +97,23 @@ FORWARD_CASES = (
     ),
     ForwardCase(
         label="mixture shared key/value",
-        config_class=MixtureOfAttentionHeadsConfig,
+        config_class=SparseTopKAttentionConfig,
     ),
     ForwardCase(
         label="mixture boolean mask and bias",
-        config_class=MixtureOfAttentionHeadsConfig,
+        config_class=SparseTopKAttentionConfig,
         mask_kind="boolean",
         add_key_value_bias_flag=True,
     ),
     ForwardCase(
         label="mixture padding mask and zero",
-        config_class=MixtureOfAttentionHeadsConfig,
+        config_class=SparseTopKAttentionConfig,
         mask_kind="padding",
         zero_attention_flag=True,
     ),
     ForwardCase(
         label="mixture combined mask, bias, and zero",
-        config_class=MixtureOfAttentionHeadsConfig,
+        config_class=SparseTopKAttentionConfig,
         mask_kind="combined",
         add_key_value_bias_flag=True,
         zero_attention_flag=True,
@@ -140,7 +140,7 @@ PROJECTION_CASES = (
 EXPECTED_LAYER_TYPES = {
     SelfAttentionConfig: SelfAttention,
     IndependentAttentionConfig: IndependentAttention,
-    MixtureOfAttentionHeadsConfig: MixtureOfAttentionHeads,
+    SparseTopKAttentionConfig: SparseTopKAttention,
 }
 
 
@@ -231,6 +231,9 @@ class TestAttention(unittest.TestCase):
             cfg.causal_attention_mask_flag,
             case.causal_attention_mask_flag,
         )
+        if not isinstance(cfg, SelfAttentionConfig):
+            self.assertFalse(hasattr(cfg, "return_attention_weights_flag"))
+            return
         self.assertEqual(
             cfg.return_attention_weights_flag,
             case.return_attention_weights_flag,
@@ -262,14 +265,8 @@ class TestAttention(unittest.TestCase):
             model.causal_attention_mask_flag,
             cfg.causal_attention_mask_flag,
         )
-        self.assertIs(
-            model.average_attention_weights_flag,
-            cfg.average_attention_weights_flag,
-        )
-        self.assertIs(
-            model.return_attention_weights_flag,
-            cfg.return_attention_weights_flag,
-        )
+        self.assertFalse(hasattr(model, "return_attention_weights_flag"))
+        self.assertFalse(hasattr(model, "average_attention_weights_flag"))
         self.assertIs(model.batch_first_flag, cfg.batch_first_flag)
         self.assertEqual(model.head_dim, cfg.embedding_dim // cfg.num_heads)
         self.assertIs(type(model.head_dim), int)
@@ -382,7 +379,7 @@ class TestAttention(unittest.TestCase):
                     self.assertEqual(weights.shape, expected_weight_shape)
                 else:
                     self.assertIsNone(weights)
-                if case.config_class is MixtureOfAttentionHeadsConfig:
+                if case.config_class is SparseTopKAttentionConfig:
                     self.assertIsInstance(auxiliary_loss, torch.Tensor)
                     self.assertTrue(torch.isfinite(auxiliary_loss).all())
                 else:
@@ -403,18 +400,11 @@ class TestAttention(unittest.TestCase):
     def test_returned_attention_weights_are_rejected_by_non_self_variants(self):
         for config_class in (
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
-            case = ForwardCase(
-                label=f"{config_class.__name__} returned weights",
-                config_class=config_class,
-                return_attention_weights_flag=True,
-            )
-            with self.subTest(case=case):
-                model = self.config(case).build()
-
-                with self.assertRaisesRegex(RuntimeError, "attention_weights"):
-                    model(*self.qkv(case))
+            with self.subTest(config_class=config_class):
+                with self.assertRaisesRegex(TypeError, "return_attention_weights_flag"):
+                    config_class(return_attention_weights_flag=True)
 
     def test_gradients_reach_inputs_and_trainable_attention_parameters(self):
         for config_class in EXPECTED_LAYER_TYPES:

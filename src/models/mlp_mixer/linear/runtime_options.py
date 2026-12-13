@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TypedDict
 
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
@@ -35,10 +35,12 @@ class RuntimeOptions(
     residual_coefficient_activation: ActivationOptions = field(
         default=ActivationOptions.SIGMOID, kw_only=True
     )
-    token_mixer_soft_moe_config: SoftMoEConfig | None = field(
+    token_mixer_soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
         default=None, kw_only=True
     )
-    soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
+    soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
+        default=None, kw_only=True
+    )
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )

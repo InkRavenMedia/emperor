@@ -9,7 +9,7 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordPiece
 from torch import nn
 
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.sampler import RouterConfig
 from models.catalog import model_package
 from tests.support.hierarchical_embedding import embedding_config, linear_stack
@@ -44,7 +44,7 @@ def configuration(package_name, *, hierarchical=True, soft=True, **overrides):
     if soft:
         scoring_stack_config = linear_stack(None, None, hidden_dim=8, num_layers=2)
         scoring_stack_config.layer_config.layer_model_config = None
-        slot_logit_config = SoftMoEConfig(
+        slot_logit_config = SoftMixtureOfExpertsConfig(
             num_experts=2,
             slots_per_expert=2,
             router_config=RouterConfig(
@@ -279,7 +279,7 @@ def test_runtime_metadata_accepts_both_native_module_configurations(package_name
     model_config = configuration(package_name)
     hierarchical_config = model_config.experiment_config.boundary_config.embedding_options.hierarchical_embedding_config
     scoring_stack_config = linear_stack(None, None)
-    soft_moe_config = SoftMoEConfig(
+    soft_moe_config = SoftMixtureOfExpertsConfig(
         num_experts=2,
         slots_per_expert=2,
         router_config=RouterConfig(

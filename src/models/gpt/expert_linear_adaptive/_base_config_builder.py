@@ -1,7 +1,9 @@
+from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 from emperor.attention import (
-    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.layers import (
@@ -21,7 +23,6 @@ from emperor.transformer import (
     TransformerDecoderBlockLayerConfig,
     TransformerDecoderLayerConfig,
 )
-from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
 from models._model_config import sequence_model_config
 from models._positional_embedding import build_position_config
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
     from emperor.config import ConfigBase, ModelConfig
 
 
-class GptBackendConfigBuilder:
+class GptBackendConfigBuilder(ABC):
     def __init__(
         self,
         options: ConstructionOptions,
@@ -224,26 +225,10 @@ class GptBackendConfigBuilder:
             feed_forward_config=feed_forward_config,
         )
 
-    def _build_attention_config(self) -> SelfAttentionConfig:
-        decoder_options = self.decoder_options
-        attention_options = self.attention_options
-        source_memory_flag = attention_options.source_memory_flag
-        projection_model_config = self._build_attention_projection_stack_config()
-        source_memory_config = _source_memory.build_source_memory_config(
-            attention_options, projection_model_config
-        )
-        return _transformer_stack.separate_self_attention(
-            batch_size=self.batch_size,
-            num_heads=attention_options.num_heads,
-            hidden_dim=self.hidden_dim,
-            sequence_length=self.sequence_length,
-            dropout_probability=decoder_options.dropout_probability,
-            causal_attention_mask_flag=True,
-            add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            source_memory_flag=source_memory_flag,
-            source_memory_config=source_memory_config,
-            projection_model_config=projection_model_config,
-        )
+    @abstractmethod
+    def _build_attention_config(
+        self,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig: ...
 
     def _build_feed_forward_config(self) -> FeedForwardConfig:
         feed_forward_stack_config = self._build_feed_forward_stack_config()
@@ -253,7 +238,9 @@ class GptBackendConfigBuilder:
             self.hidden_dim,
         )
 
-    def _build_attention_projection_stack_config(self) -> "ConfigBase":
+    def _build_attention_projection_stack_config(
+        self,
+    ) -> LayerStackConfig | RecurrentLayerConfig:
         stack_config = self._build_attention_projection_base_stack_config()
         self._apply_attention_projection_controls(stack_config)
         recurrent_factory = self._attention_projection_recurrent_config_factory()

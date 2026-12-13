@@ -5,16 +5,15 @@ import pytest
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -50,7 +49,7 @@ def _linear_stack(input_dim: int = 2, output_dim: int = 2) -> LayerStackConfig:
     )
 
 
-def _mixture_config(
+def _sparse_mixture_config(
     *,
     top_k: int = 2,
     num_experts: int = 3,
@@ -58,8 +57,8 @@ def _mixture_config(
         ExpertWeightingPositionOptions.AFTER_EXPERTS
     ),
     expert_model_config=None,
-) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+) -> SparseTopKMixtureOfExpertsConfig:
+    return SparseTopKMixtureOfExpertsConfig(
         input_dim=2,
         output_dim=2,
         top_k=top_k,
@@ -72,6 +71,21 @@ def _mixture_config(
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=None,
         expert_model_config=expert_model_config or _linear_stack(),
+    )
+
+
+def _dense_mixture_config(
+    *, num_experts=2, weighting_position=ExpertWeightingPositionOptions.AFTER_EXPERTS
+):
+    return DenseMixtureOfExpertsConfig(
+        input_dim=2,
+        output_dim=2,
+        num_experts=num_experts,
+        compute_expert_mixture_flag=True,
+        weighted_parameters_flag=True,
+        weighting_position_option=weighting_position,
+        routing_initialization_mode=RoutingInitializationMode.DISABLED,
+        expert_model_config=_linear_stack(),
     )
 
 
@@ -128,7 +142,7 @@ def _routed_mixture_model_config(
     routing_mode: RoutingInitializationMode,
 ) -> MixtureOfExpertsModelConfig:
     sampler_config = _sampler_config()
-    mixture_config = _mixture_config(top_k=2, num_experts=2)
+    mixture_config = _dense_mixture_config()
     mixture_config.routing_initialization_mode = routing_mode
     mixture_config.sampler_config = sampler_config
     stack_config = LayerStackConfig(
@@ -152,15 +166,12 @@ def _routed_mixture_model_config(
     return MixtureOfExpertsModelConfig(
         input_dim=2,
         output_dim=2,
-        top_k=2,
-        routing_initialization_mode=routing_mode,
-        sampler_config=sampler_config,
         stack_config=stack_config,
     )
 
 
 def _disabled_mixture_model_config() -> MixtureOfExpertsModelConfig:
-    mixture_config = _mixture_config(top_k=2, num_experts=2)
+    mixture_config = _dense_mixture_config()
     stack_config = LayerStackConfig(
         input_dim=2,
         hidden_dim=2,
@@ -182,9 +193,6 @@ def _disabled_mixture_model_config() -> MixtureOfExpertsModelConfig:
     return MixtureOfExpertsModelConfig(
         input_dim=2,
         output_dim=2,
-        top_k=2,
-        routing_initialization_mode=RoutingInitializationMode.DISABLED,
-        sampler_config=None,
         stack_config=stack_config,
     )
 
@@ -255,7 +263,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
         for dtype in (torch.float32, torch.float64):
             for weighting_position in ExpertWeightingPositionOptions:
                 with self.subTest(dtype=dtype, weighting_position=weighting_position):
-                    model = _mixture_config(
+                    model = _sparse_mixture_config(
                         weighting_position=weighting_position
                     ).build()
                     model.to(dtype=dtype)
@@ -304,8 +312,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
 
         for weighting_position in ExpertWeightingPositionOptions:
             with self.subTest(weighting_position=weighting_position):
-                model = _mixture_config(
-                    top_k=1,
+                model = _dense_mixture_config(
                     num_experts=1,
                     weighting_position=weighting_position,
                 ).build()
@@ -382,8 +389,11 @@ class ExpertNumericalContractTests(unittest.TestCase):
         self,
     ) -> None:
         dtype = torch.float64
-        map_model = MixtureOfExpertsMap(_mixture_config()).to(dtype=dtype)
-        reduce_model = MixtureOfExpertsReduce(_mixture_config()).to(dtype=dtype)
+        map_config = _sparse_mixture_config()
+        map_config.weighted_parameters_flag = False
+        map_config.compute_expert_mixture_flag = False
+        map_model = map_config.build().to(dtype=dtype)
+        reduce_model = _sparse_mixture_config().build().to(dtype=dtype)
         map_affines = _asymmetric_affines(dtype)
         reduce_affines = (
             (
@@ -443,7 +453,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
             probabilities=probabilities,
             indices=indices,
         )
-        output, reduce_skip_mask, reduce_loss = reduce_model(
+        output, reduce_skip_mask, reduce_loss = reduce_model.forward_assignments(
             mapped,
             probabilities=probabilities,
             indices=indices,
@@ -474,7 +484,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
         dtype = torch.float64
         for weighting_position in ExpertWeightingPositionOptions:
             with self.subTest(weighting_position=weighting_position):
-                model = _mixture_config(
+                model = _sparse_mixture_config(
                     top_k=1,
                     weighting_position=weighting_position,
                 ).build()
@@ -560,7 +570,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
 
         for weighting_position in ExpertWeightingPositionOptions:
             with self.subTest(weighting_position=weighting_position):
-                model = _mixture_config(
+                model = _sparse_mixture_config(
                     top_k=1,
                     num_experts=2,
                     weighting_position=weighting_position,
@@ -607,7 +617,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
         self,
     ) -> None:
         dtype = torch.float64
-        model = _mixture_config().build().to(dtype=dtype)
+        model = _sparse_mixture_config().build().to(dtype=dtype)
         affines = _asymmetric_affines(dtype)
         _set_linear_expert_affines(model, affines)
         input_storage = torch.tensor(
@@ -675,8 +685,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
                     case_name=case_name,
                     weighting_position=weighting_position,
                 ):
-                    model = _mixture_config(
-                        top_k=2,
+                    model = _dense_mixture_config(
                         num_experts=2,
                         weighting_position=weighting_position,
                     ).build()
@@ -722,7 +731,9 @@ class ExpertNumericalContractTests(unittest.TestCase):
         indices = torch.tensor([[0, 1], [1, 0]])
         for weighting_position in ExpertWeightingPositionOptions:
             with self.subTest(weighting_position=weighting_position):
-                model = _mixture_config(weighting_position=weighting_position).build()
+                model = _sparse_mixture_config(
+                    weighting_position=weighting_position
+                ).build()
                 model.to(dtype=dtype).eval()
                 _set_linear_expert_affines(model, _asymmetric_affines(dtype))
                 inputs = torch.tensor(
@@ -761,7 +772,7 @@ class ExpertNumericalContractTests(unittest.TestCase):
         self,
     ) -> None:
         dtype = torch.float64
-        model = _mixture_config(
+        model = _sparse_mixture_config(
             top_k=1,
             num_experts=2,
             expert_model_config=_recurrent_linear_expert(),

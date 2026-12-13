@@ -5,9 +5,9 @@ import torch
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from support.attention import build_attention_config
@@ -19,7 +19,7 @@ CUDA_BFLOAT16_AVAILABLE = CUDA_AVAILABLE and torch.cuda.is_bf16_supported()
 class TestAttentionNumericalContracts(unittest.TestCase):
     def config(self, config_class, dtype):
         options = {}
-        if config_class is MixtureOfAttentionHeadsConfig:
+        if config_class is SparseTopKAttentionConfig:
             options = {"experts_top_k": 1, "experts_num_experts": 2}
         config = build_attention_config(
             config_class=config_class,
@@ -93,7 +93,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
             for config_class in (
                 SelfAttentionConfig,
                 IndependentAttentionConfig,
-                MixtureOfAttentionHeadsConfig,
+                SparseTopKAttentionConfig,
             ):
                 with self.subTest(dtype=dtype, config_class=config_class):
                     self.assert_forward_and_gradients(
@@ -164,7 +164,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
         for config_class in (
             SelfAttentionConfig,
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
             with self.subTest(config_class=config_class), torch.random.fork_rng():
                 torch.manual_seed(619)
@@ -228,7 +228,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
         for config_class in (
             SelfAttentionConfig,
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
             with self.subTest(config_class=config_class), torch.random.fork_rng():
                 torch.manual_seed(701)
@@ -292,8 +292,8 @@ class TestAttentionNumericalContracts(unittest.TestCase):
         cases = (
             (SelfAttentionConfig, None),
             (IndependentAttentionConfig, None),
-            (MixtureOfAttentionHeadsConfig, False),
-            (MixtureOfAttentionHeadsConfig, True),
+            (SparseTopKAttentionConfig, False),
+            (SparseTopKAttentionConfig, True),
         )
         for config_class, use_expert_kv in cases:
             with self.subTest(
@@ -301,7 +301,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
                 use_expert_kv=use_expert_kv,
             ):
                 options = {}
-                if config_class is MixtureOfAttentionHeadsConfig:
+                if config_class is SparseTopKAttentionConfig:
                     options = {
                         "experts_top_k": 1,
                         "experts_num_experts": 2,
@@ -329,7 +329,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
                 ).build()
                 model.eval()
                 with torch.no_grad():
-                    if config_class is MixtureOfAttentionHeadsConfig:
+                    if config_class is SparseTopKAttentionConfig:
                         for parameter in model.parameters():
                             parameter.zero_()
                         for expert in model.projector.query_model.expert_modules:
@@ -379,9 +379,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
                     torch.tensor([2**-0.5, 0.0], dtype=torch.bfloat16),
                     dim=0,
                 )
-                output_scale = (
-                    0.5 if config_class is MixtureOfAttentionHeadsConfig else 1.0
-                )
+                output_scale = 0.5 if config_class is SparseTopKAttentionConfig else 1.0
                 expected_output = torch.tensor(
                     [[[probabilities[0] * output_scale, 0.0]]],
                     dtype=torch.bfloat16,
@@ -396,7 +394,7 @@ class TestAttentionNumericalContracts(unittest.TestCase):
                     self.assertEqual(weights.dtype, torch.bfloat16)
                 else:
                     self.assertIsNone(weights)
-                if config_class is MixtureOfAttentionHeadsConfig:
+                if config_class is SparseTopKAttentionConfig:
                     torch.testing.assert_close(
                         auxiliary_loss,
                         auxiliary_loss.new_zeros(()),
@@ -460,7 +458,7 @@ class TestAttentionFloat64Regression(unittest.TestCase):
         for top_k in (1, 2):
             with self.subTest(top_k=top_k):
                 config = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     batch_size=1,
                     num_heads=1,
                     embedding_dim=2,

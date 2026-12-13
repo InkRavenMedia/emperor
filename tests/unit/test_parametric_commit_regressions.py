@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
-from emperor.experts import MixtureOfExpertsConfig, RoutingInitializationMode
+from emperor.experts import RoutingInitializationMode, SparseTopKMixtureOfExpertsConfig
 from emperor.parametric import (
     AdaptiveRouterOptions,
     ClipParameterOptions,
@@ -308,12 +308,12 @@ class ParametricCommitRegressionTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             TypeError,
-            "^generator_config must be a MixtureOfExpertsConfig for generator "
+            "^generator_config must be a TokenMixtureOfExpertsConfig for generator "
             "mixtures, got object\\.$",
         ):
             ParametricLayerValidator._validate_generator_routing(invalid_type)
 
-        layer_owned_generator = MixtureOfExpertsConfig(
+        layer_owned_generator = SparseTopKMixtureOfExpertsConfig(
             routing_initialization_mode=RoutingInitializationMode.LAYER
         )
         independently_weighted = SimpleNamespace(

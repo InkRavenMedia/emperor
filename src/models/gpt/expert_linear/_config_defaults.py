@@ -81,6 +81,7 @@ def gpt_decoder_options(config: ModuleType) -> TransformerDecoderOptions:
 
 def gpt_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
+        attention_option=config.ATTENTION_OPTION,
         attention_soft_moe_config=config.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,
@@ -985,9 +986,11 @@ def expert_recurrent_controller_options(
 
 def experts_mixture_options(config: ModuleType) -> ExpertsMixtureOptions:
     return ExpertsMixtureOptions(
+        expert_option=config.EXPERT_OPTION,
         top_k=config.TOP_K,
         num_experts=config.NUM_EXPERTS,
         capacity_factor=config.CAPACITY_FACTOR,
+        feed_forward_capacity_factor=config.FEED_FORWARD_CAPACITY_FACTOR,
         dropped_token_behavior=config.DROPPED_TOKEN_BEHAVIOR,
         compute_expert_mixture_flag=config.COMPUTE_EXPERT_MIXTURE_FLAG,
         weighted_parameters_flag=config.WEIGHTED_PARAMETERS_FLAG,

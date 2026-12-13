@@ -1,4 +1,6 @@
+import inspect
 import unittest
+import weakref
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,25 +11,26 @@ from emperor.attention import (
     AttentionMonitorCallback,
     IndependentAttentionConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
-from emperor.attention._monitoring.callback import (
-    _AttentionDiagnosticsTracker,
-    _AttentionDiagnosticsTrackerManager,
-    _AttentionMethodInstrumentation,
-    _AttentionMethodObserver,
-    _AttentionTrackingContext,
-)
+from emperor.attention._monitoring.callback import _AttentionTrackingContext
 from emperor.attention._monitoring.diagnostics import (
-    _AttentionDiagnosticMetrics,
-    _AttentionDiagnostics,
-    _AttentionMonitorAdapter,
-    _AttentionObservation,
-    _resolve_attention_monitor_adapter,
-    _SelfAttentionMonitorAdapter,
+    AttentionDiagnosticMetrics,
+    AttentionDiagnostics,
+    AttentionMonitorAdapter,
+    AttentionObservation,
+    ExactAttentionMonitorAdapter,
+    resolve_attention_monitor_adapter,
 )
+from emperor.attention._monitoring.instrumentation import (
+    AttentionMethodInstrumentation,
+    AttentionMethodObserver,
+)
+from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
+from emperor.attention._monitoring.tracker import AttentionDiagnosticsTracker
 from emperor.attention._runtime import MultiHeadAttentionInputs
 from emperor.attention._variants.mixture.monitoring import (
-    _MixtureOfAttentionHeadsMonitorAdapter,
+    MixtureAttentionMonitorAdapter,
 )
 from support.attention import build_attention_config
 from support.monitor import (
@@ -136,7 +139,7 @@ class PositionalProcessorAttention(torch.nn.Module):
         return self.processor.compute_attention(attention_inputs)
 
 
-class ExactWeightMonitorAdapter(_AttentionMonitorAdapter):
+class ExactWeightMonitorAdapter(AttentionMonitorAdapter):
     @property
     def exact_weight_method_name(self) -> str:
         return "_compute_masked_attention_weights"
@@ -149,13 +152,13 @@ class MethodOwner:
 
 class TestAttentionMethodInstrumentation(unittest.TestCase):
     def observer(self, label, records):
-        return _AttentionMethodObserver(
+        return AttentionMethodObserver(
             before_call=lambda args, kwargs: (label, args, kwargs),
             after_call=lambda call, result: records.append((*call, result)),
         )
 
     def test_last_subscription_restores_exact_attribute_provenance(self):
-        instrumentation = _AttentionMethodInstrumentation()
+        instrumentation = AttentionMethodInstrumentation()
         owner = MethodOwner()
         original_method = owner.compute
         records = []
@@ -178,7 +181,7 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
     def test_subscriptions_can_be_removed_repeatedly_and_in_either_order(self):
         for removal_order in ((0, 1), (1, 0)):
             with self.subTest(removal_order=removal_order):
-                instrumentation = _AttentionMethodInstrumentation()
+                instrumentation = AttentionMethodInstrumentation()
                 owner = MethodOwner()
                 original_method = owner.compute
                 records = []
@@ -210,7 +213,7 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
                 self.assertEqual(instrumentation.probe_count, 0)
 
     def test_instrumentation_keeps_distinct_owners_in_distinct_probes(self):
-        instrumentation = _AttentionMethodInstrumentation()
+        instrumentation = AttentionMethodInstrumentation()
         first_owner = MethodOwner()
         second_owner = MethodOwner()
         records = []
@@ -243,7 +246,7 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
                     raise value
                 return value
 
-        instrumentation = _AttentionMethodInstrumentation()
+        instrumentation = AttentionMethodInstrumentation()
         owner = IdentityOwner()
         result = object()
         failure = RuntimeError("deliberate method failure")
@@ -251,7 +254,7 @@ class TestAttentionMethodInstrumentation(unittest.TestCase):
         remove = instrumentation.subscribe(
             owner,
             "compute",
-            _AttentionMethodObserver(
+            AttentionMethodObserver(
                 before_call=lambda _args, _kwargs: None,
                 after_call=lambda _call, observed: observed_results.append(observed),
             ),
@@ -272,8 +275,8 @@ def diagnostic_metrics(
     per_head_entropy: torch.Tensor | None = None,
     per_head_max_probability: torch.Tensor | None = None,
     weight_source: str | None = None,
-) -> _AttentionDiagnosticMetrics:
-    return _AttentionDiagnosticMetrics(
+) -> AttentionDiagnosticMetrics:
+    return AttentionDiagnosticMetrics(
         query_norm_mean=None,
         key_norm_mean=None,
         value_norm_mean=None,
@@ -306,7 +309,7 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         )
 
     def test_tracker_records_detached_typed_values(self):
-        tracker = _AttentionDiagnosticsTracker("attention")
+        tracker = AttentionDiagnosticsTracker()
         mask = torch.tensor([[0.0, -1.0]], requires_grad=True)
         projected_inputs = self.attention_inputs(requires_grad=True)
         processor_inputs = self.attention_inputs(
@@ -326,7 +329,6 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         output = torch.tensor([3.0, 4.0], requires_grad=True)
         auxiliary_loss = torch.tensor([2.0, 4.0], requires_grad=True)
 
-        tracker.begin_observation()
         tracker.record_projected_inputs(projected_inputs)
         tracker.record_processor_inputs(processor_inputs)
         tracker.record_raw_attention_logits(raw_attention_logits)
@@ -334,8 +336,8 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         tracker.record_exact_attention_weights(private_weights)
         tracker.record_forward_output((output, returned_weights, auxiliary_loss))
 
-        observation = tracker.latest_observation
-        self.assertIsInstance(observation, _AttentionObservation)
+        observation = tracker.observation
+        self.assertIsInstance(observation, AttentionObservation)
         self.assertIsNotNone(observation.projected_inputs)
         self.assertIsNotNone(observation.processor_inputs)
         captured_tensors = (
@@ -370,7 +372,7 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         self.assertEqual(observation.restored_output.data_ptr(), output.data_ptr())
 
     def test_private_exact_weights_take_priority_over_returned_weights(self):
-        tracker = _AttentionDiagnosticsTracker("attention")
+        tracker = AttentionDiagnosticsTracker()
         private_weights = torch.tensor([[[0.2, 0.8]]])
         returned_weights = torch.tensor([[[0.7, 0.3]]])
 
@@ -378,17 +380,17 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         tracker.record_forward_output((torch.ones(1), returned_weights, None))
 
         self.assertEqual(
-            tracker.latest_observation.exact_attention_weights.data_ptr(),
+            tracker.observation.exact_attention_weights.data_ptr(),
             private_weights.data_ptr(),
         )
 
     def test_returned_weights_are_used_when_private_weights_are_absent(self):
-        tracker = _AttentionDiagnosticsTracker("attention")
+        tracker = AttentionDiagnosticsTracker()
         returned_weights = torch.tensor([[[0.7, 0.3]]], requires_grad=True)
 
         tracker.record_forward_output((object(), returned_weights, object()))
 
-        observation = tracker.latest_observation
+        observation = tracker.observation
         self.assertIsNone(observation.restored_output)
         self.assertIsNone(observation.auxiliary_loss)
         self.assertFalse(observation.exact_attention_weights.requires_grad)
@@ -398,14 +400,14 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
         )
 
     def test_non_tuple_outputs_and_new_observations_are_handled_explicitly(self):
-        tracker = _AttentionDiagnosticsTracker("attention")
+        tracker = AttentionDiagnosticsTracker()
         output = torch.ones(1, requires_grad=True)
 
         tracker.record_forward_output(output)
-        self.assertFalse(tracker.latest_observation.restored_output.requires_grad)
-        tracker.begin_observation()
+        self.assertFalse(tracker.observation.restored_output.requires_grad)
+        tracker = AttentionDiagnosticsTracker()
 
-        self.assertEqual(tracker.latest_observation, _AttentionObservation())
+        self.assertEqual(tracker.observation, AttentionObservation())
 
     def test_tuple_outputs_are_parsed_only_at_positions_that_exist(self):
         output = torch.tensor([1.0], requires_grad=True)
@@ -418,11 +420,11 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
 
         for forward_output, expected_output, expected_weights in cases:
             with self.subTest(tuple_length=len(forward_output)):
-                tracker = _AttentionDiagnosticsTracker("attention")
+                tracker = AttentionDiagnosticsTracker()
 
                 tracker.record_forward_output(forward_output)
 
-                observation = tracker.latest_observation
+                observation = tracker.observation
                 if expected_output is None:
                     self.assertIsNone(observation.restored_output)
                 else:
@@ -440,29 +442,27 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
                 self.assertIsNone(observation.auxiliary_loss)
 
     def test_invalid_diagnostic_values_are_ignored_without_overwriting_state(self):
-        tracker = _AttentionDiagnosticsTracker("attention")
+        tracker = AttentionDiagnosticsTracker()
         raw_logits = torch.tensor([[[1.0, -1.0]]])
         normalized_weights = torch.tensor([[[0.75, 0.25]]])
 
         tracker.record_raw_attention_logits(raw_logits)
         tracker.record_normalized_attention_weights(normalized_weights)
-        recorded_raw_logits = tracker.latest_observation.raw_attention_logits
-        recorded_normalized_weights = (
-            tracker.latest_observation.normalized_attention_weights
-        )
+        recorded_raw_logits = tracker.observation.raw_attention_logits
+        recorded_normalized_weights = tracker.observation.normalized_attention_weights
 
         tracker.record_projected_inputs(object())
         tracker.record_raw_attention_logits(object())
         tracker.record_normalized_attention_weights(None)
         tracker.record_exact_attention_weights(object())
 
-        self.assertIsNone(tracker.latest_observation.projected_inputs)
+        self.assertIsNone(tracker.observation.projected_inputs)
         self.assertIs(
-            tracker.latest_observation.raw_attention_logits,
+            tracker.observation.raw_attention_logits,
             recorded_raw_logits,
         )
         self.assertIs(
-            tracker.latest_observation.normalized_attention_weights,
+            tracker.observation.normalized_attention_weights,
             recorded_normalized_weights,
         )
         self.assertEqual(recorded_raw_logits.data_ptr(), raw_logits.data_ptr())
@@ -470,13 +470,13 @@ class TestAttentionObservationAndTracker(unittest.TestCase):
             recorded_normalized_weights.data_ptr(),
             normalized_weights.data_ptr(),
         )
-        self.assertIsNone(tracker.latest_observation.exact_attention_weights)
-        self.assertIsNone(tracker.latest_observation.exact_attention_weights)
+        self.assertIsNone(tracker.observation.exact_attention_weights)
+        self.assertIsNone(tracker.observation.exact_attention_weights)
 
 
 class TestAttentionDiagnostics(unittest.TestCase):
-    def diagnostics(self) -> _AttentionDiagnostics:
-        return _AttentionDiagnostics()
+    def diagnostics(self) -> AttentionDiagnostics:
+        return AttentionDiagnostics()
 
     def attention_inputs(
         self,
@@ -546,7 +546,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
                     processor_inputs,
                 )
                 metrics = diagnostics.calculate(
-                    _AttentionObservation(
+                    AttentionObservation(
                         processor_inputs=processor_inputs,
                     ),
                     num_heads=1,
@@ -627,7 +627,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
                 )
 
     def test_standard_monitor_adapter_supports_rank_three_and_four_only(self):
-        adapter = _AttentionMonitorAdapter()
+        adapter = AttentionMonitorAdapter()
         batch_head_weights = torch.arange(24, dtype=torch.float32).view(3, 2, 2, 2)
         head_first_weights = batch_head_weights.permute(1, 0, 2, 3)
         expert_weights = torch.ones(1, 3, 2, 1, 2)
@@ -650,7 +650,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
         self.assertIsNone(adapter.canonicalize(torch.ones(1, 1, 1), 0))
 
     def test_mixture_monitor_adapter_owns_rank_five_canonicalization(self):
-        adapter = _MixtureOfAttentionHeadsMonitorAdapter()
+        adapter = MixtureAttentionMonitorAdapter()
         weights = torch.arange(96, dtype=torch.float32).view(2, 3, 2, 2, 4)
 
         canonical = adapter.canonicalize(weights, 2)
@@ -658,6 +658,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
         self.assertEqual(canonical.shape, (6, 2, 2, 4))
         torch.testing.assert_close(canonical, weights.reshape(6, 2, 2, 4))
         self.assertIsNone(adapter.canonicalize(weights, 0))
+        self.assertIsNone(adapter.canonicalize(weights, 3))
 
         flattened = torch.arange(24, dtype=torch.float32).view(4, 2, 3)
         torch.testing.assert_close(
@@ -676,11 +677,11 @@ class TestAttentionDiagnostics(unittest.TestCase):
             source_sequence_length=1,
         ).build()
 
-        default_adapter = _resolve_attention_monitor_adapter(attention)
-        self_adapter = _resolve_attention_monitor_adapter(self_attention)
+        default_adapter = resolve_attention_monitor_adapter(attention)
+        self_adapter = resolve_attention_monitor_adapter(self_attention)
 
-        self.assertIs(type(default_adapter), _AttentionMonitorAdapter)
-        self.assertIsInstance(self_adapter, _SelfAttentionMonitorAdapter)
+        self.assertIs(type(default_adapter), AttentionMonitorAdapter)
+        self.assertIsInstance(self_adapter, ExactAttentionMonitorAdapter)
         self.assertFalse(hasattr(self_attention, "_MONITOR_ADAPTER"))
 
     def test_diagnostics_use_the_selected_mixture_adapter(self):
@@ -689,10 +690,10 @@ class TestAttentionDiagnostics(unittest.TestCase):
         )
 
         metrics = self.diagnostics().calculate(
-            _AttentionObservation(exact_attention_weights=weights),
+            AttentionObservation(exact_attention_weights=weights),
             num_heads=2,
             configured_dropout_probability=0.0,
-            monitor_adapter=_MixtureOfAttentionHeadsMonitorAdapter(),
+            monitor_adapter=MixtureAttentionMonitorAdapter(),
         )
 
         self.assertEqual(metrics.weight_source, "exact")
@@ -734,7 +735,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
         exact_weights = torch.tensor([[[0.0, 2.0, 3.0]]])
         raw_attention_logits = torch.tensor([[[1.0, -torch.inf, 3.0]]])
         normalized_attention_weights = torch.tensor([[[0.2, 0.3, 0.5]]])
-        observation = _AttentionObservation(
+        observation = AttentionObservation(
             projected_inputs=projected_inputs,
             processor_inputs=processor_inputs,
             raw_attention_logits=raw_attention_logits,
@@ -750,7 +751,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
             configured_dropout_probability=0.25,
         )
 
-        self.assertIsInstance(metrics, _AttentionDiagnosticMetrics)
+        self.assertIsInstance(metrics, AttentionDiagnosticMetrics)
         torch.testing.assert_close(metrics.query_norm_mean, torch.tensor(5.0))
         torch.testing.assert_close(metrics.key_norm_mean, torch.tensor(12.0))
         torch.testing.assert_close(metrics.value_norm_mean, torch.tensor(17.0))
@@ -810,7 +811,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
             torch.tensor([[[1.0], [3.0]]]),
         )
         exact_weights = torch.tensor([[[0.25, 0.75], [0.5, 0.5]]])
-        observation = _AttentionObservation(
+        observation = AttentionObservation(
             processor_inputs=processor_inputs,
             exact_attention_weights=exact_weights,
         )
@@ -839,7 +840,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
         )
 
         metrics = self.diagnostics().calculate(
-            _AttentionObservation(processor_inputs=processor_inputs),
+            AttentionObservation(processor_inputs=processor_inputs),
             num_heads=1,
             configured_dropout_probability=0.0,
         )
@@ -851,7 +852,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
 
     def test_invalid_weights_produce_no_per_head_metrics(self):
         metrics = self.diagnostics().calculate(
-            _AttentionObservation(exact_attention_weights=torch.ones(1, 1, 1)),
+            AttentionObservation(exact_attention_weights=torch.ones(1, 1, 1)),
             num_heads=0,
             configured_dropout_probability=0.0,
         )
@@ -871,7 +872,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
         )
 
         metrics = diagnostics.calculate(
-            _AttentionObservation(),
+            AttentionObservation(),
             num_heads=2,
             configured_dropout_probability=0.0,
         )
@@ -883,6 +884,258 @@ class TestAttentionDiagnostics(unittest.TestCase):
 
 
 class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
+    def test_forward_probe_without_module_hooks_creates_no_capture(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        inputs = self.attention_inputs()
+        observations = []
+        manager.attach(
+            "attention",
+            attention,
+            lambda: True,
+            lambda name, module, observation: observations.append(observation),
+        )
+
+        # A direct method call bypasses both PyTorch hooks.
+        attention.forward(inputs)
+        self.assertEqual(observations, [])
+        attention(inputs)
+        self.assertEqual(len(observations), 1)
+
+    def test_rejected_nested_call_preserves_outer_capture_with_replaced_inputs(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = (
+            build_attention_config(
+                SelfAttentionConfig,
+                batch_first_flag=True,
+                batch_size=1,
+                num_heads=1,
+                embedding_dim=4,
+                target_sequence_length=3,
+                source_sequence_length=3,
+            )
+            .build()
+            .eval()
+        )
+        inputs = torch.randn(1, 3, 4)
+        replacement = inputs + 2
+        expected = attention(replacement, replacement, replacement)[0]
+        original_signature = inspect.signature(attention.forward)
+        observations = []
+        manager.attach(
+            "attention",
+            attention,
+            lambda: True,
+            lambda name, module, observation: observations.append(observation),
+        )
+
+        def reject_inner(module, args):
+            raise RuntimeError("before inner capture")
+
+        def reenter(module, args):
+            with attention.register_forward_pre_hook(reject_inner, prepend=True):
+                with self.assertRaisesRegex(RuntimeError, "before inner capture"):
+                    attention(inputs, inputs, inputs)
+
+        def replace_inputs(module, args):
+            return (replacement, replacement, replacement)
+
+        with (
+            attention.register_forward_pre_hook(replace_inputs),
+            attention.projector.qkv_model.register_forward_pre_hook(reenter),
+        ):
+            result = attention(inputs, inputs, inputs)
+
+        torch.testing.assert_close(result[0], expected)
+        self.assertEqual(len(observations), 1)
+        torch.testing.assert_close(observations[0].restored_output, expected)
+        self.assertIsNotNone(observations[0].projected_inputs)
+        self.assertIsNotNone(observations[0].exact_attention_weights)
+        self.assertEqual(inspect.signature(attention.forward), original_signature)
+        manager.detach()
+        self.assertNotIn("forward", vars(attention))
+
+    def test_sparse_capture_records_weights_without_retaining_routing_or_loss(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = (
+            build_attention_config(
+                SparseTopKAttentionConfig,
+                batch_first_flag=True,
+                batch_size=2,
+                num_heads=2,
+                embedding_dim=4,
+                target_sequence_length=3,
+                source_sequence_length=3,
+                experts_top_k=2,
+                experts_num_experts=3,
+            )
+            .build()
+            .eval()
+        )
+        inputs = torch.randn(2, 3, 4, requires_grad=True)
+        expected = attention(inputs, inputs, inputs)
+        observations = []
+        manager.attach(
+            "attention",
+            attention,
+            lambda: True,
+            lambda name, module, observation: observations.append(observation),
+        )
+        observed = attention(inputs, inputs, inputs)
+
+        torch.testing.assert_close(observed, expected)
+        self.assertEqual(len(observations), 1)
+        capture = observations[0]
+        self.assertEqual(capture.exact_attention_weights.shape, (8, 3, 3))
+        self.assertFalse(capture.exact_attention_weights.requires_grad)
+        for captured in (capture.projected_inputs, capture.processor_inputs):
+            self.assertIsNone(captured.runtime_layout)
+            self.assertIsNone(captured.projection_state.routing)
+            self.assertIsNone(captured.projection_state.auxiliary_loss)
+            self.assertFalse(captured.query.requires_grad)
+
+    def test_earlier_pre_hook_failure_emits_no_observation_and_removes_hooks(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        observations = []
+        manager.attach(
+            "attention",
+            attention,
+            lambda: True,
+            lambda name, module, observation: observations.append(observation),
+        )
+
+        def fail_before_capture(module, inputs):
+            raise RuntimeError("before capture")
+
+        with attention.register_forward_pre_hook(fail_before_capture, prepend=True):
+            with self.assertRaisesRegex(RuntimeError, "before capture"):
+                attention(self.attention_inputs())
+        self.assertEqual(observations, [])
+        manager.detach()
+        self.assertFalse(attention._forward_hooks)
+        self.assertFalse(attention._forward_pre_hooks)
+
+    def test_skipped_nested_forward_preserves_outer_capture_and_cadence(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        outer = self.attention_inputs()
+        inner = replace(outer, query=outer.query * 2)
+        observations = []
+        sample_decisions = iter((True, False))
+
+        def reenter(*, attention_inputs):
+            if attention_inputs is outer:
+                attention(inner)
+            return attention_inputs.value
+
+        attention.processor.compute_attention = reenter
+        manager.attach(
+            "attention",
+            attention,
+            lambda: next(sample_decisions),
+            lambda name, module, observation: observations.append(observation),
+        )
+
+        attention(outer)
+        self.assertEqual(len(observations), 1)
+        torch.testing.assert_close(observations[0].processor_inputs.query, outer.query)
+        torch.testing.assert_close(observations[0].projected_inputs.query, outer.query)
+
+    def test_nested_forward_isolates_projection_and_output(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        outer = self.attention_inputs()
+        inner = replace(outer, query=outer.query * 2, value=outer.value + 3)
+        observations = []
+
+        def reenter(*, attention_inputs):
+            if attention_inputs is outer:
+                attention(inner)
+            return attention_inputs.value
+
+        attention.processor.compute_attention = reenter
+        manager.attach(
+            "attention",
+            attention,
+            lambda: True,
+            lambda name, module, observation: observations.append(observation),
+        )
+        attention(outer)
+
+        self.assertEqual(len(observations), 2)
+        for observation, expected in zip(observations, (inner, outer), strict=True):
+            torch.testing.assert_close(
+                observation.projected_inputs.query, expected.query
+            )
+            torch.testing.assert_close(
+                observation.processor_inputs.query, expected.query
+            )
+            torch.testing.assert_close(observation.restored_output, expected.value)
+
+    def test_aborted_forward_discards_partial_observation_and_allows_retry(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        failed_inputs = self.attention_inputs()
+        partial = []
+        recorded = []
+        project = AttentionDiagnosticsTracker.record_projected_inputs
+
+        def remember_capture(tracker, inputs):
+            project(tracker, inputs)
+            partial.append(weakref.ref(tracker.observation))
+
+        def fail_once(*, attention_inputs):
+            if attention_inputs is failed_inputs:
+                raise RuntimeError("processing failed")
+            return attention_inputs.value
+
+        attention.processor.compute_attention = fail_once
+        with patch.object(
+            AttentionDiagnosticsTracker, "record_projected_inputs", remember_capture
+        ):
+            manager.attach(
+                "attention",
+                attention,
+                lambda: True,
+                lambda name, module, observation: recorded.append(observation),
+            )
+            with self.assertRaisesRegex(RuntimeError, "processing failed"):
+                attention(failed_inputs)
+            self.assertEqual(recorded, [])
+            self.assertIsNone(partial[0]())
+            attention(self.attention_inputs())
+            self.assertEqual(len(recorded), 1)
+
+    def test_skipped_forward_releases_the_previous_observation(self):
+        manager = AttentionDiagnosticsTrackerManager()
+        self.addCleanup(manager.detach)
+        attention = InstrumentedAttention()
+        observations = []
+        capture = True
+        manager.attach(
+            "attention",
+            attention,
+            lambda: capture,
+            lambda name, module, observation: observations.append(
+                weakref.ref(observation)
+            ),
+        )
+
+        attention(self.attention_inputs())
+        capture = False
+        attention(self.attention_inputs())
+
+        self.assertEqual(len(observations), 1)
+        self.assertIsNone(observations[0]())
+
     def attention_inputs(self) -> MultiHeadAttentionInputs:
         return MultiHeadAttentionInputs(
             query=torch.tensor([[[1.0, 0.0], [0.0, 2.0]]]),
@@ -896,7 +1149,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
         original_projection = attention.projector.compute_qkv_projections
         original_attention = attention.processor.compute_attention
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
         attention_mask = torch.tensor([[0.0, -2.0], [1.0, 0.0]])
 
         manager.attach(
@@ -910,7 +1163,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
         attention(self.attention_inputs(), attention_mask)
 
         self.assertEqual(manager.module_names, ("attention",))
-        self.assertEqual(manager.hook_count, 1)
+        self.assertEqual(manager.hook_count, 2)
         self.assertEqual(len(observations), 1)
         module_name, observed_module, observation = observations[0]
         self.assertEqual(module_name, "attention")
@@ -942,8 +1195,8 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
     def test_manager_captures_exact_weights_through_selected_variant_adapter(self):
         method_name = "_compute_masked_attention_weights"
         monitor_adapters = (
-            _SelfAttentionMonitorAdapter(),
-            _MixtureOfAttentionHeadsMonitorAdapter(),
+            ExactAttentionMonitorAdapter(),
+            MixtureAttentionMonitorAdapter(),
         )
         private_weights = torch.tensor([[[0.2, 0.8]]])
 
@@ -958,7 +1211,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
                 )
                 original_private_method = getattr(attention.processor, method_name)
                 observations = []
-                manager = _AttentionDiagnosticsTrackerManager()
+                manager = AttentionDiagnosticsTrackerManager()
 
                 manager.attach(
                     "attention",
@@ -999,7 +1252,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
             returned_weights=returned_weights,
         )
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
 
         manager.attach(
             "attention",
@@ -1018,7 +1271,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
     def test_manager_skips_capture_outside_cadence(self):
         attention = InstrumentedAttention(returned_weights=torch.ones(1, 1, 1))
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
 
         manager.attach(
             "attention",
@@ -1031,16 +1284,12 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
         attention(self.attention_inputs())
 
         self.assertEqual(observations, [])
-        self.assertEqual(
-            manager.tracker_for(attention).latest_observation,
-            _AttentionObservation(),
-        )
         manager.detach()
 
     def test_manager_supports_modules_without_projector_or_processor(self):
         attention = torch.nn.Identity()
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
         output = torch.ones(2, requires_grad=True)
 
         manager.attach(
@@ -1051,12 +1300,9 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
                 (name, module, observation)
             ),
         )
-        manager.tracker_for(attention).record_exact_attention_weights(
-            torch.ones(1, 1, 1)
-        )
         attention(output)
 
-        self.assertEqual(manager.hook_count, 1)
+        self.assertEqual(manager.hook_count, 2)
         self.assertEqual(manager.subscription_count, 0)
         self.assertFalse(observations[0][2].restored_output.requires_grad)
         self.assertIsNone(observations[0][2].exact_attention_weights)
@@ -1075,7 +1321,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
                     include_mask=include_mask,
                 )
                 observations = []
-                manager = _AttentionDiagnosticsTrackerManager()
+                manager = AttentionDiagnosticsTrackerManager()
 
                 def record_observation(
                     _name,
@@ -1115,7 +1361,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
         attention = InstrumentedAttention(returned_weights=None)
         original_projection = attention.projector.compute_qkv_projections
         original_attention = attention.processor.compute_attention
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
 
         with self.assertRaisesRegex(
             AttributeError,
@@ -1146,7 +1392,7 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
         )
         failing_original_attention = failing_attention.processor.compute_attention
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
         manager.attach(
             "first",
             first_attention,
@@ -1188,15 +1434,13 @@ class TestAttentionDiagnosticsTrackerManager(unittest.TestCase):
     def test_processor_starts_observation_when_projector_is_absent(self):
         attention = ProcessorOnlyAttention()
         observations = []
-        manager = _AttentionDiagnosticsTrackerManager()
+        manager = AttentionDiagnosticsTrackerManager()
         manager.attach(
             "attention",
             attention,
             lambda: True,
             lambda name, module, observation: observations.append(observation),
         )
-        tracker = manager.tracker_for(attention)
-        tracker.record_exact_attention_weights(torch.ones(1, 1, 1))
 
         attention(self.attention_inputs())
 
@@ -1547,7 +1791,7 @@ class TestAttentionMonitorCallback(unittest.TestCase):
     def test_optional_metrics_are_logged_only_when_present(self):
         callback = AttentionMonitorCallback()
         module = CaptureLightningModule()
-        present_metrics = _AttentionDiagnosticMetrics(
+        present_metrics = AttentionDiagnosticMetrics(
             query_norm_mean=torch.tensor(1.0),
             key_norm_mean=torch.tensor(2.0),
             value_norm_mean=torch.tensor(3.0),
@@ -1597,7 +1841,7 @@ class TestAttentionMonitorCallback(unittest.TestCase):
         )
 
         module.logged.clear()
-        absent_metrics = _AttentionDiagnosticMetrics(
+        absent_metrics = AttentionDiagnosticMetrics(
             query_norm_mean=None,
             key_norm_mean=None,
             value_norm_mean=None,
@@ -2024,6 +2268,8 @@ class TestAttentionMonitorCallback(unittest.TestCase):
         self.assertEqual(callback._entropy_history, {})
         self.assertEqual(callback._max_probability_history, {})
         for attention, expected_methods in original_methods.items():
+            self.assertFalse(attention._forward_pre_hooks)
+            self.assertFalse(attention._forward_hooks)
             self.assertTrue(
                 same_bound_method(
                     attention.projector.compute_qkv_projections,

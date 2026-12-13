@@ -22,7 +22,9 @@ from emperor.embedding.absolute import (
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -266,6 +268,8 @@ class TransformerFeedForwardOptions:
 class ExpertOptions:
     use_kv_expert_models_flag: bool | None = None
     num_experts: int = 4
+    expert_option: type[MixtureOfExpertsConfig] = SparseTopKMixtureOfExpertsConfig
+    slots_per_expert: int = 4
     top_k: int = 2
     dropped_token_behavior: DroppedTokenOptions = DroppedTokenOptions.ZEROS
     compute_expert_mixture_flag: bool = True
@@ -535,4 +539,6 @@ class PresetValues(TypedDict, total=False):
     stack_halting_flag: bool
     stack_residual_connection_option: type[ResidualConfig] | None
     switch_loss_weight: float
+    expert_option: type[MixtureOfExpertsConfig]
+    slots_per_expert: int
     top_k: int

@@ -139,8 +139,6 @@ def _cross_attention(
         zero_attention_flag=options.zero_attention_flag,
         causal_attention_mask_flag=False,
         add_key_value_bias_flag=options.add_key_value_bias_flag,
-        average_attention_weights_flag=True,
-        return_attention_weights_flag=False,
         batch_first_flag=True,
         projection_model_config=projection_model_config,
         relative_positional_embedding_config=None,

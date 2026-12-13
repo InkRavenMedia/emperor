@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch import nn
 
-from emperor.attention import MixtureOfAttentionHeadsConfig, SelfAttentionConfig
+from emperor.attention import SelfAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MatrixWeightsMixtureConfig,
@@ -16,7 +16,7 @@ from emperor.datasets.image.classification import (
     MixedImageClassification,
     Mnist,
 )
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
     NeuronClusterMonitorCallback,
@@ -58,14 +58,14 @@ def counts(trace):
     return [coords[:, 0, 0].tolist() for coords in rounds]
 
 
-def test_attention_head_experts_flag_selects_independent_adaptive_projections():
-    expert_attention = MixtureOfAttentionHeadsConfig().registry_owner()
+def test_self_attention_selects_independent_adaptive_projections():
+    expert_attention = SparseTopKAttentionConfig().registry_owner()
     self_attention = SelfAttentionConfig().registry_owner()
     assert any(isinstance(layer, expert_attention) for layer in model().modules())
     options = cli_values(
         PACKAGE,
         """
-        --attention-head-experts-flag false --soft-moe-flag true
+        --attention-option SelfAttentionConfig --expert-option SoftMixtureOfExpertsConfig
         --weight-option-flag true --weight-option MatrixWeightsMixtureConfig
         --weight-mixture-num-experts 48
         --attn-source-memory-flag true --attn-source-memory-chunk-size 2
@@ -82,7 +82,7 @@ def test_attention_head_experts_flag_selects_independent_adaptive_projections():
     assert attention.cfg.num_heads == 4
     assert attention.cfg.source_memory_flag is True
     assert any(
-        isinstance(getattr(layer, "soft_moe_config", None), SoftMoEConfig)
+        isinstance(getattr(layer, "cfg", None), SoftMixtureOfExpertsConfig)
         for layer in classifier.modules()
     )
 
@@ -117,7 +117,7 @@ def test_mixed_image_cli_builds_adaptive_cluster_routers():
         PACKAGE,
         """
         --cluster-flag true --image-patch-size 16 --stack-num-layers 1 --num-experts 3
-        --attention-soft-moe-flag true --soft-moe-flag true
+        --attention-option SoftMixtureAttentionConfig --expert-option SoftMixtureOfExpertsConfig
         --attn-chunk-size 3 --attn-grouping-input-order SEQUENCE_FIRST
         --attn-grouping-method SumGroupingConfig --attn-grouping-scope SEQUENCE
         --attn-grouping-sequence-length 12

@@ -11,14 +11,20 @@ import torch.nn.functional as F
 from emperor.attention._runtime import MultiHeadAttentionInputs
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Literal
 
     from torch import Tensor
     from torch.nn import Module
 
+    # PyTorch binds this operator dynamically. Only its whole-tensor form is used.
+    vector_norm: Callable[[Tensor], Tensor]
+else:
+    from torch.linalg import vector_norm
+
 
 @dataclass
-class _AttentionObservation:
+class AttentionObservation:
     projected_inputs: MultiHeadAttentionInputs | None = None
     processor_inputs: MultiHeadAttentionInputs | None = None
     raw_attention_logits: Tensor | None = None
@@ -29,7 +35,7 @@ class _AttentionObservation:
 
 
 @dataclass(frozen=True)
-class _AttentionDiagnosticMetrics:
+class AttentionDiagnosticMetrics:
     query_norm_mean: Tensor | None
     key_norm_mean: Tensor | None
     value_norm_mean: Tensor | None
@@ -47,7 +53,7 @@ class _AttentionDiagnosticMetrics:
     pre_dropout_per_head_max_probability: Tensor | None = None
 
 
-class _AttentionMonitorAdapter:
+class AttentionMonitorAdapter:
     """Capture and canonicalize standard attention weights."""
 
     @property
@@ -82,8 +88,8 @@ class _AttentionMonitorAdapter:
         return None
 
 
-class _SelfAttentionMonitorAdapter(_AttentionMonitorAdapter):
-    """Describe Self exact-weight capture and standard canonicalization."""
+class ExactAttentionMonitorAdapter(AttentionMonitorAdapter):
+    """Observe the three score stages exposed by masked attention processors."""
 
     @property
     def raw_attention_logit_method_name(self) -> str:
@@ -98,51 +104,49 @@ class _SelfAttentionMonitorAdapter(_AttentionMonitorAdapter):
         return "_compute_masked_attention_weights"
 
 
-_DEFAULT_ATTENTION_MONITOR_ADAPTER = _AttentionMonitorAdapter()
-_SELF_ATTENTION_MONITOR_ADAPTER = _SelfAttentionMonitorAdapter()
+_DEFAULT_ATTENTION_MONITOR_ADAPTER = AttentionMonitorAdapter()
+_EXACT_ATTENTION_MONITOR_ADAPTER = ExactAttentionMonitorAdapter()
 
 
-def _resolve_attention_monitor_adapter(
+def resolve_attention_monitor_adapter(
     attention_module: Module,
-) -> _AttentionMonitorAdapter:
+) -> AttentionMonitorAdapter:
+    from emperor.attention._ops.processing import MaskedAttentionProcessor
     from emperor.attention._variants.mixture.processing import (
         MixtureOfAttentionHeadsProcessor,
-    )
-    from emperor.attention._variants.self_attention.processing import (
-        SelfAttentionProcessor,
     )
 
     processor = getattr(attention_module, "processor", None)
     if isinstance(processor, MixtureOfAttentionHeadsProcessor):
         from emperor.attention._variants.mixture.monitoring import (
-            _MixtureOfAttentionHeadsMonitorAdapter,
+            MixtureAttentionMonitorAdapter,
         )
 
-        return _MixtureOfAttentionHeadsMonitorAdapter()
-    if isinstance(processor, SelfAttentionProcessor):
-        return _SELF_ATTENTION_MONITOR_ADAPTER
+        return MixtureAttentionMonitorAdapter()
+    if isinstance(processor, MaskedAttentionProcessor):
+        return _EXACT_ATTENTION_MONITOR_ADAPTER
     return _DEFAULT_ATTENTION_MONITOR_ADAPTER
 
 
-class _AttentionDiagnostics:
+class AttentionDiagnostics:
     """Calculate attention diagnostics without Lightning or emission concerns."""
 
     DEAD_HEAD_ENTROPY_FLOOR = 1e-6
 
     def __init__(
         self,
-        monitor_adapter: _AttentionMonitorAdapter | None = None,
+        monitor_adapter: AttentionMonitorAdapter | None = None,
     ) -> None:
         self._monitor_adapter = monitor_adapter or _DEFAULT_ATTENTION_MONITOR_ADAPTER
 
     def calculate(
         self,
-        observation: _AttentionObservation,
+        observation: AttentionObservation,
         *,
         num_heads: int,
         configured_dropout_probability: float,
-        monitor_adapter: _AttentionMonitorAdapter | None = None,
-    ) -> _AttentionDiagnosticMetrics:
+        monitor_adapter: AttentionMonitorAdapter | None = None,
+    ) -> AttentionDiagnosticMetrics:
         projected_inputs = observation.projected_inputs
         processor_inputs = observation.processor_inputs
         exact_weights = observation.exact_attention_weights
@@ -169,7 +173,7 @@ class _AttentionDiagnostics:
         raw_logit_mean, raw_logit_std = self.finite_tensor_statistics(
             observation.raw_attention_logits
         )
-        return _AttentionDiagnosticMetrics(
+        return AttentionDiagnosticMetrics(
             query_norm_mean=self.__projection_norm(projected_inputs, "query"),
             key_norm_mean=self.__projection_norm(projected_inputs, "key"),
             value_norm_mean=self.__projection_norm(projected_inputs, "value"),
@@ -252,7 +256,7 @@ class _AttentionDiagnostics:
         self,
         attention_weights: Tensor | None,
         num_heads: int,
-        monitor_adapter: _AttentionMonitorAdapter | None = None,
+        monitor_adapter: AttentionMonitorAdapter | None = None,
     ) -> tuple[Tensor | None, Tensor | None]:
         if attention_weights is None:
             return None, None
@@ -301,7 +305,7 @@ class _AttentionDiagnostics:
     @staticmethod
     def __output_norm(restored_output: Tensor | None) -> Tensor | None:
         return (
-            restored_output.detach().float().norm()
+            vector_norm(restored_output.detach().float())
             if restored_output is not None
             else None
         )

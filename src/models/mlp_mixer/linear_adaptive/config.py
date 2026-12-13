@@ -55,7 +55,7 @@ from emperor.embedding.absolute import (  # noqa: F401
     TextLearnedPositionalEmbeddingConfig,
     TextSinusoidalPositionalEmbeddingConfig,
 )
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import (
     HaltingConfig,
     HaltingHiddenStateModeOptions,
@@ -499,7 +499,9 @@ PATCH_BIAS_FLAG: Annotated[bool, _image_patch] = True
 _token_mixer_stack = _mlp_mixer.child("Token Mixer Stack Options")
 # - STACK_ACTIVATION and STACK_BIAS_FLAG supply inherited branch defaults.
 # Temporary memory tokens mixed alongside the original token positions.
-TOKEN_MIXER_SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _token_mixer_stack] = None
+TOKEN_MIXER_SOFT_MOE_CONFIG: Annotated[
+    SoftMixtureOfExpertsConfig | None, _token_mixer_stack
+] = None
 TOKEN_MIXER_SOURCE_MEMORY_FLAG: Annotated[bool, _token_mixer_stack] = False
 TOKEN_MIXER_SOURCE_MEMORY_OPTION: Annotated[
     type[DynamicMemoryConfig], _token_mixer_stack
@@ -542,7 +544,9 @@ TOKEN_MIXER_BIAS_FLAG: Annotated[bool, _token_mixer_stack] = STACK_BIAS_FLAG
 
 _channel_mixer_stack = _mlp_mixer.child("Channel Mixer Stack Options")
 # - STACK_ACTIVATION and STACK_BIAS_FLAG supply inherited branch defaults.
-SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _channel_mixer_stack] = None
+SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _channel_mixer_stack] = (
+    None
+)
 CHANNEL_MIXER_STACK_HIDDEN_DIM: Annotated[int, _channel_mixer_stack] = 128
 CHANNEL_MIXER_NUM_LAYERS: Annotated[int, _channel_mixer_stack] = 2
 CHANNEL_MIXER_STACK_ACTIVATION: Annotated[ActivationOptions, _channel_mixer_stack] = (

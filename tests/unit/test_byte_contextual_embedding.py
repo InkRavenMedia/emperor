@@ -22,10 +22,13 @@ from emperor.embedding.contextual._encoding import Utf8BitEncoder
 from emperor.embedding.contextual._validation import CausalPrefixKernelValidator
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -98,18 +101,15 @@ def _moe_config(
     compute_mixture: bool = True,
     auxiliary_loss_weight: float = 0.1,
     adaptive: bool = True,
-) -> MixtureOfExpertsConfig:
+) -> TokenMixtureOfExpertsConfig:
     router_output_dim = num_experts
     router_stack = _linear_stack(hidden_dim=max(input_dim, router_output_dim))
     router_stack.input_dim = input_dim
     router_stack.output_dim = router_output_dim
-    return MixtureOfExpertsConfig(
+    common = dict(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=top_k,
         num_experts=num_experts,
-        capacity_factor=capacity_factor,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=compute_mixture,
         weighted_parameters_flag=weighted_parameters,
         weighting_position_option=weighting_position,
@@ -138,6 +138,14 @@ def _moe_config(
             num_layers=2,
             adaptive=adaptive,
         ),
+    )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        top_k=top_k,
+        capacity_factor=capacity_factor,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
+        **common,
     )
 
 
@@ -281,6 +289,26 @@ class Utf8BitEncoderTests(unittest.TestCase):
 
 
 class ContextualConfigurationTests(unittest.TestCase):
+    def test_contextual_mixtures_require_token_experts(self):
+        for field in ("byte_moe_config", "context_moe_config"):
+            with self.subTest(field=field):
+                config = replace(
+                    contextual_config(), **{field: SoftMixtureOfExpertsConfig()}
+                )
+                with self.assertRaisesRegex(
+                    TypeError, field + " must be TokenMixtureOfExpertsConfig"
+                ):
+                    config.build()
+
+    def test_dense_contextual_mixtures_need_no_capacity_controls(self):
+        config = contextual_config(num_experts=3, top_k=3)
+        for template in (config.byte_moe_config, config.context_moe_config):
+            template.sampler_config.coefficient_of_variation_loss_weight = 0.0
+        model = config.build()
+        for mixture in (model.byte_moe, model.context_moe):
+            self.assertIsInstance(mixture.cfg, DenseMixtureOfExpertsConfig)
+            self.assertEqual(mixture.top_k, 3)
+
     def assert_build_error(
         self,
         config,
@@ -516,7 +544,7 @@ class ContextualConfigurationTests(unittest.TestCase):
             (
                 replace(base, byte_moe_config=object()),
                 TypeError,
-                "byte_moe_config must be MixtureOfExpertsConfig, got object",
+                "byte_moe_config must be TokenMixtureOfExpertsConfig, got object",
             ),
             (
                 replace(base, positional_embedding_config=object()),
@@ -532,7 +560,7 @@ class ContextualConfigurationTests(unittest.TestCase):
             (
                 replace(base, context_moe_config=object()),
                 TypeError,
-                "context_moe_config must be MixtureOfExpertsConfig, got object",
+                "context_moe_config must be TokenMixtureOfExpertsConfig, got object",
             ),
             (
                 replace(

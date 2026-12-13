@@ -4,19 +4,19 @@ from types import SimpleNamespace
 import torch
 
 from emperor.attention._monitoring.diagnostics import (
-    _AttentionDiagnostics,
-    _AttentionMonitorAdapter,
-    _AttentionObservation,
+    AttentionDiagnostics,
+    AttentionMonitorAdapter,
+    AttentionObservation,
 )
 from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
 class TestAttentionDiagnosticsFastContracts(unittest.TestCase):
-    def diagnostics(self) -> _AttentionDiagnostics:
-        return _AttentionDiagnostics()
+    def diagnostics(self) -> AttentionDiagnostics:
+        return AttentionDiagnostics()
 
     def test_rank_four_weights_never_use_the_flattened_rank_three_path(self):
-        adapter = _AttentionMonitorAdapter()
+        adapter = AttentionMonitorAdapter()
 
         canonical = adapter.canonicalize(
             torch.ones(4, 3, 1, 2),
@@ -41,7 +41,7 @@ class TestAttentionDiagnosticsFastContracts(unittest.TestCase):
         diagnostics.mask_coverage = lambda _mask: torch.zeros(())
 
         metrics = diagnostics.calculate(
-            _AttentionObservation(
+            AttentionObservation(
                 processor_inputs=processor_inputs,
             ),
             num_heads=1,
@@ -98,7 +98,7 @@ class TestAttentionDiagnosticsFastContracts(unittest.TestCase):
             key=object(),
             value=object(),
         )
-        projection_norm = _AttentionDiagnostics._AttentionDiagnostics__projection_norm
+        projection_norm = AttentionDiagnostics._AttentionDiagnostics__projection_norm
 
         actual = projection_norm(projected_inputs, "query")
 

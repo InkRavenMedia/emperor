@@ -251,7 +251,10 @@ class ParametricLayerValidator(ValidatorBase):
 
     @staticmethod
     def _validate_generator_routing(model: "ParametricLayer") -> None:
-        from emperor.experts import MixtureOfExpertsConfig, RoutingInitializationMode
+        from emperor.experts import (
+            RoutingInitializationMode,
+            TokenMixtureOfExpertsConfig,
+        )
 
         generator_mixtures = (
             ("weight_mixture_config", model.weight_mixture_config),
@@ -264,9 +267,9 @@ class ParametricLayerValidator(ValidatorBase):
             ):
                 continue
             generator_config = mixture_config.generator_config
-            if not isinstance(generator_config, MixtureOfExpertsConfig):
+            if not isinstance(generator_config, TokenMixtureOfExpertsConfig):
                 raise TypeError(
-                    "generator_config must be a MixtureOfExpertsConfig for "
+                    "generator_config must be a TokenMixtureOfExpertsConfig for "
                     "generator mixtures, "
                     f"got {type(generator_config).__name__}."
                 )

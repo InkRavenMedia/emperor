@@ -2,7 +2,8 @@
 
 from typing import TYPE_CHECKING
 
-from emperor.layers._layer.validation import LayerValidator
+from emperor.experts._token import TokenMixtureOfExperts
+from emperor.layers import Layer
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -10,7 +11,7 @@ if TYPE_CHECKING:
     from emperor.experts._layers.layer import MixtureOfExpertsLayer
 
 
-class MixtureOfExpertsLayerValidator(LayerValidator):
+class MixtureOfExpertsLayerValidator(Layer.VALIDATOR):
     """Validate the row count promised by the configured routing mode."""
 
     @staticmethod
@@ -19,7 +20,12 @@ class MixtureOfExpertsLayerValidator(LayerValidator):
         main_model_input: "Tensor",
         output: "Tensor",
     ) -> None:
-        if not layer.model.compute_expert_mixture_flag and layer.model.top_k != 1:
+        model = layer.model
+        if (
+            isinstance(model, TokenMixtureOfExperts)
+            and not model.compute_expert_mixture_flag
+            and model.top_k != 1
+        ):
             return
         expected_rows = main_model_input.size(0)
         if output.dim() == 0 or output.size(0) != expected_rows:

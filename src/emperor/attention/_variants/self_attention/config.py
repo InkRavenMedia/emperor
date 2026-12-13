@@ -14,6 +14,12 @@ class SelfAttentionProjectionStrategy(BaseOptions):
 
 @dataclass
 class SelfAttentionConfig(MultiHeadAttentionConfig):
+    average_attention_weights_flag: bool | None = optional_field(
+        "If True, average the returned attention weights across heads."
+    )
+    return_attention_weights_flag: bool | None = optional_field(
+        "If True, return the attention weights alongside the attention output."
+    )
     projection_strategy: SelfAttentionProjectionStrategy | None = optional_field(
         "Whether Q/K/V use one fused model, a Q model plus a fused K/V model, "
         "or three separate models."

@@ -1,16 +1,14 @@
 """Select sequence-aware Soft MoE while retaining configured feed-forward experts."""
 
 from copy import deepcopy
+from dataclasses import replace
 
 from emperor.config import ConfigBase
 from emperor.experts import (
-    DroppedTokenOptions,
-    ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
-    RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -22,36 +20,39 @@ from emperor.layers import (
 
 def build_soft_moe_stack(
     stack_config: ConfigBase,
-    soft_moe_config: SoftMoEConfig | None,
+    soft_moe_config: SoftMixtureOfExpertsConfig | None,
     hidden_dim: int,
 ) -> ConfigBase:
     if soft_moe_config is None:
         return stack_config
-    if not isinstance(soft_moe_config, SoftMoEConfig):
-        raise TypeError("Feed-forward soft_moe_config must be a SoftMoEConfig.")
-    model_config = _build_mixture_model_config(
-        stack_config, soft_moe_config, hidden_dim
-    )
-    mixture_config = model_config.stack_config.layer_config.layer_model_config
-    _configure_soft_routing(model_config, mixture_config, soft_moe_config)
-    return model_config
+    if not isinstance(soft_moe_config, SoftMixtureOfExpertsConfig):
+        raise TypeError(
+            "Feed-forward soft_moe_config must be a SoftMixtureOfExpertsConfig."
+        )
+    return _build_mixture_model_config(stack_config, soft_moe_config, hidden_dim)
 
 
 def _build_mixture_model_config(
-    stack_config: ConfigBase, soft_moe_config: SoftMoEConfig, hidden_dim: int
+    stack_config: ConfigBase,
+    soft_moe_config: SoftMixtureOfExpertsConfig,
+    hidden_dim: int,
 ) -> MixtureOfExpertsModelConfig:
     if isinstance(stack_config, MixtureOfExpertsModelConfig):
-        return deepcopy(stack_config)
+        model = deepcopy(stack_config)
+        layer = model.stack_config.layer_config
+        layer.layer_model_config = _bind_soft_template(
+            soft_moe_config, layer.layer_model_config
+        )
+        return model
     if not isinstance(stack_config, LayerStackConfig):
         raise ValueError(
             "Soft MoE requires a direct feed-forward stack without recurrent wrappers."
         )
-    expert_stack_config = deepcopy(stack_config)
-    mixture_config = MixtureOfExpertsConfig(
+    mixture_config = replace(
+        deepcopy(soft_moe_config),
         input_dim=hidden_dim,
         output_dim=hidden_dim,
-        num_experts=soft_moe_config.num_experts,
-        expert_model_config=expert_stack_config,
+        expert_model_config=deepcopy(stack_config),
     )
     outer_stack_config = _build_outer_mixture_stack(mixture_config, hidden_dim)
     return MixtureOfExpertsModelConfig(
@@ -79,47 +80,16 @@ def _build_outer_mixture_stack(
     )
 
 
-def _configure_soft_routing(
-    model_config: MixtureOfExpertsModelConfig,
-    mixture_config: MixtureOfExpertsConfig,
-    soft_moe_config: SoftMoEConfig,
-) -> None:
-    _configure_soft_expert_routing(mixture_config, soft_moe_config)
-    model_config.top_k = mixture_config.num_experts
-    model_config.routing_initialization_mode = RoutingInitializationMode.LAYER
-    model_config.sampler_config = None
-
-
-def _configure_soft_expert_routing(
-    mixture_config: MixtureOfExpertsConfig, soft_moe_config: SoftMoEConfig
-) -> None:
-    if soft_moe_config.num_experts is not None:
-        mixture_config.num_experts = soft_moe_config.num_experts
-    expert_count = mixture_config.num_experts
-    if type(expert_count) is not int or expert_count <= 0:
-        raise ValueError("Soft MoE requires a positive num_experts.")
-    mixture_config.top_k = expert_count
-    mixture_config.capacity_factor = 0.0
-    mixture_config.dropped_token_behavior = DroppedTokenOptions.ZEROS
-    mixture_config.compute_expert_mixture_flag = True
-    mixture_config.weighted_parameters_flag = True
-    mixture_config.weighting_position_option = (
-        ExpertWeightingPositionOptions.AFTER_EXPERTS
+def _bind_soft_template(
+    template: SoftMixtureOfExpertsConfig, experts: MixtureOfExpertsConfig
+) -> SoftMixtureOfExpertsConfig:
+    """Use the component's expert body while keeping the slot scorer independent."""
+    return replace(
+        deepcopy(template),
+        input_dim=experts.input_dim,
+        output_dim=experts.output_dim,
+        num_experts=experts.num_experts
+        if template.num_experts is None
+        else template.num_experts,
+        expert_model_config=experts.expert_model_config,
     )
-    mixture_config.routing_initialization_mode = RoutingInitializationMode.LAYER
-    mixture_config.sampler_config = None
-    mixture_config.soft_moe_config = deepcopy(soft_moe_config)
-
-
-def build_soft_moe_attention_experts(
-    experts_config: MixtureOfExpertsConfig,
-    attention_soft_moe_config: SoftMoEConfig | None,
-) -> MixtureOfExpertsConfig:
-    """Select independent attention routing without changing feed-forward experts."""
-    if attention_soft_moe_config is None:
-        return experts_config
-    if not isinstance(attention_soft_moe_config, SoftMoEConfig):
-        raise TypeError("attention_soft_moe_config must be a SoftMoEConfig.")
-    soft_experts_config = deepcopy(experts_config)
-    _configure_soft_expert_routing(soft_experts_config, attention_soft_moe_config)
-    return soft_experts_config

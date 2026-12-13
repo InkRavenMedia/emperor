@@ -3,14 +3,12 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from emperor.attention._memory.config import (
-    AttentionSourceMemoryConfig as AttentionSourceMemoryConfig,
-)
 from emperor.config import ConfigBase, optional_field
 
 if TYPE_CHECKING:
-    from torch.types import _dtype as DType
+    from torch import dtype as DType
 
+    from emperor.attention._memory.config import AttentionSourceMemoryConfig
     from emperor.embedding.relative import RelativePositionalEmbeddingConfig
     from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 
@@ -56,16 +54,10 @@ class MultiHeadAttentionConfig(ConfigBase):
     add_key_value_bias_flag: bool | None = optional_field(
         "If True, add learnable bias vectors to the key and value projections."
     )
-    average_attention_weights_flag: bool | None = optional_field(
-        "If True, average the returned attention weights across heads."
-    )
-    return_attention_weights_flag: bool | None = optional_field(
-        "If True, return the attention weights alongside the attention output."
-    )
     batch_first_flag: bool | None = optional_field(
         "Explicit input layout for batched tensors. True selects [batch, sequence, "
-        "embedding], False selects [sequence, batch, embedding], and None preserves "
-        "legacy configured-batch-size detection."
+        "embedding], False selects [sequence, batch, embedding], and None requires "
+        "an enclosing recurrent layout for batched inputs."
     )
     projection_model_config: "LayerStackConfig | RecurrentCompositionConfig | None" = (
         optional_field(
@@ -80,6 +72,6 @@ class MultiHeadAttentionConfig(ConfigBase):
         "Enable temporary chunk-generated memory sources appended to keys and values. "
         "Requires source_memory_config with chunk_size grouping."
     )
-    source_memory_config: AttentionSourceMemoryConfig | None = optional_field(
+    source_memory_config: "AttentionSourceMemoryConfig | None" = optional_field(
         "Memory generator and chunk grouping configuration; required when source_memory_flag is enabled."
     )

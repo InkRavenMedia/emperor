@@ -4,6 +4,7 @@ from typing import TypedDict
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
 )
 from emperor.halting import (
@@ -155,6 +156,8 @@ def resolve_experts_controller_stack_options(
 
 @dataclass(frozen=True, slots=True)
 class ExpertsMixtureOptions:
+    expert_option: type[MixtureOfExpertsConfig]
+    slots_per_expert: int
     top_k: int
     num_experts: int
     capacity_factor: float
@@ -337,5 +340,7 @@ class PresetValues(TypedDict, total=False):
     stack_gate_flag: bool
     stack_halting_flag: bool
     stack_residual_connection_option: type[ResidualConfig] | None
+    expert_option: type[MixtureOfExpertsConfig]
+    slots_per_expert: int
     top_k: int
     weighting_position_option: ExpertWeightingPositionOptions

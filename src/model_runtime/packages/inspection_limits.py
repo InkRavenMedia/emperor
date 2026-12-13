@@ -198,7 +198,7 @@ class InspectionConstructionLimits:
     The defaults cover the shared Runtime Defaults vocabulary. A package with
     different safe operating bounds can supply ``field_maximums`` without
     teaching an Adapter about that package's identity.
-    A matrix-bank estimate flag selects the architecture whose adaptive banks
+    A field and matching value select the architecture whose adaptive banks
     are budgeted separately from expert copies.
     """
 
@@ -215,8 +215,7 @@ class InspectionConstructionLimits:
         default_factory=dict[str, int | float]
     )
     field_product_limits: tuple[InspectionFieldProductLimit, ...] = ()
-    matrix_bank_estimate_when_false: str | None = None
-    matrix_bank_estimate_when_true: str | None = None
+    matrix_bank_estimate_when: tuple[str, bool | type[object]] | None = None
 
     def __post_init__(self) -> None:
         _validate_positive_integer_limits(
@@ -240,19 +239,12 @@ class InspectionConstructionLimits:
                 object.__getattribute__(self, "field_product_limits")
             ),
         )
-        if self.matrix_bank_estimate_when_false and self.matrix_bank_estimate_when_true:
-            raise ValueError("Inspection matrix-bank estimate accepts one flag.")
-        for field_name in (
-            "matrix_bank_estimate_when_false",
-            "matrix_bank_estimate_when_true",
-        ):
-            object.__setattr__(
-                self,
-                field_name,
-                _normalized_runtime_flag(
-                    getattr(self, field_name), "matrix-bank estimate"
-                ),
-            )
+        if self.matrix_bank_estimate_when is not None:
+            key, value = self.matrix_bank_estimate_when
+            normalized = _normalized_runtime_flag(key, "matrix-bank estimate")
+            if normalized is None:
+                raise ValueError("Matrix-bank estimates require a configuration field.")
+            object.__setattr__(self, "matrix_bank_estimate_when", (normalized, value))
 
     def maximum_for(self, config_key: str) -> int | float | None:
         """Return the explicit construction bound for one Runtime Defaults field."""

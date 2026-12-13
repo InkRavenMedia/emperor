@@ -234,21 +234,23 @@ class TransformerValidator(ValidatorBase):
     def _validate_encoder_attention_config(attention_config) -> None:
         from emperor.attention import (
             MixerAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
             SelfAttentionConfig,
+            SoftMixtureAttentionConfig,
+            SparseTopKAttentionConfig,
         )
 
         if not isinstance(
             attention_config,
             (
                 SelfAttentionConfig,
-                MixtureOfAttentionHeadsConfig,
+                SparseTopKAttentionConfig,
+                SoftMixtureAttentionConfig,
                 MixerAttentionConfig,
             ),
         ):
             raise TypeError(
                 "attention_config must be a SelfAttentionConfig, "
-                "MixtureOfAttentionHeadsConfig, or MixerAttentionConfig, got "
+                "SparseTopKAttentionConfig, SoftMixtureAttentionConfig, or MixerAttentionConfig, got "
                 f"{type(attention_config).__name__}."
             )
 
@@ -256,21 +258,23 @@ class TransformerValidator(ValidatorBase):
     def _validate_decoder_self_attention_config(attention_config) -> None:
         from emperor.attention import (
             MixerAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
             SelfAttentionConfig,
+            SoftMixtureAttentionConfig,
+            SparseTopKAttentionConfig,
         )
 
         if not isinstance(
             attention_config,
             (
                 SelfAttentionConfig,
-                MixtureOfAttentionHeadsConfig,
+                SparseTopKAttentionConfig,
+                SoftMixtureAttentionConfig,
                 MixerAttentionConfig,
             ),
         ):
             raise TypeError(
                 "self_attention_config must be a SelfAttentionConfig, "
-                "MixtureOfAttentionHeadsConfig, or MixerAttentionConfig, got "
+                "SparseTopKAttentionConfig, SoftMixtureAttentionConfig, or MixerAttentionConfig, got "
                 f"{type(attention_config).__name__}."
             )
 
@@ -278,18 +282,25 @@ class TransformerValidator(ValidatorBase):
     def _validate_decoder_cross_attention_config(attention_config) -> None:
         from emperor.attention import (
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         )
 
         if attention_config is None:
             return
+        if (
+            isinstance(attention_config, SparseTopKAttentionConfig)
+            and attention_config.kv_has_expert_axis
+        ):
+            raise ValueError(
+                "Decoder cross-attention requires shared key/value projections."
+            )
         if not isinstance(
             attention_config,
-            (IndependentAttentionConfig, MixtureOfAttentionHeadsConfig),
+            (IndependentAttentionConfig, SparseTopKAttentionConfig),
         ):
             raise TypeError(
                 "cross_attention_config must be an IndependentAttentionConfig, "
-                "MixtureOfAttentionHeadsConfig, or None; MixerAttentionConfig "
+                "SparseTopKAttentionConfig, or None; MixerAttentionConfig "
                 "is self-processing only. Got "
                 f"{type(attention_config).__name__}."
             )
@@ -317,10 +328,10 @@ class TransformerValidator(ValidatorBase):
 
     @staticmethod
     def _validate_soft_moe_attention(feed_forward_config, *attention_configs) -> None:
-        from emperor.experts import SoftMoEConfig
+        from emperor.experts import SoftMixtureOfExpertsConfig
 
         if not any(
-            isinstance(visit.config, SoftMoEConfig)
+            isinstance(visit.config, SoftMixtureOfExpertsConfig)
             for visit in _configuration_visits(feed_forward_config, "feed_forward")
         ):
             return
@@ -617,10 +628,10 @@ class SwiGLUFeedForwardValidator:
 class FeedForwardValidator(ValidatorBase):
     @staticmethod
     def uses_soft_moe(config) -> bool:
-        from emperor.experts import SoftMoEConfig
+        from emperor.experts import SoftMixtureOfExpertsConfig
 
         return any(
-            isinstance(visit.config, SoftMoEConfig)
+            isinstance(visit.config, SoftMixtureOfExpertsConfig)
             for visit in _configuration_visits(config, "FeedForward")
         )
 

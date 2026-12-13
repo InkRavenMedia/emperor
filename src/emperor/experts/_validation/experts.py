@@ -14,6 +14,39 @@ if TYPE_CHECKING:
 
 
 class ExpertsValidator:
+    @classmethod
+    def validate_output_rows(
+        cls, experts: "Experts", expert_samples: Tensor, expert_output: object
+    ) -> None:
+        if _adaptive_grouping_paths(
+            experts.expert_model_config,
+            root="MixtureOfExpertsConfig.expert_model_config",
+        ):
+            cls._validate_row_shape("Grouped", experts, expert_samples, expert_output)
+
+    @staticmethod
+    def _validate_row_shape(
+        owner: str, experts: "Experts", expert_samples: Tensor, expert_output: object
+    ) -> None:
+        expected_output_shape = (expert_samples.size(0), experts.output_dim)
+        if (
+            isinstance(expert_output, Tensor)
+            and expert_output.shape == expected_output_shape
+        ):
+            return
+        raise ValueError(
+            f"{owner} expert must return one row per retained assignment: "
+            f"expected {expected_output_shape}."
+        )
+
+
+class SoftExpertsValidator(ExpertsValidator):
+    @classmethod
+    def validate_output_rows(
+        cls, experts: "Experts", expert_samples: Tensor, expert_output: object
+    ) -> None:
+        cls._validate_row_shape("Soft MoE", experts, expert_samples, expert_output)
+
     @staticmethod
     def validate_causal_slot_grouping(experts: "Experts") -> None:
         if _adaptive_grouping_paths(
@@ -24,7 +57,7 @@ class ExpertsValidator:
             )
 
     @staticmethod
-    def validate_slot_inputs(experts: "Experts", input_slots: Tensor) -> None:
+    def validate_slot_inputs(experts: "Experts", input_slots: object) -> None:
         if not isinstance(input_slots, Tensor) or input_slots.ndim != 4:
             raise ValueError("Expert slots require [batch, experts, slots, features].")
         if (
@@ -43,43 +76,3 @@ class ExpertsValidator:
             sequence_length=input_slots.shape[2],
             input_order="BATCH_FIRST",
         )
-
-    @classmethod
-    def validate_output_rows(
-        cls, experts: "Experts", expert_samples: Tensor, expert_output: Tensor
-    ) -> None:
-        if not cls.__requires_one_output_row_per_sample(experts):
-            return
-        expected_output_shape = (expert_samples.size(0), experts.output_dim)
-        if cls.__has_expected_output_shape(expert_output, expected_output_shape):
-            return
-        expert_owner = cls.__resolve_expert_owner(experts)
-        raise ValueError(
-            f"{expert_owner} expert must return one row per retained assignment: "
-            f"expected {expected_output_shape}."
-        )
-
-    @staticmethod
-    def __requires_one_output_row_per_sample(experts: "Experts") -> bool:
-        if experts.cfg.soft_moe_config is not None:
-            return True
-        grouping_paths = _adaptive_grouping_paths(
-            experts.expert_model_config,
-            root="MixtureOfExpertsConfig.expert_model_config",
-        )
-        return bool(grouping_paths)
-
-    @staticmethod
-    def __has_expected_output_shape(
-        expert_output: Tensor, expected_output_shape: tuple[int, int]
-    ) -> bool:
-        if not isinstance(expert_output, Tensor):
-            return False
-        actual_output_shape = tuple(expert_output.shape)
-        return actual_output_shape == expected_output_shape
-
-    @staticmethod
-    def __resolve_expert_owner(experts: "Experts") -> str:
-        if experts.cfg.soft_moe_config is not None:
-            return "Soft MoE"
-        return "Grouped"

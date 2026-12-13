@@ -1,7 +1,7 @@
 {
   "adaptive_generator_stack_hidden_dim": 32,
   "adaptive_generator_stack_num_layers": 2,
-  "attention_soft_moe_flag": true,
+  "attention_option": "SoftMixtureAttentionConfig",
   "attn_grouping_input_order": "SEQUENCE_FIRST",
   "attn_num_heads": 4,
   "attn_source_memory_chunk_size": 5,
@@ -62,7 +62,7 @@
   "sampler_zero_centred_loss_weight": 0,
   "sequence_expansion_flag": false,
   "sequence_length": 100,
-  "soft_moe_flag": true,
+  "expert_option": "SoftMixtureOfExpertsConfig",
   "soft_moe_scoring_hidden_dim": 32,
   "soft_moe_scoring_num_layers": 2,
   "soft_moe_slots_per_expert": 10,

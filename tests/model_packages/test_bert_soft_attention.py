@@ -5,14 +5,14 @@ import copy
 import pytest
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     CombinedDynamicDiagonalConfig,
     GeneratorDynamicBiasConfig,
     OuterProductDynamicWeightConfig,
 )
-from emperor.experts import MixtureOfExpertsConfig, SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.experts._routing.soft import SoftMoERouter
 from emperor.sampler import RouterConfig
 from models.catalog import model_package
@@ -29,7 +29,7 @@ EXPERT_BERT_PACKAGES = ("bert/expert_linear", "bert/expert_linear_adaptive")
 def attention_routing_config():
     scoring_stack = scoring_config(layers=3)
     scoring_stack.layer_config.layer_model_config = None
-    return SoftMoEConfig(
+    return SoftMixtureOfExpertsConfig(
         num_experts=3,
         slots_per_expert=2,
         router_config=RouterConfig(noisy_topk_flag=False, model_config=scoring_stack),
@@ -42,6 +42,7 @@ def test_shared_adaptive_routers_inherit_expert_generators_with_independent_para
     model_config = configuration(
         "bert/expert_linear_adaptive",
         hierarchical=False,
+        attention_option=SoftMixtureAttentionConfig,
         attention_soft_moe_config=routing_config,
         attn_source_memory_flag=True,
         attn_source_memory_chunk_size=2,
@@ -60,15 +61,14 @@ def test_shared_adaptive_routers_inherit_expert_generators_with_independent_para
     attention = next(
         module
         for module in model.modules()
-        if isinstance(module, MixtureOfAttentionHeadsConfig().registry_owner())
+        if isinstance(module, SoftMixtureAttentionConfig().registry_owner())
     )
     mixture_owners = [
         (attention.projector.soft_router, attention.projector.query_model[0]),
         *[
             (module.soft_router, module.expert_modules[0])
             for module in model.modules()
-            if isinstance(module, MixtureOfExpertsConfig().registry_owner())
-            and module.soft_router is not None
+            if isinstance(module, SoftMixtureOfExpertsConfig().registry_owner())
         ],
     ]
     assert len(mixture_owners) >= 2
@@ -126,14 +126,20 @@ def test_attention_and_feed_forward_routing_are_independent(
         package_name,
         hierarchical=False,
         soft=soft_feed_forward,
+        attention_option=SoftMixtureAttentionConfig
+        if soft_attention
+        else SparseTopKAttentionConfig,
         attention_soft_moe_config=attention_config,
     )
     package = model_package(package_name)
     model = package.build_model(model_config).eval()
+    selected = (
+        SoftMixtureAttentionConfig if soft_attention else SparseTopKAttentionConfig
+    )
     attention = next(
         module
         for module in model.modules()
-        if isinstance(module, MixtureOfAttentionHeadsConfig().registry_owner())
+        if isinstance(module, selected().registry_owner())
     )
     assert (
         isinstance(getattr(attention.projector, "soft_router", None), SoftMoERouter)
@@ -195,6 +201,7 @@ def test_soft_attention_composes_with_byte_embeddings_and_reasoning_growth(
     routing_config = attention_routing_config()
     model_config = configuration(
         package_name,
+        attention_option=SoftMixtureAttentionConfig,
         attention_soft_moe_config=routing_config,
         recurrent_flag=True,
         recurrent_initial_iterations=2,
@@ -235,7 +242,12 @@ def test_runtime_defaults_accept_attention_soft_moe_configuration(package_name):
     package = model_package(package_name)
     routing_config = attention_routing_config()
     assert (
-        package.bind_runtime_defaults({"attention_soft_moe_config": routing_config})
+        package.bind_runtime_defaults(
+            {
+                "attention_option": SoftMixtureAttentionConfig,
+                "attention_soft_moe_config": routing_config,
+            }
+        )
         is not None
     )
 
@@ -243,11 +255,11 @@ def test_runtime_defaults_accept_attention_soft_moe_configuration(package_name):
 @pytest.mark.parametrize("package_name", EXPERT_BERT_PACKAGES)
 def test_bert_soft_attention_rejects_expert_key_value_configuration(package_name):
     routing_config = attention_routing_config()
-    model_config = configuration(
-        package_name,
-        hierarchical=False,
-        attention_soft_moe_config=routing_config,
-        expert_attention_use_kv_expert_models_flag=True,
-    )
     with pytest.raises(ValueError, match="expert key/value projections"):
-        model_package(package_name).build_model(model_config)
+        configuration(
+            package_name,
+            hierarchical=False,
+            attention_option=SoftMixtureAttentionConfig,
+            attention_soft_moe_config=routing_config,
+            expert_attention_use_kv_expert_models_flag=True,
+        )

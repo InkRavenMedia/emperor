@@ -53,8 +53,9 @@ def mixer_overrides():
         "router_diagonal_option_flag": False,
     }.items():
         assert values.pop(key) == expected
+    assert values.pop("attention_option") == "SoftMixtureAttentionConfig"
+    values["token_mixer_expert_option"] = "SoftMixtureOfExpertsConfig"
     for old, new in {
-        "attention_soft_moe_flag": "token_mixer_soft_moe_flag",
         "attn_source_memory_chunk_size": "token_mixer_source_memory_chunk_size",
         "attn_source_memory_flag": "token_mixer_source_memory_flag",
         "attn_source_memory_grouping_method": "token_mixer_source_memory_grouping_method",
@@ -309,7 +310,13 @@ def test_soft_token_mixing_padding_and_samples_remain_independent():
 
 @pytest.mark.parametrize("soft_moe", [True, False])
 def test_text_uses_the_existing_token_mixer_with_optional_soft_moe(soft_moe):
-    config = attention_config(configuration(token_mixer_soft_moe_flag=soft_moe))
+    config = attention_config(
+        configuration(
+            token_mixer_expert_option="SoftMixtureOfExpertsConfig"
+            if soft_moe
+            else "None"
+        )
+    )
     model = config.build().eval()
     assert set(dict(model.named_children())) == {"processor", "source_memory"}
     assert model.processor.mixing_model.uses_soft_moe is soft_moe

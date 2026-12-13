@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-import torch
 from lightning.pytorch.callbacks import Callback
 
 from emperor.attention._monitoring.diagnostics import (
-    _AttentionDiagnosticMetrics,
-    _AttentionDiagnostics,
-    _AttentionMonitorAdapter,
-    _AttentionObservation,
-    _resolve_attention_monitor_adapter,
+    AttentionDiagnosticMetrics,
+    AttentionDiagnostics,
+    AttentionMonitorAdapter,
+    AttentionObservation,
+    resolve_attention_monitor_adapter,
 )
-from emperor.attention._runtime import MultiHeadAttentionInputs
+from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from emperor.monitoring import (
     MonitorEmissionPolicy,
     MonitorTensorHistory,
@@ -24,487 +23,7 @@ from emperor.monitoring import (
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
-    from torch import Tensor
     from torch.nn import Module
-    from torch.utils.hooks import RemovableHandle
-
-
-@dataclass(frozen=True)
-class _AttentionMethodObserver:
-    """Observe one method call without changing its arguments or result."""
-
-    before_call: Callable[[tuple[object, ...], dict[str, object]], object]
-    after_call: Callable[[object, object], None]
-
-
-class _AttentionMethodProbe:
-    """Own one installed method wrapper and all of its observers."""
-
-    def __init__(self, owner: object, method_name: str) -> None:
-        original_method = getattr(owner, method_name, None)
-        if not callable(original_method):
-            raise AttributeError(
-                f"{type(owner).__name__}.{method_name} must be callable for "
-                "attention monitoring."
-            )
-
-        local_attributes = vars(owner)
-        self.owner = owner
-        self.method_name = method_name
-        self._original_method = original_method
-        self._had_local_attribute = method_name in local_attributes
-        self._original_local_attribute = local_attributes.get(method_name)
-        self._observers: dict[int, _AttentionMethodObserver] = {}
-        self._next_observer_id = 0
-        setattr(owner, method_name, self.__call_original_and_notify_observers)
-
-    @property
-    def observer_count(self) -> int:
-        return len(self._observers)
-
-    def add_observer(self, observer: _AttentionMethodObserver) -> int:
-        observer_id = self._next_observer_id
-        self._next_observer_id += 1
-        self._observers[observer_id] = observer
-        return observer_id
-
-    def remove_observer(self, observer_id: int) -> None:
-        self._observers.pop(observer_id, None)
-
-    def restore_original_method(self) -> None:
-        if self._had_local_attribute:
-            setattr(
-                self.owner,
-                self.method_name,
-                self._original_local_attribute,
-            )
-            return
-        delattr(self.owner, self.method_name)
-
-    def __call_original_and_notify_observers(
-        self,
-        *args: object,
-        **kwargs: object,
-    ) -> object:
-        observer_calls = tuple(
-            (observer, observer.before_call(args, kwargs))
-            for observer in tuple(self._observers.values())
-        )
-        result = self._original_method(*args, **kwargs)
-        for observer, call in observer_calls:
-            observer.after_call(call, result)
-        return result
-
-
-class _AttentionMethodInstrumentation:
-    """Share method probes and restore them after their final subscription."""
-
-    def __init__(self) -> None:
-        self._probes: dict[tuple[int, str], _AttentionMethodProbe] = {}
-
-    @property
-    def probe_count(self) -> int:
-        return len(self._probes)
-
-    def subscribe(
-        self,
-        owner: object,
-        method_name: str,
-        observer: _AttentionMethodObserver,
-    ) -> Callable[[], None]:
-        probe_key = (id(owner), method_name)
-        probe = self._probes.get(probe_key)
-        if probe is None:
-            probe = _AttentionMethodProbe(owner, method_name)
-            self._probes[probe_key] = probe
-        # A live probe strongly references its owner, so Python cannot reuse
-        # that owner's identity for a different object until the probe is gone.
-
-        observer_id = probe.add_observer(observer)
-        removed = False
-
-        def remove_subscription() -> None:
-            nonlocal removed
-            if removed:
-                return
-            removed = True
-            probe.remove_observer(observer_id)
-            if probe.observer_count > 0:
-                return
-            probe.restore_original_method()
-            self._probes.pop(probe_key, None)
-
-        return remove_subscription
-
-
-_ATTENTION_METHOD_INSTRUMENTATION = _AttentionMethodInstrumentation()
-
-
-class _AttentionDiagnosticsTracker:
-    def __init__(self, module_name: str) -> None:
-        self.module_name = module_name
-        self._latest_observation = _AttentionObservation()
-
-    @property
-    def latest_observation(self) -> _AttentionObservation:
-        return self._latest_observation
-
-    def begin_observation(self) -> None:
-        self._latest_observation = _AttentionObservation()
-
-    def record_projected_inputs(self, projected_inputs: object) -> None:
-        detached_inputs = self.__detach_attention_inputs(projected_inputs)
-        if detached_inputs is not None:
-            self._latest_observation.projected_inputs = detached_inputs
-
-    def record_processor_inputs(self, processor_inputs: object) -> None:
-        self._latest_observation.processor_inputs = self.__detach_attention_inputs(
-            processor_inputs
-        )
-
-    def record_raw_attention_logits(self, raw_attention_logits: object) -> None:
-        detached_logits = self.__detach_tensor(raw_attention_logits)
-        if detached_logits is not None:
-            self._latest_observation.raw_attention_logits = detached_logits
-
-    def record_normalized_attention_weights(
-        self,
-        normalized_attention_weights: object,
-    ) -> None:
-        detached_weights = self.__detach_tensor(normalized_attention_weights)
-        if detached_weights is not None:
-            self._latest_observation.normalized_attention_weights = detached_weights
-
-    def record_exact_attention_weights(self, attention_weights: object) -> None:
-        detached_weights = self.__detach_tensor(attention_weights)
-        if detached_weights is not None:
-            self._latest_observation.exact_attention_weights = detached_weights
-
-    def record_forward_output(self, forward_output: object) -> None:
-        restored_output, returned_weights, auxiliary_loss = self.__parse_forward_output(
-            forward_output
-        )
-        self._latest_observation.restored_output = restored_output
-        if (
-            returned_weights is not None
-            and self._latest_observation.exact_attention_weights is None
-        ):
-            self._latest_observation.exact_attention_weights = returned_weights
-        self._latest_observation.auxiliary_loss = auxiliary_loss
-
-    @classmethod
-    def __detach_attention_inputs(
-        cls,
-        value: object,
-    ) -> MultiHeadAttentionInputs | None:
-        if not isinstance(value, MultiHeadAttentionInputs):
-            return None
-        return MultiHeadAttentionInputs(
-            query=value.query.detach(),
-            key=value.key.detach(),
-            value=value.value.detach(),
-            merged_attention_mask=cls.__detach_tensor(value.merged_attention_mask),
-        )
-
-    @staticmethod
-    def __detach_tensor(value: object) -> Tensor | None:
-        return value.detach() if torch.is_tensor(value) else None
-
-    @classmethod
-    def __parse_forward_output(
-        cls,
-        forward_output: object,
-    ) -> tuple[Tensor | None, Tensor | None, Tensor | None]:
-        if not isinstance(forward_output, tuple):
-            return cls.__detach_tensor(forward_output), None, None
-        output = forward_output[0] if len(forward_output) > 0 else None
-        attention_weights = forward_output[1] if len(forward_output) > 1 else None
-        auxiliary_loss = forward_output[2] if len(forward_output) > 2 else None
-        return (
-            cls.__detach_tensor(output),
-            cls.__detach_tensor(attention_weights),
-            cls.__detach_tensor(auxiliary_loss),
-        )
-
-
-class _AttentionDiagnosticsTrackerManager:
-    """Attach, restore, and own attention diagnostic instrumentation."""
-
-    def __init__(
-        self,
-        method_instrumentation: _AttentionMethodInstrumentation = (
-            _ATTENTION_METHOD_INSTRUMENTATION
-        ),
-    ) -> None:
-        self._method_instrumentation = method_instrumentation
-        self._trackers: dict[int, _AttentionDiagnosticsTracker] = {}
-        self._hook_handles: list[RemovableHandle] = []
-        self._method_subscriptions: list[Callable[[], None]] = []
-
-    @property
-    def module_names(self) -> tuple[str, ...]:
-        return tuple(tracker.module_name for tracker in self._trackers.values())
-
-    @property
-    def hook_count(self) -> int:
-        return len(self._hook_handles)
-
-    @property
-    def subscription_count(self) -> int:
-        return len(self._method_subscriptions)
-
-    def tracker_for(self, attention_module: Module) -> _AttentionDiagnosticsTracker:
-        return self._trackers[id(attention_module)]
-
-    def attach(
-        self,
-        module_name: str,
-        attention_module: Module,
-        should_capture: Callable[[], bool],
-        observation_recorder: Callable[
-            [str, Module, _AttentionObservation],
-            None,
-        ],
-        monitor_adapter: _AttentionMonitorAdapter | None = None,
-    ) -> None:
-        tracker_key = id(attention_module)
-        initial_subscription_count = len(self._method_subscriptions)
-        tracker = _AttentionDiagnosticsTracker(module_name)
-        self._trackers[tracker_key] = tracker
-        try:
-            resolved_monitor_adapter = (
-                monitor_adapter or _resolve_attention_monitor_adapter(attention_module)
-            )
-            projector_attached = self.__attach_projector(
-                attention_module,
-                tracker,
-                should_capture,
-            )
-            processor_attached = self.__attach_processor(
-                attention_module,
-                tracker,
-                should_capture,
-                resolved_monitor_adapter,
-                begin_observation=not projector_attached,
-            )
-            self._hook_handles.append(
-                attention_module.register_forward_hook(
-                    self.__make_forward_hook(
-                        attention_module,
-                        tracker,
-                        should_capture,
-                        observation_recorder,
-                        begin_observation=(
-                            not projector_attached and not processor_attached
-                        ),
-                    )
-                )
-            )
-        except BaseException:
-            self.__rollback_attachment(
-                tracker_key,
-                initial_subscription_count,
-            )
-            raise
-
-    def detach(self) -> None:
-        for hook_handle in self._hook_handles:
-            hook_handle.remove()
-        self._hook_handles.clear()
-        for remove_subscription in reversed(self._method_subscriptions):
-            remove_subscription()
-        self._method_subscriptions.clear()
-        self._trackers.clear()
-
-    def __attach_projector(
-        self,
-        attention_module: Module,
-        tracker: _AttentionDiagnosticsTracker,
-        should_capture: Callable[[], bool],
-    ) -> bool:
-        projector = getattr(attention_module, "projector", None)
-        method_name = "compute_qkv_projections"
-        if not callable(getattr(projector, method_name, None)):
-            return False
-
-        def begin_projected_input_capture(
-            _args: tuple[object, ...],
-            _kwargs: dict[str, object],
-        ) -> bool:
-            capture_this_forward = should_capture()
-            if capture_this_forward:
-                tracker.begin_observation()
-            return capture_this_forward
-
-        def capture_projected_inputs(
-            capture_this_forward: object,
-            projected_inputs: object,
-        ) -> None:
-            if capture_this_forward:
-                tracker.record_projected_inputs(projected_inputs)
-
-        self.__observe_method(
-            projector,
-            method_name,
-            _AttentionMethodObserver(
-                before_call=begin_projected_input_capture,
-                after_call=capture_projected_inputs,
-            ),
-        )
-        return True
-
-    def __attach_processor(
-        self,
-        attention_module: Module,
-        tracker: _AttentionDiagnosticsTracker,
-        should_capture: Callable[[], bool],
-        monitor_adapter: _AttentionMonitorAdapter,
-        *,
-        begin_observation: bool,
-    ) -> bool:
-        processor = getattr(attention_module, "processor", None)
-        method_name = "compute_attention"
-        if not callable(getattr(processor, method_name, None)):
-            return False
-
-        def capture_processor_inputs(
-            args: tuple[object, ...],
-            kwargs: dict[str, object],
-        ) -> None:
-            if should_capture():
-                if begin_observation:
-                    tracker.begin_observation()
-                processor_inputs = args[0] if args else kwargs.get("attention_inputs")
-                tracker.record_processor_inputs(processor_inputs)
-
-        self.__observe_method(
-            processor,
-            method_name,
-            _AttentionMethodObserver(
-                before_call=capture_processor_inputs,
-                after_call=self.__ignore_method_result,
-            ),
-        )
-        self.__attach_attention_weight_methods(
-            processor,
-            tracker,
-            should_capture,
-            monitor_adapter,
-        )
-        return True
-
-    def __attach_attention_weight_methods(
-        self,
-        processor: object,
-        tracker: _AttentionDiagnosticsTracker,
-        should_capture: Callable[[], bool],
-        monitor_adapter: _AttentionMonitorAdapter,
-    ) -> None:
-        observed_results = (
-            (
-                monitor_adapter.raw_attention_logit_method_name,
-                tracker.record_raw_attention_logits,
-            ),
-            (
-                monitor_adapter.normalized_attention_weight_method_name,
-                tracker.record_normalized_attention_weights,
-            ),
-            (
-                monitor_adapter.exact_weight_method_name,
-                tracker.record_exact_attention_weights,
-            ),
-        )
-        for method_name, record_result in observed_results:
-            self.__attach_tensor_result_method(
-                processor,
-                method_name,
-                should_capture,
-                record_result,
-            )
-
-    def __attach_tensor_result_method(
-        self,
-        processor: object,
-        method_name: str | None,
-        should_capture: Callable[[], bool],
-        record_result: Callable[[object], None],
-    ) -> None:
-        if method_name is None:
-            return
-
-        def capture_tensor_result(
-            capture_this_forward: object,
-            result: object,
-        ) -> None:
-            if capture_this_forward:
-                record_result(result)
-
-        self.__observe_method(
-            processor,
-            method_name,
-            _AttentionMethodObserver(
-                before_call=lambda _args, _kwargs: should_capture(),
-                after_call=capture_tensor_result,
-            ),
-        )
-
-    @staticmethod
-    def __ignore_method_result(_call: object, _result: object) -> None:
-        return None
-
-    @staticmethod
-    def __make_forward_hook(
-        attention_module: Module,
-        tracker: _AttentionDiagnosticsTracker,
-        should_capture: Callable[[], bool],
-        observation_recorder: Callable[
-            [str, Module, _AttentionObservation],
-            None,
-        ],
-        *,
-        begin_observation: bool,
-    ) -> Callable[[Module, tuple[object, ...], object], None]:
-        def record_forward_diagnostics(
-            _layer: Module,
-            _inputs: tuple[object, ...],
-            forward_output: object,
-        ) -> None:
-            if not should_capture():
-                return
-            if begin_observation:
-                tracker.begin_observation()
-            tracker.record_forward_output(forward_output)
-            observation_recorder(
-                tracker.module_name,
-                attention_module,
-                tracker.latest_observation,
-            )
-
-        return record_forward_diagnostics
-
-    def __observe_method(
-        self,
-        owner: object,
-        method_name: str,
-        observer: _AttentionMethodObserver,
-    ) -> None:
-        self._method_subscriptions.append(
-            self._method_instrumentation.subscribe(owner, method_name, observer)
-        )
-
-    def __rollback_attachment(
-        self,
-        tracker_key: int,
-        initial_subscription_count: int,
-    ) -> None:
-        # The forward hook is the final successful action in attach(), so no
-        # manager-owned hook can exist when setup enters this rollback path.
-        for remove_subscription in reversed(
-            self._method_subscriptions[initial_subscription_count:]
-        ):
-            remove_subscription()
-        del self._method_subscriptions[initial_subscription_count:]
-        self._trackers.pop(tracker_key, None)
 
 
 @dataclass(frozen=True)
@@ -512,7 +31,7 @@ class _AttentionTrackingContext:
     pl_module: LightningModule
     module_name: str
     metric_prefix: str
-    metrics: _AttentionDiagnosticMetrics
+    metrics: AttentionDiagnosticMetrics
     experiment: object | None
     global_step: int
 
@@ -520,7 +39,7 @@ class _AttentionTrackingContext:
 class AttentionMonitorCallback(Callback):
     """Own attention-monitor lifecycle, cadence, history, and metric emission."""
 
-    DEAD_HEAD_ENTROPY_FLOOR = _AttentionDiagnostics.DEAD_HEAD_ENTROPY_FLOOR
+    DEAD_HEAD_ENTROPY_FLOOR = AttentionDiagnostics.DEAD_HEAD_ENTROPY_FLOOR
 
     def __init__(
         self,
@@ -536,8 +55,8 @@ class AttentionMonitorCallback(Callback):
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_head_scalars = log_per_head_scalars
-        self._tracker_manager = _AttentionDiagnosticsTrackerManager()
-        self._diagnostics = _AttentionDiagnostics()
+        self._tracker_manager = AttentionDiagnosticsTrackerManager()
+        self._diagnostics = AttentionDiagnostics()
         self._entropy_history: dict[str, MonitorTensorHistory] = {}
         self._max_probability_history: dict[str, MonitorTensorHistory] = {}
         self._emission_policy = MonitorEmissionPolicy()
@@ -550,7 +69,10 @@ class AttentionMonitorCallback(Callback):
 
         self.__cleanup()
         try:
-            for module_name, attention_module in pl_module.named_modules():
+            named_modules = cast(
+                "Iterator[tuple[str, Module]]", pl_module.named_modules()
+            )
+            for module_name, attention_module in named_modules:
                 if isinstance(attention_module, attention_runtime_types):
                     self.__attach_attention_module(
                         module_name,
@@ -567,6 +89,7 @@ class AttentionMonitorCallback(Callback):
         attention_module: Module,
         pl_module: LightningModule,
     ) -> None:
+        adapter = resolve_attention_monitor_adapter(attention_module)
         self._entropy_history[module_name] = MonitorTensorHistory(self.history_size)
         self._max_probability_history[module_name] = MonitorTensorHistory(
             self.history_size
@@ -578,46 +101,35 @@ class AttentionMonitorCallback(Callback):
         def emit_observation(
             observed_module_name: str,
             observed_module: Module,
-            observation: _AttentionObservation,
+            observation: AttentionObservation,
         ) -> None:
-            self.__emit_observation(
+            context = self.__build_tracking_context(
                 pl_module,
                 observed_module_name,
                 observed_module,
                 observation,
+                adapter,
             )
+            self.__track_attention_observation(context)
 
         self._tracker_manager.attach(
             module_name,
             attention_module,
             should_capture,
             emit_observation,
+            adapter,
         )
 
     def __should_sample(self, pl_module: LightningModule) -> bool:
         return getattr(pl_module, "global_step", 0) % self.log_every_n_steps == 0
-
-    def __emit_observation(
-        self,
-        pl_module: LightningModule,
-        module_name: str,
-        attention_module: Module,
-        observation: _AttentionObservation,
-    ) -> None:
-        context = self.__build_tracking_context(
-            pl_module,
-            module_name,
-            attention_module,
-            observation,
-        )
-        self.__track_attention_observation(context)
 
     def __build_tracking_context(
         self,
         pl_module: LightningModule,
         module_name: str,
         attention_module: Module,
-        observation: _AttentionObservation,
+        observation: AttentionObservation,
+        adapter: AttentionMonitorAdapter,
     ) -> _AttentionTrackingContext:
         metrics = self._diagnostics.calculate(
             observation,
@@ -625,7 +137,7 @@ class AttentionMonitorCallback(Callback):
             configured_dropout_probability=float(
                 getattr(attention_module, "dropout_probability", 0.0)
             ),
-            monitor_adapter=_resolve_attention_monitor_adapter(attention_module),
+            monitor_adapter=adapter,
         )
         experiment = getattr(getattr(pl_module, "logger", None), "experiment", None)
         return _AttentionTrackingContext(
@@ -826,9 +338,9 @@ class AttentionMonitorCallback(Callback):
     def __track_entropy_history(self, context: _AttentionTrackingContext) -> None:
         if not self.__can_track_exact_weight_history(context):
             return
-        self._entropy_history[context.module_name].append(
-            context.metrics.per_head_entropy
-        )
+        per_head_entropy = context.metrics.per_head_entropy
+        assert per_head_entropy is not None
+        self._entropy_history[context.module_name].append(per_head_entropy)
 
     def __track_max_probability_history(
         self,
@@ -836,17 +348,21 @@ class AttentionMonitorCallback(Callback):
     ) -> None:
         if not self.__can_track_exact_weight_history(context):
             return
+        per_head_max_probability = context.metrics.per_head_max_probability
+        assert per_head_max_probability is not None
         self._max_probability_history[context.module_name].append(
-            context.metrics.per_head_max_probability
+            per_head_max_probability
         )
 
     def __track_entropy_histogram(self, context: _AttentionTrackingContext) -> None:
         if not self.__can_emit_exact_weight_visual(context):
             return
+        per_head_entropy = context.metrics.per_head_entropy
+        assert per_head_entropy is not None
         self._emission_policy.emit_histogram(
             context.experiment,
             f"{context.metric_prefix}/histogram/entropy_by_head",
-            context.metrics.per_head_entropy,
+            per_head_entropy,
             context.global_step,
         )
 
@@ -866,10 +382,12 @@ class AttentionMonitorCallback(Callback):
     ) -> None:
         if not self.__can_emit_exact_weight_visual(context):
             return
+        per_head_max_probability = context.metrics.per_head_max_probability
+        assert per_head_max_probability is not None
         self._emission_policy.emit_histogram(
             context.experiment,
             f"{context.metric_prefix}/histogram/max_probability_by_head",
-            context.metrics.per_head_max_probability,
+            per_head_max_probability,
             context.global_step,
         )
 

@@ -1,6 +1,6 @@
 """Private mixer-attention validation implementation."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import Tensor
@@ -14,6 +14,13 @@ from emperor.layers import LayerState
 
 if TYPE_CHECKING:
     from emperor.attention._variants.mixer.layer import MixerAttention
+    from emperor.config import ConfigBase
+
+    class _MemoryValidator(Protocol):
+        def validate_source_memory_config(self, config: ConfigBase) -> None: ...
+
+    class _MemoryOwner(Protocol):
+        VALIDATOR: _MemoryValidator
 
 
 class MixerAttentionValidator(ValidatorBase):
@@ -50,12 +57,15 @@ class MixerAttentionValidator(ValidatorBase):
             raise TypeError(
                 "source_memory_config must be a DynamicMemoryConfig or AttentionSourceMemoryConfig."
             )
-        memory_validator = memory_config.registry_owner().VALIDATOR
-        memory_validator.validate_source_memory_config(memory_config)
+        owner = cast("_MemoryOwner", memory_config.registry_owner())
+        owner.VALIDATOR.validate_source_memory_config(memory_config)
 
     @classmethod
     def _validate_mixing_model_config(cls, mixing_model_config: object) -> None:
-        from emperor.experts import MixtureOfExpertsModelConfig, SoftMoEConfig
+        from emperor.experts import (
+            MixtureOfExpertsModelConfig,
+            SoftMixtureOfExpertsConfig,
+        )
         from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 
         if not isinstance(
@@ -74,7 +84,7 @@ class MixerAttentionValidator(ValidatorBase):
             )
         cls._validate_required_nested_mixing_configs(mixing_model_config)
         uses_soft_moe = any(
-            isinstance(visit.config, SoftMoEConfig)
+            isinstance(visit.config, SoftMixtureOfExpertsConfig)
             for visit in _configuration_visits(mixing_model_config, "MixerAttention")
         )
         if uses_soft_moe and not isinstance(
@@ -187,7 +197,7 @@ class MixerAttentionValidator(ValidatorBase):
 
     @staticmethod
     def _validate_padding_mask(
-        model: "MixerAttention", tensor: Tensor, padding_mask: Tensor | None
+        model: "MixerAttention", tensor: Tensor, padding_mask: object
     ) -> None:
         if padding_mask is None:
             return

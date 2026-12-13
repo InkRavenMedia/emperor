@@ -1,6 +1,6 @@
 """Coordinate Mixer masking, source memory, and token-axis mixing."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -28,10 +28,14 @@ class MixerAttention(Module):
     ) -> None:
         super().__init__()
         config = getattr(cfg, "mixer_attention_config", cfg)
-        self.cfg: MixerAttentionConfig = self._override_config(config, overrides)
-        self.embedding_dim = self.cfg.embedding_dim
-        self.sequence_length = self.cfg.sequence_length
-        self.batch_first_flag = self.cfg.batch_first_flag
+        if overrides is not None and type(overrides) is not type(config):
+            raise TypeError("Mixer attention overrides require MixerAttentionConfig.")
+        self.cfg = cast(
+            "MixerAttentionConfig", self._override_config(config, overrides)
+        )
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
+        self.sequence_length = cast(int, self.cfg.sequence_length)
+        self.batch_first_flag = cast(bool, self.cfg.batch_first_flag)
         self.VALIDATOR.validate(self)
 
         self.reshaper = MixerReshaper(self.cfg)

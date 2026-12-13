@@ -4,6 +4,7 @@ import torch
 
 import emperor.experts as experts_namespace
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
@@ -11,14 +12,9 @@ from emperor.experts import (
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
 from emperor.experts._model import MixtureOfExpertsModel
-from emperor.experts._routing.weighting import ExpertWeightingHandler
-from emperor.experts._validation.mixture import MixtureOfExpertsValidator
-from emperor.experts._validation.model import MixtureOfExpertsModelValidator
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -58,19 +54,24 @@ def _mixture_config(
     top_k: int = 2,
     num_experts: int = 2,
 ) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+    common = dict(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=top_k,
         num_experts=num_experts,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=True,
         weighted_parameters_flag=True,
         weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=None,
         expert_model_config=_linear_stack(input_dim, output_dim),
+    )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        **common,
+        top_k=top_k,
+        capacity_factor=0.0,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
     )
 
 
@@ -97,9 +98,6 @@ def _mixture_model_config() -> MixtureOfExpertsModelConfig:
     return MixtureOfExpertsModelConfig(
         input_dim=2,
         output_dim=2,
-        top_k=1,
-        routing_initialization_mode=RoutingInitializationMode.DISABLED,
-        sampler_config=None,
         stack_config=stack_config,
     )
 
@@ -167,9 +165,6 @@ def _routing_model_config(
     return MixtureOfExpertsModelConfig(
         input_dim=2,
         output_dim=2,
-        top_k=1,
-        routing_initialization_mode=routing_mode,
-        sampler_config=mixture_config.sampler_config,
         stack_config=stack_config,
     )
 
@@ -184,110 +179,41 @@ class ExpertBehavioralContractTests(unittest.TestCase):
 
         model = _mixture_model_config().build()
         self.assertIsInstance(model, MixtureOfExpertsModel)
-        self.assertEqual(model.expert_stack[0].model.get_top_k(), 1)
+        self.assertEqual(model.expert_stack[0].model.top_k, 1)
 
-        map_overrides = MixtureOfExpertsConfig(
-            weighted_parameters_flag=True,
-            compute_expert_mixture_flag=True,
-            routing_initialization_mode=RoutingInitializationMode.LAYER,
+        template = _mixture_config()
+        mapping = template.build(
+            DenseMixtureOfExpertsConfig(
+                weighted_parameters_flag=False, compute_expert_mixture_flag=False
+            )
         )
-        mapped = MixtureOfExpertsMap(_mixture_config(), map_overrides)
-        self.assertFalse(mapped.weighted_parameters_flag)
-        self.assertFalse(mapped.compute_expert_mixture_flag)
-        self.assertEqual(
-            mapped.routing_initialization_mode,
-            RoutingInitializationMode.DISABLED,
-        )
-        self.assertTrue(map_overrides.weighted_parameters_flag)
-        self.assertTrue(map_overrides.compute_expert_mixture_flag)
-        self.assertEqual(
-            map_overrides.routing_initialization_mode,
-            RoutingInitializationMode.LAYER,
-        )
+        self.assertFalse(mapping.cfg.weighted_parameters_flag)
+        self.assertFalse(mapping.cfg.compute_expert_mixture_flag)
+        self.assertTrue(template.weighted_parameters_flag)
+        self.assertTrue(template.compute_expert_mixture_flag)
+        with self.assertRaisesRegex(TypeError, "overrides"):
+            template.build(SparseTopKMixtureOfExpertsConfig(top_k=1))
 
-        reduce_overrides = MixtureOfExpertsConfig(
-            weighted_parameters_flag=False,
-            compute_expert_mixture_flag=False,
-            weighting_position_option=ExpertWeightingPositionOptions.BEFORE_EXPERTS,
-            routing_initialization_mode=RoutingInitializationMode.LAYER,
-        )
-        reduced = MixtureOfExpertsReduce(_mixture_config(), reduce_overrides)
-        self.assertTrue(reduced.weighted_parameters_flag)
-        self.assertTrue(reduced.compute_expert_mixture_flag)
-        self.assertEqual(
-            reduced.weighting_position_option,
-            ExpertWeightingPositionOptions.AFTER_EXPERTS,
-        )
-        self.assertEqual(
-            reduced.routing_initialization_mode,
-            RoutingInitializationMode.DISABLED,
-        )
-        self.assertFalse(reduce_overrides.weighted_parameters_flag)
-        self.assertFalse(reduce_overrides.compute_expert_mixture_flag)
-        self.assertEqual(
-            reduce_overrides.weighting_position_option,
-            ExpertWeightingPositionOptions.BEFORE_EXPERTS,
-        )
-        self.assertEqual(
-            reduce_overrides.routing_initialization_mode,
-            RoutingInitializationMode.LAYER,
-        )
+    def test_invalid_configuration_values_fail_before_dispatch(self) -> None:
+        for field in ("weighting_position_option", "routing_initialization_mode"):
+            with self.subTest(field=field):
+                config = _mixture_config()
+                setattr(config, field, object())
+                with self.assertRaisesRegex(TypeError, field):
+                    config.build()
+        layer_config = _mixture_config(top_k=1)
+        layer_config.routing_initialization_mode = RoutingInitializationMode.LAYER
+        with self.assertRaisesRegex(TypeError, "sampler_config"):
+            layer_config.build()
+        layer_config.sampler_config = _sampler_config()
+        layer_config.sampler_config.router_config = None
+        with self.assertRaisesRegex(TypeError, "router_config"):
+            layer_config.build()
 
-    def test_exact_guard_errors_cover_unreachable_validated_states(self) -> None:
-        model = MixtureOfExperts(_mixture_config(top_k=1, num_experts=2))
-        original_weighting = model.weighting_position_option
-        model.weighting_position_option = object()
-        with self.assertRaisesRegex(
-            TypeError,
-            "'weighting_position_option' must be of type "
-            "ExpertWeightingPositionOptions",
-        ):
-            MixtureOfExpertsValidator.validate_forward_reference_types(model)
-        model.weighting_position_option = original_weighting
-
-        model.routing_initialization_mode = object()
-        with self.assertRaisesRegex(
-            TypeError,
-            "'routing_initialization_mode' must be of type RoutingInitializationMode",
-        ):
-            MixtureOfExpertsValidator.validate_forward_reference_types(model)
-        model.routing_initialization_mode = RoutingInitializationMode.DISABLED
-
-        with self.assertRaisesRegex(
-            ValueError,
-            "routing_initialization_mode.*RoutingInitializationMode.LAYER",
-        ):
-            MixtureOfExpertsValidator.validate_sampler_is_initialized(model)
-        with self.assertRaisesRegex(ValueError, "probabilities.*must be supplied"):
-            MixtureOfExpertsValidator.validate_probabilities_exist(None)
-        MixtureOfExpertsValidator.validate_probabilities_exist(torch.ones(1))
-
-        model.sampler_config = None
-        with self.assertRaisesRegex(ValueError, "sampler_config.*must be defined"):
-            MixtureOfExpertsValidator.validate_sampler_config_exists(model)
-        model.sampler_config = _sampler_config()
-        with self.assertRaisesRegex(
-            ValueError,
-            "sampler_config.router_config.*must be defined",
-        ):
-            MixtureOfExpertsValidator.validate_router_config_exists(model)
-
-        handler = ExpertWeightingHandler(_mixture_config(top_k=1, num_experts=2))
-        with self.assertRaisesRegex(ValueError, "Missing input: `probabilities`"):
-            handler.maybe_apply_probabilities_after(torch.ones(1, 2), None)
-
-        model_wrapper = _mixture_model_config().build()
-        model_wrapper.cfg = object()
-        with self.assertRaisesRegex(
-            TypeError,
-            "`cfg` must be of type MixtureOfExpertsModelConfig",
-        ):
-            MixtureOfExpertsModelValidator.validate_cfg_type(model_wrapper)
-
-    def test_reduce_validation_covers_absent_mismatched_and_legacy_inputs(
+    def test_reduce_validation_covers_absent_mismatched_and_unexpected_inputs(
         self,
     ) -> None:
-        sparse = MixtureOfExpertsReduce(_mixture_config(top_k=1, num_experts=2))
+        sparse = _mixture_config(top_k=1, num_experts=2).build().forward_assignments
         inputs = torch.randn(4, 2)
         with self.assertRaisesRegex(ValueError, "probabilities.*must be supplied"):
             sparse(inputs, probabilities=None, indices=torch.tensor([0, 1, 0, 1]))
@@ -303,7 +229,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
                 indices=torch.tensor([0, 1, 0]),
             )
 
-        dense = MixtureOfExpertsReduce(_mixture_config())
+        dense = _mixture_config().build().forward_assignments
         with self.assertRaisesRegex(ValueError, "indices.*must be None"):
             dense(
                 inputs,
@@ -311,16 +237,10 @@ class ExpertBehavioralContractTests(unittest.TestCase):
                 indices=torch.tensor([[0, 1], [0, 1]]),
             )
 
-        MixtureOfExpertsValidator.validate_tensor_is_vector_or_matrix(torch.ones(2))
-        with self.assertRaisesRegex(ValueError, "'tensor'.*1D or 2D"):
-            MixtureOfExpertsValidator.validate_tensor_is_vector_or_matrix(
-                torch.ones(1, 1, 1)
-            )
-
     def test_dense_mixture_matches_exact_per_sample_weighted_expert_sum(
         self,
     ) -> None:
-        model = MixtureOfExperts(_mixture_config())
+        model = _mixture_config().build()
         expert_weights = (
             torch.tensor([[1.0, 0.0], [0.0, 2.0]]),
             torch.tensor([[0.0, 1.0], [3.0, 0.0]]),
@@ -346,13 +266,13 @@ class ExpertBehavioralContractTests(unittest.TestCase):
 
         torch.testing.assert_close(output, expected)
         self.assertIsNone(skip_mask)
-        self.assertEqual(model.get_top_k(), 2)
+        self.assertEqual(model.top_k, 2)
         self.assertEqual(loss.item(), 0.0)
 
     def test_dense_reduce_without_indices_matches_exact_weighted_expert_sum(
         self,
     ) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build()
         expert_weights = (
             torch.tensor([[1.0, 0.0], [0.0, 2.0]]),
             torch.tensor([[0.0, 1.0], [3.0, 0.0]]),
@@ -378,7 +298,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
             routed_inputs[:, 0] @ expert_weights[0]
         ) + probabilities[:, 1:] * (routed_inputs[:, 1] @ expert_weights[1])
 
-        output, skip_mask, loss = model(
+        output, skip_mask, loss = model.forward_assignments(
             flattened_map_outputs,
             probabilities=probabilities,
             indices=None,
@@ -400,9 +320,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
             self.assertGreater(gradient.abs().sum().item(), 0.0)
 
     def test_owned_sampler_receives_exact_mask_and_returns_its_update(self) -> None:
-        model = MixtureOfExperts(
-            _owned_routing_mixture_config(RoutingInitializationMode.LAYER)
-        )
+        model = _owned_routing_mixture_config(RoutingInitializationMode.LAYER).build()
         inputs = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
         skip_mask = torch.tensor([[True], [False]])
         sampler_updated_mask = torch.tensor([[False], [False]])
@@ -432,7 +350,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
         probabilities = torch.tensor([[0.75, 0.25], [0.4, 0.6]])
         skip_mask = torch.tensor([[True], [False]])
 
-        model = MixtureOfExperts(_mixture_config())
+        model = _mixture_config().build()
         _, returned_mask, _ = model(
             inputs,
             probabilities=probabilities,
@@ -441,8 +359,12 @@ class ExpertBehavioralContractTests(unittest.TestCase):
         )
         self.assertIs(returned_mask, skip_mask)
 
-        map_model = MixtureOfExpertsMap(_mixture_config())
-        reduce_model = MixtureOfExpertsReduce(_mixture_config())
+        map_model = _mixture_config().build(
+            DenseMixtureOfExpertsConfig(
+                weighted_parameters_flag=False, compute_expert_mixture_flag=False
+            )
+        )
+        reduce_model = _mixture_config().build().forward_assignments
         mapped, mapped_mask, _ = map_model(
             inputs,
             probabilities=probabilities,
@@ -462,7 +384,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
         self.assertIs(reduced_mask, skip_mask)
 
     def test_skip_mask_validation_covers_type_shape_batch_and_device(self) -> None:
-        model = MixtureOfExperts(_mixture_config())
+        model = _mixture_config().build()
         inputs = torch.ones(2, 2)
         probabilities = torch.full((2, 2), 0.5)
         cases = (
@@ -514,7 +436,7 @@ class ExpertBehavioralContractTests(unittest.TestCase):
     def test_reduce_validates_mask_against_output_samples_not_mapped_rows(
         self,
     ) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
         mapped_inputs = torch.ones(6, 2)
         probabilities = torch.full((3, 2), 0.5)
         skip_mask = torch.tensor([[1.0], [0.5], [0.0]], dtype=torch.float64)
@@ -540,9 +462,11 @@ class ExpertBehavioralContractTests(unittest.TestCase):
     def test_default_and_explicit_none_mask_preserve_output_loss_and_rng(
         self,
     ) -> None:
-        model = MixtureOfExperts(
+        model = (
             _owned_routing_mixture_config(RoutingInitializationMode.LAYER)
-        ).eval()
+            .build()
+            .eval()
+        )
         inputs = torch.tensor([[0.25, -0.5], [0.75, 1.0]])
         torch.manual_seed(91)
         initial_rng_state = torch.random.get_rng_state()
@@ -683,9 +607,8 @@ class ExpertBehavioralContractTests(unittest.TestCase):
 
     def test_ungrouped_unreduced_multi_route_output_remains_supported(self) -> None:
         config = _mixture_model_config()
-        config.top_k = 2
-        leaf_config = config.stack_config.layer_config.layer_model_config
-        leaf_config.top_k = 2
+        leaf_config = _mixture_config()
+        config.stack_config.layer_config.layer_model_config = leaf_config
         leaf_config.compute_expert_mixture_flag = False
         model = MixtureOfExpertsModel(config)
         result = model(
@@ -718,9 +641,9 @@ class ExpertBehavioralContractTests(unittest.TestCase):
             RoutingInitializationMode.LAYER,
             threshold=1e-8,
         )
-        baseline_model = MixtureOfExperts(config).eval()
-        active_mask_model = MixtureOfExperts(config).eval()
-        mixed_mask_model = MixtureOfExperts(config).eval()
+        baseline_model = config.build().eval()
+        active_mask_model = config.build().eval()
+        mixed_mask_model = config.build().eval()
         active_mask_model.load_state_dict(baseline_model.state_dict())
         mixed_mask_model.load_state_dict(baseline_model.state_dict())
         baseline_inputs = torch.tensor(

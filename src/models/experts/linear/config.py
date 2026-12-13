@@ -1,9 +1,13 @@
 from typing import Annotated
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,  # noqa: F401
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,  # noqa: F401
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -408,6 +412,10 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 )
 
 _mixture_of_experts_model = Section(("Mixture Of Experts Model Options",))
+EXPERT_OPTION: Annotated[type[MixtureOfExpertsConfig], _mixture_of_experts_model] = (
+    SparseTopKMixtureOfExpertsConfig
+)
+SLOTS_PER_EXPERT: Annotated[int, _mixture_of_experts_model] = 4
 TOP_K: Annotated[int, _mixture_of_experts_model] = 3
 NUM_EXPERTS: Annotated[int, _mixture_of_experts_model] = 12
 CAPACITY_FACTOR: Annotated[float, _mixture_of_experts_model] = 0.0

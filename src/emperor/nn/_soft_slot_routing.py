@@ -79,11 +79,26 @@ class SoftSlotRouting:
         return scores.softmax(dim=1)
 
     def __compute_prefix_update_weights(self, scores: Tensor) -> Tensor:
+        # Normalize relative to each prefix maximum. Adding the log normalizer
+        # back to a large logit would erase the contribution of equal scores.
         if self.active_token_mask is not None:
-            lowest_finite_score = torch.finfo(scores.dtype).min
-            scores = scores.masked_fill(~self.active_token_mask, lowest_finite_score)
-        prefix_log_normalizers = torch.logcumsumexp(scores, dim=1)
-        return (scores - prefix_log_normalizers).exp()
+            scores = scores.masked_fill(
+                ~self.active_token_mask, torch.finfo(scores.dtype).min
+            )
+        maxima = scores.detach().cummax(dim=1).values
+        contributions = (scores - maxima).exp()
+        if self.active_token_mask is not None:
+            contributions = self.mask_inactive_tokens(contributions)
+
+        # A new maximum changes the scale of all preceding contributions.
+        scales = (maxima[:, :-1] - maxima[:, 1:]).exp()
+        first, *remaining = contributions.unbind(dim=1)
+        totals = [first]
+        for contribution, scale in zip(remaining, scales.unbind(dim=1), strict=True):
+            totals.append(torch.addcmul(contribution, totals[-1], scale))
+        normalizers = torch.stack(totals, dim=1)
+        # Entirely padded prefixes contain no contributors.
+        return contributions / normalizers.masked_fill(normalizers == 0, 1)
 
     def prepare_scoring_features(self, features: Tensor) -> Tensor:
         scoring_dtype = (

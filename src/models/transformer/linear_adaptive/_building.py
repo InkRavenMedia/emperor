@@ -183,6 +183,8 @@ def _attention_config(
     if not independent:
         config_type = partial(
             SelfAttentionConfig,
+            average_attention_weights_flag=True,
+            return_attention_weights_flag=False,
             projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
         )
     return config_type(
@@ -198,8 +200,6 @@ def _attention_config(
         zero_attention_flag=options.zero_attention_flag,
         causal_attention_mask_flag=causal,
         add_key_value_bias_flag=options.add_key_value_bias_flag,
-        average_attention_weights_flag=True,
-        return_attention_weights_flag=False,
         batch_first_flag=True,
         projection_model_config=projection_config,
         relative_positional_embedding_config=None,

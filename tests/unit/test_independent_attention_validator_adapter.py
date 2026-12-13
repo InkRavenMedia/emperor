@@ -21,7 +21,7 @@ class TestIndependentAttentionValidatorAdapter(unittest.TestCase):
     def test_runtime_orchestration_dispatches_through_subclass(self):
         class RejectingValidator(IndependentAttentionValidator):
             @staticmethod
-            def validate_attention_weights_returned_for_self_attention_only(model):
+            def validate_key_value_projection_shapes(key, value):
                 raise RuntimeError("substituted runtime validator was called")
 
         model = IndependentAttention(build_attention_config(IndependentAttentionConfig))

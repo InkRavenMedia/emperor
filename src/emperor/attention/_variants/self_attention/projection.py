@@ -8,20 +8,18 @@ from torch import Tensor
 
 from emperor.attention._ops.projection import ProjectorBase
 from emperor.attention._variants.self_attention.config import (
+    SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
 
 if TYPE_CHECKING:
-    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
 class SelfAttentionProjector(ProjectorBase):
-    def __init__(self, cfg: "MultiHeadAttentionConfig"):
+    def __init__(self, cfg: SelfAttentionConfig) -> None:
         super().__init__(cfg)
-        self.projection_strategy: SelfAttentionProjectionStrategy = (
-            self.cfg.projection_strategy
-        )
+        self.projection_strategy = cfg.projection_strategy
         self.qkv_model: nn.Module | None = None
         self.query_model: nn.Module | None = None
         self.key_value_model: nn.Module | None = None
@@ -65,21 +63,34 @@ class SelfAttentionProjector(ProjectorBase):
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> "MultiHeadAttentionInputs":
+        state = attention_inputs.projection_state
         match self.projection_strategy:
             case SelfAttentionProjectionStrategy.FUSED:
-                query, key, value = self.__compute_fused_qkv_projections(
-                    attention_inputs.query,
+                assert self.qkv_model is not None
+                fused = self._compute_projection(
+                    attention_inputs.query, self.qkv_model, state
                 )
+                query, key, value = self.__split_self_attention_projection(fused)
             case SelfAttentionProjectionStrategy.FUSED_KEY_VALUE:
-                query, key, value = self.__compute_fused_key_value_projections(
-                    attention_inputs.query,
-                    attention_inputs.key,
+                assert self.query_model is not None and self.key_value_model is not None
+                query = self._compute_projection(
+                    attention_inputs.query, self.query_model, state
                 )
+                context = self._compute_projection(
+                    attention_inputs.key, self.key_value_model, state
+                )
+                key, value = context.chunk(2, dim=-1)
             case SelfAttentionProjectionStrategy.SEPARATE:
-                query, key, value = self.__compute_separate_qkv_projections(
-                    attention_inputs.query,
-                    attention_inputs.key,
-                    attention_inputs.value,
+                assert self.query_model is not None
+                assert self.key_model is not None and self.value_model is not None
+                query = self._compute_projection(
+                    attention_inputs.query, self.query_model, state
+                )
+                key = self._compute_projection(
+                    attention_inputs.key, self.key_model, state
+                )
+                value = self._compute_projection(
+                    attention_inputs.value, self.value_model, state
                 )
             case _:
                 raise AssertionError(
@@ -87,62 +98,8 @@ class SelfAttentionProjector(ProjectorBase):
                 )
         return replace(attention_inputs, query=query, key=key, value=value)
 
-    def __compute_fused_qkv_projections(
-        self,
-        query: Tensor,
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        qkv_projection = self._compute_projection(
-            query,
-            self.qkv_model,
-        )
-        return self.__split_self_attention_projection(qkv_projection)
-
-    def __compute_fused_key_value_projections(
-        self,
-        query: Tensor,
-        key: Tensor,
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        q_projection = self._compute_projection(
-            query,
-            self.query_model,
-        )
-        key_value_projection = self._compute_projection(
-            key,
-            self.key_value_model,
-        )
-        k_projection, v_projection = self.__split_key_value_projection(
-            key_value_projection
-        )
-        return q_projection, k_projection, v_projection
-
-    def __compute_separate_qkv_projections(
-        self,
-        query: Tensor,
-        key: Tensor,
-        value: Tensor,
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        q_projection = self._compute_projection(
-            query,
-            self.query_model,
-        )
-        k_projection = self._compute_projection(
-            key,
-            self.key_model,
-        )
-        v_projection = self._compute_projection(
-            value,
-            self.value_model,
-        )
-        return q_projection, k_projection, v_projection
-
     def __split_self_attention_projection(
         self, qkv_projections: Tensor
     ) -> tuple[Tensor, Tensor, Tensor]:
         query, key, value = qkv_projections.chunk(3, dim=-1)
         return query, key, value
-
-    def __split_key_value_projection(
-        self, key_value_projection: Tensor
-    ) -> tuple[Tensor, Tensor]:
-        key, value = key_value_projection.chunk(2, dim=-1)
-        return key, value
