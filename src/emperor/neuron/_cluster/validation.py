@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from torch import Tensor
@@ -9,9 +10,9 @@ from emperor.neuron._options import NeuronSequenceRoutingOptions
 from emperor.neuron._validation.common import NeuronValidationMixin
 
 if TYPE_CHECKING:
-    from emperor.halting import HaltingBase, HaltingConfig
+    from emperor.halting import HaltingConfig
+    from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._config import NeuronClusterConfig, NeuronConfig
-    from emperor.sampler import RouterConfig, SamplerConfig
 
 
 class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
@@ -38,9 +39,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     }
 
     @classmethod
-    def validate(cls, model) -> None:
+    def validate(cls, model: "NeuronCluster") -> None:
         cls.validate_required_fields(model.cfg)
         cls.validate_field_types(model.cfg)
+        assert model.cfg.neuron_config is not None
         cls.NEURON_VALIDATOR.validate(
             cls.__neuron_config_with_validation_positions(model.cfg.neuron_config)
         )
@@ -62,8 +64,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             model.cfg.max_steps,
         )
         cls.validate_beam_width(model.cfg.beam_width)
-        cls.validate_entry_sampler_config(model.cfg)
-        cls.validate_derived_entry_sampler_config(model.cfg)
         cls.validate_growth_threshold(model.cfg.growth_threshold)
         cls.validate_pruning_threshold(model.cfg.pruning_threshold)
         cls.validate_growth_placement_options(model.cfg)
@@ -74,6 +74,18 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
     @staticmethod
     def validate_sequence_routing(cfg: "NeuronClusterConfig") -> None:
+        mode = cfg.sequence_routing_mode
+        if mode is not None and type(mode) is not NeuronSequenceRoutingOptions:
+            raise TypeError(
+                "sequence_routing_mode must be a NeuronSequenceRoutingOptions value."
+            )
+        positions = cfg.sequence_preserve_positions
+        if positions is not None and type(positions) is not bool:
+            raise TypeError("sequence_preserve_positions must be a bool.")
+        assert (
+            cfg.neuron_config is not None
+            and cfg.neuron_config.terminal_config is not None
+        )
         cfg.validate_routing_balance_loss_weight(
             cfg.routing_balance_loss_weight,
             cfg.sequence_routing_mode,
@@ -84,6 +96,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             if cfg.neuron_config.sequence_compression_config is not None:
                 raise ValueError(
                     "Neuron sequence compression requires whole-sequence routing."
+                )
+            if cfg.neuron_config.sequence_residual_config is not None:
+                raise ValueError(
+                    "Neuron sequence residuals require whole-sequence routing."
                 )
             return
         residual = cfg.neuron_config.sequence_residual_config
@@ -114,17 +130,15 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 raise ValueError(
                     "Whole-sequence outer halting requires stick-breaking or soft halting."
                 )
-            if (cfg.halting_config.min_steps or 1) > cfg.max_steps + 1:
-                raise ValueError(
-                    "Outer halting min_steps exceeds the entry visit plus max_steps."
-                )
 
     @staticmethod
     def __neuron_config_with_validation_positions(
         neuron_config: "NeuronConfig",
     ) -> "NeuronConfig":
+        from emperor.neuron._config import TerminalConfig
+
         terminal_config = neuron_config.terminal_config
-        if terminal_config is None:
+        if not isinstance(terminal_config, TerminalConfig):
             return neuron_config
         if all(
             getattr(terminal_config, field_name) is not None
@@ -136,6 +150,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         ):
             return neuron_config
         resolved_neuron_config = copy.deepcopy(neuron_config)
+        assert resolved_neuron_config.terminal_config is not None
         for field_name in (
             "x_axis_position",
             "y_axis_position",
@@ -180,6 +195,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             if initial_dimension is None:
                 continue
             cls.validate_positive_integer(initial_dimension_name, initial_dimension)
+            assert capacity is not None
             if initial_dimension > capacity:
                 raise ValueError(
                     f"{initial_dimension_name} cannot exceed {capacity_name}, "
@@ -192,118 +208,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         if beam_width is None:
             return
         cls.validate_positive_integer("beam_width", beam_width)
-
-    @classmethod
-    def validate_entry_sampler_config(cls, cfg: "NeuronClusterConfig") -> None:
-        sampler_config = cfg.entry_sampler_config
-        if sampler_config is None:
-            return
-
-        from emperor.sampler import RouterConfig, SamplerConfig
-
-        if not isinstance(sampler_config, SamplerConfig):
-            raise TypeError(
-                "entry_sampler_config must be a SamplerConfig for "
-                "NeuronClusterConfig, got "
-                f"{type(sampler_config).__name__}."
-            )
-
-        initialized_entry_count = (
-            cfg.initial_x_axis_total_neurons or cfg.x_axis_total_neurons
-        ) * (cfg.initial_y_axis_total_neurons or cfg.y_axis_total_neurons)
-        cls.__validate_entry_sampler_dimensions(sampler_config, initialized_entry_count)
-
-        router_config = sampler_config.router_config
-        if router_config is None:
-            sampler_config.validate_for_router_input_dim()
-            cls.__validate_entry_logit_width(
-                sampler_config, cfg.neuron_config.terminal_config.input_dim
-            )
-            return
-        if not isinstance(router_config, RouterConfig):
-            raise TypeError(
-                "entry_sampler_config.router_config must be a RouterConfig for "
-                "NeuronClusterConfig, got "
-                f"{type(router_config).__name__}."
-            )
-        cls.__validate_entry_router_dimensions(router_config, initialized_entry_count)
-        sampler_config.validate_for_router_input_dim(
-            cfg.neuron_config.terminal_config.input_dim
-        )
-
-    @classmethod
-    def __validate_entry_sampler_dimensions(
-        cls,
-        sampler_config: "SamplerConfig",
-        initialized_entry_count: int,
-    ) -> None:
-        cls.validate_positive_integer(
-            "entry_sampler_config.num_experts",
-            sampler_config.num_experts,
-        )
-        if sampler_config.num_experts != initialized_entry_count:
-            raise ValueError(
-                "entry_sampler_config.num_experts must equal the initialized "
-                "entry coordinate count, received "
-                f"num_experts={sampler_config.num_experts} and "
-                f"entry_coordinate_count={initialized_entry_count}."
-            )
-        cls.validate_positive_integer(
-            "entry_sampler_config.top_k",
-            sampler_config.top_k,
-        )
-        if sampler_config.top_k > initialized_entry_count:
-            raise ValueError(
-                "entry_sampler_config.top_k cannot exceed the initialized entry "
-                "coordinate count, received "
-                f"top_k={sampler_config.top_k} and "
-                f"entry_coordinate_count={initialized_entry_count}."
-            )
-
-    @classmethod
-    def __validate_entry_router_dimensions(
-        cls,
-        router_config: "RouterConfig",
-        initialized_entry_count: int,
-    ) -> None:
-        cls.validate_positive_integer(
-            "entry_sampler_config.router_config.num_experts",
-            router_config.num_experts,
-        )
-        if router_config.num_experts != initialized_entry_count:
-            raise ValueError(
-                "entry_sampler_config.router_config.num_experts must equal the "
-                "initialized entry coordinate count, received "
-                f"num_experts={router_config.num_experts} and "
-                f"entry_coordinate_count={initialized_entry_count}."
-            )
-
-    @staticmethod
-    def __validate_entry_logit_width(
-        sampler_config: "SamplerConfig", input_dim: int
-    ) -> None:
-        required_width = sampler_config.required_logit_width()
-        if input_dim != required_width:
-            raise ValueError(
-                "Routerless entry sampler requires input_dim to equal its logit width, "
-                f"received input_dim={input_dim} and required_logit_width={required_width}."
-            )
-
-    @classmethod
-    def validate_derived_entry_sampler_config(cls, cfg: "NeuronClusterConfig") -> None:
-        if cfg.entry_sampler_config is not None:
-            return
-
-        terminal_config = cfg.neuron_config.terminal_config
-        if terminal_config.sampler_config.router_config is not None:
-            return
-
-        initialized_entry_count = (
-            cfg.initial_x_axis_total_neurons or cfg.x_axis_total_neurons
-        ) * (cfg.initial_y_axis_total_neurons or cfg.y_axis_total_neurons)
-        derived_config = copy.deepcopy(terminal_config.sampler_config)
-        derived_config.num_experts = initialized_entry_count
-        cls.__validate_entry_logit_width(derived_config, terminal_config.input_dim)
 
     @classmethod
     def validate_growth_threshold(cls, growth_threshold: int | None) -> None:
@@ -327,7 +231,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         for flag_name, flag_value in growth_flag_fields:
             if flag_value is None:
                 continue
-            if not isinstance(flag_value, bool):
+            if type(flag_value) is not bool:
                 raise TypeError(
                     f"{flag_name} must be a bool for NeuronClusterConfig, "
                     f"got {type(flag_value).__name__}."
@@ -368,25 +272,27 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 "growth is disabled."
             )
 
-    @staticmethod
-    def validate_halting_config(cfg: "NeuronClusterConfig") -> None:
+    @classmethod
+    def validate_halting_config(cls, cfg: "NeuronClusterConfig") -> None:
         halting_config = cfg.halting_config
         if halting_config is None:
             return
 
-        halting_model_type = NeuronClusterValidator.__resolve_halting_model_type(
-            halting_config
+        halting_model_type = cls.__resolve_halting_model_type(halting_config)
+        cls.__validate_halting_lifecycle(halting_config, halting_model_type)
+        cls.__validate_halting_owner_steps(halting_config, halting_model_type)
+        cls.__validate_halting_input_dimension(cfg, halting_config)
+        assert (
+            cfg.neuron_config is not None
+            and cfg.neuron_config.terminal_config is not None
         )
-        NeuronClusterValidator.__validate_halting_lifecycle(
-            halting_config, halting_model_type
+        resolved = replace(
+            halting_config, input_dim=cfg.neuron_config.terminal_config.input_dim
         )
-        NeuronClusterValidator.__validate_halting_owner_steps(
-            halting_config, halting_model_type
-        )
-        NeuronClusterValidator.__validate_halting_input_dimension(cfg, halting_config)
+        cls.validate_child_config(halting_model_type, resolved)
 
     @staticmethod
-    def __resolve_halting_model_type(halting_config: "HaltingConfig") -> type:
+    def __resolve_halting_model_type(halting_config: object) -> type:
         from emperor.halting import HaltingConfig
 
         if not isinstance(halting_config, HaltingConfig):
@@ -395,7 +301,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 f"NeuronClusterConfig, got {type(halting_config).__name__}"
             )
         try:
-            return halting_config._registry_owner()
+            return halting_config.registry_owner()
         except NotImplementedError as registry_error:
             raise ValueError(
                 "halting_config must be a concrete halting config for "
@@ -405,7 +311,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     @staticmethod
     def __validate_halting_lifecycle(
         halting_config: "HaltingConfig",
-        halting_model_type: type,
+        halting_model_type: object,
     ) -> None:
         from emperor.halting import HaltingBase
 
@@ -429,7 +335,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     @staticmethod
     def __validate_halting_owner_steps(
         halting_config: "HaltingConfig",
-        halting_model_type: type["HaltingBase"],
+        halting_model_type: type,
     ) -> None:
         validator = getattr(halting_model_type, "VALIDATOR", None)
         validate_owner_step_contract = getattr(
@@ -449,6 +355,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cfg: "NeuronClusterConfig",
         halting_config: "HaltingConfig",
     ) -> None:
+        assert (
+            cfg.neuron_config is not None
+            and cfg.neuron_config.terminal_config is not None
+        )
         terminal_input_dim = cfg.neuron_config.terminal_config.input_dim
         if (
             halting_config.input_dim is not None
@@ -462,7 +372,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             )
 
     @staticmethod
-    def validate_forward_input(input: Tensor) -> None:
+    def validate_forward_input(input: object) -> None:
         if not isinstance(input, Tensor):
             raise TypeError(
                 "NeuronCluster input must be a Tensor, "

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor, nn
 
 from emperor.nn import Module
-from emperor.sampler import SamplerConfig
+from emperor.sampler import SamplerConfig, SamplerModel
 
 if TYPE_CHECKING:
     from emperor.neuron._terminal.routing_tree_topology import (
@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 
 class RoutingTreeNode(Module):
     """Own one direction or leaf sampler and route its selected input rows."""
+
+    global_connection_indices: Tensor
+    output_width: int
 
     def __init__(
         self,
@@ -36,26 +39,47 @@ class RoutingTreeNode(Module):
         self.leaf_sampler_config: SamplerConfig = leaf_sampler_config
         self.direction_sampler_config: SamplerConfig = direction_sampler_config
         self.is_leaf: bool = self.node_plan.is_leaf
-        self.sampler = self.__build_sampler()
-
-    def __build_sampler(self):
-        if self.is_leaf:
-            node_sampler_config = self.__initialize_leaf_node()
-        else:
-            node_sampler_config = self.__initialize_direction_node()
-        return node_sampler_config.build()
-
-    def __initialize_leaf_node(self) -> SamplerConfig:
-        node_sampler_config = RoutingTreeNode.derive_sampler_config(
+        sampler_config = self.sampler_config_for_node(
+            self.node_plan,
+            self.plan,
+            self.input_dim,
             self.leaf_sampler_config,
-            input_dim=self.input_dim,
-            num_experts=len(self.node_plan.connection_indices),
-            top_k=self.plan.leaf_top_k,
+            self.direction_sampler_config,
         )
-        self.output_width = self.plan.leaf_top_k
-        self.__initialize_global_connection_indices()
-        self.branches = nn.ModuleList()
-        return node_sampler_config
+        if self.is_leaf:
+            self.output_width = self.plan.leaf_top_k
+            self.__initialize_global_connection_indices()
+            self.branches = nn.ModuleList()
+        else:
+            self.branches = self.__build_branches()
+            self.output_width = (
+                self.plan.direction_top_k[self.node_plan.level]
+                * self.__child_output_width()
+            )
+        # Child samplers are initialized before their parent, preserving RNG order.
+        self.sampler = cast(SamplerModel, sampler_config.build())
+
+    @classmethod
+    def sampler_config_for_node(
+        cls,
+        node: RoutingTreeNodePlan,
+        plan: RoutingTreePlan,
+        input_dim: int,
+        leaf_sampler: SamplerConfig,
+        direction_sampler: SamplerConfig,
+    ) -> SamplerConfig:
+        """Resolve the same local widths and templates for preflight and build."""
+        if node.is_leaf:
+            template = leaf_sampler
+            num_experts = len(node.connection_indices)
+            top_k = plan.leaf_top_k
+        else:
+            template = direction_sampler
+            num_experts = len(node.children)
+            top_k = plan.direction_top_k[node.level]
+        return cls.derive_sampler_config(
+            template, input_dim=input_dim, num_experts=num_experts, top_k=top_k
+        )
 
     @staticmethod
     def derive_sampler_config(
@@ -97,18 +121,8 @@ class RoutingTreeNode(Module):
             persistent=False,
         )
 
-    def __initialize_direction_node(self) -> SamplerConfig:
-        direction_top_k = self.plan.direction_top_k[self.node_plan.level]
-        node_sampler_config = RoutingTreeNode.derive_sampler_config(
-            self.direction_sampler_config,
-            input_dim=self.input_dim,
-            num_experts=len(self.node_plan.children),
-            top_k=direction_top_k,
-        )
-        self.branches = self.__build_branches()
-        child_output_width = self.branches[0].output_width
-        self.output_width = direction_top_k * child_output_width
-        return node_sampler_config
+    def __child_output_width(self) -> int:
+        return cast(RoutingTreeNode, self.branches[0]).output_width
 
     def __build_branches(self) -> nn.ModuleList:
         return nn.ModuleList(
@@ -260,7 +274,7 @@ class RoutingTreeNode(Module):
         selected_child_indices: Tensor,
     ) -> tuple[Tensor, Tensor]:
         selected_path_count = selected_child_indices.shape[0]
-        child_output_width = self.branches[0].output_width
+        child_output_width = self.__child_output_width()
         probability_paths = direction_probabilities.new_zeros(
             selected_path_count,
             child_output_width,
@@ -283,7 +297,7 @@ class RoutingTreeNode(Module):
                 as_tuple=False,
             ).flatten()
             if selected_positions.numel() > 0:
-                yield child, selected_positions
+                yield cast(RoutingTreeNode, child), selected_positions
 
     def __route_selected_child(
         self,

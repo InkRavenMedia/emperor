@@ -4,13 +4,14 @@ from unittest.mock import patch
 
 import torch
 
+from emperor.layers import LayerState
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing.delegate import (
     ClusterRoutingDelegate,
 )
 from emperor.neuron._cluster.routing.state import (
+    NeuronClusterForwardContext,
     NeuronClusterRouteState,
-    _NeuronClusterForwardContext,
 )
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
@@ -50,7 +51,7 @@ class TestNeuronMissingRouteLifecycle(unittest.TestCase):
         finalized = harness._BeamRoutingDelegate__run_beam_route_step(
             route_state,
             torch.tensor([True, False]),
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
 
         torch.testing.assert_close(finalized.active_mask, torch.tensor([False, True]))
@@ -76,7 +77,7 @@ class TestNeuronMissingRouteLifecycle(unittest.TestCase):
         finalized = harness._ClusterRoutingDelegate__run_recurrent_route_step(
             route_state,
             torch.tensor([True, False]),
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
 
         torch.testing.assert_close(finalized.active_mask, torch.tensor([False, True]))
@@ -106,14 +107,14 @@ class TestNeuronRecurrentStepContracts(unittest.TestCase):
                 auxiliary_loss,
             )
 
-        def process_signal(hidden):
+        def process_signal_state(hidden):
             events.append("process")
-            return hidden * 2
+            return LayerState(hidden * 2)
 
         owner = SimpleNamespace(
             cluster={
                 "neuron_1_1_1": SimpleNamespace(
-                    route_signal=route_signal, process_signal=process_signal
+                    route_signal=route_signal, process_signal_state=process_signal_state
                 )
             },
             x_axis_total_neurons=1,
@@ -122,6 +123,7 @@ class TestNeuronRecurrentStepContracts(unittest.TestCase):
             training=False,
             escape_counts=None,
             growth_warmup_steps=None,
+            growth_local_maturity_flag=False,
         )
         topology = ClusterTopologyDelegate(owner)
         routing = ClusterRoutingDelegate(
@@ -166,7 +168,7 @@ class TestNeuronRecurrentStepContracts(unittest.TestCase):
             result = routing._ClusterRoutingDelegate__run_recurrent_route_step(
                 previous,
                 torch.tensor([True, True, True, False]),
-                _NeuronClusterForwardContext(),
+                NeuronClusterForwardContext(),
             )
 
         self.assertEqual(events, ["route", "process", "halt"] + ["trace"] * 7)
@@ -236,7 +238,7 @@ class TestNeuronRecurrentStepContracts(unittest.TestCase):
             patch.object(state_delegate, "detach_trace_tensor") as trace,
         ):
             result = routing._ClusterRoutingDelegate__run_recurrent_route_step(
-                previous, torch.tensor([True, False]), _NeuronClusterForwardContext()
+                previous, torch.tensor([True, False]), NeuronClusterForwardContext()
             )
 
         process.assert_not_called()

@@ -2,27 +2,30 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any
 
+from torch import Tensor
 from torch.optim import Optimizer
+
+from emperor.neuron._optimizer_state import StateRecord, is_list
 
 
 @dataclass(frozen=True)
 class _OptimizerGroupSnapshot:
-    group: dict[str, Any]
-    original_values: dict[str, Any]
-    original_lists: dict[str, tuple[list[Any], tuple[Any, ...]]]
+    group: StateRecord
+    original_values: StateRecord
+    original_lists: dict[str, tuple[list[object], tuple[object, ...]]]
 
     @classmethod
-    def capture(cls, group: dict[str, Any]) -> _OptimizerGroupSnapshot:
+    def capture(cls, group: StateRecord) -> _OptimizerGroupSnapshot:
         return cls(
             group=group,
             original_values=dict(group),
             original_lists={
                 name: (value, tuple(value))
                 for name, value in group.items()
-                if isinstance(value, list)
+                if is_list(value)
             },
         )
 
@@ -41,10 +44,10 @@ class _OptimizerGroupSnapshot:
 @dataclass
 class _OptimizerLoadSnapshot:
     optimizer: Optimizer
-    original_param_groups: list[dict[str, Any]]
+    original_param_groups: list[StateRecord]
     groups: tuple[_OptimizerGroupSnapshot, ...]
-    original_state: dict[Any, Any]
-    original_state_items: tuple[tuple[Any, Any], ...]
+    original_state: defaultdict[Tensor, object]
+    original_state_items: tuple[tuple[Tensor, object], ...]
     optimizer_loaded: bool = False
 
     @classmethod

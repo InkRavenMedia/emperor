@@ -65,7 +65,7 @@ class TestNeuronDynamicFitContracts(NeuronTestCase):
                         SimpleNamespace(optimizers=optimizers), module
                     )
                 self.assertIsNone(callback._fit_optimizers)
-                self.assertFalse(callback._synced_param_ids)
+                self.assertFalse(callback.membership.parameter_ids)
 
     def test_hooks_registered_on_ddp_wrapper_after_setup_reject(self):
         module = self.module()

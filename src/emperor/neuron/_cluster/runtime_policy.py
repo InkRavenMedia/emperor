@@ -1,9 +1,18 @@
+from collections.abc import Iterator
 from dataclasses import dataclass
 from heapq import heappop, heappush
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import Tensor
 from torch.nn import Module
+
+if TYPE_CHECKING:
+
+    class _NamedModules(Protocol):
+        def named_modules(
+            self, *, remove_duplicate: bool
+        ) -> Iterator[tuple[str, Module]]: ...
 
 
 @dataclass(frozen=True)
@@ -34,8 +43,8 @@ def inherit_runtime_policy(
     module: Module,
     template: Module,
     *,
-    fallback_device: torch.device,
-    fallback_dtype: torch.dtype | None,
+    cluster_device: torch.device,
+    cluster_dtype: torch.dtype | None,
 ) -> None:
     """Apply the template's role-complete runtime policy to a fresh module.
 
@@ -48,14 +57,14 @@ def inherit_runtime_policy(
     parameter_policies = _parameter_policies(
         module,
         template,
-        fallback_device=fallback_device,
-        fallback_dtype=fallback_dtype,
+        cluster_device=cluster_device,
+        cluster_dtype=cluster_dtype,
     )
     buffer_policies = _buffer_policies(
         module,
         template,
-        fallback_device=fallback_device,
-        fallback_dtype=fallback_dtype,
+        cluster_device=cluster_device,
+        cluster_dtype=cluster_dtype,
     )
 
     for policy in parameter_policies.values():
@@ -77,9 +86,13 @@ def _module_policies(
     module: Module,
     template: Module,
 ) -> dict[int, _ModulePolicy]:
-    template_modules = dict(template.named_modules(remove_duplicate=False))
+    template_modules = dict(
+        cast("_NamedModules", template).named_modules(remove_duplicate=False)
+    )
     policies: dict[int, _ModulePolicy] = {}
-    for role, child in module.named_modules(remove_duplicate=False):
+    for role, child in cast("_NamedModules", module).named_modules(
+        remove_duplicate=False
+    ):
         template_child = template_modules.get(role)
         if template_child is None:
             continue
@@ -113,7 +126,7 @@ def _parent_first_module_policies(
         for descendant in descendants:
             parent_counts[positions[id(descendant)]] += 1
     ready = [index for index, count in enumerate(parent_counts) if count == 0]
-    ordered_policies = {}
+    ordered_policies: dict[int, _ModulePolicy] = {}
     while ready:
         position = heappop(ready)
         policy = policies.get(id(modules[position]))
@@ -131,20 +144,20 @@ def _parameter_policies(
     module: Module,
     template: Module,
     *,
-    fallback_device: torch.device,
-    fallback_dtype: torch.dtype | None,
+    cluster_device: torch.device,
+    cluster_dtype: torch.dtype | None,
 ) -> dict[int, _ParameterPolicy]:
     template_parameters = dict(template.named_parameters(remove_duplicate=False))
     policies: dict[int, _ParameterPolicy] = {}
     for role, parameter in module.named_parameters(remove_duplicate=False):
         template_parameter = template_parameters.get(role)
         device = (
-            fallback_device if template_parameter is None else template_parameter.device
+            cluster_device if template_parameter is None else template_parameter.device
         )
         dtype = _inherited_tensor_dtype(
             parameter,
             template_parameter,
-            fallback_dtype,
+            cluster_dtype,
         )
         requires_grad = (
             parameter.requires_grad
@@ -187,18 +200,18 @@ def _buffer_policies(
     module: Module,
     template: Module,
     *,
-    fallback_device: torch.device,
-    fallback_dtype: torch.dtype | None,
+    cluster_device: torch.device,
+    cluster_dtype: torch.dtype | None,
 ) -> dict[int, _BufferPolicy]:
     template_buffers = dict(template.named_buffers(remove_duplicate=False))
     policies: dict[int, _BufferPolicy] = {}
     for role, buffer in module.named_buffers(remove_duplicate=False):
         template_buffer = template_buffers.get(role)
-        device = fallback_device if template_buffer is None else template_buffer.device
+        device = cluster_device if template_buffer is None else template_buffer.device
         dtype = _inherited_tensor_dtype(
             buffer,
             template_buffer,
-            fallback_dtype,
+            cluster_dtype,
         )
         existing_policy = policies.get(id(buffer))
         if existing_policy is not None and (
@@ -225,12 +238,12 @@ def _buffer_policies(
 def _inherited_tensor_dtype(
     tensor: Tensor,
     template_tensor: Tensor | None,
-    fallback_dtype: torch.dtype | None,
+    cluster_dtype: torch.dtype | None,
 ) -> torch.dtype:
     if template_tensor is not None:
         return template_tensor.dtype
-    if fallback_dtype is not None and (
+    if cluster_dtype is not None and (
         tensor.is_floating_point() or tensor.is_complex()
     ):
-        return fallback_dtype
+        return cluster_dtype
     return tensor.dtype

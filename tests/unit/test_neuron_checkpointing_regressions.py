@@ -24,6 +24,8 @@ class _CheckpointCluster(nn.Module):
         capacity: int = 2,
     ) -> None:
         super().__init__()
+        self.growth_local_maturity_flag = False
+        self.growth_warmup_steps = None
         self.capacity = capacity
         self.cluster = nn.ModuleDict(
             {neuron_name: _CheckpointNeuron() for neuron_name in neuron_names}
@@ -35,7 +37,8 @@ class _CheckpointCluster(nn.Module):
         )
         self.forwards_since_last_growth = None
         self.total_growth_count = None
-        self._checkpoint_removed_parameter_ids: set[int] = set()
+        self.escape_counts = None
+        self.checkpoint_removed_parameter_ids: set[int] = set()
         topology = SimpleNamespace(
             is_neuron_name=self._is_neuron_name,
             parse_neuron_name=self._parse_neuron_name,
@@ -70,11 +73,11 @@ class _CheckpointCluster(nn.Module):
         return tuple(row)
 
     @staticmethod
-    def _initialize_neuron(_x: int, _y: int, _z: int) -> _CheckpointNeuron:
+    def initialize_neuron(_x: int, _y: int, _z: int) -> _CheckpointNeuron:
         return _CheckpointNeuron()
 
     @staticmethod
-    def _add_neuron(
+    def add_neuron(
         cluster: nn.ModuleDict,
         neuron_name: str,
         neuron: nn.Module,

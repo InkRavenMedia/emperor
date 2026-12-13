@@ -24,6 +24,7 @@ EXPECTED_EXPORTS = (
     "TokenSamplerModel",
     "TokenSamplingResult",
     "SamplerMonitorCallback",
+    "SwitchLoss",
 )
 
 EXPECTED_OWNERS = {
@@ -35,6 +36,7 @@ EXPECTED_OWNERS = {
     "TokenSamplerModel": "emperor.sampler._token_sampler",
     "TokenSamplingResult": "emperor.sampler._token_sampler",
     "SamplerMonitorCallback": "emperor.sampler._monitoring",
+    "SwitchLoss": "emperor.sampler._selection.losses",
 }
 
 ROUTER_FIELDS = (

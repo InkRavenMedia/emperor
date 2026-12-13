@@ -16,6 +16,10 @@ class TestNeuronClusterValidatorAdapter(unittest.TestCase):
     def test_module_declares_its_validator_adapter(self):
         self.assertIs(NeuronCluster.VALIDATOR, NeuronClusterValidator)
 
+    def test_tensor_validator_rejects_non_tensor_before_reading_shape(self):
+        with self.assertRaisesRegex(TypeError, "input must be a Tensor"):
+            NeuronCluster.VALIDATOR.validate_forward_input([[1.0, 2.0]])
+
     def test_construction_dispatches_through_substituted_validator(self):
         class TrackingValidator(NeuronClusterValidator):
             @classmethod
@@ -67,6 +71,9 @@ class TestNeuronClusterValidatorAdapter(unittest.TestCase):
 
         model = RejectingCluster.__new__(RejectingCluster)
         torch.nn.Module.__init__(model)
+        model.cfg = NeuronClusterConfig()
+        model.sequence_routing_mode = None
+        model.routing_balance_loss_weight = None
 
         with self.assertRaisesRegex(
             RuntimeError,

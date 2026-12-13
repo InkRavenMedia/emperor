@@ -10,14 +10,15 @@ from emperor.neuron import (
     NeuronClusterTrace,
     NeuronClusterTraceStep,
 )
+from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
 from support.monitor import orchestration_calls
 from unit.test_neuron import NeuronTestCase
 
 
 class FakeExperiment:
     def __init__(self):
-        self.histograms = []
-        self.images = []
+        self.histograms: list[tuple[str, torch.Tensor, int]] = []
+        self.images: list[tuple[str, torch.Tensor, int, str]] = []
 
     def add_histogram(self, tag, values, step):
         self.histograms.append((tag, values.clone(), step))
@@ -37,7 +38,7 @@ class FakeLightningModule(nn.Module):
         self.neuron_cluster = cluster
         self.logger = FakeLogger(experiment) if experiment is not None else None
         self.global_step = global_step
-        self.logged_scalars = []
+        self.logged_scalars: list[tuple[str, torch.Tensor | float]] = []
 
     def log(self, name, value, *args, **kwargs):
         self.logged_scalars.append((name, value))
@@ -1066,7 +1067,7 @@ class TestNeuronClusterMonitorCallback(NeuronTestCase):
         )
 
     def test_utilization_grid_ignores_empty_and_out_of_range_coordinates(self):
-        accumulate = NeuronClusterMonitorCallback._NeuronClusterMonitorCallback__accumulate_coordinate_counts
+        accumulate = NeuronDiagnostics.accumulate_coordinate_counts
         cases = (
             (
                 torch.tensor([[[1, 1, 1]]]),

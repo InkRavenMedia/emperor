@@ -50,8 +50,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
                 inherit_runtime_policy(
                     module,
                     template,
-                    fallback_device=torch.device("cpu"),
-                    fallback_dtype=torch.float32,
+                    cluster_device=torch.device("cpu"),
+                    cluster_dtype=torch.float32,
                 )
                 self.assertEqual(
                     {
@@ -93,8 +93,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         inherit_runtime_policy(
             module,
             template,
-            fallback_device=torch.device("cpu"),
-            fallback_dtype=torch.float64,
+            cluster_device=torch.device("cpu"),
+            cluster_dtype=torch.float64,
         )
 
         self.assertFalse(module.training)
@@ -105,15 +105,15 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         self.assertEqual(module.extra_float_buffer.dtype, torch.float64)
         self.assertEqual(module.extra_integer_buffer.dtype, torch.int32)
 
-    def test_unmatched_float_role_keeps_dtype_without_fallback_dtype(self) -> None:
+    def test_unmatched_float_role_keeps_dtype_without_cluster_dtype(self) -> None:
         module = nn.Module()
         module.extra_parameter = nn.Parameter(torch.ones((), dtype=torch.float32))
 
         inherit_runtime_policy(
             module,
             nn.Module(),
-            fallback_device=torch.device("cpu"),
-            fallback_dtype=None,
+            cluster_device=torch.device("cpu"),
+            cluster_dtype=None,
         )
 
         self.assertEqual(module.extra_parameter.dtype, torch.float32)
@@ -147,8 +147,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         inherit_runtime_policy(
             module,
             template,
-            fallback_device=torch.device("cpu"),
-            fallback_dtype=torch.float32,
+            cluster_device=torch.device("cpu"),
+            cluster_dtype=torch.float32,
         )
 
         self.assertFalse(module.later_child.training)
@@ -168,8 +168,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         inherit_runtime_policy(
             module,
             template,
-            fallback_device=torch.device("cpu"),
-            fallback_dtype=torch.float64,
+            cluster_device=torch.device("cpu"),
+            cluster_dtype=torch.float64,
         )
 
         self.assertTrue(module.unmatched_child.training)
@@ -193,8 +193,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
         inherit_runtime_policy(
             module,
             template,
-            fallback_device=torch.device("cpu"),
-            fallback_dtype=torch.float32,
+            cluster_device=torch.device("cpu"),
+            cluster_dtype=torch.float32,
         )
 
         self.assertIs(module.weight, original_parameter)
@@ -230,8 +230,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)
@@ -272,8 +272,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)
@@ -302,8 +302,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)
@@ -338,8 +338,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)
@@ -386,8 +386,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)
@@ -435,8 +435,8 @@ class TestNeuronRuntimePolicy(unittest.TestCase):
             inherit_runtime_policy(
                 module,
                 template,
-                fallback_device=torch.device("cpu"),
-                fallback_dtype=torch.float64,
+                cluster_device=torch.device("cpu"),
+                cluster_dtype=torch.float64,
             )
 
         self.assertEqual(str(raised.exception), expected_message)

@@ -1,21 +1,20 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from typing import TYPE_CHECKING
+from functools import cached_property
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
 
-from emperor.layers import LayerState
-from emperor.layers._composition.recurrent.runtime.runtime_state import (
-    RecurrentRuntimeStateGuard,
-)
+from emperor.layers import LayerState, RecurrentRuntimeStateGuard
 from emperor.neuron._cluster.routing.beam import BeamRoutingDelegate
 from emperor.neuron._cluster.routing.state import (
+    CollectedRoutes,
+    IndexRows,
+    NeuronClusterForwardContext,
     NeuronClusterRouteState,
     RouteStateDelegate,
-    _CollectedRoutes,
-    _NeuronClusterForwardContext,
 )
 from emperor.neuron._terminal.core import RouteObserver, sample_coordinate_routes
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
@@ -25,12 +24,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
 
-    from torch.nn import Module
-
     from emperor.halting import HaltingStateBase
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
+    from emperor.neuron._neuron.core import Neuron
 
 
 class ClusterRoutingDelegate:
@@ -46,15 +44,21 @@ class ClusterRoutingDelegate:
         self.__topology = topology
         self.__plasticity = plasticity
         self.__state = RouteStateDelegate(owner, topology)
-        self.__beam_routes = BeamRoutingDelegate(owner, self.__state, self)
-        self.__reference_state = RecurrentRuntimeStateGuard()
+
+    @cached_property
+    def __beam_routes(self) -> BeamRoutingDelegate:
+        return BeamRoutingDelegate(self.__owner, self.__state, self)
+
+    @cached_property
+    def __reference_state(self) -> RecurrentRuntimeStateGuard:
+        return RecurrentRuntimeStateGuard()
 
     def propagate(
         self,
         input: Tensor,
         input_shape: tuple[int, ...],
         return_trace: bool,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> tuple[Tensor, Tensor, NeuronClusterTrace | None]:
         if self.__owner.beam_width > 1:
             return self.__beam_routes.propagate(input, forward_context)
@@ -84,7 +88,7 @@ class ClusterRoutingDelegate:
         input: Tensor,
         input_shape: tuple[int, ...],
         return_trace: bool,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
         probabilities, selected_coords, entry_loss = self.route_entry_input(
             input, observe_routes=forward_context.observe_routes
@@ -162,7 +166,7 @@ class ClusterRoutingDelegate:
         source_hidden: Tensor,
         selected_coords: Tensor,
         call_mask: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> tuple[Tensor, Tensor, Tensor]:
         branch_outputs = (
             source_hidden.unsqueeze(1).expand(-1, selected_coords.shape[1], -1).clone()
@@ -215,7 +219,9 @@ class ClusterRoutingDelegate:
         )
         escape_mask = torch.zeros_like(valid_target_mask)
         escaped_missing_positions: list[tuple[int, int, int]] = []
-        selected_coordinate_rows = selected_coords.detach().cpu().tolist()
+        selected_coordinate_rows = cast(
+            IndexRows[list[list[list[int]]]], selected_coords.detach().cpu()
+        ).tolist()
         for batch_index in self.__state.mask_indices(call_mask):
             for topk_index in range(selected_coords.shape[1]):
                 target_coordinate = self.__topology.coordinate_from_row(
@@ -236,9 +242,9 @@ class ClusterRoutingDelegate:
 
     def process_neuron(
         self,
-        neuron: Module,
+        neuron: Neuron,
         hidden: Tensor,
-        forward_context: _NeuronClusterForwardContext | None = None,
+        forward_context: NeuronClusterForwardContext | None = None,
     ) -> Tensor:
         with self.routed_processing_context():
             processed_output = self.__process_tensor(neuron, hidden, forward_context)
@@ -246,55 +252,43 @@ class ClusterRoutingDelegate:
             return self.blend_birth_parent_output(
                 neuron,
                 processed_output,
-                lambda parent: self.__process_tensor(parent, hidden, reference=True),
+                lambda parent: self.__process_tensor(parent, hidden),
             )
         return self.blend_warming_up_neuron_output(neuron, hidden, processed_output)
 
     @staticmethod
     def __process_tensor(
-        neuron: Module,
+        neuron: Neuron,
         hidden: Tensor,
-        forward_context: _NeuronClusterForwardContext | None = None,
-        *,
-        reference: bool = False,
+        forward_context: NeuronClusterForwardContext | None = None,
     ) -> Tensor:
-        run_with_state = getattr(neuron, "process_signal_state", None)
-        process_signal = getattr(neuron, "process_signal", None)
-        if callable(run_with_state) and (forward_context is not None or reference):
-            state = run_with_state(hidden)
-            if not isinstance(state, LayerState):
-                raise TypeError("process_signal_state must return LayerState")
-            processed_output = state.hidden
-            if forward_context is not None and state.loss is not None:
-                forward_context.processing_loss = LayerState.sum_losses(
-                    forward_context.processing_loss, state.loss
-                )
-        elif callable(process_signal):
-            processed_output = process_signal(hidden)
-            if not isinstance(processed_output, Tensor):
-                raise TypeError("process_signal must return a tensor")
-        else:
-            processed_output, _, _, _ = neuron(hidden)
-        return processed_output
+        state = cast(object, neuron.process_signal_state(hidden))
+        if not isinstance(state, LayerState):
+            raise TypeError("process_signal_state must return LayerState")
+        if forward_context is not None and state.loss is not None:
+            forward_context.processing_loss = LayerState.sum_losses(
+                forward_context.processing_loss, state.loss
+            )
+        return state.hidden
 
     @property
     def local_maturity_enabled(self) -> bool:
-        return getattr(self.__owner, "growth_local_maturity_flag", False)
+        return self.__owner.growth_local_maturity_flag
 
     def routed_processing_context(self) -> AbstractContextManager[None]:
         if self.local_maturity_enabled and not self.__owner.training:
             return freeze_forward_schedules()
         return nullcontext()
 
-    def record_routed_training_call(self, neuron: Module) -> None:
+    def record_routed_training_call(self, neuron: Neuron) -> None:
         if self.local_maturity_enabled and self.__owner.training:
             neuron.routed_training_calls.add_(1)
 
     def blend_birth_parent_output(
         self,
-        neuron: Module,
+        neuron: Neuron,
         output: Tensor,
-        process_parent: Callable[[Module], Tensor],
+        process_parent: Callable[[Neuron], Tensor],
     ) -> Tensor:
         warmup_steps = self.__owner.growth_warmup_steps
         parent_coordinate = getattr(neuron, "growth_parent_coordinate", None)
@@ -320,7 +314,7 @@ class ClusterRoutingDelegate:
 
     def blend_warming_up_neuron_output(
         self,
-        neuron,
+        neuron: Neuron,
         input: Tensor,
         output: Tensor,
     ) -> Tensor:
@@ -409,7 +403,7 @@ class ClusterRoutingDelegate:
         self,
         route_state: NeuronClusterRouteState,
         route_mask: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
         next_state = self.__initialize_recurrent_route_state(route_state)
         collection = self.collect_routes(
@@ -453,20 +447,18 @@ class ClusterRoutingDelegate:
         route_mask: Tensor,
         *,
         observe_routes: RouteObserver | None = None,
-    ) -> _CollectedRoutes:
+    ) -> CollectedRoutes:
         called_neuron_mask = torch.zeros_like(route_mask)
         probabilities = None
         selected_coords = None
         # Include the prior loss to retain the original floating addition order.
         accumulated_loss = route_state.loss
-        callable_route_mask = self.__state.callable_route_mask(
-            route_state.positions,
-            route_mask,
-        )
         for neuron_name, batch_indices in self.__state.group_indices_by_position(
             route_state.positions,
-            callable_route_mask,
+            route_mask,
         ).items():
+            if neuron_name not in self.__owner.cluster:
+                continue
             batch_index_tensor = self.__state.index_tensor(
                 batch_indices, route_state.hidden.device
             )
@@ -479,13 +471,11 @@ class ClusterRoutingDelegate:
                 probabilities,
                 selected_coords,
                 route_probabilities,
-                route_coords,
                 route_state.hidden,
             )
-            probabilities, route_probabilities = self.__state.promote_floating_values(
-                probabilities, route_probabilities
+            probabilities[batch_index_tensor] = route_probabilities.to(
+                probabilities.dtype
             )
-            probabilities[batch_index_tensor] = route_probabilities
             selected_coords[batch_index_tensor] = route_coords.to(
                 device=route_state.hidden.device,
                 dtype=torch.long,
@@ -495,8 +485,8 @@ class ClusterRoutingDelegate:
                 accumulated_loss, neuron_loss
             )
 
-        missing_route_mask = route_mask & ~callable_route_mask
-        return _CollectedRoutes(
+        missing_route_mask = route_mask & ~called_neuron_mask
+        return CollectedRoutes(
             probabilities,
             selected_coords,
             called_neuron_mask,
@@ -508,22 +498,14 @@ class ClusterRoutingDelegate:
     # here would duplicate work and change routing RNG and lifecycle counters.
     def route_neuron(
         self,
-        neuron,
+        neuron: Neuron,
         hidden: Tensor,
         *,
         observe_routes: RouteObserver | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if observe_routes is not None:
-            if not hasattr(neuron, "route_signal"):
-                raise ValueError(
-                    "Physical routing observations require a Neuron with route_signal."
-                )
-            return neuron.route_signal(hidden, observe_routes=observe_routes)
-        if hasattr(neuron, "route_signal"):
+        if observe_routes is None:
             return neuron.route_signal(hidden)
-
-        _, probabilities, selected_coords, auxiliary_loss = neuron(hidden)
-        return probabilities, selected_coords, auxiliary_loss
+        return neuron.route_signal(hidden, observe_routes=observe_routes)
 
     def __advance_selected_routes(
         self,
@@ -532,7 +514,7 @@ class ClusterRoutingDelegate:
         probabilities: Tensor,
         selected_coords: Tensor,
         called_neuron_mask: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> None:
         branch_outputs, valid_target_mask, escape_mask = self.run_process_branches(
             route_state.hidden,

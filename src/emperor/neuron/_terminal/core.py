@@ -1,19 +1,15 @@
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import cast
 
 import torch
 from torch import Tensor
 
-from emperor.neuron._options import TerminalConnectionShapeOptions
+from emperor.neuron._config import TerminalConfig
 from emperor.neuron._terminal.connection_topology import TargetCoordinateBuilder
 from emperor.neuron._terminal.routing import RoutingTreeDelegate
 from emperor.neuron._terminal.validation import Validator
 from emperor.nn import Module
 from emperor.sampler import SamplerModel
-
-if TYPE_CHECKING:
-    from emperor.neuron._config import TerminalConfig
-
 
 RouteObserver = Callable[[Tensor, Tensor, Tensor], None]
 
@@ -28,7 +24,9 @@ def sample_coordinate_routes(
 
     The observer receives dense logits [batch, candidates], the candidate table
     [candidates, 3], and the actual selected coordinates [batch, top_k, 3].
+    Candidates are a snapshot. Logits and selections are live and read-only.
     """
+    logits: Tensor | None = None
     if observe_routes is None:
         selection = sampler.sample_probabilities_and_indices(input)
     else:
@@ -51,54 +49,51 @@ def sample_coordinate_routes(
     candidates = candidates.to(indices.device)
     selected_coordinates = candidates[indices]
     if observe_routes is not None:
-        observe_routes(logits, candidates, selected_coordinates)
+        assert logits is not None
+        observe_routes(logits, candidates.clone(), selected_coordinates)
     return probabilities, selected_coordinates, auxiliary_loss
 
 
 class Terminal(Module):
     VALIDATOR = Validator
+    neuron_connections: Tensor
 
     def __init__(
         self,
-        cfg: "TerminalConfig",
-        overrides: "TerminalConfig | None" = None,
-    ):
+        cfg: TerminalConfig,
+        overrides: TerminalConfig | None = None,
+    ) -> None:
         super().__init__()
+        self.VALIDATOR.validate_config_types(cfg, overrides, TerminalConfig)
         self.cfg: TerminalConfig = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config_fields(self.cfg)
-        self.input_dim: int = self.cfg.input_dim
-        self.x_axis_position: int = self.cfg.x_axis_position
-        self.y_axis_position: int = self.cfg.y_axis_position
-        self.z_axis_position: int = self.cfg.z_axis_position
-        self.xy_axis_range: int = self.cfg.xy_axis_range.value
-        self.z_axis_range: int = self.cfg.z_axis_range.value
-        self.connection_shape: TerminalConnectionShapeOptions = (
-            self.cfg.connection_shape
-        )
+        assert self.cfg.input_dim is not None and self.cfg.sampler_config is not None
+        self.input_dim = self.cfg.input_dim
         self.sampler_config = self.cfg.sampler_config
         self.routing_tree_config = self.cfg.routing_tree_config
-        self.__initialize_neuron_connections()
+        self.__initialize_neuron_connections(TargetCoordinateBuilder(self.cfg))
         self.VALIDATOR.validate(self)
         self.sampler = self.__build_sampler()
 
-    def __initialize_neuron_connections(self) -> None:
-        builder = TargetCoordinateBuilder(self.cfg)
-        self.total_neuron_connections = builder.get_total_neuron_connections()
-        candidate_coordinates = builder.build()
-        self.register_buffer(
-            "neuron_connections",
-            candidate_coordinates,
-            persistent=False,
-        )
+    def __initialize_neuron_connections(self, builder: TargetCoordinateBuilder) -> None:
+        self.x_axis_position = builder.x_axis_position
+        self.y_axis_position = builder.y_axis_position
+        self.z_axis_position = builder.z_axis_position
+        self.xy_axis_range = builder.xy_axis_range
+        self.z_axis_range = builder.z_axis_range
+        self.connection_shape = builder.connection_shape
+        coordinates = builder.build()
+        self.total_neuron_connections = coordinates.shape[0]
+        self.register_buffer("neuron_connections", coordinates, persistent=False)
 
-    def __build_sampler(self):
+    def __build_sampler(self) -> SamplerModel | RoutingTreeDelegate:
         if self.routing_tree_config is not None:
             return RoutingTreeDelegate(
                 cfg=self.cfg,
                 neuron_connections=self.neuron_connections,
             )
         if self.sampler_config.router_config is None:
-            return self.sampler_config.build()
+            return cast(SamplerModel, self.sampler_config.build())
         return self.sampler_config.build_with_router_input_dim(self.input_dim)
 
     def forward(

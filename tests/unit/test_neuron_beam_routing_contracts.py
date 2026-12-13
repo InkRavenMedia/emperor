@@ -4,11 +4,12 @@ from unittest.mock import patch
 
 import torch
 
+from emperor.layers import LayerState
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
 from emperor.neuron._cluster.routing.state import (
+    NeuronClusterForwardContext,
     NeuronClusterRouteState,
-    _NeuronClusterForwardContext,
 )
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
@@ -32,15 +33,15 @@ class TestNeuronBeamRoutingContracts(unittest.TestCase):
                 auxiliary_loss,
             )
 
-        def process_signal(hidden):
+        def process_signal_state(hidden):
             events.append("process")
-            return hidden + 10
+            return LayerState(hidden + 10)
 
         owner = SimpleNamespace(
             beam_width=4,
             cluster={
                 "neuron_1_1_1": SimpleNamespace(
-                    route_signal=route_signal, process_signal=process_signal
+                    route_signal=route_signal, process_signal_state=process_signal_state
                 )
             },
             x_axis_total_neurons=1,
@@ -49,6 +50,7 @@ class TestNeuronBeamRoutingContracts(unittest.TestCase):
             training=False,
             escape_counts=None,
             growth_warmup_steps=None,
+            growth_local_maturity_flag=False,
         )
         topology = ClusterTopologyDelegate(owner)
         routing = ClusterRoutingDelegate(
@@ -122,7 +124,7 @@ class TestNeuronBeamRoutingContracts(unittest.TestCase):
             result = beams._BeamRoutingDelegate__run_beam_route_step(
                 previous,
                 torch.tensor([True, True, False, True, True, True, False, False]),
-                _NeuronClusterForwardContext(),
+                NeuronClusterForwardContext(),
             )
 
         self.assertEqual(events, ["route", "process", "gather", "halt"])

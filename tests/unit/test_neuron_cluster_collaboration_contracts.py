@@ -15,8 +15,8 @@ from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing.beam import BeamRoutingDelegate
 from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
 from emperor.neuron._cluster.routing.state import (
+    NeuronClusterForwardContext,
     RouteStateDelegate,
-    _NeuronClusterForwardContext,
 )
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 from emperor.nn import Module
@@ -184,45 +184,20 @@ class TestNeuronClusterCollaborationContracts(NeuronTestCase):
                     restored.cluster["neuron_1_1_1"].batch_counter.item(), 0
                 )
 
-    def test_legacy_module_pickle_restores_delegates_without_resetting_state(
+    def test_incomplete_pickle_is_rejected_without_reconstructing_delegates(
         self,
     ) -> None:
         original = self.cluster_config().build().eval()
-        original._growth_counters_are_global = True
-        original._checkpoint_removed_parameter_ids = {123}
-        original._load_state_dict_pre_hooks.clear()
-        original._load_state_dict_post_hooks.clear()
-        original.register_load_state_dict_pre_hook(
-            original._reconcile_cluster_with_state_dict
-        )
-        original.register_load_state_dict_post_hook(
-            original._mark_growth_counters_global_after_load
-        )
-        input_batch = torch.ones(self.batch_size, self.input_dim)
-        expected_output = original(input_batch)
-        original_state_dict = copy.deepcopy(original.state_dict())
-        for delegate_name in ("topology", "plasticity", "routing", "checkpointing"):
-            delattr(original, f"_NeuronCluster__{delegate_name}")
+        del original._NeuronCluster__routing
         payload = io.BytesIO()
         torch.save(original, payload)
         payload.seek(0)
         rng_state = torch.get_rng_state().clone()
-
-        restored = torch.load(payload, weights_only=False)
-
+        with self.assertRaisesRegex(
+            RuntimeError, "Unsupported NeuronCluster serialization"
+        ):
+            torch.load(payload, weights_only=False)
         torch.testing.assert_close(torch.get_rng_state(), rng_state)
-        self.assertTrue(restored._growth_counters_are_global)
-        self.assertEqual(restored._checkpoint_removed_parameter_ids, {123})
-        self.assertEqual(len(restored._load_state_dict_pre_hooks), 1)
-        self.assertEqual(len(restored._load_state_dict_post_hooks), 1)
-        for delegate in self.delegates(restored):
-            owner_field = f"_{type(delegate).__name__}__owner"
-            self.assertIs(getattr(delegate, owner_field), restored)
-        torch.testing.assert_close(restored.state_dict(), original_state_dict)
-        torch.testing.assert_close(restored(input_batch), expected_output)
-        restored._growth_counters_are_global = False
-        restored.load_state_dict(original_state_dict, strict=True)
-        self.assertTrue(restored._growth_counters_are_global)
 
     def test_forward_orders_delegates_and_shares_one_local_context(self) -> None:
         model = self.cluster_config().build()
@@ -242,7 +217,7 @@ class TestNeuronClusterCollaborationContracts(NeuronTestCase):
 
         with (
             patch.object(
-                plasticity,
+                plasticity.counters,
                 "capture_growth_counter_baseline",
                 side_effect=capture_baseline,
             ),
@@ -271,14 +246,14 @@ class TestNeuronClusterCollaborationContracts(NeuronTestCase):
 
         self.assertEqual(events, ["capture", "route", "warmup", "grow", "prune"])
         context = propagate.call_args.args[-1]
-        self.assertIsInstance(context, _NeuronClusterForwardContext)
+        self.assertIsInstance(context, NeuronClusterForwardContext)
         self.assertIs(check_growth.call_args.args[0], baseline)
         self.assertIs(check_growth.call_args.args[1], context)
         self.assertIs(check_atrophy.call_args.args[0], context)
 
     def test_forward_context_is_fresh_and_does_not_become_module_state(self) -> None:
-        first_context = _NeuronClusterForwardContext()
-        second_context = _NeuronClusterForwardContext()
+        first_context = NeuronClusterForwardContext()
+        second_context = NeuronClusterForwardContext()
         first_context.called_neuron_names.add("neuron_1_1_1")
 
         self.assertEqual(first_context.called_neuron_names, {"neuron_1_1_1"})

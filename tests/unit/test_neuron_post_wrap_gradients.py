@@ -51,13 +51,13 @@ def _real_post_wrap_sync_worker(
             callback.on_fit_start(trainer, host)
 
             parent = cluster.cluster["neuron_1_1_1"]
-            grown_neuron = cluster._initialize_neuron(
+            grown_neuron = cluster.initialize_neuron(
                 2,
                 1,
                 1,
                 runtime_template=parent,
             )
-            cluster._add_neuron(
+            cluster.add_neuron(
                 cluster.cluster,
                 "neuron_2_1_1",
                 grown_neuron,

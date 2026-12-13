@@ -25,6 +25,7 @@ class TestSamplerPublicInterface(unittest.TestCase):
                 "TokenSamplerModel",
                 "TokenSamplingResult",
                 "SamplerMonitorCallback",
+                "SwitchLoss",
             ),
         )
         self.assertIs(sampler_interface.SamplerModel, SamplerModel)

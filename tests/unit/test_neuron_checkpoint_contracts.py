@@ -15,6 +15,7 @@ from model_runtime.runs.checkpoints import (
     CheckpointContinuation,
     CheckpointContinuationLifecycle,
 )
+from model_runtime.runs.errors import InvalidCheckpointContinuation
 from unit.test_neuron import NeuronTestCase
 
 
@@ -178,7 +179,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self,
     ) -> None:
         source = self.build_cluster(capacity=2, initial=1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         aliased_state = self.renamed_neuron_state(
             source.state_dict(),
             "neuron_2_1_1",
@@ -203,7 +204,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self,
     ) -> None:
         source = self.build_cluster(capacity=2, initial=1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(capacity=2, initial=1)
         _validate_checkpoint_model(source.state_dict(), target)
 
@@ -221,7 +222,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             initial=1,
             neuron_config=neuron_config,
         )
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(
             capacity=2,
             initial=1,
@@ -241,7 +242,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self,
     ) -> None:
         source = self.build_cluster(capacity=2, initial=1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(capacity=2, initial=1)
         target.eval()
         target.requires_grad_(False)
@@ -264,7 +265,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self,
     ) -> None:
         source = self.build_cluster(capacity=2, initial=1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(capacity=2, initial=1)
         template = target.cluster["neuron_1_1_1"]
         template.nucleus.eval()
@@ -343,10 +344,10 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
 
         self.assertEqual(observed_countdown, [2, 1, 0, 0])
 
-    def test_local_maturity_loads_a_legacy_initial_grid_but_rejects_legacy_births(
+    def test_local_maturity_requires_current_age_counters(
         self,
     ) -> None:
-        legacy_config = NeuronClusterConfig(
+        global_config = NeuronClusterConfig(
             x_axis_total_neurons=2,
             y_axis_total_neurons=1,
             z_axis_total_neurons=1,
@@ -358,32 +359,31 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             growth_warmup_steps=3,
             neuron_config=self.full_sampler_neuron_config(),
         )
-        source = legacy_config.build()
-        local_config = replace(legacy_config, growth_local_maturity_flag=True)
+        source = global_config.build()
+        local_config = replace(global_config, growth_local_maturity_flag=True)
         target = local_config.build()
         inputs = torch.ones(self.batch_size, self.input_dim)
         source(inputs)
         parent = source.cluster["neuron_1_1_1"]
         self.assertEqual(int(parent.batch_counter), 2)
 
-        target.load_state_dict(source.state_dict(), strict=True)
+        with pytest.raises(RuntimeError, match="invalid routed training age"):
+            target.load_state_dict(source.state_dict(), strict=True)
 
         loaded_parent = target.cluster["neuron_1_1_1"]
-        self.assertEqual(int(loaded_parent.batch_counter), 2)
+        self.assertEqual(int(loaded_parent.batch_counter), 0)
         self.assertEqual(int(loaded_parent.routed_training_calls), 0)
         source(inputs)
         self.assertEqual(int(source.cluster["neuron_2_1_1"].warmup_remaining_steps), 3)
 
-        with pytest.raises(
-            RuntimeError, match="cannot resume a legacy grown checkpoint"
-        ):
+        with pytest.raises(RuntimeError, match="invalid routed training age"):
             target.load_state_dict(source.state_dict(), strict=True)
 
         self.assertEqual(tuple(target.cluster), ("neuron_1_1_1",))
-        legacy_target = legacy_config.build()
-        legacy_target.load_state_dict(source.state_dict(), strict=True)
+        global_target = global_config.build()
+        global_target.load_state_dict(source.state_dict(), strict=True)
         self.assertEqual(
-            int(legacy_target.cluster["neuron_2_1_1"].warmup_remaining_steps), 3
+            int(global_target.cluster["neuron_2_1_1"].warmup_remaining_steps), 3
         )
 
     def build_warming_local_maturity_cluster(self):
@@ -411,26 +411,28 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
 
     def test_local_warmup_restores_from_age_and_target_length(self) -> None:
         config, source, child_name = self.build_warming_local_maturity_cluster()
-        warmup_key = f"cluster.{child_name}.warmup_remaining_steps"
-        for saved_countdown, warmup_steps, expected_remaining in (
-            (None, 4, 3),
-            (torch.tensor(-1), 2, 1),
-            (torch.tensor([30]), None, 0),
-        ):
-            with self.subTest(warmup_steps=warmup_steps):
-                state = source.state_dict()
-                if saved_countdown is None:
-                    del state[warmup_key]
-                else:
-                    state[warmup_key] = saved_countdown
-                target = replace(config, growth_warmup_steps=warmup_steps).build()
+        for duration in (4, 2):
+            target = replace(config, growth_warmup_steps=duration).build()
+            target.load_state_dict(source.state_dict(), strict=True)
+            self.assertEqual(
+                int(target.cluster[child_name].warmup_remaining_steps), duration - 1
+            )
 
-                target.load_state_dict(state, strict=True)
-
-                self.assertEqual(
-                    int(target.cluster[child_name].warmup_remaining_steps),
-                    expected_remaining,
-                )
+    def test_local_warmup_rejects_incomplete_state(self) -> None:
+        config, source, child_name = self.build_warming_local_maturity_cluster()
+        key = f"cluster.{child_name}.warmup_remaining_steps"
+        for value in (None, torch.tensor(-1), torch.tensor([30])):
+            state = source.state_dict()
+            if value is None:
+                del state[key]
+            else:
+                state[key] = value
+            with pytest.raises(RuntimeError, match="warmup_remaining_steps"):
+                config.build().load_state_dict(state)
+        with pytest.raises(RuntimeError, match="Unexpected warmup"):
+            replace(config, growth_warmup_steps=None).build().load_state_dict(
+                source.state_dict()
+            )
 
     def test_local_warmup_requires_a_live_parent_only_while_used(self) -> None:
         config, source, child_name = self.build_warming_local_maturity_cluster()
@@ -439,7 +441,6 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         state[f"cluster.{child_name}.growth_parent_coordinate"] = torch.tensor(
             [absent_x, 1, 1]
         )
-        del state[f"cluster.{child_name}.warmup_remaining_steps"]
 
         target = config.build()
         with pytest.raises(RuntimeError, match="invalid growth parent"):
@@ -478,7 +479,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             initial=1,
             neuron_config=context_neuron_config,
         )
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(
             capacity=2,
             initial=1,
@@ -521,17 +522,18 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             expected_buffer_contexts,
         )
 
-    def test_runtime_validation_preserves_supported_legacy_buffer_seeding(
+    def test_runtime_validation_rejects_missing_atrophy_counter(
         self,
     ) -> None:
         source = self.build_cluster(capacity=1)
-        legacy_state = {
+        incomplete_state = {
             key: value.clone()
             for key, value in source.state_dict().items()
             if not key.endswith(".atrophy_counter")
         }
         target = self.build_cluster(capacity=1)
-        _validate_checkpoint_model(legacy_state, target)
+        with pytest.raises(InvalidCheckpointContinuation, match="atrophy_counter"):
+            _validate_checkpoint_model(incomplete_state, target)
 
         atrophy_keys = [
             key for key in target.state_dict() if key.endswith(".atrophy_counter")
@@ -571,6 +573,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
 
     def test_malformed_warmup_key_does_not_hide_later_valid_warmup_state(self) -> None:
         model = self.build_cluster(capacity=1)
+        model.growth_warmup_steps = 3
         original_state = model.state_dict()
         malformed_key = "cluster.metadata.warmup_remaining_steps"
         valid_key = "cluster.neuron_1_1_1.warmup_remaining_steps"
@@ -588,27 +591,22 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self.assertEqual(int(warmup_remaining), 3)
         self.assertIn(valid_key, model.state_dict())
 
-    def test_legacy_warmup_seed_continues_past_initial_neuron(self) -> None:
+    def test_missing_grown_countdown_is_rejected_without_overwriting_target(
+        self,
+    ) -> None:
         source = self.build_cluster(capacity=2, initial=1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         target = self.build_cluster(capacity=2, initial=1)
-        target.cluster["neuron_2_1_1"] = target._initialize_neuron(2, 1, 1)
-        target.cluster["neuron_2_1_1"].register_buffer(
-            "warmup_remaining_steps",
-            torch.tensor(9, dtype=torch.int64),
-            persistent=True,
+        target.growth_warmup_steps = 9
+        target.cluster["neuron_2_1_1"] = target.initialize_neuron(2, 1, 1)
+        child = target.cluster["neuron_2_1_1"]
+        child.register_buffer(
+            "warmup_remaining_steps", torch.tensor(9, dtype=torch.int64)
         )
-
-        incompatible = target.load_state_dict(source.state_dict(), strict=True)
-
-        self.assertEqual(incompatible.missing_keys, [])
-        self.assertEqual(incompatible.unexpected_keys, [])
-        self.assertFalse(
-            hasattr(target.cluster["neuron_1_1_1"], "warmup_remaining_steps")
-        )
-        grown_warmup = target.cluster["neuron_2_1_1"].warmup_remaining_steps
-        self.assertEqual(grown_warmup.dtype, torch.int64)
-        self.assertEqual(int(grown_warmup), 0)
+        with pytest.raises(RuntimeError, match="Missing warmup"):
+            target.load_state_dict(source.state_dict())
+        self.assertIs(target.cluster["neuron_2_1_1"], child)
+        self.assertEqual(int(child.warmup_remaining_steps), 9)
 
     def test_existing_warmup_buffer_is_loaded_without_reregistration(self) -> None:
         source = self.build_cluster(capacity=1)
@@ -619,6 +617,7 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             persistent=True,
         )
         target = self.build_cluster(capacity=1)
+        target.growth_warmup_steps = 9
         target_neuron = target.cluster["neuron_1_1_1"]
         target_neuron.register_buffer(
             "warmup_remaining_steps",
@@ -635,8 +634,8 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
     @pytest.mark.training
     def test_checkpoint_rebuild_preserves_optimizer_parameter_order(self) -> None:
         source = self.build_cluster(capacity=5, initial=1)
-        source.cluster["neuron_4_1_1"] = source._initialize_neuron(4, 1, 1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_4_1_1"] = source.initialize_neuron(4, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         self.assertEqual(
             tuple(source.cluster),
             ("neuron_3_1_1", "neuron_4_1_1", "neuron_2_1_1"),
@@ -672,8 +671,8 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self,
     ) -> None:
         source = self.build_cluster(capacity=5, initial=1)
-        source.cluster["neuron_4_1_1"] = source._initialize_neuron(4, 1, 1)
-        source.cluster["neuron_2_1_1"] = source._initialize_neuron(2, 1, 1)
+        source.cluster["neuron_4_1_1"] = source.initialize_neuron(4, 1, 1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
         source_optimizer = torch.optim.Adam(source.parameters(), lr=0.01)
         sum(parameter.sum() for parameter in source.parameters()).backward()
         source_optimizer.step()
@@ -685,8 +684,8 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
             source_optimizer.state[parameter]["exp_avg"].fill_(marker)
 
         target = self.build_cluster(capacity=5, initial=1)
-        target.cluster["neuron_2_1_1"] = target._initialize_neuron(2, 1, 1)
-        target.cluster["neuron_4_1_1"] = target._initialize_neuron(4, 1, 1)
+        target.cluster["neuron_2_1_1"] = target.initialize_neuron(2, 1, 1)
+        target.cluster["neuron_4_1_1"] = target.initialize_neuron(4, 1, 1)
         original_modules = dict(target.cluster.items())
         self.assertEqual(
             tuple(target.cluster),
