@@ -7,22 +7,20 @@ from emperor.transformer._config import (
     TransformerEncoderBlockLayerConfig,
     TransformerEncoderLayerConfig,
 )
-from emperor.transformer._feed_forward import (
-    FeedForward,
+from emperor.transformer._feed_forward.config import (
     FeedForwardConfig,
-    SwiGLUFeedForward,
     SwiGLUFeedForwardConfig,
 )
-from emperor.transformer._layers import (
+from emperor.transformer._feed_forward.soft_moe import build_soft_moe_stack
+from emperor.transformer._feed_forward.variants.standard import FeedForward
+from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
+from emperor.transformer._layers.blocks import (
     TransformerDecoderBlockLayer,
-    TransformerDecoderLayer,
     TransformerEncoderBlockLayer,
-    TransformerEncoderLayer,
 )
+from emperor.transformer._layers.decoder import TransformerDecoderLayer
+from emperor.transformer._layers.encoder import TransformerEncoderLayer
 from emperor.transformer._model import Transformer
-from emperor.transformer._soft_moe_config import (
-    build_soft_moe_stack,
-)
 from emperor.transformer._state import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,

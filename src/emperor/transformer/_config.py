@@ -20,7 +20,7 @@ if TYPE_CHECKING:
         RecurrentCompositionConfig,
         ResidualConfig,
     )
-    from emperor.transformer._feed_forward import (
+    from emperor.transformer._feed_forward.config import (
         FeedForwardConfig,
         SwiGLUFeedForwardConfig,
     )
@@ -59,7 +59,7 @@ class TransformerEncoderLayerConfig(ConfigBase):
     )
 
     def _registry_owner(self) -> type:
-        from emperor.transformer._layers import TransformerEncoderLayer
+        from emperor.transformer._layers.encoder import TransformerEncoderLayer
 
         return TransformerEncoderLayer
 
@@ -71,7 +71,7 @@ class TransformerEncoderBlockLayerConfig(LayerConfig):
     )
 
     def _registry_owner(self) -> type:
-        from emperor.transformer._layers import TransformerEncoderBlockLayer
+        from emperor.transformer._layers.blocks import TransformerEncoderBlockLayer
 
         return TransformerEncoderBlockLayer
 
@@ -104,7 +104,7 @@ class TransformerDecoderLayerConfig(ConfigBase):
     )
 
     def _registry_owner(self) -> type:
-        from emperor.transformer._layers import TransformerDecoderLayer
+        from emperor.transformer._layers.decoder import TransformerDecoderLayer
 
         return TransformerDecoderLayer
 
@@ -116,7 +116,7 @@ class TransformerDecoderBlockLayerConfig(LayerConfig):
     )
 
     def _registry_owner(self) -> type:
-        from emperor.transformer._layers import TransformerDecoderBlockLayer
+        from emperor.transformer._layers.blocks import TransformerDecoderBlockLayer
 
         return TransformerDecoderBlockLayer
 
