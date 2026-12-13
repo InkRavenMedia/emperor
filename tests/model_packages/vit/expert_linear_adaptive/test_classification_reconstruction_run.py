@@ -42,8 +42,8 @@ SELECTORS = [
 MODEL_OPTIONS = shlex.split(
     "--hidden-dim 16 --attn-num-heads 4 --image-patch-size 16 "
     "--cluster-flag false --stack-num-layers 2 "
-    "--attention-head-experts-flag true --attention-soft-moe-flag true "
-    "--attention-soft-moe-num-experts 8 --soft-moe-flag true "
+    "--attention-option SoftMixtureAttentionConfig "
+    "--attention-soft-moe-num-experts 8 --expert-option SoftMixtureOfExpertsConfig "
     "--soft-moe-num-experts 8 --weight-option-flag true "
     "--weight-option MatrixWeightsMixtureConfig --weight-mixture-num-experts 48 "
     "--classifier-head-option ADAPTIVE_LINEAR --classifier-head-bank-size 12 "

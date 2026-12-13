@@ -6,7 +6,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     MatrixWeightsMixtureConfig,
 )
-from emperor.config import ConfigBase, ModelConfig, optional_field
+from emperor.config import ModelConfig, optional_field
 from emperor.datasets.image.classification import (
     MIXED_IMAGE_CLASS_COUNT,
     MIXED_IMAGE_CLASS_SOURCE_NAMES,
@@ -29,12 +29,13 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
+from models._image_patches import ImagePatchStages
 from models._masked_image_decoder import resolve_reconstruction_head
 from models._projection_model import projection_stack_config
 
 
 @dataclass
-class ExperimentConfig(ConfigBase):
+class ExperimentConfig(ImagePatchStages):
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )
@@ -65,6 +66,13 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
     classifier_head_config: LinearLayerConfig | None = None
     reconstruction_head_config: LinearLayerConfig | None = None
     reconstruction_loss_weight: float = 1.0
+
+    @property
+    def reconstruction_enabled(self) -> bool:
+        return (
+            self.objective
+            is not ImageClassificationReconstructionObjective.CLASSIFICATION
+        )
 
     @classmethod
     def for_objective(
@@ -132,9 +140,8 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
         )
         reconstruction = None
         if reconstruct:
-            assert config.sequence_length is not None
             reconstruction = resolve_reconstruction_head(
-                config, rows_per_image=config.sequence_length - 1
+                config, rows_per_image=config.reconstruction_rows_per_image()
             )
         classifier = None
         adaptive = (

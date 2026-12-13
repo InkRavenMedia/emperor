@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from emperor.config import ConfigBase, optional_field
+from emperor.config import optional_field
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.layers import (
     LayerConfig,
@@ -10,10 +10,11 @@ from emperor.layers import (
 )
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
+from models._image_patches import ImagePatchStages
 
 
 @dataclass
-class ExperimentConfig(ConfigBase):
+class ExperimentConfig(ImagePatchStages):
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )

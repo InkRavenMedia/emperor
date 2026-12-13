@@ -15,12 +15,13 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.nn import Module
+from emperor.patch import PatchConfig
 from emperor.transformer import TransformerEncoderLayerState
 from models import _attention_settings
 
 
 class ImageStages(Protocol):
-    patch_config: Final[ConfigBase]
+    patch_config: Final[PatchConfig]
     positional_embedding_config: Final[ConfigBase]
     output_config: Final[ConfigBase]
     encoder_output_normalization: Final[NormalizationOptions]
@@ -42,6 +43,8 @@ class ImageTokenBackbone(nn.Module):
         )
 
     def _build_token_stages(self, stages: ImageStages, hidden_dim: int) -> None:
+        if stages.patch_config.class_token_flag is False:
+            raise ValueError("ViT requires a class token before the image patches.")
         self.patch = stages.patch_config.build()
         self.positional_embedding = stages.positional_embedding_config.build()
         self.transformer = self._build_encoder(stages)

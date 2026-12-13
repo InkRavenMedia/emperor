@@ -6,8 +6,8 @@ from emperor.patch import ConvPatchEmbeddingConfig, LinearPatchEmbeddingConfig
 from models._image_patches import (
     ImagePatchEmbedding,
     build_conv_patch_config,
-    image_patch_count,
     image_patch_stride,
+    image_token_counts,
 )
 from models._linear_stack import LinearStackFactory
 
@@ -39,12 +39,13 @@ class PatchProjectionFactory:
         self.encoder_options = encoder_options
         self.linear_layer_config_factory = linear_layer_config_factory
 
-    @property
-    def sequence_length(self) -> int:
+    def token_counts(self) -> tuple[int, int]:
         options = self.patch_options
-        return (
-            image_patch_count(options.image_height, options.patch_size, options.stride)
-            + 1
+        return image_token_counts(
+            options.image_height,
+            options.patch_size,
+            options.stride,
+            class_token_flag=True,
         )
 
     def build_patch_config(
@@ -62,6 +63,7 @@ class PatchProjectionFactory:
                 stride=stride,
                 bias_flag=options.bias_flag,
                 dropout_probability=options.dropout_probability,
+                class_token_flag=True,
                 layer_dropout_probability=self.encoder_options.dropout_probability,
             )
         if options.embedding is not ImagePatchEmbedding.LINEAR:
@@ -85,6 +87,7 @@ class PatchProjectionFactory:
             stride=stride,
             padding=0,
             dropout_probability=options.dropout_probability,
+            class_token_flag=True,
             embedding_stack_config=embedding_stack_config,
         )
 

@@ -9,12 +9,14 @@ from operator import attrgetter
 import pytest
 import torch
 
+from emperor.config import ConfigBase, ModelConfig
 from emperor.convs import Conv2dLayerConfig
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
+    LayerStack,
     LayerStackConfig,
     LayerState,
 )
@@ -129,6 +131,38 @@ def test_patch_hooks_receive_and_transform_tensors_during_loss_collection(make_c
     torch.testing.assert_close(state.hidden, expected)
 
 
+@pytest.mark.parametrize("value", [0.0, 2.5])
+def test_convolutional_projection_loss_is_captured_once_and_cleared(
+    value: float,
+) -> None:
+    patch = conv_config().build().eval()
+    assert isinstance(patch, PatchEmbeddingConv)
+    images = torch.ones(2, 1, 4, 4)
+    penalty = torch.tensor(value, requires_grad=True)
+
+    def attach_penalty(
+        _module: object, _inputs: object, state: LayerState
+    ) -> LayerState:
+        state.loss = penalty
+        return state
+
+    def reject_output(_module: object, _inputs: object, _tokens: object) -> None:
+        raise RuntimeError("Rejected patch output")
+
+    with patch.patch_model.register_forward_hook(attach_penalty):
+        captured = LayerState.run_tensor_module(patch, images)
+        assert captured.loss is not None
+        torch.testing.assert_close(captured.loss, penalty)
+        assert torch.autograd.grad(captured.loss, penalty) == (1.0,)
+        with patch.register_forward_hook(reject_output):
+            with pytest.raises(RuntimeError, match="Rejected patch output"):
+                LayerState.run_tensor_module(patch, images)
+
+    clean = LayerState.run_tensor_module(patch, images)
+    torch.testing.assert_close(clean.hidden, captured.hidden)
+    assert clean.loss is None
+
+
 def test_patch_override_delegating_to_super_retains_inner_and_own_gradients():
     class WrappedPatch(PatchEmbeddingLinear):
         def forward(self, images):
@@ -141,7 +175,9 @@ def test_patch_override_delegating_to_super_retains_inner_and_own_gradients():
     patch.penalty = torch.nn.Parameter(torch.tensor(0.0))
     inner_penalty = torch.tensor(0.0, requires_grad=True)
 
-    def attach_inner_loss(_module, _inputs, state):
+    def attach_inner_loss(
+        _module: object, _inputs: object, state: LayerState
+    ) -> LayerState:
         state.loss = inner_penalty
         return state
 
@@ -149,6 +185,7 @@ def test_patch_override_delegating_to_super_retains_inner_and_own_gradients():
     with patch.embedding_model.register_forward_hook(attach_inner_loss):
         state = LayerState.run_tensor_module(patch, images)
     torch.testing.assert_close(state.hidden, patch(images))
+    assert state.loss is not None
     assert torch.autograd.grad(state.loss, (inner_penalty, patch.penalty)) == (1.0, 1.0)
 
 
@@ -207,7 +244,7 @@ class PatchConfigurationBehaviorTests(unittest.TestCase):
         self.assertIsInstance(linear.build(), PatchEmbeddingLinear)
         self.assertIsInstance(convolutional.build(), PatchEmbeddingConv)
 
-    def test_real_vit_wrapper_and_partial_override_precedence(self) -> None:
+    def test_concrete_config_and_partial_override_precedence(self) -> None:
         base = linear_config(
             embedding_dim=3,
             stride=2,
@@ -215,7 +252,6 @@ class PatchConfigurationBehaviorTests(unittest.TestCase):
             dropout_probability=0.0,
             embedding_stack_config=linear_stack_config(output_dim=97),
         )
-        wrapper = ExperimentConfig(patch_config=base)
         override = LinearPatchEmbeddingConfig(
             embedding_dim=4,
             stride=1,
@@ -223,7 +259,9 @@ class PatchConfigurationBehaviorTests(unittest.TestCase):
             dropout_probability=0.25,
         )
 
-        model = PatchEmbeddingLinear(wrapper, override)
+        model = base.build(override)
+        assert isinstance(model, PatchEmbeddingLinear)
+        assert isinstance(model.embedding_model, LayerStack)
 
         self.assertEqual(
             (
@@ -261,8 +299,85 @@ class PatchConfigurationBehaviorTests(unittest.TestCase):
             (4, None, None, 1, 1, 0.25),
         )
 
+    def test_variant_and_override_types_are_checked_before_merging_or_drawing(self):
+        linear = linear_config()
+        convolution = conv_config()
+        for owner, config, other in (
+            (PatchEmbeddingLinear, linear, convolution),
+            (PatchEmbeddingConv, convolution, linear),
+        ):
+            expected = type(config).__name__
+            for invalid in (
+                ExperimentConfig(patch_config=config),
+                other,
+                PatchConfig(),
+            ):
+                with self.subTest(owner=owner, cfg=invalid):
+                    before = torch.random.get_rng_state()
+                    self.assertRaisesRegex(
+                        TypeError,
+                        f"^cfg for {owner.__name__} must be a {expected}, "
+                        f"got {type(invalid).__name__}.$",
+                        owner,
+                        invalid,
+                    )
+                    self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+            for override in (other, LayerStackConfig(), {"class_token_flag": False}):
+                with self.subTest(owner=owner, overrides=override):
+                    before = torch.random.get_rng_state()
+                    self.assertRaisesRegex(
+                        TypeError,
+                        f"^overrides for {owner.__name__} must be a {expected}, "
+                        f"got {type(override).__name__}.$",
+                        config.build,
+                        override,
+                    )
+                    self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
+
+@pytest.mark.parametrize("projection", [linear_config(), conv_config(), ModelConfig()])
+def test_non_row_projection_rejected_before_parameter_initialization(
+    projection: ConfigBase,
+) -> None:
+    stack = linear_stack_config()
+    assert stack.layer_config is not None
+    stack.layer_config.layer_model_config = projection
+    before = torch.random.get_rng_state()
+    with pytest.raises(
+        TypeError,
+        match=(
+            r"embedding_stack_config\.layer_config\.layer_model_config "
+            rf"must accept 2D patch rows, got {type(projection).__name__}$"
+        ),
+    ):
+        linear_config(embedding_stack_config=stack).build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
 
 class PatchBaseBehaviorTests(unittest.TestCase):
+    def test_base_rejects_mixed_projection_overrides(self):
+        linear, conv = linear_config(), conv_config()
+        for config, overrides in ((linear, conv), (conv, linear)):
+            with self.subTest(config=type(config).__name__):
+                before = torch.random.get_rng_state()
+                with self.assertRaisesRegex(
+                    TypeError, f"overrides.*{type(config).__name__}"
+                ):
+                    PatchBase(config, overrides)
+                self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
+    def test_unimplemented_projection_raises_on_public_forward(self):
+        base = PatchBase(
+            PatchConfig(
+                embedding_dim=3,
+                num_input_channels=1,
+                patch_size=2,
+                dropout_probability=0.0,
+            )
+        )
+        with self.assertRaises(NotImplementedError):
+            base(X=torch.ones(2, 1, 4, 4))
+
     def test_default_class_token_initialization_matches_torch_rng_exactly(
         self,
     ) -> None:
@@ -417,7 +532,7 @@ class LinearPatchEmbeddingBehaviorTests(unittest.TestCase):
         self.assertEqual(output.device.type, "cpu")
         self.assertTrue(torch.isfinite(output).all())
 
-    def test_too_small_input_has_the_real_unfold_geometry_error(self) -> None:
+    def test_too_small_input_is_rejected_before_unfold(self) -> None:
         model = PatchEmbeddingLinear(
             linear_config(
                 patch_size=4,
@@ -427,12 +542,8 @@ class LinearPatchEmbeddingBehaviorTests(unittest.TestCase):
             )
         )
 
-        with self.assertRaises(RuntimeError) as error:
+        with self.assertRaisesRegex(ValueError, "at least 4 pixels, received 2x3"):
             model(torch.ones(1, 1, 2, 3))
-
-        self.assertIn(
-            "calculated shape of the array of sliding blocks", str(error.exception)
-        )
 
 
 class ConvPatchEmbeddingBehaviorTests(unittest.TestCase):
@@ -533,7 +644,7 @@ class ConvPatchEmbeddingBehaviorTests(unittest.TestCase):
         )
         self.assertTrue(torch.isfinite(output).all())
 
-    def test_too_small_input_has_the_real_convolution_geometry_error(self) -> None:
+    def test_too_small_input_is_rejected_before_convolution(self) -> None:
         model = PatchEmbeddingConv(
             conv_config(
                 patch_size=4,
@@ -541,13 +652,8 @@ class ConvPatchEmbeddingBehaviorTests(unittest.TestCase):
             )
         )
 
-        with self.assertRaises(RuntimeError) as error:
+        with self.assertRaisesRegex(ValueError, "at least 4 pixels, received 2x3"):
             model(torch.ones(1, 1, 2, 3))
-
-        self.assertIn(
-            "Kernel size can't be greater than actual input size",
-            str(error.exception),
-        )
 
 
 class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
@@ -571,7 +677,8 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
 
         for module_type, config in cases:
             with self.subTest(module_type=module_type.__name__):
-                model = module_type(config)
+                model = config.build()
+                self.assertIsInstance(model, module_type)
                 values = inputs.clone().requires_grad_()
 
                 output = model(values)
@@ -587,7 +694,8 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
                     self.assertTrue(torch.isfinite(parameter.grad).all(), name)
                     self.assertGreater(parameter.grad.abs().sum().item(), 0.0, name)
 
-                restored = module_type(config)
+                restored = config.build()
+                self.assertIsInstance(restored, module_type)
                 incompatible = restored.load_state_dict(
                     model.state_dict(),
                     strict=True,
@@ -595,7 +703,7 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
                 self.assertEqual(incompatible.missing_keys, [])
                 self.assertEqual(incompatible.unexpected_keys, [])
 
-    def test_omitted_and_none_class_token_flags_keep_legacy_behavior(self) -> None:
+    def test_omitted_and_none_class_token_flags_enable_the_class_token(self) -> None:
         omitted = PatchEmbeddingLinear(linear_config())
         explicit_none = PatchEmbeddingLinear(linear_config(class_token_flag=None))
         explicit_none.load_state_dict(omitted.state_dict(), strict=True)
@@ -627,8 +735,10 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
 
         for module_type, baseline_config, dropped_config, inputs in cases:
             with self.subTest(module_type=module_type.__name__):
-                baseline = module_type(baseline_config)
-                dropped = module_type(dropped_config)
+                baseline = baseline_config.build()
+                self.assertIsInstance(baseline, module_type)
+                dropped = dropped_config.build()
+                self.assertIsInstance(dropped, module_type)
                 dropped.load_state_dict(baseline.state_dict(), strict=True)
 
                 baseline.train()
@@ -774,7 +884,8 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
 
         for module_type, config, inputs in cases:
             with self.subTest(module_type=module_type.__name__):
-                model = module_type(config)
+                model = config.build()
+                self.assertIsInstance(model, module_type)
                 model.eval()
                 with torch.no_grad():
                     for index, parameter in enumerate(model.parameters()):
@@ -787,7 +898,8 @@ class PatchTrainingAndStateBehaviorTests(unittest.TestCase):
                 expected = model(inputs)
                 state = model.state_dict()
 
-                restored = module_type(config)
+                restored = config.build()
+                self.assertIsInstance(restored, module_type)
                 incompatible = restored.load_state_dict(state, strict=True)
                 restored.eval()
                 actual = restored(inputs)

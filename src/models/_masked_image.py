@@ -10,7 +10,6 @@ from lightning import LightningModule
 from torch import Tensor, nn
 
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
-from emperor.patch import ConvPatchEmbeddingConfig, LinearPatchEmbeddingConfig
 from models._masked_image_decoder import resolve_reconstruction_head
 
 if TYPE_CHECKING:
@@ -30,27 +29,12 @@ class MaskedImageReadout:
         head: "LinearLayerConfig | None" = None,
     ) -> None:
         self.channels = config.image_channels
+        self.image_size = (config.image_height, config.image_width)
         self.mask_ratio = config.mask_ratio
         self.mask_block_size = config.mask_block_size
-        patch = getattr(config.experiment_config, "patch_config", None)
-        self.patch_size = patch.patch_size if patch is not None else None
-        if patch is not None:
-            self.prefix_tokens = int(patch.class_token_flag is not False)
-            if isinstance(patch, ConvPatchEmbeddingConfig):
-                geometry = patch.conv_stack_config.layer_config.layer_model_config
-            elif isinstance(patch, LinearPatchEmbeddingConfig):
-                geometry = patch
-            else:
-                raise TypeError(
-                    "Masked image reconstruction requires an image patch embedding."
-                )
-            self.stride = geometry.stride
-            self.padding = geometry.padding
-        rows_per_image = (
-            1
-            if self.patch_size is None
-            else math.prod(self._patch_grid(config.image_height, config.image_width))
-        )
+        patch = config.image_patch
+        self.patch_geometry = patch.geometry() if patch is not None else None
+        rows_per_image = config.reconstruction_rows_per_image()
         if head is None:
             head = resolve_reconstruction_head(config, rows_per_image=rows_per_image)
         self.grouped_rows_per_image = None
@@ -62,11 +46,6 @@ class MaskedImageReadout:
             self.decoder = nn.Linear(
                 head.input_dim, head.output_dim, bias=head.bias_flag
             )
-
-    def _patch_grid(self, height: int, width: int) -> tuple[int, int]:
-        rows = (height + 2 * self.padding - self.patch_size) // self.stride + 1
-        columns = (width + 2 * self.padding - self.patch_size) // self.stride + 1
-        return rows, columns
 
     def spatial_mask(self, images: Tensor, *, deterministic: bool) -> Tensor:
         """Return one boolean mask per image, shared across channels and overlapping patches."""
@@ -118,12 +97,15 @@ class MaskedImageReadout:
     def _decode_image(self, features: Tensor, images: Tensor) -> Tensor:
         decoder = self.decoder
         assert decoder is not None
-        if self.patch_size is None:
+        geometry = self.patch_geometry
+        if geometry is None:
             return decoder(features).reshape_as(images)
         height, width = images.shape[-2:]
-        rows, columns = self._patch_grid(height, width)
-        tokens = features[:, self.prefix_tokens :]
-        if tokens.size(1) != rows * columns:
+        if (height, width) != self.image_size:
+            geometry.validate_coverage(height, width)
+        patch_count = geometry.patch_count(height, width)
+        tokens = features[:, geometry.prefix_tokens :]
+        if tokens.size(1) != patch_count:
             raise ValueError(
                 "Reconstruction requires one encoded token per original image patch."
             )
@@ -140,15 +122,19 @@ class MaskedImageReadout:
             decoded_rows = decoder(tokens.flatten(0, 1))
             decoded = decoded_rows.unflatten(0, tokens.shape[:2])
         patches = decoded.transpose(1, 2)
-        geometry = dict(
-            output_size=(height, width),
-            kernel_size=self.patch_size,
-            padding=self.padding,
-            stride=self.stride,
+        image_sum = F.fold(
+            patches,
+            (height, width),
+            geometry.patch_size,
+            padding=geometry.padding,
+            stride=geometry.stride,
         )
-        image_sum = F.fold(patches, **geometry)
         coverage = F.fold(
-            patches.new_ones((1, self.patch_size**2, rows * columns)), **geometry
+            patches.new_ones((1, geometry.patch_size**2, patch_count)),
+            (height, width),
+            geometry.patch_size,
+            padding=geometry.padding,
+            stride=geometry.stride,
         )
         if (coverage == 0).any():
             raise ValueError(
@@ -168,6 +154,7 @@ class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
         super().__init__()
         self.package_key = package_key
         self.cfg = config
+        config.validate_patch_reconstruction(output_dim=config.output_dim)
         self.encoder = model_class.masked_backbone_type()
         self.encoder.build_backbone(config)
         self._build_image_decoder(config)
