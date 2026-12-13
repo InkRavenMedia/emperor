@@ -1,10 +1,13 @@
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import pytest
 import torch
 import torch.nn.functional as F
+from lightning import Trainer
 from torch import Tensor, nn
 
 from emperor.datasets.image.classification import (
@@ -12,14 +15,40 @@ from emperor.datasets.image.classification import (
     MIXED_IMAGE_CLASS_SOURCE_NAMES,
     MIXED_IMAGE_CLASS_VOCABULARY,
 )
+from emperor.experiments import ExperimentTask
 from emperor.experiments import ImageClassificationReconstructionObjective as Objective
 from emperor.experiments.classifier import ImageClassificationReconstructionExperiment
+from emperor.linears import LinearLayerConfig
+from emperor.patch import LinearPatchEmbeddingConfig
+from models.catalog import model_package
+from models.vit.expert_linear_adaptive.experiment_config import (
+    ExperimentConfig,
+    ImageClassificationReconstructionModelConfig,
+)
+
+
+class _Head(LinearLayerConfig):
+    def __init__(self, output_dim: int, bank_size: int, *, sigmoid: bool = False):
+        super().__init__(input_dim=1, output_dim=output_dim)
+        self.bank_size = bank_size
+        self.sigmoid = sigmoid
+
+    def __repr__(self) -> str:
+        settings = (self.input_dim, self.output_dim, self.bank_size)
+        return repr((*settings, F.sigmoid) if self.sigmoid else settings)
 
 
 class _Network(nn.Module):
     def __init__(self, objective: Objective = Objective.BOTH) -> None:
         super().__init__()
-        self.cfg = SimpleNamespace(
+        self.cfg = ImageClassificationReconstructionModelConfig(
+            image_height=2,
+            image_width=2,
+            experiment_config=ExperimentConfig(
+                patch_config=LinearPatchEmbeddingConfig(
+                    patch_size=1, stride=1, padding=0
+                )
+            ),
             objective=objective,
             reconstruction_loss_weight=0.25,
             mask_ratio=0.5,
@@ -27,17 +56,17 @@ class _Network(nn.Module):
             class_vocabulary=MIXED_IMAGE_CLASS_VOCABULARY,
             source_names=MIXED_IMAGE_CLASS_SOURCE_NAMES,
             classifier_head_config=(
-                None if objective is Objective.RECONSTRUCTION else (1, 1140, 12)
+                None if objective is Objective.RECONSTRUCTION else _Head(1140, 12)
             ),
             reconstruction_head_config=(
-                None if objective is Objective.CLASSIFICATION else (1, 12, 48)
+                None if objective is Objective.CLASSIFICATION else _Head(12, 48)
             ),
         )
         self.shared = nn.Parameter(torch.tensor(0.7))
         self.class_gain = nn.Parameter(torch.tensor(1.1))
         self.reconstruction_gain = nn.Parameter(torch.tensor(0.3))
-        self.views = []
-        self.mask_determinism = []
+        self.views: list[tuple[int, bool, bool, bool]] = []
+        self.mask_determinism: list[bool] = []
 
     def spatial_mask(self, images: Tensor, *, deterministic: bool) -> Tensor:
         self.mask_determinism.append(deterministic)
@@ -79,8 +108,8 @@ def _experiment(
 
 def _experiment_with_activation_heads() -> ImageClassificationReconstructionExperiment:
     network = _Network()
-    network.cfg.classifier_head_config = (1, 1140, 12, F.sigmoid)
-    network.cfg.reconstruction_head_config = (1, 12, 48, F.sigmoid)
+    network.cfg.classifier_head_config = _Head(1140, 12, sigmoid=True)
+    network.cfg.reconstruction_head_config = _Head(12, 48, sigmoid=True)
     return ImageClassificationReconstructionExperiment(
         network, package_key="vit/expert_linear_adaptive"
     )
@@ -131,6 +160,7 @@ def test_active_objectives_use_one_training_view_and_report_separate_metrics(
 ) -> None:
     experiment = _experiment(objective)
     network = experiment.network
+    assert isinstance(network, _Network)
     train_loss = experiment.training_step(_batch(), 0)
     train_loss.backward()
     assert network.views == training
@@ -140,6 +170,7 @@ def test_active_objectives_use_one_training_view_and_report_separate_metrics(
         (network.reconstruction_gain, "reconstruction_loss" in metric_names),
     ):
         if active:
+            assert parameter.grad is not None
             assert parameter.grad.isfinite() and parameter.grad.abs() > 0
         else:
             assert parameter.grad is None
@@ -184,6 +215,7 @@ def test_source_metrics_use_the_observed_labels_and_per_source_means(stage, obje
 
     images = batch[0][1:]
     network = experiment.network
+    assert isinstance(network, _Network)
     if stage == "train" and objective is Objective.BOTH:
         images = images.masked_fill(network.spatial_mask(images, deterministic=True), 0)
     expected_logits = torch.zeros((4, MIXED_IMAGE_CLASS_COUNT))
@@ -218,12 +250,16 @@ def test_unlabeled_or_empty_batches_preserve_the_graph(objective, real_rows) -> 
     loss = experiment.training_step(tuple(value[:real_rows] for value in _batch()), 0)
     assert loss.isfinite()
     loss.backward()
+    assert isinstance(experiment.network, _Network)
+    assert experiment.network.class_gain.grad is not None
     assert experiment.network.class_gain.grad.item() == 0
     assert "train/class_loss" not in experiment._epoch_metrics("train")
     if not real_rows or objective is Objective.CLASSIFICATION:
         assert loss.item() == 0
+        assert experiment.network.shared.grad is not None
         assert experiment.network.shared.grad.item() == 0
     if not real_rows and objective is Objective.BOTH:
+        assert experiment.network.reconstruction_gain.grad is not None
         assert experiment.network.reconstruction_gain.grad.item() == 0
 
 
@@ -327,9 +363,9 @@ def test_distributed_source_metrics_reduce_counts_hits_and_loss_sums(monkeypatch
     torch.testing.assert_close(left._epoch_metrics("validation"), expected)
 
 
-def test_task_checkpoint_restores_head_configs_across_processes(tmp_path) -> None:
+def test_task_checkpoint_restores_head_configs_across_processes(tmp_path: Path) -> None:
     experiment = _experiment_with_activation_heads()
-    checkpoint = {}
+    checkpoint: dict[str, dict[str, object]] = {}
     experiment.on_save_checkpoint(checkpoint)
     saved = tmp_path / "heads.ckpt"
     torch.save(checkpoint, saved)
@@ -354,11 +390,14 @@ def test_task_checkpoint_restores_head_configs_across_processes(tmp_path) -> Non
         "reconstruction_head": "(1, 12, 48, <function sigmoid at 0x1234>)",
     }
     original = legacy.copy()
-    experiment.on_load_checkpoint({identity_key: legacy})
+    with pytest.raises(ValueError, match="must match this image classification"):
+        experiment.on_load_checkpoint({identity_key: legacy})
     assert legacy == original
     for field in ("classifier_head", "reconstruction_head"):
-        assert identity[field].endswith("<function sigmoid>)")
-        mismatch = {**legacy, field: legacy[field].replace("sigmoid", "tanh")}
+        head = identity[field]
+        assert isinstance(head, str)
+        assert head.endswith("<function sigmoid>)")
+        mismatch = {**identity, field: head.replace("sigmoid", "tanh")}
         with pytest.raises(ValueError, match="must match this image classification"):
             experiment.on_load_checkpoint({identity_key: mismatch})
 
@@ -380,6 +419,7 @@ def test_task_checkpoint_binds_the_effective_head_settings_and_vocabulary() -> N
         ("mask_ratio", 0.6),
         ("mask_block_size", 8),
         ("reconstruction_loss_weight", 0.75),
+        ("version", 1),
     ):
         incompatible = {
             "emperor_image_classification_reconstruction": {
@@ -410,18 +450,22 @@ def test_checkpoint_omits_inactive_masking_or_weight_settings(objective) -> None
     assert "reconstruction_loss_weight" not in identity
 
 
-@pytest.mark.parametrize("has_source_totals", (True, False))
-def test_restored_train_totals_continue_only_the_in_progress_epoch(
-    has_source_totals,
+def _assert_restored_metrics(
+    resumed: ImageClassificationReconstructionExperiment,
+    reference: ImageClassificationReconstructionExperiment,
 ) -> None:
+    torch.testing.assert_close(
+        resumed._epoch_metrics("train"), reference._epoch_metrics("train")
+    )
+
+
+def test_restored_train_totals_continue_only_the_in_progress_epoch() -> None:
     batch = _batch_by_source()
     before_pause = _experiment()
     before_pause.training_step(tuple(value[:3] for value in batch), 0)
     checkpoint = {}
     before_pause.on_save_checkpoint(checkpoint)
     source_key = "image_classification_reconstruction_source_metrics"
-    if not has_source_totals:
-        checkpoint.pop(source_key)
 
     resumed = _experiment()
     resumed.on_load_checkpoint(checkpoint)
@@ -431,18 +475,107 @@ def test_restored_train_totals_continue_only_the_in_progress_epoch(
 
     reference = _experiment()
     reference.training_step(batch, 0)
-    full_metrics = reference._epoch_metrics("train")
-    expected = (
-        full_metrics
-        if has_source_totals
-        else {key: value for key, value in full_metrics.items() if key.count("/") == 1}
-    )
-    torch.testing.assert_close(resumed._epoch_metrics("train"), expected)
+    _assert_restored_metrics(resumed, reference)
     resumed_checkpoint = {}
     resumed.on_save_checkpoint(resumed_checkpoint)
-    assert (source_key in resumed_checkpoint) is has_source_totals
+    assert source_key in resumed_checkpoint
 
     resumed.on_train_epoch_start()
     assert resumed._epoch_metrics("train")["train/loss"].item() == 0
     resumed.training_step(batch, 0)
-    torch.testing.assert_close(resumed._epoch_metrics("train"), full_metrics)
+    _assert_restored_metrics(resumed, reference)
+
+
+@pytest.mark.parametrize("embedding", ["LINEAR", "CNN"])
+def test_exact_resume_binds_geometry_even_with_equal_token_counts(
+    embedding: str, tmp_path: Path
+) -> None:
+    package = model_package("vit/expert_linear_adaptive")
+    assert package is not None
+
+    def build(stride: int) -> ImageClassificationReconstructionExperiment:
+        options = package.runtime_defaults_spec.parse_overrides(
+            dict(
+                cluster_flag=False,
+                hidden_dim=8,
+                stack_num_layers=1,
+                objective="classification",
+                image_patch_size=8,
+                image_patch_stride=stride,
+                image_patch_embedding=embedding,
+            )
+        )
+        config = package.build_configuration(
+            experiment_task=ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION,
+            config_overrides=options,
+        )
+        assert config.sequence_length == 17
+        model = package.build_model(config)
+        assert isinstance(model, ImageClassificationReconstructionExperiment)
+        return model.cpu().eval()
+
+    original = build(8)
+    checkpoint: dict[str, dict[str, object]] = {}
+    original.on_save_checkpoint(checkpoint)
+    identity_key = "emperor_image_classification_reconstruction"
+    expected_geometry = {
+        "projection": "LinearPatchEmbeddingConfig"
+        if embedding == "LINEAR"
+        else "ConvPatchEmbeddingConfig",
+        "image_size": (32, 32),
+        "patch_size": 8,
+        "stride": 8,
+        "padding": 0,
+        "grid": (4, 4),
+        "prefix_tokens": 1,
+    }
+    assert checkpoint[identity_key]["version"] == 2
+    assert checkpoint[identity_key]["patch_geometry"] == expected_geometry
+    path = tmp_path / "geometry.ckpt"
+    torch.save({**checkpoint, "state_dict": original.state_dict()}, path)
+    saved = torch.load(path, weights_only=True)
+    restored = build(8)
+    restored.on_load_checkpoint(saved)
+    restored.load_state_dict(saved["state_dict"], strict=True)
+    images = torch.linspace(0, 1, 3 * 32 * 32).reshape(1, 3, 32, 32)
+    with torch.no_grad():
+        torch.testing.assert_close(
+            restored(images)[0], original(images)[0], rtol=0, atol=0
+        )
+    other_grid = build(7)
+    other_checkpoint: dict[str, dict[str, object]] = {}
+    other_grid.on_save_checkpoint(other_checkpoint)
+    assert other_checkpoint[identity_key]["patch_geometry"] == {
+        **expected_geometry,
+        "stride": 7,
+    }
+    other_grid.load_state_dict(saved["state_dict"], strict=True)
+    with pytest.raises(ValueError, match="patch geometry"):
+        other_grid.on_load_checkpoint(saved)
+
+
+def test_incomplete_resume_cannot_replace_valid_restored_totals() -> None:
+    original = _experiment()
+    original.training_step(_batch_by_source(), 0)
+    saved: dict[str, dict[str, object] | Tensor] = {}
+    original.on_save_checkpoint(saved)
+    restored = _experiment()
+    restored.on_load_checkpoint(saved)
+    identity_key = "emperor_image_classification_reconstruction"
+    totals_key = "image_classification_reconstruction_training_metrics"
+    source_key = "image_classification_reconstruction_source_metrics"
+    for missing in (source_key, totals_key, identity_key):
+        incomplete = {key: value for key, value in saved.items() if key != missing}
+        with pytest.raises(ValueError):
+            restored.on_load_checkpoint(incomplete)
+    saved_identity = saved[identity_key]
+    assert isinstance(saved_identity, dict)
+    identity = saved_identity.copy()
+    identity.pop("patch_geometry")
+    with pytest.raises(ValueError, match="patch geometry"):
+        restored.on_load_checkpoint({identity_key: identity})
+    restored.trainer = create_autospec(
+        Trainer, instance=True, is_global_zero=True, loggers=[]
+    )
+    restored.on_train_start()
+    _assert_restored_metrics(restored, original)

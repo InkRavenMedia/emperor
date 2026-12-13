@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
+from emperor.patch._geometry import PatchGeometry
 
 if TYPE_CHECKING:
     from emperor.layers import LayerStackConfig
@@ -16,24 +17,40 @@ class PatchConfig(ConfigBase):
         "Number of channels in the input image."
     )
     patch_size: int | None = optional_field(
-        "Side length of each square patch in pixels."
+        "Effective side length in input pixels, including all convolutional layers."
     )
     dropout_probability: float | None = optional_field(
         "Dropout probability applied to the patch embeddings."
     )
     class_token_flag: bool | None = optional_field(
-        "Whether to create and prepend a learnable class token. None preserves the "
-        "legacy enabled behavior."
+        "Prepend a learnable class token after projection. Enabled by default. "
+        "A None override inherits the template setting."
     )
+
+    @staticmethod
+    def window_geometry(
+        patch_size: int, stride: int, *, class_token_flag: bool
+    ) -> PatchGeometry:
+        """Size an unpadded single-layer projection before building its stack."""
+        return PatchGeometry.from_windows(patch_size, stride, 0, class_token_flag)
+
+    def geometry(self) -> PatchGeometry:
+        raise NotImplementedError("A concrete patch projection defines the image grid.")
 
 
 @dataclass
 class LinearPatchEmbeddingConfig(PatchConfig):
-    stride: int | None = optional_field("Stride of the unfold patch extractor.")
-    padding: int | None = optional_field("Padding of the unfold patch extractor.")
+    stride: int | None = optional_field("Distance between window origins in pixels.")
+    padding: int | None = optional_field("Zero padding in pixels on each image edge.")
     embedding_stack_config: "LayerStackConfig | None" = optional_field(
-        "LayerStack config used to project flattened patches to embedding_dim."
+        "Project batch-first rows of flattened patches to embedding_dim. Direct "
+        "sequence grouping uses spatial patches per image, excluding the class token."
     )
+
+    def geometry(self) -> PatchGeometry:
+        return PatchGeometry.from_windows(
+            self.patch_size, self.stride, self.padding, self.class_token_flag
+        )
 
     def _registry_owner(self) -> type:
         from emperor.patch._variants.linear import PatchEmbeddingLinear
@@ -48,6 +65,45 @@ class ConvPatchEmbeddingConfig(PatchConfig):
         "The stack must produce embedding_dim output channels from "
         "num_input_channels input channels."
     )
+
+    def geometry(self) -> PatchGeometry:
+        from emperor.convs import Conv2dLayerConfig
+        from emperor.layers import (
+            LayerConfig,
+            LayerStackConfig,
+            MirroredLayerStackConfig,
+        )
+
+        stack = self.conv_stack_config
+        if not isinstance(stack, LayerStackConfig):
+            raise ValueError("conv_stack_config is required for patch geometry.")
+        if not isinstance(stack.layer_config, LayerConfig):
+            if stack.layer_config is None:
+                raise ValueError("conv_stack_config.layer_config is required.")
+            raise TypeError("conv_stack_config.layer_config must be a LayerConfig.")
+        layer = stack.layer_config.layer_model_config
+        if not isinstance(layer, Conv2dLayerConfig):
+            raise TypeError(
+                "conv_stack_config.layer_config.layer_model_config must be an "
+                "instance of Conv2dLayerConfig for ConvPatchEmbeddingConfig, got "
+                f"{type(layer).__name__}"
+            )
+        depth = stack.num_layers
+        if type(depth) is not int or depth <= 0:
+            raise ValueError("conv_stack_config.num_layers must be a positive integer.")
+        if isinstance(stack, MirroredLayerStackConfig):
+            depth *= 2
+        geometry = PatchGeometry.from_windows(
+            *layer.kernel_parameters(), self.class_token_flag, depth=depth
+        )
+        if self.patch_size != geometry.patch_size:
+            raise ValueError(
+                "patch_size must match the effective convolutional receptive field "
+                "for ConvPatchEmbeddingConfig, got "
+                f"patch_size={self.patch_size} and "
+                f"effective_patch_size={geometry.patch_size}"
+            )
+        return geometry
 
     def _registry_owner(self) -> type:
         from emperor.patch._variants.convolutional import PatchEmbeddingConv

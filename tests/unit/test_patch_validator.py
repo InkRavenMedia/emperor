@@ -3,11 +3,13 @@ import unittest
 import torch
 
 from emperor.convs import Conv2dLayerConfig
+from emperor.halting import SoftHaltingConfig
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
+    LayerStack,
     LayerStackConfig,
     MirroredLayerStackConfig,
 )
@@ -28,7 +30,7 @@ class DerivedLayerStackConfig(LayerStackConfig):
 
 
 class BuildOnlyCollaborator:
-    def build(self, overrides=None):
+    def build(self, overrides: object = None) -> None:
         raise AssertionError("invalid collaborator must not be built")
 
 
@@ -87,34 +89,54 @@ def convolutional_stack_config(
     )
 
 
-def linear_config(**overrides) -> object:
-    values = {
-        "embedding_dim": 4,
-        "num_input_channels": 1,
-        "patch_size": 2,
-        "dropout_probability": 0.0,
-        "stride": 2,
-        "padding": 0,
-        "embedding_stack_config": linear_stack_config(),
-    }
-    values.update(overrides)
-    return LinearPatchEmbeddingConfig(**values)
+def linear_config(
+    *,
+    stride: int = 2,
+    padding: int = 0,
+    embedding_stack_config: LayerStackConfig | None = None,
+) -> LinearPatchEmbeddingConfig:
+    if embedding_stack_config is None:
+        embedding_stack_config = linear_stack_config()
+    return LinearPatchEmbeddingConfig(
+        embedding_dim=4,
+        num_input_channels=1,
+        patch_size=2,
+        dropout_probability=0.0,
+        stride=stride,
+        padding=padding,
+        embedding_stack_config=embedding_stack_config,
+    )
 
 
-def conv_config(**overrides) -> ConvPatchEmbeddingConfig:
-    values = {
-        "embedding_dim": 4,
-        "num_input_channels": 1,
-        "patch_size": 2,
-        "dropout_probability": 0.0,
-        "conv_stack_config": linear_stack_config(),
-    }
-    values.update(overrides)
-    return ConvPatchEmbeddingConfig(**values)
+def conv_config(
+    *, conv_stack_config: LayerStackConfig, patch_size: int = 2
+) -> ConvPatchEmbeddingConfig:
+    return ConvPatchEmbeddingConfig(
+        embedding_dim=4,
+        num_input_channels=1,
+        patch_size=patch_size,
+        dropout_probability=0.0,
+        conv_stack_config=conv_stack_config,
+    )
+
+
+def projection_config(stack: LayerStackConfig) -> LinearLayerConfig | Conv2dLayerConfig:
+    assert stack.layer_config is not None
+    projection = stack.layer_config.layer_model_config
+    assert isinstance(projection, (LinearLayerConfig, Conv2dLayerConfig))
+    return projection
+
+
+def malformed_common_config(field: str, value: object) -> PatchConfig:
+    config = PatchConfig(
+        embedding_dim=4, num_input_channels=1, patch_size=2, dropout_probability=0.0
+    )
+    setattr(config, field, value)
+    return config
 
 
 class PatchValidatorBehaviorTests(unittest.TestCase):
-    def test_invalid_scalar_geometry_returns_none_before_arithmetic(self) -> None:
+    def test_invalid_scalar_geometry_is_rejected_before_random_draws(self) -> None:
         invalid_values = (True, 0, -1, 1.5, (1,))
         fields = ("num_layers", "kernel_size", "stride")
 
@@ -126,7 +148,8 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
                         stride=2,
                         num_layers=2,
                     )
-                    layer_model_config = stack_config.layer_config.layer_model_config
+                    layer_model_config = projection_config(stack_config)
+                    assert isinstance(layer_model_config, Conv2dLayerConfig)
                     owner = (
                         stack_config
                         if field_name == "num_layers"
@@ -138,15 +161,13 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
                         layer_model_config.kernel_size,
                         layer_model_config.stride,
                     )
-                    torch.manual_seed(700)
+                    torch.default_generator.manual_seed(700)
                     rng_state = torch.random.get_rng_state()
 
-                    result = PatchValidator._effective_convolutional_patch_size(
-                        stack_config,
-                        layer_model_config,
-                    )
-
-                    self.assertIsNone(result)
+                    settings = conv_config(patch_size=7, conv_stack_config=stack_config)
+                    error = ValueError if type(invalid_value) is int else TypeError
+                    with self.assertRaisesRegex(error, field_name):
+                        settings.build()
                     self.assertEqual(
                         (
                             stack_config.num_layers,
@@ -162,31 +183,165 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
                         atol=0,
                     )
 
-        ordinary = convolutional_stack_config(
-            kernel_size=3,
-            stride=2,
-            num_layers=2,
-        )
-        mirrored = convolutional_stack_config(
-            kernel_size=3,
-            stride=2,
-            num_layers=2,
-            stack_config_type=MirroredLayerStackConfig,
-        )
+    def test_ordinary_and_mirrored_geometry_counts_physical_layers(self) -> None:
+        for stack_type, expected_size in (
+            (LayerStackConfig, 7),
+            (MirroredLayerStackConfig, 31),
+        ):
+            with self.subTest(stack=stack_type):
+                stack = convolutional_stack_config(
+                    kernel_size=3,
+                    stride=2,
+                    num_layers=2,
+                    stack_config_type=stack_type,
+                )
+                settings = conv_config(
+                    patch_size=expected_size, conv_stack_config=stack
+                )
+                self.assertEqual(settings.geometry().patch_size, expected_size)
+
+    def test_wrong_linear_topology_fails_before_parameter_initialization(self) -> None:
+        settings = linear_config(embedding_stack_config=convolutional_stack_config())
+        rng_state = torch.get_rng_state()
+        with self.assertRaises(TypeError) as error:
+            settings.build()
         self.assertEqual(
-            PatchValidator._effective_convolutional_patch_size(
-                ordinary,
-                ordinary.layer_config.layer_model_config,
-            ),
-            7,
+            str(error.exception),
+            "embedding_stack_config.layer_config.layer_model_config must accept "
+            "2D patch rows, got Conv2dLayerConfig",
         )
-        self.assertEqual(
-            PatchValidator._effective_convolutional_patch_size(
-                mirrored,
-                mirrored.layer_config.layer_model_config,
-            ),
-            31,
-        )
+        self.assertTrue(torch.equal(torch.get_rng_state(), rng_state))
+
+    def test_invalid_nested_settings_do_not_change_next_build(self) -> None:
+        for is_linear in (True, False):
+            for field, value, error in (
+                ("layer_config", None, ValueError),
+                ("layer_config", object(), TypeError),
+                ("num_layers", 0, ValueError),
+                ("layer_model_config", None, ValueError),
+                ("layer_model_config", object(), TypeError),
+                ("bias_flag", None, ValueError),
+                ("bias_flag", 1, TypeError),
+            ):
+                with self.subTest(linear=is_linear, field=field, value=value):
+                    if is_linear:
+                        stack = linear_stack_config()
+                        settings = linear_config(embedding_stack_config=stack)
+                        stack_field = "embedding_stack_config"
+                    else:
+                        stack = convolutional_stack_config()
+                        settings = conv_config(conv_stack_config=stack)
+                        stack_field = "conv_stack_config"
+                    owner: object = stack
+                    if field == "layer_model_config":
+                        assert stack.layer_config is not None
+                        owner = stack.layer_config
+                    if field == "bias_flag":
+                        owner = projection_config(stack)
+                    setattr(owner, field, value)
+                    rng_state = torch.get_rng_state()
+                    with self.assertRaisesRegex(error, field) as failure:
+                        settings.build()
+                    if owner is not stack:
+                        path = f"{stack_field}.layer_config.layer_model_config"
+                        if field == "bias_flag":
+                            path += ".bias_flag"
+                        message = str(failure.exception)
+                        self.assertTrue(message.startswith(f"{path} "), message)
+                        if value is not None:
+                            self.assertIn(f"got {type(value).__name__}", message)
+                    self.assertTrue(torch.equal(torch.get_rng_state(), rng_state))
+                    actual = linear_config().build()
+                    torch.set_rng_state(rng_state)
+                    expected = linear_config().build()
+                    torch.testing.assert_close(
+                        actual.state_dict(), expected.state_dict(), rtol=0, atol=0
+                    )
+
+    def test_resolved_stack_dimensions_and_final_bias_override_are_used(self) -> None:
+        for is_linear in (True, False):
+            stack = linear_stack_config() if is_linear else convolutional_stack_config()
+            stack.input_dim = None
+            stack.output_dim = None
+            stack.last_layer_bias_option = LastLayerBiasOptions.DISABLED
+            projection_config(stack).bias_flag = None
+            settings = (
+                linear_config(embedding_stack_config=stack)
+                if is_linear
+                else conv_config(conv_stack_config=stack)
+            )
+            model = settings.build()
+            if is_linear:
+                assert isinstance(model, PatchEmbeddingLinear)
+                projection = model.embedding_model
+            else:
+                assert isinstance(model, PatchEmbeddingConv)
+                projection = model.patch_model
+            assert isinstance(projection, LayerStack)
+            self.assertEqual(projection.input_dim, 4 if is_linear else 1)
+            self.assertEqual(projection.output_dim, 4)
+            self.assertIs(projection[0].model.bias_flag, False)
+            self.assertIsNone(projection_config(stack).bias_flag)
+
+    def test_stack_checks_see_patch_width_and_output_overrides_before_init(
+        self,
+    ) -> None:
+        for linear, input_dim in ((True, 18), (False, 2)):
+            with self.subTest(linear=linear):
+                stack = (
+                    linear_stack_config() if linear else convolutional_stack_config()
+                )
+                stack.num_layers = 2
+                stack.input_dim = stack.hidden_dim
+                stack.shared_halting_config = SoftHaltingConfig()
+                config = (
+                    linear_config(embedding_stack_config=stack)
+                    if linear
+                    else conv_config(conv_stack_config=stack)
+                )
+                config.patch_size = 3
+                config.num_input_channels = 2
+                config.embedding_dim = 7
+                rng_state = torch.get_rng_state()
+                with self.assertRaisesRegex(
+                    ValueError, f"input_dim={input_dim}, hidden_dim=4, output_dim=7"
+                ):
+                    config.build()
+                self.assertEqual((stack.input_dim, stack.output_dim), (4, 4))
+                self.assertTrue(torch.equal(torch.get_rng_state(), rng_state))
+
+    def test_final_bias_override_does_not_supply_earlier_biases(self) -> None:
+        for stack_type, depth, effective_size in (
+            (LayerStackConfig, 2, 3),
+            (MirroredLayerStackConfig, 1, 3),
+        ):
+            with self.subTest(stack_type=stack_type):
+                stack = convolutional_stack_config(
+                    stack_config_type=stack_type, num_layers=depth
+                )
+                stack.last_layer_bias_option = LastLayerBiasOptions.ENABLED
+                projection_config(stack).bias_flag = None
+                config = conv_config(conv_stack_config=stack, patch_size=effective_size)
+                rng_state = torch.get_rng_state()
+                with self.assertRaisesRegex(ValueError, "bias_flag"):
+                    config.build()
+                self.assertTrue(torch.equal(torch.get_rng_state(), rng_state))
+
+    def test_padding_and_missing_convolution_parameters_fail_before_rng(self) -> None:
+        for field, value, error in (
+            ("padding", -1, ValueError),
+            ("padding", False, TypeError),
+            ("kernel_size", None, ValueError),
+            ("stride", None, ValueError),
+            ("padding", None, ValueError),
+        ):
+            with self.subTest(field=field, value=value):
+                stack = convolutional_stack_config()
+                setattr(projection_config(stack), field, value)
+                rng_state = torch.get_rng_state()
+                with self.assertRaisesRegex(error, field):
+                    conv_config(conv_stack_config=stack).build()
+                self.assertTrue(torch.equal(rng_state, torch.get_rng_state()))
 
     def test_real_patch_modules_use_the_real_validator(self) -> None:
         for module_type in (PatchBase, PatchEmbeddingLinear, PatchEmbeddingConv):
@@ -198,30 +353,27 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
     ) -> None:
         invalid_values = (object(), LinearLayerConfig(), BuildOnlyCollaborator())
         cases = (
+            (linear_config(), "embedding_stack_config"),
             (
-                PatchEmbeddingLinear,
-                linear_config,
-                "embedding_stack_config",
-            ),
-            (
-                PatchEmbeddingConv,
-                conv_config,
+                conv_config(conv_stack_config=convolutional_stack_config()),
                 "conv_stack_config",
             ),
         )
-
-        for module_type, config_factory, field_name in cases:
+        for config, field_name in cases:
             for invalid_value in invalid_values:
                 with self.subTest(
-                    module_type=module_type.__name__,
+                    module_type=config.registry_owner().__name__,
                     invalid_type=type(invalid_value).__name__,
                 ):
-                    torch.manual_seed(701)
+                    torch.default_generator.manual_seed(701)
                     rng_state = torch.random.get_rng_state()
-                    config = config_factory(**{field_name: invalid_value})
+                    setattr(config, field_name, invalid_value)
 
                     with self.assertRaises(TypeError) as error:
-                        module_type(config)
+                        if isinstance(config, LinearPatchEmbeddingConfig):
+                            PatchEmbeddingLinear(config)
+                        else:
+                            PatchEmbeddingConv(config)
 
                     self.assertEqual(
                         str(error.exception),
@@ -295,7 +447,7 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
                 effective_patch_size=effective_patch_size,
                 stack_type=type(stack_config).__name__,
             ):
-                torch.manual_seed(702)
+                torch.default_generator.manual_seed(702)
                 rng_state = torch.random.get_rng_state()
                 config = conv_config(
                     patch_size=patch_size,
@@ -347,16 +499,10 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
         )
 
         for field_name, value, message_prefix in invalid_cases:
-            values = {
-                "embedding_dim": 4,
-                "num_input_channels": 1,
-                "patch_size": 2,
-                "dropout_probability": 0.0,
-            }
-            values[field_name] = value
+            config = malformed_common_config(field_name, value)
             with self.subTest(field_name=field_name):
                 with self.assertRaises(TypeError) as error:
-                    PatchBase(PatchConfig(**values))
+                    PatchBase(config)
                 self.assertEqual(
                     str(error.exception),
                     f"{message_prefix} for PatchConfig, got {type(value).__name__}",
@@ -364,16 +510,10 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
 
     def test_every_common_dimension_is_validated_with_exact_message(self) -> None:
         for field_name in ("embedding_dim", "num_input_channels", "patch_size"):
-            values = {
-                "embedding_dim": 4,
-                "num_input_channels": 1,
-                "patch_size": 2,
-                "dropout_probability": 0.0,
-            }
-            values[field_name] = 0
+            config = malformed_common_config(field_name, 0)
             with self.subTest(field_name=field_name):
                 with self.assertRaises(ValueError) as error:
-                    PatchBase(PatchConfig(**values))
+                    PatchBase(config)
                 self.assertEqual(
                     str(error.exception),
                     f"{field_name} must be greater than 0, received 0",
@@ -427,16 +567,9 @@ class PatchValidatorBehaviorTests(unittest.TestCase):
 
         for value in (0, 1, "false"):
             with self.subTest(value=value):
+                config = malformed_common_config("class_token_flag", value)
                 with self.assertRaises(TypeError) as error:
-                    PatchBase(
-                        PatchConfig(
-                            embedding_dim=4,
-                            num_input_channels=1,
-                            patch_size=2,
-                            dropout_probability=0.0,
-                            class_token_flag=value,
-                        )
-                    )
+                    PatchBase(config)
                 self.assertEqual(
                     str(error.exception),
                     "class_token_flag must be bool or None for PatchConfig, got "

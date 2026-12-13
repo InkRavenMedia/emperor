@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
 )
-from emperor.config import ModelConfig
+from emperor.config import ConfigBase, ModelConfig
 from emperor.datasets.image.classification import MixedImageClassification
 from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions as ReconstructionHeadBiasOptions,
@@ -33,6 +33,20 @@ MASKED_IMAGE_TASK_FIELDS = (
     "mask_block_size",
     *RECONSTRUCTION_HEAD_FIELDS,
 )
+
+
+@runtime_checkable
+class _PatchStages(Protocol):
+    def image_encoder_schedule(self) -> tuple[int, list[ConfigBase]]: ...
+
+
+def _image_patch(stages: ConfigBase | None) -> PatchConfig | None:
+    patch = getattr(stages, "patch_config", None)
+    if patch is None and not isinstance(stages, _PatchStages):
+        return None
+    if not isinstance(patch, PatchConfig):
+        raise TypeError("Image reconstruction requires an image patch embedding.")
+    return patch
 
 
 @dataclass
@@ -70,6 +84,51 @@ class MaskedImageModelConfig(ModelConfig):
             if value is not None and (type(value) is not int or value < 1):
                 raise ValueError(f"{field} must be a positive integer when set.")
 
+    @property
+    def reconstruction_enabled(self) -> bool:
+        return True
+
+    @property
+    def image_patch(self) -> PatchConfig | None:
+        return _image_patch(self.experiment_config)
+
+    def validate_patch_reconstruction(self, *, output_dim: int | None) -> None:
+        """Check the resolved encoder and grid before allocating either model."""
+        patch = self.image_patch
+        if patch is None:
+            return
+        geometry = patch.geometry()
+        geometry.validate_coverage(self.image_height, self.image_width)
+        if patch.num_input_channels != self.image_channels:
+            raise ValueError(
+                "Masked-image patch geometry must match the dataset channels."
+            )
+        if output_dim != self.image_channels * geometry.patch_size**2:
+            raise ValueError("The decoder output width must match one image patch.")
+        if self.sequence_length != geometry.sequence_length(
+            self.image_height, self.image_width
+        ):
+            raise ValueError(
+                "Encoder sequence length must match the image patch grid and prefix tokens."
+            )
+        stages = self.experiment_config
+        if not isinstance(stages, _PatchStages):
+            raise TypeError(
+                "Patch reconstruction requires a native image encoder schedule."
+            )
+        growth, _ = stages.image_encoder_schedule()
+        if growth:
+            raise ValueError(
+                "Image reconstruction requires one encoded token per original patch. "
+                f"Disable sequence expansion (configured growth {growth})."
+            )
+
+    def reconstruction_rows_per_image(self) -> int:
+        patch = self.image_patch
+        if patch is None:
+            return 1
+        return patch.geometry().patch_count(self.image_height, self.image_width)
+
     @classmethod
     def from_backbone(
         cls,
@@ -101,13 +160,13 @@ class MaskedImageModelConfig(ModelConfig):
         stages = backbone.experiment_config
         if stages is None:
             raise ValueError("Masked-image pretraining requires native encoder stages.")
-        patch = getattr(stages, "patch_config", None)
-        if isinstance(patch, PatchConfig):
-            if patch.patch_size is None or patch.num_input_channels != channels:
+        patch = _image_patch(stages)
+        if patch is not None:
+            if patch.num_input_channels != channels:
                 raise ValueError(
                     "Masked-image patch geometry must match the dataset channels."
                 )
-            reconstruction_width = channels * patch.patch_size**2
+            reconstruction_width = channels * patch.geometry().patch_size ** 2
             stages = replace(stages, output_config=None)
         else:
             reconstruction_width = channels * height * width
@@ -120,7 +179,7 @@ class MaskedImageModelConfig(ModelConfig):
             item.name: getattr(backbone, item.name) for item in fields(ModelConfig)
         }
         values.update(experiment_config=stages, output_dim=reconstruction_width)
-        return cls(
+        config = cls(
             **values,
             mask_ratio=mask_ratio,
             mask_block_size=mask_block_size,
@@ -130,3 +189,6 @@ class MaskedImageModelConfig(ModelConfig):
             source_names=source_names,
             **reconstruction_head_settings,
         )
+        if config.reconstruction_enabled:
+            config.validate_patch_reconstruction(output_dim=reconstruction_width)
+        return config

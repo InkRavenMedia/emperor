@@ -14,10 +14,11 @@ from emperor.layers import (
 )
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
+from models._image_patches import ImagePatchStages
 
 
 @dataclass
-class ExperimentConfig(ConfigBase):
+class ExperimentConfig(ImagePatchStages):
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )
