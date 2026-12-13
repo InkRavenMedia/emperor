@@ -8,6 +8,12 @@ import {
 } from "@/lib/graph/helpers";
 import { type ExpertDiagram, type ExpertDiagramCell, type GraphNavigation } from "@/lib/graph/types";
 
+const expertMixtures = new Set([
+  "SparseTopKMixtureOfExperts",
+  "DenseMixtureOfExperts",
+  "SoftMixtureOfExperts",
+]);
+
 function expertCountFromExpertModules(
   expertModulesNode: GraphNode | undefined,
   navigation: GraphNavigation,
@@ -38,7 +44,7 @@ function descendantExpertCount(
       continue;
     }
 
-    if (child.typeName === "MixtureOfExperts") {
+    if (expertMixtures.has(child.typeName)) {
       const expertModulesNode = directChildNodes(child.id, navigation, nodesById).find(
         (candidate) => lastPathSegment(candidate.path) === "expert_modules",
       );
@@ -103,9 +109,11 @@ export function buildExpertDiagrams(
   for (const node of graph.nodes) {
     const children = directChildNodes(node.id, navigation, nodesById);
 
-    if (node.typeName === "MixtureOfExperts") {
+    if (expertMixtures.has(node.typeName)) {
+      const slotRouting = node.typeName === "SoftMixtureOfExperts";
+      const routingPath = slotRouting ? "soft_router" : "sampler";
       const samplerNode = children.find(
-        (child) => lastPathSegment(child.path) === "sampler",
+        (child) => lastPathSegment(child.path) === routingPath,
       );
       if (!samplerNode) {
         continue;
@@ -122,7 +130,7 @@ export function buildExpertDiagrams(
       }
 
       diagramsById.set(node.id, {
-        samplerLabel: "Sampler",
+        samplerLabel: slotRouting ? "Slot router" : "Sampler",
         samplerTitle: samplerNode.path,
         cells: createExpertDiagramCells(totalExperts),
         totalExperts,

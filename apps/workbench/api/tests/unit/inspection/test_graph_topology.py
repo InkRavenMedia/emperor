@@ -299,7 +299,7 @@ class InspectionGraphTopologyTests(unittest.TestCase):
     def test_inspect_experts_then_linear_keeps_linear_graph_identity(self) -> None:
         experts_result = inspect_model("experts/linear", "baseline")
         experts_type_names = {node["typeName"] for node in experts_result["nodes"]}
-        self.assertIn("MixtureOfExperts", experts_type_names)
+        self.assertIn("SparseTopKMixtureOfExperts", experts_type_names)
 
         linear_result = inspect_model("linears/linear", "baseline")
         linear_type_names = {node["typeName"] for node in linear_result["nodes"]}
@@ -309,10 +309,7 @@ class InspectionGraphTopologyTests(unittest.TestCase):
         self.assertEqual(linear_result["preset"], "baseline")
         self.assertIn("LinearLayer", linear_type_names)
         self.assertFalse(
-            any(
-                type_name.startswith("MixtureOfExperts")
-                for type_name in linear_type_names
-            )
+            any("MixtureOfExperts" in type_name for type_name in linear_type_names)
         )
 
     def test_graph_serializer_outputs_unique_node_and_edge_ids(self) -> None:
