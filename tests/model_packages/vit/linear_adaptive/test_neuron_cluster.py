@@ -18,7 +18,7 @@ from tests.model_packages.test_soft_moe_cli import cli_values
 PACKAGE = model_package("vit/linear_adaptive")
 SMALL = {"image_patch_size": 14, "stack_num_layers": 1}
 ADAPTIVE_FEED_FORWARD = """
-    --soft-moe-flag false --hidden-dim 32 --attn-num-heads 4
+    --hidden-dim 32 --attn-num-heads 4
     --ff-num-layers 1 --ff-stack-hidden-dim 32 --ff-stack-activation GELU
     --ff-stack-apply-output-postprocessing-flag false
     --weight-option-flag true --weight-option MatrixWeightsMixtureConfig

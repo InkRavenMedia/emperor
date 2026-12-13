@@ -4,6 +4,7 @@ from operator import getitem
 from types import ModuleType
 from typing import Annotated, Any, cast, get_type_hints
 
+from emperor.attention import MultiHeadAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     MatrixWeightsMixtureConfig,
@@ -34,7 +35,9 @@ from emperor.neuron import (
 )
 from emperor.sampler import RouterConfig, SamplerConfig
 from emperor.transformer import TransformerEncoderLayerConfig
+from model_runtime.packages.configuration import iter_supported_config_keys
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models import _sequence_expansion
 from models._attention_settings import strict_float_validation
 
@@ -92,7 +95,9 @@ class ClusterOptions:
     growth_local_maturity_flag: bool = field(default=False, kw_only=True)
     growth_warmup_steps: int | None
     pruning_threshold: int | None
-    advanced: Mapping[str, Any] = field(default_factory=dict, kw_only=True)
+    advanced: Mapping[str, object] = field(
+        default_factory=dict[str, object], kw_only=True
+    )
 
     def __post_init__(self) -> None:
         validation = strict_float_validation(__package__)
@@ -190,6 +195,29 @@ def pop_optional_cluster_options(
 ) -> ClusterOptions | None:
     from models._cluster_controls import ADVANCED_CLUSTER_DEFAULTS
 
+    defaults = (
+        "CLUSTER_FLAG",
+        *(f"CLUSTER_{name.upper()}" for name in _CLUSTER_DEFAULTS),
+        *ADVANCED_CLUSTER_DEFAULTS,
+    )
+    for key in defaults:
+        if key not in vars(config_module):
+            raise ValueError(f"{config_module.__name__}: missing cluster default {key}")
+    supplied = {
+        key: value for key, value in kwargs.items() if key.startswith("cluster_")
+    }
+    if supplied:
+        # Validate before dropping defaults. False and True compare equal to 0 and 1.
+        allowed = {key.lower() for key in iter_supported_config_keys(config_module)}
+        unknown = sorted(supplied.keys() - allowed)
+        if unknown:
+            fields = ", ".join(repr(key) for key in unknown)
+            raise ValueError(
+                f"{config_module.__name__}: unknown Runtime Defaults field(s): {fields}"
+            )
+        validate_runtime_default_value_types(
+            supplied, package=config_module.__name__, config_module=config_module
+        )
     enabled = kwargs.pop("cluster_flag", config_module.CLUSTER_FLAG)
     if not isinstance(enabled, bool):
         raise TypeError("cluster_flag must be a boolean.")
@@ -200,7 +228,7 @@ def pop_optional_cluster_options(
     advanced = {
         key: value
         for key, default in ADVANCED_CLUSTER_DEFAULTS.items()
-        if (value := kwargs.pop(key.lower(), default)) != default
+        if (value := kwargs.pop(key.lower(), getattr(config_module, key))) != default
     }
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
@@ -234,8 +262,12 @@ def _projection(
 def adaptive_router_template(
     encoder: ConfigBase,
 ) -> LayerStackConfig:
-    _, layers = _sequence_expansion._expansion_schedule(encoder)
-    if layers and isinstance(layer := layers[0], TransformerEncoderLayerConfig):
+    _, layers = _sequence_expansion.expansion_schedule(encoder)
+    if (
+        layers
+        and isinstance(layer := layers[0], TransformerEncoderLayerConfig)
+        and isinstance(layer.attention_config, MultiHeadAttentionConfig)
+    ):
         projection = layer.attention_config.projection_model_config
         if isinstance(projection, LayerStackConfig):
             return projection
@@ -247,7 +279,7 @@ def adaptive_router_template(
 def sequence_router_template(
     stage: ConfigBase, options: ClusterOptions
 ) -> LayerStackConfig | None:
-    growth, layers = _sequence_expansion._expansion_schedule(stage)
+    growth, layers = _sequence_expansion.expansion_schedule(stage)
     if growth:
         raise ValueError("This cluster mode requires a fixed token sequence length.")
     if any(
@@ -270,6 +302,10 @@ def sequence_router_template(
 
 
 def _adaptive_projection(template: LayerStackConfig, outputs: int) -> LayerStackConfig:
+    if template.layer_config is None:
+        raise ValueError(
+            "An adaptive cluster router requires a projection layer_config."
+        )
     linear = template.layer_config.layer_model_config
     if isinstance(linear, AdaptiveLinearLayerConfig):
         augmentation = linear.adaptive_augmentation_config
