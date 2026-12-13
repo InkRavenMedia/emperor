@@ -160,14 +160,21 @@ modules = [
 
 [families.patch]
 status = "partial"
+pytest_mark = "not training"
 focused_tests = [
   "tests/unit/test_patch_behavior.py",
+  "tests/unit/test_patch_geometry.py",
+  "tests/unit/test_patch_grouping.py",
   "tests/unit/test_patch_validator.py",
   "tests/unit/test_transformer_patch.py",
 ]
 integration_tests = [
-  "tests/model_packages/vit/linear/test_model.py",
   "tests/model_packages/mlp_mixer/linear/test_model.py",
+  "tests/model_packages/test_image_patch_geometry.py",
+  "tests/model_packages/test_mlp_mixer_image_readout.py",
+  "tests/model_packages/vit/expert_linear_adaptive/test_classification_reconstruction_model.py",
+  "tests/model_packages/vit/expert_linear_adaptive/test_masked_image.py",
+  "tests/model_packages/vit/linear/test_model.py",
 ]
 mutation_scope = ["src/emperor/patch/*"]
 environment = ["cpu", "float32", "float64", "non-contiguous-tensors"]
@@ -179,6 +186,7 @@ modules = [
   "src/emperor/patch/__init__.py",
   "src/emperor/patch/_base.py",
   "src/emperor/patch/_config.py",
+  "src/emperor/patch/_geometry.py",
   "src/emperor/patch/_validation.py",
   "src/emperor/patch/_variants/__init__.py",
   "src/emperor/patch/_variants/convolutional.py",

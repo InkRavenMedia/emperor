@@ -43,6 +43,40 @@ should_reset_mutation_cache = emperor_test_family.should_reset_mutation_cache
 
 
 class EmperorTestFamilyRunnerTests(unittest.TestCase):
+    def test_patch_uses_the_same_non_training_selection_for_each_gate(self) -> None:
+        from mutmut.configuration import Config
+
+        family = load_family(PROJECT_ROOT, "patch")
+        files = sorted(set(family["focused_tests"] + family["integration_tests"]))
+        self.assertIn("tests/unit/test_patch_behavior.py", files)
+        self.assertIn("tests/model_packages/test_image_patch_geometry.py", files)
+
+        runner = emperor_test_family._family_test_arguments(PROJECT_ROOT, family)
+        self.assertEqual(runner, ("pytest", "-m", "not training", *files))
+        base = Config.get()
+        mutation = emperor_test_family._mutation_config(PROJECT_ROOT, family, base)
+        self.assertEqual(
+            mutation.pytest_add_cli_args,
+            [*base.pytest_add_cli_args, "-m", "not training"],
+        )
+        self.assertEqual(mutation.pytest_add_cli_args_test_selection, files)
+
+    def test_unmarked_families_keep_their_unittest_modules(self) -> None:
+        family = load_family(PROJECT_ROOT, "linears")
+        modules = emperor_test_family._family_test_modules(PROJECT_ROOT, family)
+
+        runner = emperor_test_family._family_test_arguments(PROJECT_ROOT, family)
+        self.assertEqual(runner, ("unittest", *modules))
+        self.assertEqual(emperor_test_family._pytest_marker_arguments(family), ())
+
+    def test_invalid_pytest_marker_cannot_silently_enable_training(self) -> None:
+        for marker in (True, "", "   ", ["not training"]):
+            with (
+                self.subTest(marker=marker),
+                self.assertRaisesRegex(ValueError, "pytest_mark"),
+            ):
+                emperor_test_family._pytest_marker_arguments({"pytest_mark": marker})
+
     def test_python_environment_prefers_src_and_disables_implicit_cwd_imports(
         self,
     ) -> None:
