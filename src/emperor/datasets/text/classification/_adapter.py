@@ -9,11 +9,8 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import (
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
 )
 
 
@@ -27,7 +24,7 @@ class ClassificationAdapter(DataModule, ABC):
             raise ValueError("batch_size and sequence_length must be positive.")
         self.batch_size = batch_size
         self.sequence_length = sequence_length
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.vocab: Vocabulary | None = None
         self._source: Path | None = None
 
@@ -58,7 +55,7 @@ class ClassificationAdapter(DataModule, ABC):
 
     def _build_vocab(self) -> Vocabulary:
         if self.vocab is None:
-            self.vocab = build_vocabulary(
+            self.vocab = Vocabulary.from_tokens(
                 (self.tokenizer(text) for _, text in self._split("train")),
                 specials=("<unk>", "<pad>"),
             )
@@ -89,10 +86,8 @@ class ClassificationAdapter(DataModule, ABC):
         )
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

@@ -2,11 +2,10 @@ import unittest
 
 import torch
 
-from emperor.datasets._vocabulary import build_vocabulary
+from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.text._bert_vocabulary import (
     BERT_SPECIAL_TOKENS,
     BertSpecialTokenIds,
-    get_bert_special_token_ids,
 )
 from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
 from emperor.datasets.text.bert_pretraining._collation import BertPretrainingCollator
@@ -19,7 +18,7 @@ from emperor.datasets.text.masked_language_modeling._datasets import (
     WikiText103MaskedLanguageModeling,
 )
 from emperor.datasets.text.masked_language_modeling._windows import (
-    build_mlm_token_windows,
+    MaskedTokenWindows,
 )
 
 
@@ -47,22 +46,22 @@ class TestBertVocabularyHelpers(unittest.TestCase):
             }
         )
 
-        token_ids = get_bert_special_token_ids(vocab)
+        token_ids = BertSpecialTokenIds.from_vocabulary(vocab)
 
         self.assertEqual(token_ids, self.preset())
 
     def test_get_bert_special_token_ids_accepts_a_bare_mapping(self):
-        token_ids = get_bert_special_token_ids(
+        token_ids = BertSpecialTokenIds.from_vocabulary(
             {token: index for index, token in enumerate(BERT_SPECIAL_TOKENS)}
         )
 
         self.assertEqual(token_ids, self.preset())
 
     def test_bert_vocabulary_uses_unk_for_unseen_tokens(self):
-        vocab = build_vocabulary(
+        vocab = Vocabulary.from_tokens(
             [["hello"]], specials=BERT_SPECIAL_TOKENS, unknown_token="[UNK]"
         )
-        token_ids = get_bert_special_token_ids(vocab)
+        token_ids = BertSpecialTokenIds.from_vocabulary(vocab)
         self.assertEqual(token_ids.unk, 1)
         self.assertEqual(vocab["unseen"], token_ids.unk)
 
@@ -70,7 +69,7 @@ class TestBertVocabularyHelpers(unittest.TestCase):
         vocab = FakeVocab({"[PAD]": 0, "[UNK]": 1})
 
         with self.assertRaises(KeyError):
-            get_bert_special_token_ids(vocab)
+            BertSpecialTokenIds.from_vocabulary(vocab)
 
 
 class TestMaskedLanguageModelingCollator(unittest.TestCase):
@@ -397,11 +396,10 @@ class TestMaskedLanguageModelingDatasetPath(unittest.TestCase):
         return BertSpecialTokenIds(pad=0, unk=1, cls=2, sep=3, mask=4)
 
     def test_build_mlm_token_windows_preserves_unshifted_tokens(self):
-        windows = build_mlm_token_windows(
-            [5, 6, 7, 8, 9],
+        windows = MaskedTokenWindows(
             sequence_length=6,
             special_token_ids=self.preset(),
-        )
+        ).pack([5, 6, 7, 8, 9])
 
         torch.testing.assert_close(
             windows,
@@ -414,12 +412,11 @@ class TestMaskedLanguageModelingDatasetPath(unittest.TestCase):
         )
 
     def test_build_mlm_token_windows_can_skip_special_insertion(self):
-        windows = build_mlm_token_windows(
-            [5, 6, 7, 8, 9],
+        windows = MaskedTokenWindows(
             sequence_length=3,
             special_token_ids=self.preset(),
             add_special_tokens=False,
-        )
+        ).pack([5, 6, 7, 8, 9])
 
         torch.testing.assert_close(
             windows,
@@ -433,11 +430,10 @@ class TestMaskedLanguageModelingDatasetPath(unittest.TestCase):
 
     def test_mlm_windows_reject_invalid_lengths_and_preserve_empty_geometry(self):
         with self.assertRaises(ValueError) as nonpositive_error:
-            build_mlm_token_windows(
-                [],
+            MaskedTokenWindows(
                 sequence_length=0,
                 special_token_ids=self.preset(),
-            )
+            ).pack([])
         self.assertEqual(
             str(nonpositive_error.exception),
             "sequence_length must be positive.",
@@ -445,43 +441,40 @@ class TestMaskedLanguageModelingDatasetPath(unittest.TestCase):
         for sequence_length in (1, 2):
             with self.subTest(sequence_length=sequence_length):
                 with self.assertRaises(ValueError) as special_token_error:
-                    build_mlm_token_windows(
-                        [],
+                    MaskedTokenWindows(
                         sequence_length=sequence_length,
                         special_token_ids=self.preset(),
-                    )
+                    ).pack([])
                 self.assertEqual(
                     str(special_token_error.exception),
                     "sequence_length must be at least 3 when adding [CLS] and [SEP].",
                 )
 
-        minimum_window = build_mlm_token_windows(
-            [5],
+        minimum_window = MaskedTokenWindows(
             sequence_length=3,
             special_token_ids=self.preset(),
-        )
+        ).pack([5])
         torch.testing.assert_close(
             minimum_window,
             torch.tensor([[2, 5, 3]]),
         )
 
-        for token_ids in ([], torch.tensor([], dtype=torch.long)):
+        empty_ids: list[int] = []
+        for token_ids in (empty_ids, torch.tensor([], dtype=torch.long)):
             with self.subTest(token_type=type(token_ids).__name__):
-                windows = build_mlm_token_windows(
-                    token_ids,
+                windows = MaskedTokenWindows(
                     sequence_length=5,
                     special_token_ids=self.preset(),
-                )
+                ).pack(token_ids)
                 self.assertEqual(windows.shape, torch.Size([0, 5]))
                 self.assertEqual(windows.dtype, torch.long)
 
     def test_tensor_mlm_windows_without_specials_have_literal_padding(self):
-        windows = build_mlm_token_windows(
-            torch.tensor([5, 6, 7, 8]),
+        windows = MaskedTokenWindows(
             sequence_length=3,
             special_token_ids=self.preset(),
             add_special_tokens=False,
-        )
+        ).pack(torch.tensor([5, 6, 7, 8]))
 
         torch.testing.assert_close(
             windows,

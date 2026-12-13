@@ -11,7 +11,6 @@ from torch import Tensor
 from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 
 _IMAGE_SHAPE = (3, 32, 32)
 _FLATTENED_INPUT_DIM = prod(_IMAGE_SHAPE)
@@ -70,10 +69,8 @@ class ImageNet32(DataModule):
         return paths
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
             seed=self.seed,
         )

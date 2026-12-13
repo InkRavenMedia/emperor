@@ -16,13 +16,6 @@ class _NLIRow(TypedDict):
     label: int
 
 
-def _label(row: _NLIRow) -> torch.Tensor:
-    label = row["label"]
-    if not 0 <= label < len(_LABEL_NAMES):
-        raise KeyError(label)
-    return torch.tensor(label, dtype=torch.long)
-
-
 class NLIAdapter(PairedTextAdapter[_NLIRow]):
     num_classes = len(_LABEL_NAMES)
     sequence_length: int = 64
@@ -38,13 +31,25 @@ class NLIAdapter(PairedTextAdapter[_NLIRow]):
     def _texts(row: _NLIRow) -> tuple[str, str]:
         return row["premise"], row["hypothesis"]
 
+    @staticmethod
+    def _label(row: _NLIRow) -> torch.Tensor:
+        label = row["label"]
+        if not 0 <= label < len(_LABEL_NAMES):
+            raise KeyError(label)
+        return torch.tensor(label, dtype=torch.long)
+
     def _build_dataset(
         self, rows: Sequence[_NLIRow], vocab: Vocabulary
     ) -> SentencePairDataset[_NLIRow]:
         # Unlabelled pairs contribute vocabulary but never supervised targets.
         labelled = [row for row in rows if row["label"] != -1]
         return SentencePairDataset(
-            labelled, self.tokenizer, vocab, self.sequence_length, self._texts, _label
+            labelled,
+            self.tokenizer,
+            vocab,
+            self.sequence_length,
+            self._texts,
+            self._label,
         )
 
     def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:

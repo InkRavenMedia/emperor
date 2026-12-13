@@ -5,22 +5,21 @@ from emperor.datasets.image._spatial import (
     COCO_LABELS,
     CocoAnnotation,
     CocoSource,
-    coco_label_ids,
     datasets,
 )
 from emperor.datasets.image._transforms import (
+    ImageNetNormalization,
     ImageTransform,
-    normalized_image_transform,
 )
 
-from ._targets import Detection, DetectionDataModule, Target, detection_target
+from ._targets import Detection, DetectionDataModule, Target
 
 
 class _DetectionDataset(Dataset[Detection]):
     def __init__(self, dataset: CocoSource, image_transform: ImageTransform) -> None:
         self.dataset = dataset
         self.image_transform = image_transform
-        self.cat_id_to_label = coco_label_ids(dataset)
+        self.cat_id_to_label = DetectionDataModule.coco_label_ids(dataset)
 
     def __len__(self) -> int:
         return len(self.dataset)
@@ -71,7 +70,7 @@ class _DetectionDataset(Dataset[Detection]):
                 continue
             boxes.append([x, y, x + w, y + h])
             labels.append(self.cat_id_to_label.get(ann["category_id"], 0))
-        return detection_target(boxes, labels)
+        return DetectionDataModule.target(boxes, labels)
 
 
 class CocoDetection(DetectionDataModule):
@@ -105,4 +104,4 @@ class CocoDetection(DetectionDataModule):
             root=self.train_root if train else self.val_root,
             annFile=self.train_ann_file if train else self.val_ann_file,
         )
-        return _DetectionDataset(source, normalized_image_transform(self.resize))
+        return _DetectionDataset(source, ImageNetNormalization.resized(self.resize))

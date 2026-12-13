@@ -1,5 +1,6 @@
 """Cross-family checks for text adapters that permit validation before fitting."""
 
+import pickle
 from unittest.mock import patch
 
 import pytest
@@ -67,6 +68,17 @@ def test_first_fit_replaces_validation_schema_and_rebinds_both_splits(adapter):
             batches = list(data.val_dataloader())
             assert [len(batch[0]) for batch in batches] == [2, 1]
             assert training["<unk>"] in batches[1][0]
+
+
+@pytest.mark.parametrize("adapter", [SNLI, MultiNLI, STSb])
+def test_sentence_pair_worker_round_trip_preserves_inputs_and_targets(
+    adapter: type[SNLI] | type[MultiNLI] | type[STSb],
+) -> None:
+    data = adapter(batch_size=2)
+    with patch("datasets.load_dataset", side_effect=_rows):
+        data.setup("fit")
+    restored = pickle.loads(pickle.dumps(data.train))
+    torch.testing.assert_close(restored[0], data.train[0])
 
 
 def test_row_provider_reads_a_local_hugging_face_split(tmp_path):

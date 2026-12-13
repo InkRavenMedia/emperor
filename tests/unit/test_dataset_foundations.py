@@ -178,12 +178,12 @@ class DatasetFoundationTests(unittest.TestCase):
         self.assertTrue(torch.equal(loaded_labels, labels[1:3]))
 
         images = torch.zeros(2, 3, 3, 4)
-        with patch("emperor.datasets._base.show_images") as render:
+        with patch("emperor.datasets._base.ImageGrid.show", autospec=True) as render:
             data.visualize((images, torch.tensor([1, 2])), nrows=1, ncols=2)
 
-        rendered_images, rows, columns = render.call_args.args[:3]
+        grid, rendered_images = render.call_args.args
         self.assertEqual(rendered_images.shape, (2, 3, 4, 3))
-        self.assertEqual((rows, columns), (1, 2))
+        self.assertEqual((grid.rows, grid.columns), (1, 2))
         self.assertEqual(render.call_args.kwargs["titles"], ["1", "2"])
 
     def test_tensorloader_shuffles_only_training_and_never_drops_by_default(self):
@@ -202,7 +202,7 @@ class DatasetFoundationTests(unittest.TestCase):
         data = _ExampleDataModule()
         images = torch.zeros(1, 3, 2, 3)
 
-        with patch("emperor.datasets._base.show_images") as render:
+        with patch("emperor.datasets._base.ImageGrid.show", autospec=True) as render:
             data.visualize(
                 (images, torch.tensor([1])),
                 nrows=1,

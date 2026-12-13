@@ -6,9 +6,6 @@ from datasets import Dataset
 
 from emperor.datasets.text.bert_pretraining import WikiText103BertHierarchical
 from emperor.datasets.text.language_modeling import WikiText103Hierarchical
-from emperor.datasets.text.language_modeling._wiki_text_103_hierarchical import (
-    _articles,
-)
 
 
 class WikiTextHierarchicalTests(unittest.TestCase):
@@ -52,7 +49,7 @@ class WikiTextHierarchicalTests(unittest.TestCase):
         for name in ("batch_size", "sequence_length"):
             with self.subTest(field=name), self.assertRaisesRegex(ValueError, name):
                 WikiText103Hierarchical(**{name: 0})
-        self.assertEqual(list(_articles([])), [])
+        self.assertEqual(list(WikiText103Hierarchical.articles([])), [])
 
     def test_requires_an_arrow_fingerprint_for_disk_caching(self):
         with patch("datasets.load_dataset", return_value=[{"text": "No cache key"}]):

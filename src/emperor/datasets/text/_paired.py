@@ -8,13 +8,9 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import (
     Tokenizer,
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
-    encode_text,
 )
 from emperor.datasets.text._rows import RowProvider
 
@@ -38,7 +34,7 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
             raise ValueError("batch_size must be positive.")
         self.batch_size = batch_size
         self._provider = provider
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.vocab: Vocabulary | None = None
         self._validation_vocab = False
 
@@ -64,7 +60,7 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
         if self.vocab is not None and not (training and self._validation_vocab):
             return self.vocab
         sequences = (self.tokenizer(text) for row in rows for text in self._texts(row))
-        vocab = build_vocabulary(
+        vocab = Vocabulary.from_tokens(
             sequences, specials=self._specials, max_tokens=self._max_tokens
         )
         self._resolve_metadata(
@@ -89,10 +85,8 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
         """Bind a split to its shared vocabulary and task-specific labels."""
 
     def get_dataloader(self, train: bool) -> DataLoader[TextItem]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 
@@ -130,7 +124,7 @@ class SentencePairDataset(Dataset[TextItem], Generic[_Row]):
         row = self.samples[index]
         first, second = self._texts(row)
         return (
-            encode_text(first, self.tokenizer, self.vocab, self.sequence_length),
-            encode_text(second, self.tokenizer, self.vocab, self.sequence_length),
+            self.vocab.encode_text(first, self.tokenizer, self.sequence_length),
+            self.vocab.encode_text(second, self.tokenizer, self.sequence_length),
             self._target(row),
         )

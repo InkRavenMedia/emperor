@@ -16,12 +16,7 @@ from tokenizers.pre_tokenizers import Split
 
 from emperor.datasets._base import DataModule
 from emperor.datasets.text._bert_vocabulary import BERT_SPECIAL_TOKENS
-from emperor.datasets.text._raw_wikitext import (
-    cached_rows,
-    is_article_heading,
-    raw_wikitext,
-    source_fingerprint,
-)
+from emperor.datasets.text._raw_wikitext import WikiTextSplit
 
 if TYPE_CHECKING:
     from emperor.datasets.text._raw_wikitext import CachedRows, RawText
@@ -29,7 +24,7 @@ if TYPE_CHECKING:
 from emperor.embedding.hierarchical.decoder import OUTPUT_SYMBOLS
 
 from ._masked_words import BertMaskedWordBatch, BertWordPair
-from ._next_sentence import sample_next_sentence
+from ._next_sentence import BertNextSentencePair
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?。！？])\s+")
 _WORD_PATTERN = r"[\p{L}\p{N}\p{M}]+(?:['’\-‐‑][\p{L}\p{N}\p{M}]+)*|\S"
@@ -38,31 +33,6 @@ _WORD_PATTERN = r"[\p{L}\p{N}\p{M}]+(?:['’\-‐‑][\p{L}\p{N}\p{M}]+)*|\S"
 class _Sentence(TypedDict):
     document: int
     words: list[str]
-
-
-def _word_splitter() -> PreTokenizer:
-    return Split(Regex(_WORD_PATTERN), behavior="removed", invert=True)
-
-
-def _sentence_rows(
-    source: Iterable[Mapping[str, str]], max_words: int
-) -> Iterator[_Sentence]:
-    # Keep case, combining marks and internal apostrophes/hyphens. Other
-    # punctuation becomes context-only, and whitespace separates positions.
-    pre_tokenizer = _word_splitter()
-    document = 0
-    for row in source:
-        for line in row["text"].splitlines():
-            if is_article_heading(line):
-                document += 1
-                continue
-            for sentence in _SENTENCE_BOUNDARY.split(line):
-                pieces = pre_tokenizer.pre_tokenize_str(sentence)
-                if pieces:
-                    yield {
-                        "document": document,
-                        "words": [word for word, _ in pieces[:max_words]],
-                    }
 
 
 class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
@@ -76,6 +46,31 @@ class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
         self.seed = seed
         self.random_next_probability = random_next_probability
 
+    @staticmethod
+    def __word_splitter() -> PreTokenizer:
+        return Split(Regex(_WORD_PATTERN), behavior="removed", invert=True)
+
+    @classmethod
+    def rows(
+        cls, source: Iterable[Mapping[str, str]], max_words: int
+    ) -> Iterator[_Sentence]:
+        # Keep case, combining marks and internal apostrophes/hyphens. Other
+        # punctuation becomes context-only, and whitespace separates positions.
+        pre_tokenizer = cls.__word_splitter()
+        document = 0
+        for row in source:
+            for line in row["text"].splitlines():
+                if WikiTextSplit.is_article_heading(line):
+                    document += 1
+                    continue
+                for sentence in _SENTENCE_BOUNDARY.split(line):
+                    pieces = pre_tokenizer.pre_tokenize_str(sentence)
+                    if pieces:
+                        yield {
+                            "document": document,
+                            "words": [word for word, _ in pieces[:max_words]],
+                        }
+
     def __len__(self) -> int:
         return max(0, len(self.sentences) - 1)
 
@@ -83,7 +78,7 @@ class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
         first = self.sentences[index]
         next_sentence = self.sentences[index + 1]
         has_successor = first["document"] == next_sentence["document"]
-        second_index, label = sample_next_sentence(
+        second_index, label = BertNextSentencePair.sample_successor(
             len(self.sentences),
             index,
             has_successor,
@@ -137,19 +132,18 @@ class _WikiTextBertHierarchical(DataModule):
         self.seed = seed
 
     def _dataset(self, split: str) -> RawText:
-        return raw_wikitext(self._subset, split, self.root)
+        return WikiTextSplit.load(self._subset, split, self.root)
 
     def prepare_data(self) -> None:
         for split in ("train", "validation", "test"):
             self._dataset(split)
 
     def _build_split(self, split: str, offset: int) -> _SentencePairs:
-        source = self._dataset(split)
-        identity = f"masked-bert-v1:{split}:{source_fingerprint(source)}:{self.sequence_length}"
+        source = WikiTextSplit(self._dataset(split))
+        identity = f"masked-bert-v1:{split}:{source.fingerprint}:{self.sequence_length}"
         arrow = import_module("datasets")
-        sentences = cached_rows(
-            _sentence_rows,
-            source=source,
+        sentences = source.cached_rows(
+            _SentencePairs.rows,
             options={"max_words": self.sequence_length - 4},
             schema={
                 "document": arrow.Value("int64"),

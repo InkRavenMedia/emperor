@@ -14,10 +14,6 @@ class _SimilarityRow(TypedDict):
     label: float
 
 
-def _normalized_score(row: _SimilarityRow) -> torch.Tensor:
-    return torch.tensor(row["label"] / 5.0, dtype=torch.float32)
-
-
 class STSb(PairedTextAdapter[_SimilarityRow]):
     vocab_size: int = 19658
     num_classes: int = 1
@@ -33,6 +29,10 @@ class STSb(PairedTextAdapter[_SimilarityRow]):
     def _texts(row: _SimilarityRow) -> tuple[str, str]:
         return row["sentence1"], row["sentence2"]
 
+    @staticmethod
+    def _normalized_score(row: _SimilarityRow) -> torch.Tensor:
+        return torch.tensor(row["label"] / 5.0, dtype=torch.float32)
+
     def _build_dataset(
         self, rows: Sequence[_SimilarityRow], vocab: Vocabulary
     ) -> SentencePairDataset[_SimilarityRow]:
@@ -42,7 +42,7 @@ class STSb(PairedTextAdapter[_SimilarityRow]):
             vocab,
             self.sequence_length,
             self._texts,
-            _normalized_score,
+            self._normalized_score,
         )
 
     def _text_labels(self, indices: Iterable[float | torch.Tensor]) -> list[str]:

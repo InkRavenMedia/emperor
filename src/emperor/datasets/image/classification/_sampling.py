@@ -9,7 +9,7 @@ from typing import Self, TypeVar
 import torch
 from torch.utils.data import BatchSampler, Dataset, DistributedSampler
 
-from ._partition import random_indices
+from ._partition import ClassificationPartition
 
 JointDraw = tuple[str, Sequence[int]]
 _Draw = TypeVar("_Draw")
@@ -106,7 +106,9 @@ class MixedBatchSampler(_GlobalBatchSampler[Sequence[int]]):
     def __iter__(self) -> Iterator[Sequence[int]]:
         if self.shuffle:
             generator = torch.Generator().manual_seed(self.seed + self.epoch)
-            indices = random_indices(self.cumulative_sizes[-1], generator)
+            indices = ClassificationPartition.random_indices(
+                self.cumulative_sizes[-1], generator
+            )
         else:
             indices = self.__evaluation_indices()
         batches = BatchSampler(indices, self.global_batch_size, drop_last=False)

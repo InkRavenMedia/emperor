@@ -4,7 +4,7 @@ from unittest.mock import call, patch
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
-from emperor.datasets._vocabulary import basic_english_tokenizer, build_vocabulary
+from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.text.question_answering._adapter import (
     QuestionAnsweringAdapter,
     SQuADv1Dataset,
@@ -20,7 +20,7 @@ class SQuADDatasetTestCase(unittest.TestCase):
     dataset_type = SQuADv1Dataset
 
     def setUp(self) -> None:
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
 
     def sample(
         self,
@@ -51,7 +51,7 @@ class SQuADDatasetTestCase(unittest.TestCase):
             for sample in samples
             for text in (str(sample["context"]), str(sample["question"]))
         )
-        vocab = build_vocabulary(token_sequences, specials=("<unk>", "<pad>"))
+        vocab = Vocabulary.from_tokens(token_sequences, specials=("<unk>", "<pad>"))
         return self.dataset_type(
             samples,
             _QuestionAnswerEncoder(

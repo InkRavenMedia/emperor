@@ -1,7 +1,7 @@
 import torch
 
 from emperor.datasets.image._spatial import SpatialDataModule, datasets
-from emperor.datasets.image._transforms import normalized_image_transform
+from emperor.datasets.image._transforms import ImageNetNormalization
 
 from ._geometry import Segmentation, SegmentationDataset, SegmentationGeometry
 
@@ -28,21 +28,21 @@ _LABELS = (
 )
 
 
-def _build_train_id_lookup() -> torch.Tensor:
-    lookup = torch.full((256,), 255, dtype=torch.long)
-    for category in datasets.Cityscapes.classes:
-        if 0 <= category.id < len(lookup) and 0 <= category.train_id < 19:
-            lookup[category.id] = category.train_id
-    return lookup
-
-
-_TRAIN_ID_LOOKUP = _build_train_id_lookup()
-
-
 class _SegmentationDataset(SegmentationDataset):
+    @staticmethod
+    def build_train_id_lookup() -> torch.Tensor:
+        lookup = torch.full((256,), 255, dtype=torch.long)
+        for category in datasets.Cityscapes.classes:
+            if 0 <= category.id < len(lookup) and 0 <= category.train_id < len(_LABELS):
+                lookup[category.id] = category.train_id
+        return lookup
+
     def __getitem__(self, index: int) -> Segmentation:
         image, mask = super().__getitem__(index)
         return image, _TRAIN_ID_LOOKUP[mask]
+
+
+_TRAIN_ID_LOOKUP = _SegmentationDataset.build_train_id_lookup()
 
 
 class Cityscapes(SpatialDataModule[Segmentation]):
@@ -71,5 +71,5 @@ class Cityscapes(SpatialDataModule[Segmentation]):
             target_type="semantic",
         )
         return _SegmentationDataset(
-            source, SegmentationGeometry(normalized_image_transform(self.resize))
+            source, SegmentationGeometry(ImageNetNormalization.resized(self.resize))
         )

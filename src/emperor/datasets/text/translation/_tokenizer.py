@@ -4,7 +4,8 @@ import json
 import os
 import tempfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,16 @@ from emperor.datasets.text.translation._manifest import (
     VOCAB_SIZE,
     Multi30kFile,
 )
+
+
+@dataclass(frozen=True)
+class _WordPieceRank:
+    """Prefer more frequent, then longer pieces, breaking ties lexically."""
+
+    counts: Mapping[str, int]
+
+    def __call__(self, token: str) -> tuple[int, int, str]:
+        return -self.counts[token], -len(token.removeprefix("##")), token
 
 
 class TokenizerSupport:
@@ -194,12 +205,7 @@ class TokenizerSupport:
 
         selected = set(vocabulary_tokens)
         ranked_candidates = sorted(
-            candidate_counts,
-            key=lambda token: (
-                -candidate_counts[token],
-                -len(token.removeprefix("##")),
-                token,
-            ),
+            candidate_counts, key=_WordPieceRank(candidate_counts)
         )
         for token in ranked_candidates:
             if len(vocabulary_tokens) == VOCAB_SIZE:

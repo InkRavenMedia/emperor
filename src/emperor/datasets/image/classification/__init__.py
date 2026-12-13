@@ -19,7 +19,6 @@ from emperor.datasets.image.classification._mixed_class_targets import (
     MIXED_IMAGE_CLASS_SOURCE_NAMES,
     MIXED_IMAGE_CLASS_VOCABULARY,
     MIXED_IMAGE_LABELED_SOURCE_NAMES,
-    mixed_image_class_targets,
 )
 from emperor.datasets.image.classification._mnist import Mnist
 from emperor.datasets.image.classification._stl10 import STL10, STL10Unlabeled
@@ -42,5 +41,4 @@ __all__ = (
     "MIXED_IMAGE_CLASS_SOURCE_NAMES",
     "MIXED_IMAGE_CLASS_VOCABULARY",
     "MIXED_IMAGE_LABELED_SOURCE_NAMES",
-    "mixed_image_class_targets",
 )

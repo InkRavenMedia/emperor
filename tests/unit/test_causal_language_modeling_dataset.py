@@ -13,10 +13,7 @@ from emperor.datasets.text.language_modeling import (
     WikiText2,
     WikiText103,
 )
-from emperor.experiments import (
-    ExperimentTask,
-    experiment_task_name,
-)
+from emperor.experiments import ExperimentTask
 
 
 class _InMemoryCorpusMixin:
@@ -85,7 +82,7 @@ class TestCausalLanguageModelingDatasets(unittest.TestCase):
 
     def test_task_identity_uses_the_public_cli_name(self):
         self.assertEqual(
-            experiment_task_name(ExperimentTask.CAUSAL_LANGUAGE_MODELING),
+            ExperimentTask.CAUSAL_LANGUAGE_MODELING.command_name,
             "causal-language-modeling",
         )
 

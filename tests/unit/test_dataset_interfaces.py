@@ -28,7 +28,6 @@ class DatasetInterfaceTests(unittest.TestCase):
             "MIXED_IMAGE_CLASS_SOURCE_NAMES",
             "MIXED_IMAGE_CLASS_VOCABULARY",
             "MIXED_IMAGE_LABELED_SOURCE_NAMES",
-            "mixed_image_class_targets",
         ),
         "emperor.datasets.text.bert_pretraining": (
             "BERT_PRETRAINING_TARGET_VOCAB_SIZE",
@@ -87,10 +86,6 @@ class DatasetInterfaceTests(unittest.TestCase):
             "MIXED_IMAGE_LABELED_SOURCE_NAMES",
         ),
         (
-            "emperor.datasets.image.classification._mixed_class_targets",
-            "mixed_image_class_targets",
-        ),
-        (
             "emperor.datasets.text.bert_pretraining._tokenizer",
             "BERT_PRETRAINING_TARGET_VOCAB_SIZE",
         ),
@@ -123,6 +118,12 @@ class DatasetInterfaceTests(unittest.TestCase):
                 )
                 for export_name in module.__all__:
                     self.assertTrue(hasattr(module, export_name))
+
+    def test_class_target_mapping_is_owned_by_the_pretraining_dataset(self) -> None:
+        package = importlib.import_module("emperor.datasets.image.classification")
+        dataset = package.MixedImagePretrainingExtended
+        self.assertIsInstance(dataset.__dict__["class_targets"], staticmethod)
+        self.assertEqual(dataset.class_targets.__module__, dataset.__module__)
 
     def test_dataset_packages_have_no_lazy_facade_mechanics(self) -> None:
         for module_name in self.NAMESPACE_MODULES:

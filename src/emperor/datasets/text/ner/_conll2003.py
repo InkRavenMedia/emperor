@@ -4,7 +4,6 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets.text._rows import RowProvider
 from emperor.datasets.text.ner._schema import NERSample, NERSchema
 
@@ -96,10 +95,8 @@ class CoNLL2003(DataModule):
         return self.schema
 
     def get_dataloader(self, train: bool) -> DataLoader[_NERItem]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

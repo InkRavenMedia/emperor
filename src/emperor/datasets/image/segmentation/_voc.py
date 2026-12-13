@@ -1,5 +1,5 @@
 from emperor.datasets.image._spatial import VOC_LABELS, SpatialDataModule, datasets
-from emperor.datasets.image._transforms import normalized_image_transform
+from emperor.datasets.image._transforms import ImageNetNormalization
 
 from ._geometry import Segmentation, SegmentationDataset, SegmentationGeometry
 
@@ -35,5 +35,5 @@ class VOCSegmentation(SpatialDataModule[Segmentation]):
             root=self.root, year=self.year, image_set="train" if train else "val"
         )
         return SegmentationDataset(
-            source, SegmentationGeometry(normalized_image_transform(self.resize))
+            source, SegmentationGeometry(ImageNetNormalization.resized(self.resize))
         )
