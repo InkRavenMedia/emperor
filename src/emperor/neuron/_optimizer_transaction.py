@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from torch import Tensor
 from torch.optim import Optimizer
 
-from emperor.neuron._optimizer_state import StateRecord, is_list
+from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class _OptimizerGroupSnapshot:
             original_lists={
                 name: (value, tuple(value))
                 for name, value in group.items()
-                if is_list(value)
+                if OptimizerStateSchema.is_list(value)
             },
         )
 

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict, cast
 from torch import nn
 from torch.optim import Optimizer
 
-from emperor.neuron._optimizer_state import is_name_list
+from emperor.neuron._optimizer_state import OptimizerStateSchema
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -23,28 +23,6 @@ class _ParameterGroup(TypedDict):
 
 _ParameterLocations: TypeAlias = dict[int, list[tuple[Optimizer, _ParameterGroup]]]
 _ClusterSignature: TypeAlias = tuple[tuple[str, int, bool], ...]
-
-
-def _groups(optimizer: Optimizer) -> list[_ParameterGroup]:
-    # Optimizer owns the parameter lists. Optional labels require validation
-    # because applications may supply their own names instead of module paths.
-    return cast(list[_ParameterGroup], optimizer.param_groups)
-
-
-def _parameter_locations(optimizers: Sequence[Optimizer]) -> _ParameterLocations:
-    locations: _ParameterLocations = {}
-    for optimizer in optimizers:
-        for group in _groups(optimizer):
-            for parameter in group["params"]:
-                locations.setdefault(id(parameter), []).append((optimizer, group))
-    return locations
-
-
-def _signature(cluster: NeuronCluster) -> _ClusterSignature:
-    return tuple(
-        (name, id(parameter), parameter.requires_grad)
-        for name, parameter in cluster.named_parameters(remove_duplicate=False)
-    )
 
 
 @dataclass(frozen=True)
@@ -62,10 +40,17 @@ class OptimizerMembership:
     def empty(cls) -> OptimizerMembership:
         return cls({}, {}, {}, {}, {}, set())
 
+    @staticmethod
+    def cluster_signature(cluster: NeuronCluster) -> _ClusterSignature:
+        return tuple(
+            (name, id(parameter), parameter.requires_grad)
+            for name, parameter in cluster.named_parameters(remove_duplicate=False)
+        )
+
     def has_changed(self, clusters: Sequence[NeuronCluster]) -> bool:
         return any(
             self.neuron_names.get(id(cluster)) != set(cluster.cluster.keys())
-            or self.signatures.get(id(cluster)) != _signature(cluster)
+            or self.signatures.get(id(cluster)) != self.cluster_signature(cluster)
             for cluster in clusters
         )
 
@@ -178,7 +163,8 @@ class OptimizerMembershipChange:
         changes: list[OptimizerGroupChange] = []
         for optimizer in self.optimizers:
             groups = tuple(
-                self.__retain_group(group, stale_ids) for group in _groups(optimizer)
+                self.__retain_group(group, stale_ids)
+                for group in self.__groups(optimizer)
             )
             removed_indices = tuple(
                 index
@@ -191,7 +177,7 @@ class OptimizerMembershipChange:
         return changes
 
     def assign_new_parameters(self) -> OptimizerMembership:
-        locations = _parameter_locations(self.optimizers)
+        locations = self.__parameter_locations()
         for cluster in self.clusters:
             self.__add_cluster_parameters(cluster, locations)
         self.__warn_about_unoptimized_parameters(locations)
@@ -204,7 +190,10 @@ class OptimizerMembershipChange:
         membership = OptimizerMembership(
             neuron_names=self.neuron_names,
             parameter_ids=self.parameter_ids,
-            signatures={id(cluster): _signature(cluster) for cluster in self.clusters},
+            signatures={
+                id(cluster): OptimizerMembership.cluster_signature(cluster)
+                for cluster in self.clusters
+            },
             names_by_id=self.names_by_id,
             ids_by_name={
                 name: id(parameter)
@@ -216,8 +205,22 @@ class OptimizerMembershipChange:
             cluster.checkpoint_removed_parameter_ids.clear()
         return membership
 
+    @staticmethod
+    def __groups(optimizer: Optimizer) -> list[_ParameterGroup]:
+        # Optimizer owns the parameter lists. Optional labels require validation
+        # because applications may supply their own names instead of module paths.
+        return cast(list[_ParameterGroup], optimizer.param_groups)
+
+    def __parameter_locations(self) -> _ParameterLocations:
+        locations: _ParameterLocations = {}
+        for optimizer in self.optimizers:
+            for group in self.__groups(optimizer):
+                for parameter in group["params"]:
+                    locations.setdefault(id(parameter), []).append((optimizer, group))
+        return locations
+
     def __same_name_replacements(self) -> dict[int, list[nn.Parameter]]:
-        locations = _parameter_locations(self.optimizers)
+        locations = self.__parameter_locations()
         previous_ids = {
             parameter_id
             for ids in self.previous.parameter_ids.values()
@@ -234,7 +237,7 @@ class OptimizerMembershipChange:
             if id(parameter) in self.live_ids and id(parameter) not in locations:
                 candidates.setdefault(id(parameter), set()).add(old_id)
 
-        replacements: dict[int, list[nn.Parameter]] = {}
+        replacement_owners: dict[int, int] = {}
         optimizer_order = {
             parameter_id: index for index, parameter_id in enumerate(locations)
         }
@@ -255,16 +258,16 @@ class OptimizerMembershipChange:
                 aliases.intersection(locations), key=optimizer_order.__getitem__
             )
             # A split can leave one of the original shared roles in use.
-            if old_id not in replacements:
-                replacements[old_id] = (
-                    [live_parameters[old_id]] if old_id in live_parameters else []
-                )
-            replacements[old_id].append(live_parameters[parameter_id])
-        live_order = {
-            parameter_id: index for index, parameter_id in enumerate(live_parameters)
-        }
-        for parameters in replacements.values():
-            parameters.sort(key=lambda parameter: live_order[id(parameter)])
+            if old_id in live_parameters:
+                replacement_owners[old_id] = old_id
+            replacement_owners[parameter_id] = old_id
+
+        # Walk live roles once so each split keeps module registration order.
+        replacements: dict[int, list[nn.Parameter]] = {}
+        for parameter_id, parameter in live_parameters.items():
+            owner = replacement_owners.get(parameter_id)
+            if owner is not None:
+                replacements.setdefault(owner, []).append(parameter)
         return replacements
 
     def __retain_group(
@@ -273,7 +276,8 @@ class OptimizerMembershipChange:
         labels = group.get("param_names")
         parameters = group["params"]
         if labels is not None and (
-            not is_name_list(labels) or len(labels) != len(parameters)
+            not OptimizerStateSchema.is_name_list(labels)
+            or len(labels) != len(parameters)
         ):
             raise RuntimeError(
                 "Cannot safely prune Neuron optimizer parameters because "
@@ -368,7 +372,9 @@ class OptimizerMembershipChange:
 
         if "param_names" in group:
             labels = group["param_names"]
-            if not is_name_list(labels) or len(labels) != len(group["params"]):
+            if not OptimizerStateSchema.is_name_list(labels) or len(labels) != len(
+                group["params"]
+            ):
                 raise RuntimeError(
                     "Cannot safely synchronize Neuron optimizer param_names because "
                     "they are not aligned with params."

@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
-from emperor.neuron._distributed_gradients import average_post_wrap_gradients
+from emperor.neuron._distributed_gradients import PostWrapGradientReducer
 from unit.test_neuron import NeuronTestCase
 
 
@@ -156,7 +156,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                     ) as get_world_size,
                     patch("torch.distributed.all_reduce") as all_reduce,
                 ):
-                    average_post_wrap_gradients(
+                    PostWrapGradientReducer.average(
                         module,
                         optimizer,
                         {id(parameter)},
@@ -191,7 +191,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
             ),
             patch("torch.distributed.all_reduce") as all_reduce,
         ):
-            average_post_wrap_gradients(
+            PostWrapGradientReducer.average(
                 module,
                 optimizer,
                 {id(tracked_parameter), id(foreign_parameter)},

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, MutableMapping
+from dataclasses import dataclass
 from typing import Protocol, cast
 
 import torch
@@ -78,81 +79,98 @@ class _GradientCollectives(Protocol):
 _collectives = cast(_GradientCollectives, torch.distributed)
 
 
-def average_post_wrap_gradients(
-    module: nn.Module,
-    optimizer: Optimizer,
-    parameter_ids: set[int],
-) -> None:
-    """Average gradients for parameters registered after DDP wrapped the model."""
+@dataclass(frozen=True)
+class PostWrapGradientReducer:
+    """Reduce newly registered parameters in the same order on every rank."""
 
-    if not torch.distributed.is_available() or not torch.distributed.is_initialized():
-        return
-    world_size = torch.distributed.get_world_size()
-    if world_size <= 1:
-        return
-    optimizer_parameter_ids = {
-        id(parameter)
-        for group in optimizer.param_groups
-        for parameter in group["params"]
-    }
-    named_parameters = [
-        (name, parameter)
-        for name, parameter in module.named_parameters()
-        if id(parameter) in parameter_ids and id(parameter) in optimizer_parameter_ids
-    ]
-    manifest = [
-        (
-            name,
-            tuple(parameter.shape),
-            str(parameter.dtype),
-            parameter.device.type,
-            parameter.requires_grad,
-        )
-        for name, parameter in named_parameters
-    ]
-    rank_manifests: list[object] = [None] * world_size
-    # Every rank participates even if its selected set is empty. Detect divergent
-    # roles/layouts before differently shaped parameter collectives can hang.
-    _collectives.all_gather_object(rank_manifests, manifest)
-    if any(rank_manifest != manifest for rank_manifest in rank_manifests):
-        raise RuntimeError(
-            "Distributed Neuron post-wrap parameter manifests differ across ranks; "
-            "ordered roles, shapes, dtypes and trainability must agree."
-        )
-    for _, parameter in named_parameters:
-        _average_gradient(parameter, world_size)
+    world_size: int
 
+    @classmethod
+    def average(
+        cls,
+        module: nn.Module,
+        optimizer: Optimizer,
+        parameter_ids: set[int],
+    ) -> None:
+        """Average gradients for parameters registered after DDP wrapped the model."""
 
-def _average_gradient(parameter: nn.Parameter, world_size: int) -> None:
-    gradient = parameter.grad
-    sparse_gradient_rank_count = torch.tensor(
-        int(gradient is not None and gradient.is_sparse),
-        dtype=torch.int64,
-        device=parameter.device,
-    )
-    _collectives.all_reduce(sparse_gradient_rank_count)
-    if int(sparse_gradient_rank_count.item()) > 0:
-        raise RuntimeError(
-            "Distributed Neuron growth does not support sparse gradients."
+        if (
+            not torch.distributed.is_available()
+            or not torch.distributed.is_initialized()
+        ):
+            return
+        world_size = torch.distributed.get_world_size()
+        if world_size <= 1:
+            return
+        reducer = cls(world_size)
+        optimizer_parameter_ids = {
+            id(parameter)
+            for group in optimizer.param_groups
+            for parameter in group["params"]
+        }
+        named_parameters = [
+            (name, parameter)
+            for name, parameter in module.named_parameters()
+            if id(parameter) in parameter_ids
+            and id(parameter) in optimizer_parameter_ids
+        ]
+        reducer.__validate_manifest(named_parameters)
+        for _, parameter in named_parameters:
+            reducer.average_gradient(parameter)
+
+    def __validate_manifest(
+        self, named_parameters: list[tuple[str, nn.Parameter]]
+    ) -> None:
+        manifest = [
+            (
+                name,
+                tuple(parameter.shape),
+                str(parameter.dtype),
+                parameter.device.type,
+                parameter.requires_grad,
+            )
+            for name, parameter in named_parameters
+        ]
+        rank_manifests: list[object] = [None] * self.world_size
+        # Every rank participates even if its selected set is empty. Detect divergent
+        # roles/layouts before differently shaped parameter collectives can hang.
+        _collectives.all_gather_object(rank_manifests, manifest)
+        if any(rank_manifest != manifest for rank_manifest in rank_manifests):
+            raise RuntimeError(
+                "Distributed Neuron post-wrap parameter manifests differ across ranks; "
+                "ordered roles, shapes, dtypes and trainability must agree."
+            )
+
+    def average_gradient(self, parameter: nn.Parameter) -> None:
+        gradient = parameter.grad
+        sparse_gradient_rank_count = torch.tensor(
+            int(gradient is not None and gradient.is_sparse),
+            dtype=torch.int64,
+            device=parameter.device,
         )
-    gradient_rank_count = torch.tensor(
-        int(gradient is not None),
-        dtype=torch.int64,
-        device=parameter.device,
-    )
-    _collectives.all_reduce(gradient_rank_count)
-    if int(gradient_rank_count.item()) == 0:
-        return
-    # Collectives combine storage in physical order. The same logical elements
-    # must occupy the same offsets even when local gradients have different strides.
-    averaged_gradient = (
-        torch.zeros_like(parameter, memory_format=torch.contiguous_format)
-        if gradient is None
-        else gradient.detach().clone(memory_format=torch.contiguous_format)
-    )
-    averaged_gradient.div_(world_size)
-    _collectives.all_reduce(averaged_gradient)
-    if gradient is None:
-        parameter.grad = averaged_gradient
-    else:
-        gradient.copy_(averaged_gradient)
+        _collectives.all_reduce(sparse_gradient_rank_count)
+        if int(sparse_gradient_rank_count.item()) > 0:
+            raise RuntimeError(
+                "Distributed Neuron growth does not support sparse gradients."
+            )
+        gradient_rank_count = torch.tensor(
+            int(gradient is not None),
+            dtype=torch.int64,
+            device=parameter.device,
+        )
+        _collectives.all_reduce(gradient_rank_count)
+        if int(gradient_rank_count.item()) == 0:
+            return
+        # Collectives combine storage in physical order. The same logical elements
+        # must occupy the same offsets even when local gradients have different strides.
+        averaged_gradient = (
+            torch.zeros_like(parameter, memory_format=torch.contiguous_format)
+            if gradient is None
+            else gradient.detach().clone(memory_format=torch.contiguous_format)
+        )
+        averaged_gradient.div_(self.world_size)
+        _collectives.all_reduce(averaged_gradient)
+        if gradient is None:
+            parameter.grad = averaged_gradient
+        else:
+            gradient.copy_(averaged_gradient)

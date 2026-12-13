@@ -18,8 +18,7 @@ from torch.nn.parallel import DistributedDataParallel
 from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
 from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.neuron._distributed_gradients import (
-    _average_gradient,
-    average_post_wrap_gradients,
+    PostWrapGradientReducer,
 )
 from unit.test_neuron import NeuronTestCase
 
@@ -201,7 +200,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
         with patch(
             "torch.distributed.all_reduce", side_effect=lambda value: value.mul_(2)
         ):
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
         torch.testing.assert_close(
             parameter.grad, torch.tensor([2e38], dtype=torch.float32)
         )
@@ -233,7 +232,9 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                     patch("torch.distributed.all_reduce") as all_reduce,
                     self.assertRaisesRegex(RuntimeError, "manifests differ"),
                 ):
-                    average_post_wrap_gradients(module, optimizer, {id(module.weight)})
+                    PostWrapGradientReducer.average(
+                        module, optimizer, {id(module.weight)}
+                    )
                 all_reduce.assert_not_called()
 
     def test_noops_without_an_active_multi_rank_process_group(self) -> None:
@@ -263,7 +264,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                         return_value=process_group["world_size"],
                     ) as get_world_size,
                 ):
-                    average_post_wrap_gradients(
+                    PostWrapGradientReducer.average(
                         module,
                         optimizer,
                         {id(parameter)},
@@ -303,7 +304,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
             ),
             patch("torch.distributed.all_reduce") as all_reduce,
         ):
-            average_post_wrap_gradients(
+            PostWrapGradientReducer.average(
                 module,
                 optimizer,
                 {id(owned_parameter), id(other_optimizer_parameter)},
@@ -339,7 +340,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 "Distributed Neuron growth does not support sparse gradients",
             ),
         ):
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
         all_reduce.assert_called_once()
 
@@ -362,7 +363,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 "Distributed Neuron growth does not support sparse gradients",
             ),
         ):
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
         all_reduce.assert_called_once()
 
@@ -370,7 +371,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
         parameter = nn.Parameter(torch.tensor([2.0], dtype=torch.float64))
 
         with patch("torch.distributed.all_reduce") as all_reduce:
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
         self.assertEqual(all_reduce.call_count, 2)
         self.assertIsNone(parameter.grad)
@@ -392,7 +393,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
             "torch.distributed.all_reduce",
             side_effect=remote_collective,
         ) as all_reduce:
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
         self.assertEqual(all_reduce.call_count, 3)
         torch.testing.assert_close(
@@ -419,7 +420,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 tensor.add_(4.0 / 2)
 
         with patch("torch.distributed.all_reduce", side_effect=collective):
-            _average_gradient(parameter, world_size=2)
+            PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
         self.assertIs(parameter.grad, original_gradient)
         torch.testing.assert_close(

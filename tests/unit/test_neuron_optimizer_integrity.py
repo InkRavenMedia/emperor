@@ -18,7 +18,7 @@ from emperor.neuron import (
     NeuronClusterConfig,
     NeuronClusterOptimizerSyncCallback,
 )
-from emperor.neuron._distributed_gradients import average_post_wrap_gradients
+from emperor.neuron._distributed_gradients import PostWrapGradientReducer
 from emperor.neuron._optimizer_layout import (
     OPTIMIZER_LAYOUT_CHECKPOINT_KEY,
     NeuronOptimizerNamedLayout,
@@ -254,8 +254,8 @@ def test_after_backward_reduces_shared_parameters_once_per_microbatch() -> None:
     callback.sync_optimizers(trainer, host)
 
     with patch(
-        "emperor.neuron._optimizer_sync.average_post_wrap_gradients",
-        wraps=average_post_wrap_gradients,
+        "emperor.neuron._optimizer_sync.PostWrapGradientReducer.average",
+        wraps=PostWrapGradientReducer.average,
     ) as reduce:
         callback.on_after_backward(trainer, host)
         callback.on_after_backward(trainer, host)
@@ -309,7 +309,7 @@ def _reduce_with_distinct_strides(rank: int, rendezvous: str) -> None:
             if rank == 1:
                 gradient = None if missing else expected.t().contiguous().t()
             parameter.grad = gradient
-            average_post_wrap_gradients(module, optimizer, {id(parameter)})
+            PostWrapGradientReducer.average(module, optimizer, {id(parameter)})
             if gradient is not None:
                 assert parameter.grad is gradient
             torch.testing.assert_close(
