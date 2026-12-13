@@ -849,6 +849,9 @@ def _distributed_ddp_atrophy_history_worker(
             else -1
         )
         local_result = (first_counter, retained, second_counter)
+        # Release the reducer and circular cluster delegates before peers leave Gloo.
+        del distributed_module, module
+        gc.collect()
         gathered_results = [None] * world_size
         torch.distributed.all_gather_object(gathered_results, local_result)
         assert gathered_results == [(0, True, 1)] * world_size, (
