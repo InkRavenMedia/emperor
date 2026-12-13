@@ -13,10 +13,10 @@ from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -74,7 +74,7 @@ def moe_config(input_dim=8, output_dim=8, *, adaptive=True, capacity=0.0):
         activation=ActivationOptions.DISABLED,
         dropout_probability=0.0,
         layer_norm_position=LayerNormPositionOptions.DISABLED,
-        layer_model_config=MixtureOfExpertsConfig(
+        layer_model_config=SparseTopKMixtureOfExpertsConfig(
             input_dim=input_dim,
             output_dim=output_dim,
             top_k=2,
@@ -112,8 +112,6 @@ def moe_config(input_dim=8, output_dim=8, *, adaptive=True, capacity=0.0):
     return MixtureOfExpertsModelConfig(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=2,
-        routing_initialization_mode=RoutingInitializationMode.LAYER,
         stack_config=stack,
     )
 

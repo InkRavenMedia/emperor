@@ -29,7 +29,7 @@ class SoftMoERouter(Module):
         self.VALIDATOR.validate_config_type(cfg)
         self.VALIDATOR.validate_overrides_type(overrides)
         super().__init__()
-        self.cfg = cast(SoftMoERouterConfig, self._override_config(cfg, overrides))
+        self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
         self.input_dim = cast(int, self.cfg.input_dim)
         self.num_experts = cast(int, self.cfg.num_experts)

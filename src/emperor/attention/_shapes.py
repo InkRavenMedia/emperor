@@ -7,6 +7,7 @@ from torch import Tensor
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
@@ -69,24 +70,28 @@ class AttentionValidatorBase:
             )
 
     @staticmethod
-    def validate_head_divisibility(model: "MultiHeadAttentionAbstract") -> None:
-        if model.embedding_dim % model.num_heads != 0:
+    def validate_head_divisibility(
+        model: "MultiHeadAttentionAbstract | MultiHeadAttentionConfig",
+    ) -> None:
+        embedding_dim, num_heads = model.embedding_dim, model.num_heads
+        if embedding_dim is None or num_heads is None or num_heads <= 0:
+            raise ValueError(
+                "Head geometry requires embedding_dim and positive num_heads"
+            )
+        if embedding_dim % num_heads != 0:
             raise ValueError(
                 f"embedding_dim ({model.embedding_dim}) must be perfectly divisible "
                 f"by num_heads ({model.num_heads})."
             )
         if (
             model.query_key_projection_dim
-            and model.query_key_projection_dim % model.num_heads != 0
+            and model.query_key_projection_dim % num_heads != 0
         ):
             raise ValueError(
                 f"query_key_projection_dim ({model.query_key_projection_dim}) must be "
                 f"perfectly divisible by num_heads ({model.num_heads})."
             )
-        if (
-            model.value_projection_dim
-            and model.value_projection_dim % model.num_heads != 0
-        ):
+        if model.value_projection_dim and model.value_projection_dim % num_heads != 0:
             raise ValueError(
                 f"value_projection_dim ({model.value_projection_dim}) must be "
                 f"perfectly divisible by num_heads ({model.num_heads})."

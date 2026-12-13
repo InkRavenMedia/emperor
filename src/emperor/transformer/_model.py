@@ -10,16 +10,16 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.nn import Module
+from emperor.transformer._config import TransformerConfig
 from emperor.transformer._state import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,
 )
-from emperor.transformer._validation import TransformerValidator
+from emperor.transformer._topology import StackConfig
+from emperor.transformer._validation import TransformerValidator, validate_config_family
 
 if TYPE_CHECKING:
-    from emperor.config import ConfigBase
     from emperor.layers import LayerState
-    from emperor.transformer._config import TransformerConfig
 
 
 class Transformer(Module):
@@ -27,13 +27,13 @@ class Transformer(Module):
 
     def __init__(
         self,
-        cfg: "TransformerConfig",
-        overrides: "TransformerConfig | None" = None,
-    ):
+        cfg: TransformerConfig,
+        overrides: TransformerConfig | None = None,
+    ) -> None:
         super().__init__()
-        config = getattr(cfg, "transformer_config", cfg)
-        self.cfg: TransformerConfig = self._override_config(config, overrides)
-        self.VALIDATOR.validate_transformer(self)
+        validate_config_family(cfg, overrides, TransformerConfig)
+        self.cfg = self._override_config(cfg, overrides)
+        self.__layout = self.VALIDATOR.validate_transformer(self)
 
         self.encoder_model = self.__build_stack_if_configured(
             self.cfg.encoder_stack_config
@@ -45,12 +45,14 @@ class Transformer(Module):
         self.decoder_layer_norm = self.__build_final_norm(self.cfg.decoder_stack_config)
 
     @staticmethod
-    def __build_stack_if_configured(stack_config: "ConfigBase | None"):
+    def __build_stack_if_configured(stack_config: StackConfig | None) -> Module | None:
         if stack_config is None:
             return None
         return stack_config.build()
 
-    def __build_final_norm(self, stack_config: "ConfigBase | None"):
+    def __build_final_norm(
+        self, stack_config: StackConfig | None
+    ) -> LayerNormalizationDelegate | None:
         if stack_config is None:
             return None
         return LayerNormalizationDelegate(
@@ -74,8 +76,17 @@ class Transformer(Module):
         target_key_padding_mask: Tensor | None = None,
         encoder_key_padding_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
+        """Run the configured stacks and return final features and summed losses.
+
+        After source expansion, encoder_attention_mask columns address the final
+        encoder memory, including generated tokens. Encoder key padding accepts
+        original or expanded width. Equal widths denote original key padding.
+        """
         self.VALIDATOR.validate_transformer_forward_inputs(
             self, source_token_embeddings, target_token_embeddings
+        )
+        self.VALIDATOR.validate_recurrent_layout(
+            self.__layout, source_token_embeddings, target_token_embeddings
         )
         encoder_state = self.__run_encoder_if_present(
             source_token_embeddings=source_token_embeddings,
@@ -83,14 +94,9 @@ class Transformer(Module):
             attention_mask=source_attention_mask,
         )
         encoder_output = None if encoder_state is None else encoder_state.hidden
-        if (
-            self.decoder_model is not None
-            and isinstance(encoder_state, TransformerEncoderLayerState)
-            and encoder_state.sequence_expansions
-        ):
-            encoder_key_padding_mask = self.__expanded_encoder_padding_mask(
-                encoder_state, encoder_key_padding_mask
-            )
+        encoder_attention_mask, encoder_key_padding_mask = self.__cross_attention_masks(
+            encoder_state, encoder_attention_mask, encoder_key_padding_mask
+        )
         decoder_state = self.__run_decoder_if_present(
             target_token_embeddings=target_token_embeddings,
             encoder_output=encoder_output,
@@ -100,6 +106,7 @@ class Transformer(Module):
             encoder_attention_mask=encoder_attention_mask,
         )
         final_state = decoder_state if decoder_state is not None else encoder_state
+        assert final_state is not None
         total_loss = self.__sum_present_losses(encoder_state, decoder_state)
         return final_state.hidden, total_loss
 
@@ -111,6 +118,9 @@ class Transformer(Module):
     ) -> "LayerState | None":
         if self.encoder_model is None:
             return None
+        assert (
+            source_token_embeddings is not None and self.encoder_layer_norm is not None
+        )
         state = TransformerEncoderLayerState(
             hidden=source_token_embeddings,
             key_padding_mask=source_key_padding_mask,
@@ -119,11 +129,36 @@ class Transformer(Module):
         state = self.encoder_model(state)
         return self.encoder_layer_norm.before_model(state)
 
+    def __cross_attention_masks(
+        self,
+        encoder_state: "LayerState | None",
+        attention_mask: Tensor | None,
+        key_padding_mask: Tensor | None,
+    ) -> tuple[Tensor | None, Tensor | None]:
+        if self.__layout.ignores_cross_masks:
+            return None, None
+        if (
+            self.decoder_model is None
+            or not isinstance(encoder_state, TransformerEncoderLayerState)
+            or not encoder_state.sequence_expansions
+        ):
+            return attention_mask, key_padding_mask
+        if self.__layout.uses_cross_attention and attention_mask is not None:
+            self.VALIDATOR.validate_expanded_memory_mask(
+                attention_mask, encoder_state.hidden.size(1)
+            )
+        expanded_padding = self.__expanded_encoder_padding_mask(
+            encoder_state, key_padding_mask
+        )
+        return attention_mask, expanded_padding
+
     def __expanded_encoder_padding_mask(
         self, state: TransformerEncoderLayerState, padding: Tensor | None
     ) -> Tensor:
+        expanded_padding = state.key_padding_mask
+        assert expanded_padding is not None
         if padding is None:
-            return state.key_padding_mask
+            return expanded_padding
         original_padding = state.sequence_expansions[0].input_padding_mask
         original_length = original_padding.size(1)
         if (
@@ -143,7 +178,7 @@ class Transformer(Module):
                 padding, original_padding, state.hidden.size(1)
             )
         return padding.masked_fill(
-            state.key_padding_mask.to(padding.device),
+            expanded_padding.to(padding.device),
             True if padding.dtype == torch.bool else -torch.inf,
         )
 
@@ -170,6 +205,9 @@ class Transformer(Module):
     ) -> "LayerState | None":
         if self.decoder_model is None:
             return None
+        assert (
+            target_token_embeddings is not None and self.decoder_layer_norm is not None
+        )
         state = TransformerDecoderLayerState(
             hidden=target_token_embeddings,
             target_key_padding_mask=target_key_padding_mask,

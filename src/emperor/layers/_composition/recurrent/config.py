@@ -131,10 +131,9 @@ class RecurrentCompositionConfig(ConfigBase):
             "composition; instantiate a concrete recurrent config instead."
         )
 
-    def _transition_configs(self) -> tuple[ConfigBase, ...]:
+    def transition_configs(self) -> tuple[ConfigBase, ...]:
         return tuple(
-            transition_config
-            for _, transition_config in self._transition_config_items()
+            transition_config for _, transition_config in self.transition_config_items()
         )
 
     def resolve_compression_config(self) -> RecurrentCompressionConfig | None:
@@ -143,21 +142,21 @@ class RecurrentCompositionConfig(ConfigBase):
             return compression.with_processing_scorer(self, self.output_dim)
         return compression
 
-    def _transition_config_items(self) -> tuple[tuple[str, ConfigBase], ...]:
+    def transition_config_items(self) -> tuple[tuple[str, ConfigBase], ...]:
         return tuple(
             (field_name, transition_config)
             for field_name in self._TRANSITION_CONFIG_FIELDS
             if (transition_config := getattr(self, field_name)) is not None
         )
 
-    def _missing_transition_config_fields(self) -> tuple[str, ...]:
+    def missing_transition_config_fields(self) -> tuple[str, ...]:
         return tuple(
             field_name
             for field_name in self._TRANSITION_CONFIG_FIELDS
             if getattr(self, field_name) is None
         )
 
-    def _map_transition_configs(
+    def map_transition_configs(
         self,
         transform: Callable[[ConfigBase], ConfigBase],
     ) -> None:

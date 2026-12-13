@@ -1,3 +1,5 @@
+from typing import cast
+
 import torch
 from torch import Tensor, nn
 
@@ -26,36 +28,41 @@ class SequenceExpansion(Module):
         cfg: SequenceExpansionConfig,
         overrides: SequenceExpansionConfig | None = None,
     ) -> None:
+        from emperor.transformer._validation import validate_config_family
+
         super().__init__()
-        self.cfg: SequenceExpansionConfig = self._override_config(cfg, overrides)
+        validate_config_family(cfg, overrides, SequenceExpansionConfig)
+        self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config(self.cfg)
-        self.embedding_dim: int = self.cfg.embedding_dim
-        self.max_new_tokens: int = self.cfg.max_new_tokens
-        self.model_config: ConfigBase = self.cfg.model_config
-        self.positional_embedding_config: ConfigBase | None = (
-            self.cfg.positional_embedding_config
-        )
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
+        self.max_new_tokens = cast(int, self.cfg.max_new_tokens)
+        self.model_config = cast(ConfigBase, self.cfg.model_config)
+        self.positional_embedding_config = self.cfg.positional_embedding_config
 
         self.count_predictor = self.__build_count_predictor()
-        self.VALIDATOR.validate_model(self.count_predictor)
         self.new_position_vector = nn.Parameter(torch.empty(self.embedding_dim))
         self.position_embedding = self.__build_position_embedding()
+        padding_idx = (
+            None
+            if self.positional_embedding_config is None
+            else self.positional_embedding_config.padding_idx
+        )
+        self.__position_marker = (padding_idx or 0) + 1
         nn.init.normal_(self.new_position_vector, std=0.02)
 
     def __build_count_predictor(self) -> Module:
-        return self._build_from_config(
+        predictor = self._build_from_config(
             self.model_config,
             input_dim=self.embedding_dim,
             output_dim=self.max_new_tokens,
         )
+        self.VALIDATOR.validate_model(predictor)
+        return cast(Module, predictor)
 
     def __build_position_embedding(self) -> Module | None:
-        if self.positional_embedding_config is None:
-            return None
-        overrides = type(self.positional_embedding_config)(
-            embedding_dim=self.embedding_dim
+        return self._build_from_config(
+            self.positional_embedding_config, embedding_dim=self.embedding_dim
         )
-        return self.positional_embedding_config.build(overrides=overrides)
 
     def forward(
         self,
@@ -63,7 +70,7 @@ class SequenceExpansion(Module):
         key_padding_mask: Tensor | None = None,
         position_offset: Tensor | None = None,
     ) -> SequenceExpansionResult:
-        self.VALIDATOR.validate_inputs(self.cfg, hidden, key_padding_mask)
+        self.VALIDATOR.validate_inputs(self, hidden, key_padding_mask)
         padding_mask = self.__normalize_padding_mask(hidden, key_padding_mask)
         self.VALIDATOR.validate_position_offset(hidden, padding_mask, position_offset)
         valid_token_counts, pooled_context = self.__pool_valid_context(
@@ -115,7 +122,7 @@ class SequenceExpansion(Module):
 
     def _predict_count(self, context: Tensor) -> LayerState:
         prediction = self.__run_count_predictor(context)
-        self.VALIDATOR.validate_prediction(self.cfg, prediction, context)
+        self.VALIDATOR.validate_prediction(self, prediction, context)
         return prediction
 
     def __run_count_predictor(self, context: Tensor) -> LayerState:
@@ -125,7 +132,7 @@ class SequenceExpansion(Module):
                 self.count_predictor, "get_auxiliary_loss", None
             )
             if callable(get_auxiliary_loss):
-                prediction.loss = get_auxiliary_loss()
+                prediction.loss = cast(Tensor | None, get_auxiliary_loss())
             return prediction
         return Layer.run_model_from_hidden(self.count_predictor, context)
 
@@ -173,7 +180,7 @@ class SequenceExpansion(Module):
         if self.position_embedding is not None:
             active_position_ids = position_ids.masked_fill(~generated_mask, 0)
             generated_hidden = generated_hidden + self.__encode_positions(
-                active_position_ids
+                self.position_embedding, active_position_ids
             ).to(hidden.dtype)
         generated_hidden = generated_hidden + (
             selected_probabilities.to(hidden.dtype)[:, None, None]
@@ -181,9 +188,10 @@ class SequenceExpansion(Module):
         )
         return generated_hidden.masked_fill(~generated_mask.unsqueeze(-1), 0)
 
-    def __encode_positions(self, position_ids: Tensor) -> Tensor:
+    def __encode_positions(self, embedding: Module, position_ids: Tensor) -> Tensor:
         position_count = int(position_ids.max().item()) + 1
-        position_marker = (self.position_embedding.padding_idx or 0) + 1
-        position_input = position_ids.new_full((1, position_count), position_marker)
-        position_encodings = self.position_embedding(position_input).squeeze(0)
+        position_input = position_ids.new_full(
+            (1, position_count), self.__position_marker
+        )
+        position_encodings = embedding(position_input).squeeze(0)
         return position_encodings[position_ids]

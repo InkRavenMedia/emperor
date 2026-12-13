@@ -30,9 +30,7 @@ class AttentionSourceMemory(Module):
         overrides: AttentionSourceMemoryConfig | None = None,
     ) -> None:
         super().__init__()
-        self.cfg = cast(
-            AttentionSourceMemoryConfig, self._override_config(cfg, overrides)
-        )
+        self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config(self.cfg)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.model_config: ConfigBase | None = self.cfg.model_config

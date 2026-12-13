@@ -66,12 +66,12 @@ class MixerProcessor(Module):
             input_dim=self.mixing_sequence_length,
             output_dim=self.mixing_sequence_length,
         )
-        mixing_config = cast(_Config, self._override_config(config, overrides))
+        mixing_config = self._override_config(config, overrides)
         if isinstance(mixing_config, MixtureOfExpertsModelConfig):
             stack = cast("LayerStackConfig", mixing_config.stack_config)
             mixing_config.stack_config = self.__prepare_model_config(stack)
         elif isinstance(mixing_config, RecurrentCompositionConfig):
-            mixing_config._map_transition_configs(self.__prepare_model_config)
+            mixing_config.map_transition_configs(self.__prepare_model_config)
         return mixing_config
 
     def compute_mixing(

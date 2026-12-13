@@ -24,6 +24,7 @@ TRANSFORMER_EXPORTS = (
     "TransformerEncoderBlockLayerConfig",
     "TransformerDecoderBlockLayerConfig",
     "TransformerDecoderLayerConfig",
+    "build_soft_moe_stack",
     "FeedForward",
     "FeedForwardConfig",
     "SwiGLUFeedForward",
@@ -66,7 +67,7 @@ class TestTransformerInterface(unittest.TestCase):
                 with self.assertRaises(AttributeError):
                     getattr(transformer, name)
 
-    def test_configuration_exports_resolve_to_the_lightweight_config_module(self):
+    def test_exports_resolve_to_their_implementation_modules(self):
         expected_modules = {
             "SequenceExpansionConfig": "emperor.transformer.sequence_expansion._config",
             "TransformerConfig": "emperor.transformer._config",
@@ -74,15 +75,36 @@ class TestTransformerInterface(unittest.TestCase):
             "TransformerEncoderBlockLayerConfig": "emperor.transformer._config",
             "TransformerDecoderBlockLayerConfig": "emperor.transformer._config",
             "TransformerDecoderLayerConfig": "emperor.transformer._config",
-            "FeedForwardConfig": "emperor.transformer._feed_forward",
-            "SwiGLUFeedForwardConfig": "emperor.transformer._feed_forward",
+            "TransformerEncoderLayer": "emperor.transformer._layers.encoder",
+            "TransformerDecoderLayer": "emperor.transformer._layers.decoder",
+            "TransformerEncoderBlockLayer": "emperor.transformer._layers.blocks",
+            "TransformerDecoderBlockLayer": "emperor.transformer._layers.blocks",
+            "FeedForward": "emperor.transformer._feed_forward.variants.standard",
+            "FeedForwardConfig": "emperor.transformer._feed_forward.config",
+            "SwiGLUFeedForward": "emperor.transformer._feed_forward.variants.swiglu",
+            "SwiGLUFeedForwardConfig": "emperor.transformer._feed_forward.config",
+            "build_soft_moe_stack": "emperor.transformer._feed_forward.soft_moe",
         }
         for name, module_name in expected_modules.items():
             with self.subTest(name=name):
                 exported = getattr(transformer, name)
+                self.assertEqual(exported.__module__, module_name)
                 self.assertIs(
                     exported, getattr(importlib.import_module(module_name), name)
                 )
+
+    def test_configs_build_through_the_selected_implementation(self):
+        for implementation in (
+            transformer.TransformerEncoderLayer,
+            transformer.TransformerDecoderLayer,
+            transformer.TransformerEncoderBlockLayer,
+            transformer.TransformerDecoderBlockLayer,
+            transformer.FeedForward,
+            transformer.SwiGLUFeedForward,
+        ):
+            with self.subTest(implementation=implementation.__name__):
+                config = getattr(transformer, f"{implementation.__name__}Config")()
+                self.assertIs(config.registry_owner(), implementation)
 
     def test_sequence_expansion_exports_have_their_own_component_owner(self):
         expected_owners = {
@@ -145,6 +167,11 @@ class TestTransformerInterface(unittest.TestCase):
     def test_removed_modules_do_not_exist(self):
         package_root = Path(transformer.__file__).resolve().parent
         for relative_path in (
+            "_feed_forward.py",
+            "_feed_forward_validation.py",
+            "_layers.py",
+            "_soft_moe_config.py",
+            "_validation.py",
             "_stacks.py",
             "_submodule_configuration.py",
             "_options/__init__.py",

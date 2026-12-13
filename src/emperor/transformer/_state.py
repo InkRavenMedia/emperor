@@ -1,19 +1,20 @@
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import torch
 from torch import Tensor
 
 from emperor.attention import AttentionLayerState
-from emperor.transformer.sequence_expansion._state import _SequenceExpansionState
+from emperor.transformer.sequence_expansion._state import SequenceExpansionState
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
+    from emperor.layers import LayerState
     from emperor.transformer.sequence_expansion import SequenceExpansionRecord
 
 
 @dataclass
-class TransformerEncoderLayerState(_SequenceExpansionState, AttentionLayerState):
+class TransformerEncoderLayerState(SequenceExpansionState, AttentionLayerState):
     """Encoder state with forward-local records of optional expansion events."""
 
     sequence_expansions: tuple["SequenceExpansionRecord", ...] = ()
@@ -26,13 +27,13 @@ class TransformerEncoderLayerState(_SequenceExpansionState, AttentionLayerState)
     def expansion_padding_mask(self, value: Tensor | None) -> None:
         self.key_padding_mask = value
 
-    def commit_recurrent_context(self, context: "TransformerEncoderLayerState") -> None:
-        super().commit_recurrent_context(context)
+    def commit_recurrent_context(self, context: "LayerState") -> None:
+        context = self._commit_expansion_context(context)
         self.attention_mask = context.attention_mask
 
 
 @dataclass
-class TransformerDecoderLayerState(_SequenceExpansionState):
+class TransformerDecoderLayerState(SequenceExpansionState):
     """Context preserved while decoder blocks pass through Emperor controllers."""
 
     hidden: Tensor
@@ -53,14 +54,12 @@ class TransformerDecoderLayerState(_SequenceExpansionState):
     def expansion_padding_mask(self, value: Tensor | None) -> None:
         self.target_key_padding_mask = value
 
-    def commit_recurrent_context(self, context: "TransformerDecoderLayerState") -> None:
-        super().commit_recurrent_context(context)
+    def commit_recurrent_context(self, context: "LayerState") -> None:
+        context = self._commit_expansion_context(context)
         self.target_attention_mask = context.target_attention_mask
         self.cross_attention_mask = context.cross_attention_mask
 
-    def select_recurrent_tokens(
-        self, selected: "TransformerDecoderLayerState"
-    ) -> "TransformerDecoderLayerState":
+    def select_recurrent_tokens(self, selected: "LayerState") -> Self:
         selected = super().select_recurrent_tokens(selected)
         if self.sequence_expansions:
             # Sampling pads shorter selections with duplicate indices. Regenerate
@@ -96,12 +95,14 @@ class TransformerDecoderLayerState(_SequenceExpansionState):
             )
             self.target_attention_mask = expanded
         cross_mask = self.cross_attention_mask
-        if cross_mask is not None and sequence_length > cross_mask.size(-2):
+        if self.encoder_output is None or cross_mask is None:
+            return
+        if sequence_length > cross_mask.size(-2):
             appended_rows = cross_mask[..., :1, :].expand(
                 *cross_mask.shape[:-2],
                 sequence_length - cross_mask.size(-2),
                 cross_mask.size(-1),
             )
             self.cross_attention_mask = torch.cat((cross_mask, appended_rows), dim=-2)
-        elif cross_mask is not None:
+        else:
             self.cross_attention_mask = cross_mask[..., :sequence_length, :]

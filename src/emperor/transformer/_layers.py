@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -10,9 +10,17 @@ from emperor.layers import (
     LayerState,
 )
 from emperor.nn import Module
-from emperor.transformer._state import TransformerDecoderLayerState
-from emperor.transformer._validation import TransformerValidator
-from emperor.transformer.sequence_expansion._block import _SequenceExpansionBlockLayer
+from emperor.transformer._config import (
+    TransformerDecoderLayerConfig,
+    TransformerEncoderLayerConfig,
+)
+from emperor.transformer._feed_forward import FeedForward
+from emperor.transformer._state import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
+from emperor.transformer._validation import TransformerValidator, validate_config_family
+from emperor.transformer.sequence_expansion._block import SequenceExpansionBlockLayer
 from emperor.transformer.sequence_expansion._validation import (
     TransformerDecoderBlockValidator,
     TransformerEncoderBlockValidator,
@@ -20,10 +28,8 @@ from emperor.transformer.sequence_expansion._validation import (
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
-    from emperor.transformer._config import (
-        TransformerDecoderLayerConfig,
-        TransformerEncoderLayerConfig,
-    )
+    from emperor.transformer._config import DecoderSelfAttentionConfig
+    from emperor.transformer.sequence_expansion import SequenceExpansionRecord
 
 
 class _TransformerSubLayer(Layer):
@@ -109,29 +115,30 @@ class _FeedForwardLayer(_TransformerSubLayer):
         self,
         cfg: LayerConfig,
         *,
-        batch_first: bool = True,
+        batch_first: bool | None,
         causal_prefix_flag: bool = False,
-    ):
+    ) -> None:
         super().__init__(cfg)
         self.batch_first = batch_first
+        self.uses_soft_moe = (
+            isinstance(self.model, FeedForward) and self.model.uses_soft_moe
+        )
         self.causal_prefix_flag = causal_prefix_flag
 
     def _handle_model_processing(
         self,
         state: LayerState,
     ) -> LayerState:
-        if getattr(self.model, "uses_soft_moe", False) or (
-            getattr(state, "sequence_expansions", ())
-            and hasattr(self.model, "uses_soft_moe")
-        ):
-            padding_mask = getattr(
-                state,
-                "target_key_padding_mask",
-                getattr(state, "key_padding_mask", None),
+        if (
+            isinstance(self.model, FeedForward)
+            and isinstance(
+                state, (TransformerEncoderLayerState, TransformerDecoderLayerState)
             )
+            and (self.uses_soft_moe or state.sequence_expansions)
+        ):
             output, loss = self.model(
                 state.hidden,
-                padding_mask=padding_mask,
+                padding_mask=state.expansion_padding_mask,
                 batch_first=self.batch_first,
                 causal_prefix_flag=self.causal_prefix_flag,
             )
@@ -146,7 +153,7 @@ def _sub_layer_config(
     *,
     embedding_dim: int,
     owner_config: "TransformerEncoderLayerConfig | TransformerDecoderLayerConfig",
-    model_config: "ConfigBase",
+    model_config: "ConfigBase | None",
 ) -> LayerConfig:
     return LayerConfig(
         input_dim=embedding_dim,
@@ -170,23 +177,22 @@ class TransformerEncoderLayer(Module):
         self,
         cfg: "TransformerEncoderLayerConfig",
         overrides: "TransformerEncoderLayerConfig | None" = None,
-    ):
+    ) -> None:
         super().__init__()
-        config = getattr(cfg, "transformer_encoder_layer_config", cfg)
-        self.cfg: TransformerEncoderLayerConfig = self._override_config(
-            config, overrides
-        )
-        self.embedding_dim: int = self.cfg.embedding_dim
+        validate_config_family(cfg, overrides, TransformerEncoderLayerConfig)
+        self.cfg = self._override_config(cfg, overrides)
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.layer_norm_position = self.cfg.layer_norm_position
-        self.dropout_probability: float = self.cfg.dropout_probability
+        self.dropout_probability = cast(float, self.cfg.dropout_probability)
         self.residual_config = self.cfg.residual_config
-        self.VALIDATOR.validate_encoder_layer(self)
+        self.grouping = self.VALIDATOR.validate_encoder_layer(self)
+        attention_config = cast("DecoderSelfAttentionConfig", self.cfg.attention_config)
 
         self.self_attention_layer = _EncoderSelfAttentionLayer(
             _sub_layer_config(
                 embedding_dim=self.embedding_dim,
                 owner_config=self.cfg,
-                model_config=self.cfg.attention_config,
+                model_config=attention_config,
             )
         )
         self.feed_forward_layer = _FeedForwardLayer(
@@ -195,18 +201,18 @@ class TransformerEncoderLayer(Module):
                 owner_config=self.cfg,
                 model_config=self.cfg.feed_forward_config,
             ),
-            batch_first=self.cfg.attention_config.batch_first_flag,
+            batch_first=attention_config.batch_first_flag,
             causal_prefix_flag=getattr(
                 self.cfg.attention_config, "causal_attention_mask_flag", False
             ),
         )
 
     @property
-    def self_attention_model(self):
+    def self_attention_model(self) -> Module:
         return self.self_attention_layer.model
 
     @property
-    def feed_forward_model(self):
+    def feed_forward_model(self) -> Module:
         return self.feed_forward_layer.model
 
     def forward(
@@ -214,6 +220,8 @@ class TransformerEncoderLayer(Module):
         source_token_embeddings: Tensor,
         source_key_padding_mask: Tensor | None = None,
         attention_mask: Tensor | None = None,
+        *,
+        sequence_expansions: tuple["SequenceExpansionRecord", ...] = (),
     ) -> tuple[Tensor, Tensor]:
         self.VALIDATOR.validate_encoder_layer_forward_inputs(
             self,
@@ -223,8 +231,9 @@ class TransformerEncoderLayer(Module):
         self.VALIDATOR.validate_grouped_consumers(
             self, source_token_embeddings, source_key_padding_mask, attention_mask
         )
-        state = AttentionLayerState(
+        state = TransformerEncoderLayerState(
             hidden=source_token_embeddings,
+            sequence_expansions=sequence_expansions,
             key_padding_mask=source_key_padding_mask,
             attention_mask=attention_mask,
         )
@@ -238,7 +247,18 @@ class TransformerEncoderLayer(Module):
         return state.hidden, loss
 
 
-class TransformerEncoderBlockLayer(_SequenceExpansionBlockLayer):
+def _expansion_context(
+    state: LayerState,
+) -> dict[str, tuple["SequenceExpansionRecord", ...]]:
+    if (
+        isinstance(state, (TransformerEncoderLayerState, TransformerDecoderLayerState))
+        and state.sequence_expansions
+    ):
+        return {"sequence_expansions": state.sequence_expansions}
+    return {}
+
+
+class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
     VALIDATOR = TransformerEncoderBlockValidator
 
     def _handle_model_processing(
@@ -254,6 +274,7 @@ class TransformerEncoderBlockLayer(_SequenceExpansionBlockLayer):
             state.hidden,
             source_key_padding_mask=source_key_padding_mask,
             attention_mask=attention_mask,
+            **_expansion_context(state),
         )
         state.loss = self._accumulate_auxiliary_loss(
             state.loss,
@@ -263,7 +284,7 @@ class TransformerEncoderBlockLayer(_SequenceExpansionBlockLayer):
         return state
 
 
-class TransformerDecoderBlockLayer(_SequenceExpansionBlockLayer):
+class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
     VALIDATOR = TransformerDecoderBlockValidator
 
     def _handle_model_processing(
@@ -281,6 +302,7 @@ class TransformerDecoderBlockLayer(_SequenceExpansionBlockLayer):
             encoder_padding_mask=state.encoder_padding_mask,
             attention_mask=state.target_attention_mask,
             encoder_attention_mask=state.cross_attention_mask,
+            **_expansion_context(state),
         )
         state.loss = self._accumulate_auxiliary_loss(
             state.loss,
@@ -297,23 +319,24 @@ class TransformerDecoderLayer(Module):
         self,
         cfg: "TransformerDecoderLayerConfig",
         overrides: "TransformerDecoderLayerConfig | None" = None,
-    ):
+    ) -> None:
         super().__init__()
-        config = getattr(cfg, "transformer_decoder_layer_config", cfg)
-        self.cfg: TransformerDecoderLayerConfig = self._override_config(
-            config, overrides
-        )
-        self.embedding_dim: int = self.cfg.embedding_dim
+        validate_config_family(cfg, overrides, TransformerDecoderLayerConfig)
+        self.cfg = self._override_config(cfg, overrides)
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.layer_norm_position = self.cfg.layer_norm_position
-        self.dropout_probability: float = self.cfg.dropout_probability
+        self.dropout_probability = cast(float, self.cfg.dropout_probability)
         self.residual_config = self.cfg.residual_config
-        self.VALIDATOR.validate_decoder_layer(self)
+        self.grouping = self.VALIDATOR.validate_decoder_layer(self)
+        attention_config = cast(
+            "DecoderSelfAttentionConfig", self.cfg.self_attention_config
+        )
 
         self.self_attention_layer = _DecoderSelfAttentionLayer(
             _sub_layer_config(
                 embedding_dim=self.embedding_dim,
                 owner_config=self.cfg,
-                model_config=self.cfg.self_attention_config,
+                model_config=attention_config,
             )
         )
         self.cross_attention_layer = self.__build_cross_attention_layer()
@@ -323,7 +346,7 @@ class TransformerDecoderLayer(Module):
                 owner_config=self.cfg,
                 model_config=self.cfg.feed_forward_config,
             ),
-            batch_first=self.cfg.self_attention_config.batch_first_flag,
+            batch_first=attention_config.batch_first_flag,
             causal_prefix_flag=any(
                 getattr(attention, "causal_attention_mask_flag", False)
                 for attention in (
@@ -333,7 +356,7 @@ class TransformerDecoderLayer(Module):
             ),
         )
 
-    def __build_cross_attention_layer(self):
+    def __build_cross_attention_layer(self) -> _DecoderCrossAttentionLayer | None:
         if self.cfg.cross_attention_config is None:
             return None
         return _DecoderCrossAttentionLayer(
@@ -345,17 +368,17 @@ class TransformerDecoderLayer(Module):
         )
 
     @property
-    def self_attention_model(self):
+    def self_attention_model(self) -> Module:
         return self.self_attention_layer.model
 
     @property
-    def cross_attention_model(self):
+    def cross_attention_model(self) -> Module | None:
         if self.cross_attention_layer is None:
             return None
         return self.cross_attention_layer.model
 
     @property
-    def feed_forward_model(self):
+    def feed_forward_model(self) -> Module:
         return self.feed_forward_layer.model
 
     def forward(
@@ -366,6 +389,8 @@ class TransformerDecoderLayer(Module):
         encoder_padding_mask: Tensor | None = None,
         attention_mask: Tensor | None = None,
         encoder_attention_mask: Tensor | None = None,
+        *,
+        sequence_expansions: tuple["SequenceExpansionRecord", ...] = (),
     ) -> tuple[Tensor, Tensor]:
         self.VALIDATOR.validate_decoder_layer_forward_inputs(
             self,
@@ -378,12 +403,14 @@ class TransformerDecoderLayer(Module):
             target_token_embeddings,
             key_padding_mask,
             attention_mask,
-            encoder_attention_mask,
+            cross_model=self.cross_attention_model,
+            cross_attention_mask=encoder_attention_mask,
             encoder_output=encoder_output,
             encoder_padding_mask=encoder_padding_mask,
         )
         state = TransformerDecoderLayerState(
             hidden=target_token_embeddings,
+            sequence_expansions=sequence_expansions,
             target_key_padding_mask=key_padding_mask,
             target_attention_mask=attention_mask,
             encoder_output=encoder_output,

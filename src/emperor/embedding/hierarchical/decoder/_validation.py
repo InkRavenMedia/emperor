@@ -1,5 +1,6 @@
 import math
 from dataclasses import fields
+from typing import cast
 
 import torch
 from torch import Tensor
@@ -10,7 +11,11 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.embedding.hierarchical import END_OF_DOCUMENT, END_OF_TOKEN, OUTPUT_SYMBOLS
-from emperor.experts import MixtureOfExpertsLayerConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsLayerConfig,
+    MixtureOfExpertsModelConfig,
+    SoftMixtureOfExpertsConfig,
+)
 from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
 
 from ._config import HierarchicalByteDecoderConfig
@@ -87,14 +92,18 @@ class HierarchicalByteGenerationValidator:
 
 class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
     @staticmethod
-    def validate_prefix_group_sizes(selected_byte_lengths, max_group_tokens):
-        for byte_length in selected_byte_lengths.unique().tolist():
-            group_token_count = int((selected_byte_lengths == byte_length).sum())
-            if group_token_count > max_group_tokens:
-                raise ValueError(
-                    f"{group_token_count} prefixes with {byte_length} bytes exceed decoder "
-                    f"batch_size bound {max_group_tokens}"
-                )
+    def validate_prefix_group_sizes(
+        selected_byte_lengths: Tensor, max_group_tokens: int
+    ) -> None:
+        counts = selected_byte_lengths.bincount()
+        oversized = (counts > max_group_tokens).nonzero().flatten()
+        if oversized.numel():
+            byte_length = int(oversized[0])
+            group_token_count = int(counts[byte_length])
+            raise ValueError(
+                f"{group_token_count} prefixes with {byte_length} bytes exceed decoder "
+                f"batch_size bound {max_group_tokens}"
+            )
 
     @staticmethod
     def validate_config_types(cfg, overrides):
@@ -106,7 +115,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             raise TypeError("overrides must be HierarchicalByteDecoderConfig or None")
 
     @classmethod
-    def resolve_config(cls, cfg):
+    def resolve_config(cls, cfg: HierarchicalByteDecoderConfig) -> int:
         for name in ("conditioning_dim", "byte_embedding_dim", "max_token_bytes"):
             cls._positive_integer(getattr(cfg, name), name)
         for name in (
@@ -187,6 +196,11 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             raise TypeError(
                 f"{path} must build a LayerState model; wrap tensor layers in LayerConfig"
             )
+        for child_path, child in _config_items(projection, path):
+            if isinstance(child, SoftMixtureOfExpertsConfig):
+                raise ValueError(
+                    f"{child_path} cannot use Soft MoE on independent projection rows."
+                )
         cls._dimension(projection, "input_dim", input_dim, path)
         cls._dimension(projection, "output_dim", output_dim, path)
         if (
@@ -204,7 +218,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             )
 
     @classmethod
-    def _resolve_decoder(cls, cfg):
+    def _resolve_decoder(cls, cfg: HierarchicalByteDecoderConfig) -> int:
         decoder_config = cfg.decoder_config
         decoder_stack = getattr(decoder_config, "decoder_stack_config", None)
         cls._validate_decoder_stack(decoder_config, decoder_stack)
@@ -332,10 +346,29 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
 
     @classmethod
     def validate_forward_inputs(
-        cls, cfg, conditioning, prefixes, lengths, mask, device
-    ):
+        cls,
+        cfg: HierarchicalByteDecoderConfig,
+        conditioning: Tensor,
+        prefixes: Tensor,
+        lengths: Tensor,
+        mask: Tensor | None,
+        device: torch.device,
+    ) -> tuple[Tensor, Tensor, Tensor]:
         cls._validate_conditioning_tensor(cfg, conditioning, device)
-        batch_shape = conditioning.shape[:2]
+        return cls.validate_prefixes(
+            cfg, prefixes, lengths, mask, conditioning.shape[:2], device
+        )
+
+    @classmethod
+    def validate_prefixes(
+        cls,
+        cfg: HierarchicalByteDecoderConfig,
+        prefixes: Tensor,
+        lengths: Tensor,
+        mask: Tensor | None,
+        batch_shape: torch.Size,
+        device: torch.device,
+    ) -> tuple[Tensor, Tensor, Tensor]:
         cls._validate_prefix_tensor(prefixes, batch_shape)
         cls._validate_length_tensor(lengths, batch_shape)
         mask = cls._resolve_attention_mask(mask, lengths.shape, device)
@@ -348,7 +381,9 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
         return byte_prefix_ids, byte_lengths, attention_mask
 
     @staticmethod
-    def _validate_conditioning_tensor(cfg, conditioning, device):
+    def _validate_conditioning_tensor(
+        cfg: HierarchicalByteDecoderConfig, conditioning: object, device: torch.device
+    ) -> None:
         if (
             not isinstance(conditioning, Tensor)
             or conditioning.ndim != 3
@@ -368,7 +403,9 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             raise ValueError("conditioning must be on the decoder device")
 
     @staticmethod
-    def _validate_prefix_tensor(byte_prefix_ids, batch_shape):
+    def _validate_prefix_tensor(
+        byte_prefix_ids: object, batch_shape: torch.Size
+    ) -> None:
         if (
             not isinstance(byte_prefix_ids, Tensor)
             or byte_prefix_ids.ndim != 3
@@ -383,7 +420,7 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             )
 
     @staticmethod
-    def _validate_length_tensor(byte_lengths, batch_shape):
+    def _validate_length_tensor(byte_lengths: object, batch_shape: torch.Size) -> None:
         if (
             not isinstance(byte_lengths, Tensor)
             or byte_lengths.dtype not in _INTEGER_DTYPES
@@ -393,7 +430,9 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
             raise ValueError("byte_lengths must have shape [batch, tokens]")
 
     @staticmethod
-    def _resolve_attention_mask(attention_mask, batch_shape, device):
+    def _resolve_attention_mask(
+        attention_mask: object, batch_shape: torch.Size, device: torch.device
+    ) -> Tensor:
         if attention_mask is None:
             return torch.ones(batch_shape, dtype=torch.bool, device=device)
         if not isinstance(attention_mask, Tensor) or attention_mask.dtype != torch.bool:
@@ -404,10 +443,16 @@ class HierarchicalByteDecoderValidator(HierarchicalByteGenerationValidator):
 
     @staticmethod
     def _validate_active_prefixes(
-        cfg, byte_prefix_ids, byte_lengths, attention_mask, device
-    ):
+        cfg: HierarchicalByteDecoderConfig,
+        byte_prefix_ids: Tensor,
+        byte_lengths: Tensor,
+        attention_mask: Tensor,
+        device: torch.device,
+    ) -> None:
         valid_lengths = byte_lengths[attention_mask]
-        maximum_prefix_length = min(byte_prefix_ids.shape[-1], cfg.max_token_bytes)
+        maximum_prefix_length = min(
+            byte_prefix_ids.shape[-1], cast(int, cfg.max_token_bytes)
+        )
         invalid_lengths = (valid_lengths < 0) | (valid_lengths > maximum_prefix_length)
         if bool(invalid_lengths.any()):
             raise ValueError(

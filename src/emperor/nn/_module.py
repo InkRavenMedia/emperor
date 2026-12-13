@@ -1,6 +1,7 @@
 import copy
+from collections.abc import Callable
 from dataclasses import fields
-from typing import TYPE_CHECKING
+from typing import TypeVar
 
 import torch
 import torch.nn as nn
@@ -10,8 +11,7 @@ from torch.nn import Linear, Parameter, Sequential
 from emperor.config import ConfigBase
 from emperor.nn._visualization import ProgressBoard
 
-if TYPE_CHECKING:
-    from emperor.config import ModelConfig
+_ConfigT = TypeVar("_ConfigT", bound=ConfigBase)
 
 
 class Module(LightningModule):
@@ -29,9 +29,12 @@ class Module(LightningModule):
     def loss(self, y_hat, y):
         raise NotImplementedError
 
-    def forward(self, X):
+    def __forward_net(self, X: object) -> object:
         assert hasattr(self, "net"), "Neural network is defined"
         return self.net(X)
+
+    # As in torch.nn.Module, concrete modules declare their own forward signatures.
+    forward: Callable[..., object] = __forward_net
 
     def plot(self, key, value, train):
         """Plot a point in animation."""
@@ -111,9 +114,9 @@ class Module(LightningModule):
 
     def _override_config(
         self,
-        cfg: "ConfigBase | ModelConfig",
+        cfg: _ConfigT,
         overrides: "ConfigBase | None" = None,
-    ) -> "ConfigBase":
+    ) -> _ConfigT:
         if overrides is None:
             return cfg
 

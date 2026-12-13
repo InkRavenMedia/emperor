@@ -7,13 +7,16 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     LowRankDynamicWeightConfig,
 )
 from emperor.experiments.translation import TranslationExperiment
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.linears import LinearLayer
 from emperor.sampler import RouterModel
 from emperor.transformer import (
@@ -36,9 +39,9 @@ from tests.model_packages.training_test_utils import (
     tiny_cpu_trainer,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _ADAPTIVE_LINEAR_LAYER_TYPE = AdaptiveLinearLayerConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
 _TRANSFORMER_DECODER_LAYER_TYPE = TransformerDecoderLayerConfig().registry_owner()
 _TRANSFORMER_ENCODER_LAYER_TYPE = TransformerEncoderLayerConfig().registry_owner()
@@ -275,8 +278,8 @@ class TestTransformerExpertLinearAdaptiveModel(unittest.TestCase):
         )
         self_attention = encoder_layer.self_attention_model
         cross_attention = decoder_layer.cross_attention_model
-        self.assertIsInstance(self_attention, _MIXTURE_ATTENTION_TYPE)
-        self.assertIsInstance(cross_attention, _MIXTURE_ATTENTION_TYPE)
+        self.assertIsInstance(self_attention, _SPARSE_ATTENTION_TYPE)
+        self.assertIsInstance(cross_attention, _SPARSE_ATTENTION_TYPE)
         self.assertIsInstance(
             self_attention.projector.key_model,
             _MIXTURE_OF_EXPERTS_LAYER_TYPE,
