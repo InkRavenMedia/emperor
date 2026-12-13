@@ -618,7 +618,7 @@ function expertsPreviewGraph(request: {
   const experts = graphNode(
     "main_model.layers.0.model",
     "main_model.layers.0.model",
-    "MixtureOfExperts",
+    "SparseTopKMixtureOfExperts",
   );
   const expertsModel = graphNode(
     "main_model.layers.0.model.experts",
@@ -1786,7 +1786,7 @@ describe("useWorkbenchState", () => {
       });
     });
     expect(result.current.graph.graph?.nodes.map((node) => node.typeName))
-      .toEqual(expect.arrayContaining(["MixtureOfExperts"]));
+      .toEqual(expect.arrayContaining(["SparseTopKMixtureOfExperts"]));
 
     act(() => {
       result.current.targetContexts.model.actions.selectModelPackage("linear", "linears");
@@ -1805,7 +1805,7 @@ describe("useWorkbenchState", () => {
       result.current.graph.graph?.nodes.map((node) => node.typeName) ?? [];
     expect(latestNodeTypes).toContain("LinearLayer");
     expect(
-      latestNodeTypes.some((typeName) => typeName.startsWith("MixtureOfExperts")),
+      latestNodeTypes.some((typeName) => typeName.includes("MixtureOfExperts")),
     ).toBe(false);
   });
 

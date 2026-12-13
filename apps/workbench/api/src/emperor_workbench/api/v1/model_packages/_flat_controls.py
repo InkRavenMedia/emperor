@@ -12,7 +12,6 @@ _FLAT_CONTROL_SUFFIXES = {
         "MODEL_OPTION",
     ),
     "SEQUENCE_EXPANSION_CONFIG": ("FLAG", "MAX_NEW_TOKENS", "MODEL_OPTION"),
-    "SOFT_MOE_CONFIG": ("FLAG", "SLOTS_PER_EXPERT"),
     "GROUPING_MODEL_CONFIG": ("OPTION", "BIAS_FLAG"),
     "ATTN_SOURCE_MEMORY_MODEL_CONFIG": ("OPTION", "BIAS_FLAG"),
     "TOKEN_MIXER_SOURCE_MEMORY_MODEL_CONFIG": ("OPTION", "BIAS_FLAG"),
@@ -30,6 +29,17 @@ def has_flat_config_controls(
     if field.value_type != "json":
         return False
     stem = field.key.removesuffix("_CONFIG")
+    if field.key.endswith("SOFT_MOE_CONFIG"):
+        selector_key = field.key.removesuffix("SOFT_MOE_CONFIG") + "EXPERT_OPTION"
+        selector = fields_by_key.get(selector_key)
+        slots = fields_by_key.get(f"{stem}_SLOTS_PER_EXPERT")
+        return (
+            selector is not None
+            and selector.value_type == "class"
+            and "SoftMixtureOfExpertsConfig" in selector.choices
+            and slots is not None
+            and slots.value_type == "int"
+        )
     for owner, suffixes in _FLAT_CONTROL_SUFFIXES.items():
         if field.key == owner or field.key.endswith(f"_{owner}"):
             return all(

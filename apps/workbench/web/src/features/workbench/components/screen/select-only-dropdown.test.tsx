@@ -78,9 +78,9 @@ describe("SelectOnlyDropdown", () => {
         options={[
           ...options,
           {
-            value: "mixture_of_attention_heads",
-            label: "Mixture of Attention Heads",
-            description: "moah preset",
+            value: "SoftMixtureAttentionConfig",
+            label: "Soft mixture attention",
+            description: "slot routing preset",
           },
         ]}
         onChange={() => {}}
@@ -90,10 +90,10 @@ describe("SelectOnlyDropdown", () => {
     await user.click(screen.getByRole("button", { name: "Model" }));
     const search = screen.getByRole("combobox", { name: "Search Model" });
 
-    await user.type(search, "moah");
+    await user.type(search, "slot routing");
 
     expect(
-      screen.getByRole("option", { name: /mixture of attention heads/i }),
+      screen.getByRole("option", { name: /soft mixture attention/i }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Linear" })).not.toBeInTheDocument();
 
