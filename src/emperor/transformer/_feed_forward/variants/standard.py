@@ -1,0 +1,111 @@
+from types import EllipsisType
+from typing import cast
+
+from torch import Tensor
+
+from emperor.config import ConfigBase
+from emperor.layers import Layer
+from emperor.nn import Module
+from emperor.transformer._feed_forward.config import FeedForwardConfig
+from emperor.transformer._feed_forward.stack import mirror_stack_config
+from emperor.transformer._feed_forward.validation import FeedForwardValidator
+from emperor.transformer._grouping import GroupedConsumers, excluded_tokens
+from emperor.transformer._validation import validate_config_family
+
+
+class FeedForward(Module):
+    VALIDATOR = FeedForwardValidator
+
+    def __init__(
+        self,
+        cfg: "FeedForwardConfig",
+        overrides: "FeedForwardConfig | None" = None,
+    ) -> None:
+        super().__init__()
+        validate_config_family(cfg, overrides, FeedForwardConfig)
+        self.cfg = self._override_config(cfg, overrides)
+        self.uses_soft_moe = self.VALIDATOR.uses_soft_moe(self.cfg.stack_config)
+        self.VALIDATOR.validate(self)
+        self.input_dim = cast(int, self.cfg.input_dim)
+        self.output_dim = cast(int, self.cfg.output_dim)
+        self.stack_config = cast(ConfigBase, self.cfg.stack_config)
+        self.grouping = GroupedConsumers.resolve(
+            self.stack_config, root="FeedForward.stack_config"
+        )
+
+        mirrored_config = mirror_stack_config(
+            self.stack_config,
+            input_dim=self.input_dim,
+            output_dim=self.output_dim,
+        )
+        self.model = mirrored_config.build()
+
+    def forward(
+        self,
+        input_batch: Tensor,
+        *,
+        padding_mask: Tensor | None = None,
+        batch_first: bool | EllipsisType = ...,
+        causal_prefix_flag: bool = False,
+    ) -> tuple[Tensor, Tensor]:
+        """Omitted layout follows direct sequence grouping, otherwise batch-first."""
+        self.VALIDATOR.validate_forward_inputs(self, input_batch)
+        if batch_first is ...:
+            batch_first = self.grouping.default_batch_first
+        self.VALIDATOR.validate_padding_layout(input_batch, padding_mask, batch_first)
+        if self.uses_soft_moe:
+            return self.__forward_soft_moe(
+                input_batch, padding_mask, batch_first, causal_prefix_flag
+            )
+        self.grouping.validate_padding(padding_mask)
+        if self.grouping.enabled and input_batch.ndim == 3:
+            self.grouping.validate_sequence(input_batch, batch_first=batch_first)
+        return self.__forward_rows(input_batch, padding_mask, batch_first)
+
+    def __forward_rows(
+        self, inputs: Tensor, padding_mask: Tensor | None, batch_first: bool
+    ) -> tuple[Tensor, Tensor]:
+        rows = inputs.reshape(-1, self.input_dim)
+        valid_rows = None
+        if padding_mask is not None:
+            excluded = excluded_tokens(padding_mask)
+            if not batch_first:
+                excluded = excluded.transpose(0, 1)
+            valid_rows = ~excluded.reshape(-1)
+            rows = rows[valid_rows]
+
+        state = Layer.run_model_from_hidden(self.model, rows)
+        output = state.hidden
+        if valid_rows is not None:
+            restored = output.new_zeros(valid_rows.numel(), self.output_dim)
+            output = restored.index_copy(0, valid_rows.nonzero().squeeze(1), output)
+        output = output.view(*inputs.shape[:-1], self.output_dim)
+        loss = state.loss if state.loss is not None else inputs.new_zeros(())
+        return output, loss
+
+    def __forward_soft_moe(
+        self,
+        inputs: Tensor,
+        padding_mask: Tensor | None,
+        batch_first: bool,
+        causal_prefix_flag: bool,
+    ) -> tuple[Tensor, Tensor]:
+        from emperor.experts import MixtureOfExpertsLayerState
+
+        tokens = inputs if batch_first else inputs.transpose(0, 1)
+        active = None
+        if padding_mask is not None:
+            active = ~excluded_tokens(padding_mask).unsqueeze(-1)
+            tokens = tokens.masked_fill(~active, 0)
+        state = self.model(
+            MixtureOfExpertsLayerState(
+                hidden=tokens, skip_mask=active, causal_prefix_flag=causal_prefix_flag
+            )
+        )
+        output = (
+            state.hidden if active is None else state.hidden.masked_fill(~active, 0)
+        )
+        if not batch_first:
+            output = output.transpose(0, 1)
+        loss = state.loss if state.loss is not None else inputs.new_zeros(())
+        return output, loss

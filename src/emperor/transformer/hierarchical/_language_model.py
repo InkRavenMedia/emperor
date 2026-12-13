@@ -17,8 +17,8 @@ from emperor.transformer import TransformerDecoderLayerState
 
 from ._batch import HierarchicalLanguageModelBatch, TokenExample
 from ._config import HierarchicalLanguageModelConfig
+from ._generation import TextGeneration
 from ._records import HierarchicalTextGenerationOutput
-from ._text import HierarchicalTextCodec
 from ._validation import HierarchicalLanguageModelValidator
 
 if TYPE_CHECKING:
@@ -278,112 +278,44 @@ class HierarchicalLanguageModel(Module):
         )
         if type(roll_context) is not bool:
             raise TypeError("roll_context must be bool")
-        if isinstance(prompt, HierarchicalTextGenerationOutput):
-            self.VALIDATOR.validate_continuation(prompt, prompt_is_complete)
-            completed_tokens = list(prompt.completed_tokens)
-            partial_token = prompt.partial_token
-            prompt_bytes = prompt.data
-            generator_state = prompt.generator_state
-        else:
-            completed_tokens, partial_token = self.__split_prompt(
-                prompt, prompt_is_complete
-            )
-            prompt_bytes = prompt.encode("utf-8")
-            generator_state = None
-
-        sampling_generator = self.__sampling_generator(
-            generation_options, generator_state
+        generation = TextGeneration(
+            prompt,
+            prompt_is_complete=prompt_is_complete,
+            max_token_bytes=self._max_token_bytes,
+            options=generation_options,
+            validator=self.VALIDATOR,
         )
         training_states = [(child, child.training) for child in self.modules()]
         try:
             self.eval()
             with torch.no_grad(), freeze_forward_schedules():
-                return self.__generate_text_tokens(
-                    prompt_bytes,
-                    completed_tokens,
-                    partial_token,
-                    max_new_tokens,
-                    max_new_bytes,
-                    generation_options,
-                    sampling_generator,
-                    roll_context,
+                return generation.generate_tokens(
+                    self.__generate_next_token,
+                    max_new_tokens=max_new_tokens,
+                    max_new_bytes=max_new_bytes,
+                    sequence_length=self._sequence_length,
+                    roll_context=roll_context,
                 )
         finally:
             for child, was_training in training_states:
                 child.training = was_training
 
-    @staticmethod
-    def __sampling_generator(
-        options: ByteGenerationOptions, state: Tensor | None
-    ) -> torch.Generator | None:
-        if state is not None:
-            return torch.Generator().set_state(state.cpu())
-        if not options.do_sample and options.seed is None:
-            return None
-        seed = (
-            options.seed
-            if options.seed is not None
-            else int(torch.randint(2**63 - 1, ()))
-        )
-        return torch.Generator().manual_seed(seed)
-
-    def __split_prompt(
-        self, prompt: str, prompt_is_complete: bool
-    ) -> tuple[list[bytes], bytes]:
-        codec = HierarchicalTextCodec(self._max_token_bytes)
-        completed = list(codec.split_text(prompt))
-        partial = ""
-        if completed and not prompt_is_complete and not completed[-1][-1].isspace():
-            partial = completed.pop()
-        return [word.encode("utf-8") for word in completed], partial.encode("utf-8")
-
-    def __generate_text_tokens(
+    def __generate_next_token(
         self,
-        prompt_bytes: bytes,
         completed_tokens: list[bytes],
-        partial_token: bytes,
-        max_new_tokens: int,
+        *,
+        prefix: bytes,
         max_new_bytes: int,
         options: ByteGenerationOptions,
-        sampling_generator: torch.Generator | None,
-        roll_context: bool,
-    ) -> HierarchicalTextGenerationOutput:
-        generated_data = bytearray(prompt_bytes)
-        generated_byte_count = 0
-        generated_token_count = 0
-        stop_reason = "token_budget"
-        while generated_token_count < max_new_tokens:
-            if generated_byte_count >= max_new_bytes:
-                stop_reason = "byte_budget"
-                break
-            if not roll_context and len(completed_tokens) + 1 > self._sequence_length:
-                stop_reason = "context_limit"
-                break
-            conditioning = self.__next_token_conditioning(completed_tokens)
-            generated_token = self.decoder.generate_token(
-                conditioning,
-                prefix=partial_token,
-                max_new_bytes=max_new_bytes - generated_byte_count,
-                options=options,
-                generator=sampling_generator,
-            )
-            generated_data.extend(generated_token.data[len(partial_token) :])
-            generated_byte_count += generated_token.new_bytes
-            partial_token = generated_token.data
-            if generated_token.stop_reason != "end_of_token":
-                stop_reason = generated_token.stop_reason
-                break
-            completed_tokens.append(partial_token)
-            partial_token = b""
-            generated_token_count += 1
-        return HierarchicalTextGenerationOutput(
-            bytes(generated_data),
-            stop_reason,
-            generated_byte_count,
-            generated_token_count,
-            tuple(completed_tokens),
-            partial_token,
-            sampling_generator.get_state() if sampling_generator is not None else None,
+        generator: torch.Generator | None,
+    ) -> ByteTokenGenerationOutput:
+        conditioning = self.__next_token_conditioning(completed_tokens)
+        return self.decoder.generate_token(
+            conditioning,
+            prefix=prefix,
+            max_new_bytes=max_new_bytes,
+            options=options,
+            generator=generator,
         )
 
     def __next_token_conditioning(self, completed_tokens: list[bytes]) -> Tensor:

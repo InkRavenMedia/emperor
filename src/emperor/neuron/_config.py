@@ -244,6 +244,18 @@ class NeuronClusterConfig(ConfigBase):
         "Defaults to False."
     )
 
+    def sequential_backbone_config(self) -> ConfigBase:
+        """Expose the stack executed in order, without routing between tokens."""
+        if self.sequence_routing_mode is not NeuronSequenceRoutingOptions.SEQUENTIAL:
+            raise ValueError(
+                "A hierarchical decoder cluster requires sequential routing"
+            )
+        neuron = self.neuron_config
+        nucleus = neuron.nucleus_config if neuron is not None else None
+        if nucleus is None or nucleus.model_config is None:
+            raise ValueError("A sequential backbone requires a nucleus model_config")
+        return nucleus.model_config
+
     @staticmethod
     def validate_routing_balance_loss_weight(
         weight: float | None,

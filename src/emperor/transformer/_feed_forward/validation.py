@@ -1,5 +1,6 @@
 """Validation for the two feed-forward implementations."""
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -11,18 +12,41 @@ from emperor._validation import (
     _validate_grouped_row_preservation,
 )
 from emperor.config import ConfigBase
+from emperor.transformer._feed_forward.config import (
+    FeedForwardConfig,
+    SwiGLUFeedForwardConfig,
+)
 
 if TYPE_CHECKING:
-    from emperor.transformer._feed_forward import (
-        FeedForward,
-        FeedForwardConfig,
-        SwiGLUFeedForwardConfig,
-    )
+    from emperor.transformer._feed_forward.variants.standard import FeedForward
+
+
+def validate_layer_template(config: object, *, embedding_dim: int) -> bool:
+    """Check the bound layer widths and report whether Soft MoE owns grouping."""
+    from emperor.transformer._feed_forward.variants.standard import FeedForward
+    from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
+
+    if not isinstance(config, (FeedForwardConfig, SwiGLUFeedForwardConfig)):
+        raise TypeError(
+            "feed_forward_config must be FeedForwardConfig or SwiGLUFeedForwardConfig."
+        )
+
+    # Layer supplies both widths. Check that binding before attention allocates
+    # parameters without writing the inferred dimensions back to the template.
+    bound = replace(config, input_dim=embedding_dim, output_dim=embedding_dim)
+    if isinstance(bound, SwiGLUFeedForwardConfig):
+        SwiGLUFeedForward.VALIDATOR.validate_config(bound)
+        return False
+
+    validator = FeedForward.VALIDATOR
+    uses_soft_moe = validator.uses_soft_moe(bound.stack_config)
+    validator.validate_config(bound, uses_soft_moe=uses_soft_moe)
+    return uses_soft_moe
 
 
 class SwiGLUFeedForwardValidator:
     @staticmethod
-    def validate_config(cfg: "SwiGLUFeedForwardConfig") -> None:
+    def validate_config(cfg: SwiGLUFeedForwardConfig) -> None:
         for name in ("input_dim", "output_dim", "hidden_dim"):
             value = getattr(cfg, name)
             if type(value) is not int or value <= 0:
@@ -56,9 +80,7 @@ class FeedForwardValidator(ValidatorBase):
         cls.validate_config(model.cfg, uses_soft_moe=model.uses_soft_moe)
 
     @classmethod
-    def validate_config(
-        cls, config: "FeedForwardConfig", *, uses_soft_moe: bool
-    ) -> None:
+    def validate_config(cls, config: FeedForwardConfig, *, uses_soft_moe: bool) -> None:
         from emperor.experts import MixtureOfExpertsModelConfig
 
         cls.validate_required_fields(config)
