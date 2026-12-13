@@ -5,9 +5,6 @@ from typing import TYPE_CHECKING
 from emperor.layers._pipeline.delegates.validation import LayerHaltingDelegateValidator
 from emperor.layers._state import (
     LayerState,
-    accumulate_auxiliary_loss,
-    are_all_items_halted,
-    reduce_auxiliary_loss,
 )
 from emperor.nn import Module
 
@@ -54,8 +51,11 @@ class LayerHaltingDelegate(Module):
             return False
         return self.all_items_halted(state.halting_state)
 
-    def all_items_halted(self, halting_state: HaltingStateBase | None) -> bool:
-        return are_all_items_halted(halting_state)
+    @staticmethod
+    def all_items_halted(halting_state: HaltingStateBase | None) -> bool:
+        if halting_state is None or halting_state.halt_mask is None:
+            return False
+        return bool(halting_state.halt_mask.all().item())
 
     def apply_halting(self, state: LayerState) -> LayerState:
         model = self.model
@@ -86,5 +86,5 @@ class LayerHaltingDelegate(Module):
         hidden, halting_loss = model.finalize_weighted_accumulation(
             halting_state, hidden
         )
-        auxiliary_loss = reduce_auxiliary_loss(halting_loss)
-        return hidden, accumulate_auxiliary_loss(loss, auxiliary_loss)
+        auxiliary_loss = LayerState.reduce_auxiliary_loss(halting_loss)
+        return hidden, LayerState.sum_losses(loss, auxiliary_loss)

@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from emperor.layers._composition.recurrent.runtime.sequence_layout import (
-    block_sequence_layout,
-    requires_prefixes,
-    run_prefixes,
-    token_padding_mask,
+    RecurrentSequenceLayout,
 )
 from emperor.layers._composition.recurrent.validation import (
     InnerThinkingRecurrentValidator,
@@ -61,7 +59,9 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         transition_state = recurrent_state.layer_state_for_transition(transition_input)
         return self.pipeline.process_recurrent_transition(
             transition_state,
-            run_model=lambda state: self.__run_thinking_block(state, recurrent_state),
+            run_model=partial(
+                self.__run_thinking_block, recurrent_state=recurrent_state
+            ),
             recurrent_state=recurrent_state,
             target_state=target_state,
         )
@@ -75,7 +75,10 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         if recurrent_state.transition_index == 0:
             output_state = self.__run_initial_thinking_transition(state)
         elif causal:
-            output_state = self.__run_causal_thinking_transition(state, recurrent_state)
+            layout = RecurrentSequenceLayout(state)
+            output_state = layout.run_prefixes(
+                partial(self.__select_prefix, recurrent_state)
+            )
         else:
             output_state = self.__run_selected_thinking_transition(
                 state, recurrent_state
@@ -90,14 +93,14 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     ) -> bool:
         if self.compressor is None:
             return False
-        batch_first, implicit_causal = block_sequence_layout(
+        batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
             self.block_model, block_input
         )
         if block_input.ndim > 2 and not batch_first:
             raise ValueError(
                 "Inner thinking requires batch-first blocks for batched token states."
             )
-        return requires_prefixes(state, implicit_causal)
+        return RecurrentSequenceLayout(state).requires_prefixes(implicit_causal)
 
     def __run_initial_thinking_transition(self, state: LayerState) -> LayerState:
         output_state = self._run_block(state)
@@ -112,21 +115,17 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
             output_state.hidden
         )
 
-    def __run_causal_thinking_transition(
-        self, state: LayerState, recurrent_state: StandardRecurrentState
+    def __select_prefix(
+        self, recurrent_state: StandardRecurrentState, prefix: LayerState
     ) -> LayerState:
         # Top-k selection itself must only see the prefix of the output token.
-        def select_prefix(prefix: LayerState) -> LayerState:
-            previous_hidden = recurrent_state.hidden
-            prefix_length = prefix.hidden.size(-2)
-            prior = replace(
-                recurrent_state, hidden=previous_hidden[..., :prefix_length, :]
-            )
-            return self.__run_selected_thinking_transition(
-                prefix, prior, complete_prefix=True
-            )
-
-        return run_prefixes(state, select_prefix)
+        prefix_length = prefix.hidden.size(-2)
+        prior = replace(
+            recurrent_state, hidden=recurrent_state.hidden[..., :prefix_length, :]
+        )
+        return self.__run_selected_thinking_transition(
+            prefix, prior, complete_prefix=True
+        )
 
     def __run_selected_thinking_transition(
         self,
@@ -159,7 +158,8 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     ) -> TokenSamplingResult:
         sampler = self.__get_module(f"samplers.{transition_index - 1}")
         if self.compressor is not None:
-            return sampler(state.hidden, token_padding_mask(state), allow_empty=True)
+            padding = RecurrentSequenceLayout(state).token_padding_mask()
+            return sampler(state.hidden, padding, allow_empty=True)
         padding_mask = getattr(state, "target_key_padding_mask", None)
         if padding_mask is None:
             padding_mask = getattr(state, "key_padding_mask", None)

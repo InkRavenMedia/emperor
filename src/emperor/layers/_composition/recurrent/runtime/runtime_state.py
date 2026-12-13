@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor, nn
 
-from emperor.nn import preserve_forward_schedule_updates
+from emperor.nn import ForwardSchedule
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -131,14 +131,6 @@ class RecurrentRuntimeStateGuard:
         )
         buffer_copies: dict[int, Tensor] = {}
 
-        def clone_buffer(buffer: Tensor | None) -> Tensor | None:
-            if buffer is None:
-                return None
-            buffer_id = id(buffer)
-            if buffer_id not in buffer_copies:
-                buffer_copies[buffer_id] = buffer.detach().clone()
-            return buffer_copies[buffer_id]
-
         cuda_devices = (
             list(range(torch.cuda.device_count()))
             if torch.cuda.is_initialized()
@@ -148,7 +140,8 @@ class RecurrentRuntimeStateGuard:
             with torch.random.fork_rng(devices=cuda_devices):
                 for child, buffers, non_persistent in registries:
                     child._buffers = {
-                        name: clone_buffer(buffer) for name, buffer in buffers.items()
+                        name: self.__clone_buffer(buffer, buffer_copies)
+                        for name, buffer in buffers.items()
                     }
                     child._non_persistent_buffers_set = non_persistent.copy()
                 yield
@@ -156,6 +149,17 @@ class RecurrentRuntimeStateGuard:
             for child, buffers, non_persistent in registries:
                 child._buffers = buffers
                 child._non_persistent_buffers_set = non_persistent
+
+    @staticmethod
+    def __clone_buffer(
+        buffer: Tensor | None, buffer_copies: dict[int, Tensor]
+    ) -> Tensor | None:
+        if buffer is None:
+            return None
+        buffer_id = id(buffer)
+        if buffer_id not in buffer_copies:
+            buffer_copies[buffer_id] = buffer.detach().clone()
+        return buffer_copies[buffer_id]
 
     @contextmanager
     def isolate_provisional_branch(
@@ -166,7 +170,7 @@ class RecurrentRuntimeStateGuard:
             recurrent_module
         )
         try:
-            with preserve_forward_schedule_updates():
+            with ForwardSchedule.preserve_updates():
                 yield
         finally:
             runtime_state_snapshot.restore()

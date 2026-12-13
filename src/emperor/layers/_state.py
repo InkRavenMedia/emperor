@@ -14,25 +14,6 @@ if TYPE_CHECKING:
     from emperor.layers._composition.residual.base import ResidualState
 
 
-def get_module_auxiliary_loss(module: Module) -> Tensor | None:
-    get_loss = getattr(module, "get_auxiliary_loss", None)
-    if not callable(get_loss):
-        return None
-    return cast("Tensor | None", get_loss())
-
-
-def reduce_auxiliary_loss(loss: Tensor) -> Tensor:
-    return loss if loss.dim() == 0 else loss.mean()
-
-
-def accumulate_auxiliary_loss(
-    accumulated_loss: Tensor | None, auxiliary_loss: Tensor
-) -> Tensor:
-    if accumulated_loss is None:
-        return auxiliary_loss
-    return accumulated_loss + auxiliary_loss
-
-
 @dataclass
 class LayerState:
     hidden: Tensor
@@ -65,11 +46,20 @@ class LayerState:
         return None
 
     @staticmethod
-    def module_loss(module: Module) -> Tensor | None:
-        loss = get_module_auxiliary_loss(module)
-        if loss is None or loss.ndim == 0:
-            return loss
-        return loss.mean()
+    def raw_module_loss(module: Module) -> Tensor | None:
+        get_loss = getattr(module, "get_auxiliary_loss", None)
+        if not callable(get_loss):
+            return None
+        return cast("Tensor | None", get_loss())
+
+    @staticmethod
+    def reduce_auxiliary_loss(loss: Tensor) -> Tensor:
+        return loss if loss.dim() == 0 else loss.mean()
+
+    @classmethod
+    def module_loss(cls, module: Module) -> Tensor | None:
+        loss = cls.raw_module_loss(module)
+        return None if loss is None else cls.reduce_auxiliary_loss(loss)
 
     @staticmethod
     def run_tensor_module(
@@ -121,6 +111,12 @@ class LayerState:
         self.validate_recurrent_shape(hidden)
         return hidden
 
+    def commit_recurrent_output(self, output_state: LayerState) -> LayerState:
+        self.hidden = output_state.hidden
+        self.loss = output_state.loss
+        self.commit_recurrent_context(output_state)
+        return self
+
     def commit_recurrent_context(self, context: LayerState) -> None:
         """Commit owner-specific context after a successful recurrent execution."""
 
@@ -152,9 +148,3 @@ class _MaskedInputLayerState(LayerState):
     """Zero inactive inputs before each model, including after normalization."""
 
     input_mask: Tensor
-
-
-def are_all_items_halted(halting_state: HaltingStateBase | None) -> bool:
-    if halting_state is None or halting_state.halt_mask is None:
-        return False
-    return bool(halting_state.halt_mask.all().item())

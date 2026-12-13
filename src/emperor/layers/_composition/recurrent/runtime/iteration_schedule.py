@@ -42,12 +42,6 @@ class RecurrentIterationScheduleSnapshot:
     transition_weight: float
 
 
-def gradient_context_for_step(tracks_gradients: bool) -> AbstractContextManager[None]:
-    if tracks_gradients:
-        return nullcontext()
-    return torch.no_grad()
-
-
 @dataclass(frozen=True)
 class RecurrentBranchExecutionPlan:
     transition_count: int
@@ -63,8 +57,16 @@ class RecurrentBranchExecutionPlan:
         is_first_gradient_step = transition_index == self.no_gradient_transition_count
         return has_no_gradient_prefix and is_first_gradient_step
 
+    @staticmethod
+    def gradient_context_for_step(
+        tracks_gradients: bool,
+    ) -> AbstractContextManager[None]:
+        if tracks_gradients:
+            return nullcontext()
+        return torch.no_grad()
+
     def gradient_context(self, transition_index: int) -> AbstractContextManager[None]:
-        return gradient_context_for_step(self.tracks_gradients(transition_index))
+        return self.gradient_context_for_step(self.tracks_gradients(transition_index))
 
     def tracks_gradients(self, transition_index: int) -> bool:
         return transition_index >= self.no_gradient_transition_count

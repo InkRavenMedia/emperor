@@ -31,9 +31,8 @@ from emperor.layers import (
 )
 from emperor.layers._composition.gate import LayerGate
 from emperor.layers._composition.gate.validation import LayerGateValidator
-from emperor.layers._monitoring.callbacks._hooks import _extract_hidden_tensor
+from emperor.layers._monitoring.callbacks._hooks import LayerMonitorCallback
 from emperor.layers._monitoring.diagnostics import (
-    _LayerNormTrackingContext,
     _RecurrentDiagnostics,
     _RecurrentObservation,
 )
@@ -47,7 +46,12 @@ from support.layers import (
     set_layer_identity,
     weighted_memory_config,
 )
-from support.monitor import CaptureLightningModule, TrainerStub, same_bound_method
+from support.monitor import (
+    CaptureLightningModule,
+    RecordingLightningModule,
+    TrainerStub,
+    same_bound_method,
+)
 
 ACTIVATION_METHOD_NAME = "_LayerPostprocessingDelegate__maybe_apply_activation"
 
@@ -357,7 +361,9 @@ class LayerBehavioralContractTests(unittest.TestCase):
         output = stack(LayerState(hidden=hidden)).hidden
 
         self.assertIsNotNone(shared_memory)
-        self.assertTrue(all(layer.pipeline.memory.model is shared_memory for layer in stack))
+        self.assertTrue(
+            all(layer.pipeline.memory.model is shared_memory for layer in stack)
+        )
         torch.testing.assert_close(output, hidden * (1.75**2))
         output.sum().backward()
         memory_gradients = [
@@ -575,9 +581,11 @@ class LayerBehavioralContractTests(unittest.TestCase):
         tensor = torch.tensor([1.0, 2.0])
         state = LayerState(hidden=tensor)
 
-        self.assertIs(_extract_hidden_tensor(tensor), tensor)
-        self.assertIs(_extract_hidden_tensor(state), tensor)
-        self.assertIsNone(_extract_hidden_tensor(SimpleNamespace(hidden="bad")))
+        self.assertIs(LayerMonitorCallback.hidden_tensor(tensor), tensor)
+        self.assertIs(LayerMonitorCallback.hidden_tensor(state), tensor)
+        self.assertIsNone(
+            LayerMonitorCallback.hidden_tensor(SimpleNamespace(hidden="bad"))
+        )
         self.assertIsNone(_RecurrentDiagnostics.calculate(_RecurrentObservation()))
 
     def test_recurrent_monitor_empty_observation_logs_only_zero_steps(self) -> None:
@@ -613,76 +621,82 @@ class LayerBehavioralContractTests(unittest.TestCase):
         self.assertEqual(len(callback._delta_history["recurrent"]), 0)
         callback.on_fit_end(TrainerStub(), module)
 
-    def test_recurrent_monitor_malformed_gate_output_is_ignored(
-        self,
-    ) -> None:
-        recurrent = RecurrentLayer(recurrent_config())
-        recurrent.pipeline.postprocessing.gate = SimpleNamespace(model=nn.Identity())
-        module = CaptureLightningModule(recurrent=recurrent)
-        callback = RecurrentLayerMonitorCallback(log_every_n_steps=1)
-        hook = callback._RecurrentLayerMonitorCallback__make_gate_hook(
-            recurrent,
-            module,
+    def test_recurrent_monitor_malformed_gate_output_is_ignored(self) -> None:
+        gate_config = GateConfig(
+            gate_dim=2,
+            option=LayerGateOptions.MULTIPLIER,
+            activation=ActivationOptions.TANH,
+            model_config=linear_stack_config(2),
         )
-        hook(nn.Identity(), (), SimpleNamespace(hidden="not-a-tensor"))
+        recurrent = RecurrentLayer(replace(recurrent_config(), gate_config=gate_config))
+        gate_path = "step.pipeline.postprocessing.gate.model"
+        recurrent.set_submodule(gate_path, nn.Identity(), strict=True)
+        module = RecordingLightningModule(recurrent=recurrent)
+        callback = RecurrentLayerMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(module.trainer, module)
+        self.addCleanup(callback.on_fit_end, module.trainer, module)
+        gate_model = recurrent.get_submodule(gate_path)
+        gate_model(input=SimpleNamespace(hidden="bad"))
         self.assertEqual(callback._latest_gate_logits, {})
 
-    def test_layer_monitor_malformed_hook_inputs_are_noops(
-        self,
-    ) -> None:
-        module = CaptureLightningModule()
+    def test_layer_monitor_malformed_hook_inputs_are_noops(self) -> None:
+        gate_config = GateConfig(
+            gate_dim=2,
+            option=LayerGateOptions.MULTIPLIER,
+            activation=ActivationOptions.TANH,
+            model_config=linear_stack_config(2),
+        )
+        layer = Layer(
+            replace(
+                base_layer_config(2),
+                gate_config=gate_config,
+                dropout_probability=0.25,
+                layer_norm_position=LayerNormPositionOptions.BEFORE,
+            )
+        )
+        cases = (
+            ("pipeline.postprocessing.gate.model", SimpleNamespace(hidden="bad")),
+            ("pipeline.postprocessing.dropout", object()),
+            ("pipeline.normalization.module", object()),
+        )
+        for path, _ in cases:
+            layer.set_submodule(path, nn.Identity(), strict=True)
+        module = RecordingLightningModule(layer=layer)
         callback = LayerControllerMonitorCallback(log_every_n_steps=1)
-
-        gate_hook = callback._LayerControllerMonitorCallback__make_gate_hook(
-            "layer",
-            nn.Identity(),
-            module,
-        )
-        dropout_hook = callback._LayerControllerMonitorCallback__make_dropout_hook(
-            "layer",
-            module,
-        )
-        norm_hook = callback._LayerControllerMonitorCallback__make_layer_norm_hook(
-            "layer",
-            module,
-        )
-        before = list(module.logged)
-        gate_hook(nn.Identity(), (), SimpleNamespace(hidden="bad"))
-        dropout_hook(nn.Identity(), (), object())
-        norm_hook(nn.Identity(), (), object())
-        self.assertEqual(module.logged, before)
+        callback.on_fit_start(module.trainer, module)
+        self.addCleanup(callback.on_fit_end, module.trainer, module)
+        for path, output in cases:
+            # Keyword-only calls leave the positional hook inputs empty.
+            layer.get_submodule(path)(input=output)
+        self.assertEqual(module.logged, [])
 
     def test_layer_monitor_zero_dropout_input_and_shape_changing_norm_are_safe(
         self,
     ) -> None:
-        module = CaptureLightningModule()
+        layer = Layer(
+            replace(
+                base_layer_config(3),
+                dropout_probability=0.25,
+                layer_norm_position=LayerNormPositionOptions.BEFORE,
+            )
+        ).eval()
+        layer.set_submodule(
+            "pipeline.normalization.module", nn.ConstantPad1d((0, 1), 1.0), strict=True
+        )
+        module = RecordingLightningModule(layer=layer)
         callback = LayerControllerMonitorCallback(log_every_n_steps=1)
-        zeros = torch.zeros(2, 3)
-        dropout_hook = callback._LayerControllerMonitorCallback__make_dropout_hook(
-            "layer",
-            module,
-        )
-
-        dropout_hook(nn.Identity(), (zeros,), zeros)
-
-        self.assertIn("layer/dropout/zero_fraction", module.logged_tags)
-        self.assertNotIn(
-            "layer/dropout/dropped_nonzero_fraction",
-            module.logged_tags,
-        )
-        context = _LayerNormTrackingContext(
-            pl_module=module,
-            module_name="layer",
-            input_values=torch.ones(2, 3),
-            output_values=torch.ones(2, 4),
-        )
-        callback._LayerControllerMonitorCallback__track_layer_norm_diagnostics(context)
-        self.assertIn("layer/layer_norm/output_mean", module.logged_tags)
-        self.assertIn("layer/layer_norm/output_var", module.logged_tags)
-        self.assertNotIn(
-            "layer/layer_norm/relative_delta_norm",
-            module.logged_tags,
-        )
+        callback.on_fit_start(module.trainer, module)
+        self.addCleanup(callback.on_fit_end, module.trainer, module)
+        dropout = layer.get_submodule("pipeline.postprocessing.dropout")
+        norm = layer.get_submodule("pipeline.normalization.module")
+        dropout(torch.zeros(2, 3))
+        torch.testing.assert_close(norm(torch.ones(2, 3)), torch.ones(2, 4))
+        tags = module.logged_tags
+        self.assertIn("layer/dropout/zero_fraction", tags)
+        self.assertNotIn("layer/dropout/dropped_nonzero_fraction", tags)
+        self.assertIn("layer/layer_norm/output_mean", tags)
+        self.assertIn("layer/layer_norm/output_var", tags)
+        self.assertNotIn("layer/layer_norm/relative_delta_norm", tags)
 
     def test_monitor_exception_cleanup_removes_real_layer_hooks(self) -> None:
         layer = Layer(
@@ -705,7 +719,9 @@ class LayerBehavioralContractTests(unittest.TestCase):
         )
         module = CaptureLightningModule(layer=layer)
         callback = LayerControllerMonitorCallback(log_every_n_steps=1)
-        original_activation = getattr(layer.pipeline.postprocessing, ACTIVATION_METHOD_NAME)
+        original_activation = getattr(
+            layer.pipeline.postprocessing, ACTIVATION_METHOD_NAME
+        )
         callback.on_fit_start(TrainerStub(), module)
         self.assertTrue(callback._wrapped_methods)
         self.assertTrue(layer.pipeline.residual.connection._forward_hooks)

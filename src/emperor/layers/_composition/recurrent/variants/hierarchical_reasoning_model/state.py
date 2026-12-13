@@ -7,9 +7,9 @@ from torch import Tensor
 
 from emperor.layers._composition.recurrent.state import (
     RecurrentState,
-    append_auxiliary_loss,
 )
-from emperor.layers._state import LayerState, are_all_items_halted
+from emperor.layers._pipeline.delegates import LayerHaltingDelegate
+from emperor.layers._state import LayerState
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
@@ -40,7 +40,7 @@ class HierarchicalReasoningModelState(RecurrentState):
         low_initial: Tensor,
     ) -> Self:
         halting_state, output_hidden = halting_update
-        auxiliary_losses = append_auxiliary_loss(
+        auxiliary_losses = self._append_auxiliary_loss(
             self.auxiliary_losses, output_state.loss
         )
         context_state = replace(output_state, hidden=output_hidden)
@@ -55,7 +55,7 @@ class HierarchicalReasoningModelState(RecurrentState):
         else:
             low = output_hidden
         fixed_input = self.align_fixed_input(context_state)
-        all_items_halted = are_all_items_halted(halting_state)
+        all_items_halted = LayerHaltingDelegate.all_items_halted(halting_state)
         return replace(
             self,
             high=high,

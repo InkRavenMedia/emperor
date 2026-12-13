@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, TypeVar
 import torch
 from torch import Tensor
 
-from emperor._validation import _adaptive_grouping_configs, _adaptive_grouping_paths
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.experts._config import TokenMixtureOfExpertsConfig
 from emperor.experts._options import RoutingInitializationMode
 from emperor.experts._validation.mixture import MixtureOfExpertsValidator
@@ -97,9 +97,9 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
 
     @staticmethod
     def validate_expert_adaptive_grouping(cfg: TokenMixtureOfExpertsConfig) -> None:
-        for path, augmentation in _adaptive_grouping_configs(
+        for path, augmentation in AdaptiveGroupingTraversal(
             cfg.expert_model_config, root="MixtureOfExpertsConfig.expert_model_config"
-        ):
+        ).configs():
             validator = augmentation.registry_owner().VALIDATOR
             validator.validate_grouping_expert_input(augmentation, path=path)
 
@@ -109,7 +109,7 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
     ) -> None:
         if skip_mask is None or not (skip_mask == 0).any():
             return
-        if _adaptive_grouping_paths(model.cfg, root="MixtureOfExpertsConfig"):
+        if AdaptiveGroupingTraversal(model.cfg, root="MixtureOfExpertsConfig").paths():
             raise ValueError(
                 "Adaptive grouping requires all-active skip_mask rows; inactive rows are not removed by dispatch."
             )

@@ -1,8 +1,11 @@
 import copy
 import math
+from typing import cast
+from unittest.mock import Mock
 
 import torch
 import torch.nn as nn
+from lightning import LightningModule, Trainer
 
 from emperor.neuron import (
     NeuronClusterConfig,
@@ -341,6 +344,40 @@ class TestNeuronClusterMonitorCallback(NeuronTestCase):
             self.assertIn(f"{self.CLUSTER_PATH}/cluster/{suffix}", names)
         for suffix in self.route_scalar_suffixes():
             self.assertNotIn(f"{self.CLUSTER_PATH}/cluster/{suffix}", names)
+
+    def test_failed_forward_invalidates_only_its_cluster_and_recovers(self) -> None:
+        first = self.build_cluster()
+        second = self.build_cluster()
+        module = FakeLightningModule(first)
+        module.second = second
+        keys = tuple(module.state_dict())
+        trainer = Mock(spec=Trainer)
+        host = cast(LightningModule, module)
+        callback = NeuronClusterMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(trainer, host)
+        inputs = torch.ones(self.batch_size, self.input_dim)
+
+        first(input=inputs)
+        second(input=inputs, return_trace=True)
+        with self.assertRaises(ValueError):
+            first(torch.ones(self.batch_size, self.input_dim + 1))
+        module.global_step = 1
+        callback.on_train_batch_end(trainer, host, None, None, 0)
+        names = {name for name, _ in module.logged_scalars}
+        self.assertIn("second/cluster/route/depth_mean", names)
+        self.assertNotIn(f"{self.CLUSTER_PATH}/cluster/route/depth_mean", names)
+
+        module.logged_scalars.clear()
+        first(input=inputs)
+        module.global_step = 2
+        callback.on_train_batch_end(trainer, host, None, None, 1)
+        names = {name for name, _ in module.logged_scalars}
+        self.assertIn(f"{self.CLUSTER_PATH}/cluster/route/depth_mean", names)
+        self.assertNotIn("second/cluster/route/depth_mean", names)
+        self.assertEqual(tuple(module.state_dict()), keys)
+        callback.on_fit_end(trainer, host)
+        self.assertNotIn("forward", first.__dict__)
+        self.assertNotIn("forward", second.__dict__)
 
     def test_wrapped_forward_returns_normal_output_tuple(self):
         cluster = self.build_cluster()

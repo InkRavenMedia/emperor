@@ -7,7 +7,6 @@ import torch
 from emperor.halting import (
     HaltingHiddenStateModeOptions,
     HaltingUsageTracker,
-    SoftHalting,
     StickBreaking,
     StickBreakingConfig,
 )
@@ -184,10 +183,7 @@ class TestHaltingEdgeContracts(unittest.TestCase):
         )
         gate_mask = torch.tensor([True, False])
 
-        masked_logits = SoftHalting._SoftHalting__mask_gate_diagnostics(
-            prepared,
-            gate_mask,
-        )
+        masked_logits = prepared.masked_gate_diagnostics(gate_mask)
 
         self.assertIsNone(masked_logits.gate_input)
         torch.testing.assert_close(
@@ -204,10 +200,7 @@ class TestHaltingEdgeContracts(unittest.TestCase):
             gate_input=torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
             gate_logits=None,
         )
-        masked_input = SoftHalting._SoftHalting__mask_gate_diagnostics(
-            input_only,
-            gate_mask,
-        )
+        masked_input = input_only.masked_gate_diagnostics(gate_mask)
 
         torch.testing.assert_close(
             masked_input.gate_input,

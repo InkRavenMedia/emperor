@@ -1,13 +1,13 @@
 """Capture halting usage without monitoring-framework concerns."""
 
-from dataclasses import dataclass
-from functools import wraps
+from collections.abc import Callable
 from itertools import chain
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor
 
+from emperor.monitoring import MonitorMethodBindings
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -258,22 +258,52 @@ class HaltingUsageTracker(Module):
         self._survival_stage = []
 
 
-@dataclass
 class _HaltingAttachment:
-    halting_model: "HaltingBase"
+    """Observe one strategy and restore its original instance or class bindings."""
+
+    def __init__(self, halting_model: "HaltingBase[Any]", tracker: HaltingUsageTracker):
+        self.halting_model = halting_model
+        self.tracker = tracker
+        self.bindings = MonitorMethodBindings(halting_model)
+
+    def install(self) -> None:
+        self.bindings.observe("update_halting_state", self.__update)
+        self.bindings.observe("finalize_weighted_accumulation", self.__finalize)
+
+    def __update(
+        self,
+        original: Callable[..., tuple["HaltingStateBase", Tensor]],
+        /,
+        previous_state: "HaltingStateBase | None",
+        *args: object,
+        **kwargs: object,
+    ) -> tuple["HaltingStateBase", Tensor]:
+        if previous_state is None:
+            self.tracker.begin_forward()
+        state, hidden = original(previous_state, *args, **kwargs)
+        self.tracker.record_step(state)
+        return state, hidden
+
+    def __finalize(
+        self,
+        original: Callable[..., tuple[Tensor, Tensor]],
+        /,
+        state: "HaltingStateBase",
+        *args: object,
+        **kwargs: object,
+    ) -> tuple[Tensor, Tensor]:
+        hidden, ponder_loss = original(state, *args, **kwargs)
+        self.tracker.record_final(ponder_loss, state)
+        return hidden, ponder_loss
 
 
 class HaltingUsageTrackerManager:
     TRACKER_MODULE_NAME = "_usage_tracker"
-    WRAPPED_METHOD_NAMES = (
-        "update_halting_state",
-        "finalize_weighted_accumulation",
-    )
 
     def __init__(self):
         self._attachments: list[_HaltingAttachment] = []
 
-    def attach(self, halting_model: "HaltingBase") -> HaltingUsageTracker:
+    def attach(self, halting_model: "HaltingBase[Any]") -> HaltingUsageTracker:
         existing_tracker = getattr(halting_model, self.TRACKER_MODULE_NAME, None)
         if existing_tracker is not None:
             return existing_tracker
@@ -285,24 +315,22 @@ class HaltingUsageTrackerManager:
         )
         tracker_device = getattr(halting_state_tensor, "device", torch.device("cpu"))
         tracker = HaltingUsageTracker().to(device=tracker_device)
+        attachment = _HaltingAttachment(halting_model, tracker)
         try:
-            self.__wrap_halting_methods(
-                halting_model,
-                tracker,
-            )
+            attachment.install()
             halting_model.add_module(self.TRACKER_MODULE_NAME, tracker)
         except Exception:
-            self.__restore_halting_methods(halting_model)
+            attachment.bindings.restore()
             raise
-        self._attachments.append(_HaltingAttachment(halting_model))
+        self._attachments.append(attachment)
         return tracker
 
     @staticmethod
-    def supports(halting_model: "HaltingBase") -> bool:
+    def supports(halting_model: "HaltingBase[Any]") -> bool:
         return type(halting_model).implements_halting_interface()
 
     @classmethod
-    def __validate_supported_interface(cls, halting_model: "HaltingBase") -> None:
+    def __validate_supported_interface(cls, halting_model: "HaltingBase[Any]") -> None:
         if cls.supports(halting_model):
             return
         strategy_type = type(halting_model)
@@ -312,43 +340,14 @@ class HaltingUsageTrackerManager:
             "finalize_weighted_accumulation"
         )
 
-    def detach(self, halting_model: "HaltingBase") -> None:
+    def detach(self, halting_model: "HaltingBase[Any]") -> None:
         attachment = next(
             (a for a in self._attachments if a.halting_model is halting_model),
             None,
         )
         if attachment is None:
             return
-        self.__restore_halting_methods(halting_model)
+        attachment.bindings.restore()
         if self.TRACKER_MODULE_NAME in halting_model._modules:
             del halting_model._modules[self.TRACKER_MODULE_NAME]
         self._attachments.remove(attachment)
-
-    def __wrap_halting_methods(
-        self,
-        halting_model: "HaltingBase",
-        tracker: HaltingUsageTracker,
-    ) -> None:
-        original_update = halting_model.update_halting_state
-        original_finalize = halting_model.finalize_weighted_accumulation
-
-        @wraps(original_update)
-        def update_halting_state(previous_state, *args, **kwargs):
-            if previous_state is None:
-                tracker.begin_forward()
-            state, hidden = original_update(previous_state, *args, **kwargs)
-            tracker.record_step(state)
-            return state, hidden
-
-        @wraps(original_finalize)
-        def finalize_weighted_accumulation(state, *args, **kwargs):
-            hidden, ponder_loss = original_finalize(state, *args, **kwargs)
-            tracker.record_final(ponder_loss, state)
-            return hidden, ponder_loss
-
-        halting_model.update_halting_state = update_halting_state
-        halting_model.finalize_weighted_accumulation = finalize_weighted_accumulation
-
-    def __restore_halting_methods(self, halting_model: "HaltingBase") -> None:
-        for method_name in self.WRAPPED_METHOD_NAMES:
-            halting_model.__dict__.pop(method_name, None)

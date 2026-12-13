@@ -11,6 +11,7 @@ from torch.multiprocessing.spawn import ProcessRaisedException
 
 from emperor.linears import LinearLayer, LinearLayerConfig, LinearMonitorCallback
 from emperor.linears._monitoring.diagnostics import _LinearDiagnostics, _TensorMoments
+from support.monitor import RecordingLightningModule
 
 
 class FakeTrainer:
@@ -385,6 +386,26 @@ class TestLinearDiagnostics(unittest.TestCase):
 
 
 class TestLinearMonitorCallback(unittest.TestCase):
+    def test_partial_registration_is_reversed_before_retry(self) -> None:
+        owner = RecordingLightningModule()
+        trainer = owner.trainer
+        config = LinearLayerConfig(input_dim=2, output_dim=2, bias_flag=True)
+        first = config.build()
+        second = config.build()
+        owner.add_module("first", first)
+        owner.add_module("second", second)
+        callback = LinearMonitorCallback()
+        original = owner.forward_hook_ids(first)
+        vars(second)["register_forward_hook"] = None
+        with self.assertRaises(TypeError):
+            callback.on_fit_start(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
+        del vars(second)["register_forward_hook"]
+        callback.on_fit_start(trainer, owner)
+        self.assertEqual(len(owner.forward_hook_ids(first)), len(original) + 1)
+        callback.on_fit_end(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
+
     def test_init_uses_safe_monitoring_defaults(self):
         callback = LinearMonitorCallback()
 
@@ -696,7 +717,9 @@ class TestLinearMonitorCallback(unittest.TestCase):
             scalars = dict(module.logged_scalars)
             self.assertAlmostEqual(scalars["linear/input/mean"].item(), 2.0, places=6)
             self.assertAlmostEqual(scalars["linear/output/mean"].item(), 4.0, places=6)
-            self.assertFalse(any(name.startswith("linear/weights/") for name in scalars))
+            self.assertFalse(
+                any(name.startswith("linear/weights/") for name in scalars)
+            )
         finally:
             callback.on_fit_end(trainer, module)
 

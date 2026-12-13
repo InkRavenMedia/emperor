@@ -370,7 +370,12 @@ class _ObservationObserver(Callback):
         batch: object,
         batch_idx: int,
     ) -> None:
-        self.counts.append(len(self.monitor._observations))
+        self.counts.append(
+            sum(
+                capture.active is not None
+                for capture in vars(self.monitor)["_captures"]
+            )
+        )
 
 
 class _UtilizationObserver(Callback):
@@ -577,8 +582,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
                 original_affine,
             )
         )
-        self.assertEqual(monitor._wrapped_methods, [])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
         self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -642,8 +646,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
             ],
             [0, 2],
         )
-        self.assertEqual(monitor._wrapped_methods, [])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
         self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -803,8 +806,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
             atol=0.0,
         )
         self.assertNotIn("parametric/router/bias_entropy", logged)
-        self.assertEqual(monitor._wrapped_methods, [])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
         self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -873,8 +875,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
             "parametric/mixture/heatmap/weight_utilization",
             tags["images"],
         )
-        self.assertEqual(monitor._wrapped_methods, [])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
         self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -1039,8 +1040,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
                 original_affine,
             )
         )
-        self.assertEqual(monitor._wrapped_methods, [])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
         self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -1089,8 +1089,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
             )
         )
         for monitor in monitors:
-            self.assertEqual(monitor._wrapped_methods, [])
-            self.assertEqual(monitor._observations, {})
+            self.assertEqual(vars(monitor)["_captures"], [])
             self.assertEqual(monitor._utilization_histories, {})
 
     @pytest.mark.training
@@ -1114,7 +1113,7 @@ class ParametricMonitorLifecycleTests(unittest.TestCase):
             ],
         )
         self.assertEqual(observer.counts, [0])
-        self.assertEqual(monitor._observations, {})
+        self.assertEqual(vars(monitor)["_captures"], [])
 
 
 if __name__ == "__main__":

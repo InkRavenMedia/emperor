@@ -1,5 +1,6 @@
 import math
 import unittest
+from contextvars import Context
 from types import SimpleNamespace
 
 import torch
@@ -10,9 +11,13 @@ from emperor.parametric import (
     ParametricLayerMonitorCallback,
     VectorWeightsMixtureConfig,
 )
+from emperor.parametric._capture import (
+    ParametricLayerCapture,
+    ParametricObservation,
+    RouterSample,
+)
 from emperor.parametric._monitoring import (
     _ParametricDiagnostics,
-    _ParametricObservation,
     _ParametricTrackingContext,
 )
 from unit.test_parametric_behavioral_contracts import (
@@ -21,7 +26,7 @@ from unit.test_parametric_behavioral_contracts import (
 )
 
 
-class _MalformedObservedModule(torch.nn.Module):
+class _UnroutedModule(torch.nn.Module):
     def _generate_parameters(self, *args: object, **kwargs: object) -> str:
         return "malformed generated parameters"
 
@@ -32,6 +37,8 @@ class _MalformedObservedModule(torch.nn.Module):
     ) -> str:
         return "malformed affine output"
 
+
+class _MalformedObservedModule(_UnroutedModule):
     def _sample_weight_probabilities_and_indices(
         self,
         *args: object,
@@ -56,6 +63,10 @@ class _RecordingLightningModule(LightningModule):
 
 
 class ParametricMonitorMutationContractTests(unittest.TestCase):
+    @staticmethod
+    def _sample_every_call() -> bool:
+        return True
+
     def test_constructor_defaults_and_validation_messages_are_exact(self) -> None:
         callback = ParametricLayerMonitorCallback()
 
@@ -238,56 +249,52 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
         )
 
     def test_malformed_wrapper_outputs_are_ignored_and_restored(self) -> None:
-        callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
         observed = _MalformedObservedModule()
-        observation = _ParametricObservation()
-        callback._observations[id(observed)] = observation
-        callback._ParametricLayerMonitorCallback__record_generated_parameters(
-            observation,
-            (object(), object(), object(), object()),
+        capture = ParametricLayerCapture(
+            observed, should_sample=self._sample_every_call, emit=self.fail
         )
+        capture.install()
+        self.addCleanup(capture.bindings.restore)
+        with capture.observe() as observation:
+            assert observation is not None
+            observation.record_generated_parameters(
+                (object(), object(), object(), object())
+            )
+            self.assertEqual(
+                observed._generate_parameters(),
+                "malformed generated parameters",
+            )
+            self.assertEqual(
+                observed._compute_affine_transformation_callback(
+                    None,
+                    None,
+                    object(),
+                ),
+                "malformed affine output",
+            )
+            self.assertEqual(
+                observed._sample_weight_probabilities_and_indices(),
+                "malformed router sample",
+            )
+            self.assertEqual(observation, ParametricObservation())
 
-        callback._ParametricLayerMonitorCallback__wrap_generate_parameters(observed)
-        callback._ParametricLayerMonitorCallback__wrap_affine_callback(observed)
-        callback._ParametricLayerMonitorCallback__wrap_sampling_method(
-            observed,
-            "_sample_weight_probabilities_and_indices",
-            "weight",
-        )
-
-        self.assertEqual(
-            observed._generate_parameters(),
-            "malformed generated parameters",
-        )
-        self.assertEqual(
-            observed._compute_affine_transformation_callback(
-                None,
-                None,
-                object(),
-            ),
-            "malformed affine output",
-        )
-        self.assertEqual(
-            observed._sample_weight_probabilities_and_indices(),
-            "malformed router sample",
-        )
-        self.assertEqual(observation, _ParametricObservation())
-
-        callback._ParametricLayerMonitorCallback__cleanup()
-
-        self.assertEqual(callback._wrapped_methods, [])
-        self.assertEqual(callback._observations, {})
+        capture.bindings.restore()
+        self.assertEqual(capture.bindings.names, ())
+        self.assertIsNone(capture.active)
+        self.assertNotIn("_generate_parameters", vars(observed))
+        self.assertNotIn("_sample_weight_probabilities_and_indices", vars(observed))
 
     def test_real_wrappers_forward_keyword_and_mixed_affine_calls(self) -> None:
-        callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
         layer = ParametricLayer(_parametric_config())
-        observation = _ParametricObservation()
-        callback._observations[id(layer)] = observation
-        callback._ParametricLayerMonitorCallback__wrap_generate_parameters(layer)
-        callback._ParametricLayerMonitorCallback__wrap_affine_callback(layer)
+        capture = ParametricLayerCapture(
+            layer, should_sample=self._sample_every_call, emit=self.fail
+        )
+        capture.install()
+        self.addCleanup(capture.bindings.restore)
         inputs = torch.tensor([[1.0, 2.0], [-1.0, 3.0]])
 
-        try:
+        with capture.observe() as observation:
+            assert observation is not None
             generated = layer._generate_parameters(
                 input=inputs,
                 skip_mask=None,
@@ -318,8 +325,7 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
             )
             torch.testing.assert_close(observation.affine_input, inputs)
             torch.testing.assert_close(observation.affine_output, mixed_output)
-        finally:
-            callback._ParametricLayerMonitorCallback__cleanup()
+        self.assertIsNone(capture.active)
 
     def test_partial_affine_observation_emits_no_metrics(self) -> None:
         callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
@@ -328,7 +334,7 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
             pl_module=module,
             module_name="partial",
             parametric_layer=torch.nn.Module(),
-            observation=_ParametricObservation(
+            observation=ParametricObservation(
                 affine_input=torch.ones(2, 2),
                 affine_output=None,
             ),
@@ -349,13 +355,51 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
         self.assertEqual(module.logged_names, [])
 
     def test_missing_sampling_methods_install_no_wrappers(self) -> None:
-        callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
-
-        callback._ParametricLayerMonitorCallback__wrap_sampling_methods(
-            torch.nn.Module()
+        layer = _UnroutedModule()
+        capture = ParametricLayerCapture(
+            layer, should_sample=self._sample_every_call, emit=self.fail
+        )
+        capture.install()
+        self.addCleanup(capture.bindings.restore)
+        self.assertEqual(
+            capture.bindings.names,
+            (
+                "forward",
+                "_generate_parameters",
+                "_compute_affine_transformation_callback",
+            ),
         )
 
-        self.assertEqual(callback._wrapped_methods, [])
+    def test_failed_install_restores_original_bindings(self) -> None:
+        layer = torch.nn.Module()
+        capture = ParametricLayerCapture(
+            layer, should_sample=self._sample_every_call, emit=self.fail
+        )
+        with self.assertRaisesRegex(AttributeError, "_generate_parameters"):
+            capture.install()
+        self.assertEqual(capture.bindings.names, ())
+        self.assertNotIn("forward", vars(layer))
+
+    def test_nested_and_skipped_calls_cannot_leak_observations(self) -> None:
+        capture = ParametricLayerCapture(
+            torch.nn.Module(),
+            should_sample=iter([True, False, True]).__next__,
+            emit=self.fail,
+        )
+        with capture.observe() as outer:
+            self.assertIsNotNone(outer)
+            self.assertIsNone(Context().run(getattr, capture, "active"))
+            with capture.observe() as skipped:
+                self.assertIsNone(skipped)
+                self.assertIsNone(capture.active)
+            self.assertIs(capture.active, outer)
+            with self.assertRaisesRegex(RuntimeError, "inner"):
+                with capture.observe() as inner:
+                    self.assertIsNot(inner, outer)
+                    self.assertIs(capture.active, inner)
+                    raise RuntimeError("inner")
+            self.assertIs(capture.active, outer)
+        self.assertIsNone(capture.active)
 
     def test_missing_bias_mixture_reports_zero_experts(self) -> None:
         layer = ParametricLayer(_parametric_config(bias_config=None))
@@ -368,13 +412,13 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
         self.assertEqual(num_experts(layer, "bias"), 0)
 
     def test_router_sample_parser_preserves_only_tensor_fields(self) -> None:
-        parse = ParametricLayerMonitorCallback._ParametricLayerMonitorCallback__parse_router_sample
+        parse = RouterSample.from_output
 
         self.assertIsNone(parse("not a four-item tuple"))
         self.assertIsNone(parse([object(), object(), object(), object()]))
         sample = parse((object(), object(), None, object()))
 
-        self.assertIsNotNone(sample)
+        assert sample is not None
         self.assertIsNone(sample.probabilities)
         self.assertIsNone(sample.indices)
         self.assertIsNone(sample.auxiliary_loss)
@@ -382,18 +426,17 @@ class ParametricMonitorMutationContractTests(unittest.TestCase):
     def test_generated_parameter_recorder_rejects_non_tuple_sequences(
         self,
     ) -> None:
-        observation = _ParametricObservation()
+        observation = ParametricObservation()
 
-        ParametricLayerMonitorCallback._ParametricLayerMonitorCallback__record_generated_parameters(
-            observation,
+        observation.record_generated_parameters(
             [torch.ones(1), torch.ones(1), torch.ones(1), torch.ones(())],
         )
 
-        self.assertEqual(observation, _ParametricObservation())
+        self.assertEqual(observation, ParametricObservation())
 
     def test_empty_observation_emits_nothing_and_keeps_histories_empty(self) -> None:
         callback = ParametricLayerMonitorCallback(log_every_n_steps=1)
-        observation = _ParametricObservation()
+        observation = ParametricObservation()
         context = _ParametricTrackingContext(
             pl_module=LightningModule(),
             module_name="empty",

@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import wraps
+from functools import partial
+
+from emperor.monitoring import MonitorMethodBindings
 
 
 @dataclass(frozen=True)
@@ -25,20 +27,10 @@ class _AttentionMethodProbe:
                 "attention monitoring."
             )
 
-        local_attributes = vars(owner)
-        self.owner = owner
-        self.method_name = method_name
-        self._original_method = original_method
-        self._had_local_attribute = method_name in local_attributes
-        self._original_local_attribute = local_attributes.get(method_name)
         self._observers: dict[int, AttentionMethodObserver] = {}
         self._next_observer_id = 0
-
-        @wraps(original_method)
-        def observed_method(*args: object, **kwargs: object) -> object:
-            return self.__call_original_and_notify_observers(*args, **kwargs)
-
-        setattr(owner, method_name, observed_method)
+        self._bindings = MonitorMethodBindings(owner)
+        self._bindings.observe(method_name, self.__observe)
 
     @property
     def observer_count(self) -> int:
@@ -50,21 +42,16 @@ class _AttentionMethodProbe:
         self._observers[observer_id] = observer
         return observer_id
 
-    def remove_observer(self, observer_id: int) -> None:
-        self._observers.pop(observer_id, None)
+    def remove_observer(self, observer_id: int) -> bool:
+        return self._observers.pop(observer_id, None) is not None
 
     def restore_original_method(self) -> None:
-        if self._had_local_attribute:
-            setattr(
-                self.owner,
-                self.method_name,
-                self._original_local_attribute,
-            )
-            return
-        delattr(self.owner, self.method_name)
+        self._bindings.restore()
 
-    def __call_original_and_notify_observers(
+    def __observe(
         self,
+        original: Callable[..., object],
+        /,
         *args: object,
         **kwargs: object,
     ) -> object:
@@ -72,7 +59,7 @@ class _AttentionMethodProbe:
         try:
             for observer in tuple(self._observers.values()):
                 observer_calls.append((observer, observer.before_call(args, kwargs)))
-            result = self._original_method(*args, **kwargs)
+            result = original(*args, **kwargs)
             for observer, call in observer_calls:
                 if observer.after_call is not None:
                     observer.after_call(call, result)
@@ -104,21 +91,18 @@ class AttentionMethodInstrumentation:
         if probe is None:
             probe = _AttentionMethodProbe(owner, method_name)
             self._probes[probe_key] = probe
-        # A live probe strongly references its owner, so Python cannot reuse
-        # that owner's identity for a different object until the probe is gone.
+        # The bindings retain the owner until the last observer unsubscribes.
 
         observer_id = probe.add_observer(observer)
-        removed = False
+        return partial(self.__unsubscribe, probe_key, probe, observer_id)
 
-        def remove_subscription() -> None:
-            nonlocal removed
-            if removed:
-                return
-            removed = True
-            probe.remove_observer(observer_id)
-            if probe.observer_count > 0:
-                return
-            probe.restore_original_method()
-            self._probes.pop(probe_key, None)
-
-        return remove_subscription
+    def __unsubscribe(
+        self,
+        probe_key: tuple[int, str],
+        probe: _AttentionMethodProbe,
+        observer_id: int,
+    ) -> None:
+        if not probe.remove_observer(observer_id) or probe.observer_count > 0:
+            return
+        probe.restore_original_method()
+        self._probes.pop(probe_key)

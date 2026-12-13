@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from operator import attrgetter
 from typing import cast
 
 import torch
@@ -51,7 +52,7 @@ class _ClassifierValidationExamples:
                 )
             )
         self._examples.sort(
-            key=lambda item: item.confidence,
+            key=attrgetter("confidence"),
             reverse=True,
         )
         del self._examples[self._limit :]

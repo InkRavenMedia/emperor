@@ -61,11 +61,7 @@ def test_padding_positions_are_removed_even_when_padded_bias_outputs_are_nonzero
 
 
 def test_shared_configuration_is_validated_independently_per_execution_owner():
-    from emperor._validation import (
-        _adaptive_grouping_configs,
-        _validate_adaptive_sequence_input,
-        _validate_grouped_row_preservation,
-    )
+    from emperor._validation import AdaptiveGroupingTraversal
     from emperor.experts import SparseTopKMixtureOfExpertsConfig
     from support.adaptive_grouping_variants import variable_chunk_stack
 
@@ -75,19 +71,19 @@ def test_shared_configuration_is_validated_independently_per_execution_owner():
     )
     graph = {"expert": expert, "direct": shared}
     graph["cycle"] = graph
-    all_paths = tuple(_adaptive_grouping_configs(graph, root="root"))
+    all_paths = tuple(AdaptiveGroupingTraversal(graph, root="root").configs())
     direct_paths = tuple(
-        _adaptive_grouping_configs(graph, root="root", direct_only=True)
+        AdaptiveGroupingTraversal(graph, root="root").configs(direct_only=True)
     )
     assert len(all_paths) == 2 and len(direct_paths) == 1
     assert "['direct']" in direct_paths[0][0]
-    _validate_grouped_row_preservation(expert, root="expert")
+    AdaptiveGroupingTraversal(expert, root="expert").validate_row_preservation()
     with pytest.raises(ValueError, match="unreduced"):
-        _validate_grouped_row_preservation(graph, root="root")
+        AdaptiveGroupingTraversal(graph, root="root").validate_row_preservation()
     # Only the direct occurrence consumes the physical sequence layout.
     with pytest.raises(ValueError, match="ROWS"):
-        _validate_adaptive_sequence_input(
-            graph, root="root", sequence_length=7, input_order="BATCH_FIRST"
+        AdaptiveGroupingTraversal(graph, root="root").validate_sequence_input(
+            sequence_length=7, input_order="BATCH_FIRST"
         )
 
 

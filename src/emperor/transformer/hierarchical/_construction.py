@@ -22,8 +22,8 @@ from emperor.embedding.hierarchical import (
 from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
 from emperor.transformer import TransformerDecoderLayerConfig
 from emperor.transformer._topology import (
-    transformer_layers,
-    validate_attention_geometry,
+    TransformerStackView,
+    TransformerTopologyValidator,
 )
 
 from ._config import HierarchicalLanguageModelConfig
@@ -55,16 +55,9 @@ class ResolvedHierarchy:
     dropout: float
 
 
-def _config_items(config: object, path: str) -> Iterator[tuple[str, ConfigBase]]:
-    if isinstance(config, ConfigBase):
-        yield path, config
-        for field in fields(config):
-            yield from _config_items(
-                getattr(config, field.name), f"{path}.{field.name}"
-            )
-
-
 class HierarchicalConstructionValidator:
+    TOPOLOGY_VALIDATOR = TransformerTopologyValidator
+
     @staticmethod
     def validate_config_types(cfg: object, overrides: object) -> None:
         if not isinstance(cfg, HierarchicalLanguageModelConfig):
@@ -156,7 +149,7 @@ class HierarchicalConstructionValidator:
             cls._dimension(stack, dimension, context_dim, "backbone_config")
         batch_bounds: list[int] = []
         all_rotary = True
-        for layer in transformer_layers(stack):
+        for layer in TransformerStackView(stack).layers():
             if not isinstance(layer, TransformerDecoderLayerConfig):
                 raise ValueError("backbone_config requires causal self-attention")
             if layer.cross_attention_config is not None:
@@ -205,7 +198,7 @@ class HierarchicalConstructionValidator:
             )
             if limit < length:
                 raise ValueError(f"{path}.{dimension} must cover sequence_length")
-        validate_attention_geometry(attention)
+        cls.TOPOLOGY_VALIDATOR.validate_attention_geometry(attention)
         return batch_size
 
     @classmethod
@@ -250,9 +243,20 @@ class HierarchicalConstructionValidator:
         cls._dimension(config, "output_dim", context_dim, path)
         return config
 
-    @staticmethod
-    def _validate_independence(cfg: HierarchicalLanguageModelConfig) -> None:
-        for path, child in _config_items(cfg, "hierarchical"):
+    @classmethod
+    def __config_items(
+        cls, config: object, path: str
+    ) -> Iterator[tuple[str, ConfigBase]]:
+        if isinstance(config, ConfigBase):
+            yield path, config
+            for field in fields(config):
+                yield from cls.__config_items(
+                    getattr(config, field.name), f"{path}.{field.name}"
+                )
+
+    @classmethod
+    def _validate_independence(cls, cfg: HierarchicalLanguageModelConfig) -> None:
+        for path, child in cls.__config_items(cfg, "hierarchical"):
             for name in (
                 "memory_config",
                 "shared_memory_config",

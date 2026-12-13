@@ -7,7 +7,7 @@ from torch import Tensor, nn
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, OUTPUT_SYMBOLS
 from emperor.layers import LayerState
-from emperor.nn import Module, grouped_forward_calls
+from emperor.nn import ForwardSchedule, Module
 
 from ._config import HierarchicalByteDecoderConfig
 from ._generation import HierarchicalByteGenerator
@@ -163,7 +163,7 @@ class HierarchicalByteDecoder(Module):
             flat_token_count, byte_prefix_ids.shape[-1]
         )
         packed_shape = (total_positions, self.cfg.byte_embedding_dim)
-        with grouped_forward_calls() as group_schedule:
+        with ForwardSchedule.grouped_calls() as group_schedule:
             for byte_length in selected_byte_lengths.unique().tolist():
                 with group_schedule():
                     compact_indices = (

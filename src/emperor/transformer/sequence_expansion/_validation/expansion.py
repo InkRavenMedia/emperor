@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
-from emperor._validation import _configuration_visits
+from emperor._validation import ConfigurationVisit
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class SequenceExpansionValidator:
     @staticmethod
     def validate_fixed_token_output(config: ConfigBase, operation: str) -> None:
-        for visit in _configuration_visits(config, operation):
+        for visit in ConfigurationVisit.walk(config, operation):
             if getattr(visit.config, "sequence_expansion_config", None) is not None:
                 raise ValueError(
                     f"{operation} requires unchanged token positions and sequence "

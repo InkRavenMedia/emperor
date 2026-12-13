@@ -4,8 +4,6 @@ from torch import Tensor
 
 from emperor.layers._state import (
     LayerState,
-    accumulate_auxiliary_loss,
-    reduce_auxiliary_loss,
 )
 from emperor.nn import Module
 
@@ -24,11 +22,14 @@ class LayerModuleBase(Module):
         return Layer.run_model_on_sequence_rows(self, hidden)
 
     def _reduce_auxiliary_loss(self, loss: Tensor) -> Tensor:
-        return reduce_auxiliary_loss(loss)
+        """Allow layer variants to override the default per-module reduction."""
+        return LayerState.reduce_auxiliary_loss(loss)
 
     def _accumulate_auxiliary_loss(
         self,
         loss: Tensor | None,
         auxiliary_loss: Tensor,
     ) -> Tensor:
-        return accumulate_auxiliary_loss(loss, auxiliary_loss)
+        if loss is None:
+            return auxiliary_loss
+        return loss + auxiliary_loss

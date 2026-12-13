@@ -6,13 +6,9 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from emperor.neuron._cluster.routing.sequence_beams import route_sequence_beams
-from emperor.neuron._cluster.routing.sequence_learned import route_learned_sequence
-from emperor.neuron._cluster.routing.sequence_tokens import (
-    SequenceTokens,
-    read_sequence_history,
-    validate_sequence_masks,
-)
+from emperor.neuron._cluster.routing.sequence_beams import SequenceBeams
+from emperor.neuron._cluster.routing.sequence_learned import LearnedSequence
+from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 from emperor.neuron._cluster.routing.sequence_visits import SequenceVisits
 from emperor.neuron._options import NeuronSequenceRoutingOptions
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
@@ -57,15 +53,15 @@ class SequenceRouting:
             self.__validate_decoder(state)
             return self.__sequential(state, return_trace, context)
 
-        validate_sequence_masks(
+        SequenceTokens.validate_masks(
             state.hidden, state.key_padding_mask, state.attention_mask
         )
         if self.owner.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
             return self.__sequential(state, return_trace, context)
         visits = SequenceVisits(self.owner, self.routing, context)
         if self.owner.beam_width > 1:
-            return route_sequence_beams(visits, state), []
-        return route_learned_sequence(visits, state, return_trace)
+            return SequenceBeams.route(visits, state), []
+        return LearnedSequence.route(visits, state, return_trace)
 
     def __validate_decoder(self, state: TransformerDecoderLayerState) -> None:
         neuron = self.owner.neuron_config
@@ -81,7 +77,7 @@ class SequenceRouting:
                 "Decoder cluster routing requires fixed sequential visits with "
                 "whole-sequence compression, residuals and axon memory disabled."
             )
-        validate_sequence_masks(
+        SequenceTokens.validate_masks(
             state.hidden, state.target_key_padding_mask, state.target_attention_mask
         )
 
@@ -110,7 +106,7 @@ class SequenceRouting:
             neuron = self.owner.cluster[name]
             state = neuron(state)
             if history and isinstance(state, TransformerEncoderLayerState):
-                state = read_sequence_history(neuron, state, history)
+                state = SequenceTokens.read_history(neuron, state, history)
                 history.append(
                     SequenceTokens.from_state(
                         state, preserve_positions=self.owner.sequence_preserve_positions

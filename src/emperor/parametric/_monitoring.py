@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from functools import partial
+from typing import TYPE_CHECKING, cast
 
 import torch
 from lightning.pytorch.callbacks import Callback
@@ -11,6 +12,11 @@ from emperor.monitoring import (
     MonitorEmissionPolicy,
     MonitorTensorHistory,
 )
+from emperor.parametric._capture import (
+    ParametricLayerCapture,
+    ParametricObservation,
+    ParametricSlot,
+)
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -18,53 +24,12 @@ if TYPE_CHECKING:
     from torch.nn import Module
 
 
-ParametricSlot = Literal["weight", "bias"]
-
-
-@dataclass(frozen=True)
-class _MethodReplacement:
-    owner: object
-    method_name: str
-    original_method: Callable[..., object]
-
-    def restore(self) -> None:
-        setattr(self.owner, self.method_name, self.original_method)
-
-
-@dataclass(frozen=True)
-class _RouterSample:
-    probabilities: Tensor | None
-    indices: Tensor | None
-    auxiliary_loss: Tensor | None
-
-
-@dataclass
-class _ParametricObservation:
-    generated_weights: Tensor | None = None
-    generated_bias: Tensor | None = None
-    skip_mask: Tensor | None = None
-    auxiliary_loss: Tensor | None = None
-    affine_input: Tensor | None = None
-    affine_output: Tensor | None = None
-    weight_sample: _RouterSample | None = None
-    bias_sample: _RouterSample | None = None
-
-    def set_sample(self, slot: ParametricSlot, sample: _RouterSample) -> None:
-        if slot == "weight":
-            self.weight_sample = sample
-        else:
-            self.bias_sample = sample
-
-    def sample_for(self, slot: ParametricSlot) -> _RouterSample | None:
-        return self.weight_sample if slot == "weight" else self.bias_sample
-
-
 @dataclass(frozen=True)
 class _ParametricTrackingContext:
     pl_module: LightningModule
     module_name: str
     parametric_layer: Module
-    observation: _ParametricObservation
+    observation: ParametricObservation
     weight_utilization: Tensor | None
     bias_utilization: Tensor | None
     experiment: object | None
@@ -174,8 +139,7 @@ class ParametricLayerMonitorCallback(Callback):
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_slot_scalars = log_per_slot_scalars
-        self._wrapped_methods: list[_MethodReplacement] = []
-        self._observations: dict[int, _ParametricObservation] = {}
+        self._captures: list[ParametricLayerCapture] = []
         self._utilization_histories: dict[
             tuple[str, ParametricSlot],
             MonitorTensorHistory,
@@ -197,17 +161,31 @@ class ParametricLayerMonitorCallback(Callback):
 
         self.__validate_single_monitor(trainer)
         self.__cleanup()
-        for module_name, parametric_layer in pl_module.named_modules():
-            if not isinstance(parametric_layer, ParametricLayer):
-                continue
-            for slot in ("weight", "bias"):
-                self._utilization_histories[(module_name, slot)] = MonitorTensorHistory(
-                    self.history_size
-                )
-            self.__wrap_forward(module_name, parametric_layer, pl_module)
-            self.__wrap_generate_parameters(parametric_layer)
-            self.__wrap_affine_callback(parametric_layer)
-            self.__wrap_sampling_methods(parametric_layer)
+        try:
+            for module_name, layer in cast(
+                "Iterator[tuple[str, Module]]", pl_module.named_modules()
+            ):
+                if isinstance(layer, ParametricLayer):
+                    self.__attach_layer(pl_module, module_name, layer)
+        except Exception:
+            self.__cleanup()
+            raise
+
+    def __attach_layer(
+        self, pl_module: LightningModule, module_name: str, layer: Module
+    ) -> None:
+        slots: tuple[ParametricSlot, ...] = ("weight", "bias")
+        for slot in slots:
+            self._utilization_histories[(module_name, slot)] = MonitorTensorHistory(
+                self.history_size
+            )
+        capture = ParametricLayerCapture(
+            layer,
+            should_sample=partial(self.__should_sample, pl_module),
+            emit=partial(self.__emit_observation, pl_module, module_name, layer),
+        )
+        capture.install()
+        self._captures.append(capture)
 
     @staticmethod
     def __validate_single_monitor(trainer: Trainer) -> None:
@@ -220,174 +198,6 @@ class ParametricLayerMonitorCallback(Callback):
                 "Only one ParametricLayerMonitorCallback may be configured per Trainer."
             )
 
-    def __wrap_forward(
-        self,
-        module_name: str,
-        parametric_layer: Module,
-        pl_module: LightningModule,
-    ) -> None:
-        original_forward = parametric_layer.forward
-
-        def monitored_forward(*args: object, **kwargs: object) -> object:
-            parametric_layer_id = id(parametric_layer)
-            if not self.__should_sample(pl_module):
-                self._observations.pop(parametric_layer_id, None)
-                return original_forward(*args, **kwargs)
-            parametric_observation = _ParametricObservation()
-            self._observations[parametric_layer_id] = parametric_observation
-            try:
-                forward_output = original_forward(*args, **kwargs)
-                self.__emit_observation(
-                    pl_module,
-                    module_name,
-                    parametric_layer,
-                    parametric_observation,
-                )
-                return forward_output
-            finally:
-                self._observations.pop(parametric_layer_id, None)
-
-        self.__install_method_wrapper(
-            parametric_layer,
-            "forward",
-            original_forward,
-            monitored_forward,
-        )
-
-    def __wrap_generate_parameters(self, parametric_layer: Module) -> None:
-        original_generate_parameters = parametric_layer._generate_parameters
-
-        def monitored_generate_parameters(
-            *args: object,
-            **kwargs: object,
-        ) -> object:
-            generated_parameter_output = original_generate_parameters(*args, **kwargs)
-            parametric_observation = self._observations.get(id(parametric_layer))
-            if parametric_observation is not None:
-                self.__record_generated_parameters(
-                    parametric_observation,
-                    generated_parameter_output,
-                )
-            return generated_parameter_output
-
-        self.__install_method_wrapper(
-            parametric_layer,
-            "_generate_parameters",
-            original_generate_parameters,
-            monitored_generate_parameters,
-        )
-
-    @staticmethod
-    def __record_generated_parameters(
-        observation: _ParametricObservation,
-        output: object,
-    ) -> None:
-        if not isinstance(output, tuple) or len(output) != 4:
-            return
-        generated_weights, generated_bias, skip_mask, auxiliary_loss = output
-        if torch.is_tensor(generated_weights):
-            observation.generated_weights = generated_weights.detach()
-        if torch.is_tensor(generated_bias):
-            observation.generated_bias = generated_bias.detach()
-        if torch.is_tensor(skip_mask):
-            observation.skip_mask = skip_mask.detach()
-        if torch.is_tensor(auxiliary_loss):
-            observation.auxiliary_loss = auxiliary_loss.detach()
-
-    def __wrap_affine_callback(self, parametric_layer: Module) -> None:
-        affine_callback_method_name = "_compute_affine_transformation_callback"
-        original_affine_callback = getattr(
-            parametric_layer,
-            affine_callback_method_name,
-        )
-
-        def monitored_affine_callback(
-            *args: object,
-            **kwargs: object,
-        ) -> object:
-            affine_output = original_affine_callback(*args, **kwargs)
-            parametric_observation = self._observations.get(id(parametric_layer))
-            if parametric_observation is not None:
-                affine_input = args[2] if len(args) > 2 else kwargs.get("input")
-                if torch.is_tensor(affine_input):
-                    parametric_observation.affine_input = affine_input.detach()
-                if torch.is_tensor(affine_output):
-                    parametric_observation.affine_output = affine_output.detach()
-            return affine_output
-
-        self.__install_method_wrapper(
-            parametric_layer,
-            affine_callback_method_name,
-            original_affine_callback,
-            monitored_affine_callback,
-        )
-
-    def __wrap_sampling_methods(self, parametric_layer: Module) -> None:
-        sampling_methods: tuple[tuple[str, ParametricSlot], ...] = (
-            ("_sample_weight_probabilities_and_indices", "weight"),
-            ("_sample_bias_probabilities_and_indices", "bias"),
-        )
-        for method_name, slot in sampling_methods:
-            if hasattr(parametric_layer, method_name):
-                self.__wrap_sampling_method(parametric_layer, method_name, slot)
-
-    def __wrap_sampling_method(
-        self,
-        parametric_layer: Module,
-        method_name: str,
-        slot: ParametricSlot,
-    ) -> None:
-        original_sampling_method = getattr(parametric_layer, method_name)
-
-        def monitored_sampling_method(
-            *args: object,
-            **kwargs: object,
-        ) -> object:
-            sampling_output = original_sampling_method(*args, **kwargs)
-            parametric_observation = self._observations.get(id(parametric_layer))
-            if parametric_observation is not None:
-                router_sample = self.__parse_router_sample(sampling_output)
-                if router_sample is not None:
-                    parametric_observation.set_sample(slot, router_sample)
-            return sampling_output
-
-        self.__install_method_wrapper(
-            parametric_layer,
-            method_name,
-            original_sampling_method,
-            monitored_sampling_method,
-        )
-
-    @staticmethod
-    def __parse_router_sample(output: object) -> _RouterSample | None:
-        if not isinstance(output, tuple) or len(output) != 4:
-            return None
-        probabilities, indices, _skip_mask, auxiliary_loss = output
-        detached_probabilities = (
-            probabilities.detach() if torch.is_tensor(probabilities) else None
-        )
-        detached_expert_indices = indices.detach() if torch.is_tensor(indices) else None
-        detached_auxiliary_loss = (
-            auxiliary_loss.detach() if torch.is_tensor(auxiliary_loss) else None
-        )
-        return _RouterSample(
-            probabilities=detached_probabilities,
-            indices=detached_expert_indices,
-            auxiliary_loss=detached_auxiliary_loss,
-        )
-
-    def __install_method_wrapper(
-        self,
-        owner: object,
-        method_name: str,
-        original_method: Callable[..., object],
-        wrapper: Callable[..., object],
-    ) -> None:
-        setattr(owner, method_name, wrapper)
-        self._wrapped_methods.append(
-            _MethodReplacement(owner, method_name, original_method)
-        )
-
     def __should_sample(self, pl_module: LightningModule) -> bool:
         global_step = getattr(pl_module, "global_step", 0)
         return global_step % self.log_every_n_steps == 0
@@ -397,7 +207,7 @@ class ParametricLayerMonitorCallback(Callback):
         pl_module: LightningModule,
         module_name: str,
         parametric_layer: Module,
-        observation: _ParametricObservation,
+        observation: ParametricObservation,
     ) -> None:
         weight_expert_utilization = self.__calculate_utilization(
             parametric_layer,
@@ -473,7 +283,7 @@ class ParametricLayerMonitorCallback(Callback):
 
     @staticmethod
     def __parameter_values(
-        observation: _ParametricObservation,
+        observation: ParametricObservation,
         slot: ParametricSlot,
     ) -> Tensor | None:
         return (
@@ -665,7 +475,7 @@ class ParametricLayerMonitorCallback(Callback):
     @staticmethod
     def __calculate_utilization(
         parametric_layer: Module,
-        observation: _ParametricObservation,
+        observation: ParametricObservation,
         slot: ParametricSlot,
     ) -> Tensor | None:
         router_sample = observation.sample_for(slot)
@@ -818,9 +628,8 @@ class ParametricLayerMonitorCallback(Callback):
         self.__cleanup()
 
     def __cleanup(self) -> None:
-        for method_replacement in reversed(self._wrapped_methods):
-            method_replacement.restore()
-        self._wrapped_methods.clear()
-        self._observations.clear()
+        for capture in reversed(self._captures):
+            capture.bindings.restore()
+        self._captures.clear()
         self._utilization_histories.clear()
         self._emission_policy.clear()

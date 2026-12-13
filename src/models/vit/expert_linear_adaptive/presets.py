@@ -11,8 +11,10 @@ from emperor.datasets.image.classification import (
 from emperor.embedding.absolute import (
     ImageSinusoidalPositionalEmbeddingConfig,
 )
-from emperor.experiments import ExperimentTask
-from emperor.experiments._tasks import IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS
+from emperor.experiments import (
+    IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
+    ExperimentTask,
+)
 from emperor.experiments.classifier import (
     MIXED_IMAGE_HEAD_FIELDS,
     RECONSTRUCTION_HEAD_FIELDS,

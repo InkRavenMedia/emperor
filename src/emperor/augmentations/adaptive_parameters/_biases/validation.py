@@ -5,7 +5,6 @@ from torch.types import Tensor
 from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
-    unsupported_config_fields,
 )
 
 if TYPE_CHECKING:
@@ -59,9 +58,9 @@ class MatrixBiasMixtureValidator(DynamicBiasValidator):
         cls.validate_decay_parameters(cfg)
         cls.validate_generator_stack(cfg.model_config)
 
-    @staticmethod
-    def validate_config_fields(cfg) -> None:
-        unsupported = unsupported_config_fields(cfg)
+    @classmethod
+    def validate_config_fields(cls, cfg) -> None:
+        unsupported = cls.unsupported_config_fields(cfg)
         if unsupported & {"top_k", "sampler_config"}:
             raise ValueError(
                 "Legacy MatrixBiasMixture options top_k and sampler_config are "

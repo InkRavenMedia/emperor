@@ -12,7 +12,7 @@ from emperor.embedding.hierarchical.decoder import (
     HierarchicalByteDecoderOutput,
 )
 from emperor.layers import LayerNormalizationDelegate, LayerState
-from emperor.nn import Module, freeze_forward_schedules, grouped_forward_calls
+from emperor.nn import ForwardSchedule, Module
 from emperor.transformer import TransformerDecoderLayerState
 
 from ._batch import HierarchicalLanguageModelBatch, TokenExample
@@ -199,7 +199,7 @@ class HierarchicalLanguageModel(Module):
     ) -> LayerState:
         valid_token_count = sum(length * len(indices) for length, indices in groups)
         conditioning_features = torch.zeros_like(token_features)
-        with grouped_forward_calls() as group_schedule:
+        with ForwardSchedule.grouped_calls() as group_schedule:
             for sequence_length, row_indices in groups:
                 with group_schedule():
                     if not sequence_length:
@@ -288,7 +288,7 @@ class HierarchicalLanguageModel(Module):
         training_states = [(child, child.training) for child in self.modules()]
         try:
             self.eval()
-            with torch.no_grad(), freeze_forward_schedules():
+            with torch.no_grad(), ForwardSchedule.freeze():
                 return generation.generate_tokens(
                     self.__generate_next_token,
                     max_new_tokens=max_new_tokens,

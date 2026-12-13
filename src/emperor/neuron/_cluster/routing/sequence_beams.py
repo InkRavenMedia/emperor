@@ -9,11 +9,7 @@ import torch
 from torch import Tensor
 
 from emperor.layers import LayerState
-from emperor.neuron._cluster.routing.beam import (
-    BeamSelection,
-    select_next_beams,
-    top_beam_slots,
-)
+from emperor.neuron._cluster.routing.beam import BeamSelection
 from emperor.neuron._cluster.routing.sequence_halting import SequenceHalting
 
 if TYPE_CHECKING:
@@ -25,68 +21,10 @@ if TYPE_CHECKING:
     from emperor.transformer import TransformerEncoderLayerState
 
 
-def route_sequence_beams(
-    visits: SequenceVisits,
-    state: TransformerEncoderLayerState,
-) -> TransformerEncoderLayerState:
-    batch = state.hidden.size(0)
-    if batch == 0:
-        return state
-    width = visits.owner.beam_width
-    tokens, probabilities, coordinates, loss = visits.enter(state)
-    beams = _SequenceBeams.initial(tokens, probabilities, coordinates)
-    history: list[SequenceTokens] = [tokens] if visits.history_enabled else []
-    halting = SequenceHalting(visits.owner.halting_model)
-
-    hop = 0
-    while True:
-        branches = visits.process(beams.tokens, coordinates, beams.active, history)
-        loss = LayerState.sum_losses(loss, branches.loss)
-        if hop == 0:
-            selection = _entry_selection(probabilities, width)
-        else:
-            selection = select_next_beams(
-                beams.probabilities, probabilities, beams.active, batch, width
-            )
-        beams = beams.advance(branches, coordinates, selection, halting)
-        if visits.history_enabled:
-            history = [item.rows(selection.parent_rows) for item in history] + [
-                beams.raw
-            ]
-        if hop == visits.owner.max_steps or not beams.active.any():
-            break
-        hop += 1
-        routes = visits.depart(
-            beams.tokens, beams.coordinates, beams.active, beams.escaped, loss
-        )
-        loss = routes.loss
-        if routes.probabilities is None or routes.coordinates is None:
-            break
-        probabilities, coordinates = routes.probabilities, routes.coordinates
-        beams.active = routes.called_mask
-
-    tokens, ponder = halting.finish(
-        beams.tokens, beams.raw, beams.escaped, beams.probabilities
-    )
-    loss = visits.context.add_routing_loss(LayerState.sum_losses(loss, ponder))
-    return replace(beams.merge(tokens, batch, width).state(), loss=loss)
-
-
-def _entry_selection(probabilities: Tensor, width: int) -> BeamSelection:
-    slots, indices = top_beam_slots(probabilities, width)
-    usable = slots.reshape(-1) > 0
-    parents = torch.arange(probabilities.size(0), device=probabilities.device)
-    return BeamSelection(
-        parent_rows=parents.repeat_interleave(width),
-        branch_indices=indices.reshape(-1),
-        expansion_mask=usable,
-        usable_mask=usable,
-        path_probabilities=slots.reshape(-1),
-    )
-
-
 @dataclass
-class _SequenceBeams:
+class SequenceBeams:
+    """Keep each beam’s parent state, path weight and sequence layout together."""
+
     tokens: SequenceTokens
     raw: SequenceTokens
     coordinates: Tensor
@@ -95,9 +33,57 @@ class _SequenceBeams:
     escaped: Tensor
 
     @classmethod
-    def initial(
+    def route(
+        cls,
+        visits: SequenceVisits,
+        state: TransformerEncoderLayerState,
+    ) -> TransformerEncoderLayerState:
+        batch = state.hidden.size(0)
+        if batch == 0:
+            return state
+        width = visits.owner.beam_width
+        tokens, probabilities, coordinates, loss = visits.enter(state)
+        beams = cls.__initial(tokens, probabilities, coordinates)
+        history: list[SequenceTokens] = [tokens] if visits.history_enabled else []
+        halting = SequenceHalting(visits.owner.halting_model)
+
+        hop = 0
+        while True:
+            branches = visits.process(beams.tokens, coordinates, beams.active, history)
+            loss = LayerState.sum_losses(loss, branches.loss)
+            if hop == 0:
+                selection = BeamSelection.from_entry(probabilities, width)
+            else:
+                selection = BeamSelection.from_paths(
+                    beams.probabilities, probabilities, beams.active, batch, width
+                )
+            beams = beams.__advance(branches, coordinates, selection, halting)
+            if visits.history_enabled:
+                history = [item.rows(selection.parent_rows) for item in history] + [
+                    beams.raw
+                ]
+            if hop == visits.owner.max_steps or not beams.active.any():
+                break
+            hop += 1
+            routes = visits.depart(
+                beams.tokens, beams.coordinates, beams.active, beams.escaped, loss
+            )
+            loss = routes.loss
+            if routes.probabilities is None or routes.coordinates is None:
+                break
+            probabilities, coordinates = routes.probabilities, routes.coordinates
+            beams.active = routes.called_mask
+
+        tokens, ponder = halting.finish(
+            beams.tokens, beams.raw, beams.escaped, beams.probabilities
+        )
+        loss = visits.context.add_routing_loss(LayerState.sum_losses(loss, ponder))
+        return replace(beams.__merge(tokens, batch, width).state(), loss=loss)
+
+    @classmethod
+    def __initial(
         cls, tokens: SequenceTokens, probabilities: Tensor, coordinates: Tensor
-    ) -> _SequenceBeams:
+    ) -> SequenceBeams:
         batch = tokens.hidden.size(0)
         active = torch.ones(batch, device=tokens.hidden.device, dtype=torch.bool)
         return cls(
@@ -109,13 +95,13 @@ class _SequenceBeams:
             torch.zeros_like(active),
         )
 
-    def advance(
+    def __advance(
         self,
         branches: SequenceBranches,
         coordinates: Tensor,
         selection: BeamSelection,
         halting: SequenceHalting,
-    ) -> _SequenceBeams:
+    ) -> SequenceBeams:
         parents = selection.parent_rows
         retained = selection.usable_mask
         expanded = selection.expansion_mask
@@ -132,7 +118,7 @@ class _SequenceBeams:
             coordinates[parents, selection.branch_indices],
             self.coordinates[parents],
         )
-        return _SequenceBeams(
+        return SequenceBeams(
             tokens, raw, positions, selection.path_probabilities, active, escaped
         )
 
@@ -165,7 +151,7 @@ class _SequenceBeams:
             padding = padding.index_copy(0, destinations[keep], output.padding[keep])
         return replace(tokens, hidden=hidden, padding=padding)
 
-    def merge(self, tokens: SequenceTokens, batch: int, width: int) -> SequenceTokens:
+    def __merge(self, tokens: SequenceTokens, batch: int, width: int) -> SequenceTokens:
         weights = self.probabilities.reshape(batch, width)
         hidden = tokens.hidden.reshape(batch, width, *tokens.hidden.shape[1:])
         weighted = hidden * weights[..., None, None]

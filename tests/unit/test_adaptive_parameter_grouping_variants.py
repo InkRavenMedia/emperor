@@ -6,7 +6,7 @@ from dataclasses import fields, replace
 import pytest
 import torch
 
-from emperor._validation import _adaptive_grouping_configs
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     GroupingConfig,
@@ -137,7 +137,7 @@ def test_invalid_chunking_fails_before_rng_and_during_discovery(scope, chunking)
         config.build()
     torch.testing.assert_close(torch.get_rng_state(), before, rtol=0, atol=0)
     with pytest.raises((TypeError, ValueError)):
-        tuple(_adaptive_grouping_configs(config, root="owner"))
+        tuple(AdaptiveGroupingTraversal(config, root="owner").configs())
     if isinstance(chunking, GroupingConfig):
         with pytest.raises((TypeError, ValueError)):
             chunking.build(type(chunking)(feature_dim=2))
@@ -292,7 +292,7 @@ def test_unknown_grouping_fields_cannot_silently_select_default_chunking(scope):
         config.build()
     torch.testing.assert_close(torch.get_rng_state(), before, rtol=0, atol=0)
     with pytest.raises(ValueError, match="unsupported fields"):
-        tuple(_adaptive_grouping_configs(config, root="owner"))
+        tuple(AdaptiveGroupingTraversal(config, root="owner").configs())
 
 
 def test_chunking_inherits_or_replaces_as_one_grouping_value():

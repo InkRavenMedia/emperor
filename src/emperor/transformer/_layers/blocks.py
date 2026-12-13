@@ -1,5 +1,3 @@
-from typing import TYPE_CHECKING
-
 from emperor.attention import AttentionLayerState
 from emperor.layers import LayerState
 from emperor.transformer._state import (
@@ -11,20 +9,6 @@ from emperor.transformer.sequence_expansion._validation import (
     TransformerDecoderBlockValidator,
     TransformerEncoderBlockValidator,
 )
-
-if TYPE_CHECKING:
-    from emperor.transformer.sequence_expansion import SequenceExpansionRecord
-
-
-def _expansion_context(
-    state: LayerState,
-) -> dict[str, tuple["SequenceExpansionRecord", ...]]:
-    if (
-        isinstance(state, (TransformerEncoderLayerState, TransformerDecoderLayerState))
-        and state.sequence_expansions
-    ):
-        return {"sequence_expansions": state.sequence_expansions}
-    return {}
 
 
 class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
@@ -39,11 +23,18 @@ class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
         if isinstance(state, AttentionLayerState):
             source_key_padding_mask = state.key_padding_mask
             attention_mask = state.attention_mask
+        expansion_context = (
+            state.expansion_context
+            if isinstance(
+                state, (TransformerEncoderLayerState, TransformerDecoderLayerState)
+            )
+            else {}
+        )
         output, loss = self.model(
             state.hidden,
             source_key_padding_mask=source_key_padding_mask,
             attention_mask=attention_mask,
-            **_expansion_context(state),
+            **expansion_context,
         )
         state.loss = self._accumulate_auxiliary_loss(
             state.loss,
@@ -71,7 +62,7 @@ class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
             encoder_padding_mask=state.encoder_padding_mask,
             attention_mask=state.target_attention_mask,
             encoder_attention_mask=state.cross_attention_mask,
-            **_expansion_context(state),
+            **state.expansion_context,
         )
         state.loss = self._accumulate_auxiliary_loss(
             state.loss,

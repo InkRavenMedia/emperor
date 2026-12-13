@@ -14,7 +14,10 @@ from emperor.augmentations.adaptive_parameters._biases.variants.weighted_bank im
     WeightedBankDynamicBias,
 )
 from emperor.augmentations.adaptive_parameters._monitoring.bank_diagnostics import (
-    _collect_bank_metrics,
+    WeightBankDiagnosticFacts,
+)
+from emperor.augmentations.adaptive_parameters._monitoring.weight_banks import (
+    BankLogitsCapture,
 )
 from emperor.augmentations.adaptive_parameters._weights.variants.layered_weighted_bank import (  # noqa: E501
     LayeredWeightedBankDynamicWeight,
@@ -30,6 +33,7 @@ from emperor.layers import (
     LayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
+from support.monitor import RecordingLightningModule
 
 
 class FakeExperiment:
@@ -63,6 +67,27 @@ class FakeLightningModule(nn.Module):
 
 class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
     BANK_MODULE_PATH = "dynamic_bank"
+
+    def test_partial_registration_is_reversed_before_retry(self) -> None:
+        owner = RecordingLightningModule()
+        trainer = owner.trainer
+        first_bank = self.build_soft_weighted_bank_weight()
+        second_bank = self.build_soft_weighted_bank_weight()
+        owner.add_module("first_bank", first_bank)
+        owner.add_module("second_bank", second_bank)
+        first = first_bank.model
+        second = second_bank.model
+        callback = WeightBankUtilizationMonitorCallback()
+        original = owner.forward_hook_ids(first)
+        vars(second)["register_forward_hook"] = None
+        with self.assertRaises(TypeError):
+            callback.on_fit_start(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
+        del vars(second)["register_forward_hook"]
+        callback.on_fit_start(trainer, owner)
+        self.assertEqual(len(owner.forward_hook_ids(first)), len(original) + 1)
+        callback.on_fit_end(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
 
     def test_tracking_emits_scalar_facts_in_stable_order(self):
         bank = self.build_soft_weighted_bank_weight()
@@ -394,7 +419,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
         )
         logits = torch.tensor([[torch.log(torch.tensor(3.0)), 0.0]])
 
-        facts = _collect_bank_metrics(
+        facts = WeightBankDiagnosticFacts.collect(
             bank,
             logits,
             dead_slot_utilization_floor=1e-4,
@@ -505,7 +530,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
 
         for bank, logits, distribution, entropy_distribution, utilization_fn in cases:
             with self.subTest(bank=type(bank).__name__):
-                facts = _collect_bank_metrics(
+                facts = WeightBankDiagnosticFacts.collect(
                     bank,
                     logits,
                     dead_slot_utilization_floor=1e-4,
@@ -531,7 +556,7 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
 
     def test_distribution_summary_ignores_non_bank_modules(self):
         self.assertIsNone(
-            _collect_bank_metrics(
+            WeightBankDiagnosticFacts.collect(
                 nn.Identity(),
                 torch.ones(2, 3),
                 dead_slot_utilization_floor=1e-4,
@@ -540,14 +565,12 @@ class TestWeightBankUtilizationMonitorCallback(unittest.TestCase):
         )
 
     def test_capture_hook_ignores_output_without_tensor_hidden_state(self):
-        callback = WeightBankUtilizationMonitorCallback()
-        hook = callback._WeightBankUtilizationMonitorCallback__make_bank_logits_capture_hook(
-            "unknown"
-        )
+        latest: dict[str, torch.Tensor] = {}
+        hook = BankLogitsCapture("unknown", latest)
 
         hook(nn.Identity(), (), object())
 
-        self.assertEqual(callback._last_bank_logits, {})
+        self.assertEqual(latest, {})
 
     def test_batch_end_ignores_unrecognized_registered_bank_module(self):
         callback = WeightBankUtilizationMonitorCallback(log_every_n_steps=1)

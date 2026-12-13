@@ -10,7 +10,6 @@ from emperor.layers._pipeline import LayerProcessingPipeline
 from emperor.layers._state import (
     LayerState,
     _MaskedInputLayerState,
-    get_module_auxiliary_loss,
 )
 from emperor.layers._support import LayerModuleBase
 
@@ -99,7 +98,7 @@ class Layer(LayerModuleBase):
     ) -> LayerState:
         model_input = self.__prepare_model_input(state)
         state.hidden = self.model(model_input)
-        auxiliary_loss = get_module_auxiliary_loss(self.model)
+        auxiliary_loss = LayerState.raw_module_loss(self.model)
         if auxiliary_loss is None:
             return state
 

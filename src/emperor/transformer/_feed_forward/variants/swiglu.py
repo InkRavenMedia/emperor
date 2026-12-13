@@ -6,13 +6,14 @@ from torch import Tensor
 from emperor.nn import Module
 from emperor.transformer._feed_forward.config import SwiGLUFeedForwardConfig
 from emperor.transformer._feed_forward.validation import SwiGLUFeedForwardValidator
-from emperor.transformer._validation import validate_config_family
+from emperor.transformer._validation import TransformerValidator
 
 
 class SwiGLUFeedForward(Module):
     """Three native dense, bias-free projections implementing SwiGLU."""
 
     VALIDATOR = SwiGLUFeedForwardValidator
+    CONFIG_VALIDATOR = TransformerValidator
 
     def __init__(
         self,
@@ -22,7 +23,9 @@ class SwiGLUFeedForward(Module):
         from emperor.linears import LinearLayerConfig
 
         super().__init__()
-        validate_config_family(cfg, overrides, SwiGLUFeedForwardConfig)
+        self.CONFIG_VALIDATOR.validate_config_family(
+            cfg, overrides, SwiGLUFeedForwardConfig
+        )
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config(self.cfg)
         self.input_dim = cast(int, self.cfg.input_dim)

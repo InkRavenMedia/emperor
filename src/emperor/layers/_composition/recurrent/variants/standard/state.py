@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, Self
 from torch import Tensor
 
 from emperor.layers._composition.recurrent.state import RecurrentState
-from emperor.layers._state import LayerState, are_all_items_halted
+from emperor.layers._pipeline.delegates import LayerHaltingDelegate
+from emperor.layers._state import LayerState
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
@@ -42,7 +43,7 @@ class StandardRecurrentState(RecurrentState):
         next_context = replace(output_state, hidden=output_hidden)
         output_loss = output_state.loss
         fixed_input = self.align_fixed_input(next_context)
-        all_items_halted = are_all_items_halted(halting_state)
+        all_items_halted = LayerHaltingDelegate.all_items_halted(halting_state)
         return replace(
             self,
             hidden=output_hidden,

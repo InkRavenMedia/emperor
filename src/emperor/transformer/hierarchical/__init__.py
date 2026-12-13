@@ -3,11 +3,11 @@
 from ._batch import HierarchicalLanguageModelBatch
 from ._config import HierarchicalLanguageModelConfig
 from ._records import HierarchicalTextGenerationOutput
-from ._reference import hat_v2_reference_config
+from ._reference import HatV2Reference
 from ._text import HierarchicalTextCodec
 
 __all__ = (
-    "hat_v2_reference_config",
+    "HatV2Reference",
     "HierarchicalLanguageModelConfig",
     "HierarchicalLanguageModelBatch",
     "HierarchicalTextCodec",

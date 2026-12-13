@@ -1,5 +1,11 @@
 import collections
 import inspect
+from typing import Any, NamedTuple
+
+
+class Point(NamedTuple):
+    x: Any
+    y: Any
 
 
 class HyperParameters:
@@ -58,12 +64,14 @@ class ProgressBoard(HyperParameters):
         colors = colors or ["C0", "C1", "C2", "C3"]
         self.save_hyperparameters()
 
-    def draw(self, x, y, label, every_n=1):
-        Point = collections.namedtuple("Point", ["x", "y"])
-
+    def draw(self, x: Any, y: Any, label: str, every_n: int = 1) -> None:
         if not hasattr(self, "raw_points"):
-            self.raw_points = collections.OrderedDict()
-            self.data = collections.OrderedDict()
+            self.raw_points: collections.OrderedDict[str, list[Point]] = (
+                collections.OrderedDict()
+            )
+            self.data: collections.OrderedDict[str, list[Point]] = (
+                collections.OrderedDict()
+            )
 
         if label not in self.raw_points:
             self.raw_points[label] = []
@@ -77,11 +85,9 @@ class ProgressBoard(HyperParameters):
         if len(pending_points) != every_n:
             return
 
-        def coordinate_mean(coordinates):
-            return sum(coordinates) / len(coordinates)
-
-        mean_x_coordinate = coordinate_mean([point.x for point in pending_points])
-        mean_y_coordinate = coordinate_mean([point.y for point in pending_points])
+        count = len(pending_points)
+        mean_x_coordinate = sum(point.x for point in pending_points) / count
+        mean_y_coordinate = sum(point.y for point in pending_points) / count
         averaged_point = Point(mean_x_coordinate, mean_y_coordinate)
         averaged_points.append(averaged_point)
         pending_points.clear()

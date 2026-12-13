@@ -8,15 +8,17 @@ import torch
 from torch import Tensor
 
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    ConfigurationVisit,
     ValidatorBase,
-    _config_validator,
-    _configuration_visits,
-    _validate_grouped_row_preservation,
 )
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._composition.recurrent.config import (
     HierarchicalReasoningModelRecurrentConfig,
     TinyRecursiveModelRecurrentConfig,
+)
+from emperor.layers._composition.recurrent.validation.iteration_schedule import (
+    RecurrentIterationScheduleValidator,
 )
 from emperor.layers._composition.residual.config import AttentionResidualConfig
 from emperor.layers._composition.residual.validation import (
@@ -26,9 +28,8 @@ from emperor.layers._options import LayerNormPositionOptions, NormalizationOptio
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
-    _matches_config_contract,
-    _validate_halting_lifecycle_owner,
-    _validate_no_grouping_with_context_controllers,
+    LayerControllerValidator,
+    LayerHaltingValidator,
 )
 
 RECURRENT_SHARED_OPTIONAL_FIELDS = {
@@ -46,109 +47,12 @@ if TYPE_CHECKING:
     )
 
 
-def validate_initialization_standard_deviation(value: object) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, Real)
-        or not math.isfinite(float(value))
-        or value < 0
-    ):
-        raise ValueError(
-            "initialization_standard_deviation must be a finite non-negative number."
-        )
-
-
-def validate_variant_hidden(
-    hidden: object,
-    expected_feature_dim: int,
-    field_name: str,
-    owner_name: str,
-) -> None:
-    if not isinstance(hidden, Tensor) or not torch.is_floating_point(hidden):
-        raise TypeError(f"{field_name} must be a floating-point Tensor.")
-    if hidden.ndim < 2:
-        raise ValueError(f"{field_name} must have rank >= 2 with feature-last layout.")
-    if any(dimension == 0 for dimension in hidden.shape[:-1]):
-        raise ValueError(f"{field_name} must have non-empty leading dimensions.")
-    if hidden.shape[-1] != expected_feature_dim:
-        raise ValueError(
-            f"{field_name} last dimension must be {expected_feature_dim} for "
-            f"{owner_name}, got {hidden.shape[-1]}."
-        )
-
-
-def validate_variant_state(
-    state: object,
-    expected_feature_dim: int,
-    owner_name: str,
-) -> None:
-    from emperor.layers._state import LayerState
-
-    if not isinstance(state, LayerState):
-        raise TypeError(
-            f"state must be an instance of LayerState for {owner_name}, "
-            f"got {type(state).__name__}"
-        )
-    validate_variant_hidden(
-        state.hidden,
-        expected_feature_dim,
-        field_name="state.hidden",
-        owner_name=owner_name,
-    )
-
-
-def _validate_recurrent_placement(
-    config: RecurrentCompositionConfig, owner_name: str
-) -> None:
-    for visit in _configuration_visits(config, owner_name):
-        validator = _config_validator(visit.config)
-        validate_placement = getattr(validator, "validate_recurrent_placement", None)
-        if callable(validate_placement):
-            validate_placement(visit.config, path=visit.path, recurrent_config=config)
-    _validate_grouped_row_preservation(config, root=owner_name)
-
-
-def _validate_recurrent_normalization_config(config: object, owner_name: str) -> None:
-    for field_name, option_type in (
-        ("recurrent_layer_norm_position", LayerNormPositionOptions),
-        ("recurrent_normalization", NormalizationOptions),
-    ):
-        value = getattr(config, field_name)
-        if not isinstance(value, option_type):
-            raise TypeError(
-                f"{field_name} must be a {option_type.__name__} value for "
-                f"{owner_name}, got {type(value).__name__}."
-            )
-
-
-def _validate_recurrent_halting_config(halting_config: object, owner_name: str) -> None:
-    if halting_config is None:
-        return
-    if not _matches_config_contract(halting_config, _HALTING_CONFIG_FIELDS):
-        raise TypeError(
-            "halting_config must be an instance of HaltingConfig for "
-            f"{owner_name}, got {type(halting_config).__name__}."
-        )
-    _validate_halting_lifecycle_owner(
-        halting_config,
-        field_name="halting_config",
-        owner_name=owner_name,
-    )
-
-
-def _validate_recurrent_memory_config(memory_config: object, owner_name: str) -> None:
-    if memory_config is not None and not _matches_config_contract(
-        memory_config,
-        _MEMORY_CONFIG_FIELDS,
-    ):
-        raise TypeError(
-            "memory_config must be an instance of DynamicMemoryConfig for "
-            f"{owner_name}, got {type(memory_config).__name__}"
-        )
-
-
 class RecurrentCompositionValidator(ValidatorBase):
+    CONTROLLER_VALIDATOR = LayerControllerValidator
+    HALTING_VALIDATOR = LayerHaltingValidator
+
     GATE_VALIDATOR = LayerGateValidator
+    ITERATION_VALIDATOR = RecurrentIterationScheduleValidator
     RESIDUAL_VALIDATOR = ResidualConnectionValidator
 
     @classmethod
@@ -156,8 +60,8 @@ class RecurrentCompositionValidator(ValidatorBase):
         cls, config: RecurrentCompositionConfig
     ) -> None:
         owner_name = type(config).__name__
-        _validate_recurrent_placement(config, owner_name)
-        _validate_recurrent_normalization_config(config, owner_name)
+        cls.__validate_placement(config, owner_name)
+        cls.__validate_normalization_config(config, owner_name)
         cls.GATE_VALIDATOR.validate_recurrent_gate_config(
             config.gate_config,
             owner_name=f"{owner_name}.gate_config",
@@ -168,14 +72,127 @@ class RecurrentCompositionValidator(ValidatorBase):
         )
         cls._validate_residual_execution(config)
 
-        _validate_recurrent_halting_config(config.halting_config, owner_name)
+        cls.__validate_halting_config(config.halting_config, owner_name)
         memory_config = config.memory_config
-        _validate_recurrent_memory_config(memory_config, owner_name)
-        _validate_no_grouping_with_context_controllers(
+        cls.__validate_memory_config(memory_config, owner_name)
+        cls.CONTROLLER_VALIDATOR.validate_grouping(
             config,
             owner_name=owner_name,
             controllers=(("memory_config", memory_config),),
         )
+
+    @staticmethod
+    def _validate_initialization_standard_deviation(value: object) -> None:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, Real)
+            or not math.isfinite(float(value))
+            or value < 0
+        ):
+            raise ValueError(
+                "initialization_standard_deviation must be a finite non-negative number."
+            )
+
+    @staticmethod
+    def _validate_variant_hidden(
+        hidden: object,
+        expected_feature_dim: int,
+        field_name: str,
+        owner_name: str,
+    ) -> None:
+        if not isinstance(hidden, Tensor) or not torch.is_floating_point(hidden):
+            raise TypeError(f"{field_name} must be a floating-point Tensor.")
+        if hidden.ndim < 2:
+            raise ValueError(
+                f"{field_name} must have rank >= 2 with feature-last layout."
+            )
+        if any(dimension == 0 for dimension in hidden.shape[:-1]):
+            raise ValueError(f"{field_name} must have non-empty leading dimensions.")
+        if hidden.shape[-1] != expected_feature_dim:
+            raise ValueError(
+                f"{field_name} last dimension must be {expected_feature_dim} for "
+                f"{owner_name}, got {hidden.shape[-1]}."
+            )
+
+    @classmethod
+    def _validate_variant_state(
+        cls,
+        state: object,
+        expected_feature_dim: int,
+        owner_name: str,
+    ) -> None:
+        from emperor.layers._state import LayerState
+
+        if not isinstance(state, LayerState):
+            raise TypeError(
+                f"state must be an instance of LayerState for {owner_name}, "
+                f"got {type(state).__name__}"
+            )
+        cls._validate_variant_hidden(
+            state.hidden,
+            expected_feature_dim,
+            field_name="state.hidden",
+            owner_name=owner_name,
+        )
+
+    @staticmethod
+    def __validate_placement(
+        config: RecurrentCompositionConfig, owner_name: str
+    ) -> None:
+        for visit in ConfigurationVisit.walk(config, owner_name):
+            validator = visit.validator
+            validate_placement = getattr(
+                validator, "validate_recurrent_placement", None
+            )
+            if callable(validate_placement):
+                validate_placement(
+                    visit.config, path=visit.path, recurrent_config=config
+                )
+        AdaptiveGroupingTraversal(config, root=owner_name).validate_row_preservation()
+
+    @staticmethod
+    def __validate_normalization_config(config: object, owner_name: str) -> None:
+        for field_name, option_type in (
+            ("recurrent_layer_norm_position", LayerNormPositionOptions),
+            ("recurrent_normalization", NormalizationOptions),
+        ):
+            value = getattr(config, field_name)
+            if not isinstance(value, option_type):
+                raise TypeError(
+                    f"{field_name} must be a {option_type.__name__} value for "
+                    f"{owner_name}, got {type(value).__name__}."
+                )
+
+    @classmethod
+    def __validate_halting_config(cls, halting_config: object, owner_name: str) -> None:
+        if halting_config is None:
+            return
+        if not cls.CONTROLLER_VALIDATOR.matches_config_contract(
+            halting_config, _HALTING_CONFIG_FIELDS
+        ):
+            raise TypeError(
+                "halting_config must be an instance of HaltingConfig for "
+                f"{owner_name}, got {type(halting_config).__name__}."
+            )
+        cls.HALTING_VALIDATOR.validate_lifecycle_owner(
+            halting_config,
+            field_name="halting_config",
+            owner_name=owner_name,
+        )
+
+    @classmethod
+    def __validate_memory_config(cls, memory_config: object, owner_name: str) -> None:
+        if (
+            memory_config is not None
+            and not cls.CONTROLLER_VALIDATOR.matches_config_contract(
+                memory_config,
+                _MEMORY_CONFIG_FIELDS,
+            )
+        ):
+            raise TypeError(
+                "memory_config must be an instance of DynamicMemoryConfig for "
+                f"{owner_name}, got {type(memory_config).__name__}"
+            )
 
     @staticmethod
     def _validate_residual_execution(config: RecurrentCompositionConfig) -> None:

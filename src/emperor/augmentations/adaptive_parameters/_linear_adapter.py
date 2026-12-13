@@ -3,7 +3,7 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from emperor._validation import current_recurrent_length
+from emperor._validation import RecurrentSlotLayout
 from emperor.augmentations.adaptive_parameters._config import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
@@ -64,7 +64,7 @@ class AdaptiveLinearLayer(LinearAbstract):
         return (
             isinstance(X, Tensor)
             and X.ndim > 2
-            and current_recurrent_length() is not None
+            and RecurrentSlotLayout.current_length() is not None
         )
 
     def __transform_batched_recurrent_input(self, X: Tensor) -> Tensor:

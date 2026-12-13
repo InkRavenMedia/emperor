@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._linear_adapter import (
         AdaptiveLinearLayer,
     )
+    from emperor.config import ConfigBase
 
 
 from emperor.augmentations.adaptive_parameters._biases.config import (
@@ -28,17 +29,6 @@ from emperor.augmentations.adaptive_parameters._biases.config import (
 from emperor.augmentations.adaptive_parameters._weights.config import (
     MatrixWeightsMixtureConfig,
 )
-
-
-def unsupported_config_fields(cfg) -> set[str]:
-    return vars(cfg).keys() - {field.name for field in fields(cfg)} - {"_passed_args"}
-
-
-def _validate_generator_depth(generator_depth: object) -> None:
-    if type(generator_depth) is not int or generator_depth <= 0:
-        raise ValueError(
-            f"generator_depth must be a positive integer, received {generator_depth}."
-        )
 
 
 class AdaptiveLinearValidator(ValidatorBase):
@@ -106,6 +96,19 @@ class AdaptiveLinearValidator(ValidatorBase):
 
 
 class AdaptiveGeneratorValidatorBase:
+    @staticmethod
+    def unsupported_config_fields(cfg: "ConfigBase") -> set[str]:
+        return (
+            vars(cfg).keys() - {field.name for field in fields(cfg)} - {"_passed_args"}
+        )
+
+    @staticmethod
+    def validate_generator_depth(generator_depth: object) -> None:
+        if type(generator_depth) is not int or generator_depth <= 0:
+            raise ValueError(
+                f"generator_depth must be a positive integer, received {generator_depth}."
+            )
+
     @classmethod
     def validate_generator_config_fields(cls, cfg) -> None:
         cls.validate_required_fields(cfg)
@@ -381,7 +384,7 @@ class AdaptiveParameterAugmentationValidator(
             ):
                 continue
             if variant.model_config is None:
-                # Keep any legacy fields visible to the mixture validator.
+                # A shallow copy keeps undeclared fields visible for rejection.
                 variant = copy(variant)
                 variant.model_config = config.model_config
             variant_owner = variant.registry_owner()
@@ -449,8 +452,7 @@ class AdaptiveParameterAugmentationValidator(
         cls,
         config: "AdaptiveParameterAugmentationConfig",
     ) -> None:
-        declared_fields = {field.name for field in fields(config)}
-        if vars(config).keys() - declared_fields - {"_passed_args"}:
+        if cls.unsupported_config_fields(config):
             raise ValueError(
                 "AdaptiveParameterAugmentationConfig contains unsupported fields; "
                 "rebuild it using the current configuration schema."

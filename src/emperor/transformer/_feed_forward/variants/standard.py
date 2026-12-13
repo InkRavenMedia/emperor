@@ -1,20 +1,28 @@
+from copy import deepcopy
+from dataclasses import fields
+from functools import partial
 from types import EllipsisType
 from typing import cast
 
 from torch import Tensor
 
 from emperor.config import ConfigBase
-from emperor.layers import Layer
+from emperor.layers import (
+    Layer,
+    LayerStackConfig,
+    MirroredLayerStackConfig,
+    RecurrentCompositionConfig,
+)
 from emperor.nn import Module
 from emperor.transformer._feed_forward.config import FeedForwardConfig
-from emperor.transformer._feed_forward.stack import mirror_stack_config
 from emperor.transformer._feed_forward.validation import FeedForwardValidator
-from emperor.transformer._grouping import GroupedConsumers, excluded_tokens
-from emperor.transformer._validation import validate_config_family
+from emperor.transformer._grouping import GroupedConsumers
+from emperor.transformer._validation import TransformerValidator
 
 
 class FeedForward(Module):
     VALIDATOR = FeedForwardValidator
+    CONFIG_VALIDATOR = TransformerValidator
 
     def __init__(
         self,
@@ -22,7 +30,7 @@ class FeedForward(Module):
         overrides: "FeedForwardConfig | None" = None,
     ) -> None:
         super().__init__()
-        validate_config_family(cfg, overrides, FeedForwardConfig)
+        self.CONFIG_VALIDATOR.validate_config_family(cfg, overrides, FeedForwardConfig)
         self.cfg = self._override_config(cfg, overrides)
         self.uses_soft_moe = self.VALIDATOR.uses_soft_moe(self.cfg.stack_config)
         self.VALIDATOR.validate(self)
@@ -33,12 +41,49 @@ class FeedForward(Module):
             self.stack_config, root="FeedForward.stack_config"
         )
 
-        mirrored_config = mirror_stack_config(
-            self.stack_config,
-            input_dim=self.input_dim,
-            output_dim=self.output_dim,
+        mirrored_config = self.__mirror_stack(
+            self.stack_config, input_dim=self.input_dim
         )
         self.model = mirrored_config.build()
+
+    def __mirror_stack(self, stack: ConfigBase, *, input_dim: int) -> ConfigBase:
+        """Bind widths without writing to the caller's feed-forward template."""
+        from emperor.experts import MixtureOfExpertsModelConfig
+
+        if isinstance(stack, LayerStackConfig):
+            return self.__mirror_layers(stack, input_dim)
+        if isinstance(stack, MixtureOfExpertsModelConfig):
+            mirrored = deepcopy(stack)
+            mirrored.input_dim = input_dim
+            mirrored.output_dim = self.output_dim
+            mirrored.stack_config = self.__mirror_layers(
+                cast(LayerStackConfig, mirrored.stack_config), input_dim
+            )
+            return mirrored
+
+        recurrent = deepcopy(cast(RecurrentCompositionConfig, stack))
+        recurrent.input_dim = input_dim
+        recurrent.output_dim = self.output_dim
+        # A recurrent transition reads and writes the output width.
+        recurrent.map_transition_configs(
+            partial(self.__mirror_stack, input_dim=self.output_dim)
+        )
+        return recurrent
+
+    def __mirror_layers(
+        self, stack: LayerStackConfig, input_dim: int
+    ) -> MirroredLayerStackConfig:
+        if isinstance(stack, MirroredLayerStackConfig):
+            mirrored = deepcopy(stack)
+            mirrored.input_dim = input_dim
+            mirrored.output_dim = self.output_dim
+            return mirrored
+        values = {
+            field.name: deepcopy(getattr(stack, field.name))
+            for field in fields(LayerStackConfig)
+        }
+        values.update(input_dim=input_dim, output_dim=self.output_dim)
+        return MirroredLayerStackConfig(**values)
 
     def forward(
         self,
@@ -68,7 +113,7 @@ class FeedForward(Module):
         rows = inputs.reshape(-1, self.input_dim)
         valid_rows = None
         if padding_mask is not None:
-            excluded = excluded_tokens(padding_mask)
+            excluded = self.grouping.excluded_tokens(padding_mask)
             if not batch_first:
                 excluded = excluded.transpose(0, 1)
             valid_rows = ~excluded.reshape(-1)
@@ -95,7 +140,7 @@ class FeedForward(Module):
         tokens = inputs if batch_first else inputs.transpose(0, 1)
         active = None
         if padding_mask is not None:
-            active = ~excluded_tokens(padding_mask).unsqueeze(-1)
+            active = ~self.grouping.excluded_tokens(padding_mask).unsqueeze(-1)
             tokens = tokens.masked_fill(~active, 0)
         state = self.model(
             MixtureOfExpertsLayerState(

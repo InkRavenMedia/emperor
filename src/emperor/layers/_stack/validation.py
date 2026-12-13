@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING
 
-from emperor._validation import ValidatorBase, _validate_grouped_row_preservation
+from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._config import MirroredLayerStackConfig
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
-    _matches_config_contract,
-    _validate_no_grouping_with_context_controllers,
-    validate_layer_halting_owner,
+    LayerControllerValidator,
+    LayerHaltingValidator,
 )
 
 if TYPE_CHECKING:
@@ -22,19 +21,10 @@ if TYPE_CHECKING:
     from emperor.nn import Module
 
 
-def _implements_halting_interface(
-    model: object,
-) -> TypeGuard[HaltingInterface[HaltingStateBase]]:
-    return callable(getattr(model, "update_halting_state", None)) and callable(
-        getattr(model, "finalize_weighted_accumulation", None)
-    )
-
-
-def _implements_memory_interface(model: object) -> TypeGuard[MemoryInterface]:
-    return callable(model) and hasattr(model, "memory_position_option")
-
-
 class LayerStackValidator(ValidatorBase):
+    CONTROLLER_VALIDATOR = LayerControllerValidator
+    HALTING_VALIDATOR = LayerHaltingValidator
+
     GATE_VALIDATOR = LayerGateValidator
 
     OPTIONAL_FIELDS = {
@@ -63,9 +53,11 @@ class LayerStackValidator(ValidatorBase):
         cls._validate_gate_config(cfg)
         cls._validate_halting_config(cfg)
         cls._validate_memory_config(cfg)
-        _validate_grouped_row_preservation(cfg, root=type(cfg).__name__)
+        AdaptiveGroupingTraversal(
+            cfg, root=type(cfg).__name__
+        ).validate_row_preservation()
         cls._validate_residual_config(cfg)
-        _validate_no_grouping_with_context_controllers(
+        cls.CONTROLLER_VALIDATOR.validate_grouping(
             cfg,
             owner_name="LayerStackConfig",
             controllers=(
@@ -82,20 +74,21 @@ class LayerStackValidator(ValidatorBase):
             raise TypeError("shared_gate_config must build a LayerGate.")
         return model
 
-    @staticmethod
+    @classmethod
     def validate_shared_halting_model(
+        cls,
         model: Module | None,
     ) -> HaltingInterface[HaltingStateBase]:
-        if not _implements_halting_interface(model):
+        if not cls.CONTROLLER_VALIDATOR.implements_halting_interface(model):
             raise TypeError(
                 "shared_halting_config must build a model implementing "
                 "HaltingInterface."
             )
         return model
 
-    @staticmethod
-    def validate_shared_memory_model(model: Module | None) -> MemoryInterface:
-        if not _implements_memory_interface(model):
+    @classmethod
+    def validate_shared_memory_model(cls, model: Module | None) -> MemoryInterface:
+        if not cls.CONTROLLER_VALIDATOR.implements_memory_interface(model):
             raise TypeError(
                 "shared_memory_config must build a model implementing MemoryInterface."
             )
@@ -201,11 +194,13 @@ class LayerStackValidator(ValidatorBase):
                 f"require one gate dimension."
             )
 
-    @staticmethod
-    def _validate_shared_halting_config_type(shared_halting_config) -> None:
+    @classmethod
+    def _validate_shared_halting_config_type(
+        cls, shared_halting_config: object
+    ) -> None:
         if shared_halting_config is None:
             return
-        if not _matches_config_contract(
+        if not cls.CONTROLLER_VALIDATOR.matches_config_contract(
             shared_halting_config,
             _HALTING_CONFIG_FIELDS,
         ):
@@ -213,17 +208,19 @@ class LayerStackValidator(ValidatorBase):
                 "shared_halting_config must be an instance of HaltingConfig for "
                 f"LayerStackConfig, got {type(shared_halting_config).__name__}"
             )
-        validate_layer_halting_owner(
+        cls.HALTING_VALIDATOR.validate_layer_owner(
             shared_halting_config,
             field_name="shared_halting_config",
             owner_name="LayerStackConfig",
         )
 
-    @staticmethod
-    def _validate_shared_memory_config_type(shared_memory_config) -> None:
+    @classmethod
+    def _validate_shared_memory_config_type(cls, shared_memory_config: object) -> None:
         if shared_memory_config is None:
             return
-        if not _matches_config_contract(shared_memory_config, _MEMORY_CONFIG_FIELDS):
+        if not cls.CONTROLLER_VALIDATOR.matches_config_contract(
+            shared_memory_config, _MEMORY_CONFIG_FIELDS
+        ):
             raise TypeError(
                 "shared_memory_config must be an instance of DynamicMemoryConfig "
                 f"for LayerStackConfig, got {type(shared_memory_config).__name__}"

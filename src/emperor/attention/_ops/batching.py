@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor._validation import current_recurrent_batch_first
+from emperor._validation import RecurrentSlotLayout
 from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
@@ -76,7 +76,7 @@ class BatchDimensionManager:
             return False
         if self.batch_first_flag is not None:
             return self.batch_first_flag
-        layout = current_recurrent_batch_first()
+        layout = RecurrentSlotLayout.current_batch_first()
         if layout is None:
             raise ValueError(
                 "Batched attention requires batch_first_flag or an explicit "

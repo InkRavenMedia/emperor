@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 from lightning.pytorch.callbacks import Callback
@@ -13,7 +14,6 @@ from emperor.attention._monitoring.diagnostics import (
     AttentionDiagnostics,
     AttentionMonitorAdapter,
     AttentionObservation,
-    resolve_attention_monitor_adapter,
 )
 from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from emperor.monitoring import (
@@ -89,36 +89,36 @@ class AttentionMonitorCallback(Callback):
         attention_module: Module,
         pl_module: LightningModule,
     ) -> None:
-        adapter = resolve_attention_monitor_adapter(attention_module)
+        adapter = AttentionMonitorAdapter.for_module(attention_module)
         self._entropy_history[module_name] = MonitorTensorHistory(self.history_size)
         self._max_probability_history[module_name] = MonitorTensorHistory(
             self.history_size
         )
 
-        def should_capture() -> bool:
-            return self.__should_sample(pl_module)
-
-        def emit_observation(
-            observed_module_name: str,
-            observed_module: Module,
-            observation: AttentionObservation,
-        ) -> None:
-            context = self.__build_tracking_context(
-                pl_module,
-                observed_module_name,
-                observed_module,
-                observation,
-                adapter,
-            )
-            self.__track_attention_observation(context)
-
         self._tracker_manager.attach(
             module_name,
             attention_module,
-            should_capture,
-            emit_observation,
+            partial(self.__should_sample, pl_module),
+            partial(self.__emit_observation, pl_module, adapter),
             adapter,
         )
+
+    def __emit_observation(
+        self,
+        pl_module: LightningModule,
+        adapter: AttentionMonitorAdapter,
+        module_name: str,
+        attention_module: Module,
+        observation: AttentionObservation,
+    ) -> None:
+        context = self.__build_tracking_context(
+            pl_module,
+            module_name,
+            attention_module,
+            observation,
+            adapter,
+        )
+        self.__track_attention_observation(context)
 
     def __should_sample(self, pl_module: LightningModule) -> bool:
         return getattr(pl_module, "global_step", 0) % self.log_every_n_steps == 0

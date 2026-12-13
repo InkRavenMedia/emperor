@@ -273,7 +273,7 @@ class MemoryMonitorLifecycleTests(unittest.TestCase):
             )
         )
         self.assertEqual(callback._hooks, [])
-        self.assertEqual(callback._latest_gate_logits, {})
+        self.assertEqual(vars(callback)["_captures"], {})
 
     @pytest.mark.training
     def test_real_trainer_uses_forward_global_step_cadence_without_duplicates(
@@ -323,7 +323,7 @@ class MemoryMonitorLifecycleTests(unittest.TestCase):
 
         memory = model.memories["gated"]
         self.assertEqual(callback._hooks, [])
-        self.assertEqual(callback._latest_gate_logits, {})
+        self.assertEqual(vars(callback)["_captures"], {})
         self.assertEqual(memory._forward_pre_hooks, {})
         self.assertEqual(memory._forward_hooks, {})
         self.assertEqual(memory.memory_gate_model._forward_hooks, {})

@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from emperor._validation import recurrent_slot_layout
+from emperor._validation import RecurrentSlotLayout
 from emperor.augmentations.adaptive_parameters import AdaptiveParameterInputOrderOptions
 from emperor.transformer import (
     FeedForwardConfig,
@@ -63,7 +63,7 @@ def test_recurrent_layout_is_authoritative_when_attention_defers():
     padding = torch.zeros(1, 4, dtype=torch.bool)
     with pytest.raises(ValueError, match="batch_first_flag"):
         model(tokens, source_key_padding_mask=padding)
-    with recurrent_slot_layout(4, batch_first=False):
+    with RecurrentSlotLayout.bind(4, batch_first=False):
         assert model(tokens, source_key_padding_mask=padding)[0].shape == tokens.shape
 
 
@@ -75,10 +75,10 @@ def test_deferred_decoder_layout_must_agree_with_other_active_role(deferred):
     getattr(config, deferred).batch_first_flag = None
     model = config.build().eval()
     query = torch.randn(2, 2, 8)
-    with recurrent_slot_layout(2, batch_first=False):
+    with RecurrentSlotLayout.bind(2, batch_first=False):
         with pytest.raises(ValueError, match="batch_first_flag"):
             model(query, query)
-    with recurrent_slot_layout(2, batch_first=True):
+    with RecurrentSlotLayout.bind(2, batch_first=True):
         assert model(query, query)[0].shape == query.shape
 
 
@@ -234,7 +234,7 @@ def test_unbatched_grouping_without_explicit_layout_preserves_token_order():
     )
     model = config.build().eval()
     tokens = torch.randn(4, 4)
-    with recurrent_slot_layout(4, batch_first=False):
+    with RecurrentSlotLayout.bind(4, batch_first=False):
         reference = model(tokens[:, None])[0]
     torch.testing.assert_close(model(tokens)[0], reference[:, 0])
 

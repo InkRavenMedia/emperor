@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from emperor._validation import recurrent_slot_layout
+from emperor._validation import RecurrentSlotLayout
 from emperor.attention import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
@@ -50,7 +50,7 @@ def test_batched_inputs_require_an_authoritative_layout():
     tokens = torch.randn(4, 2, 8)
     with pytest.raises(ValueError, match="batch_first_flag"):
         layer(tokens, tokens, tokens)
-    with recurrent_slot_layout(4, batch_first=False):
+    with RecurrentSlotLayout.bind(4, batch_first=False):
         result = layer(tokens, tokens, tokens)[0]
     single = tokens[:, 0]
     torch.testing.assert_close(result[:, 0], layer(single, single, single)[0])

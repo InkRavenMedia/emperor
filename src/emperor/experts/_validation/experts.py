@@ -4,10 +4,7 @@ from typing import TYPE_CHECKING
 
 from torch import Tensor
 
-from emperor._validation import (
-    _adaptive_grouping_paths,
-    _validate_adaptive_sequence_input,
-)
+from emperor._validation import AdaptiveGroupingTraversal
 
 if TYPE_CHECKING:
     from emperor.experts._layers.experts import Experts
@@ -18,10 +15,10 @@ class ExpertsValidator:
     def validate_output_rows(
         cls, experts: "Experts", expert_samples: Tensor, expert_output: object
     ) -> None:
-        if _adaptive_grouping_paths(
+        if AdaptiveGroupingTraversal(
             experts.expert_model_config,
             root="MixtureOfExpertsConfig.expert_model_config",
-        ):
+        ).paths():
             cls._validate_row_shape("Grouped", experts, expert_samples, expert_output)
 
     @staticmethod
@@ -49,9 +46,9 @@ class SoftExpertsValidator(ExpertsValidator):
 
     @staticmethod
     def validate_causal_slot_grouping(experts: "Experts") -> None:
-        if _adaptive_grouping_paths(
+        if AdaptiveGroupingTraversal(
             experts.expert_model_config, root="SoftMoE.experts"
-        ):
+        ).paths():
             raise ValueError(
                 "Soft MoE adaptive grouping is unsupported for causal prefixes."
             )
@@ -70,9 +67,8 @@ class SoftExpertsValidator(ExpertsValidator):
                 "Expert slots require nonempty batches/slots and the configured "
                 "expert count and input dimension."
             )
-        _validate_adaptive_sequence_input(
-            experts.expert_model_config,
-            root="SoftMoE.expert_slots",
-            sequence_length=input_slots.shape[2],
-            input_order="BATCH_FIRST",
+        AdaptiveGroupingTraversal(
+            experts.expert_model_config, root="SoftMoE.expert_slots"
+        ).validate_sequence_input(
+            sequence_length=input_slots.shape[2], input_order="BATCH_FIRST"
         )

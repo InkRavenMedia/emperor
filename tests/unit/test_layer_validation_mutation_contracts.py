@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import dataclass, fields, replace
 from types import SimpleNamespace
+from typing import cast
 
 import torch
 
@@ -30,9 +31,8 @@ from emperor.layers._composition.recurrent.validation import RecurrentLayerValid
 from emperor.layers._layer.validation import LayerValidator
 from emperor.layers._stack.validation import LayerStackValidator
 from emperor.layers._validation.common import (
-    _matches_config_contract,
-    _validate_halting_lifecycle_owner,
-    _validate_no_grouping_with_context_controllers,
+    LayerControllerValidator,
+    LayerHaltingValidator,
 )
 from emperor.linears import LinearLayerConfig
 from emperor.memory import (
@@ -533,13 +533,23 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
             "hidden_state_mode",
             "halting_gate_config",
         )
-        self.assertTrue(_matches_config_contract(_halting_config(), required_fields))
-        self.assertFalse(_matches_config_contract(ConfigBase(), required_fields))
+        self.assertTrue(
+            LayerControllerValidator.matches_config_contract(
+                _halting_config(), required_fields
+            )
+        )
+        self.assertFalse(
+            LayerControllerValidator.matches_config_contract(
+                ConfigBase(), required_fields
+            )
+        )
         all_attributes_wrong_type = SimpleNamespace(
             **{field_name: None for field_name in required_fields}
         )
         self.assertFalse(
-            _matches_config_contract(all_attributes_wrong_type, required_fields)
+            LayerControllerValidator.matches_config_contract(
+                all_attributes_wrong_type, required_fields
+            )
         )
 
     def test_grouping_path_collection_handles_nested_cycles_and_controllers(
@@ -555,7 +565,7 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
         sequence.append(GroupingProbeConfig(grouping_config="mean"))
 
         with self.assertRaises(ValueError) as error:
-            _validate_no_grouping_with_context_controllers(
+            LayerControllerValidator.validate_grouping(
                 root,
                 owner_name="Owner",
                 controllers=(("memory_config", object()),),
@@ -568,13 +578,18 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
         )
 
     def test_halting_lifecycle_rejects_non_type_registry_owner(self) -> None:
-        halting_config = SimpleNamespace(_registry_owner=lambda: object())
+        class InstanceOwnerConfig(HaltingConfig):
+            def _registry_owner(self) -> type:
+                # Supply an instance to exercise validation of a malformed registry.
+                return cast(type, object())
+
+        halting_config = InstanceOwnerConfig()
 
         with self.assertRaisesRegex(
             ValueError,
             "builds object, which does not implement the HaltingInterface",
         ):
-            _validate_halting_lifecycle_owner(
+            LayerHaltingValidator.validate_lifecycle_owner(
                 halting_config,
                 field_name="halting_config",
                 owner_name="Owner",
@@ -599,12 +614,15 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
                 cls.calls += 1
                 return True
 
-        rejecting_config = SimpleNamespace(
-            _registry_owner=lambda: RejectingHaltingOwner
-        )
-        accepting_config = SimpleNamespace(
-            _registry_owner=lambda: AcceptingHaltingOwner
-        )
+        @dataclass
+        class OwnerConfig(HaltingConfig):
+            owner: type = RejectingHaltingOwner
+
+            def _registry_owner(self) -> type:
+                return self.owner
+
+        rejecting_config = OwnerConfig(owner=RejectingHaltingOwner)
+        accepting_config = OwnerConfig(owner=AcceptingHaltingOwner)
 
         for expected_call_count in (1, 2):
             with self.assertRaisesRegex(
@@ -612,29 +630,26 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
                 "builds RejectingHaltingOwner, which does not implement the "
                 "HaltingInterface required by Controller",
             ):
-                _validate_halting_lifecycle_owner(
+                LayerHaltingValidator.validate_lifecycle_owner(
                     rejecting_config,
                     field_name="halting_config",
                     owner_name="Controller",
                 )
             self.assertEqual(RejectingHaltingOwner.calls, expected_call_count)
 
-        _validate_halting_lifecycle_owner(
+        LayerHaltingValidator.validate_lifecycle_owner(
             accepting_config,
             field_name="halting_config",
             owner_name="Controller",
         )
         self.assertEqual(AcceptingHaltingOwner.calls, 1)
 
-        non_callable_config = SimpleNamespace(
-            _registry_owner=lambda: type(
-                "NonCallableHaltingOwner",
-                (),
-                {"implements_halting_interface": False},
-            )
-        )
+        class NonCallableHaltingOwner:
+            implements_halting_interface = False
+
+        non_callable_config = OwnerConfig(owner=NonCallableHaltingOwner)
         with self.assertRaisesRegex(ValueError, "builds NonCallableHaltingOwner"):
-            _validate_halting_lifecycle_owner(
+            LayerHaltingValidator.validate_lifecycle_owner(
                 non_callable_config,
                 field_name="halting_config",
                 owner_name="Controller",

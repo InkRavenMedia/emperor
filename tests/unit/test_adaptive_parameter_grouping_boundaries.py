@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import pytest
 import torch
 
+from emperor._validation import AdaptiveGroupingTraversal, RecurrentSlotLayout
 from emperor.attention import (
     MixerAttentionConfig,
     SelfAttentionConfig,
@@ -342,6 +343,16 @@ def grouped_encoder_block_config() -> TransformerEncoderBlockLayerConfig:
 
 
 class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
+    def test_missing_layout_and_capacity_cannot_disambiguate_recurrent_axes(
+        self,
+    ) -> None:
+        hidden = torch.zeros(2, 3, 4)
+        with self.assertRaisesRegex(ValueError, "batch_first_flag"):
+            RecurrentSlotLayout.resolve_batch_first(hidden, None, None)
+        with RecurrentSlotLayout.bind(3, batch_first=True):
+            self.assertTrue(RecurrentSlotLayout.resolve_batch_first(hidden, None, None))
+        self.assertIsNone(RecurrentSlotLayout.current_batch_first())
+
     def test_grouping_policy_does_not_expand_the_config_base_interface(self):
         config = grouped_stack(
             2,
@@ -838,6 +849,12 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
             routing_initialization_mode=RoutingInitializationMode.DISABLED,
             sampler_config=None,
             expert_model_config=expert_model_config,
+        )
+        traversal = AdaptiveGroupingTraversal(config, root="mixture")
+        self.assertEqual(list(traversal.configs(direct_only=True)), [])
+        self.assertEqual(
+            [leaf for _, leaf in traversal.configs()],
+            [first_grouping, second_grouping],
         )
         rng_state = torch.random.get_rng_state()
 

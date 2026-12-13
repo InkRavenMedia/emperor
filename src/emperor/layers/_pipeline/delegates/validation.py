@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING
 
 from emperor._validation import ValidatorBase
 from emperor.layers._options import (
@@ -8,6 +8,7 @@ from emperor.layers._options import (
     LayerNormPositionOptions,
     NormalizationOptions,
 )
+from emperor.layers._validation.common import LayerControllerValidator
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -30,19 +31,9 @@ if TYPE_CHECKING:
     from emperor.nn import Module
 
 
-def _implements_halting_interface(
-    model: object,
-) -> TypeGuard[HaltingInterface[HaltingStateBase]]:
-    return callable(getattr(model, "update_halting_state", None)) and callable(
-        getattr(model, "finalize_weighted_accumulation", None)
-    )
-
-
-def _implements_memory_interface(model: object) -> TypeGuard[MemoryInterface]:
-    return callable(model) and hasattr(model, "memory_position_option")
-
-
 class LayerHaltingDelegateValidator(ValidatorBase):
+    CONTROLLER_VALIDATOR = LayerControllerValidator
+
     @classmethod
     def validate(cls, model: LayerHaltingDelegate) -> None:
         cls.validate_resolved_output_dim(model.cfg.output_dim)
@@ -52,13 +43,14 @@ class LayerHaltingDelegateValidator(ValidatorBase):
         if output_dim is None:
             raise ValueError("Layer halting requires a resolved output_dim.")
 
-    @staticmethod
+    @classmethod
     def validate_built_halting_model_interface(
+        cls,
         model: Module | None,
     ) -> HaltingInterface[HaltingStateBase] | None:
         if model is None:
             return None
-        if not _implements_halting_interface(model):
+        if not cls.CONTROLLER_VALIDATOR.implements_halting_interface(model):
             raise TypeError(
                 "halting_config must build a model implementing HaltingInterface."
             )
@@ -66,6 +58,8 @@ class LayerHaltingDelegateValidator(ValidatorBase):
 
 
 class LayerMemoryDelegateValidator(ValidatorBase):
+    CONTROLLER_VALIDATOR = LayerControllerValidator
+
     @classmethod
     def validate(cls, model: LayerMemoryDelegate) -> None:
         cls.validate_resolved_dimensions(
@@ -83,13 +77,14 @@ class LayerMemoryDelegateValidator(ValidatorBase):
                 "Layer memory requires resolved input and output dimensions."
             )
 
-    @staticmethod
+    @classmethod
     def validate_built_memory_model_interface(
+        cls,
         model: Module | None,
     ) -> MemoryInterface | None:
         if model is None:
             return None
-        if not _implements_memory_interface(model):
+        if not cls.CONTROLLER_VALIDATOR.implements_memory_interface(model):
             raise TypeError(
                 "memory_config must build a model implementing MemoryInterface."
             )

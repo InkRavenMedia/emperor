@@ -22,9 +22,9 @@ from emperor.memory import (
 )
 from emperor.transformer import (
     FeedForwardConfig,
+    SoftMoEStackBuilder,
     TransformerEncoderBlockLayerConfig,
     TransformerEncoderLayerConfig,
-    build_soft_moe_stack,
 )
 from models import _sequence_expansion
 from models._image_patches import image_token_counts
@@ -96,11 +96,10 @@ def build_token_attention(
     build_source_memory: Callable[[_Settings], DynamicMemoryConfig | None],
 ) -> MixerAttentionConfig:
     token_mixing_model_config = build_token_model(runtime, tokens)
-    token_mixing_config = build_soft_moe_stack(
-        token_mixing_model_config,
+    token_mixing_config = SoftMoEStackBuilder(
         runtime.token_mixer_soft_moe_config,
         tokens,
-    )
+    ).build(token_mixing_model_config)
     source_memory_config = None
     if runtime.token_mixer_source_memory_flag:
         source_memory_config = runtime.build_token_mixer_source_memory(
@@ -139,11 +138,10 @@ def build_encoder_stack(
     )
     attention_config = build_attention(runtime, tokens)
     channel_mixing_model_config = build_channel_model(runtime)
-    channel_stack_config = build_soft_moe_stack(
-        channel_mixing_model_config,
+    channel_stack_config = SoftMoEStackBuilder(
         runtime.soft_moe_config,
         runtime.hidden_dim,
-    )
+    ).build(channel_mixing_model_config)
     feed_forward_config = FeedForwardConfig(
         input_dim=runtime.hidden_dim,
         output_dim=runtime.hidden_dim,

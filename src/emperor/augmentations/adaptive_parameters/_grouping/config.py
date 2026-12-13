@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 
-from emperor._validation import current_recurrent_length
+from emperor._validation import RecurrentSlotLayout
 from emperor.augmentations.adaptive_parameters._grouping.options import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
@@ -44,7 +44,7 @@ class GroupingConfig(ConfigBase):
 
     def effective_sequence_length(self):
         if getattr(self, "_uses_recurrent_slots", False):
-            return current_recurrent_length() or self.sequence_length
+            return RecurrentSlotLayout.current_length() or self.sequence_length
         return self.sequence_length
 
     def _registry_owner(self) -> type:

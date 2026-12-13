@@ -5,11 +5,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from torch import Tensor
 
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.attention._variants.mixture.config import (
-    SparseTopKAttentionConfig,
-    projection_experts_config,
-    reduction_experts_config,
-)
+from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
 from emperor.sampler import RouterConfig, SamplerConfig
 
@@ -207,8 +203,16 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         query_width = model.query_key_projection_dim or model.embedding_dim
         value_width = model.value_projection_dim or model.embedding_dim
         for projection, input_dim, output_dim in (
-            (projection_experts_config(experts), model.embedding_dim, query_width),
-            (reduction_experts_config(experts), value_width, model.embedding_dim),
+            (
+                SparseTopKAttentionConfig.projection_experts_config(experts),
+                model.embedding_dim,
+                query_width,
+            ),
+            (
+                SparseTopKAttentionConfig.reduction_experts_config(experts),
+                value_width,
+                model.embedding_dim,
+            ),
         ):
             owner.VALIDATOR.validate_config(
                 projection, input_dim=input_dim, output_dim=output_dim

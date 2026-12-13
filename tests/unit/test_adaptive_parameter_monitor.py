@@ -33,6 +33,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from support.adaptive_grouping import grouping_value
+from support.monitor import RecordingLightningModule
 
 
 class FakeExperiment:
@@ -58,10 +59,19 @@ class FakeLightningModule(nn.Module):
         self.adaptive = adaptive
         self.logger = FakeLogger(experiment) if experiment is not None else None
         self.global_step = global_step
-        self.logged_scalars = []
+        self.logged_scalars: list[tuple[str, torch.Tensor]] = []
 
-    def log(self, name, value, *args, **kwargs):
+    def log(self, name: str, value: torch.Tensor, *args, **kwargs):
         self.logged_scalars.append((name, value))
+
+
+class FixedOutputOption(nn.Module):
+    def __init__(self, output: object) -> None:
+        super().__init__()
+        self.output = output
+
+    def forward(self, *inputs: object) -> object:
+        return self.output
 
 
 class AdditiveOption(nn.Module):
@@ -126,6 +136,26 @@ class BatchedDiverseOption(nn.Module):
 
 
 class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
+    def test_partial_registration_is_reversed_before_retry(self) -> None:
+        owner = RecordingLightningModule()
+        trainer = owner.trainer
+        first = AdditiveOption()
+        second = AdditiveOption()
+        owner.add_module(
+            "augmentation", self.build_adaptive(weight_model=first, bias_model=second)
+        )
+        callback = AdaptiveParameterMonitorCallback()
+        original = owner.forward_hook_ids(first)
+        vars(second)["register_forward_hook"] = None
+        with self.assertRaises(TypeError):
+            callback.on_fit_start(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
+        del vars(second)["register_forward_hook"]
+        callback.on_fit_start(trainer, owner)
+        self.assertEqual(len(owner.forward_hook_ids(first)), len(original) + 1)
+        callback.on_fit_end(trainer, owner)
+        self.assertEqual(owner.forward_hook_ids(first), original)
+
     def test_tracking_emits_scalar_facts_in_stable_order(self):
         adaptive = self.build_adaptive(weight_model=AdditiveOption())
         module = FakeLightningModule(adaptive)
@@ -157,10 +187,10 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
 
     def build_adaptive(
         self,
-        weight_model=None,
-        diagonal_model=None,
-        bias_model=None,
-        mask_model=None,
+        weight_model: nn.Module | None = None,
+        diagonal_model: nn.Module | None = None,
+        bias_model: nn.Module | None = None,
+        mask_model: nn.Module | None = None,
     ) -> AdaptiveParameterAugmentation:
         adaptive = AdaptiveParameterAugmentation(
             AdaptiveParameterAugmentationConfig(
@@ -174,16 +204,28 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
                 model_config=None,
             )
         )
-        adaptive.weight_model = weight_model
-        adaptive.diagonal_model = diagonal_model
-        adaptive.bias_model = bias_model
-        adaptive.mask_model = mask_model
+        for slot, option in (
+            ("weight_model", weight_model),
+            ("diagonal_model", diagonal_model),
+            ("bias_model", bias_model),
+            ("mask_model", mask_model),
+        ):
+            setattr(adaptive, slot, option)
         return adaptive
 
     def primed_callback(
-        self, module: FakeLightningModule, **callback_kwargs
+        self,
+        module: FakeLightningModule,
+        *,
+        log_every_n_steps: int = 100,
+        log_histograms: bool = False,
+        log_internal_stats: bool = True,
     ) -> AdaptiveParameterMonitorCallback:
-        callback = AdaptiveParameterMonitorCallback(**callback_kwargs)
+        callback = AdaptiveParameterMonitorCallback(
+            log_every_n_steps=log_every_n_steps,
+            log_histograms=log_histograms,
+            log_internal_stats=log_internal_stats,
+        )
         callback.on_fit_start(trainer=None, pl_module=module)
         return callback
 
@@ -401,39 +443,20 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
         self.assertEqual(module.logged_scalars, [])
 
     def test_forward_hook_ignores_non_tensor_output(self):
-        module = FakeLightningModule(self.build_adaptive())
-        callback = AdaptiveParameterMonitorCallback(log_every_n_steps=1)
-        hook = callback._AdaptiveParameterMonitorCallback__make_forward_hook(
-            "adaptive",
-            "weight",
-            module,
-            suppress_input_adaptivity=False,
-        )
+        option = FixedOutputOption(object())
+        module = FakeLightningModule(self.build_adaptive(weight_model=option))
+        self.primed_callback(module, log_every_n_steps=1)
 
-        hook(nn.Identity(), (torch.ones(2, 3),), object())
+        option(torch.ones(2, 3))
 
         self.assertEqual(module.logged_scalars, [])
 
     def test_forward_hook_without_tensor_base_logs_only_output_metrics(self):
-        module = FakeLightningModule(self.build_adaptive())
-        callback = AdaptiveParameterMonitorCallback(log_every_n_steps=1)
-        hook = callback._AdaptiveParameterMonitorCallback__make_forward_hook(
-            "adaptive",
-            "weight",
-            module,
-            suppress_input_adaptivity=False,
-        )
+        option = FixedOutputOption(torch.tensor([[1.0, -2.0], [3.0, 4.0]]))
+        module = FakeLightningModule(self.build_adaptive(weight_model=option))
+        self.primed_callback(module, log_every_n_steps=1)
 
-        hook(
-            nn.Identity(),
-            (),
-            torch.tensor(
-                [
-                    [1.0, -2.0],
-                    [3.0, 4.0],
-                ]
-            ),
-        )
+        option()
 
         names = self.scalar_names(module)
         self.assertIn("adaptive/weight/batch/output_mean", names)
@@ -537,18 +560,15 @@ class TestAdaptiveParameterMonitorCallback(unittest.TestCase):
         )
 
     def test_diagnostic_values_are_detached_without_changing_source_gradients(self):
-        module = FakeLightningModule(self.build_adaptive())
-        callback = AdaptiveParameterMonitorCallback(log_every_n_steps=1)
-        hook = callback._AdaptiveParameterMonitorCallback__make_forward_hook(
-            "adaptive",
-            "weight",
-            module,
-            suppress_input_adaptivity=False,
-        )
         base = torch.tensor([[1.0, -2.0], [0.5, 3.0]], requires_grad=True)
         output = base * 2.0
+        option = FixedOutputOption(output)
+        module = FakeLightningModule(self.build_adaptive(weight_model=option))
+        self.primed_callback(module, log_every_n_steps=1)
 
-        hook(nn.Identity(), (base,), output)
+        option(base)
+
+        self.assertTrue(module.logged_scalars)
 
         for _, value in module.logged_scalars:
             self.assertIsNone(value.grad_fn)

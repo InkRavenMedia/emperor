@@ -1,4 +1,5 @@
 import unittest
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 
 import torch
@@ -15,12 +16,19 @@ from emperor.monitoring import (
 class CaptureExperiment:
     def __init__(self):
         self.histograms = []
-        self.images = []
+        self.images: list[tuple[str, torch.Tensor, int | None, str | None]] = []
 
     def add_histogram(self, tag, values, step):
         self.histograms.append((tag, values.detach().clone(), step))
 
-    def add_image(self, tag, image, step=None, global_step=None, dataformats=None):
+    def add_image(
+        self,
+        tag: str,
+        image: torch.Tensor,
+        step: int | None = None,
+        global_step: int | None = None,
+        dataformats: str | None = None,
+    ) -> None:
         resolved_step = global_step if global_step is not None else step
         self.images.append((tag, image.detach().clone(), resolved_step, dataformats))
 
@@ -434,6 +442,19 @@ class TestMonitorEmissionPolicy(unittest.TestCase):
         self.assertEqual(image.device.type, "cpu")
         self.assertFalse(image.requires_grad)
         torch.testing.assert_close(image, torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
+
+    def test_subclass_can_decline_image_conversion_before_resampling(self) -> None:
+        class PreserveLayout(MonitorEmissionPolicy):
+            def _image_as_nchw(
+                self, image: torch.Tensor, dataformats: str
+            ) -> tuple[None, Callable[[torch.Tensor], torch.Tensor]]:
+                return None, torch.clone
+
+        image = torch.ones(8, 8)
+        policy = PreserveLayout(image_max_side=2)
+        experiment = CaptureExperiment()
+        policy.emit_image(experiment, "original", image, 0, dataformats="HW")
+        torch.testing.assert_close(experiment.images[0][1], image)
 
     def test_image_scaling_preserves_each_supported_layout_and_values(self):
         cases = (

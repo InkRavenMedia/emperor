@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from lightning.pytorch.callbacks import Callback
 
@@ -18,6 +19,7 @@ from emperor.monitoring import (
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
+    from torch.nn import Module
 
     from emperor.halting._base import HaltingBase
     from emperor.halting._monitoring.tracking import (
@@ -48,7 +50,7 @@ class HaltingMonitorCallback(Callback):
         self.__validate_positive("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
-        self._halting_layers: list[tuple[str, HaltingBase]] = []
+        self._halting_layers: list[tuple[str, HaltingBase[Any]]] = []
         self._survival_history: dict[str, MonitorTensorHistory] = {}
         self._tracker_manager: HaltingUsageTrackerManager | None = None
         self._emission_policy = MonitorEmissionPolicy()
@@ -82,17 +84,24 @@ class HaltingMonitorCallback(Callback):
         if self._tracker_manager is not None:
             return
         self._tracker_manager = HaltingUsageTrackerManager()
-        for module_name, halting_module in pl_module.named_modules():
-            if not isinstance(halting_module, HaltingBase):
-                continue
-            if not self._tracker_manager.supports(halting_module):
-                continue
-            self._tracker_manager.attach(halting_module)
-            self._halting_layers.append((module_name, halting_module))
-            self._survival_history[module_name] = MonitorTensorHistory(
-                self.history_size,
-                normalization="unit_interval",
+        try:
+            named_modules = cast(
+                "Iterator[tuple[str, Module]]", pl_module.named_modules()
             )
+            for module_name, module in named_modules:
+                if not isinstance(module, HaltingBase):
+                    continue
+                strategy = cast("HaltingBase[Any]", module)
+                if self._tracker_manager.supports(strategy):
+                    self._tracker_manager.attach(strategy)
+                    self._halting_layers.append((module_name, strategy))
+                    self._survival_history[module_name] = MonitorTensorHistory(
+                        self.history_size,
+                        normalization="unit_interval",
+                    )
+        except Exception:
+            self.__cleanup()
+            raise
 
     def on_train_batch_end(
         self,
