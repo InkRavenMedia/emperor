@@ -30,6 +30,7 @@ TASK_EXPORTS = {
 
 TASK_NAMESPACES = tuple(TASK_EXPORTS)
 
+
 class ExperimentInterfaceTests(unittest.TestCase):
     def test_root_and_task_packages_eagerly_export_their_interfaces(self) -> None:
         root = importlib.import_module("emperor.experiments")
@@ -37,9 +38,8 @@ class ExperimentInterfaceTests(unittest.TestCase):
             root.__all__,
             (
                 "ExperimentTask",
-                "experiment_task_label",
-                "experiment_task_name",
-                "resolve_experiment_task",
+                "ImageClassificationReconstructionObjective",
+                "IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS",
             ),
         )
         self.assertFalse(hasattr(root, "__getattr__"))
@@ -61,9 +61,7 @@ class ExperimentInterfaceTests(unittest.TestCase):
         tasks = importlib.import_module("emperor.experiments._tasks")
         expected = (
             "ExperimentTask",
-            "experiment_task_label",
-            "experiment_task_name",
-            "resolve_experiment_task",
+            "ImageClassificationReconstructionObjective",
         )
         self.assertFalse(hasattr(tasks, "__all__"))
         for name in expected:

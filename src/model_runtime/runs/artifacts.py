@@ -16,7 +16,7 @@ from typing import Any, Protocol, cast, runtime_checkable
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
-from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments import ExperimentTask
 from model_runtime.packages.identity import ModelIdentity, model_key
 from model_runtime.runs._metrics import sanitize_metric_payload
 from model_runtime.runs.json_values import require_finite_json
@@ -302,12 +302,14 @@ class FilesystemRunArtifacts:
             # Existing supervised rankings keep their dataset keys. Pretraining on
             # the same images has a separate objective and its own top five.
             ranking_key = (
-                f"{experiment_task_name(experiment_task)}/{dataset}"
+                f"{experiment_task.command_name}/{dataset}"
                 if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING
                 else dataset
             )
             if experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
-                ranking_key = f"{experiment_task_name(experiment_task)}/{result['objective']}/{dataset}"
+                ranking_key = (
+                    f"{experiment_task.command_name}/{result['objective']}/{dataset}"
+                )
             runs = list(merged.get(ranking_key, []))
             artifact_id = self._artifact_id(result)
             matching = (

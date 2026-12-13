@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from enum import StrEnum
 
 from emperor.config import BaseOptions
@@ -12,6 +14,20 @@ class ExperimentTask(BaseOptions):
     MIXED_IMAGE_CLASSIFICATION = 6
     MASKED_IMAGE_PRETRAINING = 7
     IMAGE_CLASSIFICATION_RECONSTRUCTION = 8
+
+    @property
+    def command_name(self) -> str:
+        return type(self).cli_name(self.name)
+
+    @property
+    def label(self) -> str:
+        return self.name.replace("_", " ").title()
+
+    @classmethod
+    def resolve(cls, value: str | ExperimentTask | None) -> ExperimentTask | None:
+        if value is None or isinstance(value, ExperimentTask):
+            return value
+        return cls.get_member(value)
 
     @property
     def uses_image_bundle(self) -> bool:
@@ -36,21 +52,3 @@ IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS = (
     "classifier_head_bank_size",
     "reconstruction_loss_weight",
 )
-
-
-def experiment_task_name(task: ExperimentTask) -> str:
-    return type(task).cli_name(task.name)
-
-
-def experiment_task_label(task: ExperimentTask) -> str:
-    return task.name.replace("_", " ").title()
-
-
-def resolve_experiment_task(
-    value: str | ExperimentTask | None,
-) -> ExperimentTask | None:
-    if value is None:
-        return None
-    if isinstance(value, ExperimentTask):
-        return value
-    return ExperimentTask.get_member(value)

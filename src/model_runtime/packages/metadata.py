@@ -5,11 +5,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
-from emperor.experiments import (
-    ExperimentTask,
-    experiment_task_name,
-    resolve_experiment_task,
-)
+from emperor.experiments import ExperimentTask
 from model_runtime.packages.annotations import ModuleAnnotations
 from model_runtime.packages.configuration import (
     iter_supported_config_keys,
@@ -49,7 +45,7 @@ def _coerce_dataset_options_by_task(
     options_by_task: dict[ExperimentTask, tuple[type, ...]] = {}
     raw_options_mapping = cast(dict[object, object], raw_options)
     for raw_task, raw_datasets in raw_options_mapping.items():
-        task = resolve_experiment_task(cast(str | ExperimentTask | None, raw_task))
+        task = ExperimentTask.resolve(cast(str | ExperimentTask | None, raw_task))
         if task is None:
             raise ValueError(
                 f"Model Package '{identity.catalog_key}' has invalid Experiment "
@@ -58,18 +54,18 @@ def _coerce_dataset_options_by_task(
         if not isinstance(raw_datasets, list) or not raw_datasets:
             raise ValueError(
                 f"Model Package '{identity.catalog_key}' must define a non-empty "
-                f"dataset list for {experiment_task_name(task)}."
+                f"dataset list for {task.command_name}."
             )
         raw_dataset_list = cast(list[object], raw_datasets)
         if any(not isinstance(dataset, type) for dataset in raw_dataset_list):
             raise ValueError(
                 f"Model Package '{identity.catalog_key}' dataset options for "
-                f"{experiment_task_name(task)} must contain dataset types."
+                f"{task.command_name} must contain dataset types."
             )
         if task in options_by_task:
             raise ValueError(
                 f"Model Package '{identity.catalog_key}' defines duplicate "
-                f"Experiment Task {experiment_task_name(task)!r}."
+                f"Experiment Task {task.command_name!r}."
             )
         options_by_task[task] = tuple(cast(list[type[Any]], raw_dataset_list))
     return options_by_task
@@ -80,7 +76,7 @@ def _coerce_default_experiment_task(
     dataset_options: ModuleType,
     options_by_task: Mapping[ExperimentTask, tuple[type, ...]],
 ) -> ExperimentTask:
-    default_task = resolve_experiment_task(
+    default_task = ExperimentTask.resolve(
         getattr(dataset_options, "DEFAULT_EXPERIMENT_TASK", None)
     )
     if default_task is None:
@@ -91,7 +87,7 @@ def _coerce_default_experiment_task(
     if default_task not in options_by_task:
         raise ValueError(
             f"Model Package '{identity.catalog_key}' default Experiment Task "
-            f"{experiment_task_name(default_task)!r} is not present in "
+            f"{default_task.command_name!r} is not present in "
             "DATASET_OPTIONS_BY_TASK."
         )
     return default_task
@@ -491,16 +487,14 @@ class ModelMetadata:
         resolved_task = (
             self.default_experiment_task
             if task is None
-            else resolve_experiment_task(task)
+            else ExperimentTask.resolve(task)
         )
         if resolved_task is None:
             raise ValueError(f"Invalid Experiment Task: {task!r}")
         try:
             return list(options_by_task[resolved_task])
         except KeyError as exc:
-            valid = ", ".join(
-                experiment_task_name(candidate) for candidate in options_by_task
-            )
+            valid = ", ".join(candidate.command_name for candidate in options_by_task)
             raise ValueError(
                 f"Unknown Experiment Task {task!r} for Model Package "
                 f"'{self.identity.catalog_key}'. Valid tasks: {valid}."
