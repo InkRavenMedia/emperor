@@ -390,3 +390,41 @@ def test_cli_epoch_checkpoint_and_reported_scores(tmp_path, monkeypatch):
                 assert metrics[f"{stage}/macro_accuracy"] == pytest.approx(
                     expected_macro
                 )
+
+
+def test_joint_requires_positive_batch_size_before_opening_sources():
+    with pytest.raises(ValueError, match="positive batch size"):
+        JointImageClassification(batch_size=0)
+
+
+def test_distributed_seed_rebuilds_an_existing_validation_view(tmp_path, monkeypatch):
+    broadcasts = []
+
+    def broadcast(values, *, src):
+        broadcasts.append((values[0], src))
+        values[0] = 123
+
+    with offline_dataset_metadata(JointImageClassification, tmp_path, seed=7) as data:
+        monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+        monkeypatch.setattr(torch.distributed, "broadcast_object_list", broadcast)
+        data.setup("validate")
+        assert broadcasts == [(7, 0)]
+        assert data.state_dict() == {"run_seed": 123}
+        data.load_state_dict({"run_seed": 0})
+        expected = JointImageClassification(batch_size=2)
+        expected.root = data.root
+        expected.load_state_dict({"run_seed": 0})
+        expected.setup("validate")
+        assert broadcasts == [(7, 0)]
+        for name in ORIGINAL_SOURCES:
+            assert data.val.splits[name].indices == expected.val.splits[name].indices
+        with pytest.raises(RuntimeError, match="not ready"):
+            data.train_dataloader()
+
+
+def test_joint_schedule_skips_empty_validation_sources(tmp_path):
+    with offline_dataset_metadata(JointImageClassification, tmp_path, seed=0) as data:
+        data.setup("validate")
+        data.val.sizes["mnist"] = 0
+        draws = list(data.val_dataloader().sampler)
+        assert {name for name, _ in draws} == set(ORIGINAL_SOURCES[1:])

@@ -1,13 +1,17 @@
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from math import prod
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
+from numpy.typing import ArrayLike
+from torch import Tensor
 from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets._loading import standard_loader
 
 _IMAGE_SHAPE = (3, 32, 32)
 _FLATTENED_INPUT_DIM = prod(_IMAGE_SHAPE)
@@ -32,7 +36,7 @@ class ImageNet32(DataModule):
         num_workers: int = 4,
         image_transform: Callable[[torch.Tensor], torch.Tensor] | None = None,
     ) -> None:
-        super().__init__(root=root, num_workers=num_workers)
+        super().__init__(root=str(root), num_workers=num_workers)
         self.batch_size = batch_size
         self.seed = None if seed is None else int(seed)
         self.image_transform = image_transform
@@ -46,7 +50,7 @@ class ImageNet32(DataModule):
             (*_TRAIN_BATCHES, _VALIDATION_BATCH)
         )
         validation = _ImageNet32Batch(validation_path, self.image_transform)
-        self.train = ConcatDataset(
+        self.train = ConcatDataset[tuple[torch.Tensor, int]](
             _ImageNet32Batch(path, self.image_transform) for path in training_paths
         )
         self.val = validation
@@ -65,25 +69,20 @@ class ImageNet32(DataModule):
             )
         return paths
 
-    def get_dataloader(self, train: bool) -> DataLoader:
-        return DataLoader(
+    def get_dataloader(self, train: bool) -> DataLoader[object]:
+        return standard_loader(
             self.train if train else self.val,
             batch_size=self.batch_size,
-            shuffle=train,
             num_workers=self.num_workers,
-            drop_last=train,
-            generator=(
-                torch.Generator().manual_seed(self.seed)
-                if train and self.seed is not None
-                else None
-            ),
+            train=train,
+            seed=self.seed,
         )
 
-    def _text_labels(self, indices) -> list[str]:
+    def _text_labels(self, indices: Iterable[int | Tensor]) -> list[str]:
         return [str(int(index)) for index in indices]
 
 
-class _ImageNet32Batch(Dataset):
+class _ImageNet32Batch(Dataset[tuple[torch.Tensor, int]]):
     def __init__(
         self,
         path: Path,
@@ -91,10 +90,11 @@ class _ImageNet32Batch(Dataset):
     ) -> None:
         with path.open("rb") as file:
             # The published batch files are pickles from a trusted local extraction.
-            batch = pickle.load(file, encoding="latin1")
-        if not isinstance(batch, dict) or not {"data", "labels"} <= batch.keys():
+            raw: object = pickle.load(file, encoding="latin1")
+        if not isinstance(raw, dict) or "data" not in raw or "labels" not in raw:
             raise ValueError(f"{path} must contain ImageNet-32 data and labels.")
 
+        batch = cast(dict[str, ArrayLike], raw)
         pixels = np.asarray(batch["data"])
         if (
             pixels.dtype != np.uint8
@@ -124,7 +124,7 @@ class _ImageNet32Batch(Dataset):
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
         # Keep the corpus in uint8 and convert only the requested image.
-        image = torch.from_numpy(self.pixels[index]).to(dtype=torch.float32).div_(255)
+        image = torch.as_tensor(self.pixels[index]).to(dtype=torch.float32).div_(255)
         if self.image_transform is not None:
             image = self.image_transform(image)
         return image, int(self.labels[index])

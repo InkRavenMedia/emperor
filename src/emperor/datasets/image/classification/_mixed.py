@@ -2,62 +2,65 @@
 
 from __future__ import annotations
 
-import math
-from collections.abc import Iterator, Sequence
-from itertools import islice, pairwise, zip_longest
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import torch
 from PIL import Image
 from torch import Tensor
-from torch.utils.data import (
-    BatchSampler,
-    ConcatDataset,
-    DataLoader,
-    Dataset,
-    default_collate,
-)
-from torchvision.transforms import functional as TF
+from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
+from emperor.datasets.image._transforms import transforms
+
+from ._delivery import MixedTrainLoader
 from ._imagenet32 import ImageNet32
-from ._joint import JointImageClassificationWithSVHN, _GlobalBatchSampler
+from ._joint import (
+    ImageSource,
+    ImageSplit,
+    JointImageClassificationWithSVHN,
+    SourceTransform,
+)
+from ._sampling import MixedBatchSampler
 from ._stl10 import STL10, STL10Unlabeled
 
+_MixedSample = tuple[Tensor, int, int]
+_MixedBatch = tuple[Tensor, Tensor, Tensor]
+_pad = transforms.Pad(2)
+_resize = transforms.Resize((32, 32))
+_to_tensor = transforms.ToTensor()
+_normalize = transforms.Normalize((0.5,) * 3, (0.5,) * 3)
 
-class _TaggedImages(Dataset):
-    def __init__(self, images: Dataset, dataset_id: int):
+
+class _TaggedImages(Dataset[_MixedSample]):
+    def __init__(self, images: ImageSplit, dataset_id: int) -> None:
         self.images = images
         self.dataset_id = dataset_id
 
     def __len__(self) -> int:
         return len(self.images)
 
-    def __getitem__(self, index: int):
+    def __getitem__(self, index: int) -> _MixedSample:
         image, local_class_id = self.images[index]
         return image, self.dataset_id, int(local_class_id)
 
 
-class _MixedImages(ConcatDataset):
+class _MixedImages(Dataset[_MixedSample | _MixedBatch]):
     def __init__(
-        self, splits: dict[str, Dataset], source_names: Sequence[str] | None = None
-    ):
-        ordered_sources = tuple(splits) if source_names is None else source_names
-        super().__init__(
+        self, splits: Mapping[str, ImageSplit], source_names: Sequence[str]
+    ) -> None:
+        self.datasets = [
             _TaggedImages(splits[name], dataset_id)
-            for dataset_id, name in enumerate(ordered_sources)
+            for dataset_id, name in enumerate(source_names)
             if name in splits
-        )
-
-    def evaluation_indices(self) -> Iterator[int]:
-        ranges = [
-            range(start, end) for start, end in pairwise([0, *self.cumulative_sizes])
         ]
-        for source_round in zip_longest(*ranges):
-            yield from (index for index in source_round if index is not None)
+        self._images = ConcatDataset[_MixedSample](self.datasets)
+        self.cumulative_sizes = self._images.cumulative_sizes
 
-    def __getitem__(self, indices: int | Sequence[int]):
+    def __len__(self) -> int:
+        return len(self._images)
+
+    def __getitem__(self, indices: int | Sequence[int]) -> _MixedSample | _MixedBatch:
         if isinstance(indices, int):
-            return super().__getitem__(indices)
+            return self._images[indices]
         if not indices:
             # A global tail can give this rank zero samples.
             return (
@@ -65,63 +68,43 @@ class _MixedImages(ConcatDataset):
                 torch.empty(0, dtype=torch.long),
                 torch.empty(0, dtype=torch.long),
             )
-        return tuple(default_collate([self[index] for index in indices]))
+        images, sources, labels = zip(
+            *(self._images[index] for index in indices), strict=True
+        )
+        return (
+            torch.stack(images),
+            torch.tensor(sources, dtype=torch.long),
+            torch.tensor(labels, dtype=torch.long),
+        )
 
-
-class _MixedBatchSampler(_GlobalBatchSampler):
-    start_batch = 0
-
-    def __len__(self) -> int:
-        return math.ceil(len(self.dataset) / self.global_batch_size)
-
-    def __iter__(self) -> Iterator[Sequence[int]]:
-        if self.shuffle:
-            generator = torch.Generator().manual_seed(self.seed + self.epoch)
-            indices = torch.randperm(len(self.dataset), generator=generator).tolist()
-        else:
-            indices = self.dataset.evaluation_indices()
-        batches = BatchSampler(indices, self.global_batch_size, drop_last=False)
-        for batch in islice(batches, self.start_batch, None):
-            yield batch[self.rank :: self.num_replicas]
-
-
-class _MixedTrainLoader(DataLoader):
-    """Checkpoint batches delivered to Lightning, independent of worker prefetch."""
-
-    _epoch = 0
-    _delivered = 0
-    _restoring = False
-
-    def state_dict(self) -> dict[str, int]:
-        return {"epoch": self._epoch, "batches_delivered": self._delivered}
-
-    def load_state_dict(self, state: dict[str, int]) -> None:
-        self._epoch = state["epoch"]
-        self._delivered = state["batches_delivered"]
-        self._restoring = True
-        self.sampler.set_epoch(self._epoch)
-
-    def __iter__(self):
-        # Lightning sets the sampler epoch after constructing its first iterator.
-        # Delay worker creation until the first request so it sees the restored epoch.
-        epoch = self.sampler.epoch
-        if not self._restoring or self._epoch != epoch:
-            self._delivered = 0
-        self.sampler.start_batch = self._delivered
-        self._restoring = False
-        self._epoch = epoch
-        for batch in super().__iter__():
-            self._delivered += 1
-            yield batch
+    def loader(
+        self,
+        batch_size: int,
+        train: bool,
+        seed: int,
+        num_workers: int,
+        generator: torch.Generator | None,
+    ) -> DataLoader[object]:
+        sampler = MixedBatchSampler.for_sources(
+            self, batch_size, train, seed, self.cumulative_sizes
+        )
+        if train:
+            return MixedTrainLoader.for_training(self, sampler, num_workers, generator)
+        return DataLoader(
+            self,
+            batch_size=None,
+            sampler=sampler,
+            num_workers=num_workers,
+            generator=generator,
+        )
 
 
 class MixedImageClassification(JointImageClassificationWithSVHN):
     """Five shared source scores followed by 100 shared local-class scores."""
 
-    test_sources: tuple[str, ...] = tuple(JointImageClassificationWithSVHN.sources)
-    _split_type = _MixedImages
-    _sampler_type = _MixedBatchSampler
-    _train_loader_type = _MixedTrainLoader
+    _checkpoint_fields = JointImageClassificationWithSVHN._checkpoint_fields | {
+        "source_names"
+    }
     num_classes = (
         len(JointImageClassificationWithSVHN.sources)
         + JointImageClassificationWithSVHN.num_classes
@@ -144,7 +127,9 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         super().__init__(batch_size, seed)
 
     @classmethod
-    def selected_sources(cls, source_names: tuple[str, ...] | None) -> dict[str, type]:
+    def selected_sources(
+        cls, source_names: tuple[str, ...] | None
+    ) -> dict[str, type[ImageSource]]:
         if source_names is None:
             return dict(cls.sources)
         if not source_names:
@@ -166,12 +151,14 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         stages = super()._supported_stages()
         return stages if self.test_sources else stages.difference(("test",))
 
-    def state_dict(self) -> dict[str, Any]:
+    def state_dict(self) -> dict[str, object]:
         return {**super().state_dict(), "source_names": tuple(self.sources)}
 
-    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        if "source_names" in state_dict or "run_seed" in state_dict:
-            saved_sources = state_dict.get("source_names", tuple(type(self).sources))
+    def load_state_dict(self, state_dict: dict[str, object]) -> None:
+        if state_dict:
+            if "source_names" not in state_dict:
+                raise ValueError("Mixed image checkpoint sources require source_names.")
+            saved_sources = state_dict["source_names"]
             active_sources = tuple(self.sources)
             if saved_sources != active_sources:
                 raise ValueError(
@@ -186,14 +173,20 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         if isinstance(image, Image.Image):
             image = image.convert("RGB")
             if image.size == (28, 28):
-                image = TF.pad(image, 2, fill=0)
+                image = _pad(image)
             elif image.size != (32, 32):
-                image = TF.resize(image, [32, 32])
-            image = TF.to_tensor(image)
-        return TF.normalize(image, mean=(0.5,) * 3, std=(0.5,) * 3)
+                image = _resize(image)
+            image = _to_tensor(image)
+        return _normalize(image)
 
-    def _source(self, source_type, seed):
-        return super()._source(source_type, seed, image_transform=self.preprocess_image)
+    @property
+    def _source_transform(self) -> SourceTransform:
+        return self.preprocess_image
+
+    def _batches(
+        self, splits: Mapping[str, ImageSplit], *, train: bool
+    ) -> _MixedImages:
+        return _MixedImages(splits, tuple(self.sources))
 
 
 class MixedImageClassificationExtended(MixedImageClassification):
@@ -207,20 +200,15 @@ class MixedImageClassificationExtended(MixedImageClassification):
     test_sources = (*MixedImageClassification.test_sources, "stl10")
     num_classes = len(sources) + max(source.num_classes for source in sources.values())
 
-    def _setup_test(self) -> None:
-        splits = {}
-        for name in self.test_sources:
-            source = self._source(self.sources[name], self._seed_for_run())
-            source.setup("test")
-            splits[name] = source.test
-        self.test = self._split_type(splits, tuple(self.sources))
-
 
 class MixedImagePretrainingExtended(MixedImageClassificationExtended):
     """The extended image mix with STL-10's official unlabeled split."""
 
     sources = {**MixedImageClassificationExtended.sources, "stl10": STL10Unlabeled}
     test_sources = ()
+    _checkpoint_fields = MixedImageClassificationExtended._checkpoint_fields | {
+        "labeled_only"
+    }
 
     def __init__(
         self,
@@ -235,25 +223,24 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
             raise ValueError("A labeled-only image mix requires a labeled source.")
         self.labeled_only = labeled_only
 
-    def _setup_fit(self) -> None:
-        super()._setup_fit()
-        if self.labeled_only and "stl10" in self.sources:
-            # Keep the native source splits and dense source IDs. Only the fit
-            # sampler's concatenation excludes the unlabeled source.
-            labeled_splits = {
-                name: source.images
-                for name, source in zip(self.sources, self.train.datasets, strict=True)
-                if name != "stl10"
-            }
-            self.train = self._split_type(labeled_splits, tuple(self.sources))
+    def _batches(
+        self, splits: Mapping[str, ImageSplit], *, train: bool
+    ) -> _MixedImages:
+        if train and self.labeled_only:
+            # Keep the native validation splits and canonical dense source IDs.
+            splits = {name: rows for name, rows in splits.items() if name != "stl10"}
+        return super()._batches(splits, train=train)
 
-    def state_dict(self) -> dict[str, Any]:
+    def state_dict(self) -> dict[str, object]:
         state = super().state_dict()
         if self.labeled_only:
             state["labeled_only"] = True
         return state
 
-    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        if state_dict.get("labeled_only", False) != self.labeled_only:
+    def load_state_dict(self, state_dict: dict[str, object]) -> None:
+        if (
+            state_dict
+            and state_dict.get("labeled_only", False) is not self.labeled_only
+        ):
             raise ValueError("Mixed image checkpoint labeled-only fit setting differs.")
         super().load_state_dict(state_dict)
