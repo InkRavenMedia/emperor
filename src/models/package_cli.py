@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 
-from emperor.experiments import ExperimentTask, resolve_experiment_task
+from emperor.experiments import ExperimentTask
 from model_runtime.packages import dataset_name, serialize_config_value
 from model_runtime.runs import (
     CheckpointContinuation,
@@ -72,7 +72,7 @@ def _checkpoint_continuation(args) -> CheckpointContinuation | None:
             "--presets and --all-presets are not supported."
         )
     datasets = getattr(args, "datasets", None) or ()
-    task = resolve_experiment_task(getattr(args, "experiment_task", None))
+    task = ExperimentTask.resolve(getattr(args, "experiment_task", None))
     default_bundle = not datasets and task is not None and task.uses_image_bundle
     if len(datasets) != 1 and not default_bundle:
         raise InvalidCheckpointContinuation(

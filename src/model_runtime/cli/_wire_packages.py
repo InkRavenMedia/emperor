@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any, cast
 
-from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments import ExperimentTask
 from model_runtime.cli._wire_shared import (
     WireCodecError,
     json_value_to_wire,
@@ -24,7 +24,7 @@ from model_runtime.packages import (
     dataset_name,
 )
 
-_EXPERIMENT_TASK_NAMES = {experiment_task_name(task) for task in ExperimentTask}
+_EXPERIMENT_TASK_NAMES = {task.command_name for task in ExperimentTask}
 
 
 def experiment_task_from_wire(value: object, path: str) -> str:

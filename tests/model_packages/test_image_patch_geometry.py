@@ -10,7 +10,7 @@ from torch.nn import functional as F
 from emperor.config import ModelConfig
 from emperor.convs import Conv2dLayerConfig
 from emperor.datasets.image.classification import Cifar10, Mnist
-from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments import ExperimentTask
 from emperor.layers import MirroredLayerStackConfig
 from emperor.patch import ConvPatchEmbeddingConfig, LinearPatchEmbeddingConfig
 from model_runtime.packages import ModelPackage
@@ -61,7 +61,7 @@ def _configuration(
         options["cluster_flag"] = False
     options.update(settings)
     if via_cli:
-        arguments = ["--experiment-task", experiment_task_name(task)]
+        arguments = ["--experiment-task", task.command_name]
         for key, value in options.items():
             text = str(value)
             if isinstance(value, bool) or key == "image_patch_embedding":

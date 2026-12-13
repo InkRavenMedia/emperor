@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from emperor.config import BaseOptions
-from emperor.experiments import ExperimentTask, experiment_task_name
+from emperor.experiments import ExperimentTask
 from model_runtime.packages import ModelPackage
 from models.config_overrides import add_config_override_arguments
 
@@ -121,7 +121,7 @@ def get_experiment_parser(
     )
 
     metadata = package.metadata
-    task_choices = [experiment_task_name(task) for task in metadata.experiment_tasks]
+    task_choices = [task.command_name for task in metadata.experiment_tasks]
     parser.add_argument(
         "--experiment-task",
         type=str,

@@ -20,7 +20,6 @@ from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._tasks import (
     ExperimentTask,
     ImageClassificationReconstructionObjective,
-    experiment_task_name,
 )
 
 if TYPE_CHECKING:
@@ -108,9 +107,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         )
         self._checkpoint_identity: dict[str, Any] = {
             "version": 2,
-            "task": experiment_task_name(
-                ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
-            ),
+            "task": ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION.command_name,
             "package": package_key,
             "objective": objective.value,
             "class_vocabulary": self.cfg.class_vocabulary,
