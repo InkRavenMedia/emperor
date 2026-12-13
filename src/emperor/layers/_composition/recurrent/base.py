@@ -47,14 +47,20 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         super().__delattr__(name)
 
     def __load_step_checkpoint_keys(
-        self, _module: nn.Module, state_dict: dict, prefix: str, *_args: object
+        self,
+        _module: nn.Module,
+        state_dict: dict[str, object],
+        prefix: str,
+        *_args: object,
     ) -> None:
         for key in tuple(state_dict):
             local_key = key.removeprefix(prefix)
-            if local_key.partition(".")[0] in self._STEP_OWNED_NAMES:
-                step_key = f"{prefix}step.{local_key}"
-                if step_key not in state_dict:
-                    state_dict[step_key] = state_dict.pop(key)
+            owner_name = local_key.partition(".")[0]
+            if owner_name not in self._STEP_OWNED_NAMES:
+                continue
+            step_key = f"{prefix}step.{local_key}"
+            if step_key not in state_dict:
+                state_dict[step_key] = state_dict.pop(key)
 
     def _new_recurrent_initial_buffer(self, standard_deviation: float) -> Tensor:
         return new_recurrent_initial_buffer(self.output_dim, standard_deviation)

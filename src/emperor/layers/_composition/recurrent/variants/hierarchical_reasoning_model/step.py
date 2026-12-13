@@ -74,11 +74,7 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
         tracks_gradients: bool,
         observe_transition: bool = True,
     ) -> HierarchicalReasoningModelState:
-        with self._observe_model(observe_transition):
-            output_state = self.compute_output(recurrent_state)
-        return self.update_state(
-            recurrent_state, output_state, tracks_gradients, observe_transition
-        )
+        return super().forward(recurrent_state, tracks_gradients, observe_transition)
 
     def compute_output(
         self,

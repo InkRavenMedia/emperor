@@ -66,11 +66,11 @@ def test_shared_configuration_is_validated_independently_per_execution_owner():
         _validate_adaptive_sequence_input,
         _validate_grouped_row_preservation,
     )
-    from emperor.experts import MixtureOfExpertsConfig
+    from emperor.experts import SparseTopKMixtureOfExpertsConfig
     from support.adaptive_grouping_variants import variable_chunk_stack
 
     shared = variable_chunk_stack()
-    expert = MixtureOfExpertsConfig(
+    expert = SparseTopKMixtureOfExpertsConfig(
         top_k=2, compute_expert_mixture_flag=False, expert_model_config=shared
     )
     graph = {"expert": expert, "direct": shared}
@@ -233,10 +233,10 @@ def test_empty_rectangular_output_keeps_input_dtype_and_skips_all_generation():
 
 
 def test_empty_calls_preserve_decay_counters_and_validate_base_parameters():
-
-
     config = bias_linear(SumGroupingConfig(scope=Scope.ROWS, chunk_size=5)).cfg
-    config.adaptive_augmentation_config.bias_config.decay_config = ExponentialDecayConfig(0.1)
+    config.adaptive_augmentation_config.bias_config.decay_config = (
+        ExponentialDecayConfig(0.1)
+    )
     model = config.build().train()
     model(torch.ones(12, 2))
     generator = model.adaptive_behaviour.bias_model

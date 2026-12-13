@@ -9,9 +9,8 @@ from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
     _matches_config_contract,
-    _validate_halting_lifecycle_owner,
-    _validate_halting_owner_step_contract,
     _validate_no_grouping_with_context_controllers,
+    validate_layer_halting_owner,
 )
 
 if TYPE_CHECKING:
@@ -154,15 +153,15 @@ class LayerStackValidator(ValidatorBase):
             if isinstance(cfg, MirroredLayerStackConfig)
             else cfg.num_layers
         )
-        if halting_config is not None and physical_layer_count < 2:
+        if halting_config is None:
+            return
+        if physical_layer_count < 2:
             raise ValueError(
                 f"num_layers must be at least 2 when halting_config is provided, "
                 f"got {cfg.num_layers}. The halting mechanism requires multiple "
                 f"steps to accumulate halting probabilities across layers."
             )
-        if halting_config is not None and (
-            cfg.input_dim != cfg.hidden_dim or cfg.hidden_dim != cfg.output_dim
-        ):
+        if cfg.input_dim != cfg.hidden_dim or cfg.hidden_dim != cfg.output_dim:
             raise ValueError(
                 "input_dim, hidden_dim, and output_dim must all be equal when "
                 "halting_config is provided, "
@@ -174,18 +173,15 @@ class LayerStackValidator(ValidatorBase):
     @classmethod
     def _validate_memory_config(cls, cfg: LayerStackConfig) -> None:
         cls._validate_shared_memory_config_type(cfg.shared_memory_config)
-        if (
-            cfg.shared_memory_config is not None
-            and cfg.layer_config.memory_config is not None
-        ):
+        if cfg.shared_memory_config is None:
+            return
+        if cfg.layer_config.memory_config is not None:
             raise ValueError(
                 "shared_memory_config and layer_config.memory_config are mutually "
                 "exclusive. Put shared memory controllers on LayerStackConfig and "
                 "per-layer memory controllers on LayerConfig."
             )
-        if cfg.shared_memory_config is not None and (
-            cfg.input_dim != cfg.hidden_dim or cfg.hidden_dim != cfg.output_dim
-        ):
+        if cfg.input_dim != cfg.hidden_dim or cfg.hidden_dim != cfg.output_dim:
             raise ValueError(
                 f"input_dim, hidden_dim, and output_dim must all be equal when "
                 f"shared_memory_config is provided, got input_dim={cfg.input_dim}, "
@@ -217,14 +213,9 @@ class LayerStackValidator(ValidatorBase):
                 "shared_halting_config must be an instance of HaltingConfig for "
                 f"LayerStackConfig, got {type(shared_halting_config).__name__}"
             )
-        _validate_halting_lifecycle_owner(
+        validate_layer_halting_owner(
             shared_halting_config,
             field_name="shared_halting_config",
-            owner_name="LayerStackConfig",
-        )
-        _validate_halting_owner_step_contract(
-            shared_halting_config,
-            owner_step_limit=None,
             owner_name="LayerStackConfig",
         )
 

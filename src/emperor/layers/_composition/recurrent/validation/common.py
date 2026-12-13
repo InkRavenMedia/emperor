@@ -31,7 +31,7 @@ from emperor.layers._validation.common import (
     _validate_no_grouping_with_context_controllers,
 )
 
-_RECURRENT_SHARED_OPTIONAL_FIELDS = {
+RECURRENT_SHARED_OPTIONAL_FIELDS = {
     "smooth_iteration_growth_flag",
     "compression_config",
     "gate_config",
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     )
 
 
-def _validate_initialization_standard_deviation(value: object) -> None:
+def validate_initialization_standard_deviation(value: object) -> None:
     if (
         isinstance(value, bool)
         or not isinstance(value, Real)
@@ -58,7 +58,7 @@ def _validate_initialization_standard_deviation(value: object) -> None:
         )
 
 
-def _validate_variant_hidden(
+def validate_variant_hidden(
     hidden: object,
     expected_feature_dim: int,
     field_name: str,
@@ -77,7 +77,7 @@ def _validate_variant_hidden(
         )
 
 
-def _validate_variant_state(
+def validate_variant_state(
     state: object,
     expected_feature_dim: int,
     owner_name: str,
@@ -89,7 +89,7 @@ def _validate_variant_state(
             f"state must be an instance of LayerState for {owner_name}, "
             f"got {type(state).__name__}"
         )
-    _validate_variant_hidden(
+    validate_variant_hidden(
         state.hidden,
         expected_feature_dim,
         field_name="state.hidden",
@@ -97,40 +97,15 @@ def _validate_variant_state(
     )
 
 
-def _validate_variant_transition_output(
-    output_state: object,
-    transition_input: Tensor,
-    expected_feature_dim: int,
-    owner_name: str,
-    transition_name: str,
+def _validate_recurrent_placement(
+    config: RecurrentCompositionConfig, owner_name: str
 ) -> None:
-    from emperor.layers._state import LayerState
-
-    if not isinstance(output_state, LayerState):
-        raise TypeError(
-            f"{transition_name} transition block must return LayerState, got "
-            f"{type(output_state).__name__}."
-        )
-    _validate_variant_hidden(
-        output_state.hidden,
-        expected_feature_dim,
-        field_name="transition output hidden",
-        owner_name=owner_name,
-    )
-    try:
-        output_state.validate_recurrent_shape(transition_input)
-    except ValueError as error:
-        raise ValueError(
-            f"{transition_name} transition block must preserve hidden shape."
-        ) from error
-    if output_state.hidden.dtype != transition_input.dtype:
-        raise ValueError(
-            f"{transition_name} transition block must preserve hidden dtype."
-        )
-    if output_state.hidden.device != transition_input.device:
-        raise ValueError(
-            f"{transition_name} transition block must preserve hidden device."
-        )
+    for visit in _configuration_visits(config, owner_name):
+        validator = _config_validator(visit.config)
+        validate_placement = getattr(validator, "validate_recurrent_placement", None)
+        if callable(validate_placement):
+            validate_placement(visit.config, path=visit.path, recurrent_config=config)
+    _validate_grouped_row_preservation(config, root=owner_name)
 
 
 def _validate_recurrent_normalization_config(config: object, owner_name: str) -> None:
@@ -147,17 +122,18 @@ def _validate_recurrent_normalization_config(config: object, owner_name: str) ->
 
 
 def _validate_recurrent_halting_config(halting_config: object, owner_name: str) -> None:
-    if halting_config is not None:
-        if not _matches_config_contract(halting_config, _HALTING_CONFIG_FIELDS):
-            raise TypeError(
-                "halting_config must be an instance of HaltingConfig for "
-                f"{owner_name}, got {type(halting_config).__name__}."
-            )
-        _validate_halting_lifecycle_owner(
-            halting_config,
-            field_name="halting_config",
-            owner_name=owner_name,
+    if halting_config is None:
+        return
+    if not _matches_config_contract(halting_config, _HALTING_CONFIG_FIELDS):
+        raise TypeError(
+            "halting_config must be an instance of HaltingConfig for "
+            f"{owner_name}, got {type(halting_config).__name__}."
         )
+    _validate_halting_lifecycle_owner(
+        halting_config,
+        field_name="halting_config",
+        owner_name=owner_name,
+    )
 
 
 def _validate_recurrent_memory_config(memory_config: object, owner_name: str) -> None:
@@ -180,15 +156,7 @@ class RecurrentCompositionValidator(ValidatorBase):
         cls, config: RecurrentCompositionConfig
     ) -> None:
         owner_name = type(config).__name__
-        for visit in _configuration_visits(config, owner_name):
-            validate_placement = getattr(
-                _config_validator(visit.config), "validate_recurrent_placement", None
-            )
-            if callable(validate_placement):
-                validate_placement(
-                    visit.config, path=visit.path, recurrent_config=config
-                )
-        _validate_grouped_row_preservation(config, root=owner_name)
+        _validate_recurrent_placement(config, owner_name)
         _validate_recurrent_normalization_config(config, owner_name)
         cls.GATE_VALIDATOR.validate_recurrent_gate_config(
             config.gate_config,
@@ -199,11 +167,10 @@ class RecurrentCompositionValidator(ValidatorBase):
             owner_name=owner_name,
         )
         cls._validate_residual_execution(config)
-        halting_config = config.halting_config
-        _validate_recurrent_halting_config(halting_config, owner_name)
+
+        _validate_recurrent_halting_config(config.halting_config, owner_name)
         memory_config = config.memory_config
         _validate_recurrent_memory_config(memory_config, owner_name)
-
         _validate_no_grouping_with_context_controllers(
             config,
             owner_name=owner_name,
@@ -227,6 +194,17 @@ class RecurrentCompositionValidator(ValidatorBase):
             config.residual_config,
             owner_name=type(config).__name__,
         )
+
+    @staticmethod
+    def _validate_runtime_owner(
+        model: object, config: RecurrentCompositionConfig
+    ) -> None:
+        expected_owner = config.registry_owner()
+        if not isinstance(model, expected_owner):
+            raise TypeError(
+                f"{type(config).__name__} builds {expected_owner.__name__}, not "
+                f"{type(model).__name__}."
+            )
 
     @staticmethod
     def validate_halting_output(

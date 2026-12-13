@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Self
 import torch
 from torch import Tensor, nn
 
+from emperor.layers._state import reduce_auxiliary_loss
+
 if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
     from emperor.layers._composition.residual.base import ResidualState
@@ -32,6 +34,21 @@ class RecurrentState(ABC):
     def branch_loss(self) -> Tensor | None:
         pass
 
+    def has_active_step(self, transition_limit: int) -> bool:
+        has_remaining_steps = self.transition_index < transition_limit
+        has_active_items = not self.all_items_halted
+        return has_remaining_steps and has_active_items
+
+    def detach_at_gradient_boundary(self, no_gradient_transition_count: int) -> Self:
+        has_prefix = no_gradient_transition_count > 0
+        starts_gradient_suffix = self.transition_index == no_gradient_transition_count
+        if has_prefix and starts_gradient_suffix:
+            return self.detach()
+        return self
+
+    def tracks_gradients(self, no_gradient_transition_count: int) -> bool:
+        return self.transition_index >= no_gradient_transition_count
+
     def layer_state_for_transition(self, transition_input: Tensor) -> LayerState:
         return replace(
             self.context_state, hidden=transition_input, loss=None, halting_state=None
@@ -48,6 +65,13 @@ class RecurrentState(ABC):
     @abstractmethod
     def detach(self) -> Self:
         pass
+
+
+def commit_recurrent_output(state: LayerState, output_state: LayerState) -> LayerState:
+    state.hidden = output_state.hidden
+    state.loss = output_state.loss
+    state.commit_recurrent_context(output_state)
+    return state
 
 
 def new_recurrent_initial_buffer(output_dim: int, standard_deviation: float) -> Tensor:
@@ -68,5 +92,4 @@ def append_auxiliary_loss(
 ) -> tuple[Tensor, ...]:
     if output_loss is None:
         return losses
-    reduced_loss = output_loss if output_loss.dim() == 0 else output_loss.mean()
-    return (*losses, reduced_loss)
+    return (*losses, reduce_auxiliary_loss(output_loss))

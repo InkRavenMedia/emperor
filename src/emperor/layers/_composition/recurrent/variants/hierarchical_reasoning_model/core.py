@@ -8,6 +8,7 @@ from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
     RecurrentIterationSchedule,
     gradient_context_for_step,
 )
+from emperor.layers._composition.recurrent.state import commit_recurrent_output
 from emperor.layers._composition.recurrent.validation import (
     HierarchicalReasoningModelRecurrentValidator,
 )
@@ -20,9 +21,6 @@ if TYPE_CHECKING:
     from emperor.config import ConfigBase
     from emperor.layers._composition.recurrent.config import (
         HierarchicalReasoningModelRecurrentConfig,
-    )
-    from emperor.layers._composition.recurrent.variants.hierarchical_reasoning_model import (
-        HierarchicalReasoningModelState,
     )
     from emperor.layers._state import LayerState
 
@@ -53,13 +51,12 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
 
         self.step = self.__build_step()
         self.low_cycles: int = self.step.low_cycles
-        self.handoff = self.__build_handoff()
+        self.handoff = RecurrentDepthHandoff(
+            self.step, self.recurrent_iteration_schedule
+        )
 
     def __build_step(self) -> HierarchicalReasoningModelStep:
         return HierarchicalReasoningModelStep(self.cfg)
-
-    def __build_handoff(self) -> RecurrentDepthHandoff[HierarchicalReasoningModelState]:
-        return RecurrentDepthHandoff(self.step, self.recurrent_iteration_schedule)
 
     def forward(self, state: LayerState) -> LayerState:
         self.VALIDATOR.validate_state(state, self.input_dim)
@@ -75,51 +72,17 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
 
     def __run_recurrence_with_step_limit(self, state: LayerState) -> LayerState:
         recurrent_state = self.step.initialize_recurrent_state(state)
-        while self.__has_remaining_steps_and_active_items(recurrent_state):
-            recurrent_state = self.__maybe_detach_recurrent_state(recurrent_state)
-            tracks_gradients = self.__should_track_gradients(recurrent_state)
+        while recurrent_state.has_active_step(
+            self.recurrent_iteration_schedule.active_transition_count
+        ):
+            recurrent_state = recurrent_state.detach_at_gradient_boundary(
+                self.recurrent_iteration_schedule.no_gradient_transition_count
+            )
+            tracks_gradients = recurrent_state.tracks_gradients(
+                self.recurrent_iteration_schedule.no_gradient_transition_count
+            )
             with gradient_context_for_step(tracks_gradients):
                 recurrent_state = self.step(recurrent_state, tracks_gradients)
+
         output_state = self.step.finalize(recurrent_state)
-        return self.__update_state_from_output(state, output_state)
-
-    def __has_remaining_steps_and_active_items(
-        self, recurrent_state: HierarchicalReasoningModelState
-    ) -> bool:
-        step_limit = self.recurrent_iteration_schedule.active_transition_count
-        has_remaining_steps = recurrent_state.transition_index < step_limit
-        has_active_items = not recurrent_state.all_items_halted
-        return has_remaining_steps and has_active_items
-
-    def __maybe_detach_recurrent_state(
-        self, recurrent_state: HierarchicalReasoningModelState
-    ) -> HierarchicalReasoningModelState:
-        if self.__is_first_step_after_no_gradient_prefix(recurrent_state):
-            recurrent_state = recurrent_state.detach()
-        return recurrent_state
-
-    def __is_first_step_after_no_gradient_prefix(
-        self, recurrent_state: HierarchicalReasoningModelState
-    ) -> bool:
-        no_gradient_steps = (
-            self.recurrent_iteration_schedule.no_gradient_transition_count
-        )
-        has_steps_without_gradients = no_gradient_steps > 0
-        is_first_gradient_step = recurrent_state.transition_index == no_gradient_steps
-        return has_steps_without_gradients and is_first_gradient_step
-
-    def __should_track_gradients(
-        self, recurrent_state: HierarchicalReasoningModelState
-    ) -> bool:
-        return (
-            recurrent_state.transition_index
-            >= self.recurrent_iteration_schedule.no_gradient_transition_count
-        )
-
-    def __update_state_from_output(
-        self, state: LayerState, output_state: LayerState
-    ) -> LayerState:
-        state.hidden = output_state.hidden
-        state.loss = output_state.loss
-        state.commit_recurrent_context(output_state)
-        return state
+        return commit_recurrent_output(state, output_state)

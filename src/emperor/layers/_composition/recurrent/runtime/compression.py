@@ -1,6 +1,5 @@
 """Soft dispatch to a shorter sequence for one recurrent transition."""
 
-from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from typing import cast
@@ -8,141 +7,21 @@ from typing import cast
 import torch
 from torch import Tensor, nn
 
-from emperor._validation import (
-    _adaptive_grouping_configs,
-    recurrent_slot_layout,
-    sequence_is_batch_first,
-)
+from emperor._validation import _adaptive_grouping_configs, recurrent_slot_layout
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.config import RecurrentCompressionConfig
+from emperor.layers._composition.recurrent.runtime.sequence_layout import (
+    block_sequence_layout,
+    requires_prefixes,
+    run_prefixes,
+    token_padding_mask,
+)
+from emperor.layers._composition.recurrent.runtime.sequence_layout import (
+    prefix_state as prefix_state,
+)
 from emperor.layers._state import LayerState
 from emperor.linears import LinearLayerConfig
 from emperor.nn import Module, SoftSlotRouting
-
-
-def _blocked(mask: Tensor) -> Tensor:
-    if mask.dtype == torch.bool:
-        return mask
-    if mask.is_floating_point() and ((mask == 0) | mask.isneginf()).all():
-        return mask.isneginf()
-    raise ValueError(
-        "Recurrent compression requires boolean or zero/-inf attention masks."
-    )
-
-
-def block_sequence_layout(block: nn.Module, hidden: Tensor) -> tuple[bool, bool]:
-    """Respect the transition's attention layout, including implicit causal masks."""
-    layouts = set()
-    causal = False
-    for module in block.modules():
-        cfg = getattr(module, "cfg", None)
-        layout = getattr(cfg, "batch_first_flag", None)
-        if layout is None and hidden.ndim == 3 and hasattr(cfg, "batch_first_flag"):
-            layout = sequence_is_batch_first(
-                hidden, None, getattr(cfg, "batch_size", None)
-            )
-        if layout is not None:
-            layouts.add(layout)
-        causal |= getattr(cfg, "causal_attention_mask_flag", False) is True
-    if len(layouts) > 1:
-        raise ValueError(
-            "Recurrent compression requires a consistent block sequence layout."
-        )
-    return next(iter(layouts), True), causal
-
-
-def _self_mask(state: LayerState) -> Tensor | None:
-    return getattr(
-        state, "target_attention_mask", getattr(state, "attention_mask", None)
-    )
-
-
-def token_padding_mask(state: LayerState) -> Tensor | None:
-    mask = getattr(
-        state, "target_key_padding_mask", getattr(state, "key_padding_mask", None)
-    )
-    padding = _blocked(mask) if mask is not None else None
-    for key in ("input_mask", "skip_mask"):
-        active = getattr(state, key, None)
-        if active is not None:
-            inactive = ~active.squeeze(-1)
-            padding = inactive if padding is None else padding | inactive
-    if padding is not None and padding.shape != state.hidden.shape[:-1]:
-        raise ValueError(
-            "Recurrent compression padding mask must match batch and token dimensions."
-        )
-    return padding
-
-
-def requires_prefixes(state: LayerState, implicit_causal: bool) -> bool:
-    implicit_causal = implicit_causal or getattr(state, "causal_prefix_flag", False)
-    mask = _self_mask(state)
-    if mask is None:
-        return implicit_causal
-    length = state.hidden.size(-2)
-    if mask.ndim not in (2, 3) or mask.shape[-2:] != (length, length):
-        raise ValueError(
-            "Recurrent self-attention masks must match the token sequence."
-        )
-    blocked = _blocked(mask)
-    if not blocked.any():
-        return implicit_causal
-    causal = torch.ones_like(blocked, dtype=torch.bool).triu(1)
-    if not torch.equal(blocked, causal):
-        raise ValueError(
-            "Recurrent compression supports unrestricted or causal self-attention masks."
-        )
-    return True
-
-
-def prefix_state(state: LayerState, end: int) -> LayerState:
-    """Take a batch-first target prefix. The source side of cross-attention stays intact."""
-    updates = {"hidden": state.hidden[..., :end, :], "loss": None}
-    for name in ("key_padding_mask", "target_key_padding_mask"):
-        mask = getattr(state, name, None)
-        if mask is not None:
-            prefix = mask[..., :end]
-            endpoint = prefix[..., -1:]
-            updates[name] = (
-                prefix | endpoint
-                if mask.dtype == torch.bool
-                else torch.minimum(prefix, endpoint)
-            )
-    for name in ("attention_mask", "target_attention_mask"):
-        mask = getattr(state, name, None)
-        if mask is not None:
-            updates[name] = mask[..., :end, :end]
-    cross_mask = getattr(state, "cross_attention_mask", None)
-    if cross_mask is not None:
-        updates["cross_attention_mask"] = cross_mask[..., :end, :]
-    for key in ("input_mask", "skip_mask"):
-        mask = getattr(state, key, None)
-        if mask is not None:
-            prefix = mask[..., :end, :]
-            updates[key] = prefix & prefix[..., -1:, :]
-    return replace(state, **updates)
-
-
-def run_prefixes(
-    state: LayerState, transition: Callable[[LayerState], LayerState]
-) -> LayerState:
-    outputs = []
-    loss = state.loss
-    padding = token_padding_mask(state)
-    for end in range(1, state.hidden.size(-2) + 1):
-        endpoint_padding = (
-            None if padding is None else padding[..., end - 1 : end, None]
-        )
-        if endpoint_padding is not None and endpoint_padding.all():
-            endpoint = state.hidden[..., end - 1 : end, :]
-        else:
-            result = transition(prefix_state(state, end))
-            endpoint = result.hidden[..., -1:, :]
-            loss = LayerState.sum_losses(loss, result.loss)
-        if endpoint_padding is not None:
-            endpoint = endpoint.masked_fill(endpoint_padding, 0)
-        outputs.append(endpoint)
-    return replace(state, hidden=torch.cat(outputs, dim=-2), loss=loss)
 
 
 class RecurrentTokenCompressor(Module):
@@ -209,6 +88,35 @@ class RecurrentTokenCompressor(Module):
     def forward(
         self, block: nn.Module, state: LayerState, *, complete_prefix: bool = False
     ) -> LayerState:
+        self.__validate_input(state)
+        batch_first, implicit_causal = block_sequence_layout(block, state.hidden)
+        sequence_first = not batch_first and state.hidden.ndim >= 3
+        if sequence_first and state.hidden.ndim > 3:
+            raise ValueError("Sequence-first attention expects one batch dimension.")
+        batch_first_hidden = (
+            state.hidden.transpose(0, 1) if sequence_first else state.hidden
+        )
+        batch_state = self.__prepare_sequence_batch(
+            state, batch_first_hidden, sequence_first
+        )
+        if batch_state.hidden.size(-2) == 0:
+            return state
+
+        def transition(inputs: LayerState) -> LayerState:
+            return self._process_sequences(block, inputs, sequence_first)
+
+        if not complete_prefix and requires_prefixes(batch_state, implicit_causal):
+            result = run_prefixes(batch_state, transition)
+        else:
+            result = transition(batch_state)
+
+        restored = result.hidden.reshape_as(batch_first_hidden)
+        if sequence_first:
+            restored = restored.transpose(0, 1)
+        return replace(state, hidden=restored, loss=result.loss)
+
+    @staticmethod
+    def __validate_input(state: LayerState) -> None:
         if (
             getattr(state, "probabilities", None) is not None
             or getattr(state, "indices", None) is not None
@@ -220,30 +128,6 @@ class RecurrentTokenCompressor(Module):
             raise ValueError(
                 "Recurrent compression requires a feature-last token sequence."
             )
-        batch_first, implicit_causal = block_sequence_layout(block, state.hidden)
-        sequence_first = not batch_first and state.hidden.ndim >= 3
-        if sequence_first and state.hidden.ndim > 3:
-            raise ValueError("Sequence-first attention expects one batch dimension.")
-        batch_first_hidden = (
-            state.hidden.transpose(0, 1) if sequence_first else state.hidden
-        )
-        batch_state = self.__prepare_sequence_batch(
-            state, batch_first_hidden, sequence_first
-        )
-
-        def transition(inputs: LayerState) -> LayerState:
-            return self._process_sequences(block, inputs, sequence_first)
-
-        if batch_state.hidden.size(-2) == 0:
-            return state
-        if not complete_prefix and requires_prefixes(batch_state, implicit_causal):
-            result = run_prefixes(batch_state, transition)
-        else:
-            result = transition(batch_state)
-        restored = result.hidden.reshape_as(batch_first_hidden)
-        if sequence_first:
-            restored = restored.transpose(0, 1)
-        return replace(state, hidden=restored, loss=result.loss)
 
     @staticmethod
     def __prepare_sequence_batch(
@@ -278,36 +162,61 @@ class RecurrentTokenCompressor(Module):
         if padding is not None and unbatched:
             padding = padding.unsqueeze(0)
 
-        loss = state.loss
         if padding is None and batch_size:
-            batch = torch.arange(batch_size, device=tokens.device)
-            output, auxiliary = self._run_bucket(
-                block, state, tokens, batch, batch_size, sequence_first
+            caller_loss = state.loss
+            batch_indices = torch.arange(batch_size, device=tokens.device)
+            output, bucket_loss = self._run_bucket(
+                block, state, tokens, batch_indices, batch_size, sequence_first
             )
-            loss = LayerState.sum_losses(loss, auxiliary)
+            loss = LayerState.sum_losses(caller_loss, bucket_loss)
         else:
-            # A single block call per valid length keeps padding out of both models.
-            valid = (
+            valid_tokens = (
                 ~padding
                 if padding is not None
                 else tokens.new_ones((batch_size, token_count), dtype=torch.bool)
             )
-            counts = valid.sum(-1)
-            output = tokens.masked_fill(~valid[..., None], 0)
-            for count in counts.unique().tolist():
-                if count == 0:
-                    continue
-                batch = (counts == count).nonzero(as_tuple=True)[0]
-                positions = valid[batch].nonzero(as_tuple=True)[1].reshape(-1, count)
-                features = tokens[batch[:, None], positions]
-                restored, auxiliary = self._run_bucket(
-                    block, state, features, batch, batch_size, sequence_first
-                )
-                output = output.index_put((batch[:, None], positions), restored)
-                loss = LayerState.sum_losses(loss, auxiliary)
+            output, loss = self.__run_length_buckets(
+                block, state, tokens, valid_tokens, sequence_first
+            )
         return replace(
             state, hidden=output.squeeze(0) if unbatched else output, loss=loss
         )
+
+    def __run_length_buckets(
+        self,
+        block: nn.Module,
+        state: LayerState,
+        tokens: Tensor,
+        valid_tokens: Tensor,
+        sequence_first: bool,
+    ) -> tuple[Tensor, Tensor | None]:
+        # A single block call per valid length keeps padding out of both models.
+        loss = state.loss
+        batch_size = tokens.size(0)
+        sequence_lengths = valid_tokens.sum(-1)
+        output = tokens.masked_fill(~valid_tokens[..., None], 0)
+        bucket_lengths = cast(list[int], sequence_lengths.unique().tolist())
+        for length in bucket_lengths:
+            if length == 0:
+                continue
+            batch_indices = (sequence_lengths == length).nonzero(as_tuple=True)[0]
+            token_positions = valid_tokens[batch_indices].nonzero(as_tuple=True)[1]
+            token_indices = (
+                batch_indices[:, None],
+                token_positions.reshape(-1, length),
+            )
+            bucket_tokens = tokens[token_indices]
+            bucket_output, bucket_loss = self._run_bucket(
+                block,
+                state,
+                bucket_tokens,
+                batch_indices,
+                batch_size,
+                sequence_first,
+            )
+            output = output.index_put(token_indices, bucket_output)
+            loss = LayerState.sum_losses(loss, bucket_loss)
+        return output, loss
 
     def _run_bucket(
         self,
@@ -322,26 +231,30 @@ class RecurrentTokenCompressor(Module):
         scored = self._score(features)
         logits = scored.hidden[..., :slot_count]
         routing = SoftSlotRouting()
-        slot_hidden = routing.compress_tokens(features, logits)
+        slots = routing.compress_tokens(features, logits)
+
         unbatched = state.hidden.ndim == 2
         if unbatched:
-            slot_hidden = slot_hidden.squeeze(0)
+            slot_hidden = slots.squeeze(0)
         elif sequence_first:
-            slot_hidden = slot_hidden.transpose(0, 1)
+            slot_hidden = slots.transpose(0, 1)
+        else:
+            slot_hidden = slots
         slot_state = self._slot_state(
             state, slot_hidden, batch, batch_size, slot_count, sequence_first
         )
         with recurrent_slot_layout(slot_count, batch_first=not sequence_first):
             result = block(slot_state)
         self.__validate_slot_output(result, slot_hidden)
-        processed_slots = result.hidden
+
         if unbatched:
-            processed_slots = processed_slots.unsqueeze(0)
+            processed_slots = result.hidden.unsqueeze(0)
         elif sequence_first:
-            processed_slots = processed_slots.transpose(0, 1)
-        return routing.decompress_slots(processed_slots), LayerState.sum_losses(
-            scored.loss, result.loss
-        )
+            processed_slots = result.hidden.transpose(0, 1)
+        else:
+            processed_slots = result.hidden
+        restored_tokens = routing.decompress_slots(processed_slots)
+        return restored_tokens, LayerState.sum_losses(scored.loss, result.loss)
 
     @staticmethod
     def __validate_slot_output(result: object, slot_hidden: Tensor) -> None:
@@ -392,7 +305,7 @@ class RecurrentTokenCompressor(Module):
         slot_count: int,
         sequence_first: bool,
     ) -> LayerState:
-        updates = {
+        updates: dict[str, object] = {
             "hidden": hidden,
             "loss": None,
             "residual_state": None,
@@ -411,28 +324,33 @@ class RecurrentTokenCompressor(Module):
                 updates[key] = torch.ones_like(hidden[..., :1], dtype=torch.bool)
         if hasattr(state, "sequence_expansions"):
             updates.update(sequence_expansions=(), _expansion_position_offset=None)
-        encoder = getattr(state, "encoder_output", None)
-        if encoder is not None and encoder.ndim == 3:
-            updates["encoder_output"] = encoder.index_select(
+
+        encoder_output = getattr(state, "encoder_output", None)
+        if encoder_output is not None and encoder_output.ndim == 3:
+            updates["encoder_output"] = encoder_output.index_select(
                 1 if sequence_first else 0, batch
             )
-        padding = getattr(state, "encoder_padding_mask", None)
-        if padding is not None and padding.ndim == 2:
-            updates["encoder_padding_mask"] = padding.index_select(0, batch)
-        cross = getattr(state, "cross_attention_mask", None)
-        if cross is not None:
-            first = cross[..., :1, :]
-            if not torch.equal(cross, first.expand_as(cross)):
-                raise ValueError(
-                    "Recurrent compression requires shared cross-attention source restrictions across target positions."
-                )
-            if first.ndim == 3 and first.size(0) != 1:
-                first = (
-                    first.reshape(batch_size, -1, 1, first.size(-1))
-                    .index_select(0, batch)
-                    .flatten(0, 1)
-                )
-            updates["cross_attention_mask"] = first.expand(
-                *first.shape[:-2], slot_count, first.size(-1)
+        encoder_padding = getattr(state, "encoder_padding_mask", None)
+        if encoder_padding is not None and encoder_padding.ndim == 2:
+            updates["encoder_padding_mask"] = encoder_padding.index_select(0, batch)
+        cross_mask = getattr(state, "cross_attention_mask", None)
+        if cross_mask is not None:
+            updates["cross_attention_mask"] = _slot_cross_attention_mask(
+                cross_mask, batch, batch_size, slot_count
             )
         return replace(state, **updates)
+
+
+def _slot_cross_attention_mask(
+    cross_mask: Tensor, batch_indices: Tensor, batch_size: int, slot_count: int
+) -> Tensor:
+    shared_mask = cross_mask[..., :1, :]
+    if not torch.equal(cross_mask, shared_mask.expand_as(cross_mask)):
+        raise ValueError(
+            "Recurrent compression requires shared cross-attention source restrictions across target positions."
+        )
+    if shared_mask.ndim == 3 and shared_mask.size(0) != 1:
+        # Multi-head masks pack batch and head into one axis.
+        per_head = shared_mask.reshape(batch_size, -1, 1, shared_mask.size(-1))
+        shared_mask = per_head.index_select(0, batch_indices).flatten(0, 1)
+    return shared_mask.expand(*shared_mask.shape[:-2], slot_count, shared_mask.size(-1))

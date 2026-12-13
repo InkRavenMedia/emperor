@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
-from emperor.layers._composition.recurrent.runtime.compression import (
+from emperor.layers._composition.recurrent.runtime.sequence_layout import (
     block_sequence_layout,
     requires_prefixes,
     run_prefixes,
@@ -71,30 +71,11 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     ) -> LayerState:
         block_input = state.hidden
         self.VALIDATOR.validate_block_layout(self.block_model, block_input)
-        causal = False
-        if self.compressor is not None:
-            batch_first, implicit_causal = block_sequence_layout(
-                self.block_model, block_input
-            )
-            if block_input.ndim > 2 and not batch_first:
-                raise ValueError(
-                    "Inner thinking requires batch-first blocks for batched token states."
-                )
-            causal = requires_prefixes(state, implicit_causal)
+        causal = self.__requires_prefix_selection(state, block_input)
         if recurrent_state.transition_index == 0:
             output_state = self.__run_initial_thinking_transition(state)
         elif causal:
-            # Top-k selection itself must only see the prefix of the output token.
-            def select_prefix(prefix: LayerState) -> LayerState:
-                prior = replace(
-                    recurrent_state,
-                    hidden=recurrent_state.hidden[..., : prefix.hidden.size(-2), :],
-                )
-                return self.__run_selected_thinking_transition(
-                    prefix, prior, complete_prefix=True
-                )
-
-            output_state = run_prefixes(state, select_prefix)
+            output_state = self.__run_causal_thinking_transition(state, recurrent_state)
         else:
             output_state = self.__run_selected_thinking_transition(
                 state, recurrent_state
@@ -103,6 +84,20 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
             output_state, block_input, self.cfg.output_dim
         )
         return output_state
+
+    def __requires_prefix_selection(
+        self, state: LayerState, block_input: Tensor
+    ) -> bool:
+        if self.compressor is None:
+            return False
+        batch_first, implicit_causal = block_sequence_layout(
+            self.block_model, block_input
+        )
+        if block_input.ndim > 2 and not batch_first:
+            raise ValueError(
+                "Inner thinking requires batch-first blocks for batched token states."
+            )
+        return requires_prefixes(state, implicit_causal)
 
     def __run_initial_thinking_transition(self, state: LayerState) -> LayerState:
         output_state = self._run_block(state)
@@ -116,6 +111,22 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         return self.__get_parameter("thinking_step_weights")[transition_index].to(
             output_state.hidden
         )
+
+    def __run_causal_thinking_transition(
+        self, state: LayerState, recurrent_state: StandardRecurrentState
+    ) -> LayerState:
+        # Top-k selection itself must only see the prefix of the output token.
+        def select_prefix(prefix: LayerState) -> LayerState:
+            previous_hidden = recurrent_state.hidden
+            prefix_length = prefix.hidden.size(-2)
+            prior = replace(
+                recurrent_state, hidden=previous_hidden[..., :prefix_length, :]
+            )
+            return self.__run_selected_thinking_transition(
+                prefix, prior, complete_prefix=True
+            )
+
+        return run_prefixes(state, select_prefix)
 
     def __run_selected_thinking_transition(
         self,
@@ -164,14 +175,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         attention_heads = self.__attention_heads(state)
         sampled_state = selection.select_state(state, attention_heads=attention_heads)
         if self.compressor is not None:
-            for key in ("input_mask", "skip_mask"):
-                mask = getattr(state, key, None)
-                if mask is not None:
-                    setattr(
-                        sampled_state,
-                        key,
-                        selection.gather_hidden(mask) & selection.valid.unsqueeze(-1),
-                    )
+            selection.apply_compression_masks(state, sampled_state)
         selected_state = state.select_recurrent_tokens(sampled_state)
         selected_context = replace(selected_state)
         output_state = self._run_block(selected_state, complete_prefix=complete_prefix)

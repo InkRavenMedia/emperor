@@ -14,6 +14,9 @@ from emperor.layers._composition.residual.base import (
     ResidualState,
 )
 from emperor.layers._composition.residual.config import WeightedBlendResidualConfig
+from emperor.layers._composition.residual.variants.coefficient import (
+    resolve_mix_coefficient,
+)
 from emperor.layers._options import ActivationOptions
 
 if TYPE_CHECKING:
@@ -71,25 +74,4 @@ class WeightedBlendResidual(ResidualConnectionAbstract):
         current: Tensor,
         previous: Tensor,
     ) -> Tensor:
-        if self.model is None:
-            self.VALIDATOR.validate_raw_mix_coefficient(self.raw_weight)
-            raw_mix_coefficient = self.raw_weight
-        else:
-            raw_mix_coefficient = self.__compute_raw_mix_coefficient_with_model(
-                current, previous
-            )
-
-        return self.__activate_mix_coefficient(raw_mix_coefficient)
-
-    def __activate_mix_coefficient(self, raw_mix_coefficient: Tensor) -> Tensor:
-        if self.coefficient_activation == ActivationOptions.DISABLED:
-            return raw_mix_coefficient
-        return self.coefficient_activation(raw_mix_coefficient)
-
-    def __compute_raw_mix_coefficient_with_model(
-        self,
-        current: Tensor,
-        previous: Tensor,
-    ) -> Tensor:
-        concatenated_representations = torch.cat((current, previous), dim=-1)
-        return self.model.forward_hidden(concatenated_representations)
+        return resolve_mix_coefficient(self, current, previous)

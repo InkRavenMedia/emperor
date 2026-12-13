@@ -48,8 +48,9 @@ class LayerProcessingPipeline(Module):
         self.normalization = LayerNormalizationDelegate(self.cfg)
         self.residual_schedule = self.__build_recurrent_residual_schedule()
 
+    @staticmethod
     def __resolve_layer_config(
-        self, cfg: LayerConfig | RecurrentCompositionConfig
+        cfg: LayerConfig | RecurrentCompositionConfig,
     ) -> LayerConfig:
         if isinstance(cfg, LayerConfig):
             return cfg
@@ -112,14 +113,16 @@ class LayerProcessingPipeline(Module):
         residual_step_index: int | None = None,
     ) -> LayerState:
         state = self.__prepare_model_input(state)
-        output_state = run_model(state)
-        state = self.__postprocess_model_output(replace(output_state))
-        residual_input = state.hidden
+        model_output = run_model(state)
+        # Preserve the model's layout for alignment while delegates mutate the copy.
+        state = self.__postprocess_model_output(replace(model_output))
+        pre_residual_hidden = state.hidden
+
         if residual_step_index is None:
             residual_step_index = recurrent_state.transition_index
         if previous_hidden is None:
             previous_hidden = recurrent_state.output_hidden
-        aligned_previous = output_state.align_recurrent_hidden(
+        aligned_previous = model_output.align_recurrent_hidden(
             previous_hidden, source_state=recurrent_state.context_state
         )
         state = self.residual.apply_recurrent_residual(
@@ -130,9 +133,10 @@ class LayerProcessingPipeline(Module):
             schedule=self.residual_schedule,
         )
         state = self.normalization.after_residual(state)
+
         if target_state is not None:
             self.residual.advance_detached_state(
-                residual_input,
+                pre_residual_hidden,
                 previous_hidden,
                 target_state.residual_state,
                 transition_index=residual_step_index,

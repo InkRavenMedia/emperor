@@ -7,8 +7,8 @@ import torch
 
 from emperor.attention import (
     MixerAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -20,13 +20,13 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.config import ConfigBase
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.mixture import MixtureOfExperts
 from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -825,7 +825,7 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
         expert_model_config.layer_config.layer_model_config = _NestedConfig(
             nested=nested,
         )
-        config = MixtureOfExpertsConfig(
+        config = SparseTopKMixtureOfExpertsConfig(
             input_dim=2,
             output_dim=2,
             top_k=1,
@@ -842,7 +842,7 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
         rng_state = torch.random.get_rng_state()
 
         with self.assertRaises(ValueError) as error:
-            MixtureOfExperts(config)
+            config.build()
         self.assertEqual(
             str(error.exception),
             "Routed expert adaptive grouping requires ROWS with chunk_size; "
@@ -924,7 +924,7 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
 
     def test_mixture_attention_rejects_grouping_before_router_construction(self):
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=2,
             embedding_dim=4,
@@ -947,7 +947,7 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
 
     def test_mixture_attention_reports_first_grouping_inside_experts_config(self):
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=2,
             embedding_dim=4,
@@ -977,7 +977,7 @@ class AdaptiveParameterGroupingBoundaryTests(unittest.TestCase):
             str(caught.exception),
             "Routed expert adaptive grouping requires ROWS with chunk_size; "
             "fixed-count and SEQUENCE grouping are unsupported. Found grouping at "
-            "MixtureOfAttentionHeadsConfig.experts_config."
+            "SparseTopKAttentionConfig.experts_config."
             "expert_model_config.layer_config.layer_model_config.nested"
             "['matches'][0].",
         )
@@ -990,13 +990,10 @@ if __name__ == "__main__":
 
 @pytest.mark.parametrize("reduce,top_k", [(False, 2), (True, 2), (False, 1)])
 def test_expert_expansion_is_checked_before_grouped_downstream_gate(reduce, top_k):
-    expert_config = MixtureOfExpertsConfig(
+    options = dict(
         input_dim=2,
         output_dim=2,
-        top_k=top_k,
         num_experts=2,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=reduce,
         weighted_parameters_flag=True,
         weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
@@ -1004,6 +1001,12 @@ def test_expert_expansion_is_checked_before_grouped_downstream_gate(reduce, top_
         sampler_config=None,
         expert_model_config=linear_stack(2, 2),
     )
+    if top_k == 2:
+        expert_config = DenseMixtureOfExpertsConfig(**options)
+    else:
+        expert_config = SparseTopKMixtureOfExpertsConfig(
+            top_k=top_k, capacity_factor=0.0, **options
+        )
     config = MixtureOfExpertsLayerConfig(
         input_dim=2,
         output_dim=2,
