@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -9,13 +11,11 @@ from torch.utils.data import RandomSampler, SequentialSampler
 from emperor.datasets.image.detection._coco import (
     CocoDetection,
 )
-from emperor.datasets.image.detection._coco import (
-    _collate_fn as coco_collate,
-)
+from emperor.datasets.image.detection._targets import collate_detections
 from emperor.datasets.image.detection._voc import VOCDetection
 from emperor.datasets.image.segmentation._cityscapes import Cityscapes
 from emperor.datasets.image.segmentation._coco import CocoSegmentation
-from emperor.datasets.image.segmentation._geometry import _SegmentationGeometry
+from emperor.datasets.image.segmentation._geometry import SegmentationGeometry
 from emperor.datasets.image.segmentation._voc import VOCSegmentation
 
 
@@ -205,7 +205,7 @@ class TestDetectionSpatialTargets(unittest.TestCase):
         first = (torch.zeros(3, 2, 2), {"boxes": torch.zeros(0, 4)})
         second = (torch.ones(3, 2, 2), {"boxes": torch.ones(1, 4)})
 
-        images, targets = coco_collate([first, second])
+        images, targets = collate_detections([first, second])
 
         self.assertIsInstance(images, list)
         self.assertIsInstance(targets, list)
@@ -268,7 +268,7 @@ class TestSegmentationSpatialTargets(unittest.TestCase):
             data.val[0]
 
     def test_segmentation_geometry_rejects_multi_channel_masks(self) -> None:
-        geometry = _SegmentationGeometry(
+        geometry = SegmentationGeometry(
             lambda _image: torch.zeros((3, 2, 3), dtype=torch.float32)
         )
         rgb_mask = Image.new("RGB", (3, 2), color=(1, 2, 3))
@@ -371,6 +371,63 @@ class TestSegmentationSpatialTargets(unittest.TestCase):
 
 
 class TestSpatialAdapterLifecycle(unittest.TestCase):
+    def test_torchvision_voc_reads_boxes_and_palette_masks_from_local_files(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root) / "VOCdevkit" / "VOC2012"
+            for folder in (
+                "JPEGImages",
+                "Annotations",
+                "SegmentationClass",
+                "ImageSets/Main",
+                "ImageSets/Segmentation",
+            ):
+                (base / folder).mkdir(parents=True)
+            for split in ("Main", "Segmentation"):
+                (base / "ImageSets" / split / "val.txt").write_text("sample\n")
+            _image().save(base / "JPEGImages/sample.jpg")
+            (base / "Annotations/sample.xml").write_text(
+                "<annotation><size><width>6</width><height>4</height></size>"
+                "<object><name>cat</name><bndbox><xmin>1</xmin><ymin>1</ymin>"
+                "<xmax>5</xmax><ymax>3</ymax></bndbox></object></annotation>"
+            )
+            mask = Image.new("P", (6, 4), 8)
+            mask.putpalette([value for value in range(256) for _ in range(3)])
+            mask.putpixel((0, 0), 255)
+            mask.save(base / "SegmentationClass/sample.png")
+            detection = VOCDetection(batch_size=2, resize=(8, 18))
+            segmentation = VOCSegmentation(batch_size=2, resize=(8, 18))
+            for data in (detection, segmentation):
+                data.root = root
+                data.num_workers = 0
+                data.setup("validate")
+            images, targets = next(iter(detection.val_dataloader()))
+            pixels, masks = next(iter(segmentation.val_dataloader()))
+            torch.testing.assert_close(pixels[0], images[0])
+            self.assertEqual(targets[0]["boxes"].tolist(), [[3.0, 2.0, 15.0, 6.0]])
+            self.assertEqual(targets[0]["labels"].tolist(), [8])
+            self.assertEqual(masks.shape, (1, 8, 18))
+            self.assertEqual(masks[0, 0, 0].item(), 255)
+            self.assertEqual(masks[0, -1, -1].item(), 8)
+
+    def test_torchvision_cityscapes_remaps_an_offline_fine_semantic_mask(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            images = Path(root) / "leftImg8bit/val/sample"
+            labels = Path(root) / "gtFine/val/sample"
+            images.mkdir(parents=True)
+            labels.mkdir(parents=True)
+            _image(width=2, height=1).save(images / "sample_leftImg8bit.png")
+            mask = Image.fromarray(np.array([[7, 0]], dtype=np.uint8))
+            mask.save(labels / "sample_gtFine_labelIds.png")
+            data = Cityscapes(batch_size=2, resize=(1, 2))
+            data.root = root
+            data.num_workers = 0
+            data.setup("validate")
+            pixels, masks = next(iter(data.val_dataloader()))
+            self.assertEqual(pixels.shape, (1, 3, 1, 2))
+            self.assertEqual(masks.tolist(), [[[0, 255]]])
+
     def test_structured_vision_label_boundaries_follow_literal_catalogs(self) -> None:
         cases = (
             (CocoDetection(), 81, "background", "toothbrush"),
@@ -388,6 +445,31 @@ class TestSpatialAdapterLifecycle(unittest.TestCase):
                 )
                 with self.assertRaises(IndexError):
                     adapter._text_labels([label_count])
+
+    def test_partial_validation_batches_preserve_images_and_targets(self):
+        for data, source, target in (
+            (
+                CocoDetection(batch_size=2),
+                _FakeCocoDataset(_image(), [], category_ids=[1]),
+                "emperor.datasets.image.detection._coco.datasets.CocoDetection",
+            ),
+            (
+                VOCSegmentation(batch_size=2),
+                _FakePairDataset(_image(), Image.new("L", (6, 4))),
+                "emperor.datasets.image.segmentation._voc.datasets.VOCSegmentation",
+            ),
+        ):
+            with (
+                self.subTest(dataset=type(data).__name__),
+                patch(target, return_value=source),
+            ):
+                data.num_workers = 0
+                data.setup("fit")
+                self.assertEqual(len(data.train_dataloader()), 0)
+                batches = list(data.val_dataloader())
+                self.assertEqual(len(batches), 1)
+                images, targets = batches[0]
+                self.assertEqual((len(images), len(targets)), (1, 1))
 
     def test_detection_fit_and_loader_contracts_are_offline(self) -> None:
         coco_source = _FakeCocoDataset(
