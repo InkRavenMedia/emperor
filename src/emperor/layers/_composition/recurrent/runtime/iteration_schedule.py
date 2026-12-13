@@ -222,25 +222,30 @@ class RecurrentIterationSchedule(nn.Module):
             source_depth < self.maximum_iterations
             and interval_offset < self.transition_forward_count
         ):
-            transition_index = interval_offset + 1
-            target_depth = source_depth + 1
-            active_transition_count = target_depth * self.transitions_per_iteration
-            return _RecurrentSmoothHandoffRuntime(
-                settled_iterations=source_depth,
-                active_iterations=target_depth,
-                active_transition_count=active_transition_count,
-                no_gradient_transition_count=(
-                    self.__no_gradient_transition_count(active_transition_count)
-                ),
-                complete=False,
-                source_iterations=source_depth,
-                target_iterations=target_depth,
-                transition_forward_index=transition_index,
-                transition_weight=(transition_index / self.transition_forward_count),
+            return self.__handoff_runtime(
+                source_depth, transition_index=interval_offset + 1
             )
-
         return self.__stable_runtime(
             min(self.maximum_iterations, source_depth + 1),
+        )
+
+    def __handoff_runtime(
+        self, source_depth: int, transition_index: int
+    ) -> _RecurrentSmoothHandoffRuntime:
+        target_depth = source_depth + 1
+        active_transition_count = target_depth * self.transitions_per_iteration
+        return _RecurrentSmoothHandoffRuntime(
+            settled_iterations=source_depth,
+            active_iterations=target_depth,
+            active_transition_count=active_transition_count,
+            no_gradient_transition_count=(
+                self.__no_gradient_transition_count(active_transition_count)
+            ),
+            complete=False,
+            source_iterations=source_depth,
+            target_iterations=target_depth,
+            transition_forward_index=transition_index,
+            transition_weight=transition_index / self.transition_forward_count,
         )
 
     def __stable_runtime(self, depth: int) -> _RecurrentIterationRuntime:
@@ -316,7 +321,8 @@ class RecurrentIterationSchedule(nn.Module):
     def snapshot(self) -> RecurrentIterationScheduleSnapshot:
         progress = self.__current_progress()
         runtime = self.__runtime_for_progress(progress)
-        if isinstance(runtime, _RecurrentSmoothHandoffRuntime):
+        transitioning = isinstance(runtime, _RecurrentSmoothHandoffRuntime)
+        if transitioning:
             transition_source_iterations = runtime.source_iterations
             transition_target_iterations = runtime.target_iterations
             transition_forward_index = runtime.transition_forward_index
@@ -343,7 +349,7 @@ class RecurrentIterationSchedule(nn.Module):
             complete=runtime.complete,
             smooth_iteration_growth=self.smooth_iteration_growth,
             settled_iterations=runtime.settled_iterations,
-            transitioning=isinstance(runtime, _RecurrentSmoothHandoffRuntime),
+            transitioning=transitioning,
             transition_source_iterations=transition_source_iterations,
             transition_target_iterations=transition_target_iterations,
             transition_forward_index=transition_forward_index,

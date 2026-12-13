@@ -121,24 +121,13 @@ class LayerStackBuilder:
         is_last_layer: bool,
         has_stable_dimension: bool,
     ) -> None:
-        if self.__should_disable_residual(is_last_layer, has_stable_dimension):
+        skip_output_postprocessing = (
+            is_last_layer and not self.apply_output_postprocessing_flag
+        )
+        if skip_output_postprocessing or not has_stable_dimension:
             resolved_layer_config.residual_config = None
         if not has_stable_dimension and not self.supports_rectangular_gate:
             resolved_layer_config.gate_config = None
-
-    def __should_disable_residual(
-        self,
-        is_last_layer: bool,
-        has_stable_dimension: bool,
-    ) -> bool:
-        output_layer_postprocessing_is_disabled = (
-            is_last_layer and not self.apply_output_postprocessing_flag
-        )
-        layer_dimensions_do_not_support_residual = not has_stable_dimension
-        return (
-            output_layer_postprocessing_is_disabled
-            or layer_dimensions_do_not_support_residual
-        )
 
     @staticmethod
     def __override_config(

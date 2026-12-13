@@ -1,24 +1,40 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any, Protocol
+
     from lightning import LightningModule
     from torch import Tensor
-    from torch.nn import Module
 
     from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+        RecurrentIterationSchedule,
         RecurrentIterationScheduleSnapshot,
     )
+    from emperor.layers._composition.recurrent.runtime.step import RecurrentStep
+
+    class MonitoredRecurrentLayer(Protocol):
+        step: RecurrentStep[Any]
+        recurrent_iteration_schedule: RecurrentIterationSchedule
+        forward: Callable[..., object]
 
 
 @dataclass
 class _RecurrentObservation:
     step_deltas: list[Tensor] = field(default_factory=list)
     gate_values: list[Tensor] = field(default_factory=list)
+
+    def record_hidden_delta(
+        self, previous_hidden: Tensor, output_hidden: Tensor
+    ) -> None:
+        hidden_delta = output_hidden.detach().float() - previous_hidden.detach().float()
+        delta_by_row = hidden_delta.reshape(hidden_delta.shape[0], -1)
+        self.step_deltas.append(delta_by_row.norm(dim=-1))
 
 
 @dataclass(frozen=True)
@@ -29,18 +45,51 @@ class _RecurrentDiagnosticMetrics:
     flattened_step_deltas: Tensor
     gate_values: Tensor | None
 
+    @property
+    def convergence_ratio(self) -> Tensor:
+        final_delta = self.step_delta_means[-1]
+        initial_delta = self.step_delta_means[0]
+        return final_delta / initial_delta.clamp_min(1e-12)
+
 
 @dataclass(frozen=True)
 class _RecurrentTrackingContext:
     pl_module: LightningModule
     module_name: str
     metric_prefix: str
-    recurrent_layer: Module
+    recurrent_layer: MonitoredRecurrentLayer
     metrics: _RecurrentDiagnosticMetrics | None
     device: torch.device | str
     experiment: object | None
     global_step: int
     schedule_snapshot: RecurrentIterationScheduleSnapshot | None = None
+
+    @property
+    def gate_values(self) -> Tensor | None:
+        return self.metrics.gate_values if self.metrics is not None else None
+
+    def maximum_step_fraction(self) -> float | None:
+        if self.metrics is None:
+            return None
+        snapshot = self.schedule_snapshot
+        schedule = (
+            snapshot
+            if snapshot is not None
+            else self.recurrent_layer.recurrent_iteration_schedule
+        )
+        maximum_steps = max(float(schedule.active_transition_count), 1.0)
+        return self.metrics.actual_steps / maximum_steps
+
+    def observed_schedule(self) -> RecurrentIterationScheduleSnapshot:
+        iteration_schedule = self.recurrent_layer.recurrent_iteration_schedule
+        return self.schedule_snapshot or iteration_schedule.snapshot()
+
+    def settled_steps(self) -> int:
+        iteration_schedule = self.recurrent_layer.recurrent_iteration_schedule
+        snapshot = self.schedule_snapshot or iteration_schedule.snapshot()
+        return (
+            snapshot.settled_iterations * iteration_schedule.transitions_per_iteration
+        )
 
 
 @dataclass(frozen=True)
@@ -81,6 +130,30 @@ class _LayerResidualTrackingContext:
     output_values: Tensor
     input_values: Tensor
     previous_values: Tensor
+
+
+def signed_saturation_fraction(values: Tensor) -> Tensor:
+    saturated = (values < -0.99) | (values > 0.99)
+    return saturated.float().mean()
+
+
+def gate_saturation_fraction(effective_values: Tensor) -> Tensor:
+    saturated = (effective_values < 0.01) | (effective_values > 0.99)
+    return saturated.float().mean()
+
+
+def dropped_nonzero_fraction(
+    input_values: Tensor, output_values: Tensor
+) -> Tensor | None:
+    nonzero_input = input_values != 0.0
+    if not nonzero_input.any():
+        return None
+    dropped = (output_values == 0.0) & nonzero_input
+    return dropped.float().sum() / nonzero_input.float().sum().clamp_min(1.0)
+
+
+def norm_ratio(values: Tensor, reference: Tensor) -> Tensor:
+    return cast("Tensor", values.norm() / reference.norm().clamp_min(1e-6))
 
 
 class _RecurrentDiagnostics:

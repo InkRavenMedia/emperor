@@ -12,6 +12,7 @@ from emperor.layers._monitoring.callbacks._hooks import (
     _MethodReplacement,
     _remove_hooks,
     _restore_method_replacements,
+    validate_positive_option,
 )
 from emperor.layers._monitoring.diagnostics import (
     _LayerActivationTrackingContext,
@@ -19,6 +20,10 @@ from emperor.layers._monitoring.diagnostics import (
     _LayerGateTrackingContext,
     _LayerNormTrackingContext,
     _LayerResidualTrackingContext,
+    dropped_nonzero_fraction,
+    gate_saturation_fraction,
+    norm_ratio,
+    signed_saturation_fraction,
 )
 
 if TYPE_CHECKING:
@@ -35,21 +40,11 @@ class LayerControllerMonitorCallback(Callback):
 
     def __init__(self, log_every_n_steps: int = 100) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
+        validate_positive_option("log_every_n_steps", log_every_n_steps)
         self.log_every_n_steps = log_every_n_steps
         self._hooks: list[RemovableHandle] = []
         self._wrapped_methods: list[_MethodReplacement] = []
         self._hooked_gate_model_ids: set[int] = set()
-
-    @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.layers._layer import Layer
@@ -187,10 +182,9 @@ class LayerControllerMonitorCallback(Callback):
     def __track_raw_gate_saturation_fraction(
         context: _LayerGateTrackingContext,
     ) -> None:
-        raw_values = context.raw_values
         context.pl_module.log(
             f"{context.module_name}/gate/saturation_fraction",
-            ((raw_values < -0.99) | (raw_values > 0.99)).float().mean(),
+            signed_saturation_fraction(context.raw_values),
         )
 
     @staticmethod
@@ -239,11 +233,9 @@ class LayerControllerMonitorCallback(Callback):
     ) -> None:
         if context.effective_values is None:
             return
-        effective_values = context.effective_values
-        saturation_mask = (effective_values < 0.01) | (effective_values > 0.99)
         context.pl_module.log(
             f"{context.module_name}/gate/effective_saturation_fraction",
-            saturation_mask.float().mean(),
+            gate_saturation_fraction(context.effective_values),
         )
 
     def __make_dropout_hook(
@@ -256,9 +248,9 @@ class LayerControllerMonitorCallback(Callback):
             inputs: tuple[object, ...],
             output: object,
         ) -> None:
-            if not self.__should_sample(pl_module):
-                return
-            observed_values = self.__capture_input_output(inputs, output)
+            observed_values = self.__capture_sampled_input_output(
+                pl_module, inputs, output
+            )
             if observed_values is None:
                 return
             input_values, output_values = observed_values
@@ -272,10 +264,14 @@ class LayerControllerMonitorCallback(Callback):
 
         return log_dropout_output
 
-    @staticmethod
-    def __capture_input_output(
-        inputs: tuple[object, ...], output: object
+    def __capture_sampled_input_output(
+        self,
+        pl_module: LightningModule,
+        inputs: tuple[object, ...],
+        output: object,
     ) -> tuple[Tensor, Tensor] | None:
+        if not self.__should_sample(pl_module):
+            return None
         if not inputs or not torch.is_tensor(inputs[0]) or not torch.is_tensor(output):
             return None
         return inputs[0].detach().float(), output.detach().float()
@@ -300,13 +296,13 @@ class LayerControllerMonitorCallback(Callback):
     def __track_dropped_nonzero_fraction(
         context: _LayerDropoutTrackingContext,
     ) -> None:
-        nonzero_input = context.input_values != 0.0
-        if nonzero_input.any():
-            context.pl_module.log(
-                f"{context.module_name}/dropout/dropped_nonzero_fraction",
-                ((context.output_values == 0.0) & nonzero_input).float().sum()
-                / nonzero_input.float().sum().clamp_min(1.0),
-            )
+        fraction = dropped_nonzero_fraction(context.input_values, context.output_values)
+        if fraction is None:
+            return
+        context.pl_module.log(
+            f"{context.module_name}/dropout/dropped_nonzero_fraction",
+            fraction,
+        )
 
     def __make_layer_norm_hook(
         self,
@@ -318,9 +314,9 @@ class LayerControllerMonitorCallback(Callback):
             inputs: tuple[object, ...],
             output: object,
         ) -> None:
-            if not self.__should_sample(pl_module):
-                return
-            observed_values = self.__capture_input_output(inputs, output)
+            observed_values = self.__capture_sampled_input_output(
+                pl_module, inputs, output
+            )
             if observed_values is None:
                 return
             input_values, output_values = observed_values
@@ -367,7 +363,7 @@ class LayerControllerMonitorCallback(Callback):
         output_delta = context.output_values - context.input_values
         context.pl_module.log(
             f"{context.module_name}/layer_norm/relative_delta_norm",
-            output_delta.norm() / context.input_values.norm().clamp_min(1e-6),
+            norm_ratio(output_delta, context.input_values),
         )
 
     def __wrap_activation(
@@ -425,10 +421,9 @@ class LayerControllerMonitorCallback(Callback):
     def __track_activation_saturation_fraction(
         context: _LayerActivationTrackingContext,
     ) -> None:
-        activation_values = context.activation_values
         context.pl_module.log(
             f"{context.module_name}/activation/saturation_fraction",
-            ((activation_values < -0.99) | (activation_values > 0.99)).float().mean(),
+            signed_saturation_fraction(context.activation_values),
         )
 
     def __attach_residual_hook(
@@ -473,37 +468,25 @@ class LayerControllerMonitorCallback(Callback):
         ) -> None:
             input_values = inputs[0] if inputs else kwargs.get("current")
             previous_values = inputs[1] if len(inputs) > 1 else kwargs.get("previous")
-            if self.__can_log_residual(
-                pl_module,
-                output,
-                input_values,
-                previous_values,
+            if not self.__should_sample(pl_module):
+                return
+            if not (
+                torch.is_tensor(output)
+                and torch.is_tensor(input_values)
+                and torch.is_tensor(previous_values)
+                and output.shape == input_values.shape
             ):
-                context = _LayerResidualTrackingContext(
-                    pl_module=pl_module,
-                    module_name=module_name,
-                    output_values=output.detach().float(),
-                    input_values=input_values.detach().float(),
-                    previous_values=previous_values.detach().float(),
-                )
-                self.__track_residual_diagnostics(context)
+                return
+            context = _LayerResidualTrackingContext(
+                pl_module=pl_module,
+                module_name=module_name,
+                output_values=output.detach().float(),
+                input_values=input_values.detach().float(),
+                previous_values=previous_values.detach().float(),
+            )
+            self.__track_residual_diagnostics(context)
 
         return log_residual_output
-
-    def __can_log_residual(
-        self,
-        pl_module: LightningModule,
-        output: object,
-        input_values: object,
-        previous_values: object,
-    ) -> bool:
-        return (
-            self.__should_sample(pl_module)
-            and torch.is_tensor(output)
-            and torch.is_tensor(input_values)
-            and torch.is_tensor(previous_values)
-            and output.shape == input_values.shape
-        )
 
     def __track_residual_diagnostics(
         self,
@@ -519,7 +502,7 @@ class LayerControllerMonitorCallback(Callback):
         residual_contribution = context.output_values - context.input_values
         context.pl_module.log(
             f"{context.module_name}/residual/contribution_ratio",
-            residual_contribution.norm() / context.output_values.norm().clamp_min(1e-6),
+            norm_ratio(residual_contribution, context.output_values),
         )
 
     @staticmethod
@@ -528,8 +511,7 @@ class LayerControllerMonitorCallback(Callback):
     ) -> None:
         context.pl_module.log(
             f"{context.module_name}/residual/input_ratio",
-            context.previous_values.norm()
-            / context.input_values.norm().clamp_min(1e-6),
+            norm_ratio(context.previous_values, context.input_values),
         )
 
     def __should_sample(self, pl_module: LightningModule) -> bool:

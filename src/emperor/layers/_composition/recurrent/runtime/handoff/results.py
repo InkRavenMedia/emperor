@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import torch
 
 from emperor.layers._state import LayerState
+
+if TYPE_CHECKING:
+    from emperor.layers._composition.recurrent.state import RecurrentState
 
 
 def accumulate_caller_loss_once(
@@ -17,6 +21,23 @@ def accumulate_caller_loss_once(
     )
 
 
+def blend_recurrent_branch_results(
+    source: LayerState,
+    target: LayerState,
+    transition_weight: float,
+    *,
+    common_prefix: RecurrentState | None = None,
+) -> LayerState:
+    context = source if transition_weight == 0 else target
+    hidden = blend_recurrent_branch_hidden(source, target, transition_weight)
+    # In a nested handoff the entire source branch is the target's prefix.
+    common_loss = source.loss if common_prefix is None else common_prefix.branch_loss
+    loss = blend_recurrent_branch_losses(
+        common_loss, source.loss, target.loss, transition_weight
+    )
+    return replace(context, hidden=hidden, loss=loss)
+
+
 def blend_recurrent_branch_hidden(
     source: LayerState,
     target: LayerState,
@@ -26,9 +47,10 @@ def blend_recurrent_branch_hidden(
         return source.hidden
     if transition_weight == 1.0:
         return target.hidden
-    source_hidden = source.hidden
-    source_hidden = target.align_recurrent_hidden(source_hidden, source_state=source)
-    return (1.0 - transition_weight) * source_hidden + transition_weight * target.hidden
+    aligned_source = target.align_recurrent_hidden(source.hidden, source_state=source)
+    return (
+        1.0 - transition_weight
+    ) * aligned_source + transition_weight * target.hidden
 
 
 def blend_recurrent_branch_losses(

@@ -7,16 +7,16 @@ from torch import Tensor
 
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.validation.common import (
-    _RECURRENT_SHARED_OPTIONAL_FIELDS,
+    RECURRENT_SHARED_OPTIONAL_FIELDS,
     RecurrentCompositionValidator,
 )
 from emperor.layers._composition.recurrent.validation.iteration_schedule import (
-    _GRADIENT_WINDOW_FIELDS,
-    _validate_recurrent_iteration_controls,
-    _validate_smooth_iteration_growth_controls,
+    GRADIENT_WINDOW_FIELDS,
+    validate_recurrent_iteration_controls,
+    validate_smooth_iteration_growth_controls,
 )
 from emperor.layers._validation.common import (
-    _validate_halting_required_update_count,
+    validate_halting_required_update_count,
 )
 
 if TYPE_CHECKING:
@@ -27,10 +27,10 @@ if TYPE_CHECKING:
 
 class RecurrentLayerValidator(RecurrentCompositionValidator):
     OPTIONAL_FIELDS = {
-        *_RECURRENT_SHARED_OPTIONAL_FIELDS,
+        *RECURRENT_SHARED_OPTIONAL_FIELDS,
         "reinject_original_hidden_flag",
         "override_config",
-        *_GRADIENT_WINDOW_FIELDS,
+        *GRADIENT_WINDOW_FIELDS,
     }
 
     @classmethod
@@ -41,7 +41,7 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
         cls.__validate_stable_dimensions(cfg.input_dim, cfg.output_dim)
         cls.__validate_block_config(cfg.block_config)
         cls.__validate_controllers(cfg)
-        cls.__validate_runtime_owner(model, cfg)
+        cls._validate_runtime_owner(model, cfg)
 
     @classmethod
     def __validate_config_fields(cls, cfg: RecurrentLayerConfig) -> None:
@@ -53,18 +53,9 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
                 f"got {type(cfg).__name__}."
             )
         cls.validate_required_fields(cfg)
-        cls._validate_integer_field(
-            "input_dim",
-            cfg.input_dim,
-        )
-        cls._validate_integer_field(
-            "output_dim",
-            cfg.output_dim,
-        )
-        cls._validate_integer_field(
-            "max_steps",
-            cfg.max_steps,
-        )
+        cls._validate_integer_field("input_dim", cfg.input_dim)
+        cls._validate_integer_field("output_dim", cfg.output_dim)
+        cls._validate_integer_field("max_steps", cfg.max_steps)
         cls.validate_dimensions(
             input_dim=cfg.input_dim,
             output_dim=cfg.output_dim,
@@ -73,13 +64,13 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
 
     @classmethod
     def __validate_iteration_controls(cls, cfg: RecurrentLayerConfig) -> None:
-        _validate_recurrent_iteration_controls(
+        validate_recurrent_iteration_controls(
             cfg,
             maximum_iterations=cfg.max_steps,
             transitions_per_iteration=1,
         )
         cls.__validate_reinject_original_hidden_flag(cfg.reinject_original_hidden_flag)
-        _validate_smooth_iteration_growth_controls(
+        validate_smooth_iteration_growth_controls(
             cfg,
             transitions_per_iteration=1,
         )
@@ -88,7 +79,7 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
     def __validate_controllers(cls, cfg: RecurrentLayerConfig) -> None:
         cls._validate_recurrent_controller_config(cfg)
         if cfg.gradient_transition_count is not None and cfg.halting_config is not None:
-            _validate_halting_required_update_count(
+            validate_halting_required_update_count(
                 cfg.halting_config,
                 required_update_count=cfg.gradient_transition_count,
                 owner_name=type(cfg).__name__,
@@ -97,17 +88,6 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
     @staticmethod
     def _validate_residual_execution(config: RecurrentLayerConfig) -> None:
         pass
-
-    @staticmethod
-    def __validate_runtime_owner(
-        model: RecurrentLayer, cfg: RecurrentLayerConfig
-    ) -> None:
-        expected_owner = cfg.registry_owner()
-        if not isinstance(model, expected_owner):
-            raise TypeError(
-                f"{type(cfg).__name__} builds {expected_owner.__name__}, not "
-                f"{type(model).__name__}."
-            )
 
     @classmethod
     def validate_state(cls, state: LayerState, expected_feature_dim: int) -> None:

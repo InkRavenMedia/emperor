@@ -9,23 +9,13 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from emperor.layers._composition.gate import LayerGate
-    from emperor.layers._config import GateConfig, LayerStackConfig
-
-
-def _config_classes():
-    from emperor.layers._config import LayerConfig, LayerStackConfig
-
-    return LayerConfig, LayerStackConfig
+    from emperor.layers._config import GateConfig, LayerConfig, LayerStackConfig
 
 
 def _gate_config_class():
     from emperor.layers._config import GateConfig
 
     return GateConfig
-
-
-def _gate_option_field_path(owner_name: str | None = None) -> str:
-    return f"{owner_name}.option" if owner_name is not None else "gate_config.option"
 
 
 class LayerGateValidator(ValidatorBase):
@@ -123,33 +113,21 @@ class LayerGateValidator(ValidatorBase):
         gate_model_config: LayerStackConfig | None,
         owner_name: str | None = None,
     ) -> None:
-        LayerConfig, LayerStackConfig = _config_classes()
-        owner_context = f" for {owner_name}" if owner_name is not None else ""
-        field_path = (
-            f"{owner_name}.model_config"
-            if owner_name is not None
-            else "gate_config.model_config"
-        )
+        from emperor.layers._config import LayerStackConfig
+
+        gate_path = owner_name if owner_name is not None else "gate_config"
+        field_path = f"{gate_path}.model_config"
         if gate_model_config is None:
             raise ValueError(f"{field_path} is required when gate_config is provided")
+        owner_context = f" for {owner_name}" if owner_name is not None else ""
         if not isinstance(gate_model_config, LayerStackConfig):
             raise TypeError(
                 f"{field_path} must be an instance of LayerStackConfig{owner_context}, "
                 f"got {type(gate_model_config).__name__}"
             )
-        layer_config = gate_model_config.layer_config
-        if layer_config is None:
-            raise ValueError(
-                f"{field_path}.layer_config is required when gate_config is provided"
-            )
-
-        if type(layer_config) is not LayerConfig:
-            raise TypeError(
-                f"{field_path}.layer_config must be exactly LayerConfig"
-                f"{owner_context}, got {type(layer_config).__name__}. "
-                "Configured gate stacks must be tensor-only controllers and must "
-                "not depend on caller LayerState fields."
-            )
+        layer_config = cls.__require_tensor_only_layer(
+            gate_model_config.layer_config, field_path, owner_context
+        )
         cls.__validate_nested_gate(
             layer_config.gate_config, f"{field_path}.layer_config.gate_config"
         )
@@ -178,6 +156,25 @@ class LayerGateValidator(ValidatorBase):
                 f"{field_path} must be inactive, nested gates are not allowed"
             )
 
+    @staticmethod
+    def __require_tensor_only_layer(
+        layer_config: LayerConfig | None, field_path: str, owner_context: str
+    ) -> LayerConfig:
+        from emperor.layers._config import LayerConfig
+
+        if layer_config is None:
+            raise ValueError(
+                f"{field_path}.layer_config is required when gate_config is provided"
+            )
+        if type(layer_config) is not LayerConfig:
+            raise TypeError(
+                f"{field_path}.layer_config must be exactly LayerConfig"
+                f"{owner_context}, got {type(layer_config).__name__}. "
+                "Configured gate stacks must be tensor-only controllers and must "
+                "not depend on caller LayerState fields."
+            )
+        return layer_config
+
     @classmethod
     def validate_layer_gate_config(
         cls,
@@ -192,17 +189,10 @@ class LayerGateValidator(ValidatorBase):
                 f"gate_config must be an instance of GateConfig{owner_context}, "
                 f"got {type(gate_config).__name__}"
             )
-        cls.validate_option(
-            gate_config.option,
-            owner_name=_gate_option_field_path(owner_name),
-        )
+        gate_path = owner_name if owner_name is not None else "gate_config"
+        cls.validate_option(gate_config.option, owner_name=f"{gate_path}.option")
         cls.validate_activation(
-            gate_config.activation,
-            owner_name=(
-                f"{owner_name}.activation"
-                if owner_name is not None
-                else "gate_config.activation"
-            ),
+            gate_config.activation, owner_name=f"{gate_path}.activation"
         )
         cls.validate_gate_model_config(
             gate_config.model_config,

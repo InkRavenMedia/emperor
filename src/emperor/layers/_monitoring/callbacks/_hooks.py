@@ -11,6 +11,16 @@ if TYPE_CHECKING:
     from torch.utils.hooks import RemovableHandle
 
 
+def validate_positive_option(option_name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(
+            f"{option_name} must be a positive integer, "
+            f"received {type(value).__name__}."
+        )
+    if value <= 0:
+        raise ValueError(f"{option_name} must be greater than 0.")
+
+
 @dataclass(frozen=True)
 class _MethodReplacement:
     owner: object

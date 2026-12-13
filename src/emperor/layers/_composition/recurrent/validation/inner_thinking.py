@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 from emperor.layers._composition.recurrent.config import InnerThinkingRecurrentConfig
 from emperor.layers._composition.recurrent.validation.common import (
-    _validate_variant_state,
+    validate_variant_state,
 )
 from emperor.layers._composition.recurrent.validation.standard import (
     RecurrentLayerValidator,
@@ -33,16 +33,20 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
         if not isinstance(config.sampler_config, TokenSamplerConfig):
             raise TypeError("sampler_config must be a TokenSamplerConfig.")
         config.sampler_config.validate_for_input_dim(config.input_dim)
-        scale = config.thinking_step_scale
-        if scale is not None:
-            if isinstance(scale, bool) or not isinstance(scale, Real):
-                raise TypeError("thinking_step_scale must be a real number.")
-            if not math.isfinite(scale) or scale < 0:
-                raise ValueError("thinking_step_scale must be finite and non-negative.")
+        cls.__validate_thinking_step_scale(config.thinking_step_scale)
+
+    @staticmethod
+    def __validate_thinking_step_scale(scale: object) -> None:
+        if scale is None:
+            return
+        if isinstance(scale, bool) or not isinstance(scale, Real):
+            raise TypeError("thinking_step_scale must be a real number.")
+        if not math.isfinite(scale) or scale < 0:
+            raise ValueError("thinking_step_scale must be finite and non-negative.")
 
     @classmethod
     def validate_state(cls, state: object, expected_feature_dim: int) -> None:
-        _validate_variant_state(
+        validate_variant_state(
             state, expected_feature_dim, owner_name="InnerThinkingRecurrent"
         )
 

@@ -5,8 +5,7 @@ from typing import TYPE_CHECKING, Generic
 
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
     accumulate_caller_loss_once,
-    blend_recurrent_branch_hidden,
-    blend_recurrent_branch_losses,
+    blend_recurrent_branch_results,
 )
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
     RecurrentBranchExecutionPlan,
@@ -21,6 +20,7 @@ from emperor.layers._composition.recurrent.runtime.step import (
     RecurrentStateT,
     RecurrentStep,
 )
+from emperor.layers._composition.recurrent.state import commit_recurrent_output
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from torch import nn
 
     from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+        RecurrentIterationExecutionPlan,
         RecurrentIterationSchedule,
     )
     from emperor.layers._state import LayerState
@@ -55,29 +56,28 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 recurrent_state = self.step.initialize_recurrent_state(
                     state, include_caller_loss=False
                 )
-                if isinstance(
-                    execution_plan, RecurrentNestedSmoothHandoffExecutionPlan
-                ):
-                    result = self.__run_nested_depths(recurrent_state, execution_plan)
-                elif isinstance(execution_plan, RecurrentSmoothHandoffExecutionPlan):
-                    result = self.__run_branched_depths(
-                        recurrent_state, execution_plan, runtime_modules
-                    )
-                else:
-                    raise ValueError(
-                        "a depth handoff requires a transitioning iteration schedule"
-                    )
-                result = accumulate_caller_loss_once(state.loss, result)
-                state.hidden = result.hidden
-                state.loss = result.loss
-                state.commit_recurrent_context(result)
+                blended = self.__run_depth_plan(
+                    recurrent_state, execution_plan, runtime_modules
+                )
+                result = accumulate_caller_loss_once(state.loss, blended)
+                commit_recurrent_output(state, result)
                 self.schedule.record_successful_forward()
                 return state
         except BaseException:
-            state.hidden = original_state.hidden
-            state.loss = original_state.loss
-            state.commit_recurrent_context(original_state)
+            commit_recurrent_output(state, original_state)
             raise
+
+    def __run_depth_plan(
+        self,
+        recurrent_state: RecurrentStateT,
+        plan: RecurrentIterationExecutionPlan,
+        runtime_modules: Callable[[], Iterable[nn.Module]],
+    ) -> LayerState:
+        if isinstance(plan, RecurrentNestedSmoothHandoffExecutionPlan):
+            return self.__run_nested_depths(recurrent_state, plan)
+        if isinstance(plan, RecurrentSmoothHandoffExecutionPlan):
+            return self.__run_branched_depths(recurrent_state, plan, runtime_modules)
+        raise ValueError("a depth handoff requires a transitioning iteration schedule")
 
     def __run_steps(
         self,
@@ -113,17 +113,8 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         if recurrent_state.transition_index == source_transition_index:
             return source_result
         target_result = self.step.finalize(recurrent_state)
-        return replace(
-            source_result if plan.transition_weight == 0 else target_result,
-            hidden=blend_recurrent_branch_hidden(
-                source_result, target_result, plan.transition_weight
-            ),
-            loss=blend_recurrent_branch_losses(
-                source_result.loss,
-                source_result.loss,
-                target_result.loss,
-                plan.transition_weight,
-            ),
+        return blend_recurrent_branch_results(
+            source_result, target_result, plan.transition_weight
         )
 
     def __run_branched_depths(
@@ -142,17 +133,11 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         )
         target_state = self.__run_steps(target_state, plan.target_branch)
         target_result = self.step.finalize(target_state)
-        return replace(
-            source_result if plan.transition_weight == 0 else target_result,
-            hidden=blend_recurrent_branch_hidden(
-                source_result, target_result, plan.transition_weight
-            ),
-            loss=blend_recurrent_branch_losses(
-                common_state.branch_loss,
-                source_result.loss,
-                target_result.loss,
-                plan.transition_weight,
-            ),
+        return blend_recurrent_branch_results(
+            source_result,
+            target_result,
+            plan.transition_weight,
+            common_prefix=common_state,
         )
 
     def __run_shared_boundary(
@@ -174,19 +159,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
             with self.__runtime_state_guard.isolate_provisional_branch(
                 runtime_modules()
             ):
-                source_state = self.step.update_state(
-                    recurrent_state,
-                    output_state,
-                    tracks_gradients,
-                    observe_transition=False,
+                source_result = self.__run_provisional_source(
+                    recurrent_state, output_state, source_branch, tracks_gradients
                 )
-                source_state = self.step.fork(source_state)
-                source_state = self.__run_steps(
-                    source_state,
-                    source_branch,
-                    observe_transitions=False,
-                )
-                source_result = self.step.finalize(source_state)
             detached_output = replace(
                 output_state.detach_recurrent_context(),
                 hidden=output_state.hidden.detach(),
@@ -196,3 +171,19 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 target_state, detached_output, tracks_gradients=False
             )
         return source_result, target_state
+
+    def __run_provisional_source(
+        self,
+        recurrent_state: RecurrentStateT,
+        output_state: LayerState,
+        source_branch: RecurrentBranchExecutionPlan,
+        tracks_gradients: bool,
+    ) -> LayerState:
+        source_state = self.step.update_state(
+            recurrent_state, output_state, tracks_gradients, observe_transition=False
+        )
+        source_state = self.step.fork(source_state)
+        source_state = self.__run_steps(
+            source_state, source_branch, observe_transitions=False
+        )
+        return self.step.finalize(source_state)

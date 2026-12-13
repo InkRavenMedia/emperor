@@ -3,7 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from emperor.layers._pipeline.delegates.validation import LayerHaltingDelegateValidator
-from emperor.layers._state import LayerState, are_all_items_halted
+from emperor.layers._state import (
+    LayerState,
+    accumulate_auxiliary_loss,
+    are_all_items_halted,
+    reduce_auxiliary_loss,
+)
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -81,20 +86,5 @@ class LayerHaltingDelegate(Module):
         hidden, halting_loss = model.finalize_weighted_accumulation(
             halting_state, hidden
         )
-        auxiliary_loss = self.__maybe_reduce_halting_loss(halting_loss)
-        return hidden, self.__maybe_accumulate_auxiliary_loss(loss, auxiliary_loss)
-
-    @staticmethod
-    def __maybe_reduce_halting_loss(halting_loss: Tensor) -> Tensor:
-        if halting_loss.dim() == 0:
-            return halting_loss
-        return halting_loss.mean()
-
-    @staticmethod
-    def __maybe_accumulate_auxiliary_loss(
-        accumulated_loss: Tensor | None,
-        auxiliary_loss: Tensor,
-    ) -> Tensor:
-        if accumulated_loss is None:
-            return auxiliary_loss
-        return accumulated_loss + auxiliary_loss
+        auxiliary_loss = reduce_auxiliary_loss(halting_loss)
+        return hidden, accumulate_auxiliary_loss(loss, auxiliary_loss)
