@@ -1,9 +1,15 @@
+from collections.abc import Iterable, Sequence
+
 import torch
-import torch.utils.data
-from datasets import load_dataset
+from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets.text.ner._schema import _NERSchema
+from emperor.datasets._loading import standard_loader
+from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text.ner._schema import NERSample, NERSchema
+
+_SOURCE = RowProvider[NERSample]("conll2003")
+_NERItem = tuple[torch.Tensor, torch.Tensor]
 
 # CoNLL-2003 NER tag set (BIO scheme)
 _NER_TAGS = [
@@ -19,17 +25,19 @@ _NER_TAGS = [
 ]
 
 
-class _NERDataset(torch.utils.data.Dataset):
-    def __init__(self, samples, sequence_length, schema: _NERSchema):
+class _NERDataset(Dataset[_NERItem]):
+    def __init__(
+        self, samples: Sequence[NERSample], sequence_length: int, schema: NERSchema
+    ) -> None:
         self.samples = samples
         self.sequence_length = sequence_length
         self.schema = schema
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, idx):
-        sample = self.samples[idx]
+    def __getitem__(self, index: int) -> _NERItem:
+        sample = self.samples[index]
         tokens = self.schema.encode(sample["tokens"], self.sequence_length)
         labels = sample["ner_tags"]
         labels = labels[: self.sequence_length] + [0] * max(
@@ -50,50 +58,50 @@ class CoNLL2003(DataModule):
         self,
         batch_size: int = 32,
         sequence_length: int = 128,
-    ):
+    ) -> None:
         super().__init__()
+        if batch_size <= 0 or sequence_length <= 0:
+            raise ValueError("batch_size and sequence_length must be positive.")
         self.batch_size = batch_size
         self.sequence_length = sequence_length
-        self.schema: _NERSchema | None = None
+        self.schema: NERSchema | None = None
 
     def prepare_data(self) -> None:
-        load_dataset("conll2003", split="train")
-        load_dataset("conll2003", split="validation")
+        _SOURCE.load("train")
+        _SOURCE.load("validation")
 
     def _setup_fit(self) -> None:
-        train_data = list(load_dataset("conll2003", split="train"))
-        val_data = list(load_dataset("conll2003", split="validation"))
+        train_data = _SOURCE.load("train")
+        val_data = _SOURCE.load("validation")
         schema = self._build_schema(train_data)
         self.train = _NERDataset(train_data, self.sequence_length, schema)
         self.val = _NERDataset(val_data, self.sequence_length, schema)
 
     def _setup_validate(self) -> None:
         if self.schema is None:
-            train_data = list(load_dataset("conll2003", split="train"))
+            train_data = _SOURCE.load("train")
             schema = self._build_schema(train_data)
         else:
             schema = self.schema
-        val_data = list(load_dataset("conll2003", split="validation"))
+        val_data = _SOURCE.load("validation")
         self.val = _NERDataset(val_data, self.sequence_length, schema)
 
-    def _build_schema(self, train_data: list) -> _NERSchema:
+    def _build_schema(self, train_data: Sequence[NERSample]) -> NERSchema:
         if self.schema is None:
-            self.schema = _NERSchema(train_data)
+            self.schema = NERSchema(train_data)
             self._resolve_metadata(
                 vocab_size=self.schema.vocab_size,
                 num_classes=self.num_classes,
             )
         return self.schema
 
-    def get_dataloader(self, train: bool):
-        data = self.train if train else self.val
-        return torch.utils.data.DataLoader(
-            data,
+    def get_dataloader(self, train: bool) -> DataLoader[_NERItem]:
+        return standard_loader(
+            self.train if train else self.val,
             batch_size=self.batch_size,
-            shuffle=train,
             num_workers=self.num_workers,
-            drop_last=True,
+            train=train,
         )
 
-    def _text_labels(self, indices) -> list:
-        return [_NER_TAGS[int(i)] for i in indices]
+    def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:
+        return [_NER_TAGS[int(index)] for index in indices]
