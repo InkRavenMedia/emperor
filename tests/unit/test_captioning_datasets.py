@@ -22,45 +22,17 @@ class _CaptioningCase:
 _CASES = (
     _CaptioningCase(
         CocoCaptions,
-        "emperor.datasets.image.captioning._coco_captions.datasets.CocoCaptions",
+        "torchvision.datasets.CocoCaptions",
     ),
     _CaptioningCase(
         Flickr30k,
-        "emperor.datasets.image.captioning._flickr30k.datasets.Flickr30k",
+        "torchvision.datasets.Flickr30k",
     ),
     _CaptioningCase(
         Flickr8k,
-        "emperor.datasets.image.captioning._flickr8k.datasets.Flickr8k",
+        "torchvision.datasets.Flickr8k",
     ),
 )
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-        self.default_index: int | None = None
-
-    def __call__(self, tokens: list[str]) -> list[int]:
-        unknown_index = self._indices["<unk>"]
-        return [self._indices.get(token, unknown_index) for token in tokens]
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices[token]
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def lookup_token(self, index: int) -> str:
-        return self._tokens[index]
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
 
 
 class _OfflineCaptionSource:
@@ -69,7 +41,7 @@ class _OfflineCaptionSource:
         self.split = split
         self.samples = (
             ("alpha beta", "gamma delta"),
-            ("beta gamma", "delta alpha"),
+            ("beta gamma", "delta alpha") if split == "train" else ("heldout", "beta"),
         )
 
     def __len__(self) -> int:
@@ -105,15 +77,7 @@ class CaptioningDatasetTests(unittest.TestCase):
                 )
                 dataset.num_workers = 0
 
-                module_name = case.patch_target.rsplit(".datasets", 1)[0]
-
-                with (
-                    patch(case.patch_target, side_effect=factory),
-                    patch(
-                        f"{module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch(case.patch_target, side_effect=factory):
                     dataset.prepare_data()
                     self.assertEqual(factory.calls, [])
                     dataset.setup("fit")
@@ -147,18 +111,11 @@ class CaptioningDatasetTests(unittest.TestCase):
             with self.subTest(dataset=case.dataset_type.__name__):
                 factory = _CaptionSourceFactory()
                 dataset = case.dataset_type(sequence_length=4)
-                module_name = case.patch_target.rsplit(".datasets", 1)[0]
-                with (
-                    patch(case.patch_target, side_effect=factory),
-                    patch(
-                        f"{module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch(case.patch_target, side_effect=factory):
                     dataset.setup("fit")
 
                 with patch(
-                    f"{module_name}.random.choice",
+                    "emperor.datasets.image.captioning._adapter.random.choice",
                     side_effect=lambda values: values[-1],
                 ):
                     _, training_caption = dataset.train[0]
@@ -181,14 +138,7 @@ class CaptioningDatasetTests(unittest.TestCase):
                 factory = _CaptionSourceFactory()
                 dataset = case.dataset_type(batch_size=1, sequence_length=4)
                 dataset.num_workers = 0
-                module_name = case.patch_target.rsplit(".datasets", 1)[0]
-                with (
-                    patch(case.patch_target, side_effect=factory),
-                    patch(
-                        f"{module_name}.build_vocab_from_iterator",
-                        side_effect=_build_vocabulary,
-                    ),
-                ):
+                with patch(case.patch_target, side_effect=factory):
                     dataset.setup("validate")
 
                 self.assertEqual(len(factory.calls), 1)
@@ -202,6 +152,67 @@ class CaptioningDatasetTests(unittest.TestCase):
                 ):
                     unavailable.setup("validate")
 
+    def test_fit_replaces_validation_vocabulary_and_keeps_small_batches(self):
+        for case in _CASES:
+            with (
+                self.subTest(dataset=case.dataset_type.__name__),
+                patch(case.patch_target, side_effect=_CaptionSourceFactory()),
+            ):
+                dataset = case.dataset_type(batch_size=3, sequence_length=2)
+                dataset.num_workers = 0
+                dataset.setup("validate")
+                provisional = dataset.vocab
+                self.assertNotEqual(provisional["heldout"], 0)
+                dataset.setup()
+                vocab = dataset.vocab
+                self.assertIsNot(vocab, provisional)
+                self.assertIs(dataset.train.vocab, dataset.val.vocab)
+                self.assertEqual(
+                    dataset._text_labels(range(4)), ["<unk>", "<pad>", "<bos>", "<eos>"]
+                )
+                dataset.setup("validate")
+                self.assertIs(dataset.vocab, vocab)
+                self.assertEqual(
+                    next(iter(dataset.val_dataloader()))[1][1].tolist(), [0, 1]
+                )
+
+
+def test_flickr_reads_local_annotations_with_the_installed_provider(tmp_path):
+    Image.new("RGB", (4, 3)).save(tmp_path / "1_image.jpg")
+    for adapter, annotation in [
+        (Flickr8k, "<table><a>photo/1/</a><li>Some caption</li></table>"),
+        (Flickr30k, "1_image.jpg#0\tSome caption\n"),
+    ]:
+        path = tmp_path / "captions"
+        path.write_text(annotation)
+        module = adapter(
+            root=str(tmp_path),
+            train_ann_file=str(path),
+            val_ann_file=str(path),
+            batch_size=1,
+            resize=(4, 6),
+        )
+        module.num_workers = 0
+        module.setup()
+        images, tokens = next(iter(module.train_dataloader()))
+        assert images.shape == (1, 3, 4, 6)
+        assert module._text_labels(tokens[0, :3]) == ["some", "caption"] + ["<pad>"]
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_flickr8k_default_files_use_the_provider_html_format(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "data/flickr8k"
+    root.mkdir(parents=True)
+    Image.new("RGB", (4, 3)).save(root / "1_image.jpg")
+    for split in ("train", "val"):
+        (root / f"captions_{split}.html").write_text(
+            "<table><a>photo/1/</a><li>Some caption</li></table>"
+        )
+    data = Flickr8k(batch_size=1)
+    data.num_workers = 0
+    data.setup()
+    assert len(data.train) == len(data.val) == 1

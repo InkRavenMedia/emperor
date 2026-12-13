@@ -69,3 +69,29 @@ def test_empty_training_has_no_batches():
     )
     assert loader.drop_last
     assert list(loader) == []
+
+
+def test_reject_invalid_geometry_before_reading_sources():
+    from emperor.datasets.image.captioning._flickr8k import Flickr8k
+    from emperor.datasets.multimodal.vqa._gqa import GQA
+    from emperor.datasets.text.ner._conll2003 import CoNLL2003
+    from emperor.datasets.text.nli._snli import SNLI
+    from emperor.datasets.text.question_answering._squad_v1 import SQuADv1
+    from emperor.datasets.text.similarity._stsb import STSb
+    from emperor.datasets.text.summarization._xsum import XSum
+
+    for adapter, kwargs in [
+        (Flickr8k, {"sequence_length": 0}),
+        (GQA, {"num_answer_classes": -1}),
+        (CoNLL2003, {"sequence_length": 0}),
+        (SNLI, {"batch_size": 0}),
+        (SNLI, {"sequence_length": 0}),
+        (SQuADv1, {"question_length": 0}),
+        (STSb, {"sequence_length": 0}),
+        (XSum, {"document_length": 1}),
+        (XSum, {"summary_length": 0}),
+    ]:
+        with pytest.raises(ValueError):
+            adapter(**kwargs)
+    with pytest.raises(RuntimeError, match="setup"):
+        Flickr8k()._text_labels([1])

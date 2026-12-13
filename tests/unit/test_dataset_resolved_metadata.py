@@ -4,7 +4,6 @@ import ast
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
 
 from emperor.datasets.multimodal.vqa._vqa_v2 import VQAv2
 from emperor.datasets.text.language_modeling import PennTreebank
@@ -24,26 +23,6 @@ class _InMemoryPennTreebank(PennTreebank):
     def _dataset(self, split: str):
         del split
         return iter(self._corpus)
-
-
-class _FakeVocabulary:
-    def __init__(self, tokens) -> None:
-        unique_tokens = {token for token_group in tokens for token in token_group}
-        self._tokens = ("<unk>", "<pad>", *sorted(unique_tokens))
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def __getitem__(self, token: str) -> int:
-        return self._tokens.index(token)
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_fake_vocabulary(tokens, *, specials):
-    del specials
-    return _FakeVocabulary(tokens)
 
 
 def _catalog_metadata(dataset_type: type) -> dict[str, int]:
@@ -102,11 +81,10 @@ class DatasetResolvedMetadataTests(unittest.TestCase):
         }
         dataset = VQAv2(num_answer_classes=2)
 
-        with patch(
-            "emperor.datasets.multimodal.vqa._vqa_v2.build_vocab_from_iterator",
-            side_effect=_build_fake_vocabulary,
-        ):
-            dataset._build_vocabs(questions, annotations)
+        dataset._build_vocabs(
+            (row["question"] for row in questions.values()),
+            (row["multiple_choice_answer"] for row in annotations.values()),
+        )
 
         self.assertEqual(_catalog_metadata(VQAv2), expected_catalog)
         self.assertEqual(dataset.resolved_metadata.vocab_size, 5)

@@ -29,7 +29,7 @@ _SCHEMA_CASES = (
     _SchemaCase(CocoCaptions, "vocab", "_build_vocab", (object(),)),
     _SchemaCase(Flickr30k, "vocab", "_build_vocab", (object(),)),
     _SchemaCase(Flickr8k, "vocab", "_build_vocab", (object(),)),
-    _SchemaCase(GQA, "question_vocab", "_build_vocabs", (object(),)),
+    _SchemaCase(GQA, "question_vocab", "_build_vocabs", (object(), object())),
     _SchemaCase(AgNews, "vocab", "_build_vocab", ()),
     _SchemaCase(DBpedia, "vocab", "_build_vocab", ()),
     _SchemaCase(IMDB, "vocab", "_build_vocab", ()),
