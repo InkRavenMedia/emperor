@@ -299,8 +299,9 @@ Read [**Emperor: Growing Neuron Cluster of Adaptive Reasoning Models**](https://
 
 ### Run the example
 
-From the repository root at the [paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/17224c301f0bb2766ff719a62c62b276dcd5ba03),
-run `mise run setup --profile cpu`. This example trains the VIT-016-C03 cluster
+From the repository root of the current checkout, run `mise run setup --profile cpu`.
+The [paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/17224c301f0bb2766ff719a62c62b276dcd5ba03)
+contains the code used for the reported run. This example trains the VIT-016-C03 cluster
 architecture from fresh weights with a reconstruction-loss weight of 4.0. The six
 labeled datasets are MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, SVHN, and ImageNet-32.
 Place the ImageNet-32 files `train_data_batch_1` through `train_data_batch_10` and
@@ -326,8 +327,7 @@ mise run experiment -- \
   --adaptive-generator-stack-num-layers 5 \
   --adaptive-generator-stack-residual-connection-option WeightedResidualConfig \
   --adaptive-generator-stack-residual-model-flag false \
-  --attention-head-experts-flag true \
-  --attention-soft-moe-flag true \
+  --attention-option SoftMixtureAttentionConfig \
   --attention-soft-moe-num-experts 4 \
   --attn-bias-flag false \
   --attn-chunk-size 3 \
@@ -470,7 +470,7 @@ mise run experiment -- \
   --sampler-switch-loss-weight 0.0 \
   --sampler-zero-centred-loss-weight 0.0 \
   --sequence-expansion-flag false \
-  --soft-moe-flag true \
+  --expert-option SoftMixtureOfExpertsConfig \
   --soft-moe-num-experts 4 \
   --soft-moe-scoring-hidden-dim 32 \
   --soft-moe-scoring-num-layers 2 \
