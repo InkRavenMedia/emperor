@@ -6,21 +6,13 @@ import torch
 from torch import nn
 
 from emperor.neuron import NeuronCluster, NeuronClusterConfig
+from emperor.neuron._cluster.checkpointing import ClusterCheckpointDelegate
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
-from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
+from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
-_SYNC_BATCH_COUNTERS = (
-    "_ClusterPlasticityDelegate__synchronize_batch_counters_across_ranks"
-)
-_SYNC_ESCAPE_COUNTS = (
-    "_ClusterPlasticityDelegate__synchronize_escape_counts_across_ranks"
-)
 _FIND_GROWTH_POSITION = "_ClusterPlasticityDelegate__find_closest_empty_connection"
-_INITIALIZE_GROWN_NEURON = (
-    "_ClusterPlasticityDelegate__initialize_grown_neuron_with_synchronized_rng"
-)
 
 
 class _CounterNeuron(nn.Module):
@@ -40,7 +32,7 @@ class TestDistributedNeuronAtrophyCounters(unittest.TestCase):
                 "neuron_2_1_1": _CounterNeuron(atrophy_counter=5),
             }
         )
-        synchronize = plasticity._ClusterPlasticityDelegate__synchronize_atrophy_counters_across_ranks
+        synchronize = plasticity.counters.synchronize_atrophy
 
         def reduce_to_global_minimum(
             counters: torch.Tensor,
@@ -73,6 +65,7 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
             self.owner, ClusterTopologyDelegate(self.owner)
         )
         self.owner.growth_threshold = 10_000
+        self.owner.growth_local_maturity_flag = False
         self.owner.cluster = nn.ModuleDict(
             {
                 "neuron_1_1_1": _CounterNeuron(batch_counter=5),
@@ -80,15 +73,15 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
             }
         )
         self.owner.escape_counts = torch.tensor([7])
-        self.owner._growth_counters_are_global = True
+        self.owner.growth_counters_are_global = True
 
     def test_global_history_adds_each_rank_delta_once(self) -> None:
-        baseline = self.plasticity.capture_growth_counter_baseline()
+        baseline = self.plasticity.counters.capture_growth_counter_baseline()
         self.owner.cluster["neuron_1_1_1"].batch_counter.add_(1)
         self.owner.cluster["neuron_2_1_1"].batch_counter.add_(2)
         self.owner.escape_counts.add_(1)
-        synchronize_batch = getattr(self.plasticity, _SYNC_BATCH_COUNTERS)
-        synchronize_escape = getattr(self.plasticity, _SYNC_ESCAPE_COUNTS)
+        synchronize_batch = self.plasticity.counters.synchronize_batches
+        synchronize_escape = self.plasticity.counters.synchronize_escapes
 
         def add_remote_contribution(
             counters: torch.Tensor,
@@ -121,16 +114,22 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
         torch.testing.assert_close(self.owner.escape_counts, torch.tensor([10]))
 
     def test_loaded_growth_counters_are_marked_global(self) -> None:
-        self.owner._growth_counters_are_global = False
+        self.owner.growth_counters_are_global = False
 
-        self.plasticity.mark_growth_counters_global_after_load(None, None)
+        ClusterCheckpointDelegate(
+            self.owner, ClusterTopologyDelegate(self.owner)
+        ).mark_loaded_counters_global(
+            None, SimpleNamespace(missing_keys=[], unexpected_keys=[])
+        )
 
-        self.assertTrue(self.owner._growth_counters_are_global)
+        self.assertTrue(self.owner.growth_counters_are_global)
 
     def test_forward_passes_the_captured_baseline_to_growth(self) -> None:
         model = NeuronCluster.__new__(NeuronCluster)
         nn.Module.__init__(model)
         model.cfg = NeuronClusterConfig()
+        model.sequence_routing_mode = None
+        model.routing_balance_loss_weight = None
         model.beam_width = 1
         model.input_dim = 2
         model.train()
@@ -149,7 +148,7 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
                 return_value=(input_batch.clone(), torch.zeros(()), None),
             ),
             patch.object(
-                plasticity,
+                plasticity.counters,
                 "capture_growth_counter_baseline",
                 return_value=baseline,
             ),
@@ -165,7 +164,7 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
         (atrophy_context,) = check_atrophy.call_args.args
         self.assertIs(growth_baseline, baseline)
         self.assertIs(growth_context, atrophy_context)
-        self.assertIsInstance(growth_context, _NeuronClusterForwardContext)
+        self.assertIsInstance(growth_context, NeuronClusterForwardContext)
 
 
 class TestNeuronGrowthCounterTransactions(unittest.TestCase):
@@ -174,12 +173,13 @@ class TestNeuronGrowthCounterTransactions(unittest.TestCase):
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
         saturated_neuron = _CounterNeuron(batch_counter=5)
         owner.growth_threshold = 1
+        owner.growth_local_maturity_flag = False
         owner.cluster = nn.ModuleDict({"neuron_1_1_1": saturated_neuron})
         owner.escape_counts = None
         owner.total_growth_count = None
         owner.forwards_since_last_growth = None
-        owner._growth_counters_are_global = False
-        owner._add_neuron = lambda _cluster, _name, _neuron: None
+        owner.growth_counters_are_global = False
+        owner.add_neuron = lambda _cluster, _name, _neuron: None
 
         with (
             patch.object(
@@ -188,15 +188,15 @@ class TestNeuronGrowthCounterTransactions(unittest.TestCase):
                 return_value=(2, 1, 1),
             ),
             patch.object(
-                plasticity,
-                _INITIALIZE_GROWN_NEURON,
+                plasticity.birth,
+                "initialize",
                 side_effect=RuntimeError("initializer failed"),
             ),
             self.assertRaisesRegex(RuntimeError, "initializer failed"),
         ):
             plasticity.check_neuron_growth(
                 None,
-                _NeuronClusterForwardContext(),
+                NeuronClusterForwardContext(),
             )
 
         self.assertEqual(int(saturated_neuron.batch_counter), 5)

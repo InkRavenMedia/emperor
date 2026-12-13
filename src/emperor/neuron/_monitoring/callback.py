@@ -3,30 +3,41 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-import torch
 from lightning.pytorch.callbacks import Callback
+from torch import Tensor
 
 from emperor.monitoring import (
     MonitorEmissionPolicy,
     MonitorTensorHistory,
 )
 from emperor.neuron._monitoring.diagnostics import (
-    _EntryRoutingMetrics,
-    _NeuronDiagnostics,
-    _NeuronObservation,
-    _RouteDiagnosticMetrics,
-)
-from emperor.transformer import (
-    TransformerDecoderLayerState,
-    TransformerEncoderLayerState,
+    EntryRoutingMetrics,
+    NeuronDiagnostics,
+    NeuronObservation,
+    RouteDiagnosticMetrics,
+    StructureMetrics,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from lightning import LightningModule, Trainer
-    from torch import Tensor
+    from torch import nn
 
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._trace import NeuronClusterTrace
+    from emperor.transformer import (
+        TransformerDecoderLayerState,
+        TransformerEncoderLayerState,
+    )
+
+    SequenceState = TransformerDecoderLayerState | TransformerEncoderLayerState
+    ClusterOutput = (
+        tuple[Tensor, Tensor]
+        | tuple[Tensor, Tensor, NeuronClusterTrace]
+        | SequenceState
+        | tuple[SequenceState, NeuronClusterTrace]
+    )
 
 
 @dataclass(frozen=True)
@@ -34,15 +45,12 @@ class _NeuronTrackingContext:
     pl_module: LightningModule
     module_name: str
     cluster: NeuronCluster
-    neuron_count: float
-    capacity: float
+    structure: StructureMetrics
     growth_events: float
     pruning_events: float
-    growth_pressure: Tensor | None
-    pruning_pressure: Tensor | None
-    observation: _NeuronObservation | None
-    route_metrics: _RouteDiagnosticMetrics | None
-    entry_routing_metrics: _EntryRoutingMetrics | None
+    observation: NeuronObservation | None
+    route_metrics: RouteDiagnosticMetrics | None
+    entry_routing_metrics: EntryRoutingMetrics | None
     experiment: object | None
     global_step: int
 
@@ -77,7 +85,7 @@ class NeuronClusterMonitorCallback(Callback):
         self.history_size = history_size
         self._clusters: list[tuple[str, NeuronCluster]] = []
         self._forward_replacements: list[_ForwardReplacement] = []
-        self._latest_observations: dict[str, _NeuronObservation] = {}
+        self._latest_observations: dict[str, NeuronObservation] = {}
         self._latest_observation_steps: dict[str, int] = {}
         self._survival_history: dict[str, MonitorTensorHistory] = {}
         self._previous_neuron_names: dict[str, set[str]] = {}
@@ -87,7 +95,7 @@ class NeuronClusterMonitorCallback(Callback):
         self._last_emitted_step = 0
 
     @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
+    def __validate_positive(option_name: str, value: object) -> None:
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(
                 f"{option_name} must be a positive integer, "
@@ -102,9 +110,10 @@ class NeuronClusterMonitorCallback(Callback):
         self.__cleanup()
         self._last_emitted_step = int(getattr(pl_module, "global_step", 0))
         try:
+            modules = cast("Iterable[tuple[str, nn.Module]]", pl_module.named_modules())
             self._clusters.extend(
                 (module_name, cluster)
-                for module_name, cluster in pl_module.named_modules()
+                for module_name, cluster in modules
                 if isinstance(cluster, NeuronCluster)
             )
             for module_name, cluster in self._clusters:
@@ -143,34 +152,38 @@ class NeuronClusterMonitorCallback(Callback):
         original_instance_forward = cluster.__dict__.get("forward")
 
         def monitored_forward(
-            input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+            input: Tensor | SequenceState,
             return_trace: bool = False,
-        ) -> object:
+        ) -> ClusterOutput:
+            # Invalidate the previous capture even if this forward fails.
+            self._latest_observations.pop(module_name, None)
+            self._latest_observation_steps.pop(module_name, None)
             if not self.__is_capture_step(pl_module):
-                self._latest_observations.pop(module_name, None)
-                self._latest_observation_steps.pop(module_name, None)
                 return original_forward(input, return_trace=return_trace)
+
+            previous_loss = getattr(input, "loss", None)
+            incoming_loss = (
+                previous_loss.detach().clone()
+                if isinstance(previous_loss, Tensor)
+                else None
+            )
             traced_output = original_forward(input, return_trace=True)
-            if isinstance(
-                input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
-            ):
+            if isinstance(input, Tensor):
+                routed, auxiliary_loss, trace = cast(
+                    "tuple[Tensor, Tensor, NeuronClusterTrace]", traced_output
+                )
+                output = (routed, auxiliary_loss)
+            else:
                 output, trace = cast(
-                    "tuple[TransformerEncoderLayerState | TransformerDecoderLayerState, NeuronClusterTrace]",
-                    traced_output,
+                    "tuple[SequenceState, NeuronClusterTrace]", traced_output
                 )
                 auxiliary_loss = (
                     output.loss
                     if output.loss is not None
                     else output.hidden.new_zeros(())
                 )
-            else:
-                routed, auxiliary_loss, trace = cast(
-                    "tuple[Tensor, Tensor, NeuronClusterTrace]", traced_output
-                )
-                output = (routed, auxiliary_loss)
-            self._latest_observations[module_name] = _NeuronObservation(
-                trace=trace,
-                auxiliary_loss=auxiliary_loss.detach(),
+            self._latest_observations[module_name] = NeuronObservation.capture(
+                trace, auxiliary_loss, incoming_loss, shared_trace=return_trace
             )
             self._latest_observation_steps[module_name] = (
                 int(getattr(pl_module, "global_step", 0)) + 1
@@ -243,22 +256,10 @@ class NeuronClusterMonitorCallback(Callback):
         module_name: str,
         cluster: NeuronCluster,
     ) -> _NeuronTrackingContext:
-        neuron_count = float(len(cluster.cluster))
-        cluster_capacity = float(
-            cluster.x_axis_total_neurons
-            * cluster.y_axis_total_neurons
-            * cluster.z_axis_total_neurons
-        )
-        observation_step = self._latest_observation_steps.get(module_name)
-        current_observation = (
-            self._latest_observations.pop(module_name, None)
-            if observation_step == getattr(pl_module, "global_step", 0)
-            else None
-        )
-        if current_observation is not None:
-            self._latest_observation_steps.pop(module_name, None)
+        global_step = int(getattr(pl_module, "global_step", 0))
+        current_observation = self.__consume_observation(module_name, global_step)
         route_metrics = (
-            _NeuronDiagnostics.calculate_route(current_observation.trace)
+            NeuronDiagnostics.calculate_route(current_observation.trace)
             if current_observation is not None
             else None
         )
@@ -266,24 +267,13 @@ class NeuronClusterMonitorCallback(Callback):
             pl_module=pl_module,
             module_name=module_name,
             cluster=cluster,
-            neuron_count=neuron_count,
-            capacity=cluster_capacity,
+            structure=NeuronDiagnostics.calculate_structure(cluster),
             growth_events=float(self._pending_growth_events.get(module_name, 0)),
             pruning_events=float(self._pending_pruning_events.get(module_name, 0)),
-            growth_pressure=self.__counter_pressure(
-                cluster,
-                "batch_counter",
-                cluster.growth_threshold,
-            ),
-            pruning_pressure=self.__counter_pressure(
-                cluster,
-                "atrophy_counter",
-                getattr(cluster, "pruning_threshold", None),
-            ),
             observation=current_observation,
             route_metrics=route_metrics,
             entry_routing_metrics=(
-                _NeuronDiagnostics.calculate_entry_routing(current_observation.trace)
+                NeuronDiagnostics.calculate_entry_routing(current_observation.trace)
                 if current_observation is not None
                 else None
             ),
@@ -292,8 +282,18 @@ class NeuronClusterMonitorCallback(Callback):
                 "experiment",
                 None,
             ),
-            global_step=getattr(pl_module, "global_step", 0),
+            global_step=global_step,
         )
+
+    def __consume_observation(
+        self, module_name: str, global_step: int
+    ) -> NeuronObservation | None:
+        observation_step = self._latest_observation_steps.get(module_name)
+        if observation_step is None or observation_step > global_step:
+            return None
+        self._latest_observation_steps.pop(module_name)
+        observation = self._latest_observations.pop(module_name)
+        return observation if observation_step == global_step else None
 
     def __track_neuron_cluster_diagnostics(
         self,
@@ -331,21 +331,21 @@ class NeuronClusterMonitorCallback(Callback):
     def __track_neuron_count(context: _NeuronTrackingContext) -> None:
         context.pl_module.log(
             f"{context.module_name}/cluster/neuron_count",
-            context.neuron_count,
+            context.structure.neuron_count,
         )
 
     @staticmethod
     def __track_cluster_capacity(context: _NeuronTrackingContext) -> None:
         context.pl_module.log(
             f"{context.module_name}/cluster/capacity",
-            context.capacity,
+            context.structure.capacity,
         )
 
     @staticmethod
     def __track_cluster_fill_fraction(context: _NeuronTrackingContext) -> None:
         context.pl_module.log(
             f"{context.module_name}/cluster/fill_fraction",
-            context.neuron_count / context.capacity if context.capacity > 0 else 0.0,
+            context.structure.fill_fraction,
         )
 
     @staticmethod
@@ -364,93 +364,70 @@ class NeuronClusterMonitorCallback(Callback):
 
     @staticmethod
     def __track_growth_pressure_mean(context: _NeuronTrackingContext) -> None:
-        if context.growth_pressure is None:
+        if context.structure.growth_pressure is None:
             return
         context.pl_module.log(
             f"{context.module_name}/cluster/growth/pressure_mean",
-            context.growth_pressure.mean(),
+            context.structure.growth_pressure.mean(),
         )
 
     @staticmethod
     def __track_growth_pressure_maximum(context: _NeuronTrackingContext) -> None:
-        if context.growth_pressure is None:
+        if context.structure.growth_pressure is None:
             return
         context.pl_module.log(
             f"{context.module_name}/cluster/growth/pressure_max",
-            context.growth_pressure.max(),
+            context.structure.growth_pressure.max(),
         )
 
     @staticmethod
     def __track_total_growths(context: _NeuronTrackingContext) -> None:
-        total_growth_count = getattr(context.cluster, "total_growth_count", None)
-        if total_growth_count is not None:
+        if context.structure.total_growths is not None:
             context.pl_module.log(
                 f"{context.module_name}/cluster/growth/total_growths",
-                float(total_growth_count.item()),
+                context.structure.total_growths,
             )
 
     @staticmethod
     def __track_growth_budget_remaining(context: _NeuronTrackingContext) -> None:
-        total_growth_count = getattr(context.cluster, "total_growth_count", None)
-        if total_growth_count is not None:
+        if context.structure.budget_remaining is not None:
             context.pl_module.log(
                 f"{context.module_name}/cluster/growth/budget_remaining",
-                float(context.cluster.max_total_growths - int(total_growth_count)),
+                context.structure.budget_remaining,
             )
 
     @staticmethod
     def __track_growth_cooldown_remaining(context: _NeuronTrackingContext) -> None:
-        forwards_since_last_growth = getattr(
-            context.cluster,
-            "forwards_since_last_growth",
-            None,
-        )
-        if forwards_since_last_growth is not None:
-            remaining_cooldown_steps = max(
-                context.cluster.growth_cooldown_steps - int(forwards_since_last_growth),
-                0,
-            )
+        if context.structure.cooldown_remaining is not None:
             context.pl_module.log(
                 f"{context.module_name}/cluster/growth/cooldown_remaining",
-                float(remaining_cooldown_steps),
+                context.structure.cooldown_remaining,
             )
 
     @staticmethod
     def __track_pruning_pressure_mean(context: _NeuronTrackingContext) -> None:
-        if context.pruning_pressure is None:
+        if context.structure.pruning_pressure is None:
             return
         context.pl_module.log(
             f"{context.module_name}/cluster/pruning/pressure_mean",
-            context.pruning_pressure.mean(),
+            context.structure.pruning_pressure.mean(),
         )
 
     @staticmethod
     def __track_pruning_pressure_maximum(context: _NeuronTrackingContext) -> None:
-        if context.pruning_pressure is None:
+        if context.structure.pruning_pressure is None:
             return
         context.pl_module.log(
             f"{context.module_name}/cluster/pruning/pressure_max",
-            context.pruning_pressure.max(),
+            context.structure.pruning_pressure.max(),
         )
 
     @staticmethod
-    def __counter_pressure(
-        cluster: NeuronCluster,
-        counter_name: str,
-        threshold: int | None,
-    ) -> Tensor | None:
-        if not threshold:
-            return None
-        neuron_counter_values = [
-            float(getattr(neuron, counter_name).item())
-            for neuron in cluster.cluster.values()
-            if hasattr(neuron, counter_name)
-        ]
-        return torch.tensor(neuron_counter_values) / float(threshold)
-
-    @staticmethod
     def __track_auxiliary_loss(context: _NeuronTrackingContext) -> None:
-        if context.observation is None:
+        if (
+            context.observation is None
+            or context.observation.auxiliary_loss.numel() == 0
+        ):
             return
         context.pl_module.log(
             f"{context.module_name}/cluster/loss/auxiliary_loss",
@@ -582,22 +559,16 @@ class NeuronClusterMonitorCallback(Callback):
         self,
         context: _NeuronTrackingContext,
     ) -> None:
-        if context.observation is None or context.experiment is None:
+        if (
+            context.route_metrics is None
+            or context.observation is None
+            or context.experiment is None
+        ):
             return
-        utilization_grid = torch.zeros(
+        normalized_utilization_grid = NeuronDiagnostics.neuron_utilization(
+            context.observation.trace,
             context.cluster.x_axis_total_neurons,
             context.cluster.y_axis_total_neurons,
-        )
-        for coordinates, valid_mask in _NeuronDiagnostics.valid_coordinates(
-            context.observation.trace
-        ):
-            self.__accumulate_coordinate_counts(
-                utilization_grid,
-                coordinates,
-                valid_mask,
-            )
-        normalized_utilization_grid = (
-            utilization_grid / utilization_grid.max().clamp_min(1e-6)
         )
         self._emission_policy.emit_image(
             context.experiment,
@@ -605,39 +576,6 @@ class NeuronClusterMonitorCallback(Callback):
             normalized_utilization_grid.unsqueeze(0),
             context.global_step,
             dataformats="CHW",
-        )
-
-    @staticmethod
-    def __accumulate_coordinate_counts(
-        utilization_grid: Tensor,
-        coordinates: Tensor,
-        valid_mask: Tensor,
-    ) -> None:
-        valid_coordinates = (
-            coordinates.detach()[valid_mask.detach().bool()].reshape(-1, 3).cpu()
-        )
-        if valid_coordinates.numel() == 0:
-            return
-        x_indices = valid_coordinates[:, 0].long() - 1
-        y_indices = valid_coordinates[:, 1].long() - 1
-        coordinates_in_range_mask = (
-            (x_indices >= 0)
-            & (x_indices < utilization_grid.shape[0])
-            & (y_indices >= 0)
-            & (y_indices < utilization_grid.shape[1])
-        )
-        x_indices = x_indices[coordinates_in_range_mask]
-        y_indices = y_indices[coordinates_in_range_mask]
-        if x_indices.numel() == 0:
-            return
-        flattened_coordinate_indices = x_indices * utilization_grid.shape[1] + y_indices
-        utilization_grid.view(-1).index_add_(
-            0,
-            flattened_coordinate_indices,
-            torch.ones_like(
-                flattened_coordinate_indices,
-                dtype=utilization_grid.dtype,
-            ),
         )
 
     def on_fit_end(self, trainer: Trainer, pl_module: LightningModule) -> None:

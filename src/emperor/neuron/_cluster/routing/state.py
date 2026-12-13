@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, TypeVar, cast
 
 import torch
 from torch import Tensor
 
-from emperor.neuron._cluster.routing.halting import _NeuronHaltingLifecycle
+from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._trace import NeuronClusterTrace
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from emperor.halting import HaltingStateBase
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
     from emperor.neuron._terminal.core import RouteObserver
+
+
+_Rows = TypeVar("_Rows")
+
+
+class IndexRows(Protocol[_Rows]):
+    """The rank of a routing index tensor determines the nesting returned by tolist."""
+
+    tolist: Callable[[], _Rows]
 
 
 @dataclass
@@ -24,14 +35,14 @@ class NeuronClusterRouteState:
     active_mask: Tensor
     escaped_mask: Tensor
     final_mask: Tensor
-    halting_state: Any | None
+    halting_state: HaltingStateBase | None
     loss: Tensor
     trace: NeuronClusterTrace | None = None
     beam_path_probabilities: Tensor | None = None
 
 
 @dataclass(frozen=True)
-class _CollectedRoutes:
+class CollectedRoutes:
     probabilities: Tensor | None
     coordinates: Tensor | None
     called_mask: Tensor
@@ -40,10 +51,10 @@ class _CollectedRoutes:
 
 
 @dataclass
-class _NeuronClusterForwardContext:
+class NeuronClusterForwardContext:
     """Own transient collaboration state for one cluster forward."""
 
-    called_neuron_names: set[str] = field(default_factory=set)
+    called_neuron_names: set[str] = field(default_factory=set[str])
     processing_loss: Tensor | None = None
     routing_balance: NeuronRoutingBalance | None = None
 
@@ -75,7 +86,6 @@ class RouteStateDelegate:
         probabilities: Tensor | None,
         selected_coords: Tensor | None,
         route_probabilities: Tensor,
-        route_coords: Tensor,
         hidden: Tensor,
     ) -> tuple[Tensor, Tensor]:
         if probabilities is not None and selected_coords is not None:
@@ -129,7 +139,7 @@ class RouteStateDelegate:
         weighted_candidate: Tensor,
         update_mask: Tensor,
     ) -> tuple[HaltingStateBase | None, Tensor]:
-        return _NeuronHaltingLifecycle.update(
+        return NeuronHaltingLifecycle.update(
             self.__owner.halting_model,
             previous_state,
             current_hidden,
@@ -144,7 +154,7 @@ class RouteStateDelegate:
         if self.__owner.halting_model is None or route_state.halting_state is None:
             return route_state
 
-        finalized_hidden, ponder_loss = _NeuronHaltingLifecycle.finalize(
+        finalized_hidden, ponder_loss = NeuronHaltingLifecycle.finalize(
             self.__owner.halting_model,
             route_state.halting_state,
             route_state.hidden,
@@ -183,7 +193,9 @@ class RouteStateDelegate:
         row_mask: Tensor,
     ) -> dict[str, list[int]]:
         row_indices_by_neuron: dict[str, list[int]] = {}
-        position_rows = positions.detach().cpu().tolist()
+        position_rows = cast(
+            IndexRows[list[list[int]]], positions.detach().cpu()
+        ).tolist()
         for batch_index in self.mask_indices(row_mask):
             route_coordinate = self.__topology.coordinate_from_row(
                 position_rows[batch_index]
@@ -193,20 +205,8 @@ class RouteStateDelegate:
         return row_indices_by_neuron
 
     def mask_indices(self, row_mask: Tensor) -> list[int]:
-        return torch.nonzero(row_mask, as_tuple=False).flatten().detach().cpu().tolist()
-
-    def callable_route_mask(self, positions: Tensor, route_mask: Tensor) -> Tensor:
-        callable_route_mask = torch.zeros_like(route_mask)
-        for neuron_name, row_indices in self.group_indices_by_position(
-            positions,
-            route_mask,
-        ).items():
-            if neuron_name not in self.__owner.cluster:
-                continue
-            callable_route_mask[self.index_tensor(row_indices, route_mask.device)] = (
-                True
-            )
-        return callable_route_mask
+        indices = torch.nonzero(row_mask, as_tuple=False).flatten()
+        return cast(IndexRows[list[int]], indices.detach().cpu()).tolist()
 
     def index_tensor(self, indices: list[int], device: torch.device) -> Tensor:
         return torch.tensor(indices, dtype=torch.long, device=device)
@@ -215,7 +215,7 @@ class RouteStateDelegate:
         self,
         halting_state: HaltingStateBase | None,
     ) -> Tensor | None:
-        return _NeuronHaltingLifecycle.halt_mask(halting_state)
+        return NeuronHaltingLifecycle.halt_mask(halting_state)
 
     def halt_mask_tensor(
         self,
@@ -223,7 +223,7 @@ class RouteStateDelegate:
         batch_size: int,
         device: torch.device,
     ) -> Tensor:
-        return _NeuronHaltingLifecycle.halt_mask_tensor(
+        return NeuronHaltingLifecycle.halt_mask_tensor(
             halting_state,
             batch_size,
             device,
@@ -238,7 +238,7 @@ class RouteStateDelegate:
         row_indices: Tensor,
         usable_mask: Tensor | None = None,
     ) -> HaltingStateBase | None:
-        return _NeuronHaltingLifecycle.gather_state_rows(
+        return NeuronHaltingLifecycle.gather_state_rows(
             halting_state,
             row_indices,
             usable_mask,

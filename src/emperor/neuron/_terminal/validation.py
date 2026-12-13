@@ -1,5 +1,4 @@
-from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -7,14 +6,14 @@ from emperor._validation import ValidatorBase
 from emperor.neuron._validation.common import NeuronValidationMixin
 
 if TYPE_CHECKING:
-    from emperor.neuron._config import TerminalRoutingTreeConfig
+    from emperor.neuron._config import TerminalConfig, TerminalRoutingTreeConfig
     from emperor.neuron._terminal.core import Terminal
     from emperor.neuron._terminal.routing import RoutingTreeDelegate
     from emperor.neuron._terminal.routing_tree_topology import (
         RoutingTreeNodePlan,
         RoutingTreePlan,
     )
-    from emperor.sampler import RouterConfig, SamplerConfig
+    from emperor.sampler import SamplerConfig
 
 
 class RoutingTreeDelegateValidator(ValidatorBase):
@@ -92,22 +91,16 @@ class RoutingTreeDelegateValidator(ValidatorBase):
 
         if node.is_leaf:
             cls.__validate_leaf_node(node, routing_tree_plan)
-            template = leaf_sampler_config
-            num_experts = len(node.connection_indices)
-            top_k = routing_tree_plan.leaf_top_k
         else:
-            num_children = len(node.children)
-            level_top_k = routing_tree_plan.direction_top_k[node.level]
-            cls.__validate_direction_node(node, num_children, level_top_k)
-            template = direction_sampler_config
-            num_experts = num_children
-            top_k = level_top_k
-
-        derived_config = RoutingTreeNode.derive_sampler_config(
-            template,
-            input_dim=input_dim,
-            num_experts=num_experts,
-            top_k=top_k,
+            cls.__validate_direction_node(
+                node, len(node.children), routing_tree_plan.direction_top_k[node.level]
+            )
+        derived_config = RoutingTreeNode.sampler_config_for_node(
+            node,
+            routing_tree_plan,
+            input_dim,
+            leaf_sampler_config,
+            direction_sampler_config,
         )
         derived_config.validate_for_router_input_dim(input_dim)
 
@@ -184,14 +177,18 @@ class Validator(ValidatorBase, NeuronValidationMixin):
     OPTIONAL_FIELDS = {"routing_tree_config"}
 
     @classmethod
-    def validate_config_fields(cls, cfg) -> None:
+    def validate_config_fields(cls, cfg: "TerminalConfig") -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         cls.validate_connection_shape(cfg)
         cls.validate_routing_tree_config_fields(cfg)
+        cls.validate_positive_integer("input_dim", cfg.input_dim)
+        cls.validate_integer("x_axis_position", cfg.x_axis_position)
+        cls.validate_integer("y_axis_position", cfg.y_axis_position)
+        cls.validate_integer("z_axis_position", cfg.z_axis_position)
 
     @staticmethod
-    def validate_connection_shape(cfg) -> None:
+    def validate_connection_shape(cfg: "TerminalConfig") -> None:
         from emperor.neuron._options import TerminalConnectionShapeOptions
 
         if not isinstance(cfg.connection_shape, TerminalConnectionShapeOptions):
@@ -201,7 +198,7 @@ class Validator(ValidatorBase, NeuronValidationMixin):
             )
 
     @classmethod
-    def validate_routing_tree_config_fields(cls, cfg) -> None:
+    def validate_routing_tree_config_fields(cls, cfg: "TerminalConfig") -> None:
         routing_tree_config = cfg.routing_tree_config
         if routing_tree_config is None:
             return
@@ -211,6 +208,7 @@ class Validator(ValidatorBase, NeuronValidationMixin):
         cls.__validate_direction_sampler_config(
             routing_tree_config.direction_sampler_config
         )
+        assert cfg.sampler_config is not None
         cls.__validate_leaf_top_k(cfg.sampler_config.top_k)
 
     @staticmethod
@@ -244,6 +242,7 @@ class Validator(ValidatorBase, NeuronValidationMixin):
         cls,
         routing_tree_config: "TerminalRoutingTreeConfig",
     ) -> None:
+        assert routing_tree_config.depth is not None
         expected_direction_levels = routing_tree_config.depth.value - 1
         cls._validate_direction_tuple(
             "routing_tree_config.direction_branch_counts",
@@ -259,22 +258,23 @@ class Validator(ValidatorBase, NeuronValidationMixin):
     @staticmethod
     def _validate_direction_tuple(
         field_name: str,
-        value,
+        value: object,
         expected_length: int,
     ) -> None:
         if not isinstance(value, tuple):
             raise TypeError(
                 f"{field_name} must be a tuple, got {type(value).__name__}."
             )
-        if len(value) != expected_length:
+        values = cast(tuple[object, ...], value)
+        if len(values) != expected_length:
             raise ValueError(
                 f"{field_name} must contain depth - 1 ({expected_length}) entries, "
-                f"received {len(value)}."
+                f"received {len(values)}."
             )
-        for level, item in enumerate(value, start=1):
+        for level, item in enumerate(values):
             if not isinstance(item, int) or isinstance(item, bool) or item <= 0:
                 raise ValueError(
-                    f"{field_name}[{level - 1}] must be a positive integer, "
+                    f"{field_name}[{level}] must be a positive integer, "
                     f"received {item!r}."
                 )
 
@@ -305,61 +305,51 @@ class Validator(ValidatorBase, NeuronValidationMixin):
 
     @classmethod
     def validate(cls, model: "Terminal") -> None:
-        cls.validate_config_fields(model.cfg)
-        cls.validate_positive_integer("input_dim", model.input_dim)
-        cls.validate_integer("x_axis_position", model.x_axis_position)
-        cls.validate_integer("y_axis_position", model.y_axis_position)
-        cls.validate_integer("z_axis_position", model.z_axis_position)
-        cls.validate_sampler_config(model)
+        if model.routing_tree_config is None:
+            cls.validate_flat_sampler(
+                model.sampler_config, model.input_dim, model.total_neuron_connections
+            )
 
     @classmethod
-    def validate_sampler_config(cls, model: "Terminal") -> None:
-        sampler_config = model.sampler_config
-        if model.routing_tree_config is not None:
-            return
-
-        cls.__validate_sampler_connection_count(model, sampler_config)
+    def validate_flat_sampler(
+        cls, sampler_config: "SamplerConfig", input_dim: int, total_connections: int
+    ) -> None:
+        cls.__validate_connection_count(
+            "sampler_config.num_experts", sampler_config.num_experts, total_connections
+        )
         router_config = sampler_config.router_config
         if router_config is None:
-            cls.validate_logits_only_input_dim(model)
+            cls.validate_logits_only_input_dim(sampler_config, input_dim)
             return
-        cls.__validate_router_connection_count(model, router_config)
+        cls.__validate_router_connection_count(router_config, total_connections)
 
     @classmethod
-    def __validate_sampler_connection_count(
-        cls,
-        model: "Terminal",
-        sampler_config: "SamplerConfig",
+    def __validate_connection_count(
+        cls, field: str, num_experts: int | None, total_connections: int
     ) -> None:
-        cls.validate_positive_integer(
-            "sampler_config.num_experts",
-            sampler_config.num_experts,
-        )
-        if sampler_config.num_experts != model.total_neuron_connections:
+        cls.validate_positive_integer(field, num_experts)
+        if num_experts != total_connections:
             raise ValueError(
-                "sampler_config.num_experts must equal Terminal "
-                "total_neuron_connections, received "
-                f"num_experts={sampler_config.num_experts} and "
-                f"total_neuron_connections={model.total_neuron_connections}."
+                f"{field} must equal Terminal total_neuron_connections, received "
+                f"num_experts={num_experts} and "
+                f"total_neuron_connections={total_connections}."
             )
 
     @staticmethod
-    def validate_logits_only_input_dim(model: "Terminal") -> None:
-        required_width = model.sampler_config.required_logit_width()
-        if model.input_dim == required_width:
-            return
-        raise ValueError(
-            "sampler_config.router_config is required when Terminal input_dim "
-            "does not equal the required logit width, received "
-            f"input_dim={model.input_dim} and "
-            f"required_logit_width={required_width}."
-        )
+    def validate_logits_only_input_dim(
+        sampler_config: "SamplerConfig", input_dim: int
+    ) -> None:
+        required_width = sampler_config.required_logit_width()
+        if input_dim != required_width:
+            raise ValueError(
+                "sampler_config.router_config is required when Terminal input_dim "
+                "does not equal the required logit width, received "
+                f"input_dim={input_dim} and required_logit_width={required_width}."
+            )
 
     @classmethod
     def __validate_router_connection_count(
-        cls,
-        model: "Terminal",
-        router_config: "RouterConfig",
+        cls, router_config: object, total_connections: int
     ) -> None:
         from emperor.sampler import RouterConfig
 
@@ -368,66 +358,28 @@ class Validator(ValidatorBase, NeuronValidationMixin):
                 "sampler_config.router_config must be a RouterConfig for Terminal, "
                 f"got {type(router_config).__name__}."
             )
-        cls.validate_positive_integer(
+        cls.__validate_connection_count(
             "sampler_config.router_config.num_experts",
             router_config.num_experts,
+            total_connections,
         )
-        if router_config.num_experts != model.total_neuron_connections:
-            raise ValueError(
-                "sampler_config.router_config.num_experts must equal Terminal "
-                "total_neuron_connections, received "
-                f"num_experts={router_config.num_experts} and "
-                f"total_neuron_connections={model.total_neuron_connections}."
-            )
 
     @classmethod
-    def validate_config_composition(cls, cfg) -> None:
-        """Validate Terminal composition without constructing trainable modules."""
-
-        from emperor.neuron._terminal.connection_topology import (
-            TargetCoordinateBuilder,
-        )
+    def validate_config_composition(cls, cfg: "TerminalConfig") -> None:
+        """Check sampler dimensions without allocating any trainable children."""
+        from emperor.neuron._terminal.connection_topology import TargetCoordinateBuilder
+        from emperor.neuron._terminal.routing import RoutingTreeDelegate
 
         cls.validate_config_fields(cfg)
-        neuron_connections = TargetCoordinateBuilder(cfg).build()
-        terminal_validation_target = SimpleNamespace(
-            cfg=cfg,
-            input_dim=cfg.input_dim,
-            x_axis_position=cfg.x_axis_position,
-            y_axis_position=cfg.y_axis_position,
-            z_axis_position=cfg.z_axis_position,
-            xy_axis_range=cfg.xy_axis_range.value,
-            z_axis_range=cfg.z_axis_range.value,
-            sampler_config=cfg.sampler_config,
-            routing_tree_config=cfg.routing_tree_config,
-            total_neuron_connections=int(neuron_connections.shape[0]),
-        )
-        cls.validate(terminal_validation_target)
+        builder = TargetCoordinateBuilder(cfg)
         if cfg.routing_tree_config is not None:
-            cls.validate_routing_tree_composition(cfg, neuron_connections)
+            RoutingTreeDelegate.validate_composition(cfg, builder.build())
             return
+        assert cfg.input_dim is not None and cfg.sampler_config is not None
+        cls.validate_flat_sampler(
+            cfg.sampler_config, cfg.input_dim, builder.get_total_neuron_connections()
+        )
         cfg.sampler_config.validate_for_router_input_dim(cfg.input_dim)
-
-    @staticmethod
-    def validate_routing_tree_composition(cfg, neuron_connections: Tensor) -> None:
-        from emperor.neuron._terminal.routing_tree_topology import RoutingTreeCompiler
-
-        routing_tree_config = cfg.routing_tree_config
-        leaf_sampler_config = cfg.sampler_config
-        direction_sampler_config = (
-            routing_tree_config.direction_sampler_config or leaf_sampler_config
-        )
-        routing_tree_plan = RoutingTreeCompiler(
-            neuron_connections=neuron_connections,
-            routing_tree_config=routing_tree_config,
-            leaf_top_k=leaf_sampler_config.top_k,
-        ).compile()
-        RoutingTreeDelegateValidator.validate_plan_sampler_configs(
-            input_dim=cfg.input_dim,
-            leaf_sampler_config=leaf_sampler_config,
-            direction_sampler_config=direction_sampler_config,
-            routing_tree_plan=routing_tree_plan,
-        )
 
     @classmethod
     def validate_forward_input(cls, model: "Terminal", input: Tensor) -> None:

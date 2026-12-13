@@ -1,20 +1,53 @@
+from __future__ import annotations
+
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
 
 from emperor.layers import LayerState, RecurrentCompressionConfig
+from emperor.neuron._axons import Axons
+from emperor.neuron._config import NeuronConfig
 from emperor.neuron._neuron.validation import NeuronValidator
+from emperor.neuron._nucleus import Nucleus
+from emperor.neuron._terminal import Terminal
 from emperor.neuron._terminal.core import RouteObserver
 from emperor.nn import Module
-from emperor.transformer import (
-    TransformerDecoderLayerState,
-    TransformerEncoderLayerState,
-)
 
 if TYPE_CHECKING:
-    from emperor.neuron._config import NeuronConfig
+    from typing import Protocol
+
+    from emperor.config import ConfigBase
+    from emperor.neuron._config import NucleusConfig
+    from emperor.transformer import (
+        TransformerDecoderLayerState,
+        TransformerEncoderLayerState,
+    )
+
+    SequenceState = TransformerEncoderLayerState | TransformerDecoderLayerState
+
+    class _SequenceCompressor(Protocol):
+        def configure_block(self, config: ConfigBase) -> ConfigBase: ...
+
+        def __call__(self, block: Nucleus, state: SequenceState) -> SequenceState: ...
+
+    class _ResidualHistory(Protocol):
+        next_source_padding: Tensor | None
+
+        def append(self, source: Tensor, /) -> None: ...
+
+    class _SequenceResidual(Protocol):
+        def new_state(self, source: Tensor, /) -> _ResidualHistory: ...
+
+        def __call__(
+            self,
+            current: Tensor,
+            previous: Tensor,
+            /,
+            *,
+            residual_state: _ResidualHistory,
+        ) -> Tensor: ...
 
 
 class Neuron(Module):
@@ -23,14 +56,22 @@ class Neuron(Module):
     COORDINATE_EMBEDDING_FREQUENCY_BASE = 10000.0
     VALIDATOR = NeuronValidator
 
+    batch_counter: Tensor
+    atrophy_counter: Tensor
+    coordinate_embedding: Tensor | None
+    # The cluster registers these only for the corresponding growth policy.
+    warmup_remaining_steps: Tensor
+    routed_training_calls: Tensor
+    growth_parent_coordinate: Tensor
+
     def __init__(
         self,
-        cfg: "NeuronConfig",
-        overrides: "NeuronConfig | None" = None,
-    ):
+        cfg: NeuronConfig,
+        overrides: NeuronConfig | None = None,
+    ) -> None:
         super().__init__()
-        neuron_config = getattr(cfg, "neuron_config", cfg)
-        self.cfg: NeuronConfig = self._override_config(neuron_config, overrides)
+        self.VALIDATOR.validate_config_types(cfg, overrides, NeuronConfig)
+        self.cfg: NeuronConfig = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self.cfg)
         self.coordinate_embedding_flag: bool = bool(self.cfg.coordinate_embedding_flag)
         self.__initialize_components()
@@ -39,22 +80,43 @@ class Neuron(Module):
 
     def __initialize_components(self) -> None:
         nucleus_config = self.cfg.nucleus_config
-        compression = self.cfg.sequence_compression_config
-        self.sequence_compressor = None
-        if compression is not None:
-            width = self.cfg.terminal_config.input_dim
-            compression = compression.with_processing_scorer(
-                nucleus_config.model_config, width
+        axons_config = self.cfg.axons_config
+        terminal_config = self.cfg.terminal_config
+        assert nucleus_config is not None and axons_config is not None
+        assert terminal_config is not None and terminal_config.input_dim is not None
+
+        self.sequence_compressor = self.__build_sequence_compressor(
+            nucleus_config, terminal_config.input_dim
+        )
+        if self.sequence_compressor is not None:
+            nucleus_config = cast(
+                "NucleusConfig",
+                self.sequence_compressor.configure_block(nucleus_config),
             )
-            self.sequence_compressor = compression.build(
-                RecurrentCompressionConfig(input_dim=width)
-            )
-            nucleus_config = self.sequence_compressor.configure_block(nucleus_config)
-        self.nucleus = nucleus_config.build()
-        self.axons = self.cfg.axons_config.build()
-        self.terminal = self.cfg.terminal_config.build()
+        self.nucleus = cast(Nucleus, nucleus_config.build())
+        self.axons = cast(Axons, axons_config.build())
+        self.terminal = cast(Terminal, terminal_config.build())
         residual = self.cfg.sequence_residual_config
-        self.sequence_residual = residual.build() if residual is not None else None
+        self.sequence_residual = (
+            cast("_SequenceResidual", residual.build())
+            if residual is not None
+            else None
+        )
+
+    def __build_sequence_compressor(
+        self, nucleus_config: NucleusConfig, width: int
+    ) -> _SequenceCompressor | None:
+        compression = self.cfg.sequence_compression_config
+        if compression is None:
+            return None
+        assert nucleus_config.model_config is not None
+        compression = compression.with_processing_scorer(
+            nucleus_config.model_config, width
+        )
+        return cast(
+            "_SequenceCompressor",
+            compression.build(RecurrentCompressionConfig(input_dim=width)),
+        )
 
     def __initialize_counters(self) -> None:
         self.register_buffer(
@@ -95,13 +157,10 @@ class Neuron(Module):
         ]
         return torch.cat(axis_encodings)
 
-    def __split_channels_across_axes(self, input_dim: int) -> tuple[int, int, int]:
-        base_channel_count = input_dim // 3
-        remainder_channel_count = input_dim % 3
-        return tuple(
-            base_channel_count + (1 if axis_index < remainder_channel_count else 0)
-            for axis_index in range(3)
-        )
+    @staticmethod
+    def __split_channels_across_axes(input_dim: int) -> tuple[int, int, int]:
+        channels, remainder = divmod(input_dim, 3)
+        return channels + int(remainder > 0), channels + int(remainder > 1), channels
 
     def __sinusoidal_axis_encoding(
         self,
@@ -123,17 +182,11 @@ class Neuron(Module):
         )
 
     def forward(
-        self,
-        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
-    ) -> (
-        tuple[Tensor, Tensor, Tensor, Tensor]
-        | TransformerEncoderLayerState
-        | TransformerDecoderLayerState
-    ):
-        if isinstance(
-            input, (TransformerEncoderLayerState, TransformerDecoderLayerState)
-        ):
+        self, input: Tensor | SequenceState
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor] | SequenceState:
+        if not isinstance(input, Tensor):
             return self.process_sequence(input)
+
         signal = self.process_signal_state(input)
         probabilities, selected_neurons, auxiliary_loss = self.route_signal(
             signal.hidden
@@ -165,10 +218,10 @@ class Neuron(Module):
             self.batch_counter += 1
         return self.__inject_coordinate_embedding(input)
 
-    def process_sequence(
-        self, state: TransformerEncoderLayerState | TransformerDecoderLayerState
-    ) -> TransformerEncoderLayerState | TransformerDecoderLayerState:
-        """Run one visit, with fresh inner halting, residual and loss state."""
+    def process_sequence(self, state: SequenceState) -> SequenceState:
+        """Process one sequence visit. The cluster owns routing and history."""
+        self.VALIDATOR.validate_sequence_state("Neuron input", state)
+        self.VALIDATOR.validate_sequence_input(self, state.hidden)
         if self.training:
             self.batch_counter += 1
         local = replace(
@@ -178,22 +231,22 @@ class Neuron(Module):
             residual_state=None,
             halting_state=None,
         )
-        if self.sequence_compressor is None:
-            result = self.nucleus(local)
-        else:
-            result = self.sequence_compressor(self.nucleus, local)
-        padding_mask = (
-            result.target_key_padding_mask
-            if isinstance(result, TransformerDecoderLayerState)
-            else result.key_padding_mask
+        result = self.__process_sequence_nucleus(local)
+        hidden = self.axons.process_sequence(
+            result.hidden, result.expansion_padding_mask
         )
-        hidden = self.axons.process_sequence(result.hidden, padding_mask)
-        loss = result.loss
-        if state.loss is not None:
-            loss = state.loss if loss is None else state.loss + loss
         return replace(
-            result, hidden=hidden, loss=loss, residual_state=None, halting_state=None
+            result,
+            hidden=hidden,
+            loss=LayerState.sum_losses(state.loss, result.loss),
+            residual_state=None,
+            halting_state=None,
         )
+
+    def __process_sequence_nucleus(self, state: SequenceState) -> SequenceState:
+        if self.sequence_compressor is None:
+            return self.nucleus(state)
+        return self.sequence_compressor(self.nucleus, state)
 
     def __inject_coordinate_embedding(self, input: Tensor) -> Tensor:
         if self.coordinate_embedding is None:

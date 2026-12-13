@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
-from emperor.sampler._selection.losses import SwitchLoss
+from emperor.sampler import SwitchLoss
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster

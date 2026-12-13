@@ -8,9 +8,6 @@ import torch.nn as nn
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
-_COPY_AND_PERTURB_PARAMETERS = (
-    "_ClusterPlasticityDelegate__copy_and_perturb_parent_parameters"
-)
 _SATURATED_NEURONS_BY_COUNTER = (
     "_ClusterPlasticityDelegate__saturated_neurons_by_descending_counter"
 )
@@ -64,9 +61,7 @@ class TestNeuronPlasticityNumerics(unittest.TestCase):
         owner = SimpleNamespace()
 
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
-        copy_and_perturb = (
-            plasticity._ClusterPlasticityDelegate__copy_and_perturb_parent_parameters
-        )
+        copy_and_perturb = plasticity.birth.copy_and_perturb_parent_parameters
         result = copy_and_perturb(grown, parent)
 
         self.assertIs(result, grown)
@@ -114,9 +109,7 @@ class TestNeuronPlasticityNumerics(unittest.TestCase):
         owner = SimpleNamespace()
 
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
-        copy_and_perturb = (
-            plasticity._ClusterPlasticityDelegate__copy_and_perturb_parent_parameters
-        )
+        copy_and_perturb = plasticity.birth.copy_and_perturb_parent_parameters
         copy_and_perturb(grown, parent)
 
         self.assertIs(grown.shared_role_a, grown.shared_role_b)
@@ -163,10 +156,7 @@ class TestNeuronPlasticityNumerics(unittest.TestCase):
                 plasticity = ClusterPlasticityDelegate(
                     owner, ClusterTopologyDelegate(owner)
                 )
-                copy_and_perturb = getattr(
-                    plasticity,
-                    _COPY_AND_PERTURB_PARAMETERS,
-                )
+                copy_and_perturb = plasticity.birth.copy_and_perturb_parent_parameters
                 copy_and_perturb(grown, parent)
 
                 self.assertTrue(torch.equal(grown.weight, expected_weight))
@@ -198,7 +188,7 @@ class TestNeuronPlasticityNumerics(unittest.TestCase):
                     owner, ClusterTopologyDelegate(owner)
                 )
 
-                result = getattr(plasticity, _COPY_AND_PERTURB_PARAMETERS)(
+                result = plasticity.birth.copy_and_perturb_parent_parameters(
                     grown, parent
                 )
 
@@ -226,9 +216,7 @@ class TestNeuronPlasticityNumerics(unittest.TestCase):
         owner = SimpleNamespace()
 
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
-        copy_and_perturb = (
-            plasticity._ClusterPlasticityDelegate__copy_and_perturb_parent_parameters
-        )
+        copy_and_perturb = plasticity.birth.copy_and_perturb_parent_parameters
         copy_and_perturb(grown, parent)
 
         torch.testing.assert_close(grown.weight, parent.weight, rtol=0.0, atol=0.0)
@@ -292,6 +280,7 @@ class TestNeuronPlasticityStateContracts(unittest.TestCase):
             y_axis_total_neurons=1,
             z_axis_total_neurons=1,
             growth_threshold=2,
+            growth_local_maturity_flag=False,
             growth_cooldown_steps=3,
             forwards_since_last_growth=torch.tensor(2),
             max_total_growths=2,
@@ -333,8 +322,8 @@ class TestNeuronPlasticityStateContracts(unittest.TestCase):
                 )
                 super().add(name)
 
-        owner._initialize_neuron = initialize_neuron
-        owner._add_neuron = add_neuron
+        owner.initialize_neuron = initialize_neuron
+        owner.add_neuron = add_neuron
         forward_context = SimpleNamespace(called_neuron_names=CalledNeuronNames())
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
 
@@ -379,6 +368,7 @@ class TestNeuronPlasticityStateContracts(unittest.TestCase):
         owner = SimpleNamespace()
         plasticity = ClusterPlasticityDelegate(owner, ClusterTopologyDelegate(owner))
         owner.growth_warmup_steps = 2
+        owner.growth_local_maturity_flag = False
         warmup_module = _WarmupModule(2)
         owner.cluster = nn.ModuleDict({"grown": warmup_module})
 

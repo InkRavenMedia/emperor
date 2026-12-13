@@ -8,7 +8,7 @@ from emperor.neuron import (
     NeuronClusterMonitorCallback,
     NeuronClusterTrace,
 )
-from emperor.neuron._monitoring.diagnostics import _NeuronDiagnostics
+from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
 from unit.test_neuron import NeuronTestCase
 
 
@@ -73,7 +73,7 @@ class TestNeuronMonitoringSurvivorRegressions(NeuronTestCase):
     def test_utilization_grid_rejects_coordinates_at_both_upper_bounds(
         self,
     ) -> None:
-        accumulate = NeuronClusterMonitorCallback._NeuronClusterMonitorCallback__accumulate_coordinate_counts
+        accumulate = NeuronDiagnostics.accumulate_coordinate_counts
         utilization_grid = torch.zeros(2, 2)
         upper_bound_coordinates = torch.tensor(
             [[[1, 3, 1], [3, 1, 1]]],
@@ -92,7 +92,7 @@ class TestNeuronMonitoringSurvivorRegressions(NeuronTestCase):
         )
 
     def test_utilization_grid_counts_one_valid_coordinate(self) -> None:
-        accumulate = NeuronClusterMonitorCallback._NeuronClusterMonitorCallback__accumulate_coordinate_counts
+        accumulate = NeuronDiagnostics.accumulate_coordinate_counts
         utilization_grid = torch.zeros(2, 2)
 
         accumulate(
@@ -122,7 +122,7 @@ class TestNeuronMonitoringSurvivorRegressions(NeuronTestCase):
             entry_active_mask=torch.tensor([True]),
         )
 
-        metrics = _NeuronDiagnostics.calculate_route(trace)
+        metrics = NeuronDiagnostics.calculate_route(trace)
 
         torch.testing.assert_close(metrics.valid_fraction, torch.tensor(1.0))
         torch.testing.assert_close(metrics.escape_fraction, torch.tensor(0.0))

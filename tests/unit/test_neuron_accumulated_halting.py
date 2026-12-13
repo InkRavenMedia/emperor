@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from emperor.halting import HaltingHiddenStateModeOptions, SoftHaltingConfig
+from emperor.layers import LayerState
 from unit import test_neuron as neuron_fixtures
 from unit.test_neuron import NeuronTestCase, ScriptedSampler, ScriptedTerminal
 
@@ -15,9 +16,9 @@ class ScalingNeuron(nn.Module):
         self.terminal = ScriptedTerminal([[1, 1, 1]])
         self.inputs = []
 
-    def process_signal(self, hidden):
+    def process_signal_state(self, hidden):
         self.inputs.append(hidden.detach().clone())
-        return hidden * self.scale
+        return LayerState(hidden * self.scale)
 
     def route_signal(self, hidden):
         return (

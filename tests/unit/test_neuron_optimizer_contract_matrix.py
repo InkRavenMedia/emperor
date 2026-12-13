@@ -419,7 +419,7 @@ class TestOptimizerCheckpointHookLifecycle(unittest.TestCase):
             module,
             checkpoint,
         )
-        self.assertIsNone(callback._pending_saved_optimizer_states)
+        self.assertIsNone(callback._pending_checkpoint)
 
         fitting_trainer = self.trainer(optimizer)
         callback.on_load_checkpoint(
@@ -434,8 +434,9 @@ class TestOptimizerCheckpointHookLifecycle(unittest.TestCase):
         self.assertEqual(callback._optimizer_load_hook_handles, {})
 
         delayed = NeuronClusterOptimizerSyncCallback()
-        delayed._pending_saved_optimizer_states = [optimizer.state_dict()]
-        delayed._pending_named_optimizer_layout = None
+        pending = {"optimizer_states": []}
+        delayed.on_load_checkpoint(fitting_trainer, module, pending)
+        pending["optimizer_states"].append(optimizer.state_dict())
         with self.assertRaisesRegex(RuntimeError, "retired optimizer layout"):
             delayed.on_fit_start(fitting_trainer, module)
 
@@ -460,7 +461,7 @@ class TestOptimizerCheckpointHookLifecycle(unittest.TestCase):
         callback.on_fit_end(trainer, module)
 
         self.assertEqual(callback._optimizer_load_hook_handles, {})
-        self.assertIsNone(callback._pending_saved_optimizer_states)
+        self.assertIsNone(callback._pending_checkpoint)
 
 
 if __name__ == "__main__":

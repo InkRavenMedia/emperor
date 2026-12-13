@@ -1,5 +1,7 @@
 """Token layouts used at whole-sequence routing boundaries."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -7,10 +9,48 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from emperor.transformer import TransformerEncoderLayerState
-
 if TYPE_CHECKING:
     from emperor.neuron._neuron.core import Neuron
+    from emperor.transformer import TransformerEncoderLayerState
+
+
+def _validate_mask_values(name: str, mask: object) -> None:
+    if mask is None:
+        return
+    if not isinstance(mask, Tensor) or not (
+        mask.dtype == torch.bool or mask.is_floating_point()
+    ):
+        raise TypeError(f"{name} must be a Boolean or floating tensor.")
+    if mask.is_floating_point() and not (mask.isfinite() | mask.isneginf()).all():
+        raise ValueError(f"{name} may contain only finite values or -inf.")
+
+
+def validate_sequence_masks(
+    hidden: Tensor, padding_mask: Tensor | None, attention_mask: Tensor | None
+) -> None:
+    """Check layouts before packing, row selection or empty-batch shortcuts."""
+    batch, length = hidden.shape[:2]
+    _validate_mask_values("key_padding_mask", padding_mask)
+    _validate_mask_values("attention_mask", attention_mask)
+    if padding_mask is not None and padding_mask.shape != (batch, length):
+        raise ValueError(f"key_padding_mask must have shape {(batch, length)}.")
+    if attention_mask is None:
+        return
+    if attention_mask.ndim not in (2, 3) or attention_mask.shape[-2:] != (
+        length,
+        length,
+    ):
+        raise ValueError(
+            "attention_mask must be square over the sequence, with rank 2 or 3."
+        )
+    if attention_mask.ndim == 3:
+        # The attention owner additionally checks its configured number of heads.
+        leading = attention_mask.size(0)
+        if leading != 1 and not (
+            (batch == 0 and leading == 0)
+            or (batch > 0 and leading > 0 and leading % batch == 0)
+        ):
+            raise ValueError("attention_mask leading size must be 1 or batch × heads.")
 
 
 @dataclass(frozen=True)
@@ -19,70 +59,126 @@ class SequenceTokens:
     padding: Tensor
     attention_mask: Tensor | None = None
     preserve_positions: bool = False
+    key_bias: Tensor | None = None
 
     @classmethod
     def from_state(
         cls, state: TransformerEncoderLayerState, *, preserve_positions: bool = False
-    ) -> "SequenceTokens":
+    ) -> SequenceTokens:
         hidden = state.hidden
-        padding = state.key_padding_mask
+        mask = state.key_padding_mask
         preserve_positions = preserve_positions or state.attention_mask is not None
-        if padding is None:
+        bias = None
+        if mask is None:
             padding = torch.zeros(
                 hidden.shape[:2], dtype=torch.bool, device=hidden.device
             )
         else:
-            padding = padding.bool()
+            mask = mask.to(hidden.device)
+            if mask.dtype == torch.bool:
+                padding = mask
+            else:
+                padding = mask.isneginf()
+                finite_bias = mask.masked_fill(padding, 0)
+                if (
+                    mask.requires_grad
+                    or state.attention_mask is not None
+                    or finite_bias.any()
+                ):
+                    bias = finite_bias
             if not preserve_positions:
                 # The expansion layout packs valid tokens before padding.
                 order = padding.long().argsort(dim=1, stable=True)
                 hidden = hidden.gather(1, order.unsqueeze(-1).expand_as(hidden))
                 padding = padding.gather(1, order)
+                if bias is not None:
+                    bias = bias.gather(1, order)
             hidden = hidden.masked_fill(padding.unsqueeze(-1), 0)
-        return cls(hidden, padding, state.attention_mask, preserve_positions)
+        return cls(hidden, padding, state.attention_mask, preserve_positions, bias)
+
+    def key_padding_mask(self) -> Tensor | None:
+        if self.key_bias is not None:
+            return self.key_bias.masked_fill(self.padding, -torch.inf)
+        return self.padding if self.padding.any() else None
 
     def state(self) -> TransformerEncoderLayerState:
-        mask = self.padding if self.padding.any() else None
+        from emperor.transformer import TransformerEncoderLayerState
+
         return TransformerEncoderLayerState(
             hidden=self.hidden,
-            key_padding_mask=mask,
+            key_padding_mask=self.key_padding_mask(),
             attention_mask=self.attention_mask,
         )
 
-    def rows(self, indices: Tensor) -> "SequenceTokens":
+    def rows(self, indices: Tensor) -> SequenceTokens:
         mask = self.attention_mask
         if mask is not None and mask.ndim == 3 and mask.size(0) > 1:
             # Attention uses a flattened batch × heads leading dimension.
-            mask = (
-                mask.unflatten(0, (self.hidden.size(0), -1))
-                .index_select(0, indices)
-                .flatten(0, 1)
-            )
+            by_head = mask.reshape(self.hidden.size(0), -1, *mask.shape[1:])
+            mask = by_head.index_select(0, indices.to(mask.device)).flatten(0, 1)
         return SequenceTokens(
             self.hidden.index_select(0, indices),
             self.padding.index_select(0, indices),
             mask,
             self.preserve_positions,
+            self.key_bias.index_select(0, indices)
+            if self.key_bias is not None
+            else None,
         )
 
-    def pad_to(self, length: int) -> "SequenceTokens":
+    def pad_to(self, length: int) -> SequenceTokens:
         extra = length - self.hidden.shape[1]
         if extra == 0:
             return self
-        return SequenceTokens(
-            F.pad(self.hidden, (0, 0, 0, extra)),
-            F.pad(self.padding, (0, extra), value=True),
-            self.attention_mask,
-            self.preserve_positions,
+        return replace(
+            self,
+            hidden=F.pad(self.hidden, (0, 0, 0, extra)),
+            padding=F.pad(self.padding, (0, extra), value=True),
+            key_bias=F.pad(self.key_bias, (0, extra))
+            if self.key_bias is not None
+            else None,
         )
 
+    def restore_expanded_positions(
+        self, result: TransformerEncoderLayerState
+    ) -> TransformerEncoderLayerState:
+        """Undo expansion's compaction, then append generated tokens after old slots."""
+        if not self.preserve_positions or not result.sequence_expansions:
+            return result
+        if self.attention_mask is not None:
+            raise ValueError("Sequence expansion cannot resize an attention_mask.")
+        generated_counts = sum(
+            (event.selected_counts for event in result.sequence_expansions),
+            self.padding.new_zeros(self.padding.size(0), dtype=torch.long),
+        )
+        generated_slots = torch.arange(
+            int(generated_counts.max().item()), device=self.hidden.device
+        )
+        padding = torch.cat(
+            (self.padding, generated_slots >= generated_counts[:, None]), dim=1
+        )
+        # Expansion packs the original valid tokens and the generated suffix in order.
+        indices = (~padding).long().cumsum(1).sub(1).clamp_min(0)
+        hidden = result.hidden.gather(
+            1, indices.unsqueeze(-1).expand(-1, -1, result.hidden.size(2))
+        )
+        hidden = hidden.masked_fill(padding.unsqueeze(-1), 0)
+        return replace(result, hidden=hidden, key_padding_mask=padding)
+
     def summary(self) -> Tensor:
+        """Average only valid tokens, promoting the reduction before summing."""
         count = (~self.padding).sum(dim=1, keepdim=True).clamp_min(1)
-        return self.hidden.sum(dim=1) / count.to(self.hidden.dtype)
+        values = self.hidden.masked_fill(self.padding.unsqueeze(-1), 0)
+        dtype = self.hidden.dtype
+        accumulation_dtype = (
+            torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
+        )
+        total = values.sum(dim=1, dtype=accumulation_dtype)
+        return (total / count.to(accumulation_dtype)).to(dtype)
 
 
 def read_sequence_history(
-    neuron: "Neuron",
+    neuron: Neuron,
     result: TransformerEncoderLayerState,
     history: list[SequenceTokens],
     rows: Tensor | None = None,
@@ -108,8 +204,4 @@ def read_sequence_history(
         sources[-1].hidden,
         residual_state=residual_state,
     )
-    return replace(
-        result,
-        hidden=mixed,
-        key_padding_mask=current.padding if current.padding.any() else None,
-    )
+    return replace(result, hidden=mixed, key_padding_mask=current.key_padding_mask())

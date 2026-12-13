@@ -7,8 +7,8 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.routing.state import (
+    NeuronClusterForwardContext,
     NeuronClusterRouteState,
-    _NeuronClusterForwardContext,
 )
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class _BeamSelection:
+class BeamSelection:
     """Identify retained parent and branch rows for one beam-routing step."""
 
     parent_rows: Tensor
@@ -58,7 +58,7 @@ def select_next_beams(
     called_neuron_mask: Tensor,
     batch_size: int,
     beam_width: int,
-) -> _BeamSelection:
+) -> BeamSelection:
     candidate_pool, top_k, expansion_candidate_count = _build_beam_candidate_pool(
         path_probabilities,
         probabilities,
@@ -101,7 +101,7 @@ def select_next_beams(
     flattened_usable_mask = usable_slot_mask.reshape(-1)
     flattened_branch_indices = branch_indices.reshape(-1)
     flattened_path_probabilities = selected_path_probabilities.reshape(-1)
-    return _BeamSelection(
+    return BeamSelection(
         parent_rows=parent_rows,
         branch_indices=flattened_branch_indices,
         expansion_mask=flattened_expansion_mask,
@@ -167,7 +167,7 @@ class BeamRoutingDelegate:
     def propagate(
         self,
         input: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> tuple[Tensor, Tensor, None]:
         batch_size = input.shape[0]
         route_state = self.__run_entry_routes_with_beams(input, forward_context)
@@ -189,7 +189,7 @@ class BeamRoutingDelegate:
     def __run_entry_routes_with_beams(
         self,
         input: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
         batch_size = input.shape[0]
         beam_width = self.__owner.beam_width
@@ -208,7 +208,9 @@ class BeamRoutingDelegate:
             forward_context,
         )
 
-        slot_probabilities, slot_branch_indices = self.__top_beam_slots(probabilities)
+        slot_probabilities, slot_branch_indices = top_beam_slots(
+            probabilities, beam_width
+        )
         usable_slot_mask = slot_probabilities > 0
         batch_indices = torch.arange(batch_size, device=input.device).unsqueeze(1)
         slot_hidden = branch_outputs[batch_indices, slot_branch_indices]
@@ -255,14 +257,11 @@ class BeamRoutingDelegate:
             beam_path_probabilities=beam_path_probabilities,
         )
 
-    def __top_beam_slots(self, probabilities: Tensor) -> tuple[Tensor, Tensor]:
-        return top_beam_slots(probabilities, self.__owner.beam_width)
-
     def __run_beam_route_step(
         self,
         route_state: NeuronClusterRouteState,
         route_mask: Tensor,
-        forward_context: _NeuronClusterForwardContext,
+        forward_context: NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
         beam_width = self.__owner.beam_width
         flattened_beam_count = route_state.hidden.shape[0]
@@ -284,6 +283,7 @@ class BeamRoutingDelegate:
             collection.called_mask,
             forward_context,
         )
+        assert route_state.beam_path_probabilities is not None
         selection = select_next_beams(
             route_state.beam_path_probabilities,
             collection.probabilities,
@@ -327,7 +327,7 @@ class BeamRoutingDelegate:
         valid_target_mask: Tensor,
         missing_route_mask: Tensor,
         accumulated_loss: Tensor,
-        selection: _BeamSelection,
+        selection: BeamSelection,
     ) -> NeuronClusterRouteState:
         next_hidden, next_positions = self.__gather_selected_beam_values(
             route_state,
@@ -375,7 +375,7 @@ class BeamRoutingDelegate:
         route_state: NeuronClusterRouteState,
         selected_coords: Tensor,
         branch_outputs: Tensor,
-        selection: _BeamSelection,
+        selection: BeamSelection,
     ) -> tuple[Tensor, Tensor]:
         parent_hidden = route_state.hidden.index_select(0, selection.parent_rows)
         parent_positions = route_state.positions.index_select(0, selection.parent_rows)
@@ -407,7 +407,7 @@ class BeamRoutingDelegate:
         route_state: NeuronClusterRouteState,
         valid_target_mask: Tensor,
         missing_route_mask: Tensor,
-        selection: _BeamSelection,
+        selection: BeamSelection,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         selected_valid_target_mask = (
             valid_target_mask[selection.parent_rows, selection.branch_indices]
@@ -462,6 +462,7 @@ class BeamRoutingDelegate:
         beam_hidden = route_state.hidden.reshape(
             batch_size, self.__owner.beam_width, route_state.hidden.shape[-1]
         )
+        assert route_state.beam_path_probabilities is not None
         beam_path_probabilities = route_state.beam_path_probabilities.reshape(
             batch_size,
             self.__owner.beam_width,

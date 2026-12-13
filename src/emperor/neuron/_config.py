@@ -84,8 +84,9 @@ class TerminalConfig(ConfigBase):
         "only the three axis lines through the neuron; SPHERE keeps box "
         "offsets inside the ellipsoid inscribed in the box; DIAGONAL keeps "
         "one x-shaped pair of lines in each of the xy and yz planes; "
-        "CROSS_DIAGONAL combines the CROSS and DIAGONAL neighborhoods. The "
-        "sampler num_experts must match the resulting connection count."
+        "CROSS_DIAGONAL combines the CROSS and DIAGONAL neighborhoods. For a flat "
+        "Terminal, sampler num_experts must match the connection count. "
+        "A tree derives sampler dimensions from its spatial partitions."
     )
     routing_tree_config: TerminalRoutingTreeConfig | None = optional_field(
         "Optional hierarchical spatial router. When omitted, Terminal retains "
@@ -154,9 +155,8 @@ class NeuronClusterConfig(ConfigBase):
         "Optional sampler used to route inputs into initialized entry-plane neurons."
     )
     max_steps: int | None = optional_field(
-        "Required positive hard limit on recurrent route steps. This always "
-        "terminates traversal even when routes cycle and optional adaptive "
-        "halting never fires."
+        "Positive bound on learned route steps after entry. Sequential "
+        "routing visits the fixed grid in coordinate order."
     )
     beam_width: int | None = optional_field(
         "Number of routes kept alive per sample during traversal. With a "
@@ -221,14 +221,15 @@ class NeuronClusterConfig(ConfigBase):
     )
     halting_config: HaltingConfig | None = optional_field(
         "Optional learned cluster-level adaptive halting module. "
-        "StickBreakingConfig is the currently supported strategy. The required "
-        "max_steps value remains an unconditional routing safety limit."
+        "Use StickBreakingConfig or SoftHaltingConfig for learned sequences. "
+        "Sequential routing requires this field to be omitted."
     )
     neuron_config: NeuronConfig | None = optional_field(
         "Base neuron configuration used for each cluster coordinate."
     )
     sequence_routing_mode: NeuronSequenceRoutingOptions | None = optional_field(
-        "Route whole encoder sequences in coordinate order or by learned terminals."
+        "Route whole encoder sequences in coordinate order or by learned terminals. "
+        "Decoders require sequential visits. Omit for tensor routing."
     )
     sequence_preserve_positions: bool | None = optional_field(
         "Keep padding slots at their original positions during sequence routing."
@@ -258,7 +259,7 @@ class NeuronClusterConfig(ConfigBase):
 
     @staticmethod
     def validate_routing_balance_loss_weight(
-        weight: float | None,
+        weight: object,
         mode: NeuronSequenceRoutingOptions | None,
         *,
         has_routing_tree: bool = False,

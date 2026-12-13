@@ -23,6 +23,7 @@ from emperor.layers import (
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
+    LayerState,
 )
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
@@ -41,7 +42,7 @@ from emperor.neuron import (
     TerminalConnectionShapeOptions,
     TerminalRangeOptions,
 )
-from emperor.neuron._cluster.routing.state import _NeuronClusterForwardContext
+from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.nn import Module
 from emperor.sampler import RouterConfig, SamplerConfig
 from emperor.transformer import (
@@ -270,6 +271,9 @@ class ScriptedNeuron(nn.Module):
     def process_signal(self, input: Tensor) -> Tensor:
         self.batch_counter += 1
         return input + self.delta.to(device=input.device, dtype=input.dtype)
+
+    def process_signal_state(self, input: Tensor) -> LayerState:
+        return LayerState(self.process_signal(input))
 
     def route_signal(self, processed_signal: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         self.route_call_counter += 1
@@ -993,12 +997,9 @@ class TestNeuronCluster(NeuronTestCase):
                 torch.testing.assert_close(output, expected_output)
 
     def test_neuron_and_experts_share_probability_weighting_contract(self):
-        from emperor.experts._layers.reduce import MixtureOfExpertsReduce
         from unit.test_expert_behavioral_contracts import _mixture_config
 
-        experts_model = MixtureOfExpertsReduce(
-            _mixture_config(input_dim=1, output_dim=1)
-        )
+        experts_model = _mixture_config(input_dim=1, output_dim=1).build()
         with torch.no_grad():
             for expert_stack in experts_model.expert_modules:
                 expert_stack[0].model.weight_params.fill_(1.0)
@@ -1007,7 +1008,7 @@ class TestNeuronCluster(NeuronTestCase):
         for probability_values in ([0.25, 0.75], [0.2, 0.3]):
             with self.subTest(probabilities=probability_values):
                 probabilities = torch.tensor([probability_values])
-                experts_output, _, _ = experts_model(
+                experts_output, _, _ = experts_model.forward_assignments(
                     branch_outputs,
                     probabilities=probabilities,
                     indices=None,
@@ -1472,7 +1473,7 @@ class TestNeuronCluster(NeuronTestCase):
         owner_parameter = next(model.entry_sampler.parameters())
         model.cluster = nn.ModuleDict()
 
-        initialized_neuron = model._initialize_neuron(2, 1, 1)
+        initialized_neuron = model.initialize_neuron(2, 1, 1)
 
         floating_tensors = [
             *(
@@ -1496,7 +1497,7 @@ class TestNeuronCluster(NeuronTestCase):
         model = self.growth_cluster_config(growth_threshold=1).build().to("meta")
         model.cluster = nn.ModuleDict()
 
-        initialized_neuron = model._initialize_neuron(2, 1, 1)
+        initialized_neuron = model.initialize_neuron(2, 1, 1)
 
         initialized_tensors = [
             *initialized_neuron.parameters(),
@@ -2386,8 +2387,8 @@ class TestNeuronCluster(NeuronTestCase):
         )
         self.assertEqual(int(target_model.total_growth_count.item()), 2)
 
-    def test_load_legacy_state_dict_seeds_growth_budget_buffers(self):
-        legacy_model = self.growth_cluster_config(growth_threshold=1).build()
+    def test_missing_growth_budget_counters_are_rejected(self):
+        unbudgeted = self.growth_cluster_config(growth_threshold=1).build()
         target_model = self.growth_cluster_config(
             growth_threshold=1,
             growth_cooldown_steps=2,
@@ -2396,14 +2397,14 @@ class TestNeuronCluster(NeuronTestCase):
         target_model.forwards_since_last_growth.fill_(7)
         target_model.total_growth_count.fill_(7)
 
-        target_model.load_state_dict(legacy_model.state_dict(), strict=True)
-
-        self.assertEqual(int(target_model.forwards_since_last_growth.item()), 0)
-        self.assertEqual(int(target_model.total_growth_count.item()), 0)
+        with self.assertRaisesRegex(RuntimeError, "forwards_since_last_growth"):
+            target_model.load_state_dict(unbudgeted.state_dict(), strict=True)
+        self.assertEqual(int(target_model.forwards_since_last_growth), 7)
+        self.assertEqual(int(target_model.total_growth_count), 7)
 
     def test_distributed_growth_rejects_missing_forward_topology_baseline(self):
         model = self.growth_cluster_config(growth_threshold=1).build()
-        model._growth_counters_are_global = True
+        model.growth_counters_are_global = True
 
         with (
             patch("torch.distributed.is_initialized", return_value=True),
@@ -2413,7 +2414,7 @@ class TestNeuronCluster(NeuronTestCase):
             ),
         ):
             model._NeuronCluster__plasticity.check_neuron_growth(
-                None, _NeuronClusterForwardContext()
+                None, NeuronClusterForwardContext()
             )
 
     def test_public_forward_passes_captured_growth_baseline_to_growth_check(self):
@@ -2423,7 +2424,7 @@ class TestNeuronCluster(NeuronTestCase):
 
         with (
             patch.object(
-                model._NeuronCluster__plasticity,
+                model._NeuronCluster__plasticity.counters,
                 "capture_growth_counter_baseline",
                 return_value=captured_baseline,
             ) as capture_baseline,
@@ -2437,16 +2438,18 @@ class TestNeuronCluster(NeuronTestCase):
         check_growth.assert_called_once()
         growth_baseline, forward_context = check_growth.call_args.args
         self.assertIs(growth_baseline, captured_baseline)
-        self.assertIsInstance(forward_context, _NeuronClusterForwardContext)
+        self.assertIsInstance(forward_context, NeuronClusterForwardContext)
 
     def test_distributed_growth_rejects_topology_changed_during_forward(self):
         model = self.growth_cluster_config(
             growth_threshold=1,
             x_axis_total_neurons=3,
         ).build()
-        model._growth_counters_are_global = True
-        baseline = model._NeuronCluster__plasticity.capture_growth_counter_baseline()
-        model.cluster["neuron_1_1_1"] = model._initialize_neuron(1, 1, 1)
+        model.growth_counters_are_global = True
+        baseline = (
+            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
+        )
+        model.cluster["neuron_1_1_1"] = model.initialize_neuron(1, 1, 1)
 
         with (
             patch("torch.distributed.is_initialized", return_value=True),
@@ -2457,14 +2460,14 @@ class TestNeuronCluster(NeuronTestCase):
         ):
             model._NeuronCluster__plasticity.check_neuron_growth(
                 baseline,
-                _NeuronClusterForwardContext(),
+                NeuronClusterForwardContext(),
             )
 
     def test_distributed_growth_rejects_missing_escape_count_baseline(self):
         model = self.escape_growth_cluster()
-        model._growth_counters_are_global = True
+        model.growth_counters_are_global = True
         captured_baseline = (
-            model._NeuronCluster__plasticity.capture_growth_counter_baseline()
+            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
         )
         self.assertIsNotNone(captured_baseline)
         baseline_without_escape_counts = type(captured_baseline)(
@@ -2473,7 +2476,7 @@ class TestNeuronCluster(NeuronTestCase):
             escape_counts=None,
         )
         plasticity = model._NeuronCluster__plasticity
-        synchronize_escape_counts = plasticity._ClusterPlasticityDelegate__synchronize_escape_counts_across_ranks
+        synchronize_escape_counts = plasticity.counters.synchronize_escapes
 
         with (
             patch("torch.distributed.is_initialized", return_value=True),
@@ -2486,8 +2489,10 @@ class TestNeuronCluster(NeuronTestCase):
 
     def test_distributed_escape_counts_advance_from_captured_global_baseline(self):
         model = self.escape_growth_cluster()
-        model._growth_counters_are_global = True
-        baseline = model._NeuronCluster__plasticity.capture_growth_counter_baseline()
+        model.growth_counters_are_global = True
+        baseline = (
+            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
+        )
         self.assertIsNotNone(baseline)
         self.assertIsNotNone(baseline.escape_counts)
         model.escape_counts.add_(torch.ones_like(model.escape_counts))
@@ -2496,7 +2501,7 @@ class TestNeuronCluster(NeuronTestCase):
             model.escape_counts.clone() + remote_escape_count_contribution
         )
         plasticity = model._NeuronCluster__plasticity
-        synchronize_escape_counts = plasticity._ClusterPlasticityDelegate__synchronize_escape_counts_across_ranks
+        synchronize_escape_counts = plasticity.counters.synchronize_escapes
 
         def add_remote_escape_count_contribution(
             tensor: Tensor,
@@ -2622,7 +2627,7 @@ class TestNeuronCluster(NeuronTestCase):
         (entry neuron_3_1_1 only reaches x in {2, 3, 4}), so routing never
         process-calls it and its atrophy counter accrues every forward."""
         name = f"neuron_{x_coordinate}_1_1"
-        model.cluster[name] = model._initialize_neuron(x_coordinate, 1, 1)
+        model.cluster[name] = model.initialize_neuron(x_coordinate, 1, 1)
         return name
 
     def test_forward_prunes_idle_neuron_at_threshold(self):
@@ -2821,9 +2826,9 @@ class TestNeuronCluster(NeuronTestCase):
             set(source_model.cluster.keys()),
         )
 
-    def test_load_legacy_checkpoint_without_atrophy_counter(self):
+    def test_rejects_missing_atrophy_counter(self):
         source_model = self.pruning_cluster_model(pruning_threshold=None)
-        legacy_state_dict = {
+        incomplete_state_dict = {
             key: value
             for key, value in source_model.state_dict().items()
             if not key.endswith(".atrophy_counter")
@@ -2831,12 +2836,9 @@ class TestNeuronCluster(NeuronTestCase):
         target_model = self.pruning_cluster_model(pruning_threshold=None)
         target_model.cluster["neuron_3_1_1"].atrophy_counter.fill_(7)
 
-        target_model.load_state_dict(legacy_state_dict, strict=True)
-
-        self.assertEqual(
-            int(target_model.cluster["neuron_3_1_1"].atrophy_counter.item()),
-            0,
-        )
+        with self.assertRaisesRegex(RuntimeError, "atrophy_counter"):
+            target_model.load_state_dict(incomplete_state_dict, strict=True)
+        self.assertEqual(int(target_model.cluster["neuron_3_1_1"].atrophy_counter), 7)
 
     def test_state_dict_roundtrip_preserves_atrophy_counter(self):
         source_model = self.pruning_cluster_model(pruning_threshold=None)
@@ -3449,12 +3451,12 @@ class TestNeuronCluster(NeuronTestCase):
         beam_routes = routing._ClusterRoutingDelegate__beam_routes
         entry_state = beam_routes._BeamRoutingDelegate__run_entry_routes_with_beams(
             input_tensor,
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
         route_state = beam_routes._BeamRoutingDelegate__run_beam_route_step(
             entry_state,
             routing.current_route_mask(entry_state),
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
 
         torch.testing.assert_close(
@@ -3639,6 +3641,7 @@ class TestNeuronCluster(NeuronTestCase):
             torch.tensor(2, dtype=torch.int64),
         )
         target_model = self.scripted_cluster(max_steps=1)
+        target_model.growth_warmup_steps = 2
 
         target_model.load_state_dict(source_model.state_dict(), strict=True)
 
@@ -3647,19 +3650,16 @@ class TestNeuronCluster(NeuronTestCase):
             2,
         )
 
-    def test_legacy_state_dict_zero_fills_warmup_countdown(self):
-        legacy_state_dict = self.scripted_cluster(max_steps=1).state_dict()
-        target_model = self.scripted_cluster(max_steps=1)
-        target_model.cluster["neuron_1_1_1"].register_buffer(
-            "warmup_remaining_steps",
-            torch.tensor(3, dtype=torch.int64),
+    def test_countdown_with_disabled_warmup_is_rejected(self):
+        source = self.scripted_cluster(max_steps=1)
+        source.cluster["neuron_1_1_1"].register_buffer(
+            "warmup_remaining_steps", torch.tensor(3, dtype=torch.int64)
         )
-
-        target_model.load_state_dict(legacy_state_dict, strict=True)
-
-        self.assertEqual(
-            int(target_model.cluster["neuron_1_1_1"].warmup_remaining_steps.item()),
-            0,
+        target = self.scripted_cluster(max_steps=1)
+        with self.assertRaisesRegex(RuntimeError, "warmup countdown"):
+            target.load_state_dict(source.state_dict())
+        self.assertFalse(
+            hasattr(target.cluster["neuron_1_1_1"], "warmup_remaining_steps")
         )
 
     def test_cross_shape_keeps_axis_lines_only(self):
@@ -4071,20 +4071,18 @@ def _distributed_growth_worker_assert_post_load_counter_deltas(
         source.escape_counts[1, 0, 0] = 7
         target = config.build()
         target.load_state_dict(source.state_dict(), strict=True)
-        assert target._growth_counters_are_global
+        assert target.growth_counters_are_global
 
         contribution_sum = world_size * (world_size + 1) // 2
         observed_intervals = []
         for interval in (1, 2):
-            baseline = (
-                target._NeuronCluster__plasticity.capture_growth_counter_baseline()
-            )
+            baseline = target._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
             target.cluster["neuron_1_1_1"].batch_counter.add_(rank + 1)
             target.escape_counts[1, 0, 0].add_(2 * (rank + 1))
 
             target._NeuronCluster__plasticity.check_neuron_growth(
                 baseline,
-                _NeuronClusterForwardContext(),
+                NeuronClusterForwardContext(),
             )
 
             observed = (
@@ -4121,7 +4119,7 @@ def _distributed_pruning_worker_assert_identical_pruning(
         input_dim = config.neuron_config.terminal_config.input_dim
         torch.manual_seed(0)
         model = config.build()
-        model.cluster["neuron_5_1_1"] = model._initialize_neuron(5, 1, 1)
+        model.cluster["neuron_5_1_1"] = model.initialize_neuron(5, 1, 1)
         torch.manual_seed(100 + rank)
 
         model(torch.randn(3, input_dim))
@@ -4147,7 +4145,7 @@ def _distributed_pruning_worker_assert_min_reduce_protects_neuron(
         input_dim = config.neuron_config.terminal_config.input_dim
         torch.manual_seed(0)
         model = config.build()
-        model.cluster["neuron_5_1_1"] = model._initialize_neuron(5, 1, 1)
+        model.cluster["neuron_5_1_1"] = model.initialize_neuron(5, 1, 1)
         torch.manual_seed(100 + rank)
         if rank == 0:
             model.cluster["neuron_5_1_1"].atrophy_counter.fill_(1000)

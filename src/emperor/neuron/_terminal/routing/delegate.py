@@ -27,35 +27,56 @@ class RoutingTreeDelegate(Module):
     ) -> None:
         super().__init__()
         self.cfg = cfg
-        self.input_dim: int = self.cfg.input_dim
-        self.leaf_sampler_config: SamplerConfig = self.cfg.sampler_config
-        self.routing_tree_config: TerminalRoutingTreeConfig = (
-            self.cfg.routing_tree_config
-        )
-        self.VALIDATOR.validate_routing_tree_config(self.routing_tree_config)
-        self.direction_sampler_config: SamplerConfig = (
-            self.__resolve_direction_sampler_config()
+        self.VALIDATOR.validate_routing_tree_config(cfg.routing_tree_config)
+        assert cfg.routing_tree_config is not None
+        assert cfg.sampler_config is not None and cfg.input_dim is not None
+        self.input_dim = cfg.input_dim
+        self.leaf_sampler_config = cfg.sampler_config
+        self.routing_tree_config = cfg.routing_tree_config
+        self.direction_sampler_config = self.__direction_sampler(
+            self.routing_tree_config, self.leaf_sampler_config
         )
         self.neuron_connections = neuron_connections
         self.plan = self.compile_routing_tree_plan()
         self.output_width = self.plan.output_width
         self.root = self.__build_routing_tree_root_node()
 
-    def __resolve_direction_sampler_config(self) -> SamplerConfig:
-        return (
-            self.routing_tree_config.direction_sampler_config
-            or self.leaf_sampler_config
+    @staticmethod
+    def __direction_sampler(
+        tree: TerminalRoutingTreeConfig, leaf_sampler: SamplerConfig
+    ) -> SamplerConfig:
+        return tree.direction_sampler_config or leaf_sampler
+
+    @staticmethod
+    def __compile_plan(
+        coordinates: Tensor,
+        tree: TerminalRoutingTreeConfig,
+        leaf_sampler: SamplerConfig,
+    ) -> RoutingTreePlan:
+        assert leaf_sampler.top_k is not None
+        return RoutingTreeCompiler(coordinates, tree, leaf_sampler.top_k).compile()
+
+    @classmethod
+    def validate_composition(cls, cfg: TerminalConfig, coordinates: Tensor) -> None:
+        """Check each derived sampler before a parent builds any children."""
+        tree = cfg.routing_tree_config
+        leaf = cfg.sampler_config
+        cls.VALIDATOR.validate_routing_tree_config(tree)
+        assert tree is not None and leaf is not None and cfg.input_dim is not None
+        plan = cls.__compile_plan(coordinates, tree, leaf)
+        cls.VALIDATOR.validate_plan_sampler_configs(
+            input_dim=cfg.input_dim,
+            leaf_sampler_config=leaf,
+            direction_sampler_config=cls.__direction_sampler(tree, leaf),
+            routing_tree_plan=plan,
         )
 
     def compile_routing_tree_plan(self) -> RoutingTreePlan:
-        routing_tree_compiler = RoutingTreeCompiler(
-            neuron_connections=self.neuron_connections,
-            routing_tree_config=self.routing_tree_config,
-            leaf_top_k=self.leaf_sampler_config.top_k,
+        plan = self.__compile_plan(
+            self.neuron_connections, self.routing_tree_config, self.leaf_sampler_config
         )
-        routing_tree_plan = routing_tree_compiler.compile()
-        self.VALIDATOR.validate_routing_tree_plan(self, routing_tree_plan)
-        return routing_tree_plan
+        self.VALIDATOR.validate_routing_tree_plan(self, plan)
+        return plan
 
     def __build_routing_tree_root_node(self) -> RoutingTreeNode:
         return RoutingTreeNode(

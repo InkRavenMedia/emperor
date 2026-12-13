@@ -1161,8 +1161,8 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
             [id(parameter) for parameter in cluster.parameters()],
             cluster_parameter_ids,
         )
-        self.assertEqual(callback._synced_neuron_names, {})
-        self.assertEqual(callback._synced_param_ids, {})
+        self.assertEqual(callback.membership.neuron_names, {})
+        self.assertEqual(callback.membership.parameter_ids, {})
 
         plain_module = nn.Linear(self.input_dim, self.input_dim)
         optimizer = torch.optim.Adam(
@@ -1225,7 +1225,7 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
     def plant_idle_neuron(self, cluster):
         """Adds a neuron outside the entry neuron's terminal range so the
         next training forward atrophies and prunes it."""
-        cluster.cluster["neuron_5_1_1"] = cluster._initialize_neuron(5, 1, 1)
+        cluster.cluster["neuron_5_1_1"] = cluster.initialize_neuron(5, 1, 1)
         return cluster.cluster["neuron_5_1_1"]
 
     def prune_once(self, cluster) -> None:
@@ -2003,9 +2003,9 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
             batch_idx=0,
         )
         self.assertTrue(callback._clusters)
-        self.assertTrue(callback._synced_neuron_names)
-        self.assertTrue(callback._synced_param_ids)
-        self.assertTrue(callback._post_wrap_param_ids)
+        self.assertTrue(callback.membership.neuron_names)
+        self.assertTrue(callback.membership.parameter_ids)
+        self.assertTrue(callback.membership.post_wrap_parameter_ids)
         self.assertTrue(callback._fit_started)
 
         callback.on_exception(
@@ -2015,9 +2015,9 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
         )
 
         self.assertEqual(callback._clusters, [])
-        self.assertEqual(callback._synced_neuron_names, {})
-        self.assertEqual(callback._synced_param_ids, {})
-        self.assertEqual(callback._post_wrap_param_ids, set())
+        self.assertEqual(callback.membership.neuron_names, {})
+        self.assertEqual(callback.membership.parameter_ids, {})
+        self.assertEqual(callback.membership.post_wrap_parameter_ids, set())
         self.assertFalse(callback._fit_started)
 
 

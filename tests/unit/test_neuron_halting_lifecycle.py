@@ -8,7 +8,7 @@ from emperor.halting import (
     SoftHalting,
     SoftHaltingConfig,
 )
-from emperor.neuron._cluster.routing.halting import _NeuronHaltingLifecycle
+from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 
 
 class _HaltingModelStub:
@@ -63,14 +63,14 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
         ).double()
         model.eval()
 
-        first_state, _ = _NeuronHaltingLifecycle.update(
+        first_state, _ = NeuronHaltingLifecycle.update(
             model,
             None,
             torch.tensor([[0.0], [10.0]], dtype=torch.float64),
             torch.tensor([[1.0], [20.0]], dtype=torch.float64),
             torch.tensor([True, False]),
         )
-        second_state, _ = _NeuronHaltingLifecycle.update(
+        second_state, _ = NeuronHaltingLifecycle.update(
             model,
             first_state,
             first_state.output_hidden,
@@ -99,14 +99,14 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             torch.zeros(2, 2, dtype=torch.float64),
         )
 
-        third_state, _ = _NeuronHaltingLifecycle.update(
+        third_state, _ = NeuronHaltingLifecycle.update(
             model,
             second_state,
             second_state.output_hidden,
             torch.tensor([[4.0], [40.0]], dtype=torch.float64),
             torch.tensor([True, True]),
         )
-        finalized_hidden, ponder_loss = _NeuronHaltingLifecycle.finalize(
+        finalized_hidden, ponder_loss = NeuronHaltingLifecycle.finalize(
             model,
             third_state,
             third_state.output_hidden,
@@ -140,7 +140,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             )
         )
 
-        state, _ = _NeuronHaltingLifecycle.update(
+        state, _ = NeuronHaltingLifecycle.update(
             model,
             SimpleNamespace(halt_mask=torch.tensor([False, False])),
             current_hidden,
@@ -190,7 +190,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             )
         )
 
-        state, _ = _NeuronHaltingLifecycle.update(
+        state, _ = NeuronHaltingLifecycle.update(
             model,
             _previous_state(metric=previous_metric),
             torch.tensor([[1.0], [2.0]], dtype=torch.float64),
@@ -238,7 +238,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             strategy_token="preserved",
         )
 
-        state, _ = _NeuronHaltingLifecycle.update(
+        state, _ = NeuronHaltingLifecycle.update(
             model,
             previous_state,
             torch.ones(2, 1, dtype=torch.float64),
@@ -287,7 +287,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
                     ValueError,
                     "row-aligned state must retain its tensor schema and shape",
                 ):
-                    _NeuronHaltingLifecycle.update(
+                    NeuronHaltingLifecycle.update(
                         model,
                         _previous_state(**previous_attributes),
                         torch.ones(2, 1),
@@ -300,7 +300,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
         model = _HaltingModelStub(ponder_loss=ponder_loss)
         state = SimpleNamespace(advanced_mask=torch.tensor([True, False]))
 
-        _, reduced_loss = _NeuronHaltingLifecycle.finalize(
+        _, reduced_loss = NeuronHaltingLifecycle.finalize(
             model,
             state,
             torch.zeros(2, 1, dtype=torch.float64),
@@ -320,7 +320,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
         model = _HaltingModelStub(ponder_loss=ponder_loss)
         state = SimpleNamespace(advanced_mask=torch.tensor([True, False]))
 
-        _, reduced_loss = _NeuronHaltingLifecycle.finalize(
+        _, reduced_loss = NeuronHaltingLifecycle.finalize(
             model,
             state,
             torch.zeros(2, 1, dtype=torch.float64),
@@ -345,7 +345,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             advanced_mask=torch.tensor([True, True, False]),
         )
 
-        _, reduced_loss = _NeuronHaltingLifecycle.finalize(
+        _, reduced_loss = NeuronHaltingLifecycle.finalize(
             model,
             state,
             torch.zeros(3, 1, dtype=torch.float64),
@@ -383,7 +383,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
                 model = _HaltingModelStub(ponder_loss=torch.tensor([1.0, 3.0]))
 
                 with self.assertRaisesRegex(ValueError, message):
-                    _NeuronHaltingLifecycle.finalize(
+                    NeuronHaltingLifecycle.finalize(
                         model,
                         state,
                         torch.zeros(2, 1),
@@ -391,7 +391,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
                     )
 
     def test_absent_halting_state_marks_no_rows_halted(self) -> None:
-        halt_mask = _NeuronHaltingLifecycle.halt_mask_tensor(
+        halt_mask = NeuronHaltingLifecycle.halt_mask_tensor(
             None,
             batch_size=3,
             device=torch.device("cpu"),
@@ -402,7 +402,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
         torch.testing.assert_close(halt_mask, torch.tensor([False, False, False]))
 
     def test_absent_halting_state_inherits_requested_meta_device(self) -> None:
-        halt_mask = _NeuronHaltingLifecycle.halt_mask_tensor(
+        halt_mask = NeuronHaltingLifecycle.halt_mask_tensor(
             None,
             batch_size=3,
             device=torch.device("meta"),
@@ -433,7 +433,7 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             label="state",
         )
 
-        gathered = _NeuronHaltingLifecycle.gather_state_rows(
+        gathered = NeuronHaltingLifecycle.gather_state_rows(
             state,
             torch.tensor([2, 0, 2]),
         )

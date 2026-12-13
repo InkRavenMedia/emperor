@@ -6,6 +6,7 @@ from torch import nn
 from torch.func import functional_call
 
 from emperor.halting import HaltingHiddenStateModeOptions, HaltingUsageTrackerManager
+from emperor.layers import LayerState
 from emperor.neuron import (
     AxonsConfig,
     NeuronClusterConfig,
@@ -16,16 +17,17 @@ from emperor.neuron import (
     TerminalConnectionShapeOptions,
 )
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
+from emperor.neuron._cluster.routing.beam import top_beam_slots
 from emperor.neuron._cluster.routing.delegate import (
     ClusterRoutingDelegate,
 )
 from emperor.neuron._cluster.routing.state import (
+    NeuronClusterForwardContext,
     NeuronClusterRouteState,
     RouteStateDelegate,
-    _NeuronClusterForwardContext,
 )
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
-from emperor.neuron._monitoring.diagnostics import _NeuronDiagnostics
+from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
 from unit import test_neuron as neuron_test_fixtures
 from unit.test_neuron import (
     NeuronTestCase,
@@ -41,8 +43,8 @@ class _DifferentiableSelfRouteNeuron(nn.Module):
         self.scale = nn.Parameter(torch.tensor(scale, dtype=torch.float64))
         self.terminal = ScriptedTerminal([[1, 1, 1]])
 
-    def process_signal(self, input_tensor: torch.Tensor) -> torch.Tensor:
-        return input_tensor * self.scale
+    def process_signal_state(self, input_tensor: torch.Tensor) -> LayerState:
+        return LayerState(input_tensor * self.scale)
 
     def route_signal(
         self,
@@ -114,14 +116,13 @@ class TestNeuronRoutingLifecycleContracts(unittest.TestCase):
         hidden = torch.zeros(2, 4, dtype=torch.bfloat16)
         first = torch.tensor([[0.25, 0.75]], dtype=torch.float32, requires_grad=True)
         second = torch.tensor([[0.6, 0.4]], dtype=torch.float64, requires_grad=True)
-        coordinates = torch.zeros(1, 2, 3, dtype=torch.long)
         probabilities, collected_coordinates = state.ensure_route_buffers(
-            None, None, first, coordinates, hidden
+            None, None, first, hidden
         )
         self.assertEqual(probabilities.dtype, first.dtype)
         probabilities[0] = first[0]
         probabilities, collected_coordinates = state.ensure_route_buffers(
-            probabilities, collected_coordinates, second, coordinates, hidden
+            probabilities, collected_coordinates, second, hidden
         )
         probabilities, incoming = state.promote_floating_values(probabilities, second)
         probabilities[1] = incoming[0]
@@ -134,13 +135,8 @@ class TestNeuronRoutingLifecycleContracts(unittest.TestCase):
         torch.testing.assert_close(second.grad, torch.ones_like(second))
 
     def test_beam_slot_padding_is_inactive_and_has_zero_probability(self) -> None:
-        routing = self.routing_delegate(SimpleNamespace(beam_width=3))
-        beam_routes = routing._ClusterRoutingDelegate__beam_routes
-
-        path_probabilities, branch_indices = (
-            beam_routes._BeamRoutingDelegate__top_beam_slots(
-                torch.tensor([[0.2, -0.4]], dtype=torch.float64)
-            )
+        path_probabilities, branch_indices = top_beam_slots(
+            torch.tensor([[0.2, -0.4]], dtype=torch.float64), beam_width=3
         )
 
         torch.testing.assert_close(
@@ -180,7 +176,7 @@ class TestNeuronRoutingLifecycleContracts(unittest.TestCase):
         finalized = harness._BeamRoutingDelegate__run_beam_route_step(
             route_state,
             torch.tensor([True, False]),
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
 
         self.assertIs(finalized.hidden, route_state.hidden)
@@ -222,7 +218,7 @@ class TestNeuronRoutingLifecycleContracts(unittest.TestCase):
         finalized = harness._ClusterRoutingDelegate__run_recurrent_route_step(
             route_state,
             torch.tensor([True, False]),
-            _NeuronClusterForwardContext(),
+            NeuronClusterForwardContext(),
         )
 
         torch.testing.assert_close(finalized.hidden, hidden)
@@ -1052,46 +1048,21 @@ class TestNeuronRecurrentGradientContract(NeuronTestCase):
             torch.tensor([0.5, 0.5, 0.0], dtype=torch.float64),
         )
 
-    def test_forward_only_neuron_compatibility_routes_and_processes_signal(
-        self,
-    ) -> None:
-        class ForwardOnlyNeuron(nn.Module):
-            def __init__(self) -> None:
-                super().__init__()
-                self.forward_call_count = 0
-
-            def forward(self, input_tensor):
-                self.forward_call_count += 1
-                batch_size = input_tensor.shape[0]
-                coordinates = torch.tensor(
-                    [1, 1, 1],
-                    dtype=torch.long,
-                    device=input_tensor.device,
-                ).expand(batch_size, 1, 3)
-                return (
-                    input_tensor + 1,
-                    input_tensor.new_ones((batch_size, 1)),
-                    coordinates,
-                    input_tensor.new_tensor(0.5),
-                )
-
+    def test_forward_only_neuron_is_never_used_for_split_processing(self) -> None:
         cluster = NeuronClusterConfig(
             x_axis_total_neurons=1,
             y_axis_total_neurons=1,
             z_axis_total_neurons=1,
             max_steps=1,
-            growth_threshold=None,
             neuron_config=self.full_sampler_neuron_config(),
         ).build()
-        cluster.entry_sampler = ScriptedSampler(indices=[0], probabilities=[1.0])
-        neuron = ForwardOnlyNeuron()
+        calls = []
+        neuron = nn.Identity()
+        neuron.register_forward_pre_hook(lambda *_: calls.append(1))
         cluster.cluster = nn.ModuleDict({"neuron_1_1_1": neuron})
-
-        output, auxiliary_loss = cluster(torch.zeros(2, self.input_dim))
-
-        torch.testing.assert_close(output, torch.full_like(output, 2.0))
-        torch.testing.assert_close(auxiliary_loss, torch.tensor(0.5))
-        self.assertEqual(neuron.forward_call_count, 3)
+        with self.assertRaisesRegex(AttributeError, "process_signal_state"):
+            cluster(torch.zeros(2, self.input_dim))
+        self.assertEqual(calls, [])
 
     def test_completed_warmup_uses_full_processed_output(self) -> None:
         class WarmNeuron(nn.Module):
@@ -1103,8 +1074,8 @@ class TestNeuronRecurrentGradientContract(NeuronTestCase):
                 )
 
             @staticmethod
-            def process_signal(input_tensor):
-                return input_tensor + 2
+            def process_signal_state(input_tensor):
+                return LayerState(input_tensor + 2)
 
         cluster = NeuronClusterConfig(
             x_axis_total_neurons=1,
@@ -1545,9 +1516,9 @@ class TestNeuronMonitoringNumerics(unittest.TestCase):
             steps=[step],
         )
 
-        route_metrics = _NeuronDiagnostics.calculate_route(trace)
+        route_metrics = NeuronDiagnostics.calculate_route(trace)
 
-        self.assertIsNone(_NeuronDiagnostics.calculate_entry_routing(trace))
+        self.assertIsNone(NeuronDiagnostics.calculate_entry_routing(trace))
         torch.testing.assert_close(route_metrics.route_depth, torch.zeros(2))
         torch.testing.assert_close(route_metrics.escape_fraction, torch.zeros(()))
         torch.testing.assert_close(route_metrics.valid_fraction, torch.zeros(()))
@@ -1579,7 +1550,7 @@ class TestNeuronMonitoringNumerics(unittest.TestCase):
             entry_active_mask=torch.ones(2, dtype=torch.bool),
         )
 
-        metrics = _NeuronDiagnostics.calculate_entry_routing(trace)
+        metrics = NeuronDiagnostics.calculate_entry_routing(trace)
 
         self.assertIsNotNone(metrics)
         self.assertTrue(torch.isfinite(metrics.mean_entropy))

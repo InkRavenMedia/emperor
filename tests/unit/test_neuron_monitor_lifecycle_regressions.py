@@ -114,12 +114,12 @@ class TestNeuronMonitorStepCadence(unittest.TestCase):
             with (
                 patch(
                     "emperor.neuron._monitoring.callback."
-                    "_NeuronDiagnostics.calculate_route",
+                    "NeuronDiagnostics.calculate_route",
                     return_value=None,
                 ),
                 patch(
                     "emperor.neuron._monitoring.callback."
-                    "_NeuronDiagnostics.calculate_entry_routing",
+                    "NeuronDiagnostics.calculate_entry_routing",
                     return_value=None,
                 ),
                 patch.object(

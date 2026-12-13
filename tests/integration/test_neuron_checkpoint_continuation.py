@@ -300,12 +300,12 @@ class NeuronCheckpointContinuationIntegrationTests(NeuronTestCase):
             for parameter in module.cluster.cluster["neuron_2_1_1"].parameters()
         }
         self.assertEqual(callback._ddp_registered_param_ids, original_registered_ids)
-        self.assertTrue(child_ids.issubset(callback._post_wrap_param_ids))
+        self.assertTrue(child_ids.issubset(callback.membership.post_wrap_parameter_ids))
         with self.assertRaisesRegex(RuntimeError, "partial Neuron optimizer"):
             callback.on_train_start(trainer, module)
         optimizer.load_state_dict(saved_states[0])
         callback.on_train_start(trainer, module)
-        self.assertTrue(child_ids.issubset(callback._post_wrap_param_ids))
+        self.assertTrue(child_ids.issubset(callback.membership.post_wrap_parameter_ids))
 
     def test_reused_trainer_binds_checkpoint_to_current_optimizer_generation(
         self,

@@ -28,7 +28,7 @@ class _DynamicCluster(nn.Module):
         self.cluster = nn.ModuleDict(
             {f"neuron_{index}_0_0": _RoleNeuron() for index in range(neuron_count)}
         )
-        self._checkpoint_removed_parameter_ids: set[int] = set()
+        self.checkpoint_removed_parameter_ids: set[int] = set()
 
     def grow(self) -> _RoleNeuron:
         neuron = _RoleNeuron()
@@ -95,7 +95,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         callback.on_fit_start(trainer, module)
         before_ids = _optimizer_parameter_ids(optimizer)
         before_synced = {
-            key: set(value) for key, value in callback._synced_param_ids.items()
+            key: set(value) for key, value in callback.membership.parameter_ids.items()
         }
         cluster.grow()
         source_optimizer = torch.optim.SGD(module.parameters(), lr=0.03)
@@ -110,7 +110,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "scheduler counts differ"):
             callback.on_load_checkpoint(trainer, module, checkpoint)
         self.assertEqual(_optimizer_parameter_ids(optimizer), before_ids)
-        self.assertEqual(callback._synced_param_ids, before_synced)
+        self.assertEqual(callback.membership.parameter_ids, before_synced)
         self.assertFalse(callback._optimizer_load_hook_handles)
         checkpoint["lr_schedulers"] = [scheduler.state_dict()]
         callback.on_load_checkpoint(trainer, module, checkpoint)
@@ -135,12 +135,16 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         self.assertNotIn(id(neuron.terminal.weight), callback._ddp_registered_param_ids)
         neuron.terminal.weight.requires_grad_(True)
         callback.on_before_backward(trainer, module, None)
-        self.assertIn(id(neuron.terminal.weight), callback._post_wrap_param_ids)
+        self.assertIn(
+            id(neuron.terminal.weight), callback.membership.post_wrap_parameter_ids
+        )
         del cluster.cluster["neuron_0_0_0"]
         callback.sync_optimizers(trainer, module)
         cluster.cluster["neuron_0_0_0"] = neuron
         callback.sync_optimizers(trainer, module)
-        self.assertNotIn(id(neuron.nucleus.weight), callback._post_wrap_param_ids)
+        self.assertNotIn(
+            id(neuron.nucleus.weight), callback.membership.post_wrap_parameter_ids
+        )
 
     def test_replacement_preserves_subset_ownership_through_aliases(self) -> None:
         cluster = _DynamicCluster()
@@ -264,7 +268,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
             self.assertIs(optimizer.param_groups[index]["params"][0], parameter)
             self.assertEqual(optimizer.param_groups[index]["param_names"], [name])
             self.assertNotIn(parameter, optimizer.state)
-            self.assertIn(id(parameter), callback._post_wrap_param_ids)
+            self.assertIn(id(parameter), callback.membership.post_wrap_parameter_ids)
         self.assertTrue(
             all(parameter not in optimizer.state for parameter in old_parameters)
         )
@@ -309,7 +313,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         loss.backward()
         self.assertGreater(float(child_parameter.grad.norm()), 0.0)
         self.assertIn(id(child_parameter), _optimizer_parameter_ids(optimizer))
-        self.assertIn(id(child_parameter), callback._post_wrap_param_ids)
+        self.assertIn(id(child_parameter), callback.membership.post_wrap_parameter_ids)
         expected = child_parameter.detach() - 0.01 * child_parameter.grad
         optimizer.step()
         torch.testing.assert_close(child_parameter, expected)
@@ -401,7 +405,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
                 self.assertEqual(
                     _optimizer_parameter_ids(optimizer), {id(p) for p in parameters}
                 )
-                self.assertFalse(callback._post_wrap_param_ids)
+                self.assertFalse(callback.membership.post_wrap_parameter_ids)
 
     def test_scheduler_preflights_precede_all_pruning_mutations(self) -> None:
         for fail_second_preflight in (False, True):
@@ -535,7 +539,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         for parameter in removed_parameters:
             optimizer.state[parameter] = {"sentinel": torch.zeros_like(parameter)}
 
-        cluster._checkpoint_removed_parameter_ids.update(removed_parameter_ids)
+        cluster.checkpoint_removed_parameter_ids.update(removed_parameter_ids)
         del cluster.cluster["neuron_1_0_0"]
         callback = _callback_for(cluster)
         callback.sync_optimizers(trainer, module)
@@ -550,7 +554,7 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
             )
         )
         self.assertIs(optimizer.state[retained_parameter], retained_state)
-        self.assertFalse(cluster._checkpoint_removed_parameter_ids)
+        self.assertFalse(cluster.checkpoint_removed_parameter_ids)
 
     def test_late_group_validation_failure_rolls_back_and_can_retry(self) -> None:
         cluster = _DynamicCluster()

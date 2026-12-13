@@ -596,7 +596,7 @@ class TestNeuronCompositionValidation(NeuronTestCase):
         cluster.register_parameter("integer_marker", integer_marker)
         cluster.double()
 
-        new_neuron = cluster._initialize_neuron(1, 1, 1)
+        new_neuron = cluster.initialize_neuron(1, 1, 1)
 
         self.assertEqual(cluster.integer_marker.dtype, torch.int64)
         self.assertEqual(

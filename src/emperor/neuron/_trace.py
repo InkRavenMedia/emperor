@@ -13,6 +13,28 @@ class NeuronClusterTraceStep:
     halt_mask: Tensor
     active_mask: Tensor
 
+    @classmethod
+    def capture(
+        cls,
+        probabilities: Tensor,
+        selected_coordinates: Tensor,
+        valid_mask: Tensor,
+        escape_mask: Tensor,
+        chosen_branch_indices: Tensor,
+        halt_mask: Tensor,
+        active_mask: Tensor,
+    ) -> "NeuronClusterTraceStep":
+        """Own a detached copy of each field, including masks saved for backward."""
+        return cls(
+            probabilities.detach().clone(),
+            selected_coordinates.detach().clone(),
+            valid_mask.detach().clone(),
+            escape_mask.detach().clone(),
+            chosen_branch_indices.detach().clone(),
+            halt_mask.detach().clone(),
+            active_mask.detach().clone(),
+        )
+
 
 @dataclass
 class NeuronClusterTrace:
@@ -25,4 +47,6 @@ class NeuronClusterTrace:
     entry_chosen_branch_indices: Tensor
     entry_halt_mask: Tensor
     entry_active_mask: Tensor
-    steps: list[NeuronClusterTraceStep] = field(default_factory=list)
+    steps: list[NeuronClusterTraceStep] = field(
+        default_factory=list[NeuronClusterTraceStep]
+    )

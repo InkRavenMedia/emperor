@@ -1,12 +1,9 @@
-from typing import TYPE_CHECKING
-
+import torch
 from torch import Tensor
 
 from emperor.neuron._axons.validation import AxonsValidator
+from emperor.neuron._config import AxonsConfig
 from emperor.nn import Module
-
-if TYPE_CHECKING:
-    from emperor.neuron._config import AxonsConfig
 
 
 class Axons(Module):
@@ -14,12 +11,12 @@ class Axons(Module):
 
     def __init__(
         self,
-        cfg: "AxonsConfig",
-        overrides: "AxonsConfig | None" = None,
-    ):
+        cfg: AxonsConfig,
+        overrides: AxonsConfig | None = None,
+    ) -> None:
         super().__init__()
-        axons_config = getattr(cfg, "axons_config", cfg)
-        self.cfg: AxonsConfig = self._override_config(axons_config, overrides)
+        self.VALIDATOR.validate_config_types(cfg, overrides, AxonsConfig)
+        self.cfg: AxonsConfig = self._override_config(cfg, overrides)
         self.memory_config = self.cfg.memory_config
         self.VALIDATOR.validate(self)
         self.memory_model = self.__maybe_build_memory_model()
@@ -44,7 +41,12 @@ class Axons(Module):
             return hidden
         if padding_mask is None:
             return self(hidden.flatten(0, 1)).reshape_as(hidden)
-        valid = ~padding_mask.bool()
+        excluded = (
+            padding_mask
+            if padding_mask.dtype == torch.bool
+            else padding_mask.isneginf()
+        )
+        valid = ~excluded
         if not valid.any():
             return hidden
         output = hidden.clone()
