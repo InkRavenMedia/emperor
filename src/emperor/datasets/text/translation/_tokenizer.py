@@ -1,16 +1,26 @@
+from __future__ import annotations
+
 import json
 import os
 import tempfile
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tokenizers import Tokenizer
+if TYPE_CHECKING:
+    from emperor.datasets.text._wordpiece import (
+        Normalizer,
+        PreTokenizer,
+        WordPieceTokenizer,
+    )
+
 from tokenizers.decoders import WordPiece as WordPieceDecoder
 from tokenizers.models import WordPiece
 from tokenizers.normalizers import BertNormalizer
 from tokenizers.pre_tokenizers import BertPreTokenizer
 
+from emperor.datasets.text._wordpiece import Tokenizer
 from emperor.datasets.text.translation._manifest import (
     FILES,
     MAX_SUBWORD_LENGTH,
@@ -18,10 +28,16 @@ from emperor.datasets.text.translation._manifest import (
     SPECIAL_TOKENS,
     UNK_TOKEN,
     VOCAB_SIZE,
+    Multi30kFile,
 )
 
 
-class _TokenizerSupport:
+class TokenizerSupport:
+    cache_dir: Path
+    corpus_dir: Path
+    tokenizer_path: Path
+    tokenizer_manifest_path: Path
+
     def _prepare_tokenizer(self) -> None:
         expected_manifest = self._tokenizer_manifest()
         if self._cached_tokenizer_is_valid(expected_manifest):
@@ -33,7 +49,7 @@ class _TokenizerSupport:
             expected_manifest,
         )
 
-    def _cached_tokenizer_is_valid(self, expected_manifest: dict) -> bool:
+    def _cached_tokenizer_is_valid(self, expected_manifest: dict[str, object]) -> bool:
         if (
             not self.tokenizer_path.is_file()
             or not self.tokenizer_manifest_path.is_file()
@@ -59,7 +75,7 @@ class _TokenizerSupport:
             )
         )
 
-    def _tokenizer_manifest(self) -> dict:
+    def _tokenizer_manifest(self) -> dict[str, object]:
         return {
             "source_commit": SOURCE_COMMIT,
             "source_files": {
@@ -84,7 +100,7 @@ class _TokenizerSupport:
         }
 
     @property
-    def _files(self):
+    def _files(self) -> tuple[Multi30kFile, ...]:
         return FILES
 
     def _training_text(self) -> Iterator[str]:
@@ -102,7 +118,7 @@ class _TokenizerSupport:
             for handle in handles:
                 handle.close()
 
-    def _train_tokenizer(self) -> Tokenizer:
+    def _train_tokenizer(self) -> WordPieceTokenizer:
         normalizer = BertNormalizer(
             clean_text=True,
             handle_chinese_chars=True,
@@ -137,8 +153,8 @@ class _TokenizerSupport:
 
     def _deterministic_wordpiece_vocabulary(
         self,
-        normalizer: BertNormalizer,
-        pre_tokenizer: BertPreTokenizer,
+        normalizer: Normalizer,
+        pre_tokenizer: PreTokenizer,
     ) -> dict[str, int]:
         word_counts: Counter[str] = Counter()
         for text in self._training_text():
@@ -166,7 +182,7 @@ class _TokenizerSupport:
             observed_characters
             | {f"##{character}" for character in observed_characters}
         )
-        vocabulary_tokens = list(SPECIAL_TOKENS)
+        vocabulary_tokens: list[str] = list(SPECIAL_TOKENS)
         vocabulary_tokens.extend(
             token for token in required_pieces if token not in SPECIAL_TOKENS
         )
@@ -186,12 +202,12 @@ class _TokenizerSupport:
             ),
         )
         for token in ranked_candidates:
+            if len(vocabulary_tokens) == VOCAB_SIZE:
+                break
             if token in selected:
                 continue
             vocabulary_tokens.append(token)
             selected.add(token)
-            if len(vocabulary_tokens) == VOCAB_SIZE:
-                break
 
         unused_index = 0
         while len(vocabulary_tokens) < VOCAB_SIZE:
@@ -204,7 +220,7 @@ class _TokenizerSupport:
 
         return {token: index for index, token in enumerate(vocabulary_tokens)}
 
-    def _write_tokenizer_atomically(self, tokenizer: Tokenizer) -> None:
+    def _write_tokenizer_atomically(self, tokenizer: WordPieceTokenizer) -> None:
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=".tokenizer.", suffix=".json.tmp", dir=self.cache_dir
         )
@@ -216,7 +232,7 @@ class _TokenizerSupport:
         finally:
             temporary_path.unlink(missing_ok=True)
 
-    def _write_json_atomically(self, path: Path, payload: dict) -> None:
+    def _write_json_atomically(self, path: Path, payload: dict[str, object]) -> None:
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{path.stem}.", suffix=".json.tmp", dir=path.parent
         )

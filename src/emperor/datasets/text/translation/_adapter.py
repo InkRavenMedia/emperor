@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import torch
-from tokenizers import Tokenizer
+
+if TYPE_CHECKING:
+    from emperor.datasets.text._wordpiece import WordPieceTokenizer
 
 from emperor.datasets._base import DataModule
+from emperor.datasets._loading import standard_loader
+from emperor.datasets.text._wordpiece import Tokenizer
 from emperor.datasets.text.translation._download import (
     DownloadFunction,
-    _download_file,
-    _DownloadSupport,
-    _exclusive_file_lock,
+    DownloadSupport,
+    download_file,
+    exclusive_file_lock,
 )
 from emperor.datasets.text.translation._manifest import (
     BOS_ID,
@@ -23,15 +28,16 @@ from emperor.datasets.text.translation._manifest import (
     UNK_ID,
     UNK_TOKEN,
     VOCAB_SIZE,
+    Multi30kFile,
 )
-from emperor.datasets.text.translation._tokenizer import _TokenizerSupport
+from emperor.datasets.text.translation._tokenizer import TokenizerSupport
 
 
-class _TranslationDataset(torch.utils.data.Dataset):
+class _TranslationDataset(torch.utils.data.Dataset[tuple[torch.Tensor, torch.Tensor]]):
     def __init__(
         self,
         pairs: Sequence[tuple[str, str]],
-        tokenizer: Tokenizer,
+        tokenizer: WordPieceTokenizer,
         source_sequence_length: int,
         target_sequence_length: int,
     ) -> None:
@@ -57,7 +63,7 @@ class _TranslationDataset(torch.utils.data.Dataset):
         return torch.tensor(token_ids, dtype=torch.long)
 
 
-class _Multi30k(_DownloadSupport, _TokenizerSupport, DataModule):
+class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
     """Pinned, shared-vocabulary Multi30k translation data module."""
 
     _SUPPORTED_STAGES = frozenset({"fit", "validate", "test"})
@@ -125,41 +131,47 @@ class _Multi30k(_DownloadSupport, _TokenizerSupport, DataModule):
         )
         self.language_pair = tuple(requested_pair)
         self.seed = None if seed is None else int(seed)
-        self._downloader = downloader or _download_file
+        self._downloader = downloader or download_file
         self.cache_dir = Path(self.root) / "multi30k" / SOURCE_COMMIT
         self.archive_dir = self.cache_dir / "archives"
         self.corpus_dir = self.cache_dir / "corpus"
         self.tokenizer_path = self.cache_dir / "tokenizer.json"
         self.tokenizer_manifest_path = self.cache_dir / "tokenizer.manifest.json"
-        self.tokenizer: Tokenizer | None = None
+        self.tokenizer: WordPieceTokenizer | None = None
         self.train = None
         self.val = None
         self.test = None
 
     @property
-    def _files(self):
+    def _files(self) -> tuple[Multi30kFile, ...]:
         return type(self).files
 
     def prepare_data(self) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.cache_dir / ".prepare.lock"
-        with _exclusive_file_lock(lock_path):
+        with exclusive_file_lock(lock_path):
             for file_spec in self._files:
                 self._prepare_file(file_spec)
             self._prepare_tokenizer()
 
     def setup(self, stage: str | None = None) -> None:
+        if stage == "predict":
+            stage = "test"
+        if stage is not None and stage not in self._supported_stages():
+            raise ValueError(f"Unsupported Multi30k setup stage: {stage!r}")
         self.prepare_data()
         self.tokenizer = Tokenizer.from_file(str(self.tokenizer_path))
-        if stage in (None, "fit"):
-            self.train = self._dataset_for_split("train")
-            self.val = self._dataset_for_split("val")
-        elif stage == "validate":
-            self.val = self._dataset_for_split("val")
-        elif stage in ("test", "predict"):
-            self.test = self._dataset_for_split("test")
-        else:
-            raise ValueError(f"Unsupported Multi30k setup stage: {stage!r}")
+        super().setup(stage)
+
+    def _setup_fit(self) -> None:
+        self.train = self._dataset_for_split("train")
+        self._setup_validate()
+
+    def _setup_validate(self) -> None:
+        self.val = self._dataset_for_split("val")
+
+    def _setup_test(self) -> None:
+        self.test = self._dataset_for_split("test")
 
     def _dataset_for_split(self, split: str) -> _TranslationDataset:
         if self.tokenizer is None:
@@ -190,28 +202,25 @@ class _Multi30k(_DownloadSupport, _TokenizerSupport, DataModule):
     def _split_filename(self, split: str) -> str:
         return "test_2016_flickr" if split == "test" else split
 
-    def _loader(self, dataset, *, shuffle: bool) -> torch.utils.data.DataLoader:
+    def _loader(
+        self, dataset: _TranslationDataset | None, *, train: bool
+    ) -> torch.utils.data.DataLoader[object]:
         if dataset is None:
             raise RuntimeError("Call setup() before requesting a Multi30k data loader")
-        generator = (
-            torch.Generator().manual_seed(self.seed)
-            if shuffle and self.seed is not None
-            else None
-        )
-        return torch.utils.data.DataLoader(
+        return standard_loader(
             dataset,
             batch_size=self.batch_size,
-            shuffle=shuffle,
             num_workers=self.num_workers,
+            train=train,
+            seed=self.seed,
             drop_last=False,
-            generator=generator,
         )
 
-    def get_dataloader(self, train: bool):
-        return self._loader(self.train if train else self.val, shuffle=train)
+    def get_dataloader(self, train: bool) -> torch.utils.data.DataLoader[object]:
+        return self._loader(self.train if train else self.val, train=train)
 
-    def _get_test_dataloader(self):
-        return self._loader(self.test, shuffle=False)
+    def _get_test_dataloader(self) -> torch.utils.data.DataLoader[object]:
+        return self._loader(self.test, train=False)
 
     def decode_ids(self, token_ids: Sequence[int] | torch.Tensor) -> str:
         if self.tokenizer is None:
@@ -227,7 +236,7 @@ class _Multi30k(_DownloadSupport, _TokenizerSupport, DataModule):
     ) -> list[str]:
         return [self.decode_ids(token_ids) for token_ids in batch_token_ids]
 
-    def _text_labels(self, indices) -> list[str]:
+    def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:
         if self.tokenizer is None:
             self.tokenizer = Tokenizer.from_file(str(self.tokenizer_path))
         return [

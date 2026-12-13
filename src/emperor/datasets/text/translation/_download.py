@@ -4,7 +4,7 @@ import os
 import shutil
 import tempfile
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,11 +16,11 @@ DownloadFunction = Callable[[str, Path], object]
 
 
 @contextmanager
-def _exclusive_file_lock(
+def exclusive_file_lock(
     path: str | Path,
     *,
     timeout: float = -1,
-) -> Iterator[Path]:
+) -> Generator[Path, None, None]:
     lock_path = Path(path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = FileLock(str(lock_path), timeout=timeout)
@@ -36,7 +36,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _download_file(url: str, destination: Path) -> None:
+def download_file(url: str, destination: Path) -> None:
     """Download *url* to *destination* without importing TorchText."""
 
     request = urllib.request.Request(url, headers={"User-Agent": "emperor/0.1"})
@@ -44,7 +44,11 @@ def _download_file(url: str, destination: Path) -> None:
         shutil.copyfileobj(response, output)
 
 
-class _DownloadSupport:
+class DownloadSupport:
+    archive_dir: Path
+    corpus_dir: Path
+    _downloader: DownloadFunction
+
     def _prepare_file(self, file_spec: Multi30kFile) -> None:
         self.archive_dir.mkdir(parents=True, exist_ok=True)
         self.corpus_dir.mkdir(parents=True, exist_ok=True)
