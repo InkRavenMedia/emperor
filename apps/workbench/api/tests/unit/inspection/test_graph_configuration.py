@@ -480,7 +480,9 @@ class InspectionGraphConfigurationTests(unittest.TestCase):
     def test_graph_serializer_reports_expert_metadata(self) -> None:
         result = inspect_model("experts/linear", "baseline")
         expert_model = next(
-            node for node in result["nodes"] if node["typeName"] == "MixtureOfExperts"
+            node
+            for node in result["nodes"]
+            if node["typeName"] == "SparseTopKMixtureOfExperts"
         )
         expert_stack_model = next(
             node
@@ -499,6 +501,33 @@ class InspectionGraphConfigurationTests(unittest.TestCase):
                     experts_linear_config.NUM_EXPERTS,
                 )
                 self.assertEqual(node["details"]["routingMode"], "LAYER")
+
+    def test_graph_serializer_distinguishes_dense_and_soft_experts(self) -> None:
+        for type_name in ("DenseMixtureOfExperts", "SoftMixtureOfExperts"):
+            with self.subTest(type_name=type_name):
+                result = inspect_model(
+                    "experts/linear",
+                    "baseline",
+                    overrides={"expert_option": type_name + "Config"},
+                )
+                for expected in (type_name, "MixtureOfExpertsModel"):
+                    node = next(n for n in result["nodes"] if n["typeName"] == expected)
+                    details = node["details"]
+                    self.assertEqual(
+                        details["numExperts"], experts_linear_config.NUM_EXPERTS
+                    )
+                    if type_name == "SoftMixtureOfExperts":
+                        self.assertEqual(
+                            details["slotsPerExpert"],
+                            experts_linear_config.SLOTS_PER_EXPERT,
+                        )
+                        self.assertNotIn("topK", details)
+                        self.assertNotIn("routingMode", details)
+                    else:
+                        self.assertEqual(
+                            details["topK"], experts_linear_config.NUM_EXPERTS
+                        )
+                        self.assertEqual(details["routingMode"], "LAYER")
 
 
 if __name__ == "__main__":

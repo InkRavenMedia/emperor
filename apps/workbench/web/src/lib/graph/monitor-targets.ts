@@ -5,7 +5,9 @@ const MONITOR_TARGET_TYPES = {
   attention: new Set([
     "SelfAttention",
     "IndependentAttention",
-    "MixtureOfAttentionHeads",
+    "MixerAttention",
+    "SparseTopKAttention",
+    "SoftMixtureAttention",
   ]),
   "layer-controller": new Set(["Layer"]),
   parametric: new Set(["ParametricLayer"]),

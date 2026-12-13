@@ -135,14 +135,39 @@ def _first_detail_value(module: GraphModule, attr_paths: tuple[str, ...]) -> Any
 class _ExpertDetailsAdapter:
     def apply(self, context: _SemanticDetailContext) -> None:
         for detail_key, attr_paths in (
-            ("topK", ("top_k", "sampler_config.top_k", "cfg.top_k")),
+            (
+                "topK",
+                (
+                    "top_k",
+                    "sampler_config.top_k",
+                    "cfg.top_k",
+                    "expert_config.routing_width",
+                ),
+            ),
             (
                 "numExperts",
-                ("num_experts", "sampler_config.num_experts", "cfg.num_experts"),
+                (
+                    "num_experts",
+                    "sampler_config.num_experts",
+                    "cfg.num_experts",
+                    "expert_config.num_experts",
+                ),
             ),
             (
                 "routingMode",
-                ("routing_initialization_mode", "cfg.routing_initialization_mode"),
+                (
+                    "routing_initialization_mode",
+                    "cfg.routing_initialization_mode",
+                    "expert_config.routing_initialization_mode",
+                ),
+            ),
+            (
+                "slotsPerExpert",
+                (
+                    "slots_per_expert",
+                    "cfg.slots_per_expert",
+                    "expert_config.slots_per_expert",
+                ),
             ),
         ):
             value = _first_detail_value(context.module, attr_paths)
