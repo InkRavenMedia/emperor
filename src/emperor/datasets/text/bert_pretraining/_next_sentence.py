@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from emperor.datasets.text.bert_pretraining._tokenizer import (
-    _normalise_text_units,
+    normalise_text_units,
 )
 
 
@@ -24,12 +24,12 @@ def build_bert_next_sentence_pairs(
     if random_next_probability < 0.0 or random_next_probability > 1.0:
         raise ValueError("random_next_probability must be between 0.0 and 1.0.")
 
-    units = list(_normalise_text_units(text_units))
+    units = list(normalise_text_units(text_units))
     if len(units) < 2:
         return []
 
     rng = rng or random.Random()
-    pairs = []
+    pairs: list[BertNextSentencePair] = []
     for sentence_a_index in range(len(units) - 1):
         sentence_b_index, next_sentence_label = sample_next_sentence(
             len(units), sentence_a_index, True, random_next_probability, rng
@@ -61,7 +61,7 @@ def sample_next_sentence(
         negative_count == 0 or rng.random() >= random_next_probability
     ):
         return anchor + 1, 0
-    # Sampling the ordered complement preserves the legacy seeded choices.
+    # Sampling the ordered complement keeps seeded choices stable.
     negative = rng.randrange(negative_count)
     if negative >= anchor:
         negative += excluded_count

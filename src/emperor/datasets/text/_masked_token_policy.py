@@ -1,10 +1,11 @@
 import torch
 from torch import Tensor
+from torch.utils.data import get_worker_info
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
 
 
-class _MaskedTokenPolicy:
+class MaskedTokenPolicy:
     def __init__(
         self,
         special_token_ids: BertSpecialTokenIds,
@@ -44,12 +45,15 @@ class _MaskedTokenPolicy:
         labels = token_ids.clone()
         attention_mask = (token_ids != self.special_token_ids.pad).long()
 
-        masked_indices = self._sample_masked_indices(token_ids)
+        # DataLoader seeds each worker. A copied stage generator would replay
+        # the same masks independently in every worker.
+        generator = self.generator if get_worker_info() is None else None
+        masked_indices = self._sample_masked_indices(token_ids, generator)
         labels[~masked_indices] = self.ignore_index
 
         replacement_sample = torch.rand(
             input_ids.shape,
-            generator=self.generator,
+            generator=generator,
             device=input_ids.device,
         )
         mask_replacement = masked_indices & (
@@ -69,7 +73,7 @@ class _MaskedTokenPolicy:
             random_indices = torch.randint(
                 random_token_ids.numel(),
                 input_ids.shape,
-                generator=self.generator,
+                generator=generator,
                 device=input_ids.device,
             )
             random_tokens = random_token_ids[random_indices]
@@ -77,15 +81,18 @@ class _MaskedTokenPolicy:
 
         return input_ids, labels, attention_mask
 
-    def _sample_masked_indices(self, token_ids: Tensor) -> Tensor:
+    def _sample_masked_indices(
+        self, token_ids: Tensor, generator: torch.Generator | None
+    ) -> Tensor:
         probability_matrix = torch.full(
             token_ids.shape,
             self.mlm_probability,
+            dtype=torch.float32,
             device=token_ids.device,
         )
         masked_indices = torch.bernoulli(
             probability_matrix,
-            generator=self.generator,
+            generator=generator,
         ).bool()
         masked_indices &= self._eligible_mask(token_ids)
 
@@ -95,10 +102,10 @@ class _MaskedTokenPolicy:
                 selected_position = torch.randint(
                     candidate_positions.size(0),
                     (1,),
-                    generator=self.generator,
+                    generator=generator,
                     device=token_ids.device,
                 )
-                row, column = candidate_positions[selected_position.item()]
+                row, column = candidate_positions[int(selected_position)]
                 masked_indices[row, column] = True
 
         return masked_indices
@@ -121,7 +128,7 @@ class _MaskedTokenPolicy:
             "random_replace_probability": random_replace_probability,
         }
         for name, probability in probabilities.items():
-            if probability < 0.0 or probability > 1.0:
+            if not 0.0 <= probability <= 1.0:
                 raise ValueError(f"{name} must be between 0.0 and 1.0.")
         if mask_replace_probability + random_replace_probability > 1.0:
             raise ValueError(

@@ -17,7 +17,11 @@ from emperor.datasets.image.classification import (
     MixedImagePretrainingExtended,
     mixed_image_class_targets,
 )
-from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
+from emperor.datasets.text.bert_pretraining import (
+    BertMaskedWordBatch,
+    PennTreebankBertPretraining,
+    WikiText2BertPretraining,
+)
 from emperor.datasets.text.language_modeling import (
     OpenWebText,
     PennTreebank,
@@ -79,7 +83,20 @@ class DatasetMetadataContractTests(unittest.TestCase):
                         self.assertIsNone(dataset.seed)
                         dataset.prepare_data()
                         dataset.setup("fit")
-                        self.assertIsNone(dataset.train_dataloader().generator)
+                        generator = dataset.train_dataloader().generator
+                        if dataset_type in (
+                            PennTreebankBertPretraining,
+                            WikiText2BertPretraining,
+                        ):
+                            self.assertIsNotNone(generator)
+                            self.assertIs(
+                                generator, dataset.train_dataloader().generator
+                            )
+                            self.assertIsNot(
+                                generator, dataset.val_dataloader().generator
+                            )
+                        else:
+                            self.assertIsNone(generator)
 
     def test_every_declared_dataset_treats_zero_as_an_explicit_seed(self) -> None:
         for dataset_type in DATASET_TASKS:
@@ -266,7 +283,9 @@ class DatasetMetadataContractTests(unittest.TestCase):
             if isinstance(batch, BertMaskedWordBatch):
                 self.assertEqual(batch.attention_mask.shape, (BATCH_SIZE, 10))
                 self.assertTrue(batch.attention_mask[batch.prediction_mask].all())
-                self.assertEqual(batch.byte_lengths.numel(), int(batch.prediction_mask.sum()))
+                self.assertEqual(
+                    batch.byte_lengths.numel(), int(batch.prediction_mask.sum())
+                )
                 self.assertEqual(batch.next_sentence_labels.shape, (BATCH_SIZE,))
                 return
             (

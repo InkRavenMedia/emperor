@@ -1,21 +1,32 @@
 """Raw WikiText article windows cached as memory-mapped Arrow records."""
 
-import hashlib
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import torch
-from datasets import Dataset, Features, Sequence, Value
 
 from emperor.datasets._base import DataModule
-from emperor.datasets.text._wikitext103 import is_article_heading, load_raw_wikitext103
+from emperor.datasets.text._raw_wikitext import (
+    cached_rows,
+    is_article_heading,
+    raw_wikitext,
+    source_fingerprint,
+)
+
+if TYPE_CHECKING:
+    from emperor.datasets.text._raw_wikitext import CachedRows, RawText
 from emperor.transformer.hierarchical import (
     HierarchicalLanguageModelBatch,
     HierarchicalTextCodec,
 )
 
 
-def _articles(rows):
-    pieces = []
+def _articles(rows: Iterable[Mapping[str, str]]) -> Iterator[str]:
+    pieces: list[str] = []
     has_content = False
     for row in rows:
         text = row["text"]
@@ -29,7 +40,9 @@ def _articles(rows):
         yield "".join(pieces)
 
 
-def _windows(source, sequence_length, max_token_bytes):
+def _windows(
+    source: Iterable[Mapping[str, str]], sequence_length: int, max_token_bytes: int
+) -> Iterator[Mapping[str, object]]:
     codec = HierarchicalTextCodec(max_token_bytes)
     for article in _articles(source):
         yield from codec.training_windows(article, sequence_length)
@@ -45,14 +58,14 @@ class WikiText103Hierarchical(DataModule):
 
     def __init__(
         self,
-        batch_size=64,
-        sequence_length=35,
-        max_token_bytes=64,
-        root="data",
-        num_workers=4,
-        drop_last=False,
-        seed=None,
-    ):
+        batch_size: int = 64,
+        sequence_length: int = 35,
+        max_token_bytes: int = 64,
+        root: str = "data",
+        num_workers: int = 4,
+        drop_last: bool = False,
+        seed: int | None = None,
+    ) -> None:
         super().__init__(root=root, num_workers=num_workers)
         for name, value in (
             ("batch_size", batch_size),
@@ -67,47 +80,46 @@ class WikiText103Hierarchical(DataModule):
         self.drop_last = drop_last
         self.seed = seed
 
-    def _dataset(self, split):
-        return load_raw_wikitext103(split, self.root)
+    def _dataset(self, split: str) -> RawText:
+        return raw_wikitext("wikitext-103-raw-v1", split, self.root)
 
-    def prepare_data(self):
+    def prepare_data(self) -> None:
         for split in ("train", "validation", "test"):
             self._dataset(split)
 
-    def _build_split(self, split):
+    def _build_split(self, split: str) -> CachedRows[Mapping[str, object]]:
         source = self._dataset(split)
-        identity = f"hat-raw-v2:{split}:{source._fingerprint}:{self.sequence_length}:{self.max_token_bytes}"
-        fingerprint = hashlib.sha256(identity.encode()).hexdigest()
-        return Dataset.from_generator(
+        identity = f"hat-raw-v2:{split}:{source_fingerprint(source)}:{self.sequence_length}:{self.max_token_bytes}"
+        arrow = import_module("datasets")
+        return cached_rows(
             _windows,
-            gen_kwargs={
-                "source": source,
+            source=source,
+            options={
                 "sequence_length": self.sequence_length,
                 "max_token_bytes": self.max_token_bytes,
             },
-            features=Features(
-                {
-                    "context_texts": Sequence(Value("string")),
-                    "target_texts": Sequence(Value("string")),
-                    "bos_mask": Sequence(Value("bool")),
-                }
-            ),
-            fingerprint=fingerprint,
-            cache_dir=str(Path(self.root) / "hierarchical_windows"),
-            keep_in_memory=False,
+            schema={
+                "context_texts": arrow.Sequence(arrow.Value("string")),
+                "target_texts": arrow.Sequence(arrow.Value("string")),
+                "bos_mask": arrow.Sequence(arrow.Value("bool")),
+            },
+            identity=identity,
+            cache_dir=Path(self.root) / "hierarchical_windows",
         )
 
-    def _setup_fit(self):
+    def _setup_fit(self) -> None:
         self.train = self._build_split("train")
         self.val = self._build_split("validation")
 
-    def _setup_validate(self):
+    def _setup_validate(self) -> None:
         self.val = self._build_split("validation")
 
-    def _setup_test(self):
+    def _setup_test(self) -> None:
         self.test = self._build_split("test")
 
-    def _loader(self, data, train=False):
+    def _loader(
+        self, data: CachedRows[Mapping[str, object]], train: bool = False
+    ) -> torch.utils.data.DataLoader[object]:
         return torch.utils.data.DataLoader(
             data,
             batch_size=self.batch_size,
@@ -120,8 +132,8 @@ class WikiText103Hierarchical(DataModule):
             else None,
         )
 
-    def get_dataloader(self, train):
+    def get_dataloader(self, train: bool) -> torch.utils.data.DataLoader[object]:
         return self._loader(self.train if train else self.val, train)
 
-    def _get_test_dataloader(self):
+    def _get_test_dataloader(self) -> torch.utils.data.DataLoader[object]:
         return self._loader(self.test)

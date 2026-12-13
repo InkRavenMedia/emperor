@@ -6,30 +6,8 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
+from emperor.datasets._vocabulary import build_vocabulary
 from emperor.datasets.text.language_modeling import WikiText103
-
-
-class _Vocabulary:
-    def __init__(self, token_sequences, *, specials) -> None:
-        tokens = {token for sequence in token_sequences for token in sequence}
-        self._tokens = [*specials, *sorted(tokens.difference(specials))]
-        self._indices = {token: index for index, token in enumerate(self._tokens)}
-
-    def __getitem__(self, token: str) -> int:
-        return self._indices.get(token, self._indices["<unk>"])
-
-    def __len__(self) -> int:
-        return len(self._tokens)
-
-    def lookup_token(self, index: int) -> str:
-        return self._tokens[index]
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-
-def _build_vocabulary(token_sequences, *, specials):
-    return _Vocabulary(token_sequences, specials=specials)
 
 
 class _WikiTextSource:
@@ -37,27 +15,21 @@ class _WikiTextSource:
         self.calls: list[str] = []
         self.corpus = {
             "train": ("zero one two three four five six seven",),
-            "valid": ("one two three four five",),
+            "validation": ("one two three four five",),
             "test": ("two three four five six",),
         }
 
-    def __call__(self, *, root: str, split: str):
+    def __call__(self, name: str, subset: str, *, cache_dir: str, split: str):
         self.calls.append(split)
-        return self.corpus[split]
+        return [{"text": line} for line in self.corpus[split]]
 
 
 class WikiText103DatasetTests(unittest.TestCase):
-    source_target = (
-        "emperor.datasets.text.language_modeling._wiki_text_103.WikiText103Dataset"
-    )
-    vocabulary_target = (
-        "emperor.datasets.text.language_modeling._wiki_text_103."
-        "build_vocab_from_iterator"
-    )
+    source_target = "datasets.load_dataset"
 
     def test_literal_short_boundary_and_discarded_tail_windows(self) -> None:
         dataset = WikiText103(sequence_length=3)
-        dataset.vocab = _Vocabulary(
+        dataset.vocab = build_vocabulary(
             (("zero", "one", "two", "three", "four", "five", "six", "tail"),),
             specials=["<unk>"],
         )
@@ -95,8 +67,8 @@ class WikiText103DatasetTests(unittest.TestCase):
         with (
             patch(self.source_target, side_effect=source),
             patch(
-                self.vocabulary_target,
-                side_effect=_build_vocabulary,
+                "emperor.datasets.text.language_modeling._causal.build_vocabulary",
+                wraps=build_vocabulary,
             ) as vocabulary_builder,
         ):
             dataset.setup("fit")
@@ -107,31 +79,28 @@ class WikiText103DatasetTests(unittest.TestCase):
 
         self.assertEqual(
             source.calls,
-            ["train", "train", "valid", "valid", "valid"],
+            ["train", "train", "validation", "validation", "validation"],
         )
         self.assertEqual(vocabulary_builder.call_count, 1)
         self.assertIs(dataset.vocab, vocabulary)
         self.assertIs(dataset.resolved_metadata, metadata)
-        self.assertEqual(dataset.vocab.default_index, 0)
+        self.assertEqual(dataset.vocab.lookup_token(0), "<unk>")
         self.assertEqual(dataset.vocab["validation-only"], 0)
         self.assertTrue(dataset.train_dataloader().drop_last)
-        self.assertTrue(dataset.val_dataloader().drop_last)
+        self.assertFalse(dataset.val_dataloader().drop_last)
 
     def test_prepare_fit_and_shifted_batch_contract_are_offline(self) -> None:
         source = _WikiTextSource()
         dataset = WikiText103(batch_size=1, sequence_length=3)
         dataset.num_workers = 0
-        with (
-            patch(self.source_target, side_effect=source),
-            patch(self.vocabulary_target, side_effect=_build_vocabulary),
-        ):
+        with patch(self.source_target, side_effect=source):
             dataset.prepare_data()
             dataset.setup("fit")
             dataset.setup("test")
 
         self.assertEqual(
             source.calls,
-            ["train", "valid", "test", "train", "train", "valid", "test"],
+            ["train", "validation", "test", "train", "train", "validation", "test"],
         )
         train_inputs, train_targets = dataset.train.tensors
         validation_inputs, validation_targets = dataset.val.tensors
@@ -162,13 +131,10 @@ class WikiText103DatasetTests(unittest.TestCase):
         source = _WikiTextSource()
         dataset = WikiText103(batch_size=1, sequence_length=3)
         dataset.num_workers = 0
-        with (
-            patch(self.source_target, side_effect=source),
-            patch(self.vocabulary_target, side_effect=_build_vocabulary),
-        ):
+        with patch(self.source_target, side_effect=source):
             dataset.setup("validate")
 
-        self.assertEqual(source.calls, ["train", "valid"])
+        self.assertEqual(source.calls, ["train", "validation"])
         self.assertEqual(len(dataset.val_dataloader()), 1)
 
         with (
