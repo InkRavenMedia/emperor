@@ -1,7 +1,7 @@
 """Generate one attention memory embedding from each reduced sequence chunk."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -15,7 +15,10 @@ from emperor.linears import LinearAbstract, LinearLayerConfig
 from emperor.nn import Module
 
 if TYPE_CHECKING:
-    from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.attention._runtime import (
+        AttentionRuntimeLayout,
+        MultiHeadAttentionInputs,
+    )
 
 
 class AttentionSourceMemory(Module):
@@ -27,12 +30,14 @@ class AttentionSourceMemory(Module):
         overrides: AttentionSourceMemoryConfig | None = None,
     ) -> None:
         super().__init__()
-        self.cfg: AttentionSourceMemoryConfig = self._override_config(cfg, overrides)
+        self.cfg = cast(
+            AttentionSourceMemoryConfig, self._override_config(cfg, overrides)
+        )
         self.VALIDATOR.validate_config(self.cfg)
-        self.embedding_dim: int = self.cfg.embedding_dim
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.model_config: ConfigBase | None = self.cfg.model_config
-        self.context = MemoryContext(self.cfg, self.embedding_dim)
         self.generator_model_config = self.__resolve_generator_config()
+        self.context = MemoryContext(self.cfg, self.embedding_dim)
         self.model = self._build_memory_model()
 
     def __resolve_generator_config(self) -> ConfigBase:
@@ -43,11 +48,12 @@ class AttentionSourceMemory(Module):
         return generator_config
 
     def _build_memory_model(self) -> Module:
-        return self._build_from_config(
+        model = self._build_from_config(
             self.generator_model_config,
             input_dim=self.embedding_dim,
             output_dim=self.embedding_dim,
         )
+        return cast(Module, model)
 
     def forward(
         self,
@@ -129,7 +135,8 @@ class AttentionSourceMemory(Module):
         keys_with_memory = torch.cat((projections.key, memory_projection), dim=0)
         values_with_memory = torch.cat((projections.value, memory_projection), dim=0)
         memory_sequence_length = memory_projection.size(0)
-        runtime_layout_with_memory = projections.runtime_layout.with_source_extension(
+        layout = cast("AttentionRuntimeLayout", projections.runtime_layout)
+        runtime_layout_with_memory = layout.with_source_extension(
             memory_sequence_length
         )
         return replace(

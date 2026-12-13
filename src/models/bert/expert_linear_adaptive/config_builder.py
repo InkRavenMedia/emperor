@@ -1,20 +1,17 @@
-from typing import cast
-
 import models.bert.expert_linear_adaptive.config as config
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     GroupingConfig,
 )
 from emperor.experts import MixtureOfExpertsModelConfig
-from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
-from emperor.transformer._soft_moe_config import build_soft_moe_attention_experts
 from models import _attention_settings
 from models import _attention_source_memory as _source_memory
 from models._attention_experts import (
     adaptive_expert_controller,
     attention_expert_stack,
+    build_expert_attention_config,
     feed_forward_expert_stack,
-    mixture_attention_heads,
 )
 from models.bert.expert_linear_adaptive._base_config_builder import (
     BertBackendConfigBuilder,
@@ -90,19 +87,22 @@ class BertExpertLinearAdaptiveConfigBuilder(
         )
         return feed_forward_base_stack_config
 
-    def _build_attention_config(self):
+    def _build_attention_config(
+        self,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig:
         encoder_options = self.encoder_options
         attention_options = self.attention_options
         source_memory_flag = attention_options.source_memory_flag
-        experts_config = self._build_attention_experts_config()
-        attention_experts_config = build_soft_moe_attention_experts(
-            experts_config, attention_options.attention_soft_moe_config
+        attention_experts_config = self._control_config_factory(
+            self._attention_experts_stack_options(), self.grouping_config
+        ).build_attention_experts(
+            attention_options.attention_option,
+            attention_options.attention_soft_moe_config,
         )
-        projection_model_config = self._build_attention_projection_stack_config()
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options, attention_experts_config
         )
-        return mixture_attention_heads(
+        return build_expert_attention_config(
             batch_size=self.batch_size,
             num_heads=attention_options.num_heads,
             hidden_dim=self.hidden_dim,
@@ -110,21 +110,12 @@ class BertExpertLinearAdaptiveConfigBuilder(
             dropout_probability=encoder_options.dropout_probability,
             causal_attention_mask_flag=encoder_options.causal_attention_mask_flag,
             add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            projection_model_config=cast(
-                LayerStackConfig | RecurrentCompositionConfig, projection_model_config
-            ),
+            projection_factory=self._build_attention_projection_stack_config,
             experts_config=attention_experts_config,
             use_kv_expert_models_flag=self.expert_attention_use_kv_expert_models_flag,
             source_memory_flag=source_memory_flag,
             source_memory_config=source_memory_config,
         )
-
-    def _build_attention_experts_config(self):
-        stack_options = self._attention_experts_stack_options()
-        model_config = self._build_expert_model_config(
-            stack_options, self.grouping_config
-        )
-        return model_config.stack_config.layer_config.layer_model_config
 
     def _feed_forward_experts_stack_options(self) -> ExpertsStackOptions:
         feed_forward_stack_options = self._effective_feed_forward_stack_options()

@@ -38,7 +38,7 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
-        "tests.unit.test_attention",
+        "tests.unit.test_attention_resolution",
         MultiHeadAttentionAbstract=class_contract(
             ("construction", "validation", "forward orchestration", "abstract guard"),
             "tests.unit.test_attention_contracts",
@@ -55,6 +55,14 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._runtime": module_contract(
         ("immutable runtime values", "runtime layout helpers"),
         "tests.unit.test_attention_runtime_values",
+        AttentionProjectionState=class_contract(
+            ("invocation-local loss and routing",),
+            "tests.unit.test_attention_invocation",
+        ),
+        SparseAttentionRouting=class_contract(
+            ("assignment order", "skip mask"),
+            "tests.unit.test_attention_projector",
+        ),
         MultiHeadAttentionInputs=class_contract(
             (
                 "direct tensor and mask fields",
@@ -71,13 +79,25 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._validation": module_contract(
         ("configuration validation", "runtime errors", "static contracts"),
         "tests.unit.test_attention_validator",
+        MultiHeadAttentionValidator=class_contract(
+            ("configuration", "runtime tensor", "selected source validation"),
+            "tests.unit.test_attention_correctness_regressions",
+        ),
+    ),
+    "emperor.attention._shapes": module_contract(
+        ("tensor and mask shape validation",),
+        "tests.unit.test_attention_validator",
         AttentionValidatorBase=class_contract(
             ("shape", "mask", "exact branches", "static projection validation"),
             "tests.unit.test_attention_validator",
         ),
-        MultiHeadAttentionValidator=class_contract(
-            ("configuration", "runtime tensor", "selected source validation"),
-            "tests.unit.test_attention_correctness_regressions",
+    ),
+    "emperor.attention._grouping": module_contract(
+        ("projection grouping",),
+        "tests.unit.test_attention_adaptive_grouping",
+        AttentionGroupingValidator=class_contract(
+            ("adaptive projection grouping", "padding eligibility"),
+            "tests.unit.test_attention_adaptive_grouping",
         ),
     ),
     "emperor.attention._monitoring.callback": module_contract(
@@ -87,30 +107,6 @@ ATTENTION_CONTRACT_MANIFEST = {
             "bounded history",
         ),
         "tests.unit.test_attention_monitor",
-        _AttentionMethodObserver=class_contract(
-            ("before-call state", "after-call observation"),
-            "tests.unit.test_attention_monitor",
-        ),
-        _AttentionMethodProbe=class_contract(
-            ("single method wrapper", "observer dispatch", "attribute provenance"),
-            "tests.unit.test_attention_monitor",
-        ),
-        _AttentionMethodInstrumentation=class_contract(
-            ("shared probes", "independent removal", "last-subscriber restoration"),
-            "tests.unit.test_attention_monitor",
-        ),
-        _AttentionDiagnosticsTracker=class_contract(
-            (
-                "staged attention observation capture",
-                "exact-weight priority",
-                "detachment",
-            ),
-            "tests.unit.test_attention_monitor",
-        ),
-        _AttentionDiagnosticsTrackerManager=class_contract(
-            ("instrumentation attachment", "exact restoration", "cleanup"),
-            "tests.unit.test_attention_monitor",
-        ),
         _AttentionTrackingContext=class_contract(
             ("typed metric-emission context",),
             "tests.unit.test_attention_monitor",
@@ -120,39 +116,79 @@ ATTENTION_CONTRACT_MANIFEST = {
             "tests.unit.test_attention_monitor",
         ),
     ),
+    "emperor.attention._monitoring.instrumentation": module_contract(
+        ("subscription and restoration",),
+        "tests.unit.test_attention_monitor",
+        AttentionMethodObserver=class_contract(
+            ("before-call state", "after-call observation"),
+            "tests.unit.test_attention_monitor",
+        ),
+        _AttentionMethodProbe=class_contract(
+            ("single method wrapper", "observer dispatch", "attribute provenance"),
+            "tests.unit.test_attention_monitor",
+        ),
+        AttentionMethodInstrumentation=class_contract(
+            ("shared probes", "independent removal", "last-subscriber restoration"),
+            "tests.unit.test_attention_monitor",
+        ),
+    ),
+    "emperor.attention._monitoring.tracker": module_contract(
+        ("detached observations",),
+        "tests.unit.test_attention_monitor",
+        AttentionDiagnosticsTracker=class_contract(
+            (
+                "staged attention observation capture",
+                "exact-weight priority",
+                "detachment",
+            ),
+            "tests.unit.test_attention_monitor",
+        ),
+    ),
+    "emperor.attention._monitoring.manager": module_contract(
+        ("hook and invocation lifetime",),
+        "tests.unit.test_attention_monitor",
+        AttentionDiagnosticsTrackerManager=class_contract(
+            ("instrumentation attachment", "exact restoration", "cleanup"),
+            "tests.unit.test_attention_monitor",
+        ),
+        _Capture=class_contract(
+            ("nested calls", "failure cleanup"),
+            "tests.unit.test_attention_monitor",
+        ),
+    ),
     "emperor.attention._monitoring.diagnostics": module_contract(
         ("pure metric calculation", "approximate fallback", "mask handling"),
         "tests.unit.test_attention_monitor",
-        _AttentionObservation=class_contract(
+        AttentionObservation=class_contract(
             ("typed detached forward-pass values",),
             "tests.unit.test_attention_monitor",
         ),
-        _AttentionDiagnosticMetrics=class_contract(
+        AttentionDiagnosticMetrics=class_contract(
             ("typed calculator output",),
             "tests.unit.test_attention_monitor",
         ),
-        _AttentionMonitorAdapter=class_contract(
+        AttentionMonitorAdapter=class_contract(
             (
                 "conservative stage-capture profile",
                 "rank-3/rank-4 canonicalization",
             ),
             "tests.unit.test_attention_monitor",
         ),
-        _SelfAttentionMonitorAdapter=class_contract(
+        ExactAttentionMonitorAdapter=class_contract(
             (
                 "self logit and weight-stage capture",
                 "standard canonicalization",
             ),
             "tests.unit.test_attention_monitor",
         ),
-        _AttentionDiagnostics=class_contract(
+        AttentionDiagnostics=class_contract(
             ("pure metric calculation", "approximate fallback", "mask handling"),
             "tests.unit.test_attention_monitor",
         ),
     ),
     "emperor.attention._ops": module_contract(("private namespace",), EXPORT_TEST),
     "emperor.attention._ops.batching": module_contract(
-        ("layout inference", "identity preservation", "output restoration"),
+        ("explicit layout", "identity preservation", "output restoration"),
         "tests.unit.test_attention_batch_dimension_manager",
         BatchDimensionManager=class_contract(
             ("unbatched", "sequence-first", "batch-first", "runtime-state restoration"),
@@ -206,7 +242,7 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._memory.validation": module_contract(
         ("memory configuration and tensor contracts",),
-        "tests.unit.test_attention_source_memory",
+        "tests.unit.test_attention_memory_contracts",
         AttentionSourceMemoryValidator=class_contract(
             ("memory dimensions", "token independence", "self-attention restriction"),
             "tests.unit.test_attention_source_memory",
@@ -231,6 +267,10 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._ops.processing": module_contract(
         ("relative logits", "output projection", "abstract dispatch"),
         "tests.unit.test_attention_processor",
+        MaskedAttentionProcessor=class_contract(
+            ("safely normalized weights", "dropout order"),
+            "tests.unit.test_attention_processor",
+        ),
         ProcessorBase=class_contract(
             ("dimension resolution", "relative source topology", "abstract guard"),
             "tests.unit.test_attention_processor",
@@ -386,7 +426,7 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._variants.self_attention.validation": module_contract(
         ("self-attention identity", "projection constraints"),
-        "tests.unit.test_attention_validator",
+        "tests.unit.test_attention_variant_contracts",
         SelfAttentionValidator=class_contract(
             (
                 "query/key/value identity",
@@ -402,7 +442,15 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixture.config": module_contract(
         ("expert configuration schema", "build dispatch"),
         "tests.unit.test_attention_mixture_of_attention_heads",
-        MixtureOfAttentionHeadsConfig=class_contract(
+        MixtureAttentionConfig=class_contract(
+            ("branch geometry",),
+            "tests.unit.test_attention_interface",
+        ),
+        SoftMixtureAttentionConfig=class_contract(
+            ("slot config", "shared keys and values"),
+            "tests.unit.test_attention_soft_moe",
+        ),
+        SparseTopKAttentionConfig=class_contract(
             ("experts", "K/V expert mode", "build mapping"),
             "tests.unit.test_attention_mixture_of_attention_heads",
         ),
@@ -410,7 +458,15 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixture.layer": module_contract(
         ("mixture component wiring", "public forward"),
         "tests.unit.test_attention_mixture_of_attention_heads",
-        MixtureOfAttentionHeads=class_contract(
+        MixtureAttention=class_contract(
+            ("shared geometry and masks",),
+            "tests.unit.test_attention_mixture_of_attention_heads",
+        ),
+        SoftMixtureAttention=class_contract(
+            ("slot projections", "token reconstruction"),
+            "tests.unit.test_attention_soft_moe",
+        ),
+        SparseTopKAttention=class_contract(
             ("shared K/V", "expert K/V", "auxiliary loss"),
             "tests.unit.test_attention_mixture_of_attention_heads",
         ),
@@ -434,7 +490,7 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixture.monitoring": module_contract(
         ("mixture attention-stage capture", "rank-5 canonicalization"),
         "tests.unit.test_attention_monitor",
-        _MixtureOfAttentionHeadsMonitorAdapter=class_contract(
+        MixtureAttentionMonitorAdapter=class_contract(
             ("mixture capture method", "expert-axis flattening"),
             "tests.unit.test_attention_monitor",
         ),
@@ -456,7 +512,7 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixture.projection": module_contract(
         ("routing", "expert projections", "auxiliary loss"),
         "tests.unit.test_attention_projector",
-        MixtureOfAttentionHeadsProjector=class_contract(
+        SparseTopKAttentionProjector=class_contract(
             ("sample once", "shared K/V", "expert K/V", "output reduction"),
             "tests.unit.test_attention_mixture_of_attention_heads",
         ),
@@ -471,8 +527,12 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._variants.mixture.validation": module_contract(
         ("expert configuration", "routing", "unsupported combinations"),
-        "tests.unit.test_attention_validator",
+        "tests.unit.test_attention_resolution",
         MixtureOfAttentionHeadsValidator=class_contract(
+            ("shared branch shapes",),
+            "tests.unit.test_attention_mixture_of_attention_heads",
+        ),
+        SparseTopKAttentionValidator=class_contract(
             ("nested types", "routing dimensions", "static expert K/V rejection"),
             "tests.unit.test_attention_validator",
         ),
@@ -480,19 +540,19 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixture.soft": module_contract(
         ("soft expert routing", "causal prefix attention", "slot attention"),
         "tests.unit.test_attention_soft_moe",
-        SoftMixtureOfAttentionHeadsProjector=class_contract(
+        SoftMixtureAttentionProjector=class_contract(
             ("slot pooling", "shared projections", "expert reduction"),
             "tests.unit.test_attention_soft_moe",
         ),
-        SoftMixtureOfAttentionHeadsProcessor=class_contract(
+        SoftMixtureAttentionProcessor=class_contract(
             ("slot attention", "prefix visibility", "source extensions"),
             "tests.unit.test_attention_soft_moe",
         ),
     ),
     "emperor.attention._variants.mixture.soft_validation": module_contract(
         ("soft attention configuration and runtime restrictions",),
-        "tests.unit.test_attention_soft_moe",
-        SoftMixtureOfAttentionHeadsValidator=class_contract(
+        "tests.unit.test_attention_variant_contracts",
+        SoftMixtureAttentionValidator=class_contract(
             ("routing restrictions", "input validation", "mask restrictions"),
             "tests.unit.test_attention_soft_moe",
         ),

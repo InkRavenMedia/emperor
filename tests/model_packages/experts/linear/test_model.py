@@ -12,6 +12,7 @@ from emperor.experts import (
     ExpertWeightingPositionOptions,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import HaltingHiddenStateModeOptions
 from emperor.layers import (
@@ -229,6 +230,8 @@ class TestLinearModel(unittest.TestCase):
             bias_flag=True,
         )
         mixture_options = ExpertsMixtureOptions(
+            expert_option=SparseTopKMixtureOfExpertsConfig,
+            slots_per_expert=4,
             top_k=2,
             num_experts=5,
             capacity_factor=1.25,
@@ -776,9 +779,9 @@ class TestLinearModel(unittest.TestCase):
             submodule_stack_apply_output_postprocessing_flag=True,
             submodule_stack_bias_flag=False,
         )
-        router_stack = (
-            cfg.experiment_config.model_config.sampler_config.router_config.model_config
-        )
+        router_stack = self._moe_layer_config(
+            cfg
+        ).sampler_config.router_config.model_config
 
         self.assertEqual(router_stack.hidden_dim, config.ROUTER_STACK_HIDDEN_DIM)
         self.assertEqual(router_stack.num_layers, config.ROUTER_STACK_NUM_LAYERS)
@@ -827,9 +830,9 @@ class TestLinearModel(unittest.TestCase):
             router_stack_apply_output_postprocessing_flag=True,
             router_bias_flag=False,
         )
-        router_stack = (
-            cfg.experiment_config.model_config.sampler_config.router_config.model_config
-        )
+        router_stack = self._moe_layer_config(
+            cfg
+        ).sampler_config.router_config.model_config
 
         self.assertEqual(router_stack.hidden_dim, 88)
         self.assertEqual(
@@ -1374,7 +1377,6 @@ class TestLinearModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.SHARED_ROUTER_AFTER_WEIGHT,
                 "config_role": "shared router after weight",
-                "model_routing": RoutingInitializationMode.SHARED,
                 "layer_routing": RoutingInitializationMode.SHARED,
                 "weighting_position": (ExpertWeightingPositionOptions.AFTER_EXPERTS),
             },
@@ -1410,13 +1412,13 @@ class TestLinearModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.NOISY_SHARED_ROUTER,
                 "config_role": "noisy shared router",
-                "model_routing": RoutingInitializationMode.SHARED,
+                "layer_routing": RoutingInitializationMode.SHARED,
                 "noisy_topk": True,
             },
             {
                 "preset": ExperimentPreset.RESIDUAL_SHARED_ROUTER,
                 "config_role": "residual shared router",
-                "model_routing": RoutingInitializationMode.SHARED,
+                "layer_routing": RoutingInitializationMode.SHARED,
                 "residual": AdditiveResidualConfig,
             },
             {
@@ -1438,11 +1440,6 @@ class TestLinearModel(unittest.TestCase):
                 layer_cfg = moe_model_cfg.stack_config.layer_config
                 moe_layer_cfg = self._moe_layer_config(cfg)
 
-                if "model_routing" in case:
-                    self.assertEqual(
-                        moe_model_cfg.routing_initialization_mode,
-                        case["model_routing"],
-                    )
                 if "layer_routing" in case:
                     self.assertEqual(
                         moe_layer_cfg.routing_initialization_mode,
@@ -1481,10 +1478,6 @@ class TestLinearModel(unittest.TestCase):
                         case["dropped_token_behavior"],
                     )
                 if case.get("noisy_topk"):
-                    self.assertTrue(moe_model_cfg.sampler_config.noisy_topk_flag)
-                    self.assertTrue(
-                        moe_model_cfg.sampler_config.router_config.noisy_topk_flag
-                    )
                     self.assertTrue(moe_layer_cfg.sampler_config.noisy_topk_flag)
                     self.assertTrue(
                         moe_layer_cfg.sampler_config.router_config.noisy_topk_flag

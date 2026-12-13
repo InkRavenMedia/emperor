@@ -1,4 +1,4 @@
-"""Private independent-attention projection implementation."""
+"""Independent query, key and value projections."""
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -6,39 +6,35 @@ from typing import TYPE_CHECKING
 from emperor.attention._ops.projection import ProjectorBase
 
 if TYPE_CHECKING:
-    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.attention._variants.independent.config import (
+        IndependentAttentionConfig,
+    )
 
 
 class IndependentProjector(ProjectorBase):
-    def __init__(self, cfg: "MultiHeadAttentionConfig"):
+    def __init__(self, cfg: "IndependentAttentionConfig") -> None:
         super().__init__(cfg)
-
-        qk_dims = (self.embedding_dim, self.query_key_projection_dim)
-        v_dims = (self.embedding_dim, self.value_projection_dim)
-        self.query_model = self._create_model(*qk_dims)
-        self.key_model = self._create_model(*qk_dims)
-        self.value_model = self._create_model(*v_dims)
+        self.query_model = self._create_model(
+            self.embedding_dim, self.query_key_projection_dim
+        )
+        self.key_model = self._create_model(
+            self.embedding_dim, self.query_key_projection_dim
+        )
+        self.value_model = self._create_model(
+            self.embedding_dim, self.value_projection_dim
+        )
 
     def _compute_qkv_projections(
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> "MultiHeadAttentionInputs":
-        q_projection = self._compute_projection(
-            attention_inputs.query,
-            self.query_model,
+        state = attention_inputs.projection_state
+        query = self._compute_projection(
+            attention_inputs.query, self.query_model, state
         )
-        k_projection = self._compute_projection(
-            attention_inputs.key,
-            self.key_model,
+        key = self._compute_projection(attention_inputs.key, self.key_model, state)
+        value = self._compute_projection(
+            attention_inputs.value, self.value_model, state
         )
-        v_projection = self._compute_projection(
-            attention_inputs.value,
-            self.value_model,
-        )
-        return replace(
-            attention_inputs,
-            query=q_projection,
-            key=k_projection,
-            value=v_projection,
-        )
+        return replace(attention_inputs, query=query, key=key, value=value)

@@ -1,54 +1,90 @@
 """Supported self-attention and padding semantics for Soft MoE query slots."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 
-from emperor.experts._validation.mixture import MixtureOfExpertsValidator
-from emperor.experts._validation.soft import SoftMoEValidator
+from emperor.attention._variants.mixture.config import SoftMixtureAttentionConfig
+from emperor.attention._variants.mixture.validation import (
+    MixtureOfAttentionHeadsValidator,
+)
+from emperor.experts import SoftMixtureOfExpertsConfig
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
     from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.sampler import RouterConfig
+
+    class _SlotValidator(Protocol):
+        def validate_expert_stack(
+            self, config: object, *, input_order: str
+        ) -> None: ...
+        def has_grouping(self, config: object) -> bool: ...
+
+    class _SoftExpertValidator(Protocol):
+        ROUTER_VALIDATOR: _SlotValidator
+
+        def validate_config(
+            self, config: SoftMixtureOfExpertsConfig, *, input_dim: int, output_dim: int
+        ) -> None: ...
+
+    class _SoftExpertOwner(Protocol):
+        VALIDATOR: _SoftExpertValidator
 
 
-class SoftMixtureOfAttentionHeadsValidator:
+class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
     @staticmethod
-    def validate_configuration(model: "MultiHeadAttentionAbstract") -> None:
-        if model.cfg.use_kv_expert_models_flag:
-            raise ValueError(
-                "Soft MoE attention does not yet support expert key/value projections; "
-                "set use_kv_expert_models_flag=False."
-            )
+    def supports_grouped_padding(model: "MultiHeadAttentionAbstract") -> bool:
+        return True
+
+    @classmethod
+    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+        super().validate(model)
+        config = cast(SoftMixtureAttentionConfig, model.cfg)
+        experts = config.experts_config
+        if not isinstance(experts, SoftMixtureOfExpertsConfig):
+            raise TypeError("Soft attention requires SoftMixtureOfExpertsConfig.")
         if not isinstance(model.batch_first_flag, bool):
             raise ValueError("Soft MoE attention requires explicit batch_first_flag.")
         if model.cfg.relative_positional_embedding_config is not None:
             raise ValueError(
                 "Soft MoE attention does not support relative positions for slots."
             )
-        if model.return_attention_weights_flag:
-            raise ValueError(
-                "Soft MoE attention does not support returning attention_weights."
-            )
-        MixtureOfExpertsValidator.validate_config(
-            model.cfg.experts_config,
+        validator = cast("_SoftExpertOwner", experts.registry_owner()).VALIDATOR
+        validator.validate_config(
+            experts,
             input_dim=model.embedding_dim,
             output_dim=model.embedding_dim,
         )
-        SoftMoEValidator.validate_expert_stack(
+        cls.validate_projection_stack(
+            experts.expert_model_config,
+            model.embedding_dim,
+            model.query_key_projection_dim or model.embedding_dim,
+        )
+        router = cast("RouterConfig", experts.router_config)
+        slot_count = cast(int, experts.num_experts) * cast(
+            int, experts.slots_per_expert
+        )
+        cls.validate_projection_stack(
+            router.model_config, model.embedding_dim, slot_count
+        )
+        validator.ROUTER_VALIDATOR.validate_expert_stack(
             model.cfg.projection_model_config, input_order="SEQUENCE_FIRST"
         )
-        if model.causal_attention_mask_flag and SoftMoEValidator.has_grouping(
+        if model.causal_attention_mask_flag and validator.ROUTER_VALIDATOR.has_grouping(
             model.cfg
         ):
             raise ValueError(
                 "Soft MoE adaptive grouping is unsupported for causal attention."
             )
 
-    @staticmethod
-    def validate_inputs(
+    @classmethod
+    def validate_forward_inputs(
+        cls,
+        model: "MultiHeadAttentionAbstract",
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
+        super().validate_forward_inputs(model, attention_inputs)
         if (
             attention_inputs.query is not attention_inputs.key
             or attention_inputs.query is not attention_inputs.value

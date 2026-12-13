@@ -14,7 +14,11 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 import pytest
 import torch
 
-from emperor.experts import MixtureOfExpertsConfig, RoutingInitializationMode
+from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
+    RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -69,6 +73,33 @@ def _build_typed_config(**construction_values):
 
 
 class TestParametricGeneratorModel(unittest.TestCase):
+    def test_dense_generator_derives_the_parent_assignment_width(self):
+        config = _build_config(
+            generator_expert_option=DenseMixtureOfExpertsConfig,
+            adaptive_mixture_num_experts=3,
+            adaptive_mixture_top_k=1,
+            hidden_dim=8,
+        )
+        stack = config.experiment_config.model_config
+        parametric = stack.layer_config.layer_model_config
+        weights = parametric.weight_mixture_config
+        generator = weights.generator_config
+        self.assertIsInstance(generator, DenseMixtureOfExpertsConfig)
+        self.assertEqual(generator.routing_width, 3)
+        self.assertEqual(weights.top_k, 3)
+        self.assertEqual(parametric.sampler_config.top_k, 3)
+        result = Model(config)(torch.randn(2, config.input_dim))
+        logits = result[0] if isinstance(result, tuple) else result
+        self.assertTrue(torch.isfinite(logits).all())
+
+    def test_full_width_cannot_silently_change_a_sparse_generator_to_dense(self):
+        with self.assertRaisesRegex(ValueError, "Sparse generator"):
+            _build_config(
+                generator_expert_option=SparseTopKMixtureOfExpertsConfig,
+                adaptive_mixture_top_k=2,
+                adaptive_mixture_num_experts=2,
+            )
+
     def test_public_imports_remain_available(self):
         for module_name in (
             "models.parametric.parametric_generator.config",
@@ -181,6 +212,7 @@ class TestParametricGeneratorModel(unittest.TestCase):
             dropout_probability=0.15,
         )
         mixture_options = ParametricMixtureOptions(
+            generator_expert_option=SparseTopKMixtureOfExpertsConfig,
             top_k=2,
             num_experts=4,
             weighted_parameters_flag=True,
@@ -375,7 +407,9 @@ class TestParametricGeneratorModel(unittest.TestCase):
         for mixture_config in mixture_configs:
             with self.subTest(mixture=type(mixture_config).__name__):
                 generator_config = mixture_config.generator_config
-                self.assertIsInstance(generator_config, MixtureOfExpertsConfig)
+                self.assertIsInstance(
+                    generator_config, SparseTopKMixtureOfExpertsConfig
+                )
                 self.assertEqual(mixture_config.input_dim, cfg.hidden_dim)
                 self.assertEqual(mixture_config.output_dim, cfg.hidden_dim)
                 self.assertEqual(generator_config.input_dim, cfg.hidden_dim)

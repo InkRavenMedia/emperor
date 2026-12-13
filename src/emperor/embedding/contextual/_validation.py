@@ -208,10 +208,10 @@ class ByteContextualEmbeddingValidator:
     def _validate_nested_config_types(cfg: ByteContextualEmbeddingConfig) -> None:
         from emperor.embedding.absolute import TextLearnedPositionalEmbeddingConfig
         from emperor.embedding.contextual import CausalPrefixKernelConfig
-        from emperor.experts import MixtureOfExpertsConfig
+        from emperor.experts import TokenMixtureOfExpertsConfig
 
         expected_types = (
-            ("byte_moe_config", cfg.byte_moe_config, MixtureOfExpertsConfig),
+            ("byte_moe_config", cfg.byte_moe_config, TokenMixtureOfExpertsConfig),
             (
                 "positional_embedding_config",
                 cfg.positional_embedding_config,
@@ -222,7 +222,7 @@ class ByteContextualEmbeddingValidator:
                 cfg.prefix_kernel_config,
                 CausalPrefixKernelConfig,
             ),
-            ("context_moe_config", cfg.context_moe_config, MixtureOfExpertsConfig),
+            ("context_moe_config", cfg.context_moe_config, TokenMixtureOfExpertsConfig),
         )
         for name, value, expected_type in expected_types:
             if not isinstance(value, expected_type):
@@ -243,6 +243,7 @@ class ByteContextualEmbeddingValidator:
         from emperor.experts import (
             ExpertWeightingPositionOptions,
             RoutingInitializationMode,
+            SparseTopKMixtureOfExpertsConfig,
         )
         from emperor.sampler import SamplerConfig
 
@@ -254,7 +255,10 @@ class ByteContextualEmbeddingValidator:
             raise ValueError(
                 f"{name}.output_dim must equal {output_dim}, received {cfg.output_dim}"
             )
-        if cfg.capacity_factor != 0.0:
+        if (
+            isinstance(cfg, SparseTopKMixtureOfExpertsConfig)
+            and cfg.capacity_factor != 0.0
+        ):
             raise ValueError(
                 f"{name}.capacity_factor must equal 0.0, received {cfg.capacity_factor}"
             )

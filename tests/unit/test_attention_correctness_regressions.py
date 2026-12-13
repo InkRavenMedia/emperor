@@ -6,9 +6,9 @@ import torch
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from support.attention import build_attention_config, make_router_config
@@ -200,7 +200,7 @@ class TestFullyMaskedAttentionRows(unittest.TestCase):
         self,
     ) -> None:
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -759,7 +759,7 @@ class TestMixtureOfAttentionHeadsSourceExtensions(unittest.TestCase):
         for name, add_bias, add_zero, synthetic_offsets in cases:
             with self.subTest(name=name):
                 config = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     batch_size=1,
                     num_heads=1,
                     embedding_dim=1,
@@ -797,7 +797,7 @@ class TestMixtureOfAttentionHeadsSourceExtensions(unittest.TestCase):
 
     def test_relative_static_bias_and_zero_attention_compose_with_gradients(self):
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=1,
@@ -836,10 +836,10 @@ class TestMixtureOfAttentionHeadsSourceExtensions(unittest.TestCase):
 
 class TestMixtureRoutingStateLifecycle(unittest.TestCase):
     def assert_projector_transient_state_is_clear(self, model) -> None:
-        self.assertIsNone(model.projector.auxiliary_loss)
-        self.assertIsNone(model.projector.probabilities)
-        self.assertIsNone(model.projector.indices)
-        self.assertIsNone(model.projector.skip_mask)
+        self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
+        self.assertFalse(hasattr(model.projector, "probabilities"))
+        self.assertFalse(hasattr(model.projector, "indices"))
+        self.assertFalse(hasattr(model.projector, "skip_mask"))
 
     def assert_persistent_state_is_unchanged(
         self,
@@ -984,7 +984,7 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
         self,
     ) -> None:
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=2,
             embedding_dim=4,
@@ -1041,7 +1041,7 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
         self,
     ) -> None:
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=1,
             embedding_dim=2,
@@ -1107,10 +1107,12 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
             return probabilities, indices, updated_skip_mask, loss
 
         def compute_attention_with_fault(_attention_inputs):
-            self.assertIsNotNone(model.projector.auxiliary_loss)
-            self.assertIsNotNone(model.projector.probabilities)
-            self.assertIsNotNone(model.projector.indices)
-            self.assertIsNotNone(model.projector.skip_mask)
+            self.assertIsNotNone(_attention_inputs.projection_state.auxiliary_loss)
+            self.assertIsNotNone(
+                _attention_inputs.projection_state.routing.probabilities
+            )
+            self.assertIsNotNone(_attention_inputs.projection_state.routing.indices)
+            self.assertIsNotNone(_attention_inputs.projection_state.routing.skip_mask)
             raise failure
 
         model.projector.sampler.sample_probabilities_and_indices = (
@@ -1158,7 +1160,7 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
                 torch.manual_seed(1200 + len(stage) + use_kv_expert_models_flag)
                 source_sequence_length = 3 if use_kv_expert_models_flag else 4
                 config = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     batch_size=2,
                     num_heads=1,
                     embedding_dim=2,
@@ -1221,7 +1223,7 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
     ) -> None:
         torch.manual_seed(811)
         config = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -1241,9 +1243,9 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
 
         self.assertIsNone(weights)
         self.assertIsNotNone(auxiliary_loss)
-        self.assertIsNone(model.projector.probabilities)
-        self.assertIsNone(model.projector.indices)
-        self.assertIsNone(model.projector.skip_mask)
+        self.assertFalse(hasattr(model.projector, "probabilities"))
+        self.assertFalse(hasattr(model.projector, "indices"))
+        self.assertFalse(hasattr(model.projector, "skip_mask"))
         objective = output.square().sum() + auxiliary_loss
         objective.backward()
         self.assertIsNotNone(inputs.grad)
@@ -1258,9 +1260,9 @@ class TestMixtureRoutingStateLifecycle(unittest.TestCase):
         torch.testing.assert_close(repeated_output, output.detach())
         self.assertIsNone(repeated_weights)
         torch.testing.assert_close(repeated_auxiliary_loss, auxiliary_loss.detach())
-        self.assertIsNone(model.projector.probabilities)
-        self.assertIsNone(model.projector.indices)
-        self.assertIsNone(model.projector.skip_mask)
+        self.assertFalse(hasattr(model.projector, "probabilities"))
+        self.assertFalse(hasattr(model.projector, "indices"))
+        self.assertFalse(hasattr(model.projector, "skip_mask"))
 
 
 class TestAttentionConfigurationValidation(unittest.TestCase):
@@ -1538,11 +1540,11 @@ class TestAttentionRuntimeValidation(unittest.TestCase):
         for config_class in (
             SelfAttentionConfig,
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
             with self.subTest(config_class=config_class):
                 options = {}
-                if config_class is MixtureOfAttentionHeadsConfig:
+                if config_class is SparseTopKAttentionConfig:
                     options = {
                         "experts_top_k": 1,
                         "experts_num_experts": 2,
@@ -1570,11 +1572,11 @@ class TestAttentionRuntimeValidation(unittest.TestCase):
                     "runtime batch size must be greater than 0.",
                 )
 
-                self.assertIsNone(model.projector.auxiliary_loss)
-                if config_class is MixtureOfAttentionHeadsConfig:
-                    self.assertIsNone(model.projector.probabilities)
-                    self.assertIsNone(model.projector.indices)
-                    self.assertIsNone(model.projector.skip_mask)
+                self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
+                if config_class is SparseTopKAttentionConfig:
+                    self.assertFalse(hasattr(model.projector, "probabilities"))
+                    self.assertFalse(hasattr(model.projector, "indices"))
+                    self.assertFalse(hasattr(model.projector, "skip_mask"))
 
     def test_public_forward_rejects_malformed_masks_before_layout_conversion(
         self,

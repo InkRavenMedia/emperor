@@ -21,8 +21,8 @@ from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -94,7 +94,9 @@ def resolve_runtime_defaults(
         "hidden_dim", getattr(encoder_options, "hidden_dim", config_module.HIDDEN_DIM)
     )
     sequence_length = kwargs.get("sequence_length", config_module.SEQUENCE_LENGTH)
-    if hierarchical["hierarchical_embedding_flag"] and _needs_generated_embedding_config(
+    if hierarchical[
+        "hierarchical_embedding_flag"
+    ] and _needs_generated_embedding_config(
         kwargs, config_module, "hierarchical_embedding_config"
     ):
         kwargs["hierarchical_embedding_config"] = build_hierarchical_embedding_config(
@@ -285,7 +287,9 @@ def _build_contextual_embedding_config(
     )
 
 
-def _contextual_moe_config(input_dim: int, hidden_dim: int) -> MixtureOfExpertsConfig:
+def _contextual_moe_config(
+    input_dim: int, hidden_dim: int
+) -> SparseTopKMixtureOfExpertsConfig:
     # Each contextual MoE owns a token-local router and two-layer adaptive experts.
     num_experts, top_k = 3, 2
     experts = _linear_stack(hidden_dim=hidden_dim, num_layers=2)
@@ -324,7 +328,7 @@ def _contextual_moe_config(input_dim: int, hidden_dim: int) -> MixtureOfExpertsC
         mutual_information_loss_weight=0.0,
         router_config=router_config,
     )
-    return MixtureOfExpertsConfig(
+    return SparseTopKMixtureOfExpertsConfig(
         input_dim=input_dim,
         output_dim=hidden_dim,
         num_experts=num_experts,

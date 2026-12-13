@@ -6,7 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SoftMixtureAttentionConfig
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterGroupingScopeOptions,
@@ -30,6 +30,7 @@ def grouped_model():
         "bert/expert_linear_adaptive",
         hierarchical=False,
         sequence_length=100,
+        attention_option=SoftMixtureAttentionConfig,
         attention_soft_moe_config=attention_routing_config(),
         attn_source_memory_flag=True,
         attn_source_memory_chunk_size=10,
@@ -186,6 +187,6 @@ def test_grouped_soft_bert_preserves_padding_and_sample_independence():
     projector = next(
         module.projector
         for module in model.modules()
-        if isinstance(module, MixtureOfAttentionHeadsConfig().registry_owner())
+        if isinstance(module, SoftMixtureAttentionConfig().registry_owner())
     )
-    assert projector.source_memory_flag
+    assert projector.source_memory is not None

@@ -294,6 +294,8 @@ class ExpertFlatOptions:
         provided: OptionRecord | None,
     ) -> OptionRecord:
         value = provided or self.mixture_type(
+            expert_option=config.EXPERT_OPTION,
+            slots_per_expert=config.SLOTS_PER_EXPERT,
             top_k=config.TOP_K,
             num_experts=config.NUM_EXPERTS,
             capacity_factor=config.CAPACITY_FACTOR,
@@ -304,6 +306,8 @@ class ExpertFlatOptions:
             routing_initialization_mode=config.ROUTING_INITIALIZATION_MODE,
         )
         fields = (
+            "expert_option",
+            "slots_per_expert",
             "top_k",
             "num_experts",
             "capacity_factor",

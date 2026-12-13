@@ -2,10 +2,12 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
 )
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     LastLayerBiasOptions,
@@ -20,6 +22,7 @@ from emperor.parametric import (
     ParametricLayerConfig,
     ParametricLayerHandlerConfig,
 )
+from models._expert_mixture import TokenConfigArguments
 from models.parametric.parametric_generator._residual import (
     ResidualStackOptions,
     build_residual_config,
@@ -146,7 +149,7 @@ def build_generator_config(
     output_dim: int,
     mixture_options: ParametricMixtureOptions,
     generator_stack_options: ParametricGeneratorStackOptions,
-) -> MixtureOfExpertsConfig:
+) -> TokenMixtureOfExpertsConfig:
     expert_model_config = build_linear_stack_config(
         input_dim=input_dim,
         hidden_dim=generator_stack_options.hidden_dim,
@@ -160,19 +163,25 @@ def build_generator_config(
         dropout_probability=generator_stack_options.dropout_probability,
         apply_output_postprocessing_flag=False,
     )
-    return MixtureOfExpertsConfig(
+    common = TokenConfigArguments(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=mixture_options.top_k,
         num_experts=mixture_options.num_experts,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=False,
         weighted_parameters_flag=False,
         weighting_position_option=ExpertWeightingPositionOptions.BEFORE_EXPERTS,
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=None,
         expert_model_config=expert_model_config,
+    )
+    # The outer parametric sampler owns the assignment width and ID contract.
+    if mixture_options.generator_expert_option is DenseMixtureOfExpertsConfig:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        **common,
+        top_k=mixture_options.top_k,
+        capacity_factor=0.0,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
     )
 
 

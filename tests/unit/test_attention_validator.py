@@ -4,21 +4,17 @@ from types import SimpleNamespace
 import torch
 
 from emperor.attention import (
-    IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._runtime import AttentionRuntimeLayout, MultiHeadAttentionInputs
+from emperor.attention._shapes import AttentionValidatorBase
 from emperor.attention._validation import (
-    AttentionValidatorBase,
     MultiHeadAttentionValidator,
 )
-from emperor.attention._variants.independent.validation import (
-    IndependentAttentionValidator,
-)
 from emperor.attention._variants.mixture.validation import (
-    MixtureOfAttentionHeadsValidator,
+    SparseTopKAttentionValidator,
 )
 from emperor.attention._variants.self_attention.validation import (
     SelfAttentionValidator,
@@ -271,23 +267,6 @@ class TestRuntimeDeviceValidation(unittest.TestCase):
             )
 
 
-class TestAttentionWeightsForSelfAttentionOnly(unittest.TestCase):
-    def test_passes_when_flag_false(self):
-        model = SimpleNamespace(return_attention_weights_flag=False)
-        self.assertIsNone(
-            AttentionValidatorBase.validate_attention_weights_returned_for_self_attention_only(
-                model
-            )
-        )
-
-    def test_raises_when_flag_true(self):
-        model = SimpleNamespace(return_attention_weights_flag=True)
-        with self.assertRaises(RuntimeError):
-            AttentionValidatorBase.validate_attention_weights_returned_for_self_attention_only(
-                model
-            )
-
-
 class TestSelfAttentionValidator(unittest.TestCase):
     def test_validate_passes_for_equal_dims(self):
         model = build_attention_config(
@@ -341,20 +320,13 @@ class TestSelfAttentionValidator(unittest.TestCase):
     def test_query_key_value_same_tensor_passes(self):
         tensor = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
         self.assertIsNone(
-            SelfAttentionValidator.validate_query_key_value_are_same_tensor(
-                tensor, tensor, tensor
-            )
+            SelfAttentionValidator.validate_key_value_identity(tensor, tensor)
         )
 
     def test_query_may_differ_when_key_and_value_share_context(self):
-        query = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
         key = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
 
-        self.assertIsNone(
-            SelfAttentionValidator.validate_query_key_value_are_same_tensor(
-                query, key, key
-            )
-        )
+        self.assertIsNone(SelfAttentionValidator.validate_key_value_identity(key, key))
 
     def test_fused_strategy_rejects_a_distinct_query_and_context(self):
         model = build_attention_config(
@@ -400,39 +372,20 @@ class TestSelfAttentionValidator(unittest.TestCase):
         self.assertIsNone(auxiliary_loss)
 
     def test_distinct_key_and_value_raise(self):
-        query = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
         key = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
         value = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
         with self.assertRaises(RuntimeError) as caught:
-            SelfAttentionValidator.validate_query_key_value_are_same_tensor(
-                query, key, value
-            )
+            SelfAttentionValidator.validate_key_value_identity(key, value)
         self.assertEqual(
             str(caught.exception),
             "Self attention requires the key and value to be the same tensor.",
         )
 
 
-class TestIndependentAttentionValidator(unittest.TestCase):
-    def test_forward_inputs_raise_when_returning_weights(self):
-        model = build_attention_config(
-            IndependentAttentionConfig,
-            return_attention_weights_flag=True,
-        ).build()
-        query = torch.randn(TARGET_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
-        key = torch.randn(SOURCE_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
-        value = torch.randn(SOURCE_SEQUENCE_LENGTH, BATCH_SIZE, EMBEDDING_DIM)
-        with self.assertRaises(RuntimeError):
-            IndependentAttentionValidator.validate_forward_inputs(
-                model,
-                attention_inputs(query, key, value),
-            )
-
-
-class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
+class TestSparseTopKAttentionValidator(unittest.TestCase):
     def config(self):
         return build_attention_config(
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
             embedding_dim=EMBEDDING_DIM,
             query_key_projection_dim=EMBEDDING_DIM,
             value_projection_dim=EMBEDDING_DIM,
@@ -440,23 +393,23 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
 
     def test_validate_passes_with_experts_config(self):
         model = build_attention_config(
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
             embedding_dim=EMBEDDING_DIM,
             query_key_projection_dim=EMBEDDING_DIM,
             value_projection_dim=EMBEDDING_DIM,
         ).build()
-        self.assertIsNone(MixtureOfAttentionHeadsValidator.validate(model))
+        self.assertIsNone(SparseTopKAttentionValidator.validate(model))
 
     def test_validate_experts_configuration_raises_when_missing(self):
-        model = SimpleNamespace(
-            cfg=SimpleNamespace(experts_config=None, use_kv_expert_models_flag=False)
-        )
-        with self.assertRaises(ValueError) as caught:
-            MixtureOfAttentionHeadsValidator.validate_experts_configuration(model)
-        self.assertEqual(
-            str(caught.exception),
-            "experts_config is required for mixture of attention heads.",
-        )
+        config = self.config()
+        config.experts_config = None
+        with self.assertRaisesRegex(ValueError, "experts_config is required"):
+            config.build()
+
+    def test_omitted_kv_flag_uses_shared_projections(self):
+        config = self.config()
+        config.use_kv_expert_models_flag = None
+        self.assertFalse(config.build().cfg.kv_has_expert_axis)
 
     def test_validate_experts_configuration_rejects_wrong_nested_types(self):
         cases = (
@@ -464,19 +417,13 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
                 "experts_config",
                 lambda cfg: setattr(cfg, "experts_config", object()),
                 TypeError,
-                "experts_config must be a MixtureOfExpertsConfig, received object.",
-            ),
-            (
-                "missing_kv_flag",
-                lambda cfg: setattr(cfg, "use_kv_expert_models_flag", None),
-                ValueError,
-                "use_kv_expert_models_flag is required for mixture of attention heads.",
+                "Sparse attention requires SparseTopKMixtureOfExpertsConfig.",
             ),
             (
                 "wrong_kv_flag",
                 lambda cfg: setattr(cfg, "use_kv_expert_models_flag", "yes"),
                 TypeError,
-                "use_kv_expert_models_flag must be a bool, received str.",
+                "use_kv_expert_models_flag must be a bool when supplied.",
             ),
             (
                 "sampler_config",
@@ -503,9 +450,7 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
                 cfg = self.config()
                 mutate(cfg)
                 with self.assertRaises(error_type) as caught:
-                    MixtureOfAttentionHeadsValidator.validate_experts_configuration(
-                        SimpleNamespace(cfg=cfg)
-                    )
+                    cfg.build()
                 self.assertEqual(str(caught.exception), message)
 
     def test_validate_experts_configuration_rejects_exact_dimension_mismatches(self):
@@ -543,39 +488,33 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
                 cfg = self.config()
                 mutate(cfg)
                 with self.assertRaises(ValueError) as caught:
-                    MixtureOfAttentionHeadsValidator.validate_experts_configuration(
-                        SimpleNamespace(cfg=cfg)
-                    )
+                    cfg.build()
                 self.assertEqual(str(caught.exception), message)
 
     def test_validate_experts_configuration_rejects_dense_routing_exactly(self):
         cfg = build_attention_config(
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
             experts_top_k=6,
             experts_num_experts=6,
         )
 
         with self.assertRaises(ValueError) as caught:
-            MixtureOfAttentionHeadsValidator.validate_experts_configuration(
-                SimpleNamespace(cfg=cfg)
-            )
+            cfg.build()
 
         self.assertEqual(
             str(caught.exception),
-            "MixtureOfAttentionHeads requires sparse indexed routing, so "
-            "experts_config.top_k must be less than "
-            "experts_config.num_experts; dense routing is not supported.",
+            "Sparse attention requires top_k less than num_experts because dense routing is not supported.",
         )
 
     def test_expert_sequence_length_error_is_exact(self):
         model = SimpleNamespace(
-            cfg=SimpleNamespace(use_kv_expert_models_flag=True),
+            cfg=SparseTopKAttentionConfig(use_kv_expert_models_flag=True),
             target_sequence_length=3,
             source_sequence_length=4,
         )
 
         with self.assertRaises(ValueError) as caught:
-            MixtureOfAttentionHeadsValidator.validate_expert_key_value_sequence_lengths(
+            SparseTopKAttentionValidator.validate_expert_key_value_sequence_lengths(
                 model
             )
 
@@ -586,22 +525,10 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
             "target_sequence_length=3 and source_sequence_length=4.",
         )
 
-    def test_attention_weights_error_is_exact(self):
-        model = SimpleNamespace(return_attention_weights_flag=True)
-
-        with self.assertRaises(RuntimeError) as caught:
-            MixtureOfAttentionHeadsValidator.validate_attention_weights_are_not_requested(
-                model
-            )
-
-        self.assertEqual(
-            str(caught.exception),
-            "MixtureOfAttentionHeads does not support returning attention_weights; "
-            "set return_attention_weights_flag to False.",
-        )
-
     def test_expert_key_value_inputs_require_each_identity_relation(self):
-        model = SimpleNamespace(cfg=SimpleNamespace(use_kv_expert_models_flag=True))
+        model = SimpleNamespace(
+            cfg=SparseTopKAttentionConfig(use_kv_expert_models_flag=True)
+        )
         shared = torch.empty(1)
         distinct = torch.empty(1)
 
@@ -611,7 +538,7 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError) as caught:
-                    MixtureOfAttentionHeadsValidator.validate_expert_key_value_inputs(
+                    SparseTopKAttentionValidator.validate_expert_key_value_inputs(
                         model,
                         query,
                         key,
@@ -624,7 +551,9 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
                 )
 
     def test_static_inputs_are_independently_rejected_for_expert_key_values(self):
-        model = SimpleNamespace(cfg=SimpleNamespace(use_kv_expert_models_flag=True))
+        model = SimpleNamespace(
+            cfg=SparseTopKAttentionConfig(use_kv_expert_models_flag=True)
+        )
         static = torch.empty(1, 1, 1)
 
         for name, static_keys, static_values in (
@@ -633,7 +562,7 @@ class TestMixtureOfAttentionHeadsValidator(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError) as caught:
-                    MixtureOfAttentionHeadsValidator.validate_static_key_value_inputs(
+                    SparseTopKAttentionValidator.validate_static_key_value_inputs(
                         model,
                         attention_inputs(
                             static,

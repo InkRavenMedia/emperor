@@ -1,9 +1,12 @@
 """Private base attention layer implementation."""
 
-from typing import TYPE_CHECKING
+from copy import deepcopy
+from typing import TYPE_CHECKING, cast
 
+import torch
 from torch import Tensor
 
+from emperor.attention._config import MultiHeadAttentionConfig
 from emperor.attention._ops.batching import BatchDimensionManager
 from emperor.attention._ops.bias import KeyValueBias
 from emperor.attention._ops.zero_attention import ZeroAttention
@@ -12,11 +15,18 @@ from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.nn import Module
 
 if TYPE_CHECKING:
-    from emperor.attention._config import MultiHeadAttentionConfig
+    from emperor.attention._ops.masking import Mask
+    from emperor.attention._ops.processing import ProcessorBase
+    from emperor.attention._ops.projection import ProjectorBase
+    from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.config import ModelConfig
 
 
 class MultiHeadAttentionAbstract(Module):
+    projector: "ProjectorBase"
+    processor: "ProcessorBase"
+    reshaper: "ReshaperBase"
+    masks: "Mask"
     VALIDATOR = MultiHeadAttentionValidator
     BIAS_HANDLER = KeyValueBias
     ZERO_ATTENTION_HANDLER = ZeroAttention
@@ -25,29 +35,35 @@ class MultiHeadAttentionAbstract(Module):
         self,
         cfg: "MultiHeadAttentionConfig | ModelConfig",
         overrides: "MultiHeadAttentionConfig | None" = None,
-    ):
+    ) -> None:
         super().__init__()
         config = getattr(cfg, "multi_head_attention_model_config", cfg)
-        self.cfg: MultiHeadAttentionConfig = self._override_config(config, overrides)
+        self.VALIDATOR.validate_overrides(config, overrides)
+        effective_config = self._override_config(config, overrides)
+        # Validators and installed children must see the same construction settings.
+        self.cfg = cast(MultiHeadAttentionConfig, deepcopy(effective_config))
 
-        self.num_heads = self.cfg.num_heads
-        self.batch_size = self.cfg.batch_size
-        self.embedding_dim = self.cfg.embedding_dim
-        self.target_dtype = self.cfg.target_dtype
-        self.dropout_probability = self.cfg.dropout_probability
-        self.query_key_projection_dim = self.cfg.query_key_projection_dim
-        self.value_projection_dim = self.cfg.value_projection_dim
-        self.target_sequence_length = self.cfg.target_sequence_length
-        self.source_sequence_length = self.cfg.source_sequence_length
-        self.zero_attention_flag = self.cfg.zero_attention_flag
-        self.add_key_value_bias_flag = self.cfg.add_key_value_bias_flag
-        self.causal_attention_mask_flag = self.cfg.causal_attention_mask_flag
-        self.average_attention_weights_flag = self.cfg.average_attention_weights_flag
-        self.return_attention_weights_flag = self.cfg.return_attention_weights_flag
+        self.num_heads = cast(int, self.cfg.num_heads)
+        self.batch_size = cast(int, self.cfg.batch_size)
+        self.embedding_dim = cast(int, self.cfg.embedding_dim)
+        self.target_dtype = cast(torch.dtype, self.cfg.target_dtype)
+        self.dropout_probability = cast(float, self.cfg.dropout_probability)
+        self.query_key_projection_dim = cast(int, self.cfg.query_key_projection_dim)
+        self.value_projection_dim = cast(int, self.cfg.value_projection_dim)
+        self.target_sequence_length = cast(int, self.cfg.target_sequence_length)
+        self.source_sequence_length = cast(int, self.cfg.source_sequence_length)
+        self.zero_attention_flag = cast(bool, self.cfg.zero_attention_flag)
+        self.add_key_value_bias_flag = cast(bool, self.cfg.add_key_value_bias_flag)
+        self.causal_attention_mask_flag = cast(
+            bool, self.cfg.causal_attention_mask_flag
+        )
         self.batch_first_flag = self.cfg.batch_first_flag
 
         self.VALIDATOR.validate(self)
         self.head_dim = self.embedding_dim // self.num_heads
+        self.grouped_projection_roots = self.VALIDATOR.resolve_grouped_projection_roots(
+            self
+        )
 
         self.batch_manager = BatchDimensionManager(self.cfg)
         self.bias = self.BIAS_HANDLER(self.cfg)
@@ -60,17 +76,28 @@ class MultiHeadAttentionAbstract(Module):
             "_build_attention_components must be implemented by subclass."
         )
 
-    def _run_attention(
+    def forward(
         self,
-        attention_inputs: MultiHeadAttentionInputs,
+        q: Tensor,
+        k: Tensor,
+        v: Tensor,
+        k_padding_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        static_k: Tensor | None = None,
+        static_v: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
-        self.projector._clear_transient_state()
-        try:
-            return self.__execute_attention_pipeline(attention_inputs)
-        finally:
-            self.projector._clear_transient_state()
+        attention_inputs = MultiHeadAttentionInputs(
+            query=q,
+            key=k,
+            value=v,
+            key_padding_mask=k_padding_mask,
+            attention_mask=attention_mask,
+            static_key=static_k,
+            static_value=static_v,
+        )
+        return self._run_attention(attention_inputs)
 
-    def __execute_attention_pipeline(
+    def _run_attention(
         self,
         attention_inputs: MultiHeadAttentionInputs,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
@@ -81,12 +108,13 @@ class MultiHeadAttentionAbstract(Module):
         self.VALIDATOR.validate_runtime_tensors(self, attention_inputs)
         self.VALIDATOR.validate_static_key_value_inputs(self, attention_inputs)
         self.VALIDATOR.validate_runtime_layout(self, attention_inputs)
-        unprepared_attention_inputs = attention_inputs
-        attention_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
-        self.VALIDATOR.validate_grouping_forward_inputs(
-            self, unprepared_attention_inputs
+        prepared_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
+        # Grouping needs the original padding values, even when a finite bias
+        # overflows to negative infinity in the projection dtype.
+        self.VALIDATOR.validate_projection_inputs(
+            self, attention_inputs, token_mask=prepared_inputs.attention_mask
         )
-        attention_inputs = self.projector.compute_qkv_projections(attention_inputs)
+        attention_inputs = self.projector.compute_qkv_projections(prepared_inputs)
         attention_inputs = self.masks.extend_source_memory_masks(
             attention_inputs, memory_mask
         )
@@ -100,5 +128,5 @@ class MultiHeadAttentionAbstract(Module):
         attention_output = self.batch_manager.restore_output_layout(
             attention_output, attention_inputs
         )
-        auxiliary_loss = self.projector._get_auxiliary_loss()
+        auxiliary_loss = attention_inputs.projection_state.auxiliary_loss
         return attention_output, attention_weights, auxiliary_loss

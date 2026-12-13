@@ -17,7 +17,6 @@ class IndependentAttentionValidator(MultiHeadAttentionValidator):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
         super().validate_forward_inputs(model, attention_inputs)
-        cls.validate_attention_weights_returned_for_self_attention_only(model)
         cls.validate_key_value_projection_shapes(
             attention_inputs.key,
             attention_inputs.value,

@@ -8,11 +8,14 @@ import torch
 import models.vit.expert_linear_adaptive.config as config
 import models.vit.expert_linear_adaptive.dataset_options as dataset_options
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.neuron import NeuronClusterConfig
 from model_runtime.inspection import configuration_schema
 from models.catalog import model_package
@@ -31,9 +34,9 @@ from models.vit.expert_linear_adaptive.presets import (
     ExperimentPreset,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 
 
@@ -228,7 +231,7 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
         expert_stack_config = attention_config.experts_config.expert_model_config
         expert_layer_config = expert_stack_config.layer_config.layer_model_config
 
-        self.assertIsInstance(attention_config, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention_config, SparseTopKAttentionConfig)
         self.assertEqual(projection_stack_config.hidden_dim, 17)
         self.assertIsNotNone(projection_stack_config.layer_config.gate_config)
         self.assertEqual(expert_stack_config.hidden_dim, 11)
@@ -260,7 +263,7 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
                 attention = next(
                     module
                     for module in model.modules()
-                    if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+                    if isinstance(module, _SPARSE_ATTENTION_TYPE)
                 )
 
                 self.assertEqual(
@@ -327,12 +330,11 @@ class TestVitExpertLinearAdaptiveModel(unittest.TestCase):
 
                 self.assertIsInstance(
                     attention_config,
-                    MixtureOfAttentionHeadsConfig,
+                    SparseTopKAttentionConfig,
                 )
                 self.assertTrue(
                     any(
-                        isinstance(module, _MIXTURE_ATTENTION_TYPE)
-                        for module in modules
+                        isinstance(module, _SPARSE_ATTENTION_TYPE) for module in modules
                     )
                 )
                 self.assertFalse(

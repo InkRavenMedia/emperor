@@ -7,10 +7,13 @@ import torch
 import models.vit.expert_linear.config as config
 import models.vit.expert_linear.dataset_options as dataset_options
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.layers import RecurrentLayerConfig
 from emperor.linears import LinearLayerConfig
 from models.catalog import model_package
@@ -21,9 +24,9 @@ from models.vit.expert_linear.presets import (
     ExperimentPreset,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 
 
@@ -74,9 +77,9 @@ class TestVitExpertLinearModel(unittest.TestCase):
         )
 
         self.assertIsInstance(feed_forward_stack_config, MixtureOfExpertsModelConfig)
-        self.assertEqual(feed_forward_stack_config.top_k, 1)
+        self.assertEqual(expert_core_config.top_k, 1)
         self.assertEqual(
-            feed_forward_stack_config.sampler_config.switch_loss_weight,
+            expert_core_config.sampler_config.switch_loss_weight,
             0.1,
         )
         self.assertIsInstance(
@@ -144,13 +147,13 @@ class TestVitExpertLinearModel(unittest.TestCase):
         projection_stack_config = attention_config.projection_model_config
         expert_stack_config = attention_config.experts_config.expert_model_config
 
-        self.assertIsInstance(attention_config, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention_config, SparseTopKAttentionConfig)
         self.assertEqual(projection_stack_config.hidden_dim, 17)
         self.assertIsNotNone(projection_stack_config.layer_config.gate_config)
         self.assertEqual(expert_stack_config.hidden_dim, 11)
         self.assertIsNone(expert_stack_config.layer_config.gate_config)
 
-    def test_all_presets_build_mixture_of_attention_heads_runtime(self):
+    def test_all_presets_build_sparse_top_k_attention_runtime(self):
         for preset in ExperimentPreset:
             with self.subTest(preset=preset.name):
                 cfg = self._config(preset, self._test_overrides())
@@ -159,8 +162,7 @@ class TestVitExpertLinearModel(unittest.TestCase):
 
                 self.assertTrue(
                     any(
-                        isinstance(module, _MIXTURE_ATTENTION_TYPE)
-                        for module in modules
+                        isinstance(module, _SPARSE_ATTENTION_TYPE) for module in modules
                     )
                 )
                 self.assertFalse(
@@ -183,7 +185,7 @@ class TestVitExpertLinearModel(unittest.TestCase):
         self.assertEqual(len(encoder_layers), 2)
         self.assertTrue(
             all(
-                isinstance(attention, _MIXTURE_ATTENTION_TYPE)
+                isinstance(attention, _SPARSE_ATTENTION_TYPE)
                 for attention in attentions
             )
         )
@@ -269,7 +271,7 @@ class TestVitExpertLinearModel(unittest.TestCase):
                 attention = next(
                     module
                     for module in model.modules()
-                    if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+                    if isinstance(module, _SPARSE_ATTENTION_TYPE)
                 )
                 projector = attention.projector
                 self.assertEqual(

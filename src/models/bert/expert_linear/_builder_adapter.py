@@ -443,6 +443,7 @@ def _modern_attention_options(
         **_modern_option_updates(
             kwargs,
             {
+                "attention_option": "attention_option",
                 "attention_soft_moe_config": "attention_soft_moe_config",
                 "attn_num_heads": "num_heads",
                 "attn_num_layers": "num_layers",
@@ -833,6 +834,7 @@ def _modern_supported_flat_keys() -> set[str]:
         "positional_embedding_option",
         "positional_embedding_padding_idx",
         "positional_embedding_auto_expand_flag",
+        "attention_option",
         "attention_soft_moe_config",
         "attn_num_heads",
         "attn_num_layers",

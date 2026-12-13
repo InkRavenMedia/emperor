@@ -4,16 +4,16 @@ from types import SimpleNamespace
 import torch
 
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.reshaping import AttentionReshaper
 from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
+from emperor.attention._shapes import AttentionValidatorBase
 from emperor.attention._validation import (
-    AttentionValidatorBase,
     MultiHeadAttentionValidator,
 )
 from emperor.attention._variants.mixture.zero_attention import (
@@ -98,15 +98,25 @@ class TestAttentionValidatorMutationContracts(ExactErrorMixin, unittest.TestCase
                     model,
                 )
 
-    def test_non_self_attention_weight_error_is_stable(self):
-        self.assert_exact_error(
-            RuntimeError,
-            "attention_weights can be returned only when self attention is "
-            "computed; ensure the query, key, and value tensors are the same "
-            "tensor.",
-            AttentionValidatorBase.validate_attention_weights_returned_for_self_attention_only,
-            SimpleNamespace(return_attention_weights_flag=True),
+    def test_weight_settings_are_exclusive_to_self_attention(self):
+        from emperor.attention import (
+            IndependentAttentionConfig,
+            SoftMixtureAttentionConfig,
+            SparseTopKAttentionConfig,
         )
+
+        for variant in (
+            IndependentAttentionConfig,
+            SparseTopKAttentionConfig,
+            SoftMixtureAttentionConfig,
+        ):
+            for flag in (
+                "return_attention_weights_flag",
+                "average_attention_weights_flag",
+            ):
+                with self.subTest(variant=variant, flag=flag):
+                    with self.assertRaisesRegex(TypeError, flag):
+                        variant(**{flag: True})
 
     def test_input_rank_errors_distinguish_every_operand_and_layout(self):
         batched = torch.empty(2, 1, 4)
@@ -255,7 +265,7 @@ class TestAttentionValidatorMutationContracts(ExactErrorMixin, unittest.TestCase
 class TestAttentionOperationMutationContracts(unittest.TestCase):
     def test_mixture_zero_attention_uses_runtime_and_configured_batch_sizes(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=7,
             num_heads=2,
             experts_top_k=3,

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
 import models.gpt.expert_linear.config as config
+from models._attention_experts import ProjectionFactory
+from models.gpt._expert_capacity import apply_feed_forward_capacity
 from models.gpt.expert_linear import _config_defaults as config_defaults
 from models.gpt.expert_linear._gpt_expert_config_factory import (
     GptExpertConfigDependencies as _ExpertDependencies,
@@ -114,6 +116,10 @@ class ExpertConfigFactory:
                 feed_forward_stack_options
             )
         )
+        apply_feed_forward_capacity(
+            feed_forward_base_stack_config,
+            self.mixture_options.feed_forward_capacity_factor,
+        )
         return feed_forward_base_stack_config
 
     def build_attention_config(
@@ -122,13 +128,13 @@ class ExpertConfigFactory:
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config,
+        projection_factory: ProjectionFactory,
     ):
         attention_config = self.__expert_config_factory().build_attention_config(
             batch_size=batch_size,
             hidden_dim=hidden_dim,
             sequence_length=sequence_length,
-            projection_model_config=projection_model_config,
+            projection_factory=projection_factory,
         )
         return attention_config
 

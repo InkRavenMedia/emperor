@@ -4,7 +4,7 @@ from dataclasses import asdict
 import torch
 
 from emperor.attention import MultiHeadAttentionConfig
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 from support.attention import build_attention_config
 
 

@@ -4,6 +4,7 @@ import models.experts.linear_adaptive.config as config
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
 )
 from emperor.layers import (
@@ -94,6 +95,8 @@ class CoreDefaultValues:
         config.SUBMODULE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG
     )
     submodule_stack_bias_flag: bool = config.SUBMODULE_STACK_BIAS_FLAG
+    expert_option: type[MixtureOfExpertsConfig] = config.EXPERT_OPTION
+    slots_per_expert: int = config.SLOTS_PER_EXPERT
     top_k: int = config.TOP_K
     num_experts: int = config.NUM_EXPERTS
     capacity_factor: float = config.CAPACITY_FACTOR

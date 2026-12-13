@@ -4,11 +4,13 @@ import copy
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from types import ModuleType
+from typing import Any
 
 import pytest
 import torch
 
-from emperor.experts import SoftMoEConfig
+from emperor.attention import SoftMixtureAttentionConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.experts._routing.soft import SoftMoERouter
 from emperor.layers import (
     ActivationOptions,
@@ -21,6 +23,7 @@ from emperor.layers import (
     WeightedResidualConfig,
 )
 from model_runtime.inspection import configuration_schema
+from model_runtime.packages import ModelPackage
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from model_runtime.packages.soft_moe import declare_soft_moe_runtime_defaults
 from models.catalog import discover_model_packages, model_package
@@ -35,7 +38,10 @@ from tests.model_packages.test_memory_expert_parity import (
 )
 
 
-def cli_values(package, arguments, *, preset="baseline"):
+def cli_values(
+    package: ModelPackage | None, arguments: list[str], *, preset: str = "baseline"
+) -> dict[str, Any]:
+    assert package is not None
     parsed = get_experiment_parser(package).parse_args(
         ["--preset", preset, "--config", *arguments]
     )
@@ -46,7 +52,7 @@ def cli_values(package, arguments, *, preset="baseline"):
 
 
 def soft_configs(value):
-    if isinstance(value, SoftMoEConfig):
+    if isinstance(value, SoftMixtureOfExpertsConfig):
         yield value
     elif is_dataclass(value):
         for field in fields(value):
@@ -70,7 +76,6 @@ def test_every_declared_soft_moe_component_has_cli_and_workbench_controls():
             expected = {
                 f"{prefix}_{suffix}"
                 for suffix in (
-                    "FLAG",
                     "NUM_EXPERTS",
                     "SLOTS_PER_EXPERT",
                     "SCORING_HIDDEN_DIM",
@@ -84,6 +89,19 @@ def test_every_declared_soft_moe_component_has_cli_and_workbench_controls():
                     "SCORING_RESIDUAL_MODEL_FLAG",
                 )
             }
+            if prefix == "ATTENTION_SOFT_MOE":
+                selector = "ATTENTION_OPTION"
+                choice = SoftMixtureAttentionConfig
+            else:
+                selector = key.removesuffix("SOFT_MOE_CONFIG") + "EXPERT_OPTION"
+                choice = SoftMixtureOfExpertsConfig
+            expected.add(selector)
+            choices = next(
+                field.choices
+                for field in configuration_schema(package).fields
+                if field.key == selector
+            )
+            assert choice.__name__ in choices
             assert expected <= set(spec.supported_keys), (
                 package.catalog_key,
                 expected - set(spec.supported_keys),
@@ -94,7 +112,7 @@ def test_every_declared_soft_moe_component_has_cli_and_workbench_controls():
             )
             runtime = package.bind_runtime_defaults(
                 {
-                    f"{prefix.lower()}_flag": True,
+                    selector.lower(): choice,
                     f"{prefix.lower()}_num_experts": 2,
                     f"{prefix.lower()}_slots_per_expert": 4,
                 }
@@ -109,8 +127,8 @@ def test_every_declared_soft_moe_component_has_cli_and_workbench_controls():
 def test_cli_soft_moe_and_memory_forward_backward_across_packages(name):
     package = model_package(name)
     arguments = [
-        "--soft-moe-flag",
-        "true",
+        "--expert-option",
+        "SoftMixtureOfExpertsConfig",
         "--soft-moe-num-experts",
         "2",
         "--soft-moe-slots-per-expert",
@@ -134,8 +152,12 @@ def test_cli_soft_moe_and_memory_forward_backward_across_packages(name):
     if role is not None:
         arguments.extend(
             [
-                f"--{role}-soft-moe-flag",
-                "true",
+                "--attention-option"
+                if role == "attention"
+                else "--token-mixer-expert-option",
+                "SoftMixtureAttentionConfig"
+                if role == "attention"
+                else "SoftMixtureOfExpertsConfig",
                 f"--{role}-soft-moe-num-experts",
                 "3",
                 f"--{role}-soft-moe-slots-per-expert",
@@ -187,8 +209,8 @@ def test_router_stack_options_do_not_override_soft_moe_scoring(name):
     values = cli_values(
         package,
         [
-            "--soft-moe-flag",
-            "true",
+            "--expert-option",
+            "SoftMixtureOfExpertsConfig",
             "--soft-moe-num-experts",
             "2",
             "--router-stack-hidden-dim",
@@ -218,8 +240,8 @@ def test_router_residual_normalization_and_last_layer_bias_flags_build_and_run()
     values = cli_values(
         package,
         [
-            "--soft-moe-flag",
-            "true",
+            "--expert-option",
+            "SoftMixtureOfExpertsConfig",
             "--soft-moe-num-experts",
             "2",
             "--soft-moe-scoring-hidden-dim",
@@ -257,8 +279,8 @@ def test_scoring_attention_residual_reports_raw_logit_incompatibility():
     values = cli_values(
         package,
         [
-            "--soft-moe-flag",
-            "true",
+            "--expert-option",
+            "SoftMixtureOfExpertsConfig",
             "--soft-moe-scoring-residual-connection-option",
             "AttentionResidualConfig",
         ],
@@ -274,9 +296,9 @@ def test_scoring_attention_residual_reports_raw_logit_incompatibility():
 def test_scoring_coefficient_models_use_public_residual_settings(name, residual_option):
     torch.manual_seed(19)
     package = model_package(name)
-    arguments = [
-        "--soft-moe-flag",
-        "true",
+    arguments: list[str] = [
+        "--expert-option",
+        "SoftMixtureOfExpertsConfig",
         "--soft-moe-scoring-hidden-dim",
         "8",
         "--soft-moe-scoring-num-layers",
@@ -303,9 +325,9 @@ def test_scoring_coefficient_models_use_public_residual_settings(name, residual_
         "true",
     ]
     if name.startswith("mlp_mixer/"):
-        arguments.extend(["--token-mixer-soft-moe-flag", "true"])
+        arguments.extend(["--token-mixer-expert-option", "SoftMixtureOfExpertsConfig"])
     elif "expert" in name:
-        arguments.extend(["--attention-soft-moe-flag", "true"])
+        arguments.extend(["--attention-option", "SoftMixtureAttentionConfig"])
     values = cli_values(package, arguments)
     cfg = configuration(name, **values)
     model = package.build_model(cfg).eval()
@@ -371,7 +393,7 @@ def test_scoring_residual_activation_reaches_scalar_and_model_paths(
     package = model_package("bert/linear")
     cfg = configuration(
         package.catalog_key,
-        soft_moe_flag=True,
+        expert_option=SoftMixtureOfExpertsConfig,
         soft_moe_scoring_hidden_dim=8,
         soft_moe_scoring_num_layers=3,
         soft_moe_scoring_residual_connection_option=residual_option,
@@ -415,7 +437,7 @@ def test_scoring_model_flag_rejects_residuals_without_coefficients(residual_opti
     ):
         configuration(
             "bert/linear",
-            soft_moe_flag=True,
+            expert_option=SoftMixtureOfExpertsConfig,
             soft_moe_scoring_residual_model_flag=True,
             soft_moe_scoring_residual_connection_option=residual_option,
         )
@@ -425,8 +447,8 @@ def test_scoring_model_flag_role_override_and_inherited_stack_settings():
     package = model_package("bert/expert_linear")
     cfg = configuration(
         package.catalog_key,
-        soft_moe_flag=True,
-        attention_soft_moe_flag=True,
+        expert_option=SoftMixtureOfExpertsConfig,
+        attention_option=SoftMixtureAttentionConfig,
         soft_moe_scoring_residual_connection_option=WeightedResidualConfig,
         soft_moe_scoring_residual_model_flag=True,
         attention_soft_moe_scoring_residual_model_flag=False,
@@ -464,7 +486,7 @@ def test_scoring_coefficient_stack_rejects_recursive_model_configuration():
     ):
         configuration(
             "bert/linear",
-            soft_moe_flag=True,
+            expert_option=SoftMixtureOfExpertsConfig,
             soft_moe_scoring_residual_connection_option=WeightedResidualConfig,
             soft_moe_scoring_residual_model_flag=True,
             residual_stack_residual_model_flag=True,
@@ -472,18 +494,20 @@ def test_scoring_coefficient_stack_rejects_recursive_model_configuration():
 
 
 @pytest.mark.parametrize("has_feed_forward", [False, True])
-def test_new_component_uses_shared_flags_without_a_custom_builder(has_feed_forward):
+def test_new_component_uses_typed_selection_without_a_custom_builder(has_feed_forward):
     config = ModuleType("test_future_model.config")
     config.CUSTOM_SOFT_MOE_CONFIG = None
-    config.__annotations__ = {"CUSTOM_SOFT_MOE_CONFIG": SoftMoEConfig | None}
+    config.__annotations__ = {
+        "CUSTOM_SOFT_MOE_CONFIG": SoftMixtureOfExpertsConfig | None
+    }
     if has_feed_forward:
         config.SOFT_MOE_CONFIG = None
-        config.__annotations__["SOFT_MOE_CONFIG"] = SoftMoEConfig | None
+        config.__annotations__["SOFT_MOE_CONFIG"] = SoftMixtureOfExpertsConfig | None
     declare_soft_moe_runtime_defaults(vars(config))
-    assert hasattr(config, "SOFT_MOE_FLAG") is has_feed_forward
+    assert hasattr(config, "EXPERT_OPTION") is has_feed_forward
     values = validate_runtime_default_values(
         {
-            "custom_soft_moe_flag": True,
+            "custom_expert_option": SoftMixtureOfExpertsConfig,
             "soft_moe_num_experts": 3,
             "custom_soft_moe_slots_per_expert": 4,
         },
@@ -502,7 +526,7 @@ def test_explicit_soft_config_is_preserved_without_mutating_it(name):
     model = model_package(name).build_model(
         configuration(
             name,
-            soft_moe_flag=True,
+            expert_option=SoftMixtureOfExpertsConfig,
             soft_moe_slots_per_expert=7,
             soft_moe_config=routing,
         )
@@ -544,14 +568,18 @@ def test_every_displayed_scoring_residual_constructs_the_selected_scorer(name):
             continue
         assert "AttentionResidualConfig" not in field.choices
         assert "AdditiveResidualConfig" in field.choices
-        enabled = (
-            field.key.removesuffix("_SCORING_RESIDUAL_CONNECTION_OPTION") + "_FLAG"
-        )
+        role = field.key.removesuffix("SOFT_MOE_SCORING_RESIDUAL_CONNECTION_OPTION")
+        if role == "ATTENTION_":
+            selector = "attention_option"
+            selected = SoftMixtureAttentionConfig
+        else:
+            selector = role.lower() + "expert_option"
+            selected = SoftMixtureOfExpertsConfig
         for choice in field.choices:
             residual = package.runtime_defaults_spec.parse_value(field.key, choice)
             config = package.build_configuration(
                 config_overrides={
-                    enabled.lower(): True,
+                    selector: selected,
                     field.key.lower(): residual,
                 }
             )

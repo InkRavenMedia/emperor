@@ -8,8 +8,8 @@ from emperor.attention import (
     AttentionMonitorCallback,
     IndependentAttentionConfig,
     MixerAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._base import MultiHeadAttentionAbstract
 from emperor.attention._variants.mixer.layer import MixerAttention
@@ -19,10 +19,10 @@ from emperor.config import ConfigBase, optional_field
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -151,7 +151,7 @@ def _mixture_mixing_config(
             model_config=_linear_stack(configured_dim, num_experts),
         ),
     )
-    mixture_config = MixtureOfExpertsConfig(
+    mixture_config = SparseTopKMixtureOfExpertsConfig(
         input_dim=configured_dim,
         output_dim=configured_dim,
         top_k=top_k,
@@ -189,9 +189,6 @@ def _mixture_mixing_config(
     return MixtureOfExpertsModelConfig(
         input_dim=configured_dim,
         output_dim=configured_dim,
-        top_k=top_k,
-        routing_initialization_mode=RoutingInitializationMode.LAYER,
-        sampler_config=None,
         stack_config=stack_config,
     )
 
@@ -815,7 +812,7 @@ class TestMixerAttention(unittest.TestCase):
             **attention_config_kwargs,
         ).build()
         host.mixture_attention = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             **attention_config_kwargs,
         ).build()
         host.mixer_attention = _mixer_config(

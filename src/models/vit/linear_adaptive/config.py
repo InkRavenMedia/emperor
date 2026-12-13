@@ -58,7 +58,7 @@ from emperor.embedding.absolute import (  # noqa: F401
     TextLearnedPositionalEmbeddingConfig,
     TextSinusoidalPositionalEmbeddingConfig,
 )
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import (
     HaltingConfig,
     HaltingHiddenStateModeOptions,
@@ -1382,7 +1382,9 @@ ATTN_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _feed_forward_stack = Section(("Feed-Forward Stack Options",))
-SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _feed_forward_stack] = None
+SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _feed_forward_stack] = (
+    None
+)
 FF_NUM_LAYERS: Annotated[int, _feed_forward_stack] = 2
 FF_BIAS_FLAG: Annotated[bool, _feed_forward_stack] = True
 FF_STACK_HIDDEN_DIM: Annotated[int, _feed_forward_stack] = HIDDEN_DIM * 4

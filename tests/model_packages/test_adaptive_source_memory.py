@@ -125,7 +125,7 @@ def test_grouped_expert_keeps_its_grouping_and_memory_keeps_its_chunk_boundaries
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterAugmentationConfig,
     )
-    from emperor.experts import MixtureOfExpertsConfig
+    from emperor.experts import SparseTopKMixtureOfExpertsConfig
 
     original = AdaptiveParameterAugmentationConfig(
         weight_config=OuterProductDynamicWeightConfig(
@@ -139,7 +139,7 @@ def test_grouped_expert_keeps_its_grouping_and_memory_keeps_its_chunk_boundaries
         bias_flag=False,
         adaptive_augmentation_config=original,
     )
-    mixture = MixtureOfExpertsConfig(
+    mixture = SparseTopKMixtureOfExpertsConfig(
         expert_model_config=LayerStackConfig(
             layer_config=LayerConfig(layer_model_config=expert)
         )

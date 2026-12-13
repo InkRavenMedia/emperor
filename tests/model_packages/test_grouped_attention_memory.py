@@ -5,8 +5,9 @@ import torch
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import MeanGroupingConfig
 from models._attention_source_memory import SOURCE_MEMORY_FIELDS
@@ -21,7 +22,8 @@ ATTENTION_TYPES = tuple(
     for config in (
         SelfAttentionConfig,
         IndependentAttentionConfig,
-        MixtureOfAttentionHeadsConfig,
+        SparseTopKAttentionConfig,
+        SoftMixtureAttentionConfig,
     )
 )
 

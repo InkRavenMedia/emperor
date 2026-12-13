@@ -1,6 +1,6 @@
 """Append memory-generated tokens to the Mixer's token-axis vectors."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -19,8 +19,8 @@ class MixerSourceMemory:
         memory_sequence_length: int,
     ) -> None:
         self.source_memory_config = cfg.source_memory_config
-        self.embedding_dim = cfg.embedding_dim
-        self.batch_first_flag = cfg.batch_first_flag
+        self.embedding_dim = cast(int, cfg.embedding_dim)
+        self.batch_first_flag = cast(bool, cfg.batch_first_flag)
         self.reshaper = reshaper
         self.memory_sequence_length = memory_sequence_length
 

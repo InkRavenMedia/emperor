@@ -9,7 +9,7 @@ from emperor.layers import (
     RecurrentLayerConfig,
 )
 from emperor.transformer import FeedForward, FeedForwardConfig
-from emperor.transformer._validation import FeedForwardValidator
+from emperor.transformer._feed_forward.validation import FeedForwardValidator
 from support.layers import linear_stack_config
 
 

@@ -283,7 +283,7 @@ class ParametricRuntimeMutationContractTests(unittest.TestCase):
             self.assertEqual(generator.top_k, 2)
             self.assertEqual(generator.num_experts, 2)
             self.assertFalse(generator.compute_expert_mixture_flag)
-            self.assertFalse(generator.weighted_parameters_flag)
+            self.assertFalse(generator.cfg.weighted_parameters_flag)
             self.assertEqual(
                 generator.routing_initialization_mode,
                 RoutingInitializationMode.DISABLED,
@@ -489,7 +489,7 @@ class ParametricRuntimeMutationContractTests(unittest.TestCase):
         self.assertEqual(mixture.bias_generator.input_dim, 2)
         self.assertEqual(mixture.bias_generator.output_dim, 3)
         self.assertTrue(mixture.bias_generator.compute_expert_mixture_flag)
-        self.assertTrue(mixture.bias_generator.weighted_parameters_flag)
+        self.assertTrue(mixture.bias_generator.cfg.weighted_parameters_flag)
         torch.testing.assert_close(output, expected)
         self.assertEqual(loss.shape, ())
         self.assertEqual(loss.item(), 0.0)
@@ -1101,7 +1101,7 @@ class ParametricRuntimeMutationContractTests(unittest.TestCase):
         )
         self.assert_exact_error(
             TypeError,
-            "generator_config must be a MixtureOfExpertsConfig for generator "
+            "generator_config must be a TokenMixtureOfExpertsConfig for generator "
             "mixtures, got object.",
             lambda: bad_generator_type.build(),
         )
@@ -1112,7 +1112,7 @@ class ParametricRuntimeMutationContractTests(unittest.TestCase):
         )
         self.assert_exact_error(
             ValueError,
-            "generator_config.top_k must match the mixture top_k, received 1 and 2.",
+            "generator_config.routing_width must match the mixture top_k, received 1 and 2.",
             lambda: generator_top_k_mismatch.build(),
         )
 

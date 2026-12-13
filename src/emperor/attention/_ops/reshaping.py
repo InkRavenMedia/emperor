@@ -1,11 +1,11 @@
 """Private attention reshaping operations."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
@@ -18,31 +18,21 @@ if TYPE_CHECKING:
 class ReshaperBase:
     VALIDATOR = AttentionValidatorBase
 
-    def __init__(self, cfg: "MultiHeadAttentionConfig"):
+    def __init__(self, cfg: "MultiHeadAttentionConfig") -> None:
         self.cfg = cfg
-        self.batch_size: int = self.cfg.batch_size
-        self.num_heads: int = self.cfg.num_heads
-        self.embedding_dim: int = self.cfg.embedding_dim
-        self.target_sequence_length: int = self.cfg.target_sequence_length
-        self.query_key_projection_dim: int = self.cfg.query_key_projection_dim
-        self.value_projection_dim: int = self.cfg.value_projection_dim
+        self.batch_size = cast(int, cfg.batch_size)
+        self.num_heads = cast(int, cfg.num_heads)
+        self.embedding_dim = cast(int, cfg.embedding_dim)
+        self.target_sequence_length = cast(int, cfg.target_sequence_length)
+        self.query_key_projection_dim = cast(int, cfg.query_key_projection_dim)
+        self.value_projection_dim = cast(int, cfg.value_projection_dim)
         self.head_dim = self.embedding_dim // self.num_heads
         self.qk_head_dim, self.v_head_dim = self.__resolve_qkv_head_dim()
 
     def __resolve_qkv_head_dim(self) -> tuple[int, int]:
-        has_explicit_query_key_projection_dimension = self.query_key_projection_dim != 0
-        qk_head_dim = (
-            self.query_key_projection_dim // self.num_heads
-            if has_explicit_query_key_projection_dimension
-            else self.head_dim
-        )
-        has_explicit_value_projection_dimension = self.value_projection_dim != 0
-        v_head_dim = (
-            self.value_projection_dim // self.num_heads
-            if has_explicit_value_projection_dimension
-            else self.head_dim
-        )
-        return qk_head_dim, v_head_dim
+        query_width = self.query_key_projection_dim or self.embedding_dim
+        value_width = self.value_projection_dim or self.embedding_dim
+        return query_width // self.num_heads, value_width // self.num_heads
 
     def reshape_qkv_for_attention(
         self,
@@ -89,10 +79,10 @@ class ReshaperBase:
         batch_size = (
             runtime_layout.batch_size if runtime_layout is not None else self.batch_size
         )
-        source_sequence_length = key.size(1)
-        k_shape = (batch_size, self.num_heads, source_sequence_length, self.qk_head_dim)
-        v_shape = (batch_size, self.num_heads, source_sequence_length, self.v_head_dim)
-        return key.view(k_shape), value.view(v_shape)
+        head_layout = (batch_size, self.num_heads, -1)
+        return key.view(*head_layout, self.qk_head_dim), value.view(
+            *head_layout, self.v_head_dim
+        )
 
 
 class AttentionReshaper(ReshaperBase):
@@ -107,45 +97,35 @@ class AttentionReshaper(ReshaperBase):
             self, static_keys, static_values, runtime_layout
         )
 
-        query = self.__reshape_projection(
-            attention_inputs.query,
-            None,
-            self.qk_head_dim,
-            runtime_layout,
-        )
-        key = self.__reshape_projection(
-            attention_inputs.key,
-            static_keys,
-            self.qk_head_dim,
-            runtime_layout,
-        )
-        value = self.__reshape_projection(
-            attention_inputs.value,
-            static_values,
-            self.v_head_dim,
-            runtime_layout,
-        )
-
-        return replace(attention_inputs, query=query, key=key, value=value)
-
-    def __reshape_projection(
-        self,
-        tensor: Tensor,
-        static_tensor: Tensor | None = None,
-        head_dim: int | None = None,
-        runtime_layout: "AttentionRuntimeLayout | None" = None,
-    ) -> Tensor:
-        if static_tensor is not None:
-            return static_tensor
-
-        sequence_length = tensor.size(0)
-        head_dim = head_dim or self.head_dim
         batch_size = (
             runtime_layout.batch_size if runtime_layout is not None else self.batch_size
         )
-        shape = (sequence_length, batch_size * self.num_heads, head_dim)
-        reshaped_tensor = tensor.reshape(shape)
-        return reshaped_tensor.transpose(0, 1)
+        query_branches, source_branches = self._projection_branch_counts(batch_size)
+        query = self.__split_heads(
+            attention_inputs.query, query_branches, self.qk_head_dim
+        )
+        key = static_keys
+        if key is None:
+            key = self.__split_heads(
+                attention_inputs.key, source_branches, self.qk_head_dim
+            )
+        value = static_values
+        if value is None:
+            value = self.__split_heads(
+                attention_inputs.value, source_branches, self.v_head_dim
+            )
+
+        return replace(attention_inputs, query=query, key=key, value=value)
+
+    def _projection_branch_counts(self, batch_size: int) -> tuple[int, int]:
+        branches = batch_size * self.num_heads
+        return branches, branches
+
+    @staticmethod
+    def __split_heads(projection: Tensor, branches: int, head_dim: int) -> Tensor:
+        sequence_length = projection.size(0)
+        by_head = projection.reshape(sequence_length, branches, head_dim)
+        return by_head.transpose(0, 1)
 
     def reshape_before_attention(
         self,

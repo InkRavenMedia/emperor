@@ -6,7 +6,8 @@ from math import isfinite
 from types import ModuleType
 from typing import Any, get_type_hints
 
-from emperor.experts import SoftMoEConfig
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.layers import (
     ActivationOptions,
     AttentionResidualConfig,
@@ -60,11 +61,8 @@ class _CoefficientSettings:
 
 _SCORING_TYPES = get_type_hints(_ScoringSettings)
 _DEFAULTS: dict[str, tuple[Any, Any]] = {
-    "flag": (bool, False),
-    **{
-        option.name: (_SCORING_TYPES[option.name], option.default)
-        for option in fields(_ScoringSettings)
-    },
+    option.name: (_SCORING_TYPES[option.name], option.default)
+    for option in fields(_ScoringSettings)
 }
 _POSITIVE_FIELDS = (
     "num_experts",
@@ -90,11 +88,18 @@ def _component_prefixes(namespace: Mapping[str, Any]) -> tuple[str, ...]:
     )
 
 
-def declare_soft_moe_runtime_defaults(namespace: MutableMapping[str, Any]) -> None:
-    """Expose controls for each declared *_SOFT_MOE_CONFIG, including metadata.
+def _selector_key(prefix: str) -> str:
+    if prefix == "attention_soft_moe":
+        return "attention_option"
+    return prefix.removesuffix("soft_moe") + "expert_option"
 
-    Call at the end of a package's config.py. Role-specific controls inherit the
-    common SOFT_MOE_* values unless explicitly overridden; enable flags do not.
+
+def declare_soft_moe_runtime_defaults(namespace: MutableMapping[str, Any]) -> None:
+    """Expose typed component choices and role-specific scoring parameters.
+
+    Packages with token mixtures already own the main EXPERT_OPTION. Other
+    components can opt into a slot mixture by selecting its configuration type.
+    Scoring settings inherit from the shared controls. Selection is local.
     """
     prefixes = _component_prefixes(namespace)
     if not prefixes:
@@ -106,17 +111,31 @@ def declare_soft_moe_runtime_defaults(namespace: MutableMapping[str, Any]) -> No
         owner_key = f"{prefix.upper()}_CONFIG"
         if owner_key not in namespace:
             owner_key = f"{prefixes[0].upper()}_CONFIG"
+        selector = _selector_key(prefix).upper()
+        if prefix in prefixes and selector not in namespace:
+            namespace[selector] = None
+            annotations[selector] = type[SoftMixtureOfExpertsConfig] | None
+            aliases[selector] = owner_key
+        hidden_keys.discard(selector)
         for suffix, (annotation, default) in _DEFAULTS.items():
-            if suffix == "flag" and prefix not in prefixes:
-                continue
             key = f"{prefix}_{suffix}".upper()
-            if prefix != "soft_moe" and suffix != "flag":
+            if prefix != "soft_moe":
                 annotation = annotation | None
                 default = None
             namespace.setdefault(key, default)
             annotations.setdefault(key, annotation)
             aliases[key] = owner_key
             hidden_keys.discard(key)
+
+    if "attention_soft_moe" in prefixes:
+        applicable = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
+        for key in namespace:
+            if key in hidden_keys:
+                continue
+            if key.startswith("ATTENTION_SOFT_MOE_"):
+                applicable[key] = {"ATTENTION_OPTION": (SoftMixtureAttentionConfig,)}
+            if key == "EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG":
+                applicable[key] = {"ATTENTION_OPTION": (SparseTopKAttentionConfig,)}
 
 
 def validate_soft_moe_runtime_values(
@@ -155,7 +174,7 @@ def _setting(
 
 def _existing_config(
     values: Mapping[str, Any], config_module: ModuleType, prefix: str
-) -> SoftMoEConfig | None:
+) -> SoftMixtureOfExpertsConfig | None:
     key = f"{prefix}_config"
     if key in values:
         return values[key]
@@ -168,7 +187,7 @@ def _existing_config(
 
 def _build_config(
     values: Mapping[str, Any], config_module: ModuleType, prefix: str
-) -> SoftMoEConfig:
+) -> SoftMixtureOfExpertsConfig:
     settings = _ScoringSettings(
         **{
             option.name: _setting(values, config_module, prefix, option.name)
@@ -199,7 +218,7 @@ def _build_config(
         layer_config=layer_config,
     )
     router_config = RouterConfig(noisy_topk_flag=False, model_config=scoring_stack)
-    return SoftMoEConfig(
+    return SoftMixtureOfExpertsConfig(
         num_experts=num_experts,
         slots_per_expert=settings.slots_per_expert,
         router_config=router_config,
@@ -332,6 +351,48 @@ def _build_coefficient_stack(
     )
 
 
+def _bind_attention_router(
+    values: Mapping[str, Any],
+    config_module: ModuleType,
+    resolved: dict[str, Any],
+) -> None:
+    """A custom router config supplies settings for the selected attention algorithm."""
+    options = values.get("attention_options")
+    selection = values.get(
+        "attention_option",
+        getattr(options, "attention_option", config_module.ATTENTION_OPTION),
+    )
+    if selection is not SparseTopKAttentionConfig and values.get(
+        "expert_attention_use_kv_expert_models_flag"
+    ):
+        raise ValueError(
+            "Only SparseTopKAttentionConfig supports expert key/value projections."
+        )
+    template = _existing_config(values, config_module, "attention_soft_moe")
+    overrides = [
+        key
+        for key, value in values.items()
+        if key.startswith("attention_soft_moe_")
+        and key != "attention_soft_moe_config"
+        and value is not None
+    ]
+    if selection is not SoftMixtureAttentionConfig:
+        if overrides or template is not None:
+            controls = ", ".join(overrides) or "attention_soft_moe_config"
+            raise ValueError(
+                f"{controls} requires attention_option=SoftMixtureAttentionConfig."
+            )
+        return
+    if template is None:
+        resolved["attention_soft_moe_config"] = _build_config(
+            values, config_module, "attention_soft_moe"
+        )
+    elif overrides:
+        raise ValueError(
+            f"{', '.join(overrides)} conflicts with attention_soft_moe_config."
+        )
+
+
 def resolve_soft_moe_runtime_defaults(
     values: Mapping[str, Any], config_module: ModuleType
 ) -> dict[str, Any]:
@@ -341,10 +402,28 @@ def resolve_soft_moe_runtime_defaults(
     if not prefixes:
         return resolved
     for prefix in prefixes:
-        flag_key = f"{prefix}_flag"
-        enabled = values.get(flag_key, getattr(config_module, flag_key.upper(), False))
-        if enabled and _existing_config(values, config_module, prefix) is None:
+        if prefix == "attention_soft_moe":
+            _bind_attention_router(values, config_module, resolved)
+            continue
+        selector = _selector_key(prefix)
+        default = getattr(config_module, selector.upper())
+        selected = values.get(selector, default)
+        template = _existing_config(values, config_module, prefix)
+        if template is not None:
+            if selector in values and selected is not SoftMixtureOfExpertsConfig:
+                raise ValueError(
+                    f"{selector} conflicts with {prefix}_config. Select "
+                    "SoftMixtureOfExpertsConfig or omit the template."
+                )
+            # A typed template is itself an explicit choice for this role.
+            if default is not None:
+                resolved[selector] = SoftMixtureOfExpertsConfig
+        elif selected is SoftMixtureOfExpertsConfig:
             resolved[f"{prefix}_config"] = _build_config(values, config_module, prefix)
+        # Optional choices exist solely to materialize their component template.
+        # Token packages consume the required selector as part of mixture_options.
+        if default is None:
+            resolved.pop(selector, None)
     for prefix in dict.fromkeys(("soft_moe", *prefixes)):
         for suffix in _DEFAULTS:
             resolved.pop(f"{prefix}_{suffix}", None)

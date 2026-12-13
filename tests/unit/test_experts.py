@@ -1,24 +1,29 @@
 import math
 import unittest
 from dataclasses import replace
+from itertools import product
 
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.experts import ExpertInputData, Experts
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
+from emperor.experts._layers.experts import Experts
 from emperor.experts._model import MixtureOfExpertsModel
 from emperor.experts._routing.capacity import ExpertCapacityHandler
+from emperor.experts._variants.dense import DenseExperts, DenseMixtureOfExperts
+from emperor.experts._variants.sparse_top_k import (
+    SparseTopKExperts,
+    SparseTopKMixtureOfExperts,
+)
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -40,14 +45,16 @@ from emperor.sampler._selection.full import SamplerFull
 from emperor.sampler._selection.sparse import SamplerSparse
 from emperor.sampler._selection.top_k import SamplerTopk
 
+# Fixtures exercise both sparse widths and the all-expert implementation.
+ROUTES = (
+    (SparseTopKMixtureOfExpertsConfig, 1),
+    (SparseTopKMixtureOfExpertsConfig, 3),
+    (DenseMixtureOfExpertsConfig, 6),
+)
+FLAGS = (False, True)
+
 
 class MixtureOfExpertsPresetMixin:
-    def config_values(self, cfg):
-        return {
-            field_name: getattr(cfg, field_name)
-            for field_name in cfg.__dataclass_fields__
-        }
-
     def router_config(
         self,
         input_dim: int = 8,
@@ -165,6 +172,9 @@ class MixtureOfExpertsPresetMixin:
         sampler_zero_centred_loss_weight: float = 0.0,
         sampler_mutual_information_loss_weight: float = 0.0,
         sampler_coefficient_of_variation_loss_weight: float = 0.0,
+        expert_type: type[
+            TokenMixtureOfExpertsConfig
+        ] = SparseTopKMixtureOfExpertsConfig,
         experts_top_k: int = 3,
         experts_num_experts: int = 6,
         experts_compute_expert_mixture_flag: bool = False,
@@ -179,8 +189,18 @@ class MixtureOfExpertsPresetMixin:
         stack_activation: ActivationOptions = ActivationOptions.RELU,
         stack_residual_connection_option: type[ResidualConfig] | None = None,
         stack_dropout_probability: float = 0.0,
-    ) -> MixtureOfExpertsConfig:
-        return MixtureOfExpertsConfig(
+    ) -> TokenMixtureOfExpertsConfig:
+        if expert_type is DenseMixtureOfExpertsConfig:
+            mixture = DenseMixtureOfExpertsConfig(num_experts=experts_num_experts)
+        else:
+            mixture = SparseTopKMixtureOfExpertsConfig(
+                num_experts=experts_num_experts,
+                top_k=experts_top_k,
+                capacity_factor=experts_capacity_factor,
+                dropped_token_behavior=experts_dropped_token_behavior,
+            )
+        return replace(
+            mixture,
             input_dim=input_dim,
             output_dim=output_dim,
             expert_model_config=self.expert_model_config(
@@ -193,17 +213,13 @@ class MixtureOfExpertsPresetMixin:
                 stack_residual_connection_option=stack_residual_connection_option,
                 stack_dropout_probability=stack_dropout_probability,
             ),
-            top_k=experts_top_k,
-            num_experts=experts_num_experts,
-            capacity_factor=experts_capacity_factor,
-            dropped_token_behavior=experts_dropped_token_behavior,
             compute_expert_mixture_flag=experts_compute_expert_mixture_flag,
             weighted_parameters_flag=experts_weighted_parameters_flag,
             weighting_position_option=experts_weighting_position_option,
             routing_initialization_mode=experts_routing_initialization_mode,
             sampler_config=self.sampler_config(
                 num_experts=experts_num_experts,
-                top_k=experts_top_k,
+                top_k=mixture.routing_width,
                 threshold=sampler_threshold,
                 filter_above_threshold=sampler_filter_above_threshold,
                 num_topk_samples=sampler_num_topk_samples,
@@ -265,13 +281,9 @@ class MixtureOfExpertsPresetMixin:
 
     def model_preset(self, **kwargs: object) -> MixtureOfExpertsModelConfig:
         stack_config = self.stack_preset(**kwargs)
-        leaf_config = stack_config.layer_config.layer_model_config
         return MixtureOfExpertsModelConfig(
             input_dim=stack_config.input_dim,
             output_dim=stack_config.output_dim,
-            top_k=leaf_config.top_k,
-            routing_initialization_mode=leaf_config.routing_initialization_mode,
-            sampler_config=leaf_config.sampler_config,
             stack_config=stack_config,
         )
 
@@ -289,51 +301,35 @@ class MixtureOfExpertsPresetMixin:
 
 class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
     def test_init_with_different_configs(self):
-        top_k_options = [1, 3, 6]
-        num_experts = 6
-        routing_initialization_modes = [
-            RoutingInitializationMode.DISABLED,
-            RoutingInitializationMode.LAYER,
-        ]
-
-        for top_k in top_k_options:
-            for routing_initialization_mode in routing_initialization_modes:
-                message = f"Testing configuration with num_experts={num_experts}, top_k={top_k}, and routing_initialization_mode={routing_initialization_mode}"
-                with self.subTest(msg=message):
-                    c = self.preset(
-                        experts_num_experts=num_experts,
-                        experts_top_k=top_k,
-                        experts_routing_initialization_mode=routing_initialization_mode,
-                    )
-
-                    m = MixtureOfExperts(c)
-                    cfg = m.cfg
-                    self.assertIsInstance(m, MixtureOfExperts)
-                    self.assertEqual(m.input_dim, cfg.input_dim)
-                    self.assertEqual(m.output_dim, cfg.output_dim)
-                    self.assertEqual(m.expert_model_config, cfg.expert_model_config)
-                    self.assertEqual(m.top_k, top_k)
-                    self.assertEqual(m.num_experts, num_experts)
-                    self.assertEqual(m.capacity_factor, cfg.capacity_factor)
-                    self.assertEqual(
-                        m.dropped_token_behavior,
-                        cfg.dropped_token_behavior or DroppedTokenOptions.ZEROS,
-                    )
-                    self.assertEqual(
-                        m.compute_expert_mixture_flag,
-                        cfg.compute_expert_mixture_flag,
-                    )
-                    self.assertEqual(
-                        m.weighted_parameters_flag, cfg.weighted_parameters_flag
-                    )
-                    self.assertEqual(
-                        m.routing_initialization_mode, cfg.routing_initialization_mode
-                    )
-                    self.assertEqual(
-                        m.weighting_position_option,
-                        cfg.weighting_position_option,
-                    )
-                    self.assertEqual(m.sampler_config, cfg.sampler_config)
+        for (expert_type, width), mode in product(ROUTES, RoutingInitializationMode):
+            with self.subTest(expert_type=expert_type, width=width, mode=mode):
+                config = self.preset(
+                    expert_type=expert_type,
+                    experts_top_k=width,
+                    experts_routing_initialization_mode=mode,
+                )
+                mixture = config.build()
+                if expert_type is DenseMixtureOfExpertsConfig:
+                    self.assertIsInstance(mixture, DenseMixtureOfExperts)
+                    self.assertIsInstance(mixture.expert_modules, DenseExperts)
+                    self.assertFalse(hasattr(mixture.expert_modules, "capacity"))
+                else:
+                    self.assertIsInstance(mixture, SparseTopKMixtureOfExperts)
+                    self.assertIsInstance(mixture.expert_modules, SparseTopKExperts)
+                self.assertEqual(mixture.input_dim, config.input_dim)
+                self.assertEqual(mixture.output_dim, config.output_dim)
+                self.assertEqual(
+                    mixture.expert_modules.expert_model_config,
+                    config.expert_model_config,
+                )
+                self.assertEqual(mixture.top_k, width)
+                self.assertEqual(mixture.num_experts, config.num_experts)
+                self.assertEqual(
+                    mixture.compute_expert_mixture_flag,
+                    config.compute_expert_mixture_flag,
+                )
+                self.assertEqual(mixture.routing_initialization_mode, mode)
+                self.assertEqual(mixture.cfg, config)
 
     def test_validator_rejects_invalid_config_values(self):
         cases = [
@@ -366,64 +362,51 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
         for overrides, expected_error in cases:
             with self.subTest(overrides=overrides):
                 with self.assertRaises(expected_error):
-                    MixtureOfExperts(self.preset(**overrides))
+                    self.preset(**overrides).build()
 
     def test_validator_rejects_invalid_forward_reference_types(self):
-        cases = [
-            {"expert_model_config": object()},
-            {"weighting_position_option": object()},
-            {"routing_initialization_mode": object()},
-            {"dropped_token_behavior": object()},
-        ]
-        cfg = self.preset()
-
-        for override in cases:
-            field_name = next(iter(override))
-            with self.subTest(field_name=field_name):
-                values = self.config_values(cfg)
-                values.update(override)
-                with self.assertRaises(TypeError):
-                    MixtureOfExperts(MixtureOfExpertsConfig(**values))
-
-        cfg = self.preset(
+        config = self.preset(
             experts_routing_initialization_mode=RoutingInitializationMode.LAYER
         )
+        for field in (
+            "expert_model_config",
+            "weighting_position_option",
+            "routing_initialization_mode",
+            "dropped_token_behavior",
+            "sampler_config",
+        ):
+            with self.subTest(field=field), self.assertRaises(TypeError):
+                replace(config, **{field: object()}).build()
+        with self.assertRaises(TypeError):
+            replace(
+                config, sampler_config=self.sampler_config(router_config=object())
+            ).build()
 
-        with self.subTest(field_name="sampler_config"):
-            values = self.config_values(cfg)
-            values.update(sampler_config=object())
-            with self.assertRaises(TypeError):
-                MixtureOfExperts(MixtureOfExpertsConfig(**values))
-
-        with self.subTest(field_name="sampler_config.router_config"):
-            values = self.config_values(cfg)
-            values.update(sampler_config=self.sampler_config(router_config=object()))
-            with self.assertRaises(TypeError):
-                MixtureOfExperts(MixtureOfExpertsConfig(**values))
-
-    def test_validator_allows_missing_owned_routing_configs_when_not_layer_owned(self):
-        for routing_initialization_mode in (
+    def test_external_routes_do_not_require_a_layer_sampler(self):
+        for mode in (
             RoutingInitializationMode.DISABLED,
             RoutingInitializationMode.SHARED,
         ):
-            with self.subTest(routing_initialization_mode=routing_initialization_mode):
-                cfg = self.preset(
-                    experts_routing_initialization_mode=routing_initialization_mode
-                )
-                values = self.config_values(cfg)
-                values.update(sampler_config=None)
+            with self.subTest(mode=mode):
+                config = self.preset(experts_routing_initialization_mode=mode)
+                model = replace(config, sampler_config=None).build()
+                self.assertIsNone(model.sampler)
+                self.assertIsNone(model.cfg.sampler_config)
 
-                model = MixtureOfExperts(MixtureOfExpertsConfig(**values))
-
-                self.assertIsNone(model.sampler_config)
-
-    def test_validator_allows_optional_dropped_token_behavior(self):
-        cfg = self.preset(experts_dropped_token_behavior=None)
-
-        model = MixtureOfExperts(cfg)
-
+    def test_default_dropped_token_behavior_returns_zero_rows(self):
+        config = self.preset(
+            input_dim=2,
+            output_dim=2,
+            experts_top_k=1,
+            experts_capacity_factor=1.0,
+            experts_dropped_token_behavior=None,
+        )
+        model = config.build().eval()
+        outputs, _, _ = model(
+            torch.ones(6, 2), torch.ones(6), torch.zeros(6, dtype=torch.long)
+        )
         self.assertIsNone(model.cfg.dropped_token_behavior)
-        self.assertEqual(model.dropped_token_behavior, DroppedTokenOptions.ZEROS)
+        torch.testing.assert_close(outputs[1:], torch.zeros(5, 2))
 
     def test_forward_rejects_external_routing_when_layer_owns_routing(self):
         cfg = self.preset(
@@ -431,13 +414,13 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
             experts_top_k=3,
             experts_num_experts=6,
         )
-        model = MixtureOfExperts(cfg)
+        model = cfg.build()
         input_batch = torch.randn(5, cfg.input_dim)
-        probabilities = torch.rand(5, cfg.top_k)
-        indices = torch.randint(0, cfg.num_experts, (5, cfg.top_k))
+        probabilities = torch.rand(5, cfg.routing_width)
+        indices = torch.randint(0, cfg.num_experts, (5, cfg.routing_width))
 
         with self.assertRaises(ValueError):
-            model.forward(input_batch, probabilities=probabilities, indices=indices)
+            model(input_batch, probabilities=probabilities, indices=indices)
 
     def test_forward_validator_rejects_invalid_runtime_inputs(self):
         cfg = self.preset(
@@ -445,10 +428,10 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
             experts_top_k=3,
             experts_num_experts=6,
         )
-        model = MixtureOfExperts(cfg)
+        model = cfg.build()
         input_batch = torch.randn(5, cfg.input_dim)
-        probabilities = torch.rand(5, cfg.top_k)
-        indices = torch.randint(0, cfg.num_experts, (5, cfg.top_k))
+        probabilities = torch.rand(5, cfg.routing_width)
+        indices = torch.randint(0, cfg.num_experts, (5, cfg.routing_width))
 
         cases = [
             (
@@ -470,14 +453,14 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
             (
                 "probabilities",
                 input_batch,
-                torch.rand(4, cfg.top_k),
+                torch.rand(4, cfg.routing_width),
                 indices,
                 ValueError,
             ),
             (
                 "probabilities",
                 input_batch,
-                torch.rand(5, cfg.top_k + 1),
+                torch.rand(5, cfg.routing_width + 1),
                 indices,
                 ValueError,
             ),
@@ -485,28 +468,28 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
                 "indices",
                 input_batch,
                 probabilities,
-                torch.rand(5, cfg.top_k),
+                torch.rand(5, cfg.routing_width),
                 TypeError,
             ),
             (
                 "indices",
                 input_batch,
                 probabilities,
-                torch.randint(0, cfg.num_experts, (4, cfg.top_k)),
+                torch.randint(0, cfg.num_experts, (4, cfg.routing_width)),
                 ValueError,
             ),
             (
                 "indices",
                 input_batch,
                 probabilities,
-                torch.randint(0, cfg.num_experts, (5, cfg.top_k + 1)),
+                torch.randint(0, cfg.num_experts, (5, cfg.routing_width + 1)),
                 ValueError,
             ),
             (
                 "indices",
                 input_batch,
                 probabilities,
-                torch.full((5, cfg.top_k), cfg.num_experts),
+                torch.full((5, cfg.routing_width), cfg.num_experts),
                 ValueError,
             ),
         ]
@@ -514,7 +497,7 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
         for field_name, batch, probs, route_indices, error_type in cases:
             with self.subTest(field_name=field_name):
                 with self.assertRaises(error_type):
-                    model.forward(batch, probs, route_indices)
+                    model(batch, probs, route_indices)
 
     def test_forward_validator_requires_external_routing_inputs(self):
         cfg = self.preset(
@@ -522,30 +505,28 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
             experts_top_k=3,
             experts_num_experts=6,
         )
-        model = MixtureOfExperts(cfg)
+        model = cfg.build()
         input_batch = torch.randn(5, cfg.input_dim)
-        probabilities = torch.rand(5, cfg.top_k)
+        probabilities = torch.rand(5, cfg.routing_width)
 
         with self.assertRaises(ValueError):
-            model.forward(input_batch)
+            model(input_batch)
 
         with self.assertRaises(ValueError):
-            model.forward(input_batch, probabilities=probabilities)
+            model(input_batch, probabilities=probabilities)
 
     def test_forward_validator_accepts_dense_routing_without_indices(self):
         cfg = self.preset(
             experts_routing_initialization_mode=RoutingInitializationMode.DISABLED,
-            experts_top_k=6,
+            expert_type=DenseMixtureOfExpertsConfig,
             experts_num_experts=6,
             experts_compute_expert_mixture_flag=True,
         )
-        model = MixtureOfExperts(cfg)
+        model = cfg.build()
         input_batch = torch.randn(5, cfg.input_dim)
-        probabilities = torch.rand(5, cfg.top_k)
+        probabilities = torch.rand(5, cfg.routing_width)
 
-        output, skip_mask, loss = model.forward(
-            input_batch, probabilities=probabilities
-        )
+        output, skip_mask, loss = model(input_batch, probabilities=probabilities)
 
         self.assertEqual(output.shape, (5, cfg.output_dim))
         self.assertIsNone(skip_mask)
@@ -553,7 +534,7 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
 
     def test_expert_container_constructs_layer_stacks(self):
         config = self.preset()
-        mixture = MixtureOfExperts(config)
+        mixture = config.build()
         self.assertIsInstance(mixture.expert_modules, Experts)
         self.assertEqual(len(mixture.expert_modules), mixture.num_experts)
         for expert in mixture.expert_modules:
@@ -561,831 +542,245 @@ class TestMixtureOfExperts(MixtureOfExpertsPresetMixin, unittest.TestCase):
             for layer in expert:
                 self.assertIsInstance(layer, Layer)
 
-    def test__maybe_create_sampler(self):
-        num_experts = 6
-        expert_options = [1, 3, 6]
-        routing_initialization_modes = [
-            RoutingInitializationMode.DISABLED,
-            RoutingInitializationMode.LAYER,
-        ]
-        sampler_options = [SamplerSparse, SamplerTopk, SamplerFull]
-
-        for routing_initialization_mode in routing_initialization_modes:
-            for sampler_option, expert_option in zip(
-                sampler_options, expert_options, strict=True
-            ):
-                message = f"Testing configuration with sampler_option={sampler_option.__name__}, num_experts={num_experts}, top_k={expert_option}"
-                with self.subTest(msg=message):
-                    c = self.preset(
-                        experts_routing_initialization_mode=routing_initialization_mode,
-                        experts_num_experts=num_experts,
-                        experts_top_k=expert_option,
+    def test_sampler_implementation_and_ownership(self):
+        selectors = (SamplerSparse, SamplerTopk, SamplerFull)
+        for mode in RoutingInitializationMode:
+            for (expert_type, width), selector in zip(ROUTES, selectors, strict=True):
+                with self.subTest(mode=mode, width=width):
+                    config = self.preset(
+                        expert_type=expert_type,
+                        experts_top_k=width,
+                        experts_routing_initialization_mode=mode,
                     )
-
-                    m = MixtureOfExperts(c)
-                    sampler = m._MixtureOfExperts__maybe_create_sampler()
-                    if routing_initialization_mode == RoutingInitializationMode.LAYER:
-                        self.assertIsInstance(sampler, SamplerModel)
-                        self.assertIsInstance(sampler.router, RouterModel)
-                        self.assertIsInstance(sampler.sampler_model, sampler_option)
-                        self.assertEqual(sampler.sampler_model.top_k, expert_option)
+                    mixture = config.build()
+                    if mode != RoutingInitializationMode.LAYER:
+                        self.assertIsNone(mixture.sampler)
                         continue
-                    self.assertIsNone(sampler)
-
-    def test__maybe_compute_expert_indices(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        routing_initialization_mode_options = [
-            RoutingInitializationMode.DISABLED,
-            RoutingInitializationMode.LAYER,
-        ]
-
-        for top_k in top_k_options:
-            for routing_initialization_mode in routing_initialization_mode_options:
-                message = f"Testing configuration with routing_initialization_mode={routing_initialization_mode}, top_k={top_k}"
-                with self.subTest(msg=message):
-                    c = self.preset(
-                        experts_routing_initialization_mode=routing_initialization_mode,
-                        experts_num_experts=num_experts,
-                        experts_top_k=top_k,
+                    self.assertIsInstance(mixture.sampler, SamplerModel)
+                    self.assertIsInstance(mixture.sampler.router, RouterModel)
+                    self.assertIsInstance(mixture.sampler.sampler_model, selector)
+                    self.assertEqual(mixture.sampler.sampler_model.top_k, width)
+                    inputs = torch.randn(5, config.input_dim)
+                    probabilities, indices, mask, loss = (
+                        mixture.sampler.sample_probabilities_and_indices(inputs)
                     )
-
-                    m = MixtureOfExperts(c)
-                    inputs = torch.randn(5, c.input_dim)
-                    if routing_initialization_mode == RoutingInitializationMode.LAYER:
-                        input_indices = None
-                        input_probabilities = None
-                        probabilities, indices, skip_mask, sampler_loss = (
-                            m._maybe_compute_expert_indices(
-                                inputs, input_probabilities, input_indices
-                            )
-                        )
-                        if top_k == num_experts:
-                            self.assertIsNone(indices)
-                        else:
-                            self.assertIsInstance(indices, torch.Tensor)
-                        self.assertIsInstance(probabilities, torch.Tensor)
-                        self.assertIsNone(skip_mask)
-                        self.assertIsInstance(sampler_loss, torch.Tensor)
-                        self.assertEqual(sampler_loss.item(), 0.0)
-                    elif (
-                        routing_initialization_mode
-                        == RoutingInitializationMode.DISABLED
-                    ):
-                        probabilities, indices, skip_mask, sampler_loss = (
-                            m._maybe_compute_expert_indices(inputs)
-                        )
-                        self.assertIsNone(probabilities)
+                    self.assertEqual(probabilities.numel(), 5 * width)
+                    if expert_type is DenseMixtureOfExpertsConfig:
                         self.assertIsNone(indices)
-                        self.assertIsNone(skip_mask)
-                        self.assertEqual(sampler_loss.item(), 0.0)
-
-                    probabilities_input = torch.rand(5, top_k)
-                    indices_input = (
-                        None
-                        if top_k == num_experts
-                        else torch.randint(0, m.num_experts, (5, top_k))
-                    )
-                    probabilities, indices, skip_mask, sampler_loss = (
-                        m._maybe_compute_expert_indices(
-                            inputs,
-                            probabilities_input,
-                            indices_input,
-                        )
-                    )
-                    self.assertIs(probabilities, probabilities_input)
-                    self.assertIs(indices, indices_input)
-                    self.assertIsNone(skip_mask)
-                    self.assertEqual(sampler_loss.item(), 0.0)
-
-    def test__should_skip_layer_routing(self):
-        probabilities = torch.ones(1, 3)
-        indices = torch.zeros(1, 3, dtype=torch.long)
-        cases = [
-            (RoutingInitializationMode.LAYER, None, None, False),
-            (RoutingInitializationMode.LAYER, probabilities, None, True),
-            (RoutingInitializationMode.LAYER, None, indices, True),
-            (RoutingInitializationMode.DISABLED, None, None, True),
-        ]
-
-        for routing_mode, input_probabilities, input_indices, expected in cases:
-            with self.subTest(
-                routing_mode=routing_mode,
-                has_probabilities=input_probabilities is not None,
-                has_indices=input_indices is not None,
-            ):
-                model = MixtureOfExperts(
-                    self.preset(experts_routing_initialization_mode=routing_mode)
-                )
-
-                should_skip = model._MixtureOfExperts__should_skip_layer_routing(
-                    input_probabilities,
-                    input_indices,
-                )
-
-                self.assertEqual(should_skip, expected)
-
-    def test_get_expert_token_indices(self):
-        num_experts = 6
-        top_k_options = [1, 3]
-        capacity_factor_options = [0.0, 0.5, 1.0, 2.0]
-
-        for top_k in top_k_options:
-            for capacity_factor in capacity_factor_options:
-                for expert_index in range(num_experts):
-                    message = f"Testing with top_k={top_k}, capacity_factor={capacity_factor}, expert_index={expert_index}"
-                    with self.subTest(msg=message):
-                        dim = 8
-                        c = self.preset(
-                            input_dim=dim,
-                            output_dim=dim,
-                            experts_num_experts=num_experts,
-                            experts_top_k=top_k,
-                            experts_capacity_factor=capacity_factor,
-                        )
-
-                        m = MixtureOfExperts(c)
-
-                        batch_size = 30
-                        rows = []
-                        for _ in range(batch_size):
-                            row = torch.randperm(m.num_experts)[:top_k]
-                            rows.append(row)
-                        indices = torch.stack(rows)
-
-                        sample_indices, dropped_indices = (
-                            m.expert_modules._Experts__get_expert_token_indices(
-                                indices, expert_index
-                            )
-                        )
-
-                        self.assertIsInstance(sample_indices, torch.Tensor)
-                        self.assertIsInstance(dropped_indices, torch.Tensor)
-
-                        total = sample_indices.size(0) + dropped_indices.size(0)
-                        if capacity_factor > 0 and dropped_indices.size(0) > 0:
-                            expected_capacity = max(
-                                1,
-                                math.ceil(
-                                    batch_size * top_k / num_experts * capacity_factor
-                                ),
-                            )
-                            self.assertLess(sample_indices.size(0), total)
-                            self.assertEqual(sample_indices.size(0), expected_capacity)
-                            self.assertEqual(
-                                dropped_indices.size(0), total - expected_capacity
-                            )
-
-    def test_get_expert_routing_positions(self):
-        num_experts = 6
-        top_k_options = [1, 3]
-        capacity_factor_options = [0.0, 0.5, 1.0, 2.0]
-
-        for top_k in top_k_options:
-            for capacity_factor in capacity_factor_options:
-                for expert_index in range(num_experts):
-                    message = f"Testing with top_k={top_k}, capacity_factor={capacity_factor}, expert_index={expert_index}"
-                    with self.subTest(msg=message):
-                        dim = 8
-                        c = self.preset(
-                            input_dim=dim,
-                            output_dim=dim,
-                            experts_num_experts=num_experts,
-                            experts_top_k=top_k,
-                            experts_capacity_factor=capacity_factor,
-                        )
-
-                        m = MixtureOfExperts(c)
-
-                        batch_size = 30
-                        rows = []
-                        for _ in range(batch_size):
-                            row = torch.randperm(m.num_experts)[:top_k]
-                            rows.append(row)
-                        indices = torch.stack(rows)
-                        if top_k == 1:
-                            indices = indices.squeeze(-1)
-
-                        m.expert_modules._Experts__get_expert_token_indices(
-                            indices, expert_index
-                        )
-                        sample_positions, dropped_positions = (
-                            m.expert_modules._Experts__get_expert_routing_positions(
-                                indices, expert_index
-                            )
-                        )
-
-                        self.assertIsInstance(sample_positions, torch.Tensor)
-                        self.assertIsInstance(dropped_positions, torch.Tensor)
-
-                        total = sample_positions.size(0) + dropped_positions.size(0)
-                        if capacity_factor > 0 and dropped_positions.size(0) > 0:
-                            expected_capacity = max(
-                                1,
-                                math.ceil(
-                                    batch_size * top_k / num_experts * capacity_factor
-                                ),
-                            )
-                            self.assertLess(sample_positions.size(0), total)
-                            self.assertEqual(
-                                sample_positions.size(0), expected_capacity
-                            )
-                            self.assertEqual(
-                                dropped_positions.size(0), total - expected_capacity
-                            )
-
-    def test_maybe_get_expert_probabilities(self):
-        num_experts = 6
-        top_k_options = [1, 3, num_experts]
-
-        for weighting_position_option in ExpertWeightingPositionOptions:
-            for top_k in top_k_options:
-                for expert_index in range(num_experts):
-                    message = f"Testing with weighting_position_option={weighting_position_option.name}, top_k={top_k}, expert_index={expert_index}"
-                    with self.subTest(msg=message):
-                        c = self.preset(
-                            experts_num_experts=num_experts,
-                            experts_top_k=top_k,
-                            experts_weighting_position_option=weighting_position_option,
-                        )
-
-                        m = MixtureOfExperts(c)
-
-                        batch_size = 10
-                        probabilities = torch.randn(batch_size, top_k)
-
-                        if top_k == num_experts:
-                            indices = None
-                        else:
-                            indices = torch.randperm(batch_size * top_k)[:batch_size]
-
-                        result = (
-                            m.expert_weighting_handler.maybe_get_expert_probabilities(
-                                indices, probabilities, expert_index
-                            )
-                        )
-
-                        if (
-                            weighting_position_option
-                            == ExpertWeightingPositionOptions.AFTER_EXPERTS
-                        ):
-                            self.assertIsNone(result)
-                        elif (
-                            weighting_position_option
-                            == ExpertWeightingPositionOptions.BEFORE_EXPERTS
-                        ):
-                            self.assertIsInstance(result, torch.Tensor)
-                            if top_k == num_experts:
-                                self.assertTrue(
-                                    torch.equal(result, probabilities[:, expert_index])
-                                )
-                            else:
-                                self.assertTrue(
-                                    torch.equal(
-                                        result, probabilities.flatten()[indices]
-                                    )
-                                )
-
-    def test_select_expert_and_dropped_samples(self):
-        num_experts = 6
-        top_k = 3
-        dropped_indices_options = [
-            torch.tensor([2, 5, 8]),
-            torch.tensor([], dtype=torch.long),
-        ]
-
-        for dropped_token_behavior in DroppedTokenOptions:
-            for dropped_indices in dropped_indices_options:
-                message = f"Testing with dropped_token_behavior={dropped_token_behavior.name}, dropped_indices_size={dropped_indices.size(0)}"
-                with self.subTest(msg=message):
-                    input_dim = 8
-                    c = self.preset(
-                        input_dim=input_dim,
-                        output_dim=input_dim,
-                        experts_num_experts=num_experts,
-                        experts_top_k=top_k,
-                        experts_dropped_token_behavior=dropped_token_behavior,
-                    )
-
-                    m = MixtureOfExperts(c)
-
-                    batch_size = 10
-                    input_batch = torch.randn(batch_size, input_dim)
-                    indices = torch.randperm(batch_size)[:top_k]
-
-                    expert_samples, dropped_samples = (
-                        m.capacity_handler.select_expert_and_dropped_samples(
-                            input_batch, indices, dropped_indices
-                        )
-                    )
-
-                    self.assertIsInstance(expert_samples, torch.Tensor)
-                    self.assertIsInstance(dropped_samples, torch.Tensor)
-                    self.assertTrue(torch.equal(expert_samples, input_batch[indices]))
-
-                    if dropped_token_behavior == DroppedTokenOptions.ZEROS:
-                        self.assertTrue(
-                            torch.equal(
-                                dropped_samples,
-                                torch.zeros_like(input_batch[dropped_indices]),
-                            )
-                        )
                     else:
-                        self.assertTrue(
-                            torch.equal(dropped_samples, input_batch[dropped_indices])
-                        )
+                        self.assertEqual(indices.numel(), 5 * width)
+                    self.assertIsNone(mask)
+                    self.assertEqual(loss.item(), 0.0)
 
-    def test__build_routed_expert_inputs(self):
-        num_experts = 6
-        top_k_options = [1, 3]
-        capacity_factor_options = [0.0, 1.0, 1.5, 2.0]
-
-        for top_k in top_k_options:
-            for capacity_factor in capacity_factor_options:
-                for weighting_position_option in ExpertWeightingPositionOptions:
-                    message = f"Testing with top_k={top_k}, capacity_factor={capacity_factor}, weighting_position_option={weighting_position_option.name}"
-                    with self.subTest(msg=message):
-                        input_dim = 8
-                        c = self.preset(
-                            input_dim=input_dim,
-                            output_dim=input_dim,
-                            experts_num_experts=num_experts,
-                            experts_top_k=top_k,
-                            experts_capacity_factor=capacity_factor,
-                            experts_weighting_position_option=weighting_position_option,
-                        )
-
-                        m = MixtureOfExperts(c)
-
-                        batch_size = 30
-                        rows = []
-                        for _ in range(batch_size):
-                            row = torch.randperm(num_experts)[:top_k]
-                            rows.append(row)
-                        indices = torch.stack(rows)
-                        if top_k == 1:
-                            indices = indices.squeeze(-1)
-
-                        probabilities = torch.rand(batch_size, top_k)
-                        input_batch = torch.randn(batch_size, input_dim)
-
-                        result = m.expert_modules._Experts__build_routed_expert_inputs(
-                            input_batch, probabilities, indices
-                        )
-
-                        self.assertIsInstance(result, list)
-                        self.assertLessEqual(len(result), num_experts)
-                        seen_expert_indices = [item.expert_index for item in result]
-                        self.assertEqual(
-                            len(seen_expert_indices), len(set(seen_expert_indices))
-                        )
-
-                        for item in result:
-                            self.assertIsInstance(item, ExpertInputData)
-                            self.assertGreaterEqual(item.expert_index, 0)
-                            self.assertLess(item.expert_index, num_experts)
-
-                            self.assertIsInstance(item.expert_samples, torch.Tensor)
-                            self.assertGreater(item.expert_samples.numel(), 0)
-                            self.assertEqual(item.expert_samples.shape[-1], input_dim)
-
-                            self.assertIsInstance(item.dropped_samples, torch.Tensor)
-                            if capacity_factor == 0.0:
-                                self.assertEqual(item.dropped_samples.numel(), 0)
-
-                            self.assertIsInstance(
-                                item.expert_routing_positions, torch.Tensor
-                            )
-                            self.assertIsInstance(
-                                item.dropped_routing_positions, torch.Tensor
-                            )
-
-                            if (
-                                weighting_position_option
-                                == ExpertWeightingPositionOptions.BEFORE_EXPERTS
-                            ):
-                                self.assertIsInstance(item.probabilities, torch.Tensor)
-                            else:
-                                self.assertIsNone(item.probabilities)
-
-    def test__build_routed_expert_inputs_skips_empty_experts(self):
-        input_dim = 8
-        num_experts = 6
-        c = self.preset(
-            input_dim=input_dim,
-            output_dim=input_dim,
-            experts_num_experts=num_experts,
-            experts_top_k=1,
-        )
-
-        m = MixtureOfExperts(c)
-
-        assigned_experts = {0, 2, 4}
-        indices = torch.tensor([0, 2, 4, 0, 2, 4])
-        probabilities = torch.rand(indices.size(0), 1)
-        input_batch = torch.randn(indices.size(0), input_dim)
-
-        result = m.expert_modules._Experts__build_routed_expert_inputs(
-            input_batch, probabilities, indices
-        )
-
-        result_expert_indices = {item.expert_index for item in result}
-        self.assertEqual(len(result), len(assigned_experts))
-        self.assertEqual(result_expert_indices, assigned_experts)
-        for item in result:
-            self.assertGreater(item.expert_samples.numel(), 0)
-
-    def test__build_dense_expert_inputs(self):
-        num_experts = 6
-        input_dim = 8
-        batch_size = 10
-
-        for weighting_position_option in ExpertWeightingPositionOptions:
-            message = f"Testing with weighting_position_option={weighting_position_option.name}"
-            with self.subTest(msg=message):
-                c = self.preset(
-                    input_dim=input_dim,
-                    output_dim=input_dim,
-                    experts_num_experts=num_experts,
-                    experts_top_k=num_experts,
-                    experts_weighting_position_option=weighting_position_option,
+    def test_retained_rows_match_capacity_and_original_positions(self):
+        # Expert IDs deliberately leave the last expert empty and overload the first.
+        features = torch.arange(24, dtype=torch.float32).reshape(12, 2) + 1
+        for width, factor, fallback in product(
+            (1, 3), (0.0, 0.5, 1.0, 2.0), DroppedTokenOptions
+        ):
+            with self.subTest(width=width, capacity=factor, fallback=fallback):
+                config = self.preset(
+                    input_dim=2,
+                    output_dim=2,
+                    experts_top_k=width,
+                    experts_capacity_factor=factor,
+                    experts_dropped_token_behavior=fallback,
+                    stack_num_layers=1,
+                    stack_activation=ActivationOptions.DISABLED,
                 )
+                model = config.build().eval()
+                routes = torch.tensor([[0, 1, 2], [4, 0, 3], [2, 4, 0]] * 4)[:, :width]
+                if width == 1:
+                    routes = routes.flatten()
+                positions = routes.flatten()
+                recorded = {}
+                for expert_index, expert in enumerate(model.expert_modules):
+                    with torch.no_grad():
+                        expert[0].model.weight_params.copy_(
+                            torch.eye(2) * (expert_index + 2)
+                        )
 
-                m = MixtureOfExperts(c)
-
-                input_batch = torch.randn(batch_size, input_dim)
-                probabilities = torch.rand(batch_size, num_experts)
-
-                result = m.expert_modules._Experts__build_dense_expert_inputs(
-                    input_batch, probabilities
-                )
-
-                self.assertIsInstance(result, list)
-                self.assertEqual(len(result), num_experts)
-
-                for expert_index, item in enumerate(result):
-                    self.assertIsInstance(item, ExpertInputData)
-                    self.assertEqual(item.expert_index, expert_index)
-
-                    self.assertTrue(torch.equal(item.expert_samples, input_batch))
-
-                    self.assertIsInstance(item.dropped_samples, torch.Tensor)
-                    self.assertEqual(item.dropped_samples.numel(), 0)
-
-                    self.assertIsNone(item.expert_routing_positions)
-                    self.assertIsNone(item.dropped_routing_positions)
-
-                    if (
-                        weighting_position_option
-                        == ExpertWeightingPositionOptions.BEFORE_EXPERTS
+                    def record_input(
+                        module, args, index=expert_index, recorded=recorded
                     ):
-                        assert isinstance(item.probabilities, torch.Tensor)
-                        self.assertTrue(
-                            torch.equal(
-                                item.probabilities, probabilities[:, expert_index]
-                            )
-                        )
-                    else:
-                        self.assertIsNone(item.probabilities)
+                        recorded[index] = args[0].hidden.clone()
 
-    def test__split_tokens_per_expert(self):
-        num_experts = 6
-        input_dim = 8
-        batch_size = 10
-        top_k_options = [1, 3, num_experts]
+                    expert.register_forward_pre_hook(record_input)
 
-        for top_k in top_k_options:
-            message = f"Testing with top_k={top_k}"
-            with self.subTest(msg=message):
-                c = self.preset(
-                    input_dim=input_dim,
-                    output_dim=input_dim,
-                    experts_num_experts=num_experts,
-                    experts_top_k=top_k,
+                output, _, loss = model(
+                    features, torch.ones_like(routes, dtype=features.dtype), routes
                 )
-
-                m = MixtureOfExperts(c)
-
-                input_batch = torch.randn(batch_size, input_dim)
-                probabilities = torch.rand(batch_size, top_k)
-
-                if top_k == num_experts:
-                    indices = None
-                else:
-                    rows = [
-                        torch.randperm(num_experts)[:top_k] for _ in range(batch_size)
-                    ]
-                    indices = torch.stack(rows)
-                    if top_k == 1:
-                        indices = indices.squeeze(-1)
-
-                result = m.expert_modules._Experts__split_tokens_per_expert(
-                    input_batch, probabilities, indices
+                expected = torch.zeros_like(output)
+                capacity = (
+                    max(1, math.ceil(12 * width / config.num_experts * factor))
+                    if factor
+                    else positions.numel()
                 )
-
-                self.assertIsInstance(result, list)
-
-                if top_k == num_experts:
-                    self.assertEqual(len(result), num_experts)
-                    for item in result:
-                        self.assertTrue(torch.equal(item.expert_samples, input_batch))
-                        self.assertIsNone(item.expert_routing_positions)
-                        self.assertIsNone(item.dropped_routing_positions)
-                else:
-                    self.assertLessEqual(len(result), num_experts)
-                    for item in result:
-                        self.assertGreater(item.expert_samples.numel(), 0)
-                        self.assertIsInstance(
-                            item.expert_routing_positions, torch.Tensor
+                for expert_index in range(config.num_experts):
+                    with self.subTest(expert=expert_index):
+                        assigned = torch.where(positions == expert_index)[0]
+                        if assigned.numel() == 0:
+                            self.assertNotIn(expert_index, recorded)
+                            continue
+                        retained = assigned[:capacity]
+                        dropped = assigned[capacity:]
+                        retained_samples = features[retained // width]
+                        torch.testing.assert_close(
+                            recorded[expert_index], retained_samples
                         )
-                        self.assertIsInstance(
-                            item.dropped_routing_positions, torch.Tensor
-                        )
+                        expected[retained] = retained_samples * (expert_index + 2)
+                        if fallback == DroppedTokenOptions.IDENTITY:
+                            expected[dropped] = features[dropped // width]
+                self.assertEqual(loss.item(), 0.0)
+                torch.testing.assert_close(output, expected)
 
-    def test__compute_experts_output(self):
-        num_experts = 6
-        batch_size = 10
-        top_k_options = [1, 3, 6]
-        weighted_parameters_flag_options = [True, False]
-
-        for weighting_position_option in ExpertWeightingPositionOptions:
-            for top_k in top_k_options:
-                for weighted_parameters_flag in weighted_parameters_flag_options:
-                    message = f"Testing configuration with weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, weighting_position={weighting_position_option}"
-                    with self.subTest(msg=message):
-                        c = self.preset(
-                            experts_weighted_parameters_flag=weighted_parameters_flag,
-                            experts_weighting_position_option=weighting_position_option,
-                            experts_num_experts=num_experts,
-                            experts_top_k=top_k,
-                        )
-
-                        m = MixtureOfExperts(c)
-
-                        assert c.input_dim is not None
-                        assert c.output_dim is not None
-
-                        num_samples = batch_size * top_k
-                        expert_samples = torch.randn(num_samples, c.input_dim)
-                        probabilities = torch.randperm(num_samples).float()
-                        expert_input_slice = ExpertInputData(
-                            expert_index=0,
-                            expert_samples=expert_samples,
-                            dropped_samples=torch.zeros(0),
-                            expert_routing_positions=None,
-                            dropped_routing_positions=None,
-                            probabilities=probabilities,
-                        )
-
-                        output, loss = m.expert_modules._Experts__compute_expert_output(  # type: ignore[operator]
-                            expert_input_slice
-                        )
-
-                        self.assertIsInstance(output, torch.Tensor)
-                        self.assertEqual(output.shape, (num_samples, c.output_dim))
-                        self.assertTrue(torch.isfinite(output).all())
-                        self.assertEqual(loss.item(), 0.0)
-
-                        applies_before = (
-                            weighting_position_option
-                            == ExpertWeightingPositionOptions.BEFORE_EXPERTS
-                        )
-                        if applies_before and weighted_parameters_flag:
-                            zero_probs_slice = ExpertInputData(
-                                expert_index=0,
-                                expert_samples=expert_samples,
-                                dropped_samples=torch.zeros(0),
-                                expert_routing_positions=None,
-                                dropped_routing_positions=None,
-                                probabilities=torch.zeros(num_samples),
-                            )
-                            zero_output, _ = (
-                                m.expert_modules._Experts__compute_expert_output(  # type: ignore[operator]
-                                    zero_probs_slice
-                                )
-                            )
-                            expert_model: torch.nn.Module = m.expert_modules[0]  # type: ignore[assignment]
-                            expected_state = Layer.run_model_from_hidden(
-                                expert_model, torch.zeros_like(expert_samples)
-                            )
-                            expected = expected_state.hidden
-                            self.assertTrue(torch.allclose(zero_output, expected))
-
-    def test__compute_expert_mixture(self):
-        num_experts = 6
-        top_k_options = [1, 3, num_experts]
-        flag_options = [True, False]
-
-        for top_k in top_k_options:
-            for compute_expert_mixture_flag in flag_options:
-                for weighted_parameters_flag in flag_options:
-                    for weighting_position_option in ExpertWeightingPositionOptions:
-                        message = (
-                            f"Testing with weighted_parameters_flag={weighted_parameters_flag}, "
-                            f"compute_expert_mixture_flag={compute_expert_mixture_flag}, "
-                            f"top_k={top_k}, "
-                            f"weighting_position_option={weighting_position_option}"
-                        )
-                        with self.subTest(msg=message):
-                            c = self.preset(
-                                experts_weighted_parameters_flag=weighted_parameters_flag,
-                                experts_compute_expert_mixture_flag=compute_expert_mixture_flag,
-                                experts_weighting_position_option=weighting_position_option,
-                                experts_num_experts=num_experts,
-                                experts_top_k=top_k,
-                            )
-
-                            m = MixtureOfExperts(c)
-
-                            batch_size = 8
-                            experts_output = torch.randn(
-                                batch_size * top_k, c.output_dim
-                            )
-                            sample_indices = torch.cat(
-                                [
-                                    torch.randperm(num_experts)[:top_k]
-                                    for _ in range(batch_size)
-                                ]
-                            )
-                            probabilities = torch.softmax(
-                                torch.randn(batch_size * top_k), dim=-1
-                            )
-
-                            output = m._MixtureOfExperts__compute_expert_mixture(
-                                experts_output, sample_indices, probabilities
-                            )
-
-                            expected = experts_output.clone()
-                            if top_k != num_experts:
-                                _, sort_order = sample_indices.sort(dim=0)
-                                expected = expected[sort_order]
-
-                            applies_after = (
-                                weighted_parameters_flag
-                                and weighting_position_option
-                                == ExpertWeightingPositionOptions.AFTER_EXPERTS
-                            )
-                            if applies_after:
-                                expected = expected * probabilities.reshape(-1, 1)
-
-                            if compute_expert_mixture_flag and top_k > 1:
-                                expected = expected.view(-1, top_k, c.output_dim).sum(
-                                    dim=1
-                                )
-
-                            self.assertEqual(output.shape, expected.shape)
-                            self.assertTrue(torch.allclose(output, expected))
-
-    def test__compute_expert_mixture_sorting_correctness(self):
-        output_dim = 4
-        batch_size = 2
-        top_k = 3
-        indices = torch.tensor([2, 0, 1, 1, 2, 0])
-        num_experts_options = [6, 3]
-
-        for num_experts in num_experts_options:
-            should_sort = top_k != num_experts
+    def test_expert_calls_and_reconstruction_match_per_assignment_reference(self):
+        inputs = torch.tensor([[2.0, 3.0], [4.0, 5.0], [6.0, 7.0]])
+        for (expert_type, width), position, weighted, reduced in product(
+            ROUTES, ExpertWeightingPositionOptions, FLAGS, FLAGS
+        ):
             with self.subTest(
-                msg=f"sorting num_experts={num_experts}, should_sort={should_sort}"
+                width=width, position=position, weighted=weighted, reduced=reduced
             ):
-                c = self.preset(
-                    experts_weighted_parameters_flag=False,
-                    experts_compute_expert_mixture_flag=False,
-                    experts_num_experts=num_experts,
-                    experts_top_k=top_k,
-                    output_dim=output_dim,
+                cfg = self.preset(
+                    expert_type=expert_type,
+                    input_dim=2,
+                    output_dim=2,
+                    experts_top_k=width,
+                    experts_weighting_position_option=position,
+                    experts_weighted_parameters_flag=weighted,
+                    experts_compute_expert_mixture_flag=reduced,
+                    experts_model_bias_flag=True,
+                    stack_num_layers=1,
+                    stack_activation=ActivationOptions.DISABLED,
                 )
-                m = MixtureOfExperts(c)
-
-                experts_output = torch.arange(
-                    batch_size * top_k * output_dim, dtype=torch.float
-                ).view(batch_size * top_k, output_dim)
-
-                output = m._MixtureOfExperts__compute_expert_mixture(
-                    experts_output, indices, routing_probabilities=None
-                )
-
-                if should_sort:
-                    _, sort_order = indices.sort(dim=0)
-                    expected_output = experts_output[sort_order]
+                model = cfg.build().eval()
+                self.assertIsNone(model.sampler)
+                if expert_type is DenseMixtureOfExpertsConfig:
+                    routes = torch.arange(cfg.num_experts).expand(3, -1)
+                    ids = None
                 else:
-                    expected_output = experts_output
-                self.assertTrue(torch.equal(output, expected_output))
+                    routes = torch.tensor([[4, 2, 3], [3, 4, 1], [0, 2, 5]])[:, :width]
+                    ids = routes
+                probabilities = torch.linspace(0.1, 0.9, steps=3 * width).reshape(
+                    3, width
+                )
+                recorded = {}
+                for expert_index, expert in enumerate(model.expert_modules):
+                    with torch.no_grad():
+                        expert[0].model.weight_params.copy_(
+                            torch.eye(2) * (expert_index + 1)
+                        )
+                        expert[0].model.bias_params.fill_(expert_index + 2)
+
+                    def record_input(
+                        module, args, index=expert_index, recorded=recorded
+                    ):
+                        self.assertNotIn(index, recorded)
+                        recorded[index] = args[0].hidden.clone()
+
+                    expert.register_forward_pre_hook(record_input)
+
+                outputs, mask, loss = model(inputs, probabilities, ids)
+                token_features = inputs.unsqueeze(1).expand(-1, width, -1)
+                if (
+                    weighted
+                    and position == ExpertWeightingPositionOptions.BEFORE_EXPERTS
+                ):
+                    token_features = token_features * probabilities.unsqueeze(-1)
+                for expert_index in range(cfg.num_experts):
+                    with self.subTest(expert=expert_index):
+                        selector = routes == expert_index
+                        if selector.any():
+                            torch.testing.assert_close(
+                                recorded[expert_index], token_features[selector]
+                            )
+                        else:
+                            self.assertNotIn(expert_index, recorded)
+                expected = token_features * (routes.unsqueeze(-1) + 1) + (
+                    routes.unsqueeze(-1) + 2
+                )
+                if (
+                    weighted
+                    and position == ExpertWeightingPositionOptions.AFTER_EXPERTS
+                ):
+                    expected = expected * probabilities.unsqueeze(-1)
+                expected = expected.sum(dim=1) if reduced else expected.flatten(0, 1)
+                torch.testing.assert_close(outputs, expected)
+                self.assertIsNone(mask)
+                self.assertEqual(loss.item(), 0.0)
 
     def test_forward_runs_complete_routing_pipeline(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        flag_options = [True, False]
-        routing_initialization_modes = [
+        ownership = (
             RoutingInitializationMode.DISABLED,
             RoutingInitializationMode.LAYER,
-        ]
-        num_layers_options = [1, 2, 3]
-        capacity_factor_options = [0.0, 1.0, 1.5]
-        dropped_token_behavior_options = [
-            DroppedTokenOptions.ZEROS,
-            DroppedTokenOptions.IDENTITY,
-        ]
-
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    for routing_initialization_mode in routing_initialization_modes:
-                        for compute_expert_mixture_flag in flag_options:
-                            for weighted_parameters_flag in flag_options:
-                                for capacity_factor in capacity_factor_options:
-                                    for (
-                                        dropped_token_behavior
-                                    ) in dropped_token_behavior_options:
-                                        message = f"Testing with weighting_position_option={weighting_position_option.name}, routing_initialization_mode={routing_initialization_mode}, compute_expert_mixture_flag={compute_expert_mixture_flag}, weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, num_layers={num_layers}, capacity_factor={capacity_factor}, dropped_token_behavior={dropped_token_behavior}"
-                                        with self.subTest(msg=message):
-                                            if (
-                                                capacity_factor > 0
-                                                and top_k == num_experts
-                                            ):
-                                                continue  # validator rejects capacity + top_k==num_experts
-                                            output_dim = 8 if capacity_factor > 0 else 6
-                                            c = self.preset(
-                                                input_dim=8,
-                                                output_dim=output_dim,
-                                                experts_top_k=top_k,
-                                                experts_weighting_position_option=weighting_position_option,
-                                                experts_routing_initialization_mode=routing_initialization_mode,
-                                                experts_weighted_parameters_flag=weighted_parameters_flag,
-                                                experts_compute_expert_mixture_flag=compute_expert_mixture_flag,
-                                                experts_num_experts=num_experts,
-                                                experts_capacity_factor=capacity_factor,
-                                                experts_dropped_token_behavior=dropped_token_behavior,
-                                                stack_num_layers=num_layers,
-                                            )
-
-                                            m = MixtureOfExperts(c)
-
-                                            input = torch.randn(10, c.input_dim)
-                                            indices = probabilities = None
-                                            if (
-                                                routing_initialization_mode
-                                                == RoutingInitializationMode.DISABLED
-                                            ):
-                                                router_cfg = (
-                                                    c.sampler_config.router_config
-                                                )
-                                                sampler_cfg = replace(
-                                                    c.sampler_config, router_config=None
-                                                )
-                                                router = RouterModel(router_cfg)
-                                                sampler = SamplerModel(sampler_cfg)
-
-                                                logits = router.compute_logit_scores(
-                                                    input
-                                                )
-                                                probabilities, indices, _, _ = (
-                                                    sampler.sample_probabilities_and_indices(
-                                                        logits
-                                                    )
-                                                )
-
-                                            output, skip_mask, total_loss = m(
-                                                input, probabilities, indices
-                                            )
-
-                                            expected_shape = (
-                                                10 * top_k,
-                                                c.output_dim,
-                                            )
-                                            if compute_expert_mixture_flag:
-                                                expected_shape = (
-                                                    10,
-                                                    c.output_dim,
-                                                )
-                                            self.assertEqual(
-                                                output.shape, expected_shape
-                                            )
-                                            self.assertIsNone(skip_mask)
-                                            self.assertEqual(total_loss.item(), 0.0)
+        )
+        for depth, position, (expert_type, width), mode, reduced, weighted in product(
+            (1, 2, 3), ExpertWeightingPositionOptions, ROUTES, ownership, FLAGS, FLAGS
+        ):
+            capacity_cases = (
+                product((0.0, 1.0, 1.5), DroppedTokenOptions)
+                if expert_type is SparseTopKMixtureOfExpertsConfig
+                else [(0.0, None)]
+            )
+            for factor, fallback in capacity_cases:
+                with self.subTest(
+                    depth=depth,
+                    position=position,
+                    width=width,
+                    mode=mode,
+                    reduced=reduced,
+                    weighted=weighted,
+                    capacity=factor,
+                    fallback=fallback,
+                ):
+                    cfg = self.preset(
+                        expert_type=expert_type,
+                        input_dim=8,
+                        output_dim=8 if factor else 6,
+                        experts_top_k=width,
+                        experts_weighting_position_option=position,
+                        experts_routing_initialization_mode=mode,
+                        experts_weighted_parameters_flag=weighted,
+                        experts_compute_expert_mixture_flag=reduced,
+                        experts_capacity_factor=factor,
+                        experts_dropped_token_behavior=fallback,
+                        stack_num_layers=depth,
+                    )
+                    model = cfg.build()
+                    inputs = torch.randn(10, cfg.input_dim)
+                    probabilities = indices = None
+                    if mode == RoutingInitializationMode.DISABLED:
+                        probabilities, indices = self.external_routing_inputs(
+                            inputs, cfg.sampler_config
+                        )
+                    output, mask, loss = model(inputs, probabilities, indices)
+                    self.assertEqual(
+                        output.shape, (10 if reduced else 10 * width, cfg.output_dim)
+                    )
+                    self.assertIsNone(mask)
+                    self.assertEqual(loss.item(), 0.0)
 
     def test_forward_backpropagates_to_each_dense_expert(self):
         num_experts = 4
         cfg = self.preset(
             input_dim=4,
             output_dim=4,
-            experts_top_k=num_experts,
+            expert_type=DenseMixtureOfExpertsConfig,
             experts_num_experts=num_experts,
             experts_compute_expert_mixture_flag=True,
             experts_routing_initialization_mode=RoutingInitializationMode.DISABLED,
             stack_num_layers=1,
             stack_activation=ActivationOptions.DISABLED,
         )
-        model = MixtureOfExperts(cfg)
+        model = cfg.build()
         input_batch = torch.ones(3, cfg.input_dim, requires_grad=True)
         probabilities = torch.full(
-            (input_batch.size(0), cfg.top_k),
-            1.0 / cfg.top_k,
+            (input_batch.size(0), cfg.routing_width),
+            1.0 / cfg.routing_width,
         )
 
-        output, skip_mask, total_loss = model.forward(
-            input_batch, probabilities=probabilities
-        )
+        output, skip_mask, total_loss = model(input_batch, probabilities=probabilities)
         (output.sum() + total_loss).backward()
 
         self.assertIsNone(skip_mask)
@@ -1416,71 +811,48 @@ class TestMixtureOfExpertsStack(MixtureOfExpertsPresetMixin, unittest.TestCase):
                 m = c.build()
                 self.assertIsInstance(m, LayerStack)
 
-    def test_forward(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        flag_options = [True, False]
-        num_layers_options = [1, 2, 3]
-        routing_initialization_modes = [
-            RoutingInitializationMode.DISABLED,
-            RoutingInitializationMode.LAYER,
-        ]
-
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    for routing_initialization_mode in routing_initialization_modes:
-                        for weighted_parameters_flag in flag_options:
-                            message = f"Testing with weighting_position_option={weighting_position_option.name}, routing_initialization_mode={routing_initialization_mode}, weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, num_layers={num_layers}"
-                            with self.subTest(msg=message):
-                                c = self.stack_preset(
-                                    experts_top_k=top_k,
-                                    experts_weighting_position_option=weighting_position_option,
-                                    experts_routing_initialization_mode=routing_initialization_mode,
-                                    experts_weighted_parameters_flag=weighted_parameters_flag,
-                                    experts_compute_expert_mixture_flag=True,
-                                    experts_num_experts=num_experts,
-                                    experts_stack_num_layers=num_layers,
-                                )
-                                m = c.build()
-
-                                batch_size = 10
-
-                                input = torch.randn(batch_size, c.input_dim)
-                                indices = probabilities = None
-                                if (
-                                    routing_initialization_mode
-                                    == RoutingInitializationMode.DISABLED
-                                ):
-                                    moe_cfg = c.layer_config.layer_model_config
-                                    router_cfg = moe_cfg.sampler_config.router_config
-                                    sampler_cfg = replace(
-                                        moe_cfg.sampler_config, router_config=None
-                                    )
-                                    router = RouterModel(router_cfg)
-                                    sampler = SamplerModel(sampler_cfg)
-
-                                    logits = router.compute_logit_scores(input)
-                                    probabilities, indices, _, _ = (
-                                        sampler.sample_probabilities_and_indices(logits)
-                                    )
-
-                                loss = torch.tensor(0.0)
-                                state = MixtureOfExpertsLayerState(
-                                    hidden=input,
-                                    probabilities=probabilities,
-                                    indices=indices,
-                                    loss=loss,
-                                )
-                                state = m(state)
-                                output, loss = state.hidden, state.loss
-
-                                expected_shape = (
-                                    batch_size,
-                                    c.output_dim,
-                                )
-                                self.assertEqual(output.shape, expected_shape)
-                                self.assertEqual(loss.item(), 0.0)
+    def test_stack_dimensions_and_routing(self):
+        for depth, position, (expert_type, width), mode, weighted in product(
+            (1, 2, 3),
+            ExpertWeightingPositionOptions,
+            ROUTES,
+            (RoutingInitializationMode.LAYER, RoutingInitializationMode.DISABLED),
+            FLAGS,
+        ):
+            with self.subTest(
+                depth=depth,
+                position=position,
+                width=width,
+                mode=mode,
+                weighted=weighted,
+            ):
+                config = self.stack_preset(
+                    expert_type=expert_type,
+                    experts_top_k=width,
+                    experts_weighting_position_option=position,
+                    experts_routing_initialization_mode=mode,
+                    experts_weighted_parameters_flag=weighted,
+                    experts_compute_expert_mixture_flag=True,
+                    experts_stack_num_layers=depth,
+                )
+                model = config.build()
+                inputs = torch.randn(10, config.input_dim)
+                probabilities = indices = None
+                if mode == RoutingInitializationMode.DISABLED:
+                    leaf = config.layer_config.layer_model_config
+                    probabilities, indices = self.external_routing_inputs(
+                        inputs, leaf.sampler_config
+                    )
+                output = model(
+                    MixtureOfExpertsLayerState(
+                        hidden=inputs,
+                        probabilities=probabilities,
+                        indices=indices,
+                        loss=torch.tensor(0.0),
+                    )
+                )
+                self.assertEqual(output.hidden.shape, (10, config.output_dim))
+                self.assertEqual(output.loss.item(), 0.0)
 
     def test_forward_accumulates_existing_state_loss_and_layer_sampler_loss(self):
         cfg = self.stack_preset(
@@ -1571,31 +943,31 @@ class TestMixtureOfExpertsModel(MixtureOfExpertsPresetMixin, unittest.TestCase):
         ]
 
         for field_name, invalid_value in cases:
-            with self.subTest(field_name=field_name):
-                values = self.config_values(cfg)
-                if field_name == "stack_config":
-                    values.update(stack_config=invalid_value)
-                else:
-                    values.update(sampler_config=invalid_value)
+            with self.subTest(field=field_name):
+                invalid_config = (
+                    replace(cfg, stack_config=invalid_value)
+                    if field_name == "stack_config"
+                    else cfg
+                )
+                if field_name != "stack_config":
+                    invalid_config.stack_config.layer_config.layer_model_config.sampler_config = invalid_value
                 with self.assertRaises(TypeError):
-                    MixtureOfExpertsModel(MixtureOfExpertsModelConfig(**values))
+                    invalid_config.build()
 
-    def test_validator_allows_missing_model_sampler_config_when_not_shared(self):
-        for routing_initialization_mode in (
+    def test_layer_or_external_routing_never_allocates_a_shared_sampler(self):
+        for mode in (
             RoutingInitializationMode.DISABLED,
             RoutingInitializationMode.LAYER,
         ):
-            with self.subTest(routing_initialization_mode=routing_initialization_mode):
-                cfg = self.model_preset(
-                    experts_routing_initialization_mode=routing_initialization_mode
-                )
-                values = self.config_values(cfg)
-                values.update(sampler_config=None)
-
-                model = MixtureOfExpertsModel(MixtureOfExpertsModelConfig(**values))
-
-                self.assertIsNone(model.sampler_config)
+            with self.subTest(mode=mode):
+                config = self.model_preset(experts_routing_initialization_mode=mode)
+                model = config.build()
                 self.assertIsNone(model.shared_sampler)
+                for layer in model.expert_stack:
+                    self.assertEqual(
+                        layer.model.sampler is None,
+                        mode == RoutingInitializationMode.DISABLED,
+                    )
 
     def test_stack_config_override_is_applied(self):
         c = self.model_preset(
@@ -1617,26 +989,60 @@ class TestMixtureOfExpertsModel(MixtureOfExpertsPresetMixin, unittest.TestCase):
         result_state = Layer.run_model_from_hidden(model, hidden)
         self.assertEqual(result_state.hidden.shape, (10, model.cfg.output_dim))
 
-    def test_top_k_returns_configured_value(self):
-        for top_k in (1, 3, 6):
-            with self.subTest(top_k=top_k):
-                c = self.model_preset(experts_num_experts=6, experts_top_k=top_k)
-                model = MixtureOfExpertsModel(c)
-                self.assertEqual(model.top_k, top_k)
+    def test_each_layer_derives_its_routing_width_from_the_concrete_leaf(self):
+        for expert_type, width in ROUTES:
+            with self.subTest(width=width):
+                cfg = self.model_preset(expert_type=expert_type, experts_top_k=width)
+                model = cfg.build()
+                for layer in model.expert_stack:
+                    self.assertEqual(layer.model.top_k, width)
 
-    def test__combine_losses_handles_missing_and_additive_losses(self):
-        model = MixtureOfExpertsModel(self.model_preset())
-        shared_sampler_loss = torch.tensor(2.0)
-        expert_stack_loss = torch.tensor(3.0)
-        combine_losses = model._MixtureOfExpertsModel__combine_losses
+    def test_shared_singleton_matches_layer_owned_singleton(self):
+        models = []
+        for mode in (RoutingInitializationMode.LAYER, RoutingInitializationMode.SHARED):
+            with torch.random.fork_rng():
+                torch.manual_seed(207)
+                config = self.model_preset(
+                    expert_type=DenseMixtureOfExpertsConfig,
+                    experts_num_experts=1,
+                    experts_stack_num_layers=1,
+                    experts_routing_initialization_mode=mode,
+                    experts_weighted_parameters_flag=True,
+                    experts_compute_expert_mixture_flag=True,
+                )
+                models.append(config.build().eval())
+        inputs = torch.randn(7, 8)
+        local, shared = (Layer.run_model_from_hidden(model, inputs) for model in models)
+        torch.testing.assert_close(shared.hidden, local.hidden)
+        torch.testing.assert_close(shared.loss, local.loss)
+        self.assertIsNone(shared.indices)
 
-        self.assertIsNone(combine_losses(None, None))
-        self.assertIs(combine_losses(None, expert_stack_loss), expert_stack_loss)
-        self.assertIs(combine_losses(shared_sampler_loss, None), shared_sampler_loss)
-        torch.testing.assert_close(
-            combine_losses(shared_sampler_loss, expert_stack_loss),
-            torch.tensor(5.0),
+    def test_shared_loss_with_optional_stack_and_sampler_contributions(self):
+        from unittest.mock import patch
+
+        cfg = self.model_preset(
+            experts_routing_initialization_mode=RoutingInitializationMode.SHARED
         )
+        model = cfg.build()
+        inputs = torch.randn(2, 8)
+        for shared, stack in product(
+            (None, torch.tensor(2.0)), (None, torch.tensor(3.0))
+        ):
+            with self.subTest(shared=shared, stack=stack):
+                state = MixtureOfExpertsLayerState(hidden=inputs, loss=stack)
+                with (
+                    patch.object(
+                        model.shared_sampler,
+                        "sample_probabilities_and_indices",
+                        return_value=(None, None, None, shared),
+                    ),
+                    patch.object(model.expert_stack, "forward", return_value=state),
+                ):
+                    result = Layer.run_model_from_hidden(model, inputs)
+                if stack is None or shared is None:
+                    self.assertIs(result.loss, shared if stack is None else stack)
+                else:
+                    torch.testing.assert_close(result.loss, torch.tensor(5.0))
 
     def test_forward_combines_existing_state_loss_with_shared_sampler_loss(self):
         cfg = self.model_preset(
@@ -1664,108 +1070,58 @@ class TestMixtureOfExpertsModel(MixtureOfExpertsPresetMixin, unittest.TestCase):
         self.assertIsNotNone(result_state.loss)
         self.assertGreater(result_state.loss.item(), initial_loss.item())
 
-    def test_forward_via_layer_stack_runs_state_branch(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        num_layers_options = [1, 2, 3]
-
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    message = f"Testing with weighting_position_option={weighting_position_option.name}, top_k={top_k}, num_layers={num_layers}"
-                    with self.subTest(msg=message):
-                        c = self.model_preset(
-                            experts_top_k=top_k,
-                            experts_weighting_position_option=weighting_position_option,
-                            experts_routing_initialization_mode=RoutingInitializationMode.LAYER,
-                            experts_compute_expert_mixture_flag=True,
-                            experts_num_experts=num_experts,
-                            stack_num_layers=num_layers,
-                            experts_stack_num_layers=num_layers,
-                        )
-
-                        m = MixtureOfExpertsModel(c)
-
-                        self.assertIsInstance(m.expert_stack, LayerStack)
-                        self.assertNotIsInstance(m.expert_stack, MixtureOfExperts)
-
-                        batch_size = 10
-                        input = torch.randn(batch_size, c.input_dim)
-                        result_state = Layer.run_model_from_hidden(m, input)
-
-                        self.assertEqual(
-                            result_state.hidden.shape,
-                            (batch_size, c.output_dim),
-                        )
-                        self.assertEqual(result_state.loss.item(), 0.0)
-
-    def test_forward(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        flag_options = [True, False]
-        num_layers_options = [1, 2, 3]
-
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    for routing_initialization_mode in RoutingInitializationMode:
-                        for weighted_parameters_flag in flag_options:
-                            message = f"Testing with weighting_position_option={weighting_position_option.name}, routing_initialization_mode={routing_initialization_mode}, weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, num_layers={num_layers}"
-                            with self.subTest(msg=message):
-                                c = self.model_preset(
-                                    experts_top_k=top_k,
-                                    experts_weighting_position_option=weighting_position_option,
-                                    experts_routing_initialization_mode=routing_initialization_mode,
-                                    experts_weighted_parameters_flag=weighted_parameters_flag,
-                                    experts_compute_expert_mixture_flag=True,
-                                    experts_num_experts=num_experts,
-                                    experts_stack_num_layers=num_layers,
-                                )
-
-                                m = MixtureOfExpertsModel(c)
-
-                                batch_size = 10
-
-                                input = torch.randn(batch_size, c.input_dim)
-                                indices = probabilities = None
-                                if (
-                                    routing_initialization_mode
-                                    == RoutingInitializationMode.DISABLED
-                                ):
-                                    leaf_cfg = (
-                                        c.stack_config.layer_config.layer_model_config
-                                    )
-                                    probabilities, indices = (
-                                        self.external_routing_inputs(
-                                            input, leaf_cfg.sampler_config
-                                        )
-                                    )
-
-                                input_state = MixtureOfExpertsLayerState(
-                                    hidden=input,
-                                    probabilities=probabilities,
-                                    indices=indices,
-                                )
-                                result_state = m(input_state)
-
-                                expected_shape = (
-                                    batch_size,
-                                    c.output_dim,
-                                )
-                                self.assertEqual(
-                                    result_state.hidden.shape, expected_shape
-                                )
-                                self.assertEqual(result_state.loss.item(), 0.0)
+    def test_model_stacks_execute_across_routing_ownership_and_depths(self):
+        for depth, position, (expert_type, width), mode, weighted in product(
+            (1, 2, 3),
+            ExpertWeightingPositionOptions,
+            ROUTES,
+            RoutingInitializationMode,
+            FLAGS,
+        ):
+            with self.subTest(
+                depth=depth,
+                position=position,
+                width=width,
+                mode=mode,
+                weighted=weighted,
+            ):
+                cfg = self.model_preset(
+                    expert_type=expert_type,
+                    experts_top_k=width,
+                    experts_weighting_position_option=position,
+                    experts_routing_initialization_mode=mode,
+                    experts_weighted_parameters_flag=weighted,
+                    experts_compute_expert_mixture_flag=True,
+                    experts_stack_num_layers=depth,
+                    stack_num_layers=depth,
+                )
+                model = cfg.build()
+                self.assertIsInstance(model.expert_stack, LayerStack)
+                inputs = torch.randn(10, cfg.input_dim)
+                if mode == RoutingInitializationMode.DISABLED:
+                    leaf = cfg.stack_config.layer_config.layer_model_config
+                    probabilities, indices = self.external_routing_inputs(
+                        inputs, leaf.sampler_config
+                    )
+                    state = MixtureOfExpertsLayerState(
+                        hidden=inputs, probabilities=probabilities, indices=indices
+                    )
+                    result = model(state)
+                else:
+                    result = Layer.run_model_from_hidden(model, inputs)
+                self.assertEqual(result.hidden.shape, (10, cfg.output_dim))
+                self.assertEqual(result.loss.item(), 0.0)
 
     def test_forward_without_expert_mixture_expands_single_layer_output(self):
         num_experts = 6
         batch_size = 10
 
         for routing_initialization_mode in RoutingInitializationMode:
-            for top_k in (1, 3, 6):
+            for expert_type, top_k in ROUTES:
                 message = f"Testing with routing_initialization_mode={routing_initialization_mode}, top_k={top_k}"
                 with self.subTest(msg=message):
                     c = self.model_preset(
+                        expert_type=expert_type,
                         experts_top_k=top_k,
                         experts_routing_initialization_mode=routing_initialization_mode,
                         experts_compute_expert_mixture_flag=False,
@@ -1798,59 +1154,97 @@ class TestMixtureOfExpertsModel(MixtureOfExpertsPresetMixin, unittest.TestCase):
                     self.assertEqual(result_state.loss.item(), 0.0)
 
 
-class TestMixtureOfExpertsMap(MixtureOfExpertsPresetMixin, unittest.TestCase):
-    def test_forward(self):
-        num_experts = 6
-        top_k_options = [1, 3, 6]
-        flag_options = [True, False]
-        num_layers_options = [1, 2, 3]
+class TestExpertAssignments(MixtureOfExpertsPresetMixin, unittest.TestCase):
+    def test_token_expansion_and_assignment_reduction(self):
+        for depth, (expert_type, width), position, weighted, reduced in product(
+            (1, 2, 3), ROUTES, ExpertWeightingPositionOptions, FLAGS, FLAGS
+        ):
+            with self.subTest(
+                depth=depth,
+                width=width,
+                position=position,
+                weighted=weighted,
+                reduced=reduced,
+            ):
+                cfg = self.preset(
+                    expert_type=expert_type,
+                    experts_top_k=width,
+                    experts_weighting_position_option=position,
+                    experts_weighted_parameters_flag=weighted,
+                    experts_compute_expert_mixture_flag=reduced,
+                    stack_num_layers=depth,
+                )
+                map_config = replace(
+                    cfg,
+                    weighted_parameters_flag=False,
+                    compute_expert_mixture_flag=False,
+                )
+                reduce_config = replace(
+                    cfg,
+                    input_dim=6,
+                    output_dim=8,
+                    weighted_parameters_flag=True,
+                    compute_expert_mixture_flag=True,
+                    weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
+                )
+                mapper = map_config.build()
+                reducer = reduce_config.build()
+                inputs = torch.randn(10, 8)
+                probabilities, indices = self.external_routing_inputs(
+                    inputs, cfg.sampler_config
+                )
+                mapped, mask, map_loss = mapper(inputs, probabilities, indices)
+                self.assertEqual(mapped.shape, (10 * width, 6))
+                self.assertIsNone(mask)
+                self.assertEqual(map_loss.item(), 0.0)
+                output, returned_mask, reduce_loss = reducer.forward_assignments(
+                    mapped, probabilities, indices, mask
+                )
+                self.assertEqual(output.shape, (10, 8))
+                self.assertIsNone(returned_mask)
+                self.assertEqual(reduce_loss.item(), 0.0)
 
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    for compute_expert_mixture_flag in flag_options:
-                        for weighted_parameters_flag in flag_options:
-                            message = f"Testing with weighting_position_option={weighting_position_option.name}, compute_expert_mixture_flag={compute_expert_mixture_flag}, weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, num_layers={num_layers}"
-                            with self.subTest(msg=message):
-                                c = self.preset(
-                                    experts_top_k=top_k,
-                                    experts_weighting_position_option=weighting_position_option,
-                                    experts_weighted_parameters_flag=weighted_parameters_flag,
-                                    experts_compute_expert_mixture_flag=compute_expert_mixture_flag,
-                                    experts_num_experts=num_experts,
-                                    stack_num_layers=num_layers,
-                                )
+    def test_expanded_rows_are_already_routed(self):
+        # Distinguishable assignment values catch accidentally indexing inputs by token.
+        for expert_type, width in ROUTES:
+            with self.subTest(width=width):
+                cfg = self.preset(
+                    expert_type=expert_type,
+                    experts_top_k=width,
+                    input_dim=2,
+                    output_dim=2,
+                    stack_num_layers=1,
+                    stack_activation=ActivationOptions.DISABLED,
+                    experts_weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
+                    experts_weighted_parameters_flag=True,
+                    experts_compute_expert_mixture_flag=True,
+                )
+                model = cfg.build()
+                with torch.no_grad():
+                    for index, expert in enumerate(model.expert_modules):
+                        expert[0].model.weight_params.copy_(torch.eye(2) * (index + 1))
+                if expert_type is DenseMixtureOfExpertsConfig:
+                    routes = torch.arange(6).expand(4, -1)
+                    ids = None
+                else:
+                    routes = torch.tensor([[3, 5, 0], [4, 2, 1], [0, 2, 5], [1, 2, 3]])[
+                        :, :width
+                    ]
+                    ids = routes
+                probabilities = torch.linspace(0.1, 0.9, steps=4 * width).reshape(
+                    4, width
+                )
+                assignments = torch.arange(16 * width, dtype=torch.float32).reshape(
+                    -1, 4
+                )[:, ::2]
+                output, _, loss = model.forward_assignments(
+                    assignments, probabilities, ids
+                )
+                scaled = assignments.reshape(4, width, 2) * (routes.unsqueeze(-1) + 1)
+                expected = (scaled * probabilities.unsqueeze(-1)).sum(dim=1)
+                torch.testing.assert_close(output, expected)
+                self.assertEqual(loss.item(), 0.0)
 
-                                m = MixtureOfExpertsMap(c)
-
-                                input = torch.randn(10, c.input_dim)
-                                indices = probabilities = None
-                                router_cfg = c.sampler_config.router_config
-                                sampler_cfg = replace(
-                                    c.sampler_config, router_config=None
-                                )
-                                router = RouterModel(router_cfg)
-                                sampler = SamplerModel(sampler_cfg)
-
-                                logits = router.compute_logit_scores(input)
-                                probabilities, indices, _, _ = (
-                                    sampler.sample_probabilities_and_indices(logits)
-                                )
-
-                                output, skip_mask, total_loss = m.forward(
-                                    input, probabilities, indices
-                                )
-
-                                expected_shape = (
-                                    10 * top_k,
-                                    c.output_dim,
-                                )
-
-                                self.assertEqual(output.shape, expected_shape)
-                                self.assertIsNone(skip_mask)
-
-
-class TestMixtureOfExpertsReduce(MixtureOfExpertsPresetMixin, unittest.TestCase):
     def test_forward_validator_rejects_invalid_runtime_inputs(self):
         cfg = self.preset(
             input_dim=6,
@@ -1861,7 +1255,7 @@ class TestMixtureOfExpertsReduce(MixtureOfExpertsPresetMixin, unittest.TestCase)
             experts_weighted_parameters_flag=True,
             experts_compute_expert_mixture_flag=True,
         )
-        model = MixtureOfExpertsReduce(cfg)
+        model = cfg.build()
         input_batch = torch.randn(15, cfg.input_dim)
         probabilities = torch.rand(5, cfg.top_k)
         indices = torch.randint(0, cfg.num_experts, (5, cfg.top_k))
@@ -1923,178 +1317,68 @@ class TestMixtureOfExpertsReduce(MixtureOfExpertsPresetMixin, unittest.TestCase)
         for field_name, batch, probs, route_indices, error_type in cases:
             with self.subTest(field_name=field_name):
                 with self.assertRaises(error_type):
-                    model.forward(batch, probs, route_indices)
-
-    def test_forward(self):
-        num_experts = 6
-        top_k_options = [1, 3]
-        flag_options = [True, False]
-        # routing_initialization_modes = [RoutingInitializationMode.DISABLED, RoutingInitializationMode.LAYER]
-        num_layers_options = [1, 2, 3]
-
-        for num_layers in num_layers_options:
-            for weighting_position_option in ExpertWeightingPositionOptions:
-                for top_k in top_k_options:
-                    for compute_expert_mixture_flag in flag_options:
-                        for weighted_parameters_flag in flag_options:
-                            message = f"Testing with weighting_position_option={weighting_position_option.name}, compute_expert_mixture_flag={compute_expert_mixture_flag}, weighted_parameters_flag={weighted_parameters_flag}, top_k={top_k}, num_layers={num_layers}"
-                            with self.subTest(msg=message):
-                                c = self.preset(
-                                    input_dim=8,
-                                    output_dim=6,
-                                    experts_top_k=top_k,
-                                    experts_weighting_position_option=weighting_position_option,
-                                    experts_weighted_parameters_flag=weighted_parameters_flag,
-                                    experts_compute_expert_mixture_flag=compute_expert_mixture_flag,
-                                    experts_num_experts=num_experts,
-                                    stack_num_layers=num_layers,
-                                )
-
-                                m = MixtureOfExpertsMap(c)
-
-                                rc = self.preset(
-                                    input_dim=6,
-                                    output_dim=8,
-                                    experts_top_k=top_k,
-                                    experts_weighting_position_option=weighting_position_option,
-                                    experts_weighted_parameters_flag=weighted_parameters_flag,
-                                    experts_compute_expert_mixture_flag=compute_expert_mixture_flag,
-                                    experts_num_experts=num_experts,
-                                    stack_num_layers=num_layers,
-                                )
-                                r = MixtureOfExpertsReduce(rc)
-
-                                input = torch.randn(10, c.input_dim)
-                                indices = probabilities = None
-
-                                router_cfg = c.sampler_config.router_config
-                                sampler_cfg = replace(
-                                    c.sampler_config, router_config=None
-                                )
-                                router = RouterModel(router_cfg)
-                                sampler = SamplerModel(sampler_cfg)
-
-                                logits = router.compute_logit_scores(input)
-                                probabilities, indices, _, _ = (
-                                    sampler.sample_probabilities_and_indices(logits)
-                                )
-
-                                output, skip_mask, total_loss = m.forward(
-                                    input, probabilities, indices
-                                )
-                                output, reduced_skip_mask, total_loss = r.forward(
-                                    output, probabilities, indices, skip_mask
-                                )
-
-                                expected_shape = (10, rc.output_dim)
-
-                                self.assertEqual(output.shape, expected_shape)
-                                self.assertIsNone(reduced_skip_mask)
+                    model.forward_assignments(batch, probs, route_indices)
 
 
 class TestExpertCapacityHandler(unittest.TestCase):
-    def test_token_indices_within_capacity_returns_all(self):
-        capacity_factors = [0, 1.0, 1.5, 2.0]
-        token_indices = torch.tensor([3, 7])
-        for capacity_factor in capacity_factors:
-            message = f"Testing with capacity_factor={capacity_factor}"
-            with self.subTest(msg=message):
-                cfg = MixtureOfExpertsConfig(
-                    capacity_factor=capacity_factor,
-                    num_experts=5,
-                    top_k=2,
-                    dropped_token_behavior=DroppedTokenOptions.ZEROS,
-                )
-                handler = ExpertCapacityHandler(cfg)
-                expert_tokens, dropped_tokens = (
-                    handler.maybe_apply_capacity_limit_token_indices(
-                        token_indices, batch_size=10
-                    )
-                )
-                self.assertTrue(torch.equal(expert_tokens, token_indices))
-                self.assertEqual(dropped_tokens.numel(), 0)
-                self.assertIsNone(handler.shuffle_indices)
-
-    def test_token_indices_exceeds_capacity_drops_tokens(self):
-        capacity_factors = [1.0, 1.5]
-        for capacity_factor in capacity_factors:
-            message = f"Testing with capacity_factor={capacity_factor}"
-            with self.subTest(msg=message):
-                cfg = MixtureOfExpertsConfig(
-                    capacity_factor=capacity_factor,
-                    num_experts=5,
-                    top_k=2,
-                    dropped_token_behavior=DroppedTokenOptions.ZEROS,
-                )
-                handler = ExpertCapacityHandler(cfg)
-                capacity = max(1, math.ceil(10 * cfg.top_k / 5 * capacity_factor))
-                tokens_to_drop = 2
-                token_indices = torch.arange(capacity + tokens_to_drop)
-                expert_tokens, dropped_tokens = (
-                    handler.maybe_apply_capacity_limit_token_indices(
-                        token_indices, batch_size=10
-                    )
-                )
-                self.assertEqual(expert_tokens.numel(), capacity)
-                self.assertEqual(dropped_tokens.numel(), tokens_to_drop)
-                all_returned = torch.cat([expert_tokens, dropped_tokens]).sort().values
-                self.assertTrue(torch.equal(all_returned, token_indices.sort().values))
-                self.assertIsInstance(handler.shuffle_indices, torch.Tensor)
-
-    def test_routing_positions_no_shuffle_returns_unchanged(self):
-        cfg = MixtureOfExpertsConfig(
-            capacity_factor=1.0,
-            num_experts=5,
-            top_k=2,
-            dropped_token_behavior=DroppedTokenOptions.ZEROS,
+    def handler(self, factor, behavior=DroppedTokenOptions.ZEROS):
+        return ExpertCapacityHandler(
+            SparseTopKMixtureOfExpertsConfig(
+                capacity_factor=factor,
+                num_experts=5,
+                top_k=2,
+                dropped_token_behavior=behavior,
+            )
         )
-        handler = ExpertCapacityHandler(cfg)
-        self.assertIsNone(handler.shuffle_indices)
-        token_indices = torch.tensor([0, 1, 2, 3])
-        result, dropped = handler.maybe_apply_capacity_limit_routing_positions(
-            token_indices, batch_size=10
-        )
-        self.assertTrue(torch.equal(result, token_indices))
+
+    def test_within_capacity_returns_all_without_shuffling(self):
+        positions = torch.tensor([3, 7])
+        for factor in (0.0, 1.0, 1.5, 2.0):
+            with self.subTest(factor=factor):
+                state = torch.get_rng_state()
+                retained, dropped = self.handler(factor).split(
+                    positions, batch_size=10, training=True
+                )
+                torch.testing.assert_close(retained, positions)
+                self.assertEqual(dropped.numel(), 0)
+                self.assertTrue(torch.equal(state, torch.get_rng_state()))
+
+    def test_overflow_splits_one_permutation_in_training(self):
+        for factor in (0.5, 1.0, 1.5):
+            with self.subTest(factor=factor), torch.random.fork_rng():
+                capacity = math.ceil(10 * 2 / 5 * factor)
+                positions = torch.arange(capacity + 2) * 3
+                torch.manual_seed(9)
+                expected = positions[torch.randperm(len(positions))]
+                torch.manual_seed(9)
+                retained, dropped = self.handler(factor).split(
+                    positions, batch_size=10, training=True
+                )
+                torch.testing.assert_close(retained, expected[:capacity])
+                torch.testing.assert_close(dropped, expected[capacity:])
+
+    def test_reusing_handler_does_not_reuse_positions(self):
+        handler = self.handler(0.5)
+        handler.split(torch.arange(10), batch_size=10, training=True)
+        positions = torch.tensor([10, 20, 30, 40])
+        retained, dropped = handler.split(positions, batch_size=10, training=False)
+        torch.testing.assert_close(retained, positions[:2])
+        torch.testing.assert_close(dropped, positions[2:])
+        retained, dropped = handler.split(positions[:1], batch_size=10, training=True)
+        torch.testing.assert_close(retained, positions[:1])
         self.assertEqual(dropped.numel(), 0)
 
-    def test_routing_positions_uses_stored_shuffle_indices(self):
-        cfg = MixtureOfExpertsConfig(
-            capacity_factor=0.5,
-            num_experts=5,
-            top_k=2,
-            dropped_token_behavior=DroppedTokenOptions.ZEROS,
-        )
-        handler = ExpertCapacityHandler(cfg)
-        handler.shuffle_indices = torch.tensor([1, 0, 2, 3])
-        token_indices = torch.tensor([10, 20, 30, 40])
-        result, dropped = handler.maybe_apply_capacity_limit_routing_positions(
-            token_indices, batch_size=10
-        )
-        self.assertEqual(result.numel(), 2)
-        self.assertEqual(dropped.numel(), 2)
-        self.assertTrue(torch.equal(result, torch.tensor([20, 10])))
-        self.assertTrue(torch.equal(dropped, torch.tensor([30, 40])))
-
-    def test_select_expert_and_dropped_samples(self):
-        input_batch = torch.randn(4, 8)
-        indices = torch.tensor([0, 1])
+    def test_dropped_samples_match_fallback(self):
+        inputs = torch.randn(4, 8)
         dropped_indices = torch.tensor([2, 3])
-        expected_dropped = {
-            DroppedTokenOptions.ZEROS: torch.zeros(2, 8),
-            DroppedTokenOptions.IDENTITY: input_batch[dropped_indices],
-        }
         for behavior in DroppedTokenOptions:
-            message = f"Testing with behavior={behavior.name}"
-            with self.subTest(msg=message):
-                cfg = MixtureOfExpertsConfig(
-                    capacity_factor=1.0,
-                    num_experts=5,
-                    top_k=2,
-                    dropped_token_behavior=behavior,
+            with self.subTest(behavior=behavior):
+                actual = self.handler(1.0, behavior).dropped_samples(
+                    inputs, dropped_indices
                 )
-                handler = ExpertCapacityHandler(cfg)
-                expert_samples, dropped = handler.select_expert_and_dropped_samples(
-                    input_batch, indices, dropped_indices
+                expected = (
+                    inputs[dropped_indices]
+                    if behavior == DroppedTokenOptions.IDENTITY
+                    else torch.zeros(2, 8)
                 )
-                self.assertTrue(torch.equal(expert_samples, input_batch[indices]))
-                self.assertTrue(torch.equal(dropped, expected_dropped[behavior]))
+                torch.testing.assert_close(actual, expected)

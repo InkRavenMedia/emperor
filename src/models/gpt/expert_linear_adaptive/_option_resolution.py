@@ -325,7 +325,7 @@ def expert_linear_builder_kwargs_from_flat(
     _copy_direct(
         builder_kwargs,
         flat_kwargs,
-        {"expert_attention_flag", "expert_attention_use_kv_expert_models_flag"},
+        {"expert_attention_use_kv_expert_models_flag"},
     )
     return builder_kwargs
 
@@ -653,6 +653,7 @@ def _attention_options_from_kwargs(
     provided: TransformerAttentionOptions | None,
 ) -> TransformerAttentionOptions:
     options = provided or TransformerAttentionOptions(
+        attention_option=config_module.ATTENTION_OPTION,
         attention_soft_moe_config=config_module.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config_module.ATTN_NUM_HEADS,
         num_layers=config_module.ATTN_NUM_LAYERS,
@@ -665,6 +666,7 @@ def _attention_options_from_kwargs(
         kwargs,
         {
             "attn_num_heads": "num_heads",
+            "attention_option": "attention_option",
             "attention_soft_moe_config": "attention_soft_moe_config",
             "attn_num_layers": "num_layers",
             "attn_bias_flag": "bias_flag",

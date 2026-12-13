@@ -12,6 +12,7 @@ from pathlib import Path
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
@@ -19,21 +20,20 @@ from emperor.experts import (
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._config import (
-    _MixtureOfExpertsMapConfig,
-    _MixtureOfExpertsReduceConfig,
-)
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
 from emperor.experts._model import MixtureOfExpertsModel
+from emperor.experts._token import TokenMixtureOfExperts
+from emperor.experts._variants.dense import DenseMixtureOfExperts
+from emperor.experts._variants.soft import SoftMixtureOfExperts
+from emperor.experts._variants.sparse_top_k import SparseTopKMixtureOfExperts
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
+    LayerState,
 )
 from emperor.linears import LinearLayerConfig
 from emperor.sampler import RouterConfig, SamplerConfig
@@ -42,50 +42,30 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_EXPORTS = (
     "MixtureOfExpertsConfig",
+    "TokenMixtureOfExpertsConfig",
+    "DenseMixtureOfExpertsConfig",
+    "SparseTopKMixtureOfExpertsConfig",
+    "SoftMixtureOfExpertsConfig",
+    "SoftMoERouterConfig",
     "MixtureOfExpertsLayerConfig",
     "MixtureOfExpertsModelConfig",
     "DroppedTokenOptions",
     "ExpertWeightingPositionOptions",
     "RoutingInitializationMode",
     "MixtureOfExpertsLayerState",
-    "SoftMoEConfig",
 )
-
 EXPECTED_OWNERS = {
-    "MixtureOfExpertsConfig": "emperor.experts._config",
-    "MixtureOfExpertsLayerConfig": "emperor.experts._config",
-    "MixtureOfExpertsModelConfig": "emperor.experts._config",
-    "DroppedTokenOptions": "emperor.experts._options",
-    "ExpertWeightingPositionOptions": "emperor.experts._options",
-    "RoutingInitializationMode": "emperor.experts._options",
+    **{name: "emperor.experts._config" for name in EXPECTED_EXPORTS[:8]},
+    **{name: "emperor.experts._options" for name in EXPECTED_EXPORTS[8:11]},
     "MixtureOfExpertsLayerState": "emperor.experts._state",
-    "SoftMoEConfig": "emperor.experts._config",
 }
-
 MIXTURE_CONFIG_FIELDS = (
     "input_dim",
     "output_dim",
-    "top_k",
     "num_experts",
-    "capacity_factor",
-    "dropped_token_behavior",
-    "compute_expert_mixture_flag",
-    "weighted_parameters_flag",
-    "weighting_position_option",
-    "routing_initialization_mode",
-    "sampler_config",
     "expert_model_config",
-    "soft_moe_config",
 )
-
-MODEL_CONFIG_FIELDS = (
-    "input_dim",
-    "output_dim",
-    "top_k",
-    "routing_initialization_mode",
-    "sampler_config",
-    "stack_config",
-)
+MODEL_CONFIG_FIELDS = ("input_dim", "output_dim", "stack_config")
 
 LAYER_CONFIG_FIELDS = (
     "input_dim",
@@ -172,13 +152,11 @@ def _mixture_config(
     *,
     top_k: int = 2,
 ) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+    num_experts = 3
+    common = dict(
         input_dim=4,
         output_dim=4,
-        top_k=top_k,
-        num_experts=3,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
+        num_experts=num_experts,
         compute_expert_mixture_flag=True,
         weighted_parameters_flag=True,
         weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
@@ -186,32 +164,37 @@ def _mixture_config(
         sampler_config=_sampler_config(top_k),
         expert_model_config=_linear_stack(4, 4),
     )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        **common,
+        top_k=top_k,
+        capacity_factor=0.0,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
+    )
 
 
-def _disabled_sparse() -> MixtureOfExperts:
+def _disabled_sparse() -> TokenMixtureOfExperts:
     return _mixture_config(RoutingInitializationMode.DISABLED).build()
 
 
-def _layer_sparse() -> MixtureOfExperts:
+def _layer_sparse() -> TokenMixtureOfExperts:
     return _mixture_config(RoutingInitializationMode.LAYER).build()
 
 
-def _disabled_dense() -> MixtureOfExperts:
+def _disabled_dense() -> TokenMixtureOfExperts:
     return _mixture_config(RoutingInitializationMode.DISABLED, top_k=3).build()
 
 
-def _map() -> MixtureOfExpertsMap:
-    config = _MixtureOfExpertsMapConfig(
-        _mixture_config(RoutingInitializationMode.SHARED)
-    )
+def _map() -> TokenMixtureOfExperts:
+    config = _mixture_config(RoutingInitializationMode.DISABLED)
+    config.weighted_parameters_flag = False
+    config.compute_expert_mixture_flag = False
     return config.build()
 
 
-def _reduce() -> MixtureOfExpertsReduce:
-    config = _MixtureOfExpertsReduceConfig(
-        _mixture_config(RoutingInitializationMode.SHARED)
-    )
-    return config.build()
+def _reduce() -> TokenMixtureOfExperts:
+    return _mixture_config(RoutingInitializationMode.DISABLED).build()
 
 
 def _shared_model() -> MixtureOfExpertsModel:
@@ -237,9 +220,6 @@ def _shared_model() -> MixtureOfExpertsModel:
     config = MixtureOfExpertsModelConfig(
         input_dim=4,
         output_dim=4,
-        top_k=2,
-        routing_initialization_mode=RoutingInitializationMode.SHARED,
-        sampler_config=_sampler_config(),
         stack_config=stack_config,
     )
     return config.build()
@@ -274,33 +254,41 @@ SHARED_EXPERT_KEYS = tuple(
 class TestExpertsPublicInterface(unittest.TestCase):
     def test_expert_forward_preserves_routing_and_adds_optional_causal_mode(self):
         for model_type in (
-            MixtureOfExperts,
-            MixtureOfExpertsMap,
-            MixtureOfExpertsReduce,
+            DenseMixtureOfExperts,
+            SparseTopKMixtureOfExperts,
+            SoftMixtureOfExperts,
         ):
             with self.subTest(model_type=model_type.__name__):
                 parameters = inspect.signature(model_type.forward).parameters
-                expected = (
-                    "self",
-                    "input_batch",
-                    "probabilities",
-                    "indices",
-                    "skip_mask",
-                )
-                if model_type is not MixtureOfExpertsReduce:
-                    expected += ("causal_prefix_flag",)
-                    self.assertIs(parameters["causal_prefix_flag"].default, False)
-                    self.assertEqual(
-                        parameters["causal_prefix_flag"].kind,
-                        inspect.Parameter.KEYWORD_ONLY,
-                    )
                 self.assertEqual(
                     tuple(parameters),
-                    expected,
+                    (
+                        "self",
+                        "input_batch",
+                        "probabilities",
+                        "indices",
+                        "skip_mask",
+                        "causal_prefix_flag",
+                        *(
+                            ("preassigned",)
+                            if issubclass(model_type, TokenMixtureOfExperts)
+                            else ()
+                        ),
+                    ),
                 )
-                self.assertIsNone(parameters["probabilities"].default)
-                self.assertIsNone(parameters["indices"].default)
-                self.assertIsNone(parameters["skip_mask"].default)
+                self.assertIs(parameters["causal_prefix_flag"].default, False)
+                self.assertEqual(
+                    parameters["causal_prefix_flag"].kind,
+                    inspect.Parameter.KEYWORD_ONLY,
+                )
+                for name in ("probabilities", "indices", "skip_mask"):
+                    self.assertIsNone(parameters[name].default)
+        self.assertEqual(
+            tuple(
+                inspect.signature(TokenMixtureOfExperts.forward_assignments).parameters
+            ),
+            ("self", "input_batch", "probabilities", "indices", "skip_mask"),
+        )
 
     def test_exact_exports_use_an_ordinary_eager_interface(self):
         completed = subprocess.run(
@@ -323,10 +311,10 @@ heavy_modules = (
     "emperor.experts._validation.model",
     "emperor.experts._routing.capacity",
     "emperor.experts._routing.weighting",
-    "emperor.experts._layers.mixture",
+    "emperor.experts._variants.soft",
     "emperor.experts._layers.layer",
-    "emperor.experts._layers.map",
-    "emperor.experts._layers.reduce",
+    "emperor.experts._variants.dense",
+    "emperor.experts._variants.sparse_top_k",
 )
 runtime_loaded = {
     "lightning": "lightning" in sys.modules,
@@ -344,14 +332,14 @@ print(json.dumps({
         name: hasattr(experts, name)
         for name in (
             "ExpertCapacityHandler",
-            "ExpertInputData",
+            "SoftMixtureOfExperts",
             "ExpertWeightingHandler",
             "MixtureOfExperts",
             "MixtureOfExpertsLayer",
-            "MixtureOfExpertsMap",
+            "SparseTopKMixtureOfExperts",
             "MixtureOfExpertsModel",
             "MixtureOfExpertsModelValidator",
-            "MixtureOfExpertsReduce",
+            "DenseMixtureOfExperts",
             "MixtureOfExpertsValidator",
         )
     },
@@ -403,9 +391,9 @@ print(json.dumps({
     def test_removed_concrete_implementation_imports_fail(self):
         for implementation_name in (
             "MixtureOfExperts",
-            "MixtureOfExpertsMap",
+            "SparseTopKMixtureOfExperts",
             "MixtureOfExpertsModel",
-            "MixtureOfExpertsReduce",
+            "DenseMixtureOfExperts",
         ):
             with self.subTest(implementation=implementation_name):
                 completed = subprocess.run(
@@ -496,6 +484,55 @@ print(json.dumps({
                 self.assertEqual(load_result.unexpected_keys, [])
                 for key, value in model.state_dict().items():
                     torch.testing.assert_close(restored.state_dict()[key], value)
+
+    def test_dense_sampler_inherits_expert_count_without_mutating_the_template(self):
+        inputs = torch.randn(3, 4)
+        for mode in (RoutingInitializationMode.LAYER, RoutingInitializationMode.SHARED):
+            with self.subTest(mode=mode):
+                leaf = _mixture_config(mode, top_k=3)
+                leaf.sampler_config.top_k = None
+                if mode == RoutingInitializationMode.SHARED:
+                    config = _shared_model().cfg
+                    config.stack_config.layer_config.layer_model_config = leaf
+                    model = config.build()
+                    self.assertIsNotNone(model.shared_sampler)
+                    outputs = model(LayerState(hidden=inputs)).hidden
+                else:
+                    model = leaf.build()
+                    self.assertIsNotNone(model.sampler)
+                    outputs, _, _ = model(inputs)
+                self.assertEqual(outputs.shape, inputs.shape)
+                self.assertIsNone(leaf.sampler_config.top_k)
+
+    def test_dense_sampler_rejects_an_explicit_narrower_width(self):
+        config = _mixture_config(RoutingInitializationMode.LAYER, top_k=3)
+        config.sampler_config.top_k = 1
+        with self.assertRaisesRegex(ValueError, "must match"):
+            config.build()
+
+    def test_narrow_ids_select_only_the_named_sparse_expert_in_a_large_bank(self):
+        inputs = torch.randn(2, 4)
+        weights = torch.ones(2, 1)
+        for dtype, count in ((torch.int8, 128), (torch.uint8, 300)):
+            with self.subTest(dtype=dtype):
+                config = _mixture_config(RoutingInitializationMode.DISABLED, top_k=1)
+                config.num_experts = count
+                config.sampler_config = None
+                model = config.build()
+                selected = []
+                for index, expert in enumerate(model.expert_modules):
+                    expert.register_forward_hook(
+                        lambda module,
+                        args,
+                        output,
+                        index=index,
+                        calls=selected: calls.append(index)
+                    )
+                ids = torch.tensor([[1], [25]], dtype=dtype)
+                outputs, _, _ = model(inputs, weights, ids)
+                self.assertEqual(selected, [1, 25])
+                expected, _, _ = model(inputs, weights, ids.long())
+                torch.testing.assert_close(outputs, expected)
 
     def test_seeded_construction_rng_contract_is_preserved(self):
         factories = {

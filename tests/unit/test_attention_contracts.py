@@ -21,7 +21,8 @@ EXPECTED_EXPORTS = (
     "SelfAttentionConfig",
     "SelfAttentionProjectionStrategy",
     "IndependentAttentionConfig",
-    "MixtureOfAttentionHeadsConfig",
+    "SparseTopKAttentionConfig",
+    "SoftMixtureAttentionConfig",
     "MixerAttentionConfig",
     "AttentionLayerState",
     "AttentionMonitorCallback",
@@ -112,7 +113,7 @@ class TestAttentionExports(unittest.TestCase):
         for name in (
             "AttentionRuntimeLayout",
             "IndependentAttention",
-            "MixtureOfAttentionHeads",
+            "SparseTopKAttention",
             "MixerAttention",
             "MultiHeadAttentionAbstract",
             "MultiHeadAttentionInputs",

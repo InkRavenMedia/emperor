@@ -15,12 +15,12 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.experts import (
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
+    SoftMoERouterConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -33,7 +33,6 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.sampler import RouterConfig, RouterModel
-from emperor.transformer import FeedForwardConfig
 
 
 def scoring_config(layers=1):
@@ -87,24 +86,38 @@ def expert_config(*, dimension=3, output_dim=3, experts=2, slots=2, scoring_laye
         last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
         layer_config=layer_config(),
     )
-    return MixtureOfExpertsConfig(
+    return SoftMixtureOfExpertsConfig(
         input_dim=dimension,
         output_dim=output_dim,
-        top_k=experts,
         num_experts=experts,
-        capacity_factor=0.0,
-        compute_expert_mixture_flag=True,
-        weighted_parameters_flag=True,
-        weighting_position_option=ExpertWeightingPositionOptions.AFTER_EXPERTS,
-        routing_initialization_mode=RoutingInitializationMode.LAYER,
         expert_model_config=stack,
-        soft_moe_config=SoftMoEConfig(
-            slots_per_expert=slots,
-            router_config=RouterConfig(
-                noisy_topk_flag=False, model_config=scoring_config(scoring_layers)
-            ),
+        slots_per_expert=slots,
+        router_config=RouterConfig(
+            noisy_topk_flag=False, model_config=scoring_config(scoring_layers)
         ),
     )
+
+
+def test_soft_execution_never_constructs_token_routing_helpers(monkeypatch):
+    from emperor.experts._routing.capacity import ExpertCapacityHandler
+    from emperor.experts._routing.weighting import ExpertWeightingHandler
+    from emperor.sampler import SamplerConfig
+
+    def unexpected_token_routing(*args, **kwargs):
+        pytest.fail("Soft slot routing must be independent of token routing")
+
+    monkeypatch.setattr(ExpertCapacityHandler, "__init__", unexpected_token_routing)
+    monkeypatch.setattr(ExpertWeightingHandler, "__init__", unexpected_token_routing)
+    monkeypatch.setattr(
+        SamplerConfig, "build_with_router_input_dim", unexpected_token_routing
+    )
+    model = expert_config().build()
+    inputs = torch.randn(2, 5, 3, requires_grad=True)
+    for causal in (False, True):
+        output, _, loss = model(inputs, causal_prefix_flag=causal)
+        assert output.shape == inputs.shape
+        (output.sum() + loss).backward()
+        assert torch.isfinite(inputs.grad).all()
 
 
 def model_config(*, dimension=3, layers=2):
@@ -127,13 +140,13 @@ def model_config(*, dimension=3, layers=2):
     return MixtureOfExpertsModelConfig(
         input_dim=dimension,
         output_dim=dimension,
-        top_k=mixture.num_experts,
-        routing_initialization_mode=RoutingInitializationMode.LAYER,
         stack_config=stack,
     )
 
 
 def feed_forward_config(dimension=3):
+    from emperor.transformer import FeedForwardConfig
+
     return FeedForwardConfig(
         input_dim=dimension,
         output_dim=dimension,
@@ -230,7 +243,7 @@ def test_soft_moe_matches_independent_full_mlp_oracle_and_input_slots(scoring_la
     output, mask, loss = model(inputs)
     for handle in handles:
         handle.remove()
-    dispatch, combine = model.soft_router(inputs)
+    dispatch, combine = model.soft_router(inputs).weights
     torch.testing.assert_close(dispatch, expected_dispatch)
     torch.testing.assert_close(combine, expected_combine)
     torch.testing.assert_close(dispatch.sum(1), torch.ones_like(dispatch.sum(1)))
@@ -241,7 +254,14 @@ def test_soft_moe_matches_independent_full_mlp_oracle_and_input_slots(scoring_la
         torch.testing.assert_close(observed.reshape(2, 2, 3), expected_slots[:, expert])
     torch.testing.assert_close(output, expected_output)
     assert mask is None and loss.item() == 0
-    assert model.sampler is None
+    for owner in (model, model.expert_modules):
+        for token_component in (
+            "sampler",
+            "capacity",
+            "weighting",
+            "forward_assignments",
+        ):
+            assert not hasattr(owner, token_component)
 
 
 def test_uniform_scores_pool_original_values_before_nonlinearity():
@@ -345,13 +365,13 @@ def test_router_preserves_float32_scores_under_cpu_autocast_and_propagates_gradi
     scoring_bias,
 ):
     cfg = expert_config(scoring_layers=3)
-    slot_logit_stack_config = cfg.soft_moe_config.router_config.model_config
+    slot_logit_stack_config = cfg.router_config.model_config
     slot_logit_stack_config.layer_config.layer_model_config.bias_flag = scoring_bias
     cfg.expert_model_config.layer_config.layer_model_config.bias_flag = scoring_bias
     model = cfg.build()
     inputs = torch.randn(2, 4, 3, requires_grad=True)
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        dispatch, combine = model.soft_router(inputs)
+        dispatch, combine = model.soft_router(inputs).weights
         outputs = model(inputs)[0]
     assert dispatch.dtype == combine.dtype == torch.float32
     assert outputs.dtype == torch.bfloat16
@@ -401,15 +421,21 @@ def test_outer_model_state_checkpoint_and_feed_forward_layout():
         {"weighted_parameters_flag": False},
         {"compute_expert_mixture_flag": False},
         {"weighting_position_option": ExpertWeightingPositionOptions.BEFORE_EXPERTS},
-        {"soft_moe_config": SoftMoEConfig(slots_per_expert=0)},
-        {"soft_moe_config": SoftMoEConfig(slots_per_expert=True)},
-        {"soft_moe_config": SoftMoEConfig(slots_per_expert=1.5)},
-        {"soft_moe_config": SoftMoEConfig(slots_per_expert=1, num_experts=9)},
+        {"dropped_token_behavior": None},
+        {"sampler_config": None},
     ],
 )
-def test_incompatible_configurations_fail_before_execution(changes):
-    with pytest.raises((ValueError, TypeError), match="Soft MoE"):
-        replace(expert_config(), **changes).build()
+def test_token_options_are_rejected_by_the_soft_schema(changes):
+    with pytest.raises(TypeError, match=next(iter(changes))):
+        replace(expert_config(), **changes)
+
+
+@pytest.mark.parametrize("slots", [0, True, 1.5])
+def test_invalid_slot_counts_fail_before_initialization(slots):
+    rng_before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match="slots_per_expert"):
+        expert_config(slots=slots).build()
+    torch.testing.assert_close(torch.random.get_rng_state(), rng_before)
 
 
 def test_flat_inputs_external_routes_and_invalid_masks_are_rejected():
@@ -562,20 +588,10 @@ def test_expert_auxiliary_loss_and_row_validation_use_existing_execution():
         model(inputs)
 
 
-def test_sampler_map_reduce_and_context_controllers_are_rejected():
-    from emperor.experts._config import (
-        _MixtureOfExpertsMapConfig,
-        _MixtureOfExpertsReduceConfig,
-    )
+def test_context_controllers_are_rejected():
     from emperor.layers import GateConfig
-    from emperor.sampler import SamplerConfig
 
     cfg = expert_config()
-    with pytest.raises(ValueError, match="sampler_config=None"):
-        replace(cfg, sampler_config=SamplerConfig()).build()
-    for variant in (_MixtureOfExpertsMapConfig, _MixtureOfExpertsReduceConfig):
-        with pytest.raises(ValueError, match="Soft MoE"):
-            variant(cfg).build()
     cfg.expert_model_config.layer_config.gate_config = GateConfig()
     with pytest.raises(ValueError, match="context controllers"):
         cfg.build()
@@ -717,10 +733,88 @@ def test_per_row_adaptive_experts_work_but_cross_sample_grouping_is_rejected():
         cfg.build()
 
 
+def grouped_expert_config():
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterGroupingScopeOptions,
+        AdaptiveParameterInputOrderOptions,
+        SumGroupingConfig,
+    )
+
+    cfg = expert_config(slots=3)
+    adaptive_layer = adaptive_scoring_config().layer_config.layer_model_config
+    adaptive_layer.adaptive_augmentation_config.grouping_config = SumGroupingConfig(
+        scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+        input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
+        sequence_length=5,
+        chunk_size=2,
+    )
+    cfg.expert_model_config.layer_config.layer_model_config = adaptive_layer
+    return cfg
+
+
+def test_grouped_router_and_slots_preserve_masked_sequence_boundaries():
+    cfg = grouped_expert_config()
+    original_config = copy.deepcopy(cfg)
+    model = cfg.build().double().eval()
+    assert cfg == original_config
+    scorer = model.soft_router.router.model.layers[0].model
+    assert scorer.adaptive_behaviour.grouper.sequence_length == 5
+    for expert in model.expert_modules:
+        for layer in expert.layers:
+            assert layer.model.adaptive_behaviour.grouper.sequence_length == 3
+
+    active = torch.tensor(
+        [[True, False, True, True, False], [False, True, False, True, True]]
+    ).unsqueeze(-1)
+    tokens = torch.randn(2, 5, 3, dtype=torch.float64)
+    padded = tokens.masked_fill(~active, float("nan")).requires_grad_()
+    output, returned_mask, loss = model(padded, skip_mask=active)
+    assert returned_mask is active
+    with torch.no_grad():
+        clean = tokens.masked_fill(~active, 0)
+        expected = torch.cat(
+            [
+                model(sample, skip_mask=mask)[0]
+                for sample, mask in zip(clean.split(1), active.split(1), strict=True)
+            ]
+        )
+    torch.testing.assert_close(output, expected)
+    assert output.masked_select(~active).count_nonzero() == 0
+    (output.square().sum() + loss).backward()
+    assert torch.isfinite(padded.grad).all()
+    assert padded.grad.masked_select(~active).count_nonzero() == 0
+    assert padded.grad.masked_select(active).abs().sum() > 0
+
+
+def test_grouped_router_and_slot_bank_each_reject_causal_prefixes():
+    model = grouped_expert_config().build()
+    with pytest.raises(ValueError, match="grouping is unsupported for causal prefixes"):
+        model.soft_router(torch.randn(2, 5, 3), causal_prefix_flag=True)
+    with pytest.raises(ValueError, match="grouping is unsupported for causal prefixes"):
+        model.expert_modules.forward_slots(
+            torch.randn(2, 2, 15, 3), causal_prefix_flag=True
+        )
+
+
+@pytest.mark.parametrize(
+    "layer, message",
+    [(None, "ordinary LayerConfig"), (LayerConfig(), "pointwise linear networks")],
+)
+def test_soft_experts_reject_invalid_layer_templates_before_initialization(
+    layer, message
+):
+    cfg = expert_config()
+    cfg.expert_model_config.layer_config = layer
+    before_build = torch.get_rng_state()
+    with pytest.raises(ValueError, match=message):
+        cfg.build()
+    assert torch.equal(torch.get_rng_state(), before_build)
+
+
 def test_router_configuration_overrides_serialization_and_validation():
     from emperor.experts._routing.soft import SoftMoERouter
 
-    cfg = SoftMoEConfig(
+    cfg = SoftMoERouterConfig(
         input_dim=2,
         num_experts=3,
         slots_per_expert=1,
@@ -729,7 +823,7 @@ def test_router_configuration_overrides_serialization_and_validation():
         ),
     )
     restored = pickle.loads(pickle.dumps(cfg))
-    model = restored.build(SoftMoEConfig(slots_per_expert=2))
+    model = restored.build(SoftMoERouterConfig(slots_per_expert=2))
     assert cfg == restored and cfg.slots_per_expert == 1
     assert isinstance(model.router, RouterModel)
     assert model.router.num_experts == 3
@@ -738,13 +832,13 @@ def test_router_configuration_overrides_serialization_and_validation():
     assert cfg.router_config.output_dim is None
     assert model.router.model.layers[-1].model.weight_params.shape == (5, 6)
     assert model.scale.item() == 1
-    with pytest.raises(TypeError, match="SoftMoEConfig"):
+    with pytest.raises(TypeError, match="SoftMoERouterConfig"):
         SoftMoERouter(object())
     with pytest.raises(TypeError, match="overrides"):
         cfg.build(object())
     invalid = expert_config(dimension=1)
-    invalid.soft_moe_config.input_dim = True
-    with pytest.raises(ValueError, match="positive integer"):
+    invalid.input_dim = True
+    with pytest.raises((TypeError, ValueError), match="input_dim"):
         invalid.build()
 
 
@@ -764,9 +858,7 @@ def test_router_configuration_overrides_serialization_and_validation():
 )
 def test_soft_router_rejects_incompatible_router_config_before_initialization(updates):
     cfg = expert_config()
-    cfg.soft_moe_config.router_config = replace(
-        cfg.soft_moe_config.router_config, **updates
-    )
+    cfg.router_config = replace(cfg.router_config, **updates)
     rng_before = torch.random.get_rng_state().clone()
     with pytest.raises(ValueError, match="Soft MoE router|noisy_topk_flag"):
         cfg.build()
@@ -776,8 +868,8 @@ def test_soft_router_rejects_incompatible_router_config_before_initialization(up
 @pytest.mark.parametrize("router_config", [None, LayerStackConfig()])
 def test_soft_router_requires_an_explicit_router_config(router_config):
     cfg = expert_config()
-    cfg.soft_moe_config.router_config = router_config
-    with pytest.raises(TypeError, match="router_config=RouterConfig"):
+    cfg.router_config = router_config
+    with pytest.raises((TypeError, ValueError), match="router_config"):
         cfg.build()
 
 
@@ -834,7 +926,7 @@ def test_one_shared_scoring_stack_produces_logits_for_all_expert_slots(experts, 
     for batch_size, tokens in ((1, 1), (2, 3), (1, 7)):
         inputs = torch.randn(batch_size, tokens, 3)
         output, _, _ = model(inputs)
-        dispatch, combine = model.soft_router(inputs)
+        dispatch, combine = model.soft_router(inputs).weights
         assert output.shape == inputs.shape
         assert dispatch.shape == combine.shape == (batch_size, tokens, experts, slots)
         torch.testing.assert_close(dispatch.sum(1), torch.ones_like(dispatch.sum(1)))
@@ -859,8 +951,8 @@ def test_scoring_precision_matches_promoted_stack_without_changing_stored_parame
     reference = copy.deepcopy(router).to(input_dtype)
     inputs = torch.randn(2, 3, 3, dtype=input_dtype, requires_grad=True)
     with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast_enabled):
-        expected = reference(inputs)
-        actual = router(inputs)
+        expected = reference(inputs).weights
+        actual = router(inputs).weights
     for weights, expected_weights in zip(actual, expected, strict=True):
         assert weights.dtype == input_dtype
         torch.testing.assert_close(weights, expected_weights)
@@ -877,8 +969,8 @@ def test_scoring_precision_matches_promoted_stack_without_changing_stored_parame
 
 def test_multilayer_scorer_configuration_and_checkpoint_round_trip():
     cfg = expert_config(experts=32, slots=1, scoring_layers=3)
-    cfg.soft_moe_config.router_config.model_config.input_dim = 3
-    cfg.soft_moe_config.router_config.model_config.output_dim = 32
+    cfg.router_config.model_config.input_dim = 3
+    cfg.router_config.model_config.output_dim = 32
     original = copy.deepcopy(cfg)
     source = cfg.build().double().eval()
     inputs = torch.randn(2, 4, 3, dtype=torch.float64)
@@ -932,9 +1024,7 @@ def test_multilayer_scorer_configuration_and_checkpoint_round_trip():
 )
 def test_conflicting_scorer_configuration_is_rejected_without_mutation(changes):
     cfg = expert_config(scoring_layers=3)
-    cfg.soft_moe_config.router_config.model_config = replace(
-        cfg.soft_moe_config.router_config.model_config, **changes
-    )
+    cfg.router_config.model_config = replace(cfg.router_config.model_config, **changes)
     original = copy.deepcopy(cfg)
     with pytest.raises((ValueError, TypeError), match="Soft MoE"):
         cfg.build()
@@ -950,31 +1040,57 @@ def test_scorer_requires_explicit_ordinary_controller_free_stack():
         DepthMappingHandlerConfig(model_config=scoring_config()),
     ):
         cfg = expert_config()
-        cfg.soft_moe_config.router_config.model_config = invalid
+        cfg.router_config.model_config = invalid
         with pytest.raises(
             TypeError, match="Soft MoE requires router_config.model_config"
         ):
             cfg.build()
     cfg = expert_config()
-    cfg.soft_moe_config.router_config.model_config.layer_config.gate_config = (
-        GateConfig()
-    )
+    cfg.router_config.model_config.layer_config.gate_config = GateConfig()
     with pytest.raises(ValueError, match="context controllers"):
         cfg.build()
     cfg = expert_config()
-    cfg.soft_moe_config.router_config.model_config.layer_config.layer_model_config = (
-        LayerConfig()
-    )
+    cfg.router_config.model_config.layer_config.layer_model_config = LayerConfig()
     with pytest.raises(TypeError, match="ordinary LayerConfig and LinearLayerConfig"):
-        cfg.soft_moe_config.build(SoftMoEConfig(input_dim=3, num_experts=2))
-    cfg.soft_moe_config.router_config.model_config = LayerStackConfig()
+        SoftMoERouterConfig(
+            input_dim=3,
+            num_experts=2,
+            slots_per_expert=2,
+            router_config=cfg.router_config,
+        ).build()
+    cfg.router_config.model_config = LayerStackConfig()
     with pytest.raises(TypeError, match="ordinary LayerConfig and LinearLayerConfig"):
         cfg.build()
+
+
+def test_soft_router_rejects_a_scorer_parameter_on_another_device():
+    router = expert_config().resolve_router_config().build()
+    router.router.model.to("meta")
+    with pytest.raises(
+        ValueError, match="routing parameters must be on the same device"
+    ):
+        router(torch.randn(2, 5, 3))
+
+
+def test_promoted_scoring_preserves_the_live_integer_buffer():
+    router = expert_config().resolve_router_config().build().half()
+    count = torch.zeros((), dtype=torch.int64)
+    router.router.register_buffer("scored_rows", count)
+
+    def record_rows(scorer, inputs, output):
+        assert scorer.scored_rows is count
+        scorer.scored_rows.add_(inputs[0].shape[0])
+
+    with router.router.register_forward_hook(record_rows):
+        router(torch.randn(2, 5, 3))
+        router(torch.randn(1, 3, 3))
+    assert router.router.scored_rows is count
+    assert count.item() == 13
 
 
 def test_adaptive_router_scores_and_gradients_match_generated_bias_oracle():
     torch.manual_seed(57)
-    cfg = SoftMoEConfig(
+    cfg = SoftMoERouterConfig(
         input_dim=3,
         num_experts=2,
         slots_per_expert=2,
@@ -1013,7 +1129,7 @@ def test_adaptive_router_scores_and_gradients_match_generated_bias_oracle():
         .reshape_as(logits)
         .masked_fill(~active.unsqueeze(-1), 0)
     )
-    actual_dispatch, actual_combine = router(inputs, active)
+    actual_dispatch, actual_combine = router(inputs, active).weights
     torch.testing.assert_close(actual_dispatch, expected_dispatch)
     torch.testing.assert_close(actual_combine, expected_combine)
     coefficients = torch.randn_like(logits)
@@ -1034,9 +1150,7 @@ def test_adaptive_router_scores_and_gradients_match_generated_bias_oracle():
 def test_adaptive_router_preserves_decay_counters_and_checkpoint_under_autocast(
     parameter_dtype,
 ):
-
-
-    cfg = SoftMoEConfig(
+    cfg = SoftMoERouterConfig(
         input_dim=3,
         num_experts=2,
         slots_per_expert=2,
@@ -1050,7 +1164,7 @@ def test_adaptive_router_preserves_decay_counters_and_checkpoint_under_autocast(
     inputs = torch.randn(2, 4, 3, requires_grad=True)
     for _ in range(3):
         with torch.autocast("cpu", dtype=torch.bfloat16):
-            dispatch, combine = router(inputs)
+            dispatch, combine = router(inputs).weights
         assert dispatch.dtype == combine.dtype == torch.float32
         ((dispatch + combine) * torch.randn_like(dispatch)).sum().backward()
     buffers = dict(router.named_buffers())
@@ -1080,7 +1194,7 @@ def test_adaptive_router_rejects_row_and_fixed_count_grouping(scope):
     )
     from support.adaptive_grouping import grouping_value
 
-    cfg = SoftMoEConfig(
+    cfg = SoftMoERouterConfig(
         input_dim=3,
         num_experts=2,
         slots_per_expert=2,
@@ -1111,12 +1225,12 @@ def test_dense_adaptive_bias_router_and_experts_learn_from_task_output(
             query_key_projection_dim=8,
             value_projection_dim=8,
         )
-        routing_config = cfg.experts_config.soft_moe_config
+        routing_config = cfg.experts_config
         expert_stack = cfg.experts_config.expert_model_config
         dimension = cfg.embedding_dim
     else:
         cfg = expert_config()
-        routing_config = cfg.soft_moe_config
+        routing_config = cfg
         expert_stack = cfg.expert_model_config
         dimension = cfg.input_dim
     scoring_stack = adaptive_scoring_config()
@@ -1145,7 +1259,7 @@ def test_dense_adaptive_bias_router_and_experts_learn_from_task_output(
         else:
             output, _, owner_loss = model(features, causal_prefix_flag=causal)
         router_bank = router.router.model.layers[0].model.adaptive_behaviour.bias_model
-        assert router.get_auxiliary_loss() is None
+        assert not hasattr(router, "auxiliary_loss")
         assert owner_loss is None or owner_loss.item() == 0.0
         model.zero_grad(set_to_none=True)
         output.square().sum().backward()
@@ -1175,7 +1289,9 @@ def test_soft_moe_router_always_uses_its_expert_linear_model_type(attention, ada
             adaptive_linear
         )
     else:
-        mixture_config.soft_moe_config.router_config.model_config.layer_config.layer_model_config = adaptive_linear
+        mixture_config.router_config.model_config.layer_config.layer_model_config = (
+            adaptive_linear
+        )
     original_config = copy.deepcopy(cfg)
     model = cfg.build().eval()
     if attention:
@@ -1219,7 +1335,7 @@ def test_dense_adaptive_bias_router_ignores_padding():
         output_dim=None,
     )
     router = (
-        SoftMoEConfig(
+        SoftMoERouterConfig(
             input_dim=3,
             num_experts=2,
             slots_per_expert=2,
@@ -1231,14 +1347,14 @@ def test_dense_adaptive_bias_router_ignores_padding():
         .eval()
     )
     inputs = torch.randn(1, 2, 3)
-    expected_weights = router(inputs)
+    expected = router(inputs)
     padded_inputs = torch.cat((inputs, torch.full_like(inputs, float("nan"))), dim=1)
     active_mask = torch.tensor([[[True], [True], [False], [False]]])
-    actual_weights = router(padded_inputs, active_mask)
-    for actual, expected in zip(actual_weights, expected_weights, strict=True):
-        torch.testing.assert_close(actual[:, :2], expected)
-        assert torch.count_nonzero(actual[:, 2:]) == 0
-    assert router.get_auxiliary_loss() is None
-    empty_weights = router(padded_inputs, torch.zeros_like(active_mask))
-    assert all(torch.count_nonzero(weights) == 0 for weights in empty_weights)
-    assert router.get_auxiliary_loss() is None
+    actual = router(padded_inputs, active_mask)
+    for padded, unpadded in zip(actual.weights, expected.weights, strict=True):
+        torch.testing.assert_close(padded[:, :2], unpadded)
+        assert torch.count_nonzero(padded[:, 2:]) == 0
+    assert actual.loss is None and expected.loss is None
+    empty = router(padded_inputs, torch.zeros_like(active_mask))
+    assert all(torch.count_nonzero(weights) == 0 for weights in empty.weights)
+    assert empty.loss is None

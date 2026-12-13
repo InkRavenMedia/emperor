@@ -23,6 +23,7 @@ class IndependentProcessor(ProcessorBase):
         weighted_values = self.__compute_weighted_values(attention_inputs)
         attention_output = self._compute_attention_output(
             weighted_values,
+            attention_inputs.projection_state,
             attention_inputs.runtime_layout,
         )
         return attention_output, None
@@ -46,8 +47,8 @@ class IndependentProcessor(ProcessorBase):
         weighted_values = weighted_values.permute(2, 0, 1, 3)
         weighted_values = weighted_values.contiguous()
         runtime_layout = attention_inputs.runtime_layout
-        batch_size = self.__resolve_batch_size(runtime_layout)
-        target_sequence_length = self.__resolve_target_sequence_length(runtime_layout)
+        batch_size = self._resolve_batch_size(runtime_layout)
+        target_sequence_length = self._resolve_target_sequence_length(runtime_layout)
         return weighted_values.view(
             batch_size * target_sequence_length,
             self.value_projection_dim,
@@ -61,8 +62,10 @@ class IndependentProcessor(ProcessorBase):
             attention_inputs.merged_attention_mask,
             attention_inputs.runtime_layout,
         )
-        relative_position_logits = self.__compute_relative_position_logits_for_inputs(
-            attention_inputs
+        relative_position_logits = self._compute_relative_position_logits(
+            attention_inputs.query,
+            attention_inputs.key.size(-2),
+            attention_inputs.runtime_layout,
         )
         if relative_position_logits is None:
             return effective_attention_mask
@@ -106,7 +109,7 @@ class IndependentProcessor(ProcessorBase):
         attention_mask: Tensor,
         runtime_layout: "AttentionRuntimeLayout | None",
     ) -> Tensor:
-        batch_size = self.__resolve_batch_size(runtime_layout)
+        batch_size = self._resolve_batch_size(runtime_layout)
         source_sequence_length = attention_mask.size(-1)
         return attention_mask.reshape(
             batch_size, self.num_heads, 1, source_sequence_length
@@ -117,37 +120,9 @@ class IndependentProcessor(ProcessorBase):
         attention_mask: Tensor,
         runtime_layout: "AttentionRuntimeLayout | None",
     ) -> Tensor:
-        batch_size = self.__resolve_batch_size(runtime_layout)
-        target_sequence_length = self.__resolve_target_sequence_length(runtime_layout)
+        batch_size = self._resolve_batch_size(runtime_layout)
+        target_sequence_length = self._resolve_target_sequence_length(runtime_layout)
         source_sequence_length = attention_mask.size(-1)
         return attention_mask.view(
             batch_size, self.num_heads, target_sequence_length, source_sequence_length
         )
-
-    def __compute_relative_position_logits_for_inputs(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-    ) -> Tensor | None:
-        source_sequence_dimension = attention_inputs.key.dim() - 2
-        source_sequence_length = attention_inputs.key.size(source_sequence_dimension)
-        return self._compute_relative_position_logits(
-            attention_inputs.query,
-            source_sequence_length,
-            attention_inputs.runtime_layout,
-        )
-
-    def __resolve_batch_size(
-        self,
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> int:
-        if runtime_layout is not None:
-            return runtime_layout.batch_size
-        return self.batch_size
-
-    def __resolve_target_sequence_length(
-        self,
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> int:
-        if runtime_layout is not None:
-            return runtime_layout.target_sequence_length
-        return self.target_sequence_length

@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,9 +16,9 @@ from torch.utils.data import DataLoader, TensorDataset
 from emperor.attention import (
     AttentionMonitorCallback,
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from support.attention import build_attention_config
 
@@ -33,20 +32,16 @@ def _same_bound_method(left: object, right: object) -> bool:
 
 
 def _identity_self_attention() -> torch.nn.Module:
-    config = replace(
-        build_attention_config(
-            config_class=SelfAttentionConfig,
-            batch_size=1,
-            num_heads=1,
-            embedding_dim=2,
-            target_sequence_length=2,
-            source_sequence_length=2,
-            dropout_probability=0.0,
-            return_attention_weights_flag=True,
-            self_attention_projection_strategy=(
-                SelfAttentionProjectionStrategy.SEPARATE
-            ),
-        ),
+    config = build_attention_config(
+        config_class=SelfAttentionConfig,
+        batch_size=1,
+        num_heads=1,
+        embedding_dim=2,
+        target_sequence_length=2,
+        source_sequence_length=2,
+        dropout_probability=0.0,
+        return_attention_weights_flag=True,
+        self_attention_projection_strategy=(SelfAttentionProjectionStrategy.SEPARATE),
         batch_first_flag=True,
     )
     attention = config.build()
@@ -64,37 +59,33 @@ def _identity_self_attention() -> torch.nn.Module:
 
 
 def _one_head_mixture_attention() -> torch.nn.Module:
-    config = replace(
-        build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
-            batch_size=1,
-            num_heads=1,
-            embedding_dim=2,
-            target_sequence_length=1,
-            source_sequence_length=1,
-            dropout_probability=0.25,
-            use_kv_expert_models_flag=False,
-            experts_top_k=1,
-            experts_num_experts=2,
-            experts_compute_expert_mixture_flag=False,
-            experts_stack_num_layers=1,
-        ),
+    config = build_attention_config(
+        config_class=SparseTopKAttentionConfig,
+        batch_size=1,
+        num_heads=1,
+        embedding_dim=2,
+        target_sequence_length=1,
+        source_sequence_length=1,
+        dropout_probability=0.25,
+        use_kv_expert_models_flag=False,
+        experts_top_k=1,
+        experts_num_experts=2,
+        experts_compute_expert_mixture_flag=False,
+        experts_stack_num_layers=1,
         batch_first_flag=True,
     )
     return config.build()
 
 
 def _identity_independent_attention() -> torch.nn.Module:
-    config = replace(
-        build_attention_config(
-            config_class=IndependentAttentionConfig,
-            batch_size=1,
-            num_heads=1,
-            embedding_dim=2,
-            target_sequence_length=2,
-            source_sequence_length=2,
-            dropout_probability=0.0,
-        ),
+    config = build_attention_config(
+        config_class=IndependentAttentionConfig,
+        batch_size=1,
+        num_heads=1,
+        embedding_dim=2,
+        target_sequence_length=2,
+        source_sequence_length=2,
+        dropout_probability=0.0,
         batch_first_flag=True,
     )
     attention = config.build()

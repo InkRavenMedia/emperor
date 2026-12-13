@@ -9,8 +9,8 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -208,7 +208,7 @@ class ParametricPresetMixin:
         top_k: int = 2,
         num_experts: int = 4,
         routing_mode: RoutingInitializationMode = RoutingInitializationMode.LAYER,
-    ) -> MixtureOfExpertsConfig:
+    ) -> SparseTopKMixtureOfExpertsConfig:
         sampler_config = None
         if routing_mode == RoutingInitializationMode.LAYER:
             sampler_config = self.sampler_config(
@@ -219,7 +219,7 @@ class ParametricPresetMixin:
                     num_experts=num_experts,
                 ),
             )
-        return MixtureOfExpertsConfig(
+        return SparseTopKMixtureOfExpertsConfig(
             input_dim=input_dim,
             output_dim=output_dim,
             top_k=top_k,

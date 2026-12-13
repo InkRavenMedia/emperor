@@ -2,27 +2,30 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Final, Generic, Protocol, TypeVar, cast
+from typing import Final, Generic, Protocol, TypedDict, TypeVar, cast
 
 import torch
 
-from emperor.attention import AttentionSourceMemoryConfig, MixtureOfAttentionHeadsConfig
+from emperor.attention import (
+    AttentionSourceMemoryConfig,
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.experts import (
-    MixtureOfExpertsConfig,
     MixtureOfExpertsModelConfig,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
-    LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
 )
-from emperor.transformer._soft_moe_config import build_soft_moe_attention_experts
 from models._linear_stack import LayerStackSettings
 from models._residual_stack import ResidualStackSettings
 
@@ -35,7 +38,12 @@ class ExpertBlockSettings(Protocol):
 
 
 class _Attention(Protocol):
-    attention_soft_moe_config: Final[SoftMoEConfig | None]
+    attention_option: Final[
+        type[SparseTopKAttentionConfig]
+        | type[SoftMixtureAttentionConfig]
+        | type[SelfAttentionConfig]
+    ]
+    attention_soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
     num_heads: Final[int]
     add_key_value_bias_flag: Final[bool]
 
@@ -58,6 +66,12 @@ class _ExpertInputs(Protocol):
 
 
 class _ExpertControl(Protocol):
+    def build_attention_experts(
+        self,
+        attention_option: type[SparseTopKAttentionConfig]
+        | type[SoftMixtureAttentionConfig],
+        template: SoftMixtureOfExpertsConfig | None,
+    ) -> SparseTopKMixtureOfExpertsConfig | SoftMixtureOfExpertsConfig: ...
     def build(self) -> MixtureOfExpertsModelConfig | RecurrentLayerConfig: ...
 
 
@@ -112,7 +126,27 @@ def attention_expert_stack(
     )
 
 
-def mixture_attention_heads(
+ProjectionFactory = Callable[[], LayerStackConfig | RecurrentCompositionConfig]
+
+
+class _AttentionArguments(TypedDict):
+    batch_size: int
+    num_heads: int
+    embedding_dim: int
+    query_key_projection_dim: int
+    value_projection_dim: int
+    target_sequence_length: int
+    source_sequence_length: int
+    target_dtype: torch.dtype
+    dropout_probability: float
+    zero_attention_flag: bool
+    causal_attention_mask_flag: bool
+    add_key_value_bias_flag: bool
+    source_memory_flag: bool | None
+    source_memory_config: AttentionSourceMemoryConfig | None
+
+
+def build_expert_attention_config(
     *,
     batch_size: int,
     num_heads: int,
@@ -121,13 +155,13 @@ def mixture_attention_heads(
     dropout_probability: float,
     causal_attention_mask_flag: bool,
     add_key_value_bias_flag: bool,
-    projection_model_config: LayerStackConfig | RecurrentCompositionConfig,
-    experts_config: MixtureOfExpertsConfig,
+    projection_factory: ProjectionFactory,
+    experts_config: SparseTopKMixtureOfExpertsConfig | SoftMixtureOfExpertsConfig,
     use_kv_expert_models_flag: bool,
     source_memory_flag: bool | None = None,
     source_memory_config: AttentionSourceMemoryConfig | None = None,
-) -> MixtureOfAttentionHeadsConfig:
-    return MixtureOfAttentionHeadsConfig(
+) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig:
+    common = _AttentionArguments(
         batch_size=batch_size,
         num_heads=num_heads,
         embedding_dim=hidden_dim,
@@ -142,12 +176,26 @@ def mixture_attention_heads(
         add_key_value_bias_flag=add_key_value_bias_flag,
         source_memory_flag=source_memory_flag,
         source_memory_config=source_memory_config,
-        average_attention_weights_flag=False,
-        return_attention_weights_flag=False,
+    )
+    if isinstance(experts_config, SoftMixtureOfExpertsConfig):
+        if use_kv_expert_models_flag:
+            raise ValueError(
+                "Soft mixture attention does not support expert key/value projections."
+            )
+        return SoftMixtureAttentionConfig(
+            **common,
+            batch_first_flag=True,
+            projection_model_config=projection_factory(),
+            experts_config=experts_config,
+        )
+    return SparseTopKAttentionConfig(
+        **common,
         batch_first_flag=True,
-        projection_model_config=projection_model_config,
+        projection_model_config=None
+        if use_kv_expert_models_flag
+        else projection_factory(),
         experts_config=experts_config,
-        use_kv_expert_models_flag=(use_kv_expert_models_flag),
+        use_kv_expert_models_flag=use_kv_expert_models_flag,
     )
 
 
@@ -183,17 +231,27 @@ class AttentionExpertBuilder(ABC, Generic[_Inputs, _Stack]):
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config: LayerStackConfig | RecurrentLayerConfig,
-    ) -> MixtureOfAttentionHeadsConfig:
+        projection_factory: ProjectionFactory,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig | None:
         dependencies = self.dependencies
         block_options = self._block_options
         attention_options = dependencies.attention_options
-        attention_experts_config = self._build_attention_experts_config()
-        experts_config = build_soft_moe_attention_experts(
-            attention_experts_config,
-            attention_options.attention_soft_moe_config,
+        attention_option = attention_options.attention_option
+        if issubclass(attention_option, SelfAttentionConfig):
+            if (
+                dependencies.expert_attention_use_kv_expert_models_flag
+                or attention_options.attention_soft_moe_config is not None
+            ):
+                raise ValueError(
+                    "Self attention cannot use expert key/value projections or Soft mixture routing."
+                )
+            return None
+
+        controller = self._build_control_config(self._attention_experts_stack_options())
+        experts_config = controller.build_attention_experts(
+            attention_option, attention_options.attention_soft_moe_config
         )
-        return mixture_attention_heads(
+        return build_expert_attention_config(
             batch_size=batch_size,
             num_heads=attention_options.num_heads,
             hidden_dim=hidden_dim,
@@ -201,17 +259,10 @@ class AttentionExpertBuilder(ABC, Generic[_Inputs, _Stack]):
             dropout_probability=block_options.dropout_probability,
             causal_attention_mask_flag=self._causal_attention(block_options),
             add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            projection_model_config=projection_model_config,
+            projection_factory=projection_factory,
             experts_config=experts_config,
             use_kv_expert_models_flag=dependencies.expert_attention_use_kv_expert_models_flag,
         )
-
-    def _build_attention_experts_config(self) -> MixtureOfExpertsConfig:
-        stack_options = self._attention_experts_stack_options()
-        model_config = self._build_expert_model_config(stack_options)
-        stack_config = cast(LayerStackConfig, model_config.stack_config)
-        layer_config = cast(LayerConfig, stack_config.layer_config)
-        return cast(MixtureOfExpertsConfig, layer_config.layer_model_config)
 
     def _build_expert_model_config(
         self,

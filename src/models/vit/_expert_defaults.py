@@ -5,9 +5,9 @@ from collections.abc import Callable
 from types import ModuleType
 from typing import Final, Generic, Protocol, TypeVar
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.experts import MixtureOfExpertsModelConfig
-from emperor.layers import LayerStackConfig, RecurrentLayerConfig
+from models._attention_experts import ProjectionFactory
 from models._component_defaults import resolve_options
 from models._linear_stack import LayerStackSettings
 
@@ -62,8 +62,8 @@ class _ExpertBuilder(Protocol[_StackIn]):
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config: LayerStackConfig | RecurrentLayerConfig,
-    ) -> MixtureOfAttentionHeadsConfig: ...
+        projection_factory: ProjectionFactory,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig | None: ...
 
 
 _Settings = TypeVar("_Settings", bound=_Inputs)
@@ -104,13 +104,13 @@ class _ConfiguredExperts(ABC, Generic[_Settings, _Resolved, _Stack]):
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config: LayerStackConfig | RecurrentLayerConfig,
-    ) -> MixtureOfAttentionHeadsConfig:
+        projection_factory: ProjectionFactory,
+    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig | None:
         attention_config = self._expert_config_factory().build_attention_config(
             batch_size=batch_size,
             hidden_dim=hidden_dim,
             sequence_length=sequence_length,
-            projection_model_config=projection_model_config,
+            projection_factory=projection_factory,
         )
         return attention_config
 

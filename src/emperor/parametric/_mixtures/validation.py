@@ -99,19 +99,19 @@ class AdaptiveMixtureValidator(ValidatorBase):
         ):
             return
 
-        from emperor.experts import MixtureOfExpertsConfig
+        from emperor.experts import TokenMixtureOfExpertsConfig
 
-        if not isinstance(cfg.generator_config, MixtureOfExpertsConfig):
+        if not isinstance(cfg.generator_config, TokenMixtureOfExpertsConfig):
             raise TypeError(
-                "generator_config must be a MixtureOfExpertsConfig for generator "
+                "generator_config must be a TokenMixtureOfExpertsConfig for generator "
                 f"mixtures, got {type(cfg.generator_config).__name__}."
             )
 
         generator_config = cfg.generator_config
-        if generator_config.top_k != cfg.top_k:
+        if generator_config.routing_width != cfg.top_k:
             raise ValueError(
-                "generator_config.top_k must match the mixture top_k, "
-                f"received {generator_config.top_k} and {cfg.top_k}."
+                "generator_config.routing_width must match the mixture top_k, "
+                f"received {generator_config.routing_width} and {cfg.top_k}."
             )
         if generator_config.num_experts != cfg.num_experts:
             raise ValueError(
@@ -119,9 +119,9 @@ class AdaptiveMixtureValidator(ValidatorBase):
                 f"received {generator_config.num_experts} and {cfg.num_experts}."
             )
 
-        sampler_config = generator_config.sampler_config
-        if sampler_config is None:
+        if generator_config.sampler_config is None:
             return
+        sampler_config = generator_config.resolve_sampler_config()
         if sampler_config.top_k != cfg.top_k:
             raise ValueError(
                 "generator_config.sampler_config.top_k must match the mixture top_k, "

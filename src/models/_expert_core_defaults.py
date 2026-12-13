@@ -5,6 +5,7 @@ from typing import Final, Generic, Protocol, TypeVar
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
 )
 from emperor.layers import (
@@ -50,6 +51,8 @@ class CoreSettings(Protocol):
     submodule_stack_last_layer_bias_option: Final[LastLayerBiasOptions]
     submodule_stack_apply_output_postprocessing_flag: Final[bool]
     submodule_stack_bias_flag: Final[bool]
+    expert_option: Final[type[MixtureOfExpertsConfig]]
+    slots_per_expert: Final[int]
     top_k: Final[int]
     num_experts: Final[int]
     capacity_factor: Final[float]
@@ -127,6 +130,8 @@ class ExpertCoreDefaults(Generic[_Result]):
             bias_flag=values.submodule_stack_bias_flag,
         )
         mixture_options = values.mixture_options or self.mixture_type(
+            expert_option=values.expert_option,
+            slots_per_expert=values.slots_per_expert,
             top_k=values.top_k,
             num_experts=values.num_experts,
             capacity_factor=values.capacity_factor,

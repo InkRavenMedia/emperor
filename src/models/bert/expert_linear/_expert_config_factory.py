@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 import models.bert.expert_linear.config as config
+from models._attention_experts import ProjectionFactory
 from models.bert.expert_linear import _config_defaults as config_defaults
 from models.bert.expert_linear._bert_expert_config_factory import (
     BertExpertConfigDependencies as _ExpertDependencies,
@@ -122,13 +123,13 @@ class ExpertConfigFactory:
         batch_size: int,
         hidden_dim: int,
         sequence_length: int,
-        projection_model_config,
+        projection_factory: ProjectionFactory,
     ):
         attention_config = self.__expert_config_factory().build_attention_config(
             batch_size=batch_size,
             hidden_dim=hidden_dim,
             sequence_length=sequence_length,
-            projection_model_config=projection_model_config,
+            projection_factory=projection_factory,
         )
         return attention_config
 

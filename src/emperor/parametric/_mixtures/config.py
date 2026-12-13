@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from emperor.config import BaseOptions, ConfigBase, optional_field
 
 if TYPE_CHECKING:
-    from emperor.experts import MixtureOfExpertsConfig
+    from emperor.experts import TokenMixtureOfExpertsConfig
 
 
 class ClipParameterOptions(BaseOptions):
@@ -42,7 +42,7 @@ class VectorWeightsMixtureConfig(AdaptiveMixtureConfig):
 
 @dataclass
 class GeneratorWeightsMixtureConfig(AdaptiveMixtureConfig):
-    generator_config: "MixtureOfExpertsConfig | None" = optional_field(
+    generator_config: "TokenMixtureOfExpertsConfig | None" = optional_field(
         "Mixture-of-experts config used to generate weight factors."
     )
 
@@ -56,7 +56,7 @@ class GeneratorWeightsMixtureConfig(AdaptiveMixtureConfig):
 
 @dataclass
 class GeneratorBiasMixtureConfig(AdaptiveMixtureConfig):
-    generator_config: "MixtureOfExpertsConfig | None" = optional_field(
+    generator_config: "TokenMixtureOfExpertsConfig | None" = optional_field(
         "Mixture-of-experts config used to generate bias parameters."
     )
 

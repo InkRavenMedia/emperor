@@ -25,10 +25,7 @@ class MixerAttentionConfig(ConfigBase):
         "Explicit input layout. True selects [batch, sequence, embedding]; "
         "False selects [sequence, batch, embedding]."
     )
-    mixing_model_config: (
-        "LayerStackConfig | MixtureOfExpertsModelConfig | "
-        "RecurrentCompositionConfig | None"
-    ) = optional_field(
+    mixing_model_config: "LayerStackConfig | MixtureOfExpertsModelConfig | RecurrentCompositionConfig | None" = optional_field(
         "Model configuration built with sequence_length as both its input and "
         "output dimensions, extended by the configured source-memory capacity. "
         "Direct sequence grouping uses embedding_dim channel rows per sample "

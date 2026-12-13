@@ -4,12 +4,14 @@ import unittest
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.mixture import MixtureOfExperts
+from emperor.experts._base import MixtureOfExperts
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -53,19 +55,24 @@ def _mixture_config(
         ExpertWeightingPositionOptions.AFTER_EXPERTS
     ),
 ) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+    common = dict(
         input_dim=1,
         output_dim=1,
-        top_k=top_k,
         num_experts=num_experts,
-        capacity_factor=capacity_factor,
-        dropped_token_behavior=dropped_token_behavior,
         compute_expert_mixture_flag=compute_expert_mixture,
         weighted_parameters_flag=weighted,
         weighting_position_option=weighting_position,
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=None,
         expert_model_config=_linear_expert_stack(),
+    )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        **common,
+        top_k=top_k,
+        capacity_factor=capacity_factor,
+        dropped_token_behavior=dropped_token_behavior,
     )
 
 

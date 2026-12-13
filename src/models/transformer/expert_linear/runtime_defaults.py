@@ -5,6 +5,7 @@ from dataclasses import dataclass, fields, replace
 from types import ModuleType
 from typing import Any, Final
 
+from emperor.experts import SparseTopKMixtureOfExpertsConfig
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
@@ -529,6 +530,8 @@ def runtime_from_config() -> RuntimeOptions:
     experts = ExpertOptions(
         use_kv_expert_models_flag=(config.EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG),
         num_experts=config.NUM_EXPERTS,
+        expert_option=config.EXPERT_OPTION,
+        slots_per_expert=config.SLOTS_PER_EXPERT,
         top_k=config.TOP_K,
         dropped_token_behavior=config.DROPPED_TOKEN_BEHAVIOR,
         compute_expert_mixture_flag=config.COMPUTE_EXPERT_MIXTURE_FLAG,
@@ -607,7 +610,9 @@ def runtime_from_config() -> RuntimeOptions:
             config,
             "DECODER_FF",
         ),
-        attention_expert_options=experts,
+        attention_expert_options=replace(
+            experts, expert_option=SparseTopKMixtureOfExpertsConfig
+        ),
         feed_forward_expert_options=experts,
         encoder_output_normalization=config.ENCODER_OUTPUT_NORMALIZATION,
         decoder_output_normalization=config.DECODER_OUTPUT_NORMALIZATION,
@@ -737,8 +742,9 @@ def _resolve_expert_options(
             "expert_attention_use_kv_expert_models_flag"
         )
     broadcast = {key: values.pop(key) for key in list(values) if key in _EXPERT_FIELDS}
-    attention = replace(runtime.attention_expert_options, **broadcast)
     feed_forward = replace(runtime.feed_forward_expert_options, **broadcast)
+    broadcast.pop("expert_option", None)
+    attention = replace(runtime.attention_expert_options, **broadcast)
     attention = _resolve_scoped_experts(values, "attention_expert_", attention)
     feed_forward = _resolve_scoped_experts(
         values,

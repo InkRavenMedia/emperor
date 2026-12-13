@@ -313,7 +313,9 @@ class RuntimeDefaultsExplicitMetadataTests(unittest.TestCase):
         config.FF_BIAS_FLAG = bert.FF_BIAS_FLAG
         config.__annotations__ = {
             "FF_NUM_LAYERS": Annotated[int, section],
-            "SOFT_MOE_CONFIG": Annotated[bert.SoftMoEConfig | None, section],
+            "SOFT_MOE_CONFIG": Annotated[
+                bert.SoftMixtureOfExpertsConfig | None, section
+            ],
             "FF_BIAS_FLAG": Annotated[bool, section],
         }
         declare_soft_moe_runtime_defaults(vars(config))

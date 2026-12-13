@@ -79,6 +79,7 @@ def bert_encoder_options(config: ModuleType) -> TransformerEncoderOptions:
 
 def bert_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
+        attention_option=config.ATTENTION_OPTION,
         attention_soft_moe_config=config.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,
@@ -996,6 +997,7 @@ def expert_recurrent_controller_options(
 
 def experts_mixture_options(config: ModuleType) -> ExpertsMixtureOptions:
     return ExpertsMixtureOptions(
+        expert_option=config.EXPERT_OPTION,
         top_k=config.TOP_K,
         num_experts=config.NUM_EXPERTS,
         capacity_factor=config.CAPACITY_FACTOR,

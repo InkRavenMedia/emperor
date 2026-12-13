@@ -29,6 +29,12 @@ def current_recurrent_length() -> int | None:
     return layout[0] if layout is not None else None
 
 
+def current_recurrent_batch_first() -> bool | None:
+    """Return the enclosing slot layout when the recurrent owner supplied one."""
+    layout = _slot_layout.get()
+    return layout[1] if layout is not None else None
+
+
 def sequence_is_batch_first(
     hidden: "Tensor", explicit: bool | None, batch_size: int | None
 ) -> bool:
@@ -37,9 +43,9 @@ def sequence_is_batch_first(
     if explicit is not None:
         return explicit
     # Keep the enclosing layout when slots or padding buckets change either axis.
-    layout = _slot_layout.get()
-    if layout is not None and layout[1] is not None:
-        return layout[1]
+    batch_first = current_recurrent_batch_first()
+    if batch_first is not None:
+        return batch_first
     return hidden.size(1) != batch_size
 
 

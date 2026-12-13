@@ -3,6 +3,7 @@ import unittest
 import torch
 
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
@@ -10,10 +11,9 @@ from emperor.experts import (
     MixtureOfExpertsLayerState,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
 from emperor.experts._model import MixtureOfExpertsModel
 from emperor.layers import (
     ActivationOptions,
@@ -56,7 +56,7 @@ def _mixture_config(
     top_k: int = 1,
     num_experts: int = 2,
 ) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+    return SparseTopKMixtureOfExpertsConfig(
         input_dim=input_dim,
         output_dim=output_dim,
         top_k=top_k,
@@ -86,9 +86,6 @@ def _model_config(
     return MixtureOfExpertsModelConfig(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=top_k,
-        routing_initialization_mode=RoutingInitializationMode.DISABLED,
-        sampler_config=None,
         stack_config=LayerStackConfig(
             input_dim=input_dim,
             hidden_dim=max(input_dim, output_dim),
@@ -141,35 +138,37 @@ class ExpertValidationContractTests(unittest.TestCase):
     def test_expert_constructors_reject_malformed_config_before_dereference(
         self,
     ) -> None:
-        for module_type in (
-            MixtureOfExperts,
-            MixtureOfExpertsMap,
-            MixtureOfExpertsReduce,
+        for config in (
+            DenseMixtureOfExpertsConfig(),
+            SparseTopKMixtureOfExpertsConfig(),
+            SoftMixtureOfExpertsConfig(),
         ):
+            module_type = config.registry_owner()
             with self.subTest(module_type=module_type.__name__):
                 with self.assertRaisesRegex(
                     TypeError,
                     "Configuration Error: `cfg` must be of type "
-                    "MixtureOfExpertsConfig, received type object",
+                    f"{type(config).__name__}, received type object",
                 ):
                     module_type(object())  # type: ignore[arg-type]
 
     def test_expert_constructors_reject_malformed_overrides_before_dereference(
         self,
     ) -> None:
-        for module_type in (
-            MixtureOfExperts,
-            MixtureOfExpertsMap,
-            MixtureOfExpertsReduce,
+        for config in (
+            DenseMixtureOfExpertsConfig(),
+            SparseTopKMixtureOfExpertsConfig(),
+            SoftMixtureOfExpertsConfig(),
         ):
+            module_type = config.registry_owner()
             with self.subTest(module_type=module_type.__name__):
                 with self.assertRaisesRegex(
                     TypeError,
                     "Configuration Error: `overrides` must be of type "
-                    "MixtureOfExpertsConfig or None, received type object",
+                    f"{type(config).__name__} or None, received type object",
                 ):
                     module_type(
-                        _mixture_config(),
+                        config,
                         object(),  # type: ignore[arg-type]
                     )
 
@@ -184,8 +183,6 @@ class ExpertValidationContractTests(unittest.TestCase):
         for field_name in (
             "input_dim",
             "output_dim",
-            "top_k",
-            "routing_initialization_mode",
             "stack_config",
         ):
             with self.subTest(field_name=field_name):
@@ -202,8 +199,6 @@ class ExpertValidationContractTests(unittest.TestCase):
         invalid_values = {
             "input_dim": "2",
             "output_dim": 2.0,
-            "top_k": True,
-            "routing_initialization_mode": object(),
             "stack_config": object(),
         }
         for field_name, invalid_value in invalid_values.items():
@@ -215,7 +210,7 @@ class ExpertValidationContractTests(unittest.TestCase):
                     config.build()
 
     def test_model_config_build_rejects_non_positive_outer_dimensions(self) -> None:
-        for field_name in ("input_dim", "output_dim", "top_k"):
+        for field_name in ("input_dim", "output_dim"):
             for invalid_value in (0, -1):
                 with self.subTest(
                     field_name=field_name,
@@ -290,16 +285,10 @@ class ExpertValidationContractTests(unittest.TestCase):
                 ):
                     config.build()
 
-    def test_model_build_rejects_outer_and_leaf_top_k_mismatch(self) -> None:
-        config = _model_config()
-        config.top_k = 2
-
-        with self.assertRaisesRegex(
-            ValueError,
-            "Configuration Error: model top_k must match the expert leaf top_k, "
-            "received top_k=2 and leaf top_k=1",
-        ):
-            config.build()
+    def test_model_has_no_duplicate_routing_controls(self) -> None:
+        for field in ("top_k", "routing_initialization_mode", "sampler_config"):
+            with self.subTest(field=field), self.assertRaisesRegex(TypeError, field):
+                MixtureOfExpertsModelConfig(**{field: 1})
 
     def test_model_build_rejects_non_expert_stack_and_leaf_configs(self) -> None:
         config = _model_config()
@@ -396,19 +385,11 @@ class ExpertValidationContractTests(unittest.TestCase):
         self.assertEqual(len(model.expert_stack), 4)
         self.assertEqual(result.hidden.shape, (2, 2))
 
-    def test_model_build_rejects_outer_and_leaf_routing_owner_mismatch(self) -> None:
+    def test_shared_model_rejects_missing_sampler(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.LAYER
-
-        with self.assertRaises(ValueError) as error:
+        config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+        with self.assertRaisesRegex(TypeError, "sampler_config"):
             config.build()
-        self.assertEqual(
-            str(error.exception),
-            "Configuration Error: model routing_initialization_mode must match "
-            "the expert leaf routing_initialization_mode for LAYER ownership, "
-            "received model mode RoutingInitializationMode.LAYER and leaf mode "
-            "RoutingInitializationMode.DISABLED",
-        )
 
     def test_layer_owned_mixture_rejects_sampler_top_k_mismatch(self) -> None:
         config = _mixture_config(top_k=1, num_experts=2)
@@ -457,32 +438,30 @@ class ExpertValidationContractTests(unittest.TestCase):
         self.assertEqual(model.sampler.router.input_dim, config.input_dim)
         self.assertIsNone(config.sampler_config.router_config.input_dim)
 
-    def test_shared_model_rejects_outer_sampler_top_k_mismatch(self) -> None:
+    def test_shared_model_rejects_sampler_top_k_mismatch(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.SHARED
         leaf_config = config.stack_config.layer_config.layer_model_config
         leaf_config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        config.sampler_config = _sampler_config(top_k=2, num_experts=2)
+        leaf_config.sampler_config = _sampler_config(top_k=2, num_experts=2)
 
         with self.assertRaisesRegex(
             ValueError,
-            "Configuration Error: model top_k must match sampler_config.top_k, "
-            "received top_k=1 and sampler_config.top_k=2",
+            "Shared sampler_config.top_k must match the expert routing width.",
         ):
             config.build()
 
     def test_shared_model_rejects_sampler_expert_count_mismatch(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        config.sampler_config = _sampler_config(top_k=1, num_experts=3)
+        config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+        config.stack_config.layer_config.layer_model_config.sampler_config = (
+            _sampler_config(top_k=1, num_experts=3)
+        )
 
         with self.assertRaises(ValueError) as error:
             config.build()
         self.assertEqual(
             str(error.exception),
-            "Configuration Error: expert leaf num_experts must match "
-            "sampler_config.num_experts, received leaf num_experts=2 and "
-            "sampler_config.num_experts=3",
+            "Shared sampler_config.num_experts must match the expert count.",
         )
 
     def test_shared_model_rejects_invalid_leaf_before_rng_work(self) -> None:
@@ -510,8 +489,10 @@ class ExpertValidationContractTests(unittest.TestCase):
                 num_layers=num_layers,
             ):
                 config = _model_config()
-                config.routing_initialization_mode = RoutingInitializationMode.SHARED
-                config.sampler_config = _sampler_config(top_k=1, num_experts=2)
+                config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+                config.stack_config.layer_config.layer_model_config.sampler_config = (
+                    _sampler_config(top_k=1, num_experts=2)
+                )
                 config.stack_config.hidden_dim = hidden_dim
                 config.stack_config.num_layers = num_layers
                 leaf_config = config.stack_config.layer_config.layer_model_config
@@ -526,9 +507,11 @@ class ExpertValidationContractTests(unittest.TestCase):
 
     def test_shared_model_rejects_router_expert_count_mismatch(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        config.sampler_config = _sampler_config(top_k=1, num_experts=2)
-        config.sampler_config.router_config.num_experts = 3
+        config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+        config.stack_config.layer_config.layer_model_config.sampler_config = (
+            _sampler_config(top_k=1, num_experts=2)
+        )
+        config.stack_config.layer_config.layer_model_config.sampler_config.router_config.num_experts = 3
 
         with self.assertRaisesRegex(
             ValueError,
@@ -536,13 +519,15 @@ class ExpertValidationContractTests(unittest.TestCase):
         ):
             config.build()
 
-    def test_shared_model_can_route_into_disabled_external_routing_leaves(self) -> None:
+    def test_shared_model_routes_into_layers_without_own_samplers(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        config.sampler_config = _sampler_config(
-            input_dim=17,
-            top_k=1,
-            num_experts=2,
+        config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+        config.stack_config.layer_config.layer_model_config.sampler_config = (
+            _sampler_config(
+                input_dim=17,
+                top_k=1,
+                num_experts=2,
+            )
         )
         model = config.build()
 
@@ -551,19 +536,23 @@ class ExpertValidationContractTests(unittest.TestCase):
         self.assertEqual(result.hidden.shape, (2, 2))
         self.assertEqual(
             model.expert_stack[0].model.routing_initialization_mode,
-            RoutingInitializationMode.DISABLED,
+            RoutingInitializationMode.SHARED,
         )
 
     def test_shared_model_resolves_router_input_from_outer_model(self) -> None:
         config = _model_config()
-        config.routing_initialization_mode = RoutingInitializationMode.SHARED
-        config.sampler_config = _sampler_config(top_k=1, num_experts=2)
-        config.sampler_config.router_config.input_dim = None
+        config.stack_config.layer_config.layer_model_config.routing_initialization_mode = RoutingInitializationMode.SHARED
+        config.stack_config.layer_config.layer_model_config.sampler_config = (
+            _sampler_config(top_k=1, num_experts=2)
+        )
+        config.stack_config.layer_config.layer_model_config.sampler_config.router_config.input_dim = None
 
         model = config.build()
 
         self.assertEqual(model.shared_sampler.router.input_dim, 2)
-        self.assertIsNone(config.sampler_config.router_config.input_dim)
+        self.assertIsNone(
+            config.stack_config.layer_config.layer_model_config.sampler_config.router_config.input_dim
+        )
 
     def test_external_probabilities_must_use_a_floating_dtype(self) -> None:
         model = _mixture_config().build()
@@ -659,7 +648,7 @@ class ExpertValidationContractTests(unittest.TestCase):
         )
 
     def test_reduce_probabilities_must_use_a_floating_dtype(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             TypeError,
@@ -674,7 +663,7 @@ class ExpertValidationContractTests(unittest.TestCase):
     def test_reduce_reports_missing_external_probabilities_before_value_checks(
         self,
     ) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -687,7 +676,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_indices_must_match_input_device(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -700,7 +689,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_rejects_duplicate_sparse_expert_indices(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config(top_k=2, num_experts=3))
+        model = _mixture_config(top_k=2, num_experts=3).build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -713,7 +702,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_probabilities_must_match_input_dtype(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -726,7 +715,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_probabilities_must_match_input_device(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -739,7 +728,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_probabilities_must_be_finite(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,
@@ -752,7 +741,7 @@ class ExpertValidationContractTests(unittest.TestCase):
             )
 
     def test_reduce_probabilities_must_be_in_the_unit_interval(self) -> None:
-        model = MixtureOfExpertsReduce(_mixture_config())
+        model = _mixture_config().build().forward_assignments
 
         with self.assertRaisesRegex(
             ValueError,

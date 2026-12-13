@@ -5,7 +5,7 @@ from typing import Literal, Protocol
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
@@ -68,7 +68,7 @@ class _ConfigDefaults(Protocol):
     ATTN_ADD_KEY_VALUE_BIAS_FLAG: bool
     ATTN_SOURCE_MEMORY_FLAG: bool
     FF_NUM_LAYERS: int
-    SOFT_MOE_CONFIG: SoftMoEConfig | None
+    SOFT_MOE_CONFIG: SoftMixtureOfExpertsConfig | None
     FF_BIAS_FLAG: bool
     FF_STACK_HIDDEN_DIM: int
     STACK_BIAS_FLAG: bool

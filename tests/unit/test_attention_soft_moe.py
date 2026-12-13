@@ -7,12 +7,12 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
-from emperor.attention._monitoring.callback import _AttentionDiagnosticsTrackerManager
+from emperor.attention import SoftMixtureAttentionConfig
 from emperor.attention._monitoring.diagnostics import (
-    _AttentionDiagnostics,
-    _resolve_attention_monitor_adapter,
+    AttentionDiagnostics,
+    resolve_attention_monitor_adapter,
 )
+from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.layers import LayerState
 from tests.support.attention import build_attention_config
@@ -21,7 +21,7 @@ from tests.unit.test_expert_soft_moe import expert_config
 
 def attention_config(*, scoring_layers=2, experts=3, slots=2, **overrides):
     configuration = build_attention_config(
-        MixtureOfAttentionHeadsConfig,
+        SoftMixtureAttentionConfig,
         batch_size=3,
         num_heads=2,
         embedding_dim=8,
@@ -29,7 +29,6 @@ def attention_config(*, scoring_layers=2, experts=3, slots=2, **overrides):
         value_projection_dim=4,
         target_sequence_length=5,
         source_sequence_length=5,
-        use_kv_expert_models_flag=False,
     )
     configuration.batch_first_flag = True
     configuration.experts_config = expert_config(
@@ -269,7 +268,7 @@ def test_nested_attention_call_restores_each_calls_own_tokens(causal):
         actual_outer = model(outer, outer, outer)[0]
     torch.testing.assert_close(actual_outer, expected_outer)
     torch.testing.assert_close(nested_outputs[0], expected_inner)
-    assert model.projector.combine_weights is None
+    assert not hasattr(model.projector, "combine_weights")
 
 
 @pytest.mark.parametrize("causal", [False, True])
@@ -287,8 +286,8 @@ def test_routing_and_shared_projections_run_once_and_transient_state_is_cleared(
     for _ in range(2):
         model.zero_grad(set_to_none=True)
         model(inputs, inputs, inputs)[0].sum().backward()
-        assert model.projector.combine_weights is None
-        assert model.projector.auxiliary_loss is None
+        assert not hasattr(model.projector, "combine_weights")
+        assert not hasattr(model.projector, "auxiliary_loss")
     assert calls == ["soft_router", "key_model", "value_model"] * 2
     for handle in handles:
         handle.remove()
@@ -300,8 +299,8 @@ def test_routing_and_shared_projections_run_once_and_transient_state_is_cleared(
     with pytest.raises(RuntimeError, match="deliberate projection failure"):
         model(inputs, inputs, inputs)
     handle.remove()
-    assert model.projector.combine_weights is None
-    assert model.projector.auxiliary_loss is None
+    assert not hasattr(model.projector, "combine_weights")
+    assert not hasattr(model.projector, "auxiliary_loss")
     assert torch.isfinite(model(inputs, inputs, inputs)[0]).all()
 
 
@@ -354,9 +353,7 @@ def test_projection_auxiliary_losses_are_accumulated_once(causal):
 @pytest.mark.parametrize(
     "options,message",
     [
-        ({"use_kv_expert_models_flag": True}, "expert key/value"),
         ({"batch_first_flag": None}, "explicit batch_first_flag"),
-        ({"return_attention_weights_flag": True}, "returning attention_weights"),
         (
             {
                 "relative_positional_embedding_config": DynamicPositionalBiasConfig(
@@ -371,6 +368,19 @@ def test_unsupported_configuration_has_specific_error(options, message):
     configuration = attention_config(**options)
     with pytest.raises(ValueError, match=message):
         configuration.build()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "use_kv_expert_models_flag",
+        "return_attention_weights_flag",
+        "average_attention_weights_flag",
+    ],
+)
+def test_soft_configuration_excludes_unrelated_controls(name):
+    with pytest.raises(TypeError, match=name):
+        SoftMixtureAttentionConfig(**{name: True})
 
 
 def test_unsupported_runtime_inputs_have_specific_errors():
@@ -415,7 +425,7 @@ def test_monitoring_captures_slot_attention_and_preserves_dropout(training, caus
     torch.manual_seed(63)
     unmonitored_output = model(inputs, inputs, inputs)[0]
     observations = []
-    manager = _AttentionDiagnosticsTrackerManager()
+    manager = AttentionDiagnosticsTrackerManager()
     manager.attach(
         "attention",
         model,
@@ -446,14 +456,14 @@ def test_monitoring_captures_slot_attention_and_preserves_dropout(training, caus
             )
         else:
             torch.testing.assert_close(exact_weights, normalized_weights)
-        adapter = _resolve_attention_monitor_adapter(model)
-        metrics = _AttentionDiagnostics(adapter).calculate(
+        adapter = resolve_attention_monitor_adapter(model)
+        metrics = AttentionDiagnostics(adapter).calculate(
             observation, num_heads=2, configured_dropout_probability=0.5
         )
         assert metrics.weight_source == "exact"
         assert metrics.per_head_entropy.shape == (2,)
         assert torch.isfinite(metrics.per_head_entropy).all()
-        assert model.projector.combine_weights is None
+        assert not hasattr(model.projector, "combine_weights")
     finally:
         manager.detach()
     assert manager.hook_count == manager.subscription_count == 0

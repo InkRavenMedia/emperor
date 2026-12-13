@@ -1,19 +1,28 @@
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from types import EllipsisType
-from typing import Final, Protocol, TypeVar
+from typing import Final, Protocol, TypedDict, TypeVar
 
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.config import ConfigBase
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
     MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import HaltingConfig
 from emperor.layers import (
+    ActivationOptions,
     GateConfig,
+    LastLayerBiasOptions,
+    LayerConfig,
+    LayerNormPositionOptions,
     LayerStackConfig,
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
@@ -22,6 +31,7 @@ from emperor.linears import LinearLayerConfig
 from emperor.memory import DynamicMemoryConfig
 from emperor.sampler import RouterConfig, SamplerConfig
 from models._controller_stack import build_controller_layer, build_controller_residual
+from models._expert_flat_options import OptionRecord
 from models._linear_stack import LayerStackSettings
 from models._stack_controllers import (
     ExpertMemoryConstructor,
@@ -39,15 +49,13 @@ class _ExpertCounts(Protocol):
     def num_experts(self) -> int: ...
 
 
-class _ExpertModelOptions(Protocol):
+class _ExpertMixtureOptions(_ExpertCounts, Protocol):
     @property
-    def top_k(self) -> int: ...
+    def expert_option(self) -> type[MixtureOfExpertsConfig]: ...
 
     @property
     def routing_initialization_mode(self) -> RoutingInitializationMode: ...
 
-
-class _ExpertMixtureOptions(_ExpertCounts, _ExpertModelOptions, Protocol):
     @property
     def capacity_factor(self) -> float: ...
 
@@ -62,6 +70,23 @@ class _ExpertMixtureOptions(_ExpertCounts, _ExpertModelOptions, Protocol):
 
     @property
     def weighting_position_option(self) -> ExpertWeightingPositionOptions: ...
+
+
+class _StackMixtureOptions(_ExpertMixtureOptions, OptionRecord, Protocol):
+    @property
+    def slots_per_expert(self) -> int: ...
+
+
+class TokenConfigArguments(TypedDict):
+    input_dim: int | None
+    output_dim: int | None
+    num_experts: int
+    compute_expert_mixture_flag: bool
+    weighted_parameters_flag: bool
+    weighting_position_option: ExpertWeightingPositionOptions
+    routing_initialization_mode: RoutingInitializationMode
+    sampler_config: SamplerConfig | None
+    expert_model_config: LayerStackConfig | RecurrentCompositionConfig
 
 
 class SamplerSettings(Protocol):
@@ -94,7 +119,7 @@ class SamplerSettings(Protocol):
 
 
 def build_routed_expert_sampler(
-    mixture: _ExpertCounts,
+    mixture: _ExpertMixtureOptions,
     sampler: SamplerSettings,
     *,
     input_dim: int | None,
@@ -107,7 +132,12 @@ def build_routed_expert_sampler(
         noisy_topk_flag=router_noisy_topk_flag,
         model_config=router_model_config,
     )
-    return build_expert_sampler(mixture, sampler, router_config=router_config)
+    return build_expert_sampler(
+        mixture,
+        sampler,
+        router_config=router_config,
+        routing_width=token_routing_width(mixture),
+    )
 
 
 def build_expert_sampler(
@@ -115,9 +145,10 @@ def build_expert_sampler(
     sampler: SamplerSettings,
     *,
     router_config: RouterConfig | None = None,
+    routing_width: int | None = None,
 ) -> SamplerConfig:
     return SamplerConfig(
-        top_k=mixture.top_k,
+        top_k=mixture.top_k if routing_width is None else routing_width,
         threshold=sampler.threshold,
         filter_above_threshold=sampler.filter_above_threshold,
         num_topk_samples=sampler.num_topk_samples,
@@ -132,6 +163,14 @@ def build_expert_sampler(
     )
 
 
+def token_routing_width(options: _ExpertMixtureOptions) -> int:
+    if options.expert_option is DenseMixtureOfExpertsConfig:
+        return options.num_experts
+    if options.expert_option is SparseTopKMixtureOfExpertsConfig:
+        return options.top_k
+    raise ValueError(f"{options.expert_option} does not use a token sampler.")
+
+
 def build_expert_mixture(
     options: _ExpertMixtureOptions,
     *,
@@ -139,14 +178,22 @@ def build_expert_mixture(
     output_dim: int | None,
     sampler_config: SamplerConfig | None,
     expert_model_config: LayerStackConfig | RecurrentCompositionConfig,
+    slots_per_expert: int = 4,
 ) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+    if options.expert_option is SoftMixtureOfExpertsConfig:
+        return SoftMixtureOfExpertsConfig(
+            input_dim=input_dim,
+            output_dim=output_dim,
+            num_experts=options.num_experts,
+            expert_model_config=expert_model_config,
+            slots_per_expert=slots_per_expert,
+            router_config=_slot_scorer(options.num_experts * slots_per_expert),
+        )
+
+    token_options = TokenConfigArguments(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=options.top_k,
         num_experts=options.num_experts,
-        capacity_factor=options.capacity_factor,
-        dropped_token_behavior=options.dropped_token_behavior,
         compute_expert_mixture_flag=options.compute_expert_mixture_flag,
         weighted_parameters_flag=options.weighted_parameters_flag,
         weighting_position_option=options.weighting_position_option,
@@ -154,23 +201,54 @@ def build_expert_mixture(
         sampler_config=sampler_config,
         expert_model_config=expert_model_config,
     )
+    if options.expert_option is DenseMixtureOfExpertsConfig:
+        token_options["sampler_config"] = _dense_sampler(
+            sampler_config, options.num_experts
+        )
+        return DenseMixtureOfExpertsConfig(**token_options)
+    if options.expert_option is SparseTopKMixtureOfExpertsConfig:
+        return SparseTopKMixtureOfExpertsConfig(
+            **token_options,
+            top_k=options.top_k,
+            capacity_factor=options.capacity_factor,
+            dropped_token_behavior=options.dropped_token_behavior,
+        )
+    raise ValueError(f"Unknown expert_option {options.expert_option!r}.")
 
 
-def build_expert_model(
-    options: _ExpertModelOptions,
-    *,
-    input_dim: int | None,
-    output_dim: int | None,
-    sampler_config: SamplerConfig | None,
-    stack_config: LayerStackConfig,
-) -> MixtureOfExpertsModelConfig:
-    return MixtureOfExpertsModelConfig(
-        input_dim=input_dim,
-        output_dim=output_dim,
-        top_k=options.top_k,
-        routing_initialization_mode=options.routing_initialization_mode,
-        sampler_config=sampler_config,
-        stack_config=stack_config,
+def _dense_sampler(
+    sampler: SamplerConfig | None, num_experts: int
+) -> SamplerConfig | None:
+    """Full routing has no sampled assignments or sparse load-balancing terms."""
+    if sampler is None:
+        return None
+    return replace(
+        sampler,
+        num_topk_samples=0,
+        normalize_probabilities_flag=num_experts > 1
+        and sampler.normalize_probabilities_flag,
+        coefficient_of_variation_loss_weight=0.0,
+        switch_loss_weight=0.0,
+        zero_centred_loss_weight=0.0,
+        mutual_information_loss_weight=0.0,
+    )
+
+
+def _slot_scorer(num_slots: int) -> RouterConfig:
+    """The Soft variant binds its own expert layer template and scoring dimensions."""
+    return RouterConfig(
+        noisy_topk_flag=False,
+        model_config=LayerStackConfig(
+            hidden_dim=num_slots,
+            num_layers=1,
+            last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
+            apply_output_postprocessing_flag=False,
+            layer_config=LayerConfig(
+                activation=ActivationOptions.DISABLED,
+                layer_norm_position=LayerNormPositionOptions.DISABLED,
+                dropout_probability=0.0,
+            ),
+        ),
     )
 
 
@@ -206,7 +284,7 @@ class ExpertSettings(Protocol):
     layer_controller_options: Final[_SharedGate]
     expert_stack_options: Final[LayerStackSettings]
     expert_layer_controller_options: Final[_SharedGate]
-    mixture_options: Final[_ExpertMixtureOptions]
+    mixture_options: Final[_StackMixtureOptions]
 
 
 class GateBuilder(Protocol):
@@ -253,9 +331,10 @@ class ExpertStackFactory(ABC):
     @abstractmethod
     def _build_router_model(self) -> ConfigBase: ...
 
-    def _build_sampler_config(self) -> SamplerConfig:
+    def _build_sampler_config(
+        self, mixture_options: _ExpertMixtureOptions
+    ) -> SamplerConfig:
         settings = self._expert_settings
-        mixture_options = settings.mixture_options
         sampler_options = settings.sampler_options
         router_options = settings.router_options
         router_model = self._build_router_model()
@@ -316,14 +395,10 @@ class ExpertStackFactory(ABC):
         )
 
     def build(self) -> MixtureOfExpertsModelConfig | RecurrentLayerConfig:
-        options = self._expert_settings.mixture_options
-        sampler_config = self._build_sampler_config()
         stack_config = self.__build_main_stack()
-        model_config = build_expert_model(
-            options,
+        model_config = MixtureOfExpertsModelConfig(
             input_dim=self.hidden_dim,
             output_dim=self.hidden_dim,
-            sampler_config=sampler_config,
             stack_config=stack_config,
         )
         return self.recurrent_config_factory.build_config(model_config)
@@ -366,7 +441,9 @@ class ExpertStackFactory(ABC):
 
     def __build_mixture(self) -> MixtureOfExpertsConfig:
         options = self._expert_settings.mixture_options
-        sampler_config = self._build_sampler_config()
+        sampler_config = None
+        if options.expert_option is not SoftMixtureOfExpertsConfig:
+            sampler_config = self._build_sampler_config(options)
         expert_stack = self._build_expert_stack()
         expert_model = self.expert_recurrent_config_factory.build_config(expert_stack)
         return build_expert_mixture(
@@ -375,7 +452,50 @@ class ExpertStackFactory(ABC):
             output_dim=self.hidden_dim,
             sampler_config=sampler_config,
             expert_model_config=expert_model,
+            slots_per_expert=options.slots_per_expert,
         )
+
+    def build_attention_experts(
+        self,
+        attention_option: type[SparseTopKAttentionConfig]
+        | type[SoftMixtureAttentionConfig],
+        template: SoftMixtureOfExpertsConfig | None,
+    ) -> SparseTopKMixtureOfExpertsConfig | SoftMixtureOfExpertsConfig:
+        """Resolve the selected attention projection independently of the feed-forward mixture."""
+        options = self._expert_settings.mixture_options
+        expert_model = self.expert_recurrent_config_factory.build_config(
+            self._build_expert_stack()
+        )
+        if attention_option is SoftMixtureAttentionConfig:
+            if template is None:
+                raise ValueError(
+                    "SoftMixtureAttentionConfig requires an attention_soft_moe_config."
+                )
+            return replace(
+                template,
+                input_dim=self.hidden_dim,
+                output_dim=self.hidden_dim,
+                num_experts=options.num_experts
+                if template.num_experts is None
+                else template.num_experts,
+                expert_model_config=expert_model,
+            )
+
+        if attention_option is not SparseTopKAttentionConfig or template is not None:
+            raise ValueError(
+                "Only SoftMixtureAttentionConfig accepts attention_soft_moe_config."
+            )
+        projection = replace(options, expert_option=SparseTopKMixtureOfExpertsConfig)
+        experts = build_expert_mixture(
+            projection,
+            input_dim=self.hidden_dim,
+            output_dim=self.hidden_dim,
+            sampler_config=self._build_sampler_config(projection),
+            expert_model_config=expert_model,
+        )
+        if not isinstance(experts, SparseTopKMixtureOfExpertsConfig):
+            raise TypeError("Sparse attention requires sparse Top-K experts.")
+        return experts
 
     def _build_expert_stack(self) -> LayerStackConfig:
         options = self._expert_settings.expert_stack_options

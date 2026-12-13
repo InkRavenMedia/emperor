@@ -1,17 +1,34 @@
 """Private mixture-of-attention-heads validation implementation."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.attention._variants.mixture.soft_validation import (
-    SoftMixtureOfAttentionHeadsValidator,
+from emperor.attention._variants.mixture.config import (
+    SparseTopKAttentionConfig,
+    projection_experts_config,
+    reduction_experts_config,
 )
+from emperor.experts import SparseTopKMixtureOfExpertsConfig
+from emperor.sampler import RouterConfig, SamplerConfig
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
+
+    class _SparseExpertValidator(Protocol):
+        def validate_config(
+            self,
+            config: SparseTopKMixtureOfExpertsConfig,
+            *,
+            input_dim: int,
+            output_dim: int,
+        ) -> None: ...
+
+    class _SparseExpertOwner(Protocol):
+        VALIDATOR: _SparseExpertValidator
 
 
 class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
@@ -100,76 +117,111 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
             f"{leading_dimension}."
         )
 
+    @staticmethod
+    def grouping_child_boundaries(config: object) -> dict[str, str]:
+        return {
+            "projection_model_config": "branch",
+            "experts_config": "restored_template",
+        }
+
+
+class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
+    OPTIONAL_FIELDS = MultiHeadAttentionValidator.OPTIONAL_FIELDS | {
+        "projection_model_config",
+        "use_kv_expert_models_flag",
+    }
+
     @classmethod
     def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
         super().validate(model)
         cls.validate_experts_configuration(model)
         cls.validate_expert_key_value_sequence_lengths(model)
 
-    @staticmethod
-    def grouping_child_boundaries(config):
-        return {
-            "projection_model_config": "branch",
-            "experts_config": "restored_template",
-        }
+    @classmethod
+    def validate_nested_configurations(cls, cfg: "MultiHeadAttentionConfig") -> None:
+        config = cast(SparseTopKAttentionConfig, cfg)
+        flag = config.use_kv_expert_models_flag
+        cls.validate_optional_flag("use_kv_expert_models_flag", flag)
+        if flag and config.projection_model_config is not None:
+            raise ValueError(
+                "Expert key/value projections require projection_model_config to be omitted."
+            )
+        if not flag and config.projection_model_config is None:
+            raise ValueError(
+                "Shared key/value projections require projection_model_config."
+            )
+        super().validate_nested_configurations(cfg)
 
-    @staticmethod
-    def grouping_configuration_roots(model):
-        if (
-            model.cfg.experts_config is not None
-            and model.cfg.experts_config.soft_moe_config is not None
-        ):
-            return MultiHeadAttentionValidator.grouping_configuration_roots(model)
+    @classmethod
+    def grouping_configuration_roots(
+        cls, model: "MultiHeadAttentionAbstract"
+    ) -> tuple[tuple[str, object], ...]:
+        config = cast(SparseTopKAttentionConfig, model.cfg)
+        roots = (
+            ()
+            if config.kv_has_expert_axis
+            else super().grouping_configuration_roots(model)
+        )
         return (
-            (
-                "MixtureOfAttentionHeadsConfig.projection_model_config",
-                model.cfg.projection_model_config,
-            ),
-            ("MixtureOfAttentionHeadsConfig.experts_config", model.cfg.experts_config),
+            *roots,
+            ("SparseTopKAttentionConfig.experts_config", config.experts_config),
         )
 
-    @staticmethod
-    def supports_grouped_padding(model) -> bool:
-        return model.cfg.experts_config.soft_moe_config is not None
-
-    @staticmethod
+    @classmethod
     def validate_experts_configuration(
-        model: "MultiHeadAttentionAbstract",
+        cls, model: "MultiHeadAttentionAbstract"
     ) -> None:
-        from emperor.experts import MixtureOfExpertsConfig
-        from emperor.sampler import RouterConfig, SamplerConfig
-
-        experts_config = model.cfg.experts_config
-        use_kv_expert_models_flag = model.cfg.use_kv_expert_models_flag
-        if experts_config is None:
-            raise ValueError(
-                "experts_config is required for mixture of attention heads."
-            )
-        if not isinstance(experts_config, MixtureOfExpertsConfig):
+        config = cast(SparseTopKAttentionConfig, model.cfg)
+        experts = config.experts_config
+        if not isinstance(experts, SparseTopKMixtureOfExpertsConfig):
             raise TypeError(
-                "experts_config must be a MixtureOfExpertsConfig, received "
-                f"{type(experts_config).__name__}."
+                "Sparse attention requires SparseTopKMixtureOfExpertsConfig."
             )
-        if use_kv_expert_models_flag is None:
+        if model.causal_attention_mask_flag and experts.capacity_factor != 0:
             raise ValueError(
-                "use_kv_expert_models_flag is required for mixture of attention heads."
+                "Causal sparse attention requires capacity_factor=0 because "
+                "global assignment limits can change earlier tokens."
             )
-        if not isinstance(use_kv_expert_models_flag, bool):
-            raise TypeError(
-                "use_kv_expert_models_flag must be a bool, received "
-                f"{type(use_kv_expert_models_flag).__name__}."
+        if experts.top_k == experts.num_experts:
+            raise ValueError(
+                "Sparse attention requires top_k less than num_experts because "
+                "dense routing is not supported."
             )
-
-        if experts_config.soft_moe_config is not None:
-            SoftMixtureOfAttentionHeadsValidator.validate_configuration(model)
-            return
-
-        sampler_config = experts_config.sampler_config
-        if not isinstance(sampler_config, SamplerConfig):
+        if not isinstance(experts.sampler_config, SamplerConfig):
             raise TypeError(
                 "experts_config.sampler_config must be a SamplerConfig, received "
-                f"{type(sampler_config).__name__}."
+                f"{type(experts.sampler_config).__name__}."
             )
+        sampler = experts.resolve_sampler_config()
+        cls.validate_sampler(experts, sampler)
+        sampler.validate_for_router_input_dim(model.embedding_dim)
+        cls.validate_expert_projections(model, experts)
+
+    @classmethod
+    def validate_expert_projections(
+        cls,
+        model: "MultiHeadAttentionAbstract",
+        experts: SparseTopKMixtureOfExpertsConfig,
+    ) -> None:
+        owner = cast("_SparseExpertOwner", experts.registry_owner())
+        query_width = model.query_key_projection_dim or model.embedding_dim
+        value_width = model.value_projection_dim or model.embedding_dim
+        for projection, input_dim, output_dim in (
+            (projection_experts_config(experts), model.embedding_dim, query_width),
+            (reduction_experts_config(experts), value_width, model.embedding_dim),
+        ):
+            owner.VALIDATOR.validate_config(
+                projection, input_dim=input_dim, output_dim=output_dim
+            )
+            cls.validate_projection_stack(
+                experts.expert_model_config, input_dim, output_dim
+            )
+
+    @staticmethod
+    def validate_sampler(
+        experts_config: SparseTopKMixtureOfExpertsConfig,
+        sampler_config: SamplerConfig,
+    ) -> None:
         if sampler_config.top_k != experts_config.top_k:
             raise ValueError(
                 "experts_config.top_k must match "
@@ -182,13 +234,6 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
                 "experts_config.sampler_config.num_experts, got "
                 f"{experts_config.num_experts} and {sampler_config.num_experts}."
             )
-        if experts_config.top_k == experts_config.num_experts:
-            raise ValueError(
-                "MixtureOfAttentionHeads requires sparse indexed routing, so "
-                "experts_config.top_k must be less than "
-                "experts_config.num_experts; dense routing is not supported."
-            )
-
         router_config = sampler_config.router_config
         if not isinstance(router_config, RouterConfig):
             raise TypeError(
@@ -206,7 +251,7 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
     def validate_expert_key_value_sequence_lengths(
         model: "MultiHeadAttentionAbstract",
     ) -> None:
-        if not model.cfg.use_kv_expert_models_flag:
+        if not cast(SparseTopKAttentionConfig, model.cfg).kv_has_expert_axis:
             return
         if model.target_sequence_length != model.source_sequence_length:
             raise ValueError(
@@ -223,29 +268,44 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
         super().validate_forward_inputs(model, attention_inputs)
-        if model.cfg.experts_config.soft_moe_config is not None:
-            SoftMixtureOfAttentionHeadsValidator.validate_inputs(attention_inputs)
         cls.validate_expert_key_value_inputs(
             model,
             attention_inputs.query,
             attention_inputs.key,
             attention_inputs.value,
         )
-        cls.validate_attention_weights_are_not_requested(model)
         cls.validate_key_value_projection_shapes(
             attention_inputs.key,
             attention_inputs.value,
         )
 
-    @staticmethod
-    def validate_attention_weights_are_not_requested(
+    @classmethod
+    def validate_projection_inputs(
+        cls,
         model: "MultiHeadAttentionAbstract",
+        attention_inputs: "MultiHeadAttentionInputs",
+        *,
+        token_mask: "Tensor | None",
     ) -> None:
-        if model.return_attention_weights_flag:
-            raise RuntimeError(
-                "MixtureOfAttentionHeads does not support returning attention_weights; "
-                "set return_attention_weights_flag to False."
-            )
+        super().validate_projection_inputs(
+            model, attention_inputs, token_mask=token_mask
+        )
+        config = cast(SparseTopKAttentionConfig, model.cfg)
+        experts = cast(SparseTopKMixtureOfExpertsConfig, config.experts_config)
+        if experts.capacity_factor:
+            cls.validate_masked_capacity(token_mask)
+
+    @staticmethod
+    def validate_masked_capacity(mask: Tensor | None) -> None:
+        """Check the canonical token mask after any memory columns were split off."""
+        if mask is None or mask.size(-1) < 2 or mask.size(-2) != mask.size(-1):
+            return
+        visible = ~mask.isneginf()
+        # A fully blocked head has no token dependencies.
+        has_visible_tokens = visible.any(dim=(-2, -1))
+        has_future_tokens = visible.triu(diagonal=1).any(dim=(-2, -1))
+        if (has_visible_tokens & ~has_future_tokens).any():
+            raise ValueError("An explicit causal mask requires capacity_factor=0.")
 
     @staticmethod
     def validate_expert_key_value_inputs(
@@ -254,7 +314,7 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
         key: Tensor,
         value: Tensor,
     ) -> None:
-        if not model.cfg.use_kv_expert_models_flag:
+        if not cast(SparseTopKAttentionConfig, model.cfg).kv_has_expert_axis:
             return
         if not (query is key and key is value):
             raise ValueError(
@@ -270,7 +330,7 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
     ) -> None:
         static_keys = attention_inputs.static_key
         static_values = attention_inputs.static_value
-        if model.cfg.use_kv_expert_models_flag:
+        if cast(SparseTopKAttentionConfig, model.cfg).kv_has_expert_axis:
             if static_keys is not None or static_values is not None:
                 raise ValueError(
                     "static key/value projections are not supported when "

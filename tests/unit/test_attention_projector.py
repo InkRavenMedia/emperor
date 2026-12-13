@@ -4,20 +4,23 @@ import torch
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.projection import ProjectorBase
-from emperor.attention._runtime import MultiHeadAttentionInputs
+from emperor.attention._runtime import (
+    AttentionProjectionState,
+    MultiHeadAttentionInputs,
+)
 from emperor.attention._variants.independent.projection import IndependentProjector
 from emperor.attention._variants.mixture.projection import (
-    MixtureOfAttentionHeadsProjector,
+    SparseTopKAttentionProjector,
 )
 from emperor.attention._variants.self_attention.projection import (
     SelfAttentionProjector,
 )
-from emperor.experts._layers.mixture import MixtureOfExperts
+from emperor.experts._base import MixtureOfExperts
 from emperor.layers import Layer, LayerStack, LayerState, RecurrentLayer
 from support.attention import build_attention_config
 
@@ -57,10 +60,11 @@ class TestProjectorBase(unittest.TestCase):
         model = self.model()
         values = torch.tensor([[1.0, 3.0]])
 
-        output = model._forward_accumulating_loss(LossReturningModel(), values)
+        state = AttentionProjectionState()
+        output = model._forward_accumulating_loss(LossReturningModel(), values, state)
 
         torch.testing.assert_close(output, values * 2)
-        torch.testing.assert_close(model.auxiliary_loss, values.mean())
+        torch.testing.assert_close(state.auxiliary_loss, values.mean())
 
     def test_compute_qkv_projections_is_abstract(self):
         model = self.model()
@@ -199,17 +203,15 @@ class TestSelfAttentionProjector(unittest.TestCase):
         with torch.no_grad():
             fused_query_layer = fused_key_value.query_model.layers[0].model
             separate_query_layer = separate.query_model.layers[0].model
-            separate_query_layer.weight_params.copy_(
-                fused_query_layer.weight_params
-            )
+            separate_query_layer.weight_params.copy_(fused_query_layer.weight_params)
             separate_query_layer.bias_params.copy_(fused_query_layer.bias_params)
 
             fused_key_value_layer = fused_key_value.key_value_model.layers[0].model
             fused_key_weight, fused_value_weight = (
                 fused_key_value_layer.weight_params.chunk(2, dim=1)
             )
-            fused_key_bias, fused_value_bias = (
-                fused_key_value_layer.bias_params.chunk(2)
+            fused_key_bias, fused_value_bias = fused_key_value_layer.bias_params.chunk(
+                2
             )
             separate_key_layer = separate.key_model.layers[0].model
             separate_value_layer = separate.value_model.layers[0].model
@@ -383,7 +385,9 @@ class TestSelfAttentionProjector(unittest.TestCase):
                     c.target_sequence_length, c.batch_size, c.embedding_dim
                 )
 
-                projected_tensor = m._compute_projection(tensor, m.qkv_model)
+                projected_tensor = m._compute_projection(
+                    tensor, m.qkv_model, AttentionProjectionState()
+                )
 
                 expected_shape = (
                     c.target_sequence_length,
@@ -441,7 +445,9 @@ class TestSelfAttentionProjector(unittest.TestCase):
                     c.target_sequence_length, c.batch_size, c.embedding_dim
                 )
 
-                attention_output = m.compute_output_projection(tensor)
+                attention_output = m.compute_output_projection(
+                    tensor, AttentionProjectionState()
+                )
 
                 expected_shape = (
                     c.target_sequence_length,
@@ -482,7 +488,9 @@ class TestIndependentProjector(unittest.TestCase):
                     c.target_sequence_length, c.batch_size, c.embedding_dim
                 )
 
-                projected_tensor = m._compute_projection(tensor, m.query_model)
+                projected_tensor = m._compute_projection(
+                    tensor, m.query_model, AttentionProjectionState()
+                )
 
                 expected_shape = (
                     c.target_sequence_length,
@@ -527,10 +535,10 @@ class TestIndependentProjector(unittest.TestCase):
                 self.assertEqual(projections.value.shape, expected_value_shape)
 
 
-class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
+class TestSparseTopKAttentionProjector(unittest.TestCase):
     def model(self, *, use_kv_expert_models_flag=False):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=2,
             num_heads=2,
             embedding_dim=8,
@@ -542,26 +550,25 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
             experts_stack_num_layers=1,
             use_kv_expert_models_flag=use_kv_expert_models_flag,
         )
-        return MixtureOfAttentionHeadsProjector(cfg)
+        return SparseTopKAttentionProjector(cfg)
 
-    def test_init_clears_routing_state_exactly(self):
+    def test_projector_owns_no_routing_or_loss_tensors(self):
         model = self.model()
 
-        self.assertIsNone(model.probabilities)
-        self.assertIsNone(model.indices)
-        self.assertIsNone(model.skip_mask)
+        for field in ("probabilities", "indices", "skip_mask", "auxiliary_loss"):
+            self.assertFalse(hasattr(model, field))
 
     def test_init(self):
         for use_kv_expert_models_flag in (True, False):
             with self.subTest(use_kv_expert_models_flag=use_kv_expert_models_flag):
                 c = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     query_key_projection_dim=12,
                     value_projection_dim=12,
                     embedding_dim=12,
                     use_kv_expert_models_flag=use_kv_expert_models_flag,
                 )
-                m = MixtureOfAttentionHeadsProjector(c)
+                m = SparseTopKAttentionProjector(c)
 
                 self.assertIsInstance(m.query_model, MixtureOfExperts)
                 self.assertIsInstance(m.output_model, MixtureOfExperts)
@@ -572,23 +579,22 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
                     self.assertIsInstance(m.key_model, (Layer, LayerStack))
                     self.assertIsInstance(m.value_model, (Layer, LayerStack))
 
-    def test_private_compute_kv_projection(self):
+    def test_shared_key_projection_preserves_the_token_layout(self):
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             query_key_projection_dim=12,
             value_projection_dim=12,
             embedding_dim=12,
             experts_compute_expert_mixture_flag=False,
             experts_stack_num_layers=1,
         )
-        m = MixtureOfAttentionHeadsProjector(c)
+        m = SparseTopKAttentionProjector(c)
 
         tensor = torch.randn(c.target_sequence_length, c.batch_size, c.embedding_dim)
 
-        projected_tensor = m._MixtureOfAttentionHeadsProjector__compute_kv_projection(
-            tensor,
-            m.key_model,
-        )
+        projected_tensor = m.compute_qkv_projections(
+            attention_inputs(tensor, tensor, tensor)
+        ).key
 
         expected_shape = (
             c.target_sequence_length,
@@ -602,7 +608,7 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
         for use_kv_expert_models_flag in (True, False):
             with self.subTest(use_kv_expert_models_flag=use_kv_expert_models_flag):
                 c = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     query_key_projection_dim=14,
                     value_projection_dim=14,
                     embedding_dim=14,
@@ -612,7 +618,7 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
                     experts_compute_expert_mixture_flag=False,
                     experts_stack_num_layers=1,
                 )
-                m = MixtureOfAttentionHeadsProjector(c)
+                m = SparseTopKAttentionProjector(c)
 
                 tensor = torch.randn(
                     c.target_sequence_length, c.batch_size, c.embedding_dim
@@ -645,18 +651,23 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
 
     def test_compute_output_projection(self):
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             embedding_dim=12,
             query_key_projection_dim=12,
             value_projection_dim=12,
         )
-        m = MixtureOfAttentionHeadsProjector(c)
+        m = SparseTopKAttentionProjector(c)
 
         tensor = torch.randn(c.target_sequence_length, c.batch_size, c.embedding_dim)
-        m.compute_qkv_projections(attention_inputs(tensor, tensor, tensor))
-        self.assertIsNotNone(m.probabilities)
-        self.assertIsNotNone(m.indices)
-        m.skip_mask = torch.zeros_like(m.probabilities[:, :1], dtype=torch.bool)
+        projections = m.compute_qkv_projections(
+            attention_inputs(tensor, tensor, tensor)
+        )
+        routing = projections.projection_state.routing
+        self.assertIsNotNone(routing.probabilities)
+        self.assertIsNotNone(routing.indices)
+        routing.skip_mask = torch.zeros_like(
+            routing.probabilities[:, :1], dtype=torch.bool
+        )
 
         weighted_values = torch.randn(
             c.target_sequence_length,
@@ -665,7 +676,9 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
             c.embedding_dim,
         )
 
-        attention_output = m.compute_output_projection(weighted_values)
+        attention_output = m.compute_output_projection(
+            weighted_values, projections.projection_state
+        )
 
         expected_shape = (
             c.target_sequence_length * c.batch_size,
@@ -674,20 +687,21 @@ class TestMixtureOfAttentionHeadsProjector(unittest.TestCase):
         self.assertIsInstance(attention_output, torch.Tensor)
         self.assertEqual(attention_output.shape, expected_shape)
 
-    def test_clear_transient_state_clears_all_projector_owned_state(self):
-        m = self.model()
-        m.auxiliary_loss = torch.tensor(1.0, requires_grad=True)
-        m.probabilities = torch.ones(2, 2)
-        m.indices = torch.zeros(2, 2, dtype=torch.long)
-        m.skip_mask = torch.ones(2, 1, dtype=torch.bool)
+    def test_projecting_the_same_input_twice_produces_independent_state(self):
+        model = self.model()
+        features = torch.randn(4, 2, 8)
+        inputs = attention_inputs(features, features, features)
+        first = model.compute_qkv_projections(inputs).projection_state
+        first.routing.skip_mask = torch.ones(8, 1, dtype=torch.bool)
+        first.add_loss(torch.tensor(3.0))
+        second = model.compute_qkv_projections(inputs).projection_state
 
-        m._clear_transient_state()
-        m._clear_transient_state()
-
-        self.assertIsNone(m.auxiliary_loss)
-        self.assertIsNone(m.probabilities)
-        self.assertIsNone(m.indices)
-        self.assertIsNone(m.skip_mask)
+        self.assertIsNot(first, second)
+        self.assertIsNot(first.routing, second.routing)
+        self.assertIsNone(second.routing.skip_mask)
+        self.assertIsNone(inputs.projection_state.routing)
+        self.assertIsNone(inputs.projection_state.auxiliary_loss)
+        torch.testing.assert_close(first.auxiliary_loss, second.auxiliary_loss + 3.0)
 
 
 class TestProjectorDispatch(unittest.TestCase):
@@ -695,7 +709,7 @@ class TestProjectorDispatch(unittest.TestCase):
         expected_map = {
             SelfAttentionConfig: SelfAttentionProjector,
             IndependentAttentionConfig: IndependentProjector,
-            MixtureOfAttentionHeadsConfig: (MixtureOfAttentionHeadsProjector),
+            SparseTopKAttentionConfig: (SparseTopKAttentionProjector),
         }
         for config_class, expected_cls in expected_map.items():
             for projection_kind in PROJECTION_KINDS:
@@ -713,3 +727,66 @@ class TestProjectorDispatch(unittest.TestCase):
                     )
                     m = c.build()
                     self.assertIsInstance(m.projector, expected_cls)
+
+
+class TestProjectionBoundaries(unittest.TestCase):
+    def test_masked_processor_requires_a_score_implementation(self):
+        from emperor.attention._ops.processing import MaskedAttentionProcessor
+
+        config = build_attention_config(IndependentAttentionConfig)
+        layer = config.build()
+        processor = MaskedAttentionProcessor(config, layer.projector, layer.reshaper)
+        tokens = torch.randn(4, 2, 12)
+        with self.assertRaises(NotImplementedError):
+            processor._compute_masked_attention_weights(
+                attention_inputs(tokens, tokens, tokens)
+            )
+
+    def test_independent_projector_requires_a_shared_template(self):
+        config = build_attention_config(IndependentAttentionConfig)
+        config.projection_model_config = None
+        with self.assertRaisesRegex(ValueError, "projection_model_config"):
+            IndependentProjector(config)
+
+    def test_branch_count_requires_a_concrete_mixture_and_experts(self):
+        from emperor.attention import SoftMixtureAttentionConfig
+        from emperor.attention._variants.mixture.config import MixtureAttentionConfig
+
+        with self.assertRaises(NotImplementedError):
+            _ = MixtureAttentionConfig().expert_branch_count
+        for config in (SparseTopKAttentionConfig(), SoftMixtureAttentionConfig()):
+            with self.subTest(config=type(config).__name__):
+                with self.assertRaisesRegex(ValueError, "requires experts_config"):
+                    _ = config.expert_branch_count
+
+    def test_sparse_projector_cannot_use_an_unindexed_sampler(self):
+        from dataclasses import replace
+
+        config = build_attention_config(SparseTopKAttentionConfig)
+        sampler_config = config.experts_config.sampler_config
+        full = replace(sampler_config, top_k=sampler_config.num_experts)
+        projector = config.build().projector
+        projector.sampler = full.build_with_router_input_dim(config.embedding_dim)
+        tokens = torch.randn(4, 2, 12)
+        with self.assertRaisesRegex(RuntimeError, "indexed expert routes"):
+            projector.compute_qkv_projections(attention_inputs(tokens, tokens, tokens))
+
+    def test_output_projection_requires_routing_from_its_own_query(self):
+        from tests.unit.test_attention_soft_moe import attention_config
+
+        sparse = build_attention_config(SparseTopKAttentionConfig)
+        for config in (sparse, attention_config()):
+            with self.subTest(config=type(config).__name__):
+                projector = config.build().projector
+                with self.assertRaisesRegex(RuntimeError, "output requires the query"):
+                    projector.compute_output_projection(
+                        torch.empty(0), AttentionProjectionState()
+                    )
+
+    def test_soft_projector_requires_layout_before_compressing_queries(self):
+        from tests.unit.test_attention_soft_moe import attention_config
+
+        projector = attention_config().build().projector
+        tokens = torch.randn(5, 2, 8)
+        with self.assertRaisesRegex(RuntimeError, "resolved runtime layout"):
+            projector.compute_qkv_projections(attention_inputs(tokens, tokens, tokens))

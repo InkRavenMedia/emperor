@@ -8,7 +8,7 @@ from emperor.attention import (
     SelfAttentionProjectionStrategy,
 )
 from emperor.config import ConfigBase
-from emperor.experts import MixtureOfExpertsModelConfig, SoftMoEConfig
+from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     GateConfig,
@@ -17,8 +17,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.memory import DynamicMemoryConfig
-from emperor.transformer import FeedForwardConfig
-from emperor.transformer._soft_moe_config import build_soft_moe_stack
+from emperor.transformer import FeedForwardConfig, build_soft_moe_stack
 
 
 class _Gating(Protocol):
@@ -83,7 +82,7 @@ def separate_self_attention(
 
 def feed_forward_config(
     stack_config: ConfigBase,
-    soft_moe_config: SoftMoEConfig | None,
+    soft_moe_config: SoftMixtureOfExpertsConfig | None,
     hidden_dim: int,
 ) -> FeedForwardConfig:
     configured = build_soft_moe_stack(stack_config, soft_moe_config, hidden_dim)

@@ -1,6 +1,7 @@
 """Reduce each sequence chunk to one context for the memory generator."""
 
 from dataclasses import replace
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import Tensor
@@ -15,6 +16,17 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.nn import Module
 
+if TYPE_CHECKING:
+
+    class _GroupedTokens(Protocol):
+        @property
+        def grouped_members(self) -> Tensor: ...
+
+    class _MemoryGrouper(Protocol):
+        def split(self, rows: Tensor, *, sequence_length: int) -> _GroupedTokens: ...
+
+        def summarize(self, members: Tensor, valid_members: Tensor) -> Tensor: ...
+
 
 class MemoryContext(Module):
     VALIDATOR = AttentionSourceMemoryValidator
@@ -24,11 +36,11 @@ class MemoryContext(Module):
         self.cfg: AttentionSourceMemoryConfig = cfg
         self.VALIDATOR.validate_context_config(self.cfg)
         self.embedding_dim: int = embedding_dim
-        self.grouping_config: GroupingConfig = self.cfg.grouping_config
-        self.chunk_size: int = self.grouping_config.chunk_size
+        self.grouping_config = cast(GroupingConfig, self.cfg.grouping_config)
+        self.chunk_size = cast(int, self.grouping_config.chunk_size)
         self.grouper = self.__build_grouper()
 
-    def __build_grouper(self) -> Module:
+    def __build_grouper(self) -> "_MemoryGrouper":
         grouping_config = replace(
             self.grouping_config,
             scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
@@ -36,7 +48,7 @@ class MemoryContext(Module):
             input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
             feature_dim=self.embedding_dim,
         )
-        return grouping_config.build()
+        return cast("_MemoryGrouper", grouping_config.build())
 
     def forward(
         self, source: Tensor, skip_mask: Tensor | None
@@ -69,18 +81,20 @@ class MemoryContext(Module):
         self, source: Tensor, skip_mask: Tensor | None, num_context_chunks: int
     ) -> Tensor:
         sequence_length, batch_size, _ = source.shape
-        valid_token_mask = torch.ones(
-            (batch_size, sequence_length), dtype=torch.bool, device=source.device
-        )
-        if skip_mask is not None:
+        if skip_mask is None:
+            valid_token_mask = torch.ones(
+                (batch_size, sequence_length), dtype=torch.bool, device=source.device
+            )
+        else:
             valid_token_mask = (
                 skip_mask.reshape(sequence_length, batch_size).transpose(0, 1).bool()
             )
         tail_padding_length = num_context_chunks * self.chunk_size - sequence_length
-        padded_valid_token_mask = F.pad(
-            valid_token_mask, (0, tail_padding_length), value=False
-        )
-        return padded_valid_token_mask.reshape(
+        if tail_padding_length:
+            valid_token_mask = F.pad(
+                valid_token_mask, (0, tail_padding_length), value=False
+            )
+        return valid_token_mask.reshape(
             batch_size * num_context_chunks, self.chunk_size
         )
 

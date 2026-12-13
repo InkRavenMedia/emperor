@@ -6,7 +6,10 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 MODEL_SOURCE_ROOT = REPOSITORY_ROOT / "src" / "models"
 ATTENTION_CONFIG_FACTORIES = {
     "SelfAttentionConfig",
-    "MixtureOfAttentionHeadsConfig",
+    "IndependentAttentionConfig",
+    "MixerAttentionConfig",
+    "SparseTopKAttentionConfig",
+    "SoftMixtureAttentionConfig",
 }
 
 
