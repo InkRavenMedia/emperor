@@ -5,12 +5,7 @@ from dataclasses import dataclass, field
 from threading import RLock
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
-from emperor.experiments import (
-    ExperimentTask,
-    experiment_task_label,
-    experiment_task_name,
-    resolve_experiment_task,
-)
+from emperor.experiments import ExperimentTask
 from model_runtime.packages.datasets import (
     dataset_cli_name,
     dataset_name,
@@ -171,7 +166,7 @@ class ModelPackage:
     ) -> Any:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
-            from emperor.experiments._tasks import (
+            from emperor.experiments import (
                 IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
             )
             from emperor.experiments.classifier import (
@@ -286,7 +281,7 @@ class ModelPackage:
             task
         ):
             raise ValueError(
-                f"{selected_dataset.__name__} is not registered for {experiment_task_name(task)}."
+                f"{selected_dataset.__name__} is not registered for {task.command_name}."
             )
         task_fields: tuple[str, ...] = ()
         if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
@@ -393,7 +388,7 @@ class ModelPackage:
         if experiment_task is None:
             return self.default_experiment_task
         try:
-            task = resolve_experiment_task(experiment_task)
+            task = ExperimentTask.resolve(experiment_task)
         except ValueError as exc:
             task = None
             cause = exc
@@ -401,7 +396,7 @@ class ModelPackage:
             cause = None
         if task not in self.dataset_metadata:
             valid = ", ".join(
-                experiment_task_name(candidate) for candidate in self.dataset_metadata
+                candidate.command_name for candidate in self.dataset_metadata
             )
             error = ValueError(
                 f"Unknown experiment task '{experiment_task}' for model "
@@ -421,10 +416,10 @@ class ModelPackage:
         return list(self.dataset_metadata[task])
 
     def task_name(self, task: ExperimentTask) -> str:
-        return experiment_task_name(task)
+        return task.command_name
 
     def task_label(self, task: ExperimentTask) -> str:
-        return experiment_task_label(task)
+        return task.label
 
     def resolve_dataset(
         self,

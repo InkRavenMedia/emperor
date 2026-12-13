@@ -1,15 +1,11 @@
 from ._tasks import (
+    IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
     ExperimentTask,
     ImageClassificationReconstructionObjective,
-    experiment_task_label,
-    experiment_task_name,
-    resolve_experiment_task,
 )
 
 __all__ = (
     "ExperimentTask",
     "ImageClassificationReconstructionObjective",
-    "experiment_task_label",
-    "experiment_task_name",
-    "resolve_experiment_task",
+    "IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS",
 )

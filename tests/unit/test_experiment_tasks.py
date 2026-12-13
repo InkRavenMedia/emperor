@@ -1,11 +1,6 @@
 import unittest
 
-from emperor.experiments import (
-    ExperimentTask,
-    experiment_task_label,
-    experiment_task_name,
-    resolve_experiment_task,
-)
+from emperor.experiments import ExperimentTask
 
 
 class TestExperimentTaskResolution(unittest.TestCase):
@@ -74,19 +69,19 @@ class TestExperimentTaskResolution(unittest.TestCase):
             with self.subTest(task=enum_name):
                 self.assertEqual(task.value, value)
                 self.assertEqual(task.name, enum_name)
-                self.assertEqual(experiment_task_name(task), cli_name)
-                self.assertEqual(experiment_task_label(task), label)
+                self.assertEqual(task.command_name, cli_name)
+                self.assertEqual(task.label, label)
                 for literal in (task, cli_name, enum_name, enum_name.title()):
-                    self.assertIs(resolve_experiment_task(literal), task)
-                    self.assertIs(resolve_experiment_task(literal), task)
+                    self.assertIs(ExperimentTask.resolve(literal), task)
+                    self.assertIs(ExperimentTask.resolve(literal), task)
 
-        self.assertIsNone(resolve_experiment_task(None))
+        self.assertIsNone(ExperimentTask.resolve(None))
         for invalid in (" image-classification", "image-classification ", "unknown"):
             with (
                 self.subTest(invalid=invalid),
                 self.assertRaisesRegex(ValueError, "does not exist"),
             ):
-                resolve_experiment_task(invalid)
+                ExperimentTask.resolve(invalid)
 
 
 if __name__ == "__main__":

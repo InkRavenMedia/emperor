@@ -14,7 +14,6 @@ from emperor.config import BaseOptions
 from emperor.experiments import (
     ExperimentTask,
     ImageClassificationReconstructionObjective,
-    experiment_task_name,
 )
 from emperor.experiments.classifier import MixedImageClassifier
 from model_runtime.packages import ModelPackage, RuntimeDefaultsSpec
@@ -642,7 +641,7 @@ class ExperimentBase:
         training_run: TrainingRun,
     ) -> RunProgressContext:
         return RunProgressContext(
-            experiment_task=experiment_task_name(training_run.experiment_task),
+            experiment_task=training_run.experiment_task.command_name,
             dataset=training_run.dataset_type.__name__,
             preset=self.model_package.preset_name(training_run.preset),
             preset_key=training_run.preset.name,
@@ -726,7 +725,7 @@ class ExperimentBase:
     ) -> dict[str, Any]:
         result = {
             **self.model_package.identity.to_payload(),
-            "experimentTask": experiment_task_name(training_run.experiment_task),
+            "experimentTask": training_run.experiment_task.command_name,
             "dataset": training_run.dataset_type.__name__,
             "preset": self.model_package.preset_name(training_run.preset),
             "presetKey": training_run.preset.name,

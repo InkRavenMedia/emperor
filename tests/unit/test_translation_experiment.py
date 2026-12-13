@@ -9,7 +9,6 @@ import torch.nn.functional as F
 from emperor.config import ModelConfig
 from emperor.experiments import (
     ExperimentTask,
-    experiment_task_name,
 )
 from emperor.experiments.translation import TranslationExperiment
 from emperor.experiments.translation._metrics import _translation_step_metrics
@@ -431,7 +430,7 @@ class TestTranslationExperiment(unittest.TestCase):
         experiment = Experiment(model_package=package)
         self.assertEqual(experiment.experiment_task, ExperimentTask.TEXT_TRANSLATION)
         self.assertEqual(
-            experiment_task_name(experiment.experiment_task), "text-translation"
+            experiment.experiment_task.command_name, "text-translation"
         )
         behavior = experiment_task_behavior(experiment.experiment_task)
         self.assertGreater(
