@@ -8,7 +8,7 @@ from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 from emperor.augmentations.adaptive_parameters import SumGroupingConfig
 from support.attention import build_attention_config
 
@@ -164,16 +164,13 @@ class TestMaskInit(TestMask):
         self.assertEqual(model.cfg, cfg)
         self.assertEqual(model.num_heads, cfg.num_heads)
         self.assertEqual(model.target_dtype, cfg.target_dtype)
-        self.assertIsNone(model.query_dtype)
-        self.assertIsNone(model.query_device)
+        self.assertFalse(hasattr(model, "query_dtype"))
+        self.assertFalse(hasattr(model, "query_device"))
         self.assertEqual(
             model.causal_attention_mask_flag,
             cfg.causal_attention_mask_flag,
         )
-        self.assertEqual(
-            model.return_attention_weights_flag,
-            cfg.return_attention_weights_flag,
-        )
+        self.assertFalse(hasattr(model, "return_attention_weights_flag"))
 
 
 class TestMaskShapeValidation(TestMask):
@@ -665,8 +662,8 @@ class TestPrepareAttentionMaskCanonicalization(TestMask):
             tuple(output.attention_mask.shape),
             tuple(attention_mask.shape),
         )
-        self.assertIsNone(model.query_dtype)
-        self.assertIsNone(model.query_device)
+        self.assertFalse(hasattr(model, "query_dtype"))
+        self.assertFalse(hasattr(model, "query_device"))
 
     def test_canonicalizes_boolean_mask_before_causal_composition(self):
         cfg = self.preset(

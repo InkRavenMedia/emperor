@@ -6,13 +6,14 @@ from torch.types import Tensor
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.processing import ProcessorBase
 from emperor.attention._ops.reshaping import AttentionReshaper
 from emperor.attention._runtime import (
+    AttentionProjectionState,
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
@@ -22,7 +23,7 @@ from emperor.attention._variants.mixture.processing import (
     MixtureOfAttentionHeadsProcessor,
 )
 from emperor.attention._variants.mixture.projection import (
-    MixtureOfAttentionHeadsProjector,
+    SparseTopKAttentionProjector,
 )
 from emperor.attention._variants.mixture.reshaping import (
     MixtureOfAttentionHeadsReshaper,
@@ -61,7 +62,8 @@ class IdentityOutputProjector:
     def __init__(self):
         self.input = None
 
-    def compute_output_projection(self, tensor):
+    def compute_output_projection(self, tensor, state):
+        self.state = state
         self.input = tensor
         return tensor
 
@@ -281,12 +283,14 @@ class TestProcessorBase(unittest.TestCase):
         )
         weighted_values = torch.arange(30.0).view(6, 5)
 
-        output = model._compute_attention_output(weighted_values)
+        output = model._compute_attention_output(
+            weighted_values, AttentionProjectionState()
+        )
 
         self.assertEqual(output.shape, (3, 2, 5))
         torch.testing.assert_close(output, weighted_values.view(3, 2, 5))
 
-    def test_processor_owns_output_shape_and_invokes_tensor_only_projector(self):
+    def test_processor_owns_output_shape_and_passes_invocation_state(self):
         cfg = build_attention_config(
             config_class=IndependentAttentionConfig,
             batch_size=2,
@@ -306,7 +310,10 @@ class TestProcessorBase(unittest.TestCase):
         )
         weighted_values = torch.arange(30.0).view(6, 5)
 
-        output = model._compute_attention_output(weighted_values, runtime_layout)
+        state = AttentionProjectionState()
+        output = model._compute_attention_output(weighted_values, state, runtime_layout)
+
+        self.assertIs(projector.state, state)
 
         self.assertIs(projector.input, weighted_values)
         torch.testing.assert_close(output, weighted_values.view(3, 2, 5))
@@ -476,7 +483,7 @@ class TestSelfAttentionProcessor(unittest.TestCase):
 
         projector = SelfAttentionProjector(c)
         m = SelfAttentionProcessor(c, projector, AttentionReshaper(c))
-        scaled_query_tensor = m._SelfAttentionProcessor__scale_query(query)
+        scaled_query_tensor = m._scale_query(query)
 
         expected_result = query * math.sqrt(1.0 / float(head_dim))
         self.assertIsInstance(scaled_query_tensor, torch.Tensor)
@@ -664,7 +671,9 @@ class TestSelfAttentionProcessor(unittest.TestCase):
             c.batch_size * c.target_sequence_length, c.embedding_dim
         )
 
-        weighted_values = m._compute_attention_output(weighted_values)
+        weighted_values = m._compute_attention_output(
+            weighted_values, AttentionProjectionState()
+        )
 
         expected_shape = (c.target_sequence_length, c.batch_size, c.embedding_dim)
         self.assertEqual(weighted_values.shape, expected_shape)
@@ -1052,7 +1061,7 @@ class TestIndependentProcessor(unittest.TestCase):
 class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
     def test_mask_is_applied_before_softmax(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -1066,7 +1075,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
         )
         model = MixtureOfAttentionHeadsProcessor(
             cfg,
-            MixtureOfAttentionHeadsProjector(cfg),
+            SparseTopKAttentionProjector(cfg),
             MixtureOfAttentionHeadsReshaper(cfg),
         ).eval()
         query = torch.zeros(1, 1, 1, 2, 2)
@@ -1082,7 +1091,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
 
     def test_training_dropout_uses_the_configured_probability(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -1096,7 +1105,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
         )
         model = MixtureOfAttentionHeadsProcessor(
             cfg,
-            MixtureOfAttentionHeadsProjector(cfg),
+            SparseTopKAttentionProjector(cfg),
             MixtureOfAttentionHeadsReshaper(cfg),
         ).train()
         query = torch.zeros(1, 1, 1, 2, 2)
@@ -1117,7 +1126,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
 
     def test_normalized_weight_stage_zeroes_fully_masked_rows(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -1126,7 +1135,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
         )
         model = MixtureOfAttentionHeadsProcessor(
             cfg,
-            MixtureOfAttentionHeadsProjector(cfg),
+            SparseTopKAttentionProjector(cfg),
             MixtureOfAttentionHeadsReshaper(cfg),
         )
         raw_logits = torch.tensor([[[0.0, -torch.inf], [-torch.inf, -torch.inf]]])
@@ -1140,7 +1149,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
 
     def test_seeded_dropout_changes_training_weights_only(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=1,
             num_heads=1,
             embedding_dim=2,
@@ -1150,7 +1159,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
             experts_top_k=1,
             experts_num_experts=2,
         )
-        projector = MixtureOfAttentionHeadsProjector(cfg)
+        projector = SparseTopKAttentionProjector(cfg)
         model = MixtureOfAttentionHeadsProcessor(
             cfg,
             projector,
@@ -1184,7 +1193,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                 message = f"Testing configuration: model_type: {model_type}"
                 with self.subTest(i=message):
                     c = build_attention_config(
-                        config_class=MixtureOfAttentionHeadsConfig,
+                        config_class=SparseTopKAttentionConfig,
                         projection_kind=model_type,
                         embedding_dim=12,
                         query_key_projection_dim=20,
@@ -1192,17 +1201,17 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                         source_sequence_length=8,
                         target_sequence_length=12,
                     )
-                    projector = MixtureOfAttentionHeadsProjector(c)
+                    projector = SparseTopKAttentionProjector(c)
                     m = MixtureOfAttentionHeadsProcessor(
                         c, projector, MixtureOfAttentionHeadsReshaper(c)
                     )
                     self.assertIsInstance(m, MixtureOfAttentionHeadsProcessor)
-                    self.assertIsInstance(m.projector, MixtureOfAttentionHeadsProjector)
+                    self.assertIsInstance(m.projector, SparseTopKAttentionProjector)
                     self.assertIsNone(m.relative_positional_embedding)
 
     def test__scale_query(self):
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             embedding_dim=12,
             query_key_projection_dim=20,
             value_projection_dim=16,
@@ -1214,11 +1223,11 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
             c.batch_size * c.num_heads, c.target_sequence_length, head_dim
         )
 
-        projector = MixtureOfAttentionHeadsProjector(c)
+        projector = SparseTopKAttentionProjector(c)
         m = MixtureOfAttentionHeadsProcessor(
             c, projector, MixtureOfAttentionHeadsReshaper(c)
         )
-        scaled_query_tensor = m._MixtureOfAttentionHeadsProcessor__scale_query(query)
+        scaled_query_tensor = m._scale_query(query)
 
         expected_result = query * math.sqrt(1.0 / float(head_dim))
         self.assertIsInstance(scaled_query_tensor, torch.Tensor)
@@ -1234,15 +1243,13 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
         embedding_dim = 12
         query_key_projection_dim = 12
         value_projection_dim = 12
-        return_attention_weights_flag = True
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             source_sequence_length=source_sequence_length,
             target_sequence_length=target_sequence_length,
             embedding_dim=embedding_dim,
             query_key_projection_dim=query_key_projection_dim,
             value_projection_dim=value_projection_dim,
-            return_attention_weights_flag=return_attention_weights_flag,
         )
         head_dim = c.embedding_dim // c.num_heads
         query = torch.randn(
@@ -1268,13 +1275,12 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                     )
                     with self.subTest(i=message):
                         c = build_attention_config(
-                            config_class=MixtureOfAttentionHeadsConfig,
+                            config_class=SparseTopKAttentionConfig,
                             source_sequence_length=source_sequence_length,
                             target_sequence_length=target_sequence_length,
                             embedding_dim=embedding_dim,
                             query_key_projection_dim=query_key_projection_dim,
                             value_projection_dim=value_projection_dim,
-                            return_attention_weights_flag=return_attention_weights_flag,
                             relative_positional_embedding_config_cls=relative_config_cls,
                             use_kv_expert_models_flag=use_kv_expert_models_flag,
                         )
@@ -1294,7 +1300,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                             )
                         key = torch.randn(key_shape)
 
-                        projector = MixtureOfAttentionHeadsProjector(c)
+                        projector = SparseTopKAttentionProjector(c)
                         m = MixtureOfAttentionHeadsProcessor(
                             c, projector, MixtureOfAttentionHeadsReshaper(c)
                         )
@@ -1318,7 +1324,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
     def test__compute_masked_attention_weights(self):
         top_k = 3
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             embedding_dim=12,
             query_key_projection_dim=20,
             value_projection_dim=16,
@@ -1326,7 +1332,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
             target_sequence_length=12,
             experts_top_k=top_k,
         )
-        projector = MixtureOfAttentionHeadsProjector(c)
+        projector = SparseTopKAttentionProjector(c)
         m = MixtureOfAttentionHeadsProcessor(
             c, projector, MixtureOfAttentionHeadsReshaper(c)
         )
@@ -1345,7 +1351,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                     use_kv_expert_models_flag=use_kv_expert_models_flag,
                 ):
                     c.use_kv_expert_models_flag = use_kv_expert_models_flag
-                    projector = MixtureOfAttentionHeadsProjector(c)
+                    projector = SparseTopKAttentionProjector(c)
                     m = MixtureOfAttentionHeadsProcessor(
                         c, projector, MixtureOfAttentionHeadsReshaper(c)
                     )
@@ -1389,7 +1395,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                 use_kv_expert_models_flag=use_kv_expert_models_flag,
             ):
                 c = build_attention_config(
-                    config_class=MixtureOfAttentionHeadsConfig,
+                    config_class=SparseTopKAttentionConfig,
                     embedding_dim=12,
                     query_key_projection_dim=20,
                     value_projection_dim=16,
@@ -1399,7 +1405,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
                     use_kv_expert_models_flag=use_kv_expert_models_flag,
                 )
 
-                projector = MixtureOfAttentionHeadsProjector(c)
+                projector = SparseTopKAttentionProjector(c)
                 m = MixtureOfAttentionHeadsProcessor(
                     c, projector, MixtureOfAttentionHeadsReshaper(c)
                 )
@@ -1445,7 +1451,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
     def test__compute_attention_output(self):
         top_k = 3
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             embedding_dim=12,
             query_key_projection_dim=20,
             value_projection_dim=16,
@@ -1453,7 +1459,7 @@ class TestMixtureOfAttentionHeadsProcessor(unittest.TestCase):
             target_sequence_length=12,
             experts_top_k=top_k,
         )
-        projector = MixtureOfAttentionHeadsProjector(c)
+        projector = SparseTopKAttentionProjector(c)
         reshaper = MixtureOfAttentionHeadsReshaper(c)
         m = MixtureOfAttentionHeadsProcessor(
             c, projector, MixtureOfAttentionHeadsReshaper(c)
@@ -1481,7 +1487,7 @@ class TestProcessorDispatch(unittest.TestCase):
         expected_map = {
             SelfAttentionConfig: SelfAttentionProcessor,
             IndependentAttentionConfig: IndependentProcessor,
-            MixtureOfAttentionHeadsConfig: (MixtureOfAttentionHeadsProcessor),
+            SparseTopKAttentionConfig: (MixtureOfAttentionHeadsProcessor),
         }
         for config_class, processor_cls in expected_map.items():
             with self.subTest(config_class=config_class):
@@ -1590,7 +1596,7 @@ class TestProcessorDispatch(unittest.TestCase):
     def test_compute_attention__mixture_of_attention_heads(self):
         top_k = 3
         c = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             source_sequence_length=12,
             target_sequence_length=12,
             embedding_dim=16,
@@ -1598,7 +1604,7 @@ class TestProcessorDispatch(unittest.TestCase):
             value_projection_dim=16,
             experts_top_k=top_k,
         )
-        projector = MixtureOfAttentionHeadsProjector(c)
+        projector = SparseTopKAttentionProjector(c)
         m = MixtureOfAttentionHeadsProcessor(
             c, projector, MixtureOfAttentionHeadsReshaper(c)
         )

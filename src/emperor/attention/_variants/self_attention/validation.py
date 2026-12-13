@@ -1,12 +1,13 @@
 """Private self-attention validation implementation."""
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
 from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.attention._variants.self_attention.config import (
+    SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
 from emperor.layers import RecurrentCompositionConfig
@@ -27,8 +28,9 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         cls.validate_rotary_config(model)
 
     @staticmethod
-    def validate_rotary_config(model):
-        base = model.cfg.rotary_base
+    def validate_rotary_config(model: "MultiHeadAttentionAbstract") -> None:
+        config = cast(SelfAttentionConfig, model.cfg)
+        base = cast(object, config.rotary_base)
         if base is None:
             return
         if (
@@ -38,7 +40,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             or base <= 0
         ):
             raise ValueError("rotary_base must be finite and positive")
-        if (model.embedding_dim // model.cfg.num_heads) % 2:
+        if (model.embedding_dim // model.num_heads) % 2:
             raise ValueError("RoPE requires an even attention head dimension")
         if model.cfg.relative_positional_embedding_config is not None:
             raise ValueError("RoPE cannot be combined with relative positional logits")
@@ -49,7 +51,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
     def validate_projection_strategy(
         model: "MultiHeadAttentionAbstract",
     ) -> None:
-        projection_strategy = model.cfg.projection_strategy
+        projection_strategy = cast(SelfAttentionConfig, model.cfg).projection_strategy
         if not isinstance(
             model.cfg.projection_model_config,
             RecurrentCompositionConfig,
@@ -59,8 +61,8 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             SelfAttentionProjectionStrategy.FUSED: 3,
             SelfAttentionProjectionStrategy.FUSED_KEY_VALUE: 2,
         }
-        output_multiplier = output_multipliers.get(projection_strategy)
-        if output_multiplier is not None:
+        if projection_strategy in output_multipliers:
+            output_multiplier = output_multipliers[projection_strategy]
             raise ValueError(
                 "Self-attention with RecurrentCompositionConfig requires "
                 "projection_strategy=SelfAttentionProjectionStrategy.SEPARATE; "
@@ -92,7 +94,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
         super().validate_forward_inputs(model, attention_inputs)
-        if model.cfg.rotary_base is not None:
+        if cast(SelfAttentionConfig, model.cfg).rotary_base is not None:
             if (
                 attention_inputs.static_key is not None
                 or attention_inputs.static_value is not None
@@ -104,8 +106,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
                 raise ValueError(
                     "RoPE requires self-attention over the same full sequence"
                 )
-        cls.validate_query_key_value_are_same_tensor(
-            attention_inputs.query,
+        cls.validate_key_value_identity(
             attention_inputs.key,
             attention_inputs.value,
         )
@@ -122,7 +123,8 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         key: Tensor,
     ) -> None:
         if (
-            model.cfg.projection_strategy == SelfAttentionProjectionStrategy.FUSED
+            cast(SelfAttentionConfig, model.cfg).projection_strategy
+            == SelfAttentionProjectionStrategy.FUSED
             and query is not key
         ):
             raise RuntimeError(
@@ -132,10 +134,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             )
 
     @staticmethod
-    def validate_query_key_value_are_same_tensor(
-        query: Tensor, key: Tensor, value: Tensor
-    ) -> None:
-        del query
+    def validate_key_value_identity(key: Tensor, value: Tensor) -> None:
         if key is not value:
             raise RuntimeError(
                 "Self attention requires the key and value to be the same tensor."

@@ -5,9 +5,12 @@ from functools import partial
 
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SparseTopKAttentionConfig
 from emperor.experts import (
     MixtureOfExpertsLayerConfig,
+    MixtureOfExpertsModelConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -28,7 +31,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
-from models._expert_mixture import build_expert_mixture, build_expert_model
+from models._expert_mixture import build_expert_mixture, token_routing_width
 from models._residual_stack import residual_source_from_settings
 from models.transformer._adaptive_augmentation import AdaptiveAugmentationFactory
 from models.transformer._experiment_builder import (
@@ -179,7 +182,7 @@ def _sampler(
         model_config=model_config,
     )
     return SamplerConfig(
-        top_k=options.top_k,
+        top_k=token_routing_width(options),
         threshold=options.sampler_threshold,
         filter_above_threshold=options.sampler_filter_above_threshold,
         num_topk_samples=options.sampler_num_topk_samples,
@@ -215,7 +218,9 @@ def _experts_config(
         adaptive_options=adaptive_options,
         residual_stack_options=residual_stack_options,
     )
-    sampler_config = _sampler(runtime, input_dim, options)
+    sampler_config = None
+    if options.expert_option is not SoftMixtureOfExpertsConfig:
+        sampler_config = _sampler(runtime, input_dim, options)
     expert_model_config = configure_transformer_submodule(
         expert_stack,
         control_stack=expert_stack,
@@ -229,6 +234,27 @@ def _experts_config(
         output_dim=output_dim,
         sampler_config=sampler_config,
         expert_model_config=expert_model_config,
+        slots_per_expert=options.slots_per_expert,
+    )
+
+
+def _projection_stack(
+    runtime: RuntimeOptions,
+    attention_options: TransformerAttentionOptions,
+    projection_adaptive_options: AdaptiveParameterOptions,
+):
+    residual_stack_options = _residual_stack(runtime)
+    projection_stack = _adaptive_stack(
+        stack_options=attention_options.stack_options,
+        adaptive_options=projection_adaptive_options,
+        residual_stack_options=residual_stack_options,
+    )
+    return configure_transformer_submodule(
+        projection_stack,
+        control_stack=projection_stack,
+        path_options=attention_options,
+        model_dim=runtime.model_dim,
+        residual_stack_options=residual_stack_options,
     )
 
 
@@ -243,24 +269,11 @@ def _attention(
     causal: bool,
     self_attention: bool,
 ):
-    if attention_options.source_memory_flag and not (self_attention):
+    if attention_options.source_memory_flag and not self_attention:
         raise ValueError(
             "Source memory is supported only for self-attention, not decoder cross-attention."
         )
     experts = runtime.attention_expert_options
-    residual_stack_options = _residual_stack(runtime)
-    projection_stack = _adaptive_stack(
-        stack_options=attention_options.stack_options,
-        adaptive_options=projection_adaptive_options,
-        residual_stack_options=residual_stack_options,
-    )
-    projection_config = configure_transformer_submodule(
-        projection_stack,
-        control_stack=projection_stack,
-        path_options=attention_options,
-        model_dim=runtime.model_dim,
-        residual_stack_options=residual_stack_options,
-    )
     experts_config = _experts_config(
         runtime,
         runtime.model_dim,
@@ -271,10 +284,18 @@ def _attention(
     source_memory_config = _source_memory.build_source_memory_config(
         attention_options, experts_config
     )
-    use_kv_expert_models = self_attention
-    if experts.use_kv_expert_models_flag is not None:
-        use_kv_expert_models = experts.use_kv_expert_models_flag
-    return MixtureOfAttentionHeadsConfig(
+    # Expert K/V reuse query routes, which only align with self-attention.
+    use_kv_expert_models = (
+        self_attention and experts.use_kv_expert_models_flag is not False
+    )
+    if not isinstance(experts_config, SparseTopKMixtureOfExpertsConfig):
+        raise ValueError("Transformer attention requires sparse Top-K experts.")
+    projection_model_config = None
+    if not use_kv_expert_models:
+        projection_model_config = _projection_stack(
+            runtime, attention_options, projection_adaptive_options
+        )
+    return SparseTopKAttentionConfig(
         batch_size=runtime.batch_size,
         num_heads=attention_options.num_heads,
         embedding_dim=runtime.model_dim,
@@ -287,10 +308,8 @@ def _attention(
         zero_attention_flag=attention_options.zero_attention_flag,
         causal_attention_mask_flag=causal,
         add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-        average_attention_weights_flag=True,
-        return_attention_weights_flag=False,
         batch_first_flag=True,
-        projection_model_config=projection_config,
+        projection_model_config=projection_model_config,
         relative_positional_embedding_config=None,
         source_memory_flag=attention_options.source_memory_flag,
         source_memory_config=source_memory_config,
@@ -347,12 +366,9 @@ def _expert_feed_forward(
         shared_memory_config=None,
         layer_config=layer_config,
     )
-    sampler_config = _sampler(runtime, runtime.model_dim, options)
-    model = build_expert_model(
-        options,
+    model = MixtureOfExpertsModelConfig(
         input_dim=runtime.model_dim,
         output_dim=runtime.model_dim,
-        sampler_config=sampler_config,
         stack_config=stack,
     )
     configured = configure_transformer_submodule(

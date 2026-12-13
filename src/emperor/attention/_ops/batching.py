@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor._validation import sequence_is_batch_first
+from emperor._validation import current_recurrent_batch_first
 from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
@@ -72,7 +72,17 @@ class BatchDimensionManager:
         )
 
     def __input_is_batch_first(self, query: Tensor) -> bool:
-        return sequence_is_batch_first(query, self.batch_first_flag, self.batch_size)
+        if query.ndim != 3:
+            return False
+        if self.batch_first_flag is not None:
+            return self.batch_first_flag
+        layout = current_recurrent_batch_first()
+        if layout is None:
+            raise ValueError(
+                "Batched attention requires batch_first_flag or an explicit "
+                "enclosing recurrent layout."
+            )
+        return layout
 
     def __maybe_transpose_batch_first_qkv(
         self,

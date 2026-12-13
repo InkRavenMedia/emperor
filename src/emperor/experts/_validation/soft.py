@@ -1,7 +1,6 @@
 """Contracts for sequence-local Soft MoE and adaptive token/slot grouping."""
 
-from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -13,16 +12,14 @@ from emperor._validation import (
     _configuration_visits,  # pyright: ignore[reportPrivateUsage]
     _validate_adaptive_sequence_input,
 )
-from emperor.experts._config import SoftMoEConfig
-from emperor.experts._options import (
-    DroppedTokenOptions,
-    ExpertWeightingPositionOptions,
-    RoutingInitializationMode,
-)
+from emperor.experts._config import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
+from emperor.experts._validation.mixture import MixtureOfExpertsValidator
 
 if TYPE_CHECKING:
-    from emperor.experts._layers.mixture import MixtureOfExperts
     from emperor.experts._routing.soft import SoftMoERouter
+    from emperor.experts._variants.soft import SoftMixtureOfExperts
+    from emperor.layers import LayerConfig, LayerStackConfig
+    from emperor.sampler import RouterConfig
 
 
 class SoftMoEValidator(ValidatorBase):
@@ -32,16 +29,16 @@ class SoftMoEValidator(ValidatorBase):
 
     @staticmethod
     def validate_config_type(cfg: object) -> None:
-        if not isinstance(cfg, SoftMoEConfig):
-            raise TypeError("soft_moe_config must be a SoftMoEConfig.")
+        if not isinstance(cfg, SoftMoERouterConfig):
+            raise TypeError("Soft MoE router requires a SoftMoERouterConfig.")
 
     @staticmethod
     def validate_overrides_type(overrides: object) -> None:
-        if overrides is not None and not isinstance(overrides, SoftMoEConfig):
-            raise TypeError("Soft MoE overrides must be a SoftMoEConfig or None.")
+        if overrides is not None and not isinstance(overrides, SoftMoERouterConfig):
+            raise TypeError("Soft MoE overrides must be a SoftMoERouterConfig or None.")
 
     @classmethod
-    def validate_config(cls, cfg: SoftMoEConfig) -> None:
+    def validate_config(cls, cfg: SoftMoERouterConfig) -> None:
         cls.validate_config_type(cfg)
         for name in ("input_dim", "num_experts", "slots_per_expert"):
             value = getattr(cfg, name)
@@ -50,7 +47,7 @@ class SoftMoEValidator(ValidatorBase):
         cls.validate_scoring_stack(cfg)
 
     @classmethod
-    def validate_scoring_template(cls, cfg: SoftMoEConfig) -> None:
+    def validate_scoring_template(cls, cfg: SoftMoERouterConfig) -> None:
         from emperor.layers import LayerConfig, LayerStackConfig
         from emperor.sampler import RouterConfig
 
@@ -67,13 +64,13 @@ class SoftMoEValidator(ValidatorBase):
             )
 
     @classmethod
-    def validate_scoring_stack(cls, cfg: SoftMoEConfig) -> None:
+    def validate_scoring_stack(cls, cfg: SoftMoERouterConfig) -> None:
         from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
         from emperor.linears import LinearLayerConfig
 
         cls.validate_scoring_template(cfg)
-        router_config = cfg.router_config
-        num_slots = cfg.num_experts * cfg.slots_per_expert
+        router_config = cast("RouterConfig", cfg.router_config)
+        num_slots = cast(int, cfg.num_experts) * cast(int, cfg.slots_per_expert)
         for name, expected in (
             ("input_dim", cfg.input_dim),
             ("num_experts", cfg.num_experts),
@@ -88,8 +85,8 @@ class SoftMoEValidator(ValidatorBase):
                 raise ValueError(f"Soft MoE router {name} must match its slot layout.")
         if router_config.noisy_topk_flag is not False:
             raise ValueError("Soft MoE requires router_config.noisy_topk_flag=False.")
-        stack = router_config.model_config
-        linear_config = stack.layer_config.layer_model_config
+        stack = cast("LayerStackConfig", router_config.model_config)
+        linear_config = cast("LayerConfig", stack.layer_config).layer_model_config
         if type(linear_config) is not LinearLayerConfig and not isinstance(
             linear_config, AdaptiveLinearLayerConfig
         ):
@@ -115,55 +112,6 @@ class SoftMoEValidator(ValidatorBase):
             )
         cls.validate_grouping_stack(stack, input_order="BATCH_FIRST")
         cls.validate_no_controllers(stack)
-
-    @classmethod
-    def validate_mixture(cls, model: "MixtureOfExperts") -> None:
-        cfg = model.cfg
-        if not isinstance(cfg.soft_moe_config, SoftMoEConfig):
-            raise TypeError("soft_moe_config must be a SoftMoEConfig.")
-        for name in ("input_dim", "num_experts"):
-            supplied = getattr(cfg.soft_moe_config, name)
-            if supplied is not None and (
-                isinstance(supplied, bool)
-                or not isinstance(supplied, int)
-                or supplied <= 0
-            ):
-                raise ValueError(f"Soft MoE {name} must be a positive integer.")
-            if supplied is not None and supplied != getattr(model, name):
-                raise ValueError(f"Soft MoE {name} must match the mixture owner.")
-        soft_moe_config = cfg.resolve_soft_moe_config()
-        cls.validate_config(
-            replace(
-                soft_moe_config,
-                input_dim=model.input_dim,
-                num_experts=model.num_experts,
-            )
-        )
-        if cfg.routing_initialization_mode != RoutingInitializationMode.LAYER:
-            raise ValueError(
-                "Soft MoE requires LAYER-owned routing; shared routes and Map/Reduce are unsupported."
-            )
-        if cfg.sampler_config is not None:
-            raise ValueError(
-                "Soft MoE requires sampler_config=None; it computes both routing distributions itself."
-            )
-        if cfg.top_k != cfg.num_experts or cfg.capacity_factor != 0:
-            raise ValueError(
-                "Soft MoE requires top_k=num_experts and capacity_factor=0; every slot is processed."
-            )
-        if cfg.dropped_token_behavior not in (None, DroppedTokenOptions.ZEROS):
-            raise ValueError(
-                "Soft MoE does not support dropped-token identity fallback."
-            )
-        if not cfg.compute_expert_mixture_flag or not cfg.weighted_parameters_flag:
-            raise ValueError("Soft MoE requires weighted, reduced expert outputs.")
-        if (
-            cfg.weighting_position_option
-            != ExpertWeightingPositionOptions.AFTER_EXPERTS
-        ):
-            raise ValueError(
-                "Soft MoE requires AFTER_EXPERTS; dispatch already weights expert inputs."
-            )
 
     @classmethod
     def validate_expert_stack(
@@ -195,14 +143,13 @@ class SoftMoEValidator(ValidatorBase):
         from emperor.augmentations.adaptive_parameters import SumGroupingConfig
 
         for path, augmentation in _adaptive_grouping_configs(config, root="SoftMoE"):
-            augmentation.registry_owner().VALIDATOR.validate_grouping_configuration(
-                augmentation
-            )
-            grouping = augmentation.grouping_config
+            grouping = getattr(augmentation, "grouping_config", None)
             if (
                 type(grouping) is not SumGroupingConfig
+                or grouping.scope is None
                 or grouping.scope.name != "SEQUENCE"
                 or grouping.chunk_size is None
+                or grouping.input_order is None
                 or grouping.input_order.name != input_order
             ):
                 raise ValueError(
@@ -211,7 +158,9 @@ class SoftMoEValidator(ValidatorBase):
                 )
 
     @staticmethod
-    def validate_grouped_token_inputs(model, inputs: Tensor, causal: bool) -> None:
+    def validate_grouped_token_inputs(
+        model: "SoftMoERouter", inputs: Tensor, causal: bool
+    ) -> None:
         if not model.grouping_flag:
             return
         if causal:
@@ -276,3 +225,27 @@ class SoftMoEValidator(ValidatorBase):
             raise ValueError(
                 "Soft MoE inputs and routing parameters must be on the same device."
             )
+
+
+class SoftMixtureOfExpertsValidator(
+    MixtureOfExpertsValidator[SoftMixtureOfExpertsConfig]
+):
+    CONFIG_TYPE = SoftMixtureOfExpertsConfig
+    ROUTER_VALIDATOR = SoftMoEValidator
+
+    @classmethod
+    def _validate_configuration(cls, cfg: SoftMixtureOfExpertsConfig) -> None:
+        super()._validate_configuration(cfg)
+        cls.ROUTER_VALIDATOR.validate_config(cfg.resolve_router_config())
+
+    @classmethod
+    def validate_forward_inputs(
+        cls,
+        model: "SoftMixtureOfExperts",
+        input_batch: Tensor,
+        probabilities: Tensor | None,
+        indices: Tensor | None,
+        skip_mask: Tensor | None = None,
+    ) -> None:
+        cls.ROUTER_VALIDATOR.validate_inputs(input_batch, model.input_dim, skip_mask)
+        cls.validate_external_probabilities_are_not_given(probabilities, indices)

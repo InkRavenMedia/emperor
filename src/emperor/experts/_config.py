@@ -1,6 +1,8 @@
+"""Configuration for independent token and slot mixtures."""
+
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.config import ConfigBase, optional_field
 from emperor.experts._options import (
@@ -11,164 +13,182 @@ from emperor.experts._options import (
 from emperor.layers import LayerConfig
 
 if TYPE_CHECKING:
-    from emperor.experts._layers.mixture import MixtureOfExperts
+    from emperor.experts._routing.soft import SoftMoERouter
+    from emperor.experts._variants.soft import SoftExperts
     from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
     from emperor.sampler import RouterConfig, SamplerConfig
-
-
-@dataclass
-class SoftMoEConfig(ConfigBase):
-    input_dim: int | None = optional_field(
-        "Routing feature dimension; supplied by the mixture owner."
-    )
-    num_experts: int | None = optional_field(
-        "Expert count; supplied by the mixture owner."
-    )
-    slots_per_expert: int | None = optional_field(
-        "Positive, fixed number of slots processed by each expert."
-    )
-    router_config: "RouterConfig | None" = optional_field(
-        "Required shared router, producing num_experts * slots_per_expert logits. "
-        "Its model_config describes a linear or adaptive linear scoring stack. "
-        "The mixture supplies the expert's linear model configuration, retaining "
-        "the router stack's width and depth and independent parameters. "
-        "SEQUENCE sum grouping with chunk_size groups router tokens and each "
-        "expert's slots independently; expert sequence lengths are bound to slots. "
-        "Noisy top-k is unsupported."
-    )
-
-    def _registry_owner(self) -> type:
-        from emperor.experts._routing.soft import SoftMoERouter
-
-        return SoftMoERouter
-
-
-@dataclass
-class MixtureOfExpertsModelConfig(ConfigBase):
-    input_dim: int | None = optional_field(
-        "Input feature dimension for the mixture-of-experts model."
-    )
-    output_dim: int | None = optional_field(
-        "Output feature dimension for the mixture-of-experts model."
-    )
-    top_k: int | None = optional_field(
-        "Top-k probabilities and indices selected from the routing distribution."
-    )
-    routing_initialization_mode: RoutingInitializationMode | None = optional_field(
-        "SHARED for a single sampler/router across all expert layers; "
-        "LAYER for one per layer."
-    )
-    sampler_config: "SamplerConfig | None" = optional_field(
-        "Sampler configuration used when routing is SHARED. The router lives "
-        "at sampler_config.router_config."
-    )
-    stack_config: "LayerStackConfig | None" = optional_field(
-        "Stack of expert layers built and orchestrated by MixtureOfExpertsModel."
-    )
-
-    def _registry_owner(self) -> type:
-        from emperor.experts._model import MixtureOfExpertsModel
-
-        return MixtureOfExpertsModel
 
 
 @dataclass
 class MixtureOfExpertsConfig(ConfigBase):
     input_dim: int | None = optional_field("Input feature dimension for each expert.")
     output_dim: int | None = optional_field("Output feature dimension for each expert.")
-    top_k: int | None = optional_field(
-        "Top-k probabilities and indices to be selected from a distribution"
-    )
-    num_experts: int | None = optional_field("Number of experts in the model")
-    capacity_factor: float | None = optional_field(
-        "Limits tokens per expert to prevent load imbalance. Tokens over capacity "
-        "are dropped. 0.0=disabled, 1.0=fair share, >1.0=buffer."
-    )
-    dropped_token_behavior: DroppedTokenOptions | None = optional_field(
-        "Controls dropped tokens. ZERO: become zero vectors (default). IDENTITY: "
-        "retain original input."
-    )
-    compute_expert_mixture_flag: bool | None = optional_field(
-        "When true computes the expert mixture for this layer."
-    )
-    weighted_parameters_flag: bool | None = optional_field(
-        "When `True` the sepected parameters will be multiplied by their probs."
-    )
-    weighting_position_option: ExpertWeightingPositionOptions | None = optional_field(
-        "Dictates if the weights are applided before or after the experts."
-    )
-    routing_initialization_mode: RoutingInitializationMode | None = optional_field(
-        "Use `SHARED` for a single router and sampler across all layers, or "
-        "`LAYER` for one per layer."
-    )
-    sampler_config: "SamplerConfig | None" = optional_field(
-        "Sampler configuration used when the layer owns its sampler. The router "
-        "lives at sampler_config.router_config."
-    )
+    num_experts: int | None = optional_field("Number of independent expert networks.")
     expert_model_config: "LayerStackConfig | RecurrentCompositionConfig | None" = (
-        optional_field("Expert stack configuration used to build each expert.")
+        optional_field("Model template built independently for each expert.")
     )
-    soft_moe_config: SoftMoEConfig | None = optional_field(
-        "Optional noncausal Soft MoE execution on [batch, tokens, features]. "
-        "Requires LAYER routing, all experts, no sampler or capacity dropping, "
-        "and weighted, reduced outputs. None preserves token routing."
-    )
-
-    def resolve_soft_moe_config(self) -> SoftMoEConfig:
-        soft_config = self.soft_moe_config
-        validator = soft_config.registry_owner().VALIDATOR
-        validator.validate_scoring_template(soft_config)
-        validator.validate_expert_stack(self.expert_model_config)
-        router_config = soft_config.router_config
-        scoring_stack_config = router_config.model_config
-        expert_layer_model_config = deepcopy(
-            self.expert_model_config.layer_config.layer_model_config
-        )
-        scoring_layer_config = replace(
-            scoring_stack_config.layer_config,
-            layer_model_config=expert_layer_model_config,
-        )
-        scoring_stack_config = replace(
-            scoring_stack_config, layer_config=scoring_layer_config
-        )
-        router_config = replace(router_config, model_config=scoring_stack_config)
-        return replace(soft_config, router_config=router_config)
 
     def _registry_owner(self) -> type:
-        from emperor.experts._layers.mixture import MixtureOfExperts
-
-        return MixtureOfExperts
-
-
-@dataclass
-class _MixtureOfExpertsMapConfig(ConfigBase):
-    mixture_config: MixtureOfExpertsConfig
-
-    def build(
-        self,
-        overrides: MixtureOfExpertsConfig | None = None,
-    ) -> "MixtureOfExperts":
-        from emperor.experts._layers.map import MixtureOfExpertsMap
-
-        return MixtureOfExpertsMap(self.mixture_config, overrides)
+        raise ValueError(
+            "MixtureOfExpertsConfig is abstract. Choose a concrete mixture config."
+        )
 
 
 @dataclass
-class _MixtureOfExpertsReduceConfig(ConfigBase):
-    mixture_config: MixtureOfExpertsConfig
+class TokenMixtureOfExpertsConfig(MixtureOfExpertsConfig):
+    sampler_config: "SamplerConfig | None" = optional_field(
+        "Router and sampler template for layer-owned or shared token selection."
+    )
+    routing_initialization_mode: RoutingInitializationMode | None = optional_field(
+        "LAYER builds one sampler per layer. SHARED samples once for the stack. "
+        "DISABLED consumes assignments supplied by the caller."
+    )
+    weighted_parameters_flag: bool | None = optional_field(
+        "Whether to weight expert contributions by routing probabilities."
+    )
+    weighting_position_option: ExpertWeightingPositionOptions | None = optional_field(
+        "Apply routing probabilities to the expert inputs or to the expert outputs."
+    )
+    compute_expert_mixture_flag: bool | None = optional_field(
+        "Sum expert contributions per token. False returns one row per assignment."
+    )
 
-    def build(
-        self,
-        overrides: MixtureOfExpertsConfig | None = None,
-    ) -> "MixtureOfExperts":
-        from emperor.experts._layers.reduce import MixtureOfExpertsReduce
+    @property
+    def routing_width(self) -> int | None:
+        """Number of assignments per token, once the template has been resolved."""
+        raise NotImplementedError("A token mixture must define its routing width.")
 
-        return MixtureOfExpertsReduce(self.mixture_config, overrides)
+    def resolve_sampler_config(self) -> "SamplerConfig":
+        """Supply a missing sampler width without mutating a reusable template."""
+        sampler = cast("SamplerConfig", self.sampler_config)
+        if sampler.top_k is None:
+            return replace(sampler, top_k=self.routing_width)
+        return sampler
+
+    def _registry_owner(self) -> type:
+        raise ValueError(
+            "TokenMixtureOfExpertsConfig is abstract. Choose a concrete token mixture config."
+        )
+
+
+@dataclass
+class DenseMixtureOfExpertsConfig(TokenMixtureOfExpertsConfig):
+    """Send every token to every expert."""
+
+    @property
+    def routing_width(self) -> int | None:
+        return self.num_experts
+
+    def _registry_owner(self) -> type:
+        from ._variants.dense import DenseMixtureOfExperts
+
+        return DenseMixtureOfExperts
+
+
+@dataclass
+class SparseTopKMixtureOfExpertsConfig(TokenMixtureOfExpertsConfig):
+    top_k: int | None = optional_field(
+        "Number of experts per token, from one to num_experts minus one."
+    )
+    capacity_factor: float | None = optional_field(
+        "Multiplier on the mean assignments per expert. Zero disables the limit."
+    )
+    dropped_token_behavior: DroppedTokenOptions | None = optional_field(
+        "Return zeros (ZEROS, default) or the input (IDENTITY) for dropped assignments."
+    )
+
+    @property
+    def routing_width(self) -> int | None:
+        return self.top_k
+
+    def _registry_owner(self) -> type:
+        from ._variants.sparse_top_k import SparseTopKMixtureOfExperts
+
+        return SparseTopKMixtureOfExperts
+
+
+@dataclass
+class SoftMoERouterConfig(ConfigBase):
+    input_dim: int | None = optional_field("Routing feature dimension.")
+    num_experts: int | None = optional_field("Number of experts receiving slots.")
+    slots_per_expert: int | None = optional_field(
+        "Positive number of slots assigned to each expert."
+    )
+    router_config: "RouterConfig | None" = optional_field(
+        "Scoring network producing num_experts * slots_per_expert raw logits."
+    )
+
+    def _registry_owner(self) -> type["SoftMoERouter"]:
+        from ._routing.soft import SoftMoERouter
+
+        return SoftMoERouter
+
+
+@dataclass
+class SoftMixtureOfExpertsConfig(MixtureOfExpertsConfig):
+    """Pool tokens into slots and reconstruct each sequence from expert outputs."""
+
+    slots_per_expert: int | None = optional_field(
+        "Positive number of slots each expert processes per sequence or causal prefix."
+    )
+    router_config: "RouterConfig | None" = optional_field(
+        "Noiseless scorer. Its stack retains its own width and depth and uses "
+        "the expert's linear layer template with independent parameters."
+    )
+
+    def _registry_owner(self) -> type:
+        from ._variants.soft import SoftMixtureOfExperts
+
+        return SoftMixtureOfExperts
+
+    def build_experts(self) -> "SoftExperts":
+        """Build a slot bank for projections that share routing across operations."""
+        from ._variants.soft import SoftExperts
+
+        return SoftExperts(self)
+
+    def resolve_router_config(self) -> SoftMoERouterConfig:
+        """Bind the expert layer template without modifying either caller-owned stack."""
+        slot_router = SoftMoERouterConfig(
+            input_dim=self.input_dim,
+            num_experts=self.num_experts,
+            slots_per_expert=self.slots_per_expert,
+            router_config=self.router_config,
+        )
+        router_owner = cast("type[SoftMoERouter]", slot_router.registry_owner())
+        validator = router_owner.VALIDATOR
+        validator.validate_scoring_template(slot_router)
+        validator.validate_expert_stack(self.expert_model_config)
+        router = cast("RouterConfig", slot_router.router_config)
+        scoring_stack = cast("LayerStackConfig", router.model_config)
+        expert_stack = cast("LayerStackConfig", self.expert_model_config)
+        expert_layer = cast(LayerConfig, expert_stack.layer_config)
+        scoring_layer = replace(
+            cast(LayerConfig, scoring_stack.layer_config),
+            layer_model_config=deepcopy(expert_layer.layer_model_config),
+        )
+        scoring_stack = replace(scoring_stack, layer_config=scoring_layer)
+        slot_router.router_config = replace(router, model_config=scoring_stack)
+        return slot_router
 
 
 @dataclass
 class MixtureOfExpertsLayerConfig(LayerConfig):
     def _registry_owner(self) -> type:
-        from emperor.experts._layers.layer import MixtureOfExpertsLayer
+        from ._layers.layer import MixtureOfExpertsLayer
 
         return MixtureOfExpertsLayer
+
+
+@dataclass
+class MixtureOfExpertsModelConfig(ConfigBase):
+    input_dim: int | None = optional_field("Input feature dimension for the stack.")
+    output_dim: int | None = optional_field("Output feature dimension for the stack.")
+    stack_config: "LayerStackConfig | None" = optional_field(
+        "Stack of expert layers. The layer's mixture config owns routing choices."
+    )
+
+    def _registry_owner(self) -> type:
+        from ._model import MixtureOfExpertsModel
+
+        return MixtureOfExpertsModel

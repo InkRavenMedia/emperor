@@ -6,7 +6,7 @@ from typing import TypedDict
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import (
     HaltingConfig,
     HaltingHiddenStateModeOptions,
@@ -276,7 +276,9 @@ class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
 
 @dataclass(frozen=True)
 class TransformerFeedForwardOptions:
-    soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
+    soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
+        default=None, kw_only=True
+    )
     num_layers: int
     bias_flag: bool
 

@@ -1,6 +1,6 @@
 """Token layouts, fixed mixing capacity, and output restoration for Mixer."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 from torch.nn import functional as F
@@ -11,8 +11,8 @@ if TYPE_CHECKING:
 
 class MixerReshaper:
     def __init__(self, cfg: "MixerAttentionConfig") -> None:
-        self.batch_first_flag = cfg.batch_first_flag
-        self.sequence_length = cfg.sequence_length
+        self.batch_first_flag = cast(bool, cfg.batch_first_flag)
+        self.sequence_length = cast(int, cfg.sequence_length)
 
     @property
     def sequence_axis(self) -> int:
@@ -26,20 +26,19 @@ class MixerReshaper:
         return values.transpose(0, 1)
 
     def prepare_token_axis_vectors(self, tokens: Tensor) -> Tensor:
-        token_axis_vectors = tokens.movedim(self.sequence_axis, -1)
-        padding_length = self.sequence_length - token_axis_vectors.size(-1)
-        if padding_length:
-            sequence_padding = (0, padding_length)
-            token_axis_vectors = F.pad(token_axis_vectors, sequence_padding)
-        return token_axis_vectors
+        return self.__prepare_vectors(tokens, self.sequence_length)
 
     def prepare_memory_vectors(
         self, memory_tokens: Tensor, memory_sequence_length: int
     ) -> Tensor:
-        memory_vectors = memory_tokens.movedim(self.sequence_axis, -1)
-        padding_length = memory_sequence_length - memory_vectors.size(-1)
-        memory_padding = (0, padding_length)
-        return F.pad(memory_vectors, memory_padding)
+        return self.__prepare_vectors(memory_tokens, memory_sequence_length)
+
+    def __prepare_vectors(self, tokens: Tensor, capacity: int) -> Tensor:
+        vectors = tokens.movedim(self.sequence_axis, -1)
+        padding_length = capacity - vectors.size(-1)
+        if not padding_length:
+            return vectors
+        return F.pad(vectors, (0, padding_length))
 
     def restore_output_layout(
         self, mixed_token_axis_vectors: Tensor, input_sequence_length: int

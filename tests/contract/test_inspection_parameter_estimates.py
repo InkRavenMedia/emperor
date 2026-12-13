@@ -6,8 +6,14 @@ from unittest.mock import patch
 
 import pytest
 
+from emperor.attention import (
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 from emperor.config import ModelConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from model_runtime.inspection import InspectionError, InspectionRequest, inspect_model
 from model_runtime.inspection.preflight import preflight_inspection_configuration
 from model_runtime.packages import ModelPackage
@@ -110,7 +116,7 @@ def test_clustered_vit_estimates_matrix_banks_separately_from_experts() -> None:
     # 12 feed-forward experts. Its 48-matrix banks are repeated parameters.
     overrides = {
         "adaptive_generator_stack_num_layers": 3,
-        "attention_head_experts_flag": False,
+        "attention_option": SelfAttentionConfig,
         "cluster_flag": True,
         "cluster_x_axis_total_neurons": 7,
         "cluster_y_axis_total_neurons": 7,
@@ -119,7 +125,7 @@ def test_clustered_vit_estimates_matrix_banks_separately_from_experts() -> None:
         "num_experts": 12,
         "output_weight_mixture_num_experts": 8,
         "output_weight_mixture_scorer_num_layers": 3,
-        "soft_moe_flag": True,
+        "expert_option": SoftMixtureOfExpertsConfig,
         "stack_num_layers": 1,
         "weight_mixture_num_experts": 24,
         "weight_mixture_router_generator_stack_num_layers": 3,
@@ -143,7 +149,14 @@ def test_clustered_vit_estimates_matrix_banks_separately_from_experts() -> None:
     for oversized in (
         {"weight_mixture_num_experts": 1024},
         {"ff_num_layers": 10},
-        {"attention_head_experts_flag": True, "weight_mixture_num_experts": 48},
+        {
+            "attention_option": SparseTopKAttentionConfig,
+            "weight_mixture_num_experts": 48,
+        },
+        {
+            "attention_option": SoftMixtureAttentionConfig,
+            "weight_mixture_num_experts": 48,
+        },
     ):
         with pytest.raises(InspectionError, match="exceeds the Model Package limit"):
             preflight_inspection_configuration(

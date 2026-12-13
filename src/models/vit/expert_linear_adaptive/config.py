@@ -1,6 +1,11 @@
 from typing import Annotated
 
-from emperor.attention import AttentionSourceMemoryConfig  # noqa: F401
+from emperor.attention import (
+    AttentionSourceMemoryConfig,  # noqa: F401
+    SelfAttentionConfig,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,  # noqa: F401
     AdaptiveParameterAugmentationConfig,  # noqa: F401
@@ -61,10 +66,13 @@ from emperor.embedding.absolute import (  # noqa: F401
 from emperor.experiments import ImageClassificationReconstructionObjective
 from emperor.experiments.classifier import ImageHeadOptions
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,  # noqa: F401
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -506,9 +514,16 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 
 
 _attention = Section(("Attention Options",))
-# Set to False to use separate Q, K, V, and output projections in self-attention.
-ATTENTION_HEAD_EXPERTS_FLAG: Annotated[bool, _attention] = True
-ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _attention] = None
+# SelfAttentionConfig uses separate Q, K, V, and output projections.
+ATTENTION_OPTION: Annotated[
+    type[SparseTopKAttentionConfig]
+    | type[SoftMixtureAttentionConfig]
+    | type[SelfAttentionConfig],
+    _attention,
+] = SparseTopKAttentionConfig
+ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _attention] = (
+    None
+)
 ATTN_NUM_HEADS: Annotated[int, _attention] = 4
 ATTN_ADD_KEY_VALUE_BIAS_FLAG: Annotated[bool, _attention] = False
 
@@ -888,7 +903,9 @@ ATTN_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _feed_forward_stack = Section(("Feed-Forward Stack Options",))
-SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _feed_forward_stack] = None
+SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _feed_forward_stack] = (
+    None
+)
 FF_NUM_LAYERS: Annotated[int, _feed_forward_stack] = 2
 FF_BIAS_FLAG: Annotated[bool, _feed_forward_stack] = True
 FF_STACK_HIDDEN_DIM: Annotated[int, _feed_forward_stack] = HIDDEN_DIM
@@ -1197,6 +1214,9 @@ _mixture_of_experts_model = Section(("Mixture Of Experts Model Options",))
 EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG: Annotated[
     bool, _mixture_of_experts_model
 ] = False
+EXPERT_OPTION: Annotated[type[MixtureOfExpertsConfig], _mixture_of_experts_model] = (
+    SparseTopKMixtureOfExpertsConfig
+)
 TOP_K: Annotated[int, _mixture_of_experts_model] = 3
 NUM_EXPERTS: Annotated[int, _mixture_of_experts_model] = 12
 CAPACITY_FACTOR: Annotated[float, _mixture_of_experts_model] = 0.0
@@ -2879,7 +2899,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "RECURRENT_RESIDUAL_BLOCK_SIZE",
     "RECURRENT_RESIDUAL_RMS_NORM_EPSILON",
     "SOFT_MOE_CONFIG",
-    "ATTENTION_HEAD_EXPERTS_FLAG",
+    "ATTENTION_OPTION",
     "ATTENTION_SOFT_MOE_CONFIG",
     "MIXED_IMAGE_SOURCES",
     "GENERATOR_DEPTH",

@@ -1,7 +1,7 @@
 """Configuration for temporary chunk-generated attention sources."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.config import ConfigBase, optional_field
 
@@ -24,12 +24,13 @@ class AttentionSourceMemoryConfig(ConfigBase):
 
     def source_memory_length(self, sequence_length: int) -> int:
         """Generate one memory token for each complete or partial source chunk."""
-        chunk_size = self.grouping_config.chunk_size
+        grouping = cast("GroupingConfig", self.grouping_config)
+        chunk_size = cast(int, grouping.chunk_size)
         return (sequence_length + chunk_size - 1) // chunk_size
 
     def build_source_memory(self, embedding_dim: int) -> "SourceMemoryInterface":
         overrides = type(self)(embedding_dim=embedding_dim)
-        return self.build(overrides=overrides)
+        return cast("SourceMemoryInterface", self.build(overrides=overrides))
 
     def _registry_owner(self) -> type:
         from emperor.attention._memory.model import AttentionSourceMemory

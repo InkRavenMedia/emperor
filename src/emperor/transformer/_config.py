@@ -9,8 +9,9 @@ if TYPE_CHECKING:
     from emperor.attention import (
         IndependentAttentionConfig,
         MixerAttentionConfig,
-        MixtureOfAttentionHeadsConfig,
         SelfAttentionConfig,
+        SoftMixtureAttentionConfig,
+        SparseTopKAttentionConfig,
     )
     from emperor.layers import (
         LayerNormPositionOptions,
@@ -25,11 +26,12 @@ if TYPE_CHECKING:
     )
 
     DecoderSelfAttentionConfig = (
-        SelfAttentionConfig | MixtureOfAttentionHeadsConfig | MixerAttentionConfig
+        SelfAttentionConfig
+        | SparseTopKAttentionConfig
+        | SoftMixtureAttentionConfig
+        | MixerAttentionConfig
     )
-    DecoderCrossAttentionConfig = (
-        IndependentAttentionConfig | MixtureOfAttentionHeadsConfig
-    )
+    DecoderCrossAttentionConfig = IndependentAttentionConfig | SparseTopKAttentionConfig
 
 
 @dataclass
@@ -46,7 +48,7 @@ class TransformerEncoderLayerConfig(ConfigBase):
     residual_config: "ResidualConfig | None" = optional_field(
         "Optional residual connection config applied to every encoder sub-block join."
     )
-    attention_config: "SelfAttentionConfig | MixtureOfAttentionHeadsConfig | MixerAttentionConfig | None" = optional_field(  # noqa: E501
+    attention_config: "SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig | MixerAttentionConfig | None" = optional_field(  # noqa: E501
         "Supported self-processing configuration for the encoder attention sub-block."
     )
     feed_forward_config: "FeedForwardConfig | SwiGLUFeedForwardConfig | None" = (

@@ -59,9 +59,11 @@ def _mixture_options_from_kwargs(
     updates = _pop_updates(
         kwargs,
         {
+            "expert_option": "expert_option",
             "top_k": "top_k",
             "num_experts": "num_experts",
             "capacity_factor": "capacity_factor",
+            "feed_forward_capacity_factor": "feed_forward_capacity_factor",
             "dropped_token_behavior": "dropped_token_behavior",
             "compute_expert_mixture_flag": "compute_expert_mixture_flag",
             "weighted_parameters_flag": "weighted_parameters_flag",

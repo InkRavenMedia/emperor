@@ -12,14 +12,17 @@ import models.bert.expert_linear.dataset_options as dataset_options
 import models.bert.expert_linear.runtime_options as runtime_options
 from emperor.attention import (
     AttentionLayerState,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.experiments.bert_pretraining import BertPretrainingExperiment
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     LayerNormPositionOptions,
@@ -50,9 +53,9 @@ from tests.model_packages.training_test_utils import (
     tiny_cpu_trainer,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 
 
@@ -310,9 +313,9 @@ class TestBertExpertLinearModel(unittest.TestCase):
         )
 
         self.assertIsInstance(feed_forward_stack_config, MixtureOfExpertsModelConfig)
-        self.assertEqual(feed_forward_stack_config.top_k, 1)
+        self.assertEqual(expert_core_config.top_k, 1)
         self.assertEqual(
-            feed_forward_stack_config.sampler_config.switch_loss_weight,
+            expert_core_config.sampler_config.switch_loss_weight,
             0.1,
         )
         self.assertIsInstance(
@@ -388,13 +391,13 @@ class TestBertExpertLinearModel(unittest.TestCase):
         projection_stack = attention_config.projection_model_config
         expert_stack = attention_config.experts_config.expert_model_config
 
-        self.assertIsInstance(attention_config, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention_config, SparseTopKAttentionConfig)
         self.assertEqual(projection_stack.hidden_dim, 17)
         self.assertIsNotNone(projection_stack.layer_config.gate_config)
         self.assertEqual(expert_stack.hidden_dim, 11)
         self.assertIsNone(expert_stack.layer_config.gate_config)
 
-    def test_all_presets_build_and_execute_mixture_of_attention_heads(self):
+    def test_all_presets_build_and_execute_sparse_top_k_attention(self):
         for preset in ExperimentPreset:
             with self.subTest(preset=preset.name):
                 cfg = self._config(preset)
@@ -406,8 +409,7 @@ class TestBertExpertLinearModel(unittest.TestCase):
 
                 self.assertTrue(
                     any(
-                        isinstance(module, _MIXTURE_ATTENTION_TYPE)
-                        for module in modules
+                        isinstance(module, _SPARSE_ATTENTION_TYPE) for module in modules
                     )
                 )
                 self.assertFalse(
@@ -438,7 +440,7 @@ class TestBertExpertLinearModel(unittest.TestCase):
         self.assertEqual(len(encoder_layers), 2)
         self.assertTrue(
             all(
-                isinstance(attention, _MIXTURE_ATTENTION_TYPE)
+                isinstance(attention, _SPARSE_ATTENTION_TYPE)
                 for attention in attentions
             )
         )
@@ -483,7 +485,7 @@ class TestBertExpertLinearModel(unittest.TestCase):
                 attention = next(
                     module
                     for module in model.modules()
-                    if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+                    if isinstance(module, _SPARSE_ATTENTION_TYPE)
                 )
                 self.assertEqual(
                     attention.cfg.use_kv_expert_models_flag,

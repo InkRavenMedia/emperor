@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from typing import cast
 
@@ -8,6 +9,8 @@ from emperor.experts import (
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     LayerStackConfig,
@@ -19,7 +22,7 @@ from emperor.linears import LinearLayerConfig
 from emperor.patch import PatchConfig
 from emperor.sampler import RouterConfig, SamplerConfig
 from models._adaptive_generator_stack import build_generator_layers
-from models._expert_mixture import build_expert_mixture, build_expert_model
+from models._expert_mixture import build_expert_mixture, token_routing_width
 from models._residual_stack import residual_source_from_settings
 from models.mlp_mixer._adaptive_layers import AdaptiveLayerFactory
 from models.mlp_mixer._component_factory import MixerComponentFactory
@@ -214,7 +217,7 @@ def _sampler_config(runtime: RuntimeOptions) -> SamplerConfig:
         model_config=router_model_config,
     )
     return SamplerConfig(
-        top_k=runtime.top_k,
+        top_k=token_routing_width(runtime),
         threshold=runtime.sampler_threshold,
         filter_above_threshold=runtime.sampler_filter_above_threshold,
         num_topk_samples=runtime.sampler_num_topk_samples,
@@ -302,16 +305,27 @@ def _mixture_model_config(
     mirrored: bool,
     control_options: ControlOptions,
 ) -> MixtureOfExpertsModelConfig:
-    if runtime.routing_initialization_mode not in (
-        RoutingInitializationMode.LAYER,
-        RoutingInitializationMode.SHARED,
+    soft_template = (
+        runtime.soft_moe_config if mirrored else runtime.token_mixer_soft_moe_config
+    )
+    if soft_template is not None:
+        runtime = replace(runtime, expert_option=SoftMixtureOfExpertsConfig)
+    elif not mirrored and runtime.expert_option is SoftMixtureOfExpertsConfig:
+        runtime = replace(runtime, expert_option=SparseTopKMixtureOfExpertsConfig)
+    if (
+        runtime.expert_option is not SoftMixtureOfExpertsConfig
+        and runtime.routing_initialization_mode
+        not in (
+            RoutingInitializationMode.LAYER,
+            RoutingInitializationMode.SHARED,
+        )
     ):
         raise ValueError(
             "routing_initialization_mode must be LAYER or SHARED for an "
             "MLP-Mixer expert branch."
         )
     layer_sampler_config = None
-    if runtime.routing_initialization_mode == RoutingInitializationMode.LAYER:
+    if runtime.expert_option is not SoftMixtureOfExpertsConfig:
         layer_sampler_config = _sampler_config(runtime)
     expert_model_config = _expert_stack(runtime, grouping_prefix)
     mixture_config = build_expert_mixture(
@@ -361,14 +375,9 @@ def _mixture_model_config(
         shared_memory_config=None,
         layer_config=mixture_layer_config,
     )
-    sampler_config = None
-    if runtime.routing_initialization_mode == RoutingInitializationMode.SHARED:
-        sampler_config = _sampler_config(runtime)
-    model_config = build_expert_model(
-        runtime,
+    model_config = MixtureOfExpertsModelConfig(
         input_dim=input_dim,
         output_dim=output_dim,
-        sampler_config=sampler_config,
         stack_config=mixture_stack,
     )
     components = _component_factory()

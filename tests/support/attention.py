@@ -1,9 +1,9 @@
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -15,8 +15,8 @@ from emperor.embedding.relative import (
 )
 from emperor.experts import (
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -30,13 +30,11 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from emperor.sampler import RouterConfig, SamplerConfig
 
-#: The leaf config classes a test can build, in declaration order. Tests that
-#: previously iterated ``for attention_option in AttentionOptions`` iterate this
-#: tuple instead.
+#: Token-level attention families that support pairwise masks and relative logits.
 ATTENTION_CONFIG_CLASSES = (
     SelfAttentionConfig,
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
+    SparseTopKAttentionConfig,
 )
 
 RELATIVE_POSITIONAL_EMBEDDING_CASES = (
@@ -179,8 +177,8 @@ def make_experts_config(
         ExpertWeightingPositionOptions.BEFORE_EXPERTS
     ),
     stack_num_layers: int = 2,
-) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+) -> SparseTopKMixtureOfExpertsConfig:
+    return SparseTopKMixtureOfExpertsConfig(
         input_dim=input_dim,
         output_dim=output_dim,
         top_k=top_k,
@@ -255,9 +253,6 @@ def make_mixture_of_experts_model_config(
     return MixtureOfExpertsModelConfig(
         input_dim=input_dim,
         output_dim=output_dim,
-        top_k=top_k,
-        routing_initialization_mode=routing_initialization_mode,
-        sampler_config=leaf_config.sampler_config,
         stack_config=stack_config,
     )
 
@@ -306,6 +301,7 @@ def build_attention_config(
         RoutingInitializationMode.LAYER
     ),
     experts_stack_num_layers: int = 2,
+    batch_first_flag: bool | None = False,
 ):
     from torch import float32
 
@@ -327,13 +323,16 @@ def build_attention_config(
         zero_attention_flag=zero_attention_flag,
         causal_attention_mask_flag=causal_attention_mask_flag,
         add_key_value_bias_flag=add_key_value_bias_flag,
-        average_attention_weights_flag=average_attention_weights_flag,
-        return_attention_weights_flag=return_attention_weights_flag,
-        projection_model_config=_projection_model_config_for_kind(projection_kind),
+        batch_first_flag=batch_first_flag,
+        projection_model_config=(
+            None
+            if config_class is SparseTopKAttentionConfig and use_kv_expert_models_flag
+            else _projection_model_config_for_kind(projection_kind)
+        ),
         relative_positional_embedding_config=relative_positional_embedding_config,
     )
 
-    if config_class is MixtureOfAttentionHeadsConfig:
+    if config_class is SparseTopKAttentionConfig:
         return config_class(
             use_kv_expert_models_flag=use_kv_expert_models_flag,
             experts_config=make_experts_config(
@@ -350,6 +349,8 @@ def build_attention_config(
 
     if config_class is SelfAttentionConfig:
         return config_class(
+            average_attention_weights_flag=average_attention_weights_flag,
+            return_attention_weights_flag=return_attention_weights_flag,
             projection_strategy=self_attention_projection_strategy,
             **shared_kwargs,
         )

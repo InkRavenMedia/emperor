@@ -1,5 +1,10 @@
 from typing import Annotated
 
+from emperor.experts import (
+    DenseMixtureOfExpertsConfig,  # noqa: F401
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,  # noqa: F401
@@ -130,6 +135,9 @@ RESIDUAL_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 
 _parametric_generator_mixture = Section(("Parametric Generator Mixture Options",))
+GENERATOR_EXPERT_OPTION: Annotated[
+    type[TokenMixtureOfExpertsConfig], _parametric_generator_mixture
+] = SparseTopKMixtureOfExpertsConfig
 ADAPTIVE_MIXTURE_TOP_K: Annotated[int, _parametric_generator_mixture] = 1
 ADAPTIVE_MIXTURE_NUM_EXPERTS: Annotated[int, _parametric_generator_mixture] = 2
 ADAPTIVE_MIXTURE_WEIGHTED_PARAMETERS_FLAG: Annotated[

@@ -4,8 +4,8 @@ from dataclasses import asdict
 import torch
 
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     MultiHeadAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.zero_attention import ZeroAttention
 from emperor.attention._runtime import (
@@ -107,7 +107,7 @@ class Test_add_zero_attention(TestZeroAttention):
 
     def test_mixture_shared_key_values_forward_runtime_batch_to_base_handler(self):
         cfg = build_attention_config(
-            config_class=MixtureOfAttentionHeadsConfig,
+            config_class=SparseTopKAttentionConfig,
             batch_size=7,
             num_heads=2,
             embedding_dim=4,

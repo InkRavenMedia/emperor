@@ -1,43 +1,39 @@
 """Private mixture-of-attention-heads processing implementation."""
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor
 
-from emperor.attention._ops.processing import ProcessorBase
+from emperor.attention._ops.processing import MaskedAttentionProcessor
 from emperor.attention._variants.mixture.validation import (
     MixtureOfAttentionHeadsValidator,
 )
 
 if TYPE_CHECKING:
+    from emperor.attention._ops.projection import ProjectorBase
     from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
     from emperor.attention._variants.mixture.config import (
-        MixtureOfAttentionHeadsConfig,
-    )
-    from emperor.attention._variants.mixture.projection import (
-        MixtureOfAttentionHeadsProjector,
+        MixtureAttentionConfig,
     )
 
 
-class MixtureOfAttentionHeadsProcessor(ProcessorBase):
+class MixtureOfAttentionHeadsProcessor(MaskedAttentionProcessor):
     VALIDATOR = MixtureOfAttentionHeadsValidator
 
     def __init__(
         self,
-        cfg: "MixtureOfAttentionHeadsConfig",
-        projector: "MixtureOfAttentionHeadsProjector",
+        cfg: "MixtureAttentionConfig",
+        projector: "ProjectorBase",
         reshaper: "ReshaperBase",
-    ):
+    ) -> None:
         super().__init__(cfg, projector, reshaper)
-        self.top_k: int = projector.top_k
-        self.use_kv_expert_models_flag: bool = self.cfg.use_kv_expert_models_flag
+        self.expert_branch_count = cfg.expert_branch_count
+        self.kv_has_expert_axis = cfg.kv_has_expert_axis
 
     def compute_attention(
         self,
@@ -52,108 +48,33 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
         )
         attention_output = self._compute_attention_output(
             weighted_values,
+            attention_inputs.projection_state,
             runtime_layout,
         )
 
         return attention_output, None
 
-    def _compute_masked_attention_weights(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-    ) -> Tensor:
-        raw_attention_logits = self._compute_raw_masked_attention_logits(
-            attention_inputs,
-        )
-        normalized_attention_weights = self._compute_normalized_attention_weights(
-            raw_attention_logits,
-        )
-        return F.dropout(
-            normalized_attention_weights,
-            p=self.dropout_probability,
-            training=self.training,
-        )
-
     def _compute_raw_masked_attention_logits(
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> Tensor:
-        scaled_inputs = replace(
-            attention_inputs,
-            query=self.__scale_query(attention_inputs.query),
-        )
-        runtime_layout = scaled_inputs.runtime_layout
-        batch_size = self.__resolve_batch_size(runtime_layout)
-        target_sequence_length = self.__resolve_target_sequence_length(runtime_layout)
-        total_batch_size = batch_size * self.num_heads * self.top_k
-        source_sequence_length = scaled_inputs.key.size(-2)
-
-        transposed_key = scaled_inputs.key.transpose(-2, -1)
-        if self.use_kv_expert_models_flag:
-            attention_logits = torch.matmul(scaled_inputs.query, transposed_key)
-        else:
-            attention_logits = torch.matmul(
-                scaled_inputs.query,
-                transposed_key.unsqueeze(1),
-            )
-        attention_logits = self.__add_relative_position_logits_if_available(
-            scaled_inputs,
-            attention_logits,
-        )
-        attention_logits = attention_logits.contiguous().view(
-            total_batch_size,
-            target_sequence_length,
-            source_sequence_length,
-        )
-        return self.__add_attention_mask_if_available(
-            attention_logits,
-            scaled_inputs.merged_attention_mask,
-        )
-
-    def _compute_normalized_attention_weights(
-        self,
-        raw_attention_logits: Tensor,
-    ) -> Tensor:
-        fully_masked_rows = torch.isneginf(raw_attention_logits).all(
-            dim=-1,
-            keepdim=True,
-        )
-        safe_attention_logits = raw_attention_logits.masked_fill(
-            fully_masked_rows,
-            0.0,
-        )
-        normalized_attention_weights = F.softmax(safe_attention_logits, dim=-1)
-        return normalized_attention_weights.masked_fill(
-            fully_masked_rows,
-            0.0,
-        )
-
-    def __scale_query(self, query: Tensor) -> Tensor:
-        head_dim = query.size(-1)
-        return query * head_dim**-0.5
-
-    def __add_relative_position_logits_if_available(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-        attention_weights: Tensor,
-    ) -> Tensor:
-        relative_position_logits = self.__compute_relative_position_logits_for_inputs(
-            attention_inputs
-        )
-        if relative_position_logits is not None:
-            attention_weights = attention_weights + relative_position_logits
-        return attention_weights
-
-    def __compute_relative_position_logits_for_inputs(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-    ) -> Tensor | None:
-        source_sequence_dimension = attention_inputs.key.dim() - 2
-        source_sequence_length = attention_inputs.key.size(source_sequence_dimension)
-        return self._compute_relative_position_logits(
-            attention_inputs.query,
-            source_sequence_length,
+        scaled_query = self._scale_query(attention_inputs.query)
+        key = attention_inputs.key
+        if not self.kv_has_expert_axis:
+            key = key.unsqueeze(1)
+        logits = torch.matmul(scaled_query, key.transpose(-2, -1))
+        relative_logits = self._compute_relative_position_logits(
+            scaled_query,
+            key.size(-2),
             attention_inputs.runtime_layout,
             query_is_scaled=True,
+        )
+        if relative_logits is not None:
+            logits = logits + relative_logits
+        # Merge batch, expert and head axes to match the canonical mask.
+        branch_logits = logits.flatten(0, 2)
+        return self._add_attention_mask(
+            branch_logits, attention_inputs.merged_attention_mask
         )
 
     def _compute_relative_position_logits(
@@ -166,8 +87,8 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
     ) -> Tensor | None:
         if self.relative_positional_embedding is None:
             return None
-        batch_size = self.__resolve_batch_size(runtime_layout)
-        expected_leading_shape = (batch_size, self.top_k, self.num_heads)
+        batch_size = self._resolve_batch_size(runtime_layout)
+        expected_leading_shape = (batch_size, self.expert_branch_count, self.num_heads)
         self.VALIDATOR.validate_relative_position_query_shape(
             query,
             expected_leading_shape,
@@ -176,7 +97,10 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
         target_sequence_length = query.size(-2)
         head_width = query.size(-1)
         flattened_query = query.contiguous().view(
-            batch_size * self.top_k, self.num_heads, target_sequence_length, head_width
+            batch_size * self.expert_branch_count,
+            self.num_heads,
+            target_sequence_length,
+            head_width,
         )
         relative_position_logits = super()._compute_relative_position_logits(
             flattened_query,
@@ -184,22 +108,14 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
             runtime_layout,
             query_is_scaled=query_is_scaled,
         )
+        assert relative_position_logits is not None
         return relative_position_logits.contiguous().view(
             batch_size,
-            self.top_k,
+            self.expert_branch_count,
             self.num_heads,
             target_sequence_length,
             source_sequence_length,
         )
-
-    def __add_attention_mask_if_available(
-        self,
-        attention_weights: Tensor,
-        merged_attention_mask: Tensor | None = None,
-    ) -> Tensor:
-        if merged_attention_mask is not None:
-            return attention_weights + merged_attention_mask
-        return attention_weights
 
     def __compute_weighted_values(
         self,
@@ -207,17 +123,17 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
         attention_weights: Tensor,
     ) -> Tensor:
         runtime_layout = attention_inputs.runtime_layout
-        batch_size = self.__resolve_batch_size(runtime_layout)
-        target_sequence_length = self.__resolve_target_sequence_length(runtime_layout)
+        batch_size = self._resolve_batch_size(runtime_layout)
+        target_sequence_length = self._resolve_target_sequence_length(runtime_layout)
         source_sequence_length = attention_inputs.value.size(-2)
-        if self.use_kv_expert_models_flag:
+        if self.kv_has_expert_axis:
             values_for_attention = attention_inputs.value
         else:
             values_for_attention = attention_inputs.value.unsqueeze(1)
 
         attention_weights = attention_weights.contiguous().view(
             batch_size,
-            self.top_k,
+            self.expert_branch_count,
             self.num_heads,
             target_sequence_length,
             source_sequence_length,
@@ -226,21 +142,8 @@ class MixtureOfAttentionHeadsProcessor(ProcessorBase):
         weighted_values = weighted_values.permute(3, 0, 1, 2, 4)
         weighted_values = weighted_values.contiguous()
         return weighted_values.view(
-            target_sequence_length, batch_size, self.top_k, self.value_projection_dim
+            target_sequence_length,
+            batch_size,
+            self.expert_branch_count,
+            self.value_projection_dim,
         )
-
-    def __resolve_batch_size(
-        self,
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> int:
-        if runtime_layout is not None:
-            return runtime_layout.batch_size
-        return self.batch_size
-
-    def __resolve_target_sequence_length(
-        self,
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> int:
-        if runtime_layout is not None:
-            return runtime_layout.target_sequence_length
-        return self.target_sequence_length

@@ -9,9 +9,10 @@ import torch
 from emperor.attention import (
     AttentionSourceMemoryConfig,
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.attention._memory.model import AttentionSourceMemory
 from emperor.attention._runtime import AttentionRuntimeLayout, MultiHeadAttentionInputs
@@ -173,8 +174,10 @@ def test_projector_returns_memory_in_keys_and_values_before_head_reshaping(mode)
     config_class = (
         IndependentAttentionConfig
         if mode == "independent"
-        else MixtureOfAttentionHeadsConfig
-        if mode in {"shared_kv", "expert_kv", "soft"}
+        else SoftMixtureAttentionConfig
+        if mode == "soft"
+        else SparseTopKAttentionConfig
+        if mode in {"shared_kv", "expert_kv"}
         else SelfAttentionConfig
     )
     config = build_attention_config(
@@ -335,7 +338,9 @@ def test_memory_branch_runs_and_differentiates_in_each_attention_path(mode):
     config = build_attention_config(
         IndependentAttentionConfig
         if mode == "independent"
-        else MixtureOfAttentionHeadsConfig,
+        else SoftMixtureAttentionConfig
+        if mode == "soft"
+        else SparseTopKAttentionConfig,
         batch_size=3,
         num_heads=2,
         embedding_dim=4,
@@ -603,7 +608,7 @@ def test_memory_uses_its_explicit_adaptive_generator_without_kv_grouping(grouped
 def test_expert_memory_head_order_matches_explicit_per_sample_reference():
     torch.manual_seed(13)
     config = build_attention_config(
-        MixtureOfAttentionHeadsConfig,
+        SparseTopKAttentionConfig,
         batch_size=3,
         num_heads=2,
         embedding_dim=4,

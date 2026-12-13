@@ -4,7 +4,11 @@ import unittest
 
 import torch
 
-from emperor.experts import MixtureOfExpertsModelConfig, RoutingInitializationMode
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.linears import LinearLayerConfig
 from models.mlp_mixer.expert_linear.config_builder import (
     MlpMixerExpertLinearConfigBuilder,
@@ -14,6 +18,8 @@ from models.mlp_mixer.expert_linear.presets import ExperimentPreset
 from models.mlp_mixer.expert_linear.runtime_defaults import runtime_from_flat
 from models.mlp_mixer.expert_linear.runtime_options import RuntimeOptions
 from support.mlp_mixer_package import MlpMixerPackageContractMixin
+
+_SPARSE_EXPERTS = SparseTopKMixtureOfExpertsConfig().registry_owner()
 
 
 class MlpMixerExpertLinearPackageTests(
@@ -55,12 +61,10 @@ class MlpMixerExpertLinearPackageTests(
             LinearLayerConfig,
         )
         mixtures = [
-            module
-            for module in model.modules()
-            if type(module).__name__ == "MixtureOfExperts"
+            module for module in model.modules() if isinstance(module, _SPARSE_EXPERTS)
         ]
         self.assertEqual(len(mixtures), 4)
-        self.assertTrue(all(mixture.capacity_factor == 0.5 for mixture in mixtures))
+        self.assertTrue(all(mixture.cfg.capacity_factor == 0.5 for mixture in mixtures))
         self.assertTrue(
             all(mixture.compute_expert_mixture_flag for mixture in mixtures)
         )
@@ -73,7 +77,7 @@ class MlpMixerExpertLinearPackageTests(
         self.assertTrue(torch.isfinite(output[-1]).item())
         self.assertGreater(output[-1].item(), 0.0)
         module_names = {type(module).__name__ for module in auxiliary_model.modules()}
-        self.assertIn("MixtureOfExperts", module_names)
+        self.assertIn(_SPARSE_EXPERTS.__name__, module_names)
         self.assertIn("SamplerTopk", module_names)
 
         top_one_model = self._model(ExperimentPreset.TOP_1_EXPERT)
@@ -93,7 +97,7 @@ class MlpMixerExpertLinearPackageTests(
         shared_mixtures = [
             module
             for module in shared_model.modules()
-            if type(module).__name__ == "MixtureOfExperts"
+            if isinstance(module, _SPARSE_EXPERTS)
         ]
         self.assertEqual(len(shared_mixture_models), 2)
         self.assertTrue(

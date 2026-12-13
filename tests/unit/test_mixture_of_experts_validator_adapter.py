@@ -2,42 +2,47 @@ import unittest
 
 import torch
 
-from emperor.experts import MixtureOfExpertsConfig
-from emperor.experts._layers.map import MixtureOfExpertsMap
-from emperor.experts._layers.mixture import MixtureOfExperts
-from emperor.experts._layers.reduce import MixtureOfExpertsReduce
+from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
+from emperor.experts._validation.dense import DenseMixtureOfExpertsValidator
 from emperor.experts._validation.mixture import MixtureOfExpertsValidator
+from emperor.experts._variants.dense import DenseMixtureOfExperts
 
 
 class TestMixtureOfExpertsValidatorAdapter(unittest.TestCase):
-    def test_expert_modules_share_the_base_owner_adapter(self):
-        module_types = (
-            MixtureOfExperts,
-            MixtureOfExpertsMap,
-            MixtureOfExpertsReduce,
-        )
-
-        for module_type in module_types:
-            with self.subTest(module_type=module_type.__name__):
-                self.assertIs(module_type.VALIDATOR, MixtureOfExpertsValidator)
+    def test_mixtures_specialize_the_shared_validator(self):
+        validators = {
+            config.registry_owner().VALIDATOR
+            for config in (
+                DenseMixtureOfExpertsConfig(),
+                SparseTopKMixtureOfExpertsConfig(),
+                SoftMixtureOfExpertsConfig(),
+            )
+        }
+        self.assertEqual(len(validators), 3)
+        for validator in validators:
+            self.assertTrue(issubclass(validator, MixtureOfExpertsValidator))
 
     def test_construction_dispatches_through_substituted_validator(self):
-        class TrackingValidator(MixtureOfExpertsValidator):
+        class TrackingValidator(DenseMixtureOfExpertsValidator):
             @staticmethod
             def validate_required_fields(cfg):
                 raise RuntimeError("substituted construction validator was called")
 
-        class TrackingExperts(MixtureOfExperts):
+        class TrackingExperts(DenseMixtureOfExperts):
             VALIDATOR = TrackingValidator
 
         with self.assertRaisesRegex(
             RuntimeError,
             "substituted construction validator was called",
         ):
-            TrackingExperts(MixtureOfExpertsConfig())
+            TrackingExperts(DenseMixtureOfExpertsConfig())
 
     def test_runtime_dispatches_through_substituted_validator(self):
-        class RejectingValidator(MixtureOfExpertsValidator):
+        class RejectingValidator(DenseMixtureOfExpertsValidator):
             @classmethod
             def validate_forward_inputs(
                 cls,
@@ -49,7 +54,7 @@ class TestMixtureOfExpertsValidatorAdapter(unittest.TestCase):
             ):
                 raise RuntimeError("substituted runtime validator was called")
 
-        class RejectingExperts(MixtureOfExperts):
+        class RejectingExperts(DenseMixtureOfExperts):
             VALIDATOR = RejectingValidator
 
         model = RejectingExperts.__new__(RejectingExperts)

@@ -11,6 +11,31 @@ if TYPE_CHECKING:
     from emperor.nn import SoftSlotRouting
 
 
+@dataclass(eq=False)
+class SparseAttentionRouting:
+    """Token assignments shared by all expert projections within one call."""
+
+    probabilities: Tensor
+    indices: Tensor
+    skip_mask: Tensor | None
+
+
+@dataclass(eq=False)
+class AttentionProjectionState:
+    """Forward-local contributions, in the order each projection produced them."""
+
+    routing: SparseAttentionRouting | SoftSlotRouting | None = None
+    auxiliary_loss: Tensor | None = None
+
+    def add_loss(self, loss: Tensor | None) -> None:
+        if loss is None:
+            return
+        if self.auxiliary_loss is None:
+            self.auxiliary_loss = loss
+        else:
+            self.auxiliary_loss = self.auxiliary_loss + loss
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class MultiHeadAttentionInputs:
     query: Tensor
@@ -22,6 +47,9 @@ class MultiHeadAttentionInputs:
     static_value: Tensor | None = None
     runtime_layout: AttentionRuntimeLayout | None = None
     merged_attention_mask: Tensor | None = None
+    projection_state: AttentionProjectionState = field(
+        default_factory=AttentionProjectionState, repr=False
+    )
 
 
 @dataclass(frozen=True)
@@ -32,9 +60,6 @@ class AttentionRuntimeLayout:
     input_was_batched: bool = True
     input_was_batch_first: bool = False
     source_extension_count: int = 0
-    soft_slot_routing: SoftSlotRouting | None = field(
-        default=None, repr=False, compare=False
-    )
 
     def branch_count(self, num_heads: int) -> int:
         return self.batch_size * num_heads
@@ -52,6 +77,8 @@ class AttentionRuntimeLayout:
 
 
 __all__ = [
+    "AttentionProjectionState",
     "AttentionRuntimeLayout",
+    "SparseAttentionRouting",
     "MultiHeadAttentionInputs",
 ]

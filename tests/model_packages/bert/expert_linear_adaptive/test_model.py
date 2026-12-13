@@ -12,8 +12,8 @@ from torch import nn
 import models.bert.expert_linear_adaptive.config as config
 import models.bert.expert_linear_adaptive.dataset_options as dataset_options
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -24,7 +24,10 @@ from emperor.augmentations.adaptive_parameters import (
     WeightNormalizationOptions,
     WeightNormalizationPositionOptions,
 )
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.halting import StickBreakingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -47,9 +50,9 @@ from tests.model_packages.training_test_utils import (
     tiny_cpu_trainer,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 
 
@@ -401,7 +404,7 @@ class TestBertExpertLinearAdaptiveModel(unittest.TestCase):
             attention_expert_stack_config.layer_config.layer_model_config
         )
 
-        self.assertIsInstance(attention_config, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention_config, SparseTopKAttentionConfig)
         self.assertIsInstance(attention_expert_layer_config, AdaptiveLinearLayerConfig)
 
     def test_dense_attention_kv_uses_the_expert_adaptive_augmentation(self):
@@ -434,7 +437,7 @@ class TestBertExpertLinearAdaptiveModel(unittest.TestCase):
         attention = next(
             module
             for module in model.modules()
-            if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+            if isinstance(module, _SPARSE_ATTENTION_TYPE)
         )
         self.assertFalse(attention.cfg.use_kv_expert_models_flag)
         for role, projection_model in {
@@ -470,12 +473,11 @@ class TestBertExpertLinearAdaptiveModel(unittest.TestCase):
 
                 self.assertIsInstance(
                     attention_config,
-                    MixtureOfAttentionHeadsConfig,
+                    SparseTopKAttentionConfig,
                 )
                 self.assertTrue(
                     any(
-                        isinstance(module, _MIXTURE_ATTENTION_TYPE)
-                        for module in modules
+                        isinstance(module, _SPARSE_ATTENTION_TYPE) for module in modules
                     )
                 )
                 self.assertFalse(
@@ -504,7 +506,7 @@ class TestBertExpertLinearAdaptiveModel(unittest.TestCase):
                 attention = next(
                     module
                     for module in model.modules()
-                    if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+                    if isinstance(module, _SPARSE_ATTENTION_TYPE)
                 )
 
                 self.assertEqual(

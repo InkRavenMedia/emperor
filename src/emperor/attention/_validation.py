@@ -1,345 +1,48 @@
 """Private shared attention validation."""
 
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, cast
 
 import torch
-from torch import Tensor
 
-from emperor._validation import (
-    ValidatorBase,
-    _adaptive_grouping_configs,
-    _adaptive_grouping_visits,
-    _validate_adaptive_sequence_input,
-    _validate_grouped_row_preservation,
-)
+from emperor._validation import ValidatorBase
+from emperor.attention._grouping import AttentionGroupingValidator
+from emperor.attention._memory.validation import AttentionSourceMemoryValidator
+from emperor.attention._shapes import AttentionValidatorBase
 
 if TYPE_CHECKING:
+    from torch import Tensor
+
     from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import (
-        AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
 
 
-class AttentionValidatorBase:
-    @staticmethod
-    def validate_attention_mask_preparation_runtime_layout(
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> None:
-        if runtime_layout is None:
-            raise RuntimeError(
-                "Attention mask preparation requires resolved runtime layout."
-            )
-
-    @staticmethod
-    def validate_output_layout_restoration_runtime_layout(
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> None:
-        if runtime_layout is None:
-            raise RuntimeError(
-                "Output layout restoration requires resolved attention runtime layout."
-            )
-
-    @staticmethod
-    def validate_standard_relative_position_query_shape(
-        query: Tensor,
-        num_heads: int,
-    ) -> None:
-        if query.dim() not in (3, 4):
-            raise RuntimeError(
-                f"relative-position query must be rank 3 or 4, got rank {query.dim()}."
-            )
-        if query.dim() == 4 and query.size(1) != num_heads:
-            raise RuntimeError(
-                "relative-position rank-4 query head dimension must equal "
-                f"num_heads ({num_heads}), got {query.size(1)}."
-            )
-
-    @staticmethod
-    def validate_attention_mask_merging_runtime_layout(
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> None:
-        if runtime_layout is None:
-            raise RuntimeError(
-                "Attention mask merging requires resolved runtime layout."
-            )
-
-    @staticmethod
-    def validate_relative_position_query_branch_count(
-        branch_count: int,
-        expected_branch_count: int,
-    ) -> None:
-        if branch_count != expected_branch_count:
-            raise RuntimeError(
-                "relative-position rank-3 query leading dimension must equal "
-                "batch_size * num_heads "
-                f"({expected_branch_count}), got {branch_count}."
-            )
-
-    @staticmethod
-    def validate_head_divisibility(model: "MultiHeadAttentionAbstract") -> None:
-        if model.embedding_dim % model.num_heads != 0:
-            raise ValueError(
-                f"embedding_dim ({model.embedding_dim}) must be perfectly divisible "
-                f"by num_heads ({model.num_heads})."
-            )
-        if (
-            model.query_key_projection_dim
-            and model.query_key_projection_dim % model.num_heads != 0
-        ):
-            raise ValueError(
-                f"query_key_projection_dim ({model.query_key_projection_dim}) must be "
-                f"perfectly divisible by num_heads ({model.num_heads})."
-            )
-        if (
-            model.value_projection_dim
-            and model.value_projection_dim % model.num_heads != 0
-        ):
-            raise ValueError(
-                f"value_projection_dim ({model.value_projection_dim}) must be "
-                f"perfectly divisible by num_heads ({model.num_heads})."
-            )
-
-    @staticmethod
-    def validate_attention_weights_returned_for_self_attention_only(
-        model: "MultiHeadAttentionAbstract",
-    ) -> None:
-        if model.return_attention_weights_flag:
-            raise RuntimeError(
-                "attention_weights can be returned only when self attention is "
-                "computed; ensure the query, key, and value tensors are the same "
-                "tensor."
-            )
-
-    @staticmethod
-    def validate_input_shapes(
-        query: Tensor,
-        key: Tensor,
-        value: Tensor,
-        key_padding_mask: Tensor | None = None,
-        attention_mask: Tensor | None = None,
-    ) -> None:
-        if query.dim() not in (2, 3):
-            raise RuntimeError(
-                f"Query should be an unbatched 2D or batched 3D tensor but received "
-                f"a {query.dim()}-D tensor."
-            )
-        batched = query.dim() == 3
-        expected_dims = 3 if batched else 2
-        if key.dim() != expected_dims or value.dim() != expected_dims:
-            raise RuntimeError(
-                f"For a {'batched (3-D)' if batched else 'unbatched (2-D)'} query, "
-                f"expected key and value to be {expected_dims}-D but found "
-                f"{key.dim()}-D and {value.dim()}-D tensors respectively."
-            )
-        if key_padding_mask is not None:
-            expected_mask_dim = 2 if batched else 1
-            if key_padding_mask.dim() != expected_mask_dim:
-                raise RuntimeError(
-                    f"For a {'batched (3-D)' if batched else 'unbatched (2-D)'} query, "
-                    "expected key_padding_mask to be None or "
-                    f"{expected_mask_dim}-D but "
-                    f"found a {key_padding_mask.dim()}-D tensor instead."
-                )
-        if attention_mask is not None and attention_mask.dim() not in (2, 3):
-            raise RuntimeError(
-                f"Expected attention_mask to be None, 2-D, or 3-D but found a "
-                f"{attention_mask.dim()}-D tensor instead."
-            )
-
-    @staticmethod
-    def validate_key_value_projection_shapes(key: Tensor, value: Tensor) -> None:
-        if key.shape[:-1] != value.shape[:-1]:
-            raise RuntimeError(
-                f"key shape {tuple(key.shape)} does not match value shape "
-                f"{tuple(value.shape)} on the sequence and batch dimensions."
-            )
-
-    @staticmethod
-    def validate_attention_ready_projection_branch_count(
-        branch_count: int,
-        expected_branch_count: int,
-    ) -> None:
-        if branch_count != expected_branch_count:
-            raise RuntimeError(
-                "Attention-ready key/value projections must have a leading "
-                "dimension equal to batch_size * num_heads "
-                f"({expected_branch_count}), got {branch_count}."
-            )
-
-    @classmethod
-    def validate_static_projection_shapes(
-        cls,
-        model: "MultiHeadAttentionAbstract",
-        static_keys: Tensor | None = None,
-        static_values: Tensor | None = None,
-        runtime_layout: "AttentionRuntimeLayout | None" = None,
-    ) -> None:
-        cls._validate_static_projection_shape(
-            model, static_keys, "static_keys", runtime_layout
-        )
-        cls._validate_static_projection_shape(
-            model, static_values, "static_values", runtime_layout
-        )
-
-    @staticmethod
-    def _validate_static_projection_shape(
-        model: "MultiHeadAttentionAbstract",
-        static_tensor: Tensor | None,
-        tensor_name: str,
-        runtime_layout: "AttentionRuntimeLayout | None" = None,
-    ) -> None:
-        if static_tensor is None:
-            return
-        if static_tensor.dim() != 3:
-            raise RuntimeError(
-                f"{tensor_name} must be rank 3 with shape "
-                "[batch * heads, source, head_width], got "
-                f"rank {static_tensor.dim()}."
-            )
-        batch_size = (
-            runtime_layout.batch_size
-            if runtime_layout is not None
-            else model.batch_size
-        )
-        expected_first_dim = batch_size * model.num_heads
-        if static_tensor.size(0) != expected_first_dim:
-            raise RuntimeError(
-                f"expecting {tensor_name}.size(0) of {expected_first_dim}, but got "
-                f"{static_tensor.size(0)}."
-            )
-        projection_dim = (
-            model.value_projection_dim
-            if tensor_name == "static_values"
-            else model.query_key_projection_dim
-        )
-        expected_head_dim = (projection_dim or model.embedding_dim) // model.num_heads
-        if static_tensor.size(2) != expected_head_dim:
-            raise RuntimeError(
-                f"expecting {tensor_name}.size(2) of {expected_head_dim}, but got "
-                f"{static_tensor.size(2)}."
-            )
-
-    @classmethod
-    def validate_mask_shapes(
-        cls,
-        key_padding_mask: Tensor | None,
-        attention_mask: Tensor | None,
-        *,
-        expected_key_padding_shape: tuple[int, int],
-        expected_attention_sequence_shape: tuple[int, int],
-        standard_branch_count: int,
-    ) -> None:
-        cls.validate_key_padding_mask_shape(
-            key_padding_mask,
-            expected_key_padding_shape,
-        )
-        if attention_mask is None:
-            return
-        cls.validate_attention_mask_rank(attention_mask)
-        cls.validate_attention_mask_sequence_shape(
-            attention_mask,
-            expected_attention_sequence_shape,
-        )
-        cls.validate_attention_mask_leading_dimension(
-            attention_mask,
-            standard_branch_count,
-        )
-
-    @staticmethod
-    def validate_key_padding_mask_shape(
-        key_padding_mask: Tensor | None,
-        expected_shape: tuple[int, int],
-    ) -> None:
-        if key_padding_mask is None:
-            return
-        if tuple(key_padding_mask.shape) != expected_shape:
-            raise RuntimeError(
-                f"key_padding_mask must have shape {expected_shape}, got "
-                f"{tuple(key_padding_mask.shape)}."
-            )
-
-    @staticmethod
-    def validate_attention_mask_rank(
-        attention_mask: Tensor,
-    ) -> None:
-        if attention_mask.dim() in (2, 3):
-            return
-        raise RuntimeError(
-            f"attention_mask must be 2-D or 3-D, got {attention_mask.dim()}-D."
-        )
-
-    @staticmethod
-    def validate_attention_mask_sequence_shape(
-        attention_mask: Tensor,
-        expected_shape: tuple[int, int],
-    ) -> None:
-        if tuple(attention_mask.shape[-2:]) != expected_shape:
-            raise RuntimeError(
-                "attention_mask must have target/source dimensions "
-                f"{expected_shape}, got {tuple(attention_mask.shape[-2:])}."
-            )
-
-    @staticmethod
-    def validate_attention_mask_leading_dimension(
-        attention_mask: Tensor,
-        standard_branch_count: int,
-    ) -> None:
-        if attention_mask.dim() != 3:
-            return
-        leading_dimension = attention_mask.size(0)
-        allowed_dimensions = (1, standard_branch_count)
-        if leading_dimension in allowed_dimensions:
-            return
-        raise RuntimeError(
-            "3-D attention_mask leading dimension must be 1 or "
-            f"batch_size * num_heads ({standard_branch_count}), got "
-            f"{leading_dimension}."
-        )
-
-    @staticmethod
-    def validate_mask_is_float_or_bool(mask: Tensor, mask_name: str) -> None:
-        is_float = torch.is_floating_point(mask)
-        is_bool = mask.dtype == torch.bool
-        if not is_float and not is_bool:
-            raise RuntimeError(
-                f"Only bool and floating types of {mask_name} are supported."
-            )
-
-    @staticmethod
-    def validate_mask_dtype_matches(
-        mask: Tensor,
-        mask_name: str,
-        other_type,
-        other_name: str,
-        check_other: bool = True,
-    ) -> None:
-        if check_other and other_type is not None and mask.dtype != other_type:
-            raise RuntimeError(
-                f"Support for mismatched {mask_name} and {other_name} is deprecated. "
-                "Use the same type for both instead."
-            )
-
-    @staticmethod
-    def validate_attention_mask_for_required_causal_mask(
-        attention_mask: Tensor | None,
-        causal_attention_mask_flag: bool,
-    ) -> None:
-        if causal_attention_mask_flag and attention_mask is None:
-            raise RuntimeError(
-                "Causal attention requires a prepared attention_mask. The attention "
-                "masking module generates this mask from the runtime query and key "
-                "lengths before validation."
-            )
-
-
-class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
+class MultiHeadAttentionValidator(
+    AttentionValidatorBase, AttentionGroupingValidator, ValidatorBase
+):
+    MEMORY_VALIDATOR = AttentionSourceMemoryValidator
     OPTIONAL_FIELDS = {
         "relative_positional_embedding_config",
         "batch_first_flag",
         "source_memory_flag",
         "source_memory_config",
     }
+
+    @staticmethod
+    def validate_overrides(config: object, overrides: object) -> None:
+        from emperor.attention._config import MultiHeadAttentionConfig
+
+        if overrides is not None and type(overrides) not in (
+            type(config),
+            MultiHeadAttentionConfig,
+        ):
+            raise TypeError(
+                f"Attention overrides must be {type(config).__name__} or "
+                f"MultiHeadAttentionConfig, received {type(overrides).__name__}."
+            )
 
     @classmethod
     def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
@@ -352,6 +55,7 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
         cls.validate_target_dtype(model.target_dtype)
         cls.validate_nested_configurations(model.cfg)
         cls.validate_relative_configuration(model)
+        cls.validate_source_memory(model)
         cls.validate_dimensions(
             batch_size=model.batch_size,
             num_heads=model.num_heads,
@@ -361,85 +65,28 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
         )
         cls.validate_head_divisibility(model)
         cls.validate_grouping_configuration(model)
-
-    @staticmethod
-    def grouping_child_boundaries(config):
-        return {"projection_model_config": "branch"}
-
-    @staticmethod
-    def grouping_configuration_roots(model):
-        return (
-            (
-                f"{type(model.cfg).__name__}.projection_model_config",
-                model.cfg.projection_model_config,
-            ),
+        cls.validate_projection_stack(
+            model.cfg.projection_model_config,
+            model.embedding_dim,
+            model.query_key_projection_dim or model.embedding_dim,
         )
 
-    @classmethod
-    def validate_grouping_configuration(cls, model) -> None:
-        for root, config in cls.grouping_configuration_roots(model):
-            for visit in _adaptive_grouping_visits(config, root=root):
-                augmentation, path = visit.config, visit.path
-                grouping = augmentation.grouping_config
-                if visit.expert_path is not None:
-                    augmentation.registry_owner().VALIDATOR.validate_grouping_expert_input(
-                        augmentation, path=path
-                    )
-                else:
-                    if grouping.scope.name != "SEQUENCE":
-                        raise ValueError(
-                            f"{path} requires SEQUENCE grouping for token attention; ROWS mixes samples."
-                        )
-                    if grouping.input_order.name != "SEQUENCE_FIRST":
-                        raise ValueError(
-                            f"{path} input_order must be SEQUENCE_FIRST for attention projections."
-                        )
-                if model.causal_attention_mask_flag:
-                    raise ValueError(
-                        f"Adaptive grouping context sharing is restricted by causal attention at {path}."
-                    )
-        _validate_grouped_row_preservation(model.cfg, root=type(model.cfg).__name__)
+    @staticmethod
+    def validate_projection_stack(
+        template: object, input_dim: int, output_dim: int
+    ) -> None:
+        """Check stack settings with resolved dimensions before allocating any children."""
+        from emperor.layers import LayerStack, LayerStackConfig
 
-    @classmethod
-    def validate_grouping_forward_inputs(cls, model, attention_inputs) -> None:
-        roots = cls.grouping_configuration_roots(model)
-        grouped = tuple(
-            item
-            for root, config in roots
-            for item in _adaptive_grouping_configs(config, root=root)
-        )
-        if not grouped:
-            return
-        if (
-            attention_inputs.query is not attention_inputs.key
-            or attention_inputs.key is not attention_inputs.value
-            or attention_inputs.static_key is not None
-            or attention_inputs.static_value is not None
-            or attention_inputs.attention_mask is not None
-        ):
-            raise ValueError(
-                "Adaptive grouping context sharing is restricted for cross/static or explicitly masked attention."
-            )
-        mask = attention_inputs.key_padding_mask
-        if (
-            mask is not None
-            and (mask if mask.dtype == torch.bool else mask.isneginf()).any()
-            and not cls.supports_grouped_padding(model)
-        ):
-            raise ValueError(
-                "Adaptive grouping requires all-valid inputs; key_padding_mask excludes positions."
-            )
-        for root, config in roots:
-            _validate_adaptive_sequence_input(
-                config,
-                root=root,
-                sequence_length=attention_inputs.runtime_layout.target_sequence_length,
-                input_order="SEQUENCE_FIRST",
-            )
+        if isinstance(template, LayerStackConfig):
+            stack = replace(template, input_dim=input_dim, output_dim=output_dim)
+            owner = cast(type[LayerStack], stack.registry_owner())
+            owner.VALIDATOR.validate_config(stack)
 
     @staticmethod
-    def supports_grouped_padding(model) -> bool:
-        return False
+    def validate_optional_flag(name: str, value: object) -> None:
+        if value is not None and not isinstance(value, bool):
+            raise TypeError(f"{name} must be a bool when supplied.")
 
     @staticmethod
     def validate_batch_first_flag(batch_first_flag: bool | None) -> None:
@@ -486,7 +133,7 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
             )
 
     @staticmethod
-    def validate_target_dtype(target_dtype: torch.dtype) -> None:
+    def validate_target_dtype(target_dtype: object) -> None:
         if not isinstance(target_dtype, torch.dtype):
             raise TypeError(
                 "target_dtype must be a torch dtype, received "
@@ -497,15 +144,16 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
                 f"target_dtype must be a floating torch dtype, received {target_dtype}."
             )
 
-    @staticmethod
-    def validate_nested_configurations(cfg) -> None:
+    @classmethod
+    def validate_nested_configurations(cls, cfg: "MultiHeadAttentionConfig") -> None:
         from emperor.embedding.relative import (
             RelativePositionalEmbeddingConfig,
         )
         from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 
-        if not isinstance(
-            cfg.projection_model_config,
+        projection = cast(object, cfg.projection_model_config)
+        if projection is not None and not isinstance(
+            projection,
             (LayerStackConfig, RecurrentCompositionConfig),
         ):
             raise TypeError(
@@ -513,7 +161,7 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
                 "RecurrentCompositionConfig, received "
                 f"{type(cfg.projection_model_config).__name__}."
             )
-        relative_config = cfg.relative_positional_embedding_config
+        relative_config = cast(object, cfg.relative_positional_embedding_config)
         if relative_config is not None and not isinstance(
             relative_config,
             RelativePositionalEmbeddingConfig,
@@ -523,6 +171,22 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
                 "RelativePositionalEmbeddingConfig or None, received "
                 f"{type(relative_config).__name__}."
             )
+
+    @classmethod
+    def validate_source_memory(cls, model: "MultiHeadAttentionAbstract") -> None:
+        enabled = model.cfg.source_memory_flag
+        config = model.cfg.source_memory_config
+        cls.validate_optional_flag("source_memory_flag", enabled)
+        if not enabled:
+            if config is not None:
+                cls.MEMORY_VALIDATOR.validate_config_type(config)
+            return
+        cls.MEMORY_VALIDATOR.validate_projection_widths(
+            model.embedding_dim,
+            model.query_key_projection_dim or model.embedding_dim,
+            model.value_projection_dim or model.embedding_dim,
+        )
+        cls.MEMORY_VALIDATOR.validate_source_memory_config(config)
 
     @staticmethod
     def validate_relative_configuration(
@@ -543,6 +207,16 @@ class MultiHeadAttentionValidator(AttentionValidatorBase, ValidatorBase):
                 "query/key projection width, got "
                 f"{relative_config.embedding_dim} and {effective_qk_width}."
             )
+
+    @classmethod
+    def validate_projection_inputs(
+        cls,
+        model: "MultiHeadAttentionAbstract",
+        attention_inputs: "MultiHeadAttentionInputs",
+        *,
+        token_mask: "Tensor | None",
+    ) -> None:
+        cls.validate_grouping_forward_inputs(model, attention_inputs)
 
     @classmethod
     def validate_forward_inputs(

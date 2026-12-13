@@ -11,8 +11,8 @@ import torch.nn as nn
 import models.gpt.expert_linear_adaptive.config as config
 import models.gpt.expert_linear_adaptive.dataset_options as dataset_options
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -25,7 +25,10 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.datasets.text.language_modeling import WikiText103Hierarchical
 from emperor.experiments.language_model import LanguageModelExperiment
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.halting import StickBreakingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -61,9 +64,9 @@ from tests.model_packages.training_test_utils import (
     tiny_cpu_trainer,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 _TRANSFORMER_DECODER_LAYER_TYPE = TransformerDecoderLayerConfig().registry_owner()
 
@@ -389,7 +392,7 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
             {type(module).__name__ for module in model.modules()},
         )
         self.assertIn(
-            "MixtureOfExperts",
+            _MIXTURE_OF_EXPERTS_LAYER_TYPE.__name__,
             {type(module).__name__ for module in model.modules()},
         )
         decoder_layers = [
@@ -693,7 +696,7 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
         attention = self._decoder_layer_config(cfg).self_attention_config
         expert_stack = attention.experts_config.expert_model_config
         expert_layer = expert_stack.layer_config.layer_model_config
-        self.assertIsInstance(attention, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention, SparseTopKAttentionConfig)
         self.assertIsInstance(expert_layer, AdaptiveLinearLayerConfig)
 
     def test_ff_controls_apply_to_outer_slot_and_preserve_adaptive_experts(self):
@@ -765,7 +768,7 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
         attention = next(
             module
             for module in model.modules()
-            if isinstance(module, _MIXTURE_ATTENTION_TYPE)
+            if isinstance(module, _SPARSE_ATTENTION_TYPE)
         )
         self.assertFalse(attention.cfg.use_kv_expert_models_flag)
         for role, projection_model in {
@@ -799,7 +802,7 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
                 logits, auxiliary_loss = model(self._input_ids(cfg))
                 modules = tuple(model.modules())
                 self.assertTrue(
-                    any(isinstance(m, _MIXTURE_ATTENTION_TYPE) for m in modules)
+                    any(isinstance(m, _SPARSE_ATTENTION_TYPE) for m in modules)
                 )
                 self.assertTrue(
                     any(isinstance(m, _MIXTURE_OF_EXPERTS_TYPE) for m in modules)
@@ -834,7 +837,7 @@ class TestGptExpertLinearAdaptiveModel(unittest.TestCase):
                 model = Model(cfg)
                 logits, auxiliary_loss = model(self._input_ids(cfg))
                 attention = next(
-                    m for m in model.modules() if isinstance(m, _MIXTURE_ATTENTION_TYPE)
+                    m for m in model.modules() if isinstance(m, _SPARSE_ATTENTION_TYPE)
                 )
                 self.assertEqual(
                     attention.cfg.use_kv_expert_models_flag,

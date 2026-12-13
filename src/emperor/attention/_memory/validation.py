@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -49,7 +49,7 @@ class AttentionSourceMemoryValidator:
         )
 
         cls.validate_config_type(config)
-        grouping_config = config.grouping_config
+        grouping_config = cast("AttentionSourceMemoryConfig", config).grouping_config
         if not isinstance(grouping_config, GroupingConfig):
             raise TypeError("Attention memory requires a concrete grouping_config.")
         if grouping_config.group_count is not None:
@@ -73,6 +73,9 @@ class AttentionSourceMemoryValidator:
     @classmethod
     def validate_source_memory_config(cls, config: object) -> None:
         cls.validate_context_config(config)
+        generator = cast("AttentionSourceMemoryConfig", config).model_config
+        if generator is not None:
+            cls.validate_generator_config(generator)
 
     @staticmethod
     def validate_context_model(config: "ConfigBase | None") -> None:
@@ -145,7 +148,7 @@ class AttentionSourceMemoryValidator:
 
     @staticmethod
     def validate_projected_output(
-        memory: Tensor, key_projection: Tensor, *, memory_length: int
+        memory: object, key_projection: Tensor, *, memory_length: int
     ) -> None:
         expected = (memory_length, *key_projection.shape[1:])
         if not isinstance(memory, Tensor) or tuple(memory.shape) != expected:

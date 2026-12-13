@@ -13,7 +13,7 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankDynamicWeightConfig,
     MultiplicativeDynamicBiasConfig,
 )
-from emperor.experts import MixtureOfExpertsConfig
+from emperor.experts import SoftMixtureOfExpertsConfig, SparseTopKMixtureOfExpertsConfig
 from emperor.layers import (
     ActivationOptions,
     LayerState,
@@ -605,21 +605,24 @@ def test_clustered_vit_compression_inherits_low_rank_expert_settings(soft_moe):
         recurrent_flag=True,
         recurrent_compression_slots=2,
         cluster_x_axis_total_neurons=1,
-        soft_moe_flag=soft_moe,
+        expert_option=SoftMixtureOfExpertsConfig
+        if soft_moe
+        else SparseTopKMixtureOfExpertsConfig,
     )
     recurrent = classifier.transformer.cluster["neuron_1_1_1"].nucleus.model
     scorer = recurrent.step.compressor.scorer
     assert (scorer.input_dim, scorer.output_dim) == (32, 2)
     assert isinstance(scorer.weight_config, LowRankDynamicWeightConfig)
-    mixture_type = MixtureOfExpertsConfig().registry_owner()
+    soft_type = SoftMixtureOfExpertsConfig().registry_owner()
+    mixture_type = (SparseTopKMixtureOfExpertsConfig().registry_owner(), soft_type)
     mixtures = [
         module for module in recurrent.modules() if isinstance(module, mixture_type)
     ]
-    assert mixtures and any(mix.soft_router is not None for mix in mixtures) == soft_moe
+    assert mixtures and any(isinstance(mix, soft_type) for mix in mixtures) == soft_moe
     for mixture in mixtures:
         expert = mixture.expert_modules[0].layers[0].model
         layers = [expert]
-        if mixture.soft_router is not None:
+        if isinstance(mixture, soft_type):
             layers.extend(
                 layer.model for layer in mixture.soft_router.router.model.layers
             )

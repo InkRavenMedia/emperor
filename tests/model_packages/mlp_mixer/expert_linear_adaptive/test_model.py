@@ -11,7 +11,11 @@ from emperor.augmentations.adaptive_parameters import (
     PerAxisScoreMaskConfig,
     StandardDynamicDiagonalConfig,
 )
-from emperor.experts import MixtureOfExpertsModelConfig, RoutingInitializationMode
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.linears import LinearLayerConfig
 from models.mlp_mixer.expert_linear_adaptive._adaptive_linear_template import (
     AdaptiveLinearLayerTemplateConfig,
@@ -24,6 +28,8 @@ from models.mlp_mixer.expert_linear_adaptive.presets import ExperimentPreset
 from models.mlp_mixer.expert_linear_adaptive.runtime_defaults import runtime_from_flat
 from models.mlp_mixer.expert_linear_adaptive.runtime_options import RuntimeOptions
 from support.mlp_mixer_package import MlpMixerPackageContractMixin
+
+_SPARSE_EXPERTS = SparseTopKMixtureOfExpertsConfig().registry_owner()
 
 
 class MlpMixerExpertLinearAdaptivePackageTests(
@@ -71,12 +77,10 @@ class MlpMixerExpertLinearAdaptivePackageTests(
 
         model = Model(config)
         mixtures = [
-            module
-            for module in model.modules()
-            if type(module).__name__ == "MixtureOfExperts"
+            module for module in model.modules() if isinstance(module, _SPARSE_EXPERTS)
         ]
         self.assertEqual(len(mixtures), 4)
-        self.assertTrue(all(mixture.capacity_factor == 0.5 for mixture in mixtures))
+        self.assertTrue(all(mixture.cfg.capacity_factor == 0.5 for mixture in mixtures))
         self.assertTrue(
             all(mixture.compute_expert_mixture_flag for mixture in mixtures)
         )
@@ -107,7 +111,7 @@ class MlpMixerExpertLinearAdaptivePackageTests(
         shared_mixtures = [
             module
             for module in shared_model.modules()
-            if type(module).__name__ == "MixtureOfExperts"
+            if isinstance(module, _SPARSE_EXPERTS)
         ]
         self.assertEqual(len(shared_mixture_models), 2)
         self.assertTrue(
@@ -143,7 +147,9 @@ class MlpMixerExpertLinearAdaptivePackageTests(
         adaptive_linear = token_mixture.stack_config.layer_config.layer_model_config.expert_model_config.layer_config.layer_model_config
         augmentation = adaptive_linear.adaptive_augmentation_config
 
-        self.assertIsInstance(augmentation.weight_config, OuterProductDynamicWeightConfig)
+        self.assertIsInstance(
+            augmentation.weight_config, OuterProductDynamicWeightConfig
+        )
         self.assertIsInstance(augmentation.bias_config, AdditiveDynamicBiasConfig)
         self.assertIsInstance(
             augmentation.diagonal_config,

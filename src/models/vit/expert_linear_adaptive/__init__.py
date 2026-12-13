@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from emperor.attention import SelfAttentionConfig
 from emperor.experiments import ExperimentTask
 from model_runtime.packages import (
     InspectionConstructionLimits,
@@ -41,7 +42,7 @@ class _ModelPackageAdapter(ModelPackageAdapter):
 
 
 _INSPECTION_LIMITS = InspectionConstructionLimits(
-    matrix_bank_estimate_when_false="ATTENTION_HEAD_EXPERTS_FLAG",
+    matrix_bank_estimate_when=("ATTENTION_OPTION", SelfAttentionConfig),
     field_product_limits=cluster_field_product_limits(enabled_when="CLUSTER_FLAG"),
 )
 

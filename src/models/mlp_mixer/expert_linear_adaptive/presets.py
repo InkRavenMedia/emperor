@@ -5,6 +5,7 @@ from typing import Unpack
 import models.mlp_mixer.expert_linear_adaptive.config as config
 from emperor.config import BaseOptions
 from emperor.experiments import ExperimentTask
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.layers import LayerNormPositionOptions
 from model_runtime.packages import (
     ImageClassifierPresetsBase,
@@ -125,7 +126,7 @@ class ExperimentPresets(ImageClassifierPresetsBase):
                 **dataset_config,
                 "hierarchical_masked_word_flag": True,
                 "sequence_length": dataset.sequence_length,
-                "token_mixer_soft_moe_flag": True,
+                "token_mixer_expert_option": SoftMixtureOfExpertsConfig,
             }
         return {
             **dataset_config,

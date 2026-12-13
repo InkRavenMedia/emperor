@@ -1,13 +1,13 @@
-"""Causal Soft MoE attention in both expert GPT model packages."""
+"""Causal attention in both expert GPT model packages."""
 
 import copy
 
 import pytest
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
 from emperor.augmentations.adaptive_parameters import AdditiveDynamicBiasConfig
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.experts._routing.soft import SoftMoERouter
 from emperor.sampler import RouterConfig
 from models.catalog import model_package
@@ -21,7 +21,7 @@ def configuration(package_name, *, soft_attention=True, **overrides):
     attention_routing = None
     if soft_attention:
         scoring_stack = scoring_config(layers=3)
-        attention_routing = SoftMoEConfig(
+        attention_routing = SoftMixtureOfExpertsConfig(
             num_experts=2,
             slots_per_expert=2,
             router_config=RouterConfig(
@@ -44,6 +44,9 @@ def configuration(package_name, *, soft_attention=True, **overrides):
         expert_stack_hidden_dim=8,
         router_stack_hidden_dim=8,
         ff_stack_hidden_dim=8,
+        attention_option=SoftMixtureAttentionConfig
+        if soft_attention
+        else SparseTopKAttentionConfig,
         attention_soft_moe_config=attention_routing,
     )
     if "adaptive" in package_name:
@@ -63,10 +66,13 @@ def test_gpt_attention_option_is_opt_in_and_preserves_sparse_feed_forward(
     package = model_package(package_name)
     model_config = configuration(package_name, soft_attention=soft_attention)
     model = package.build_model(model_config).eval()
+    selected = (
+        SoftMixtureAttentionConfig if soft_attention else SparseTopKAttentionConfig
+    )
     attention_modules = [
         module
         for module in model.modules()
-        if isinstance(module, MixtureOfAttentionHeadsConfig().registry_owner())
+        if isinstance(module, selected().registry_owner())
     ]
     assert len(attention_modules) == 2
     for attention in attention_modules:
@@ -93,6 +99,67 @@ def test_gpt_attention_option_is_opt_in_and_preserves_sparse_feed_forward(
 
 
 @pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_gpt_sparse_attention_rejects_capacity_limits(package_name, expert_kv):
+    with pytest.raises(ValueError, match="capacity_factor"):
+        config = configuration(
+            package_name,
+            soft_attention=False,
+            capacity_factor=0.5,
+            feed_forward_capacity_factor=0.0,
+            expert_attention_use_kv_expert_models_flag=expert_kv,
+        )
+        model_package(package_name).build_model(config)
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_gpt_sparse_attention_is_causal_with_both_projection_modes(
+    package_name, expert_kv
+):
+    torch.manual_seed(83)
+    config = configuration(
+        package_name,
+        soft_attention=False,
+        feed_forward_capacity_factor=0.5,
+        expert_attention_use_kv_expert_models_flag=expert_kv,
+    )
+    decoder = config.experiment_config.decoder_config.layer_config.layer_model_config
+    feed_forward = decoder.feed_forward_config.stack_config
+    feed_forward_experts = feed_forward.stack_config.layer_config.layer_model_config
+    assert feed_forward_experts.capacity_factor == 0.5
+    assert decoder.self_attention_config.experts_config.capacity_factor == 0.0
+    model = model_package(package_name).build_model(config).eval()
+    sparse_attention = SparseTopKAttentionConfig().registry_owner()
+    layer = next(
+        layer for layer in model.modules() if isinstance(layer, sparse_attention)
+    )
+    assert layer.cfg.use_kv_expert_models_flag is expert_kv
+    assert (layer.cfg.projection_model_config is None) is expert_kv
+    hidden = torch.randn(2, 6, 8)
+    changed = hidden.clone()
+    changed[:, 3:] *= -1
+    prefix = hidden[:, :3]
+    output = layer(hidden, hidden, hidden)[0]
+    changed_output = layer(changed, changed, changed)[0]
+    prefix_output = layer(prefix, prefix, prefix)[0]
+    torch.testing.assert_close(
+        output[:, :3], changed_output[:, :3], atol=2e-5, rtol=2e-5
+    )
+    torch.testing.assert_close(output[:, :3], prefix_output, atol=2e-5, rtol=2e-5)
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+def test_gpt_feed_forward_capacity_only_applies_to_sparse_experts(package_name):
+    with pytest.raises(ValueError, match="feed_forward_capacity_factor"):
+        configuration(
+            package_name,
+            expert_option=SoftMixtureOfExpertsConfig,
+            feed_forward_capacity_factor=1.0,
+        )
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
 def test_gpt_soft_attention_is_causal_and_all_attention_components_receive_gradients(
     package_name,
 ):
@@ -113,7 +180,7 @@ def test_gpt_soft_attention_is_causal_and_all_attention_components_receive_gradi
     total_loss = logits.square().mean() + auxiliary_loss.sum()
     total_loss.backward()
     for attention in model.modules():
-        if not isinstance(attention, MixtureOfAttentionHeadsConfig().registry_owner()):
+        if not isinstance(attention, SoftMixtureAttentionConfig().registry_owner()):
             continue
         for component in (
             attention.projector.soft_router,
@@ -128,7 +195,8 @@ def test_gpt_soft_attention_is_causal_and_all_attention_components_receive_gradi
                 for gradient in gradients
             )
             assert any(gradient.abs().sum() > 0 for gradient in gradients)
-        assert attention.projector.combine_weights is None
+        assert not hasattr(attention.projector, "combine_weights")
+        assert not hasattr(attention.projector, "auxiliary_loss")
 
 
 @pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
@@ -198,17 +266,19 @@ def test_gpt_runtime_defaults_accept_soft_attention_and_reject_expert_keys_value
 ):
     package = model_package(package_name)
     scoring_stack = scoring_config(layers=2)
-    routing = SoftMoEConfig(
+    routing = SoftMixtureOfExpertsConfig(
         num_experts=2,
         slots_per_expert=2,
         router_config=RouterConfig(noisy_topk_flag=False, model_config=scoring_stack),
     )
     assert (
-        package.bind_runtime_defaults({"attention_soft_moe_config": routing})
+        package.bind_runtime_defaults(
+            {
+                "attention_option": SoftMixtureAttentionConfig,
+                "attention_soft_moe_config": routing,
+            }
+        )
         is not None
     )
-    invalid_config = configuration(
-        package_name, expert_attention_use_kv_expert_models_flag=True
-    )
     with pytest.raises(ValueError, match="expert key/value projections"):
-        package.build_model(invalid_config)
+        configuration(package_name, expert_attention_use_kv_expert_models_flag=True)

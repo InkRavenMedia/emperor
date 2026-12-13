@@ -190,11 +190,33 @@ def test_every_shared_gpt_adaptive_control_is_available_in_bert(variant):
     gpt_settings = {
         name
         for name in gpt_types
-        if name.isupper() and not name.startswith(TASK_SPECIFIC_GPT_PREFIXES)
+        if name.isupper()
+        and not name.startswith(TASK_SPECIFIC_GPT_PREFIXES)
+        # Causal GPT keeps attention uncapped when limiting only feed-forward experts.
+        and name != "FEED_FORWARD_CAPACITY_FACTOR"
     }
     assert gpt_settings <= bert_types.keys()
     for name in gpt_settings:
         assert bert_types[name] == gpt_types[name], name
+
+
+def test_sparse_capacity_is_shared_in_bert_and_separable_for_causal_gpt():
+    bert = configuration(
+        "bert/expert_linear_adaptive",
+        hierarchical=False,
+        soft=False,
+        capacity_factor=0.5,
+    )
+    gpt = gpt_configuration("expert_linear_adaptive", feed_forward_capacity_factor=0.5)
+    encoder = bert.experiment_config.encoder_config.layer_config.layer_model_config
+    decoder = gpt.experiment_config.decoder_config.layer_config.layer_model_config
+
+    assert encoder.attention_config.experts_config.capacity_factor == 0.5
+    assert decoder.self_attention_config.experts_config.capacity_factor == 0.0
+    for layer in (encoder, decoder):
+        mixture = layer.feed_forward_config.stack_config
+        experts = mixture.stack_config.layer_config.layer_model_config
+        assert experts.capacity_factor == 0.5
 
 
 @pytest.mark.parametrize("variant", ADAPTIVE_VARIANTS)

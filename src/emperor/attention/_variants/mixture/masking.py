@@ -14,16 +14,16 @@ from emperor.attention._variants.mixture.validation import (
 if TYPE_CHECKING:
     from emperor.attention._runtime import MultiHeadAttentionInputs
     from emperor.attention._variants.mixture.config import (
-        MixtureOfAttentionHeadsConfig,
+        MixtureAttentionConfig,
     )
 
 
 class MixtureOfAttentionHeadsMask(Mask):
     VALIDATOR = MixtureOfAttentionHeadsValidator
 
-    def __init__(self, cfg: "MixtureOfAttentionHeadsConfig"):
+    def __init__(self, cfg: "MixtureAttentionConfig") -> None:
         super().__init__(cfg)
-        self.top_k = self.cfg.experts_config.top_k
+        self.expert_branch_count = cfg.expert_branch_count
 
     def _validate_mask_shapes(
         self,
@@ -33,7 +33,7 @@ class MixtureOfAttentionHeadsMask(Mask):
     ) -> None:
         batch_size = runtime_layout.batch_size
         standard_branch_count = runtime_layout.branch_count(self.num_heads)
-        expert_branch_count = standard_branch_count * self.top_k
+        expert_branch_count = standard_branch_count * self.expert_branch_count
         self.VALIDATOR.validate_mixture_mask_shapes(
             key_padding_mask,
             attention_mask,
@@ -102,56 +102,25 @@ class MixtureOfAttentionHeadsMask(Mask):
                 f"{expected_sequence_shape}, got {tuple(attention_mask.shape[-2:])}."
             )
 
-        branch_count = batch_size * self.top_k * self.num_heads
-        if attention_mask.dim() == 2:
-            return attention_mask.expand(
-                batch_size,
-                self.top_k,
-                self.num_heads,
-                *expected_sequence_shape,
-            ).reshape(
-                branch_count,
-                *expected_sequence_shape,
-            )
-
-        if attention_mask.dim() != 3:
-            raise RuntimeError(
-                "attention_mask must be 2-D or 3-D for mixture of attention "
-                f"heads, got {attention_mask.dim()}-D."
-            )
-
-        standard_branch_count = batch_size * self.num_heads
-        leading_dimension = attention_mask.size(0)
-        if leading_dimension == 1:
-            return attention_mask.expand(branch_count, -1, -1).reshape(
-                branch_count, *expected_sequence_shape
-            )
-        if leading_dimension == branch_count:
-            return attention_mask.reshape(branch_count, *expected_sequence_shape)
-        if leading_dimension == standard_branch_count:
-            return (
-                attention_mask.view(
-                    batch_size,
-                    self.num_heads,
-                    *expected_sequence_shape,
-                )
-                .unsqueeze(1)
-                .expand(
-                    -1,
-                    self.top_k,
-                    -1,
-                    -1,
-                    -1,
-                )
-                .reshape(branch_count, *expected_sequence_shape)
-            )
-
-        raise RuntimeError(
-            "3-D attention_mask leading dimension must be batch_size * num_heads "
-            "or batch_size * top_k * num_heads "
-            f"({standard_branch_count} or {branch_count}), got "
-            f"{leading_dimension}."
+        standard_branches = batch_size * self.num_heads
+        expert_branches = standard_branches * self.expert_branch_count
+        self.VALIDATOR.validate_mixture_attention_mask_rank(attention_mask)
+        self.VALIDATOR.validate_mixture_attention_mask_leading_dimension(
+            attention_mask, standard_branches, expert_branches
         )
+        if attention_mask.ndim == 2 or attention_mask.size(0) == 1:
+            return attention_mask.expand(expert_branches, -1, -1)
+        if attention_mask.size(0) == expert_branches:
+            return attention_mask
+
+        # Every selected branch of a sample uses the same per-head mask.
+        per_head = attention_mask.reshape(
+            batch_size, self.num_heads, *expected_sequence_shape
+        )
+        per_expert = per_head.unsqueeze(1).expand(
+            -1, self.expert_branch_count, -1, -1, -1
+        )
+        return per_expert.reshape(expert_branches, *expected_sequence_shape)
 
     def __normalize_key_padding_mask(
         self,
@@ -169,8 +138,8 @@ class MixtureOfAttentionHeadsMask(Mask):
                 f"{tuple(key_padding_mask.shape)}."
             )
 
-        branch_count = batch_size * self.top_k * self.num_heads
+        branch_count = batch_size * self.expert_branch_count * self.num_heads
         return key_padding_mask.repeat_interleave(
-            self.top_k * self.num_heads,
+            self.expert_branch_count * self.num_heads,
             dim=0,
         ).reshape(branch_count, 1, source_sequence_length)

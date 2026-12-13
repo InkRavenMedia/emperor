@@ -1,20 +1,26 @@
+from typing import TYPE_CHECKING, cast
+
 from torch import Tensor
 
+from emperor.experts._config import SoftMixtureOfExpertsConfig
 from emperor.experts._state import MixtureOfExpertsLayerState
 from emperor.experts._validation.layer import MixtureOfExpertsLayerValidator
-from emperor.layers import Layer
+from emperor.layers import Layer, LayerState
+
+if TYPE_CHECKING:
+    from emperor.experts._variants.soft import SoftMixtureOfExperts
 
 
 class MixtureOfExpertsLayer(Layer):
     VALIDATOR = MixtureOfExpertsLayerValidator
 
-    def _handle_layer_input(
-        self, state: MixtureOfExpertsLayerState
-    ) -> MixtureOfExpertsLayerState:
-        if self.model.soft_moe_config is None:
+    def _handle_layer_input(self, state: LayerState) -> MixtureOfExpertsLayerState:
+        state = cast(MixtureOfExpertsLayerState, state)
+        if not isinstance(self.layer_model_config, SoftMixtureOfExpertsConfig):
             return state
-        self.model.VALIDATOR.validate_forward_inputs(
-            self.model,
+        model = cast("SoftMixtureOfExperts", self.model)
+        model.VALIDATOR.validate_forward_inputs(
+            model,
             state.hidden,
             state.probabilities,
             state.indices,
@@ -34,8 +40,9 @@ class MixtureOfExpertsLayer(Layer):
 
     def _handle_model_processing(
         self,
-        state: MixtureOfExpertsLayerState,
+        state: LayerState,
     ) -> MixtureOfExpertsLayerState:
+        state = cast(MixtureOfExpertsLayerState, state)
         main_model_input = state.hidden
         routing_options = (
             {"causal_prefix_flag": True} if state.causal_prefix_flag else {}

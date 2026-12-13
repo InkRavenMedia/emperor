@@ -1,19 +1,32 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from torch import Tensor
 
 from emperor._validation import ValidatorBase, _adaptive_grouping_paths
+from emperor.experts._config import (
+    MixtureOfExpertsConfig,
+    MixtureOfExpertsLayerConfig,
+    SoftMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
+)
 from emperor.experts._options import RoutingInitializationMode
 from emperor.experts._validation.soft import SoftMoEValidator
 
 if TYPE_CHECKING:
+    from emperor.experts._base import MixtureOfExperts
     from emperor.experts._model import MixtureOfExpertsModel
+    from emperor.experts._token import TokenMixtureOfExperts
+    from emperor.experts._validation.mixture import MixtureOfExpertsValidator
+    from emperor.layers import LayerStackConfig, LayerState
 
 
 class MixtureOfExpertsModelValidator(ValidatorBase):
     SOFT_MOE_VALIDATOR = SoftMoEValidator
-    OPTIONAL_FIELDS = {"sampler_config"}
 
     @classmethod
-    def validate_soft_forward_inputs(cls, model, state) -> None:
+    def validate_soft_forward_inputs(
+        cls, model: "MixtureOfExpertsModel", state: "LayerState"
+    ) -> None:
         cls.SOFT_MOE_VALIDATOR.validate_inputs(
             state.hidden, model.input_dim, getattr(state, "skip_mask", None)
         )
@@ -26,13 +39,15 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
             )
 
     @staticmethod
-    def validate_grouping_forward_inputs(model, hidden, skip_mask) -> None:
+    def validate_grouping_forward_inputs(
+        model: "MixtureOfExpertsModel", hidden: Tensor, skip_mask: Tensor | None
+    ) -> None:
         if not _adaptive_grouping_paths(model.cfg, root="MixtureOfExpertsModelConfig"):
             return
-        leaf = model.stack_config.layer_config.layer_model_config
-        if leaf.soft_moe_config is not None:
-            return
-        validator = leaf.registry_owner().VALIDATOR
+        owner = cast(
+            "type[TokenMixtureOfExperts]", model.expert_config.registry_owner()
+        )
+        validator = owner.VALIDATOR
         validator.validate_skip_mask(hidden, skip_mask, hidden.size(0))
         validator.validate_grouping_skip_mask(model, skip_mask)
 
@@ -43,18 +58,17 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
         cls.validate_field_types(model.cfg)
         cls.validate_stack_config_type(model)
         cls.validate_stack_configuration(model)
-        cls.validate_dimensions(model)
+        cls.validate_model_dimensions(model)
         cls.validate_stack_boundary_dimensions(model)
-        cls.validate_expert_layer_config_type(model)
-        cls.validate_expert_leaf_config_type(model)
-        cls.validate_expert_leaf_configuration(model)
-        cls.validate_top_k_coherence(model)
-        cls.validate_routing_mode_coherence(model)
-        cls.validate_shared_routing_config_when_shared(model)
-        leaf = model.stack_config.layer_config.layer_model_config
-        if leaf.soft_moe_config is not None:
-            if model.sampler_config is not None:
-                raise ValueError("Soft MoE model requires sampler_config=None.")
+        leaf = cls.validate_expert_template(model.stack_config)
+        cls.validate_expert_leaf_configuration(model.stack_config, leaf)
+        if (
+            isinstance(leaf, TokenMixtureOfExpertsConfig)
+            and leaf.routing_initialization_mode == RoutingInitializationMode.SHARED
+        ):
+            owner = cast("type[TokenMixtureOfExperts]", leaf.registry_owner())
+            owner.VALIDATOR.validate_sampler(leaf, input_dim=model.input_dim)
+        if isinstance(leaf, SoftMixtureOfExpertsConfig):
             cls.SOFT_MOE_VALIDATOR.validate_no_controllers(model.stack_config)
 
     @classmethod
@@ -62,7 +76,7 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
         cls.validate_config_type(model.cfg)
 
     @staticmethod
-    def validate_config_type(cfg) -> None:
+    def validate_config_type(cfg: object) -> None:
         from emperor.experts._config import MixtureOfExpertsModelConfig
 
         if not isinstance(cfg, MixtureOfExpertsModelConfig):
@@ -73,7 +87,7 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
             )
 
     @staticmethod
-    def validate_overrides_type(overrides) -> None:
+    def validate_overrides_type(overrides: object) -> None:
         from emperor.experts._config import MixtureOfExpertsModelConfig
 
         if overrides is not None and not isinstance(
@@ -89,24 +103,23 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
     def validate_stack_config_type(model: "MixtureOfExpertsModel") -> None:
         from emperor.layers import LayerStackConfig
 
-        if not isinstance(model.stack_config, LayerStackConfig):
+        stack_config = cast(object, model.stack_config)
+        if not isinstance(stack_config, LayerStackConfig):
             raise TypeError(
                 "Configuration Error: 'stack_config' must be of type "
                 "LayerStackConfig, received type "
-                f"{type(model.stack_config).__name__}"
+                f"{type(stack_config).__name__}"
             )
 
     @staticmethod
     def validate_stack_configuration(model: "MixtureOfExpertsModel") -> None:
-        from types import SimpleNamespace
-
         from emperor.layers import LayerStack
 
-        LayerStack.VALIDATOR.validate(SimpleNamespace(cfg=model.stack_config))
+        LayerStack.VALIDATOR.validate_config(model.stack_config)
 
     @classmethod
-    def validate_dimensions(cls, model: "MixtureOfExpertsModel") -> None:
-        for name in ("input_dim", "output_dim", "top_k"):
+    def validate_model_dimensions(cls, model: "MixtureOfExpertsModel") -> None:
+        for name in ("input_dim", "output_dim"):
             cls.validate_positive_integer(name, getattr(model, name))
 
     @staticmethod
@@ -131,10 +144,8 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
                 )
 
     @staticmethod
-    def validate_expert_layer_config_type(model: "MixtureOfExpertsModel") -> None:
-        from emperor.experts._config import MixtureOfExpertsLayerConfig
-
-        layer_config = model.stack_config.layer_config
+    def validate_expert_template(stack: "LayerStackConfig") -> MixtureOfExpertsConfig:
+        layer_config = stack.layer_config
         if not isinstance(layer_config, MixtureOfExpertsLayerConfig):
             raise TypeError(
                 "Configuration Error: 'stack_config.layer_config' must be of type "
@@ -142,11 +153,7 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
                 f"{type(layer_config).__name__}"
             )
 
-    @staticmethod
-    def validate_expert_leaf_config_type(model: "MixtureOfExpertsModel") -> None:
-        from emperor.experts._config import MixtureOfExpertsConfig
-
-        leaf_config = model.stack_config.layer_config.layer_model_config
+        leaf_config = layer_config.layer_model_config
         if not isinstance(leaf_config, MixtureOfExpertsConfig):
             raise TypeError(
                 "Configuration Error: "
@@ -155,31 +162,36 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
                 f"{type(leaf_config).__name__}"
             )
 
+        return leaf_config
+
     @classmethod
     def validate_expert_leaf_configuration(
         cls,
-        model: "MixtureOfExpertsModel",
+        stack: "LayerStackConfig",
+        leaf_config: MixtureOfExpertsConfig,
     ) -> None:
-        leaf_config = model.stack_config.layer_config.layer_model_config
-        leaf_owner = leaf_config._registry_owner()
-        for (
-            input_dim,
-            output_dim,
-        ) in cls._resolve_layer_dimensions(model.stack_config):
-            leaf_owner.VALIDATOR.validate_config(
+        leaf_owner = cast("type[MixtureOfExperts]", leaf_config.registry_owner())
+        validator = cast(
+            "type[MixtureOfExpertsValidator[MixtureOfExpertsConfig]]",
+            leaf_owner.VALIDATOR,
+        )
+        for input_dim, output_dim in cls._resolve_layer_dimensions(stack):
+            validator.validate_config(
                 leaf_config,
                 input_dim=input_dim,
                 output_dim=output_dim,
             )
 
     @staticmethod
-    def _resolve_layer_dimensions(stack_config) -> tuple[tuple[int, int], ...]:
+    def _resolve_layer_dimensions(
+        stack_config: "LayerStackConfig",
+    ) -> tuple[tuple[int, int], ...]:
         from emperor.layers import MirroredLayerStackConfig
 
-        input_dim = stack_config.input_dim
-        hidden_dim = stack_config.hidden_dim
-        output_dim = stack_config.output_dim
-        num_layers = stack_config.num_layers
+        input_dim = cast(int, stack_config.input_dim)
+        hidden_dim = cast(int, stack_config.hidden_dim)
+        output_dim = cast(int, stack_config.output_dim)
+        num_layers = cast(int, stack_config.num_layers)
         if isinstance(stack_config, MirroredLayerStackConfig):
             hidden_pairs = ((hidden_dim, hidden_dim),) * (num_layers - 1)
             return (
@@ -200,66 +212,3 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
         output_layer_input_dim = hidden_dim if num_layers > 1 else input_dim
         dimensions.append((output_layer_input_dim, output_dim))
         return tuple(dimensions)
-
-    @staticmethod
-    def validate_top_k_coherence(model: "MixtureOfExpertsModel") -> None:
-        leaf_config = model.stack_config.layer_config.layer_model_config
-        if model.top_k != leaf_config.top_k:
-            raise ValueError(
-                "Configuration Error: model top_k must match the expert leaf top_k, "
-                f"received top_k={model.top_k} and leaf top_k={leaf_config.top_k}"
-            )
-
-    @staticmethod
-    def validate_routing_mode_coherence(model: "MixtureOfExpertsModel") -> None:
-        leaf_config = model.stack_config.layer_config.layer_model_config
-        model_owns_layer_routing = (
-            model.routing_initialization_mode == RoutingInitializationMode.LAYER
-        )
-        leaf_owns_layer_routing = (
-            leaf_config.routing_initialization_mode == RoutingInitializationMode.LAYER
-        )
-        if model_owns_layer_routing != leaf_owns_layer_routing:
-            raise ValueError(
-                "Configuration Error: model routing_initialization_mode must match "
-                "the expert leaf routing_initialization_mode for LAYER ownership, "
-                "received model mode "
-                f"{model.routing_initialization_mode} and leaf mode "
-                f"{leaf_config.routing_initialization_mode}"
-            )
-
-    @staticmethod
-    def validate_shared_routing_config_when_shared(
-        model: "MixtureOfExpertsModel",
-    ) -> None:
-        from emperor.sampler import RouterConfig, SamplerConfig
-
-        if model.routing_initialization_mode != RoutingInitializationMode.SHARED:
-            return
-        if not isinstance(model.sampler_config, SamplerConfig):
-            raise TypeError(
-                "Configuration Error: 'sampler_config' must be of type "
-                "SamplerConfig when 'routing_initialization_mode' is SHARED, "
-                f"received type {type(model.sampler_config).__name__}"
-            )
-        if not isinstance(model.sampler_config.router_config, RouterConfig):
-            raise TypeError(
-                "Configuration Error: 'sampler_config.router_config' must be of "
-                "type RouterConfig when 'routing_initialization_mode' is SHARED, "
-                f"received type {type(model.sampler_config.router_config).__name__}"
-            )
-        if model.top_k != model.sampler_config.top_k:
-            raise ValueError(
-                "Configuration Error: model top_k must match sampler_config.top_k, "
-                f"received top_k={model.top_k} and "
-                f"sampler_config.top_k={model.sampler_config.top_k}"
-            )
-        leaf_config = model.stack_config.layer_config.layer_model_config
-        if leaf_config.num_experts != model.sampler_config.num_experts:
-            raise ValueError(
-                "Configuration Error: expert leaf num_experts must match "
-                "sampler_config.num_experts, received leaf num_experts="
-                f"{leaf_config.num_experts} and sampler_config.num_experts="
-                f"{model.sampler_config.num_experts}"
-            )
-        model.sampler_config.validate_for_router_input_dim(model.input_dim)

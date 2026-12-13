@@ -5,7 +5,8 @@ from torch import Tensor, nn
 
 from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
-from emperor.layers import Layer, LayerState
+from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
+from emperor.layers import Layer, LayerState, RecurrentLayerConfig
 from emperor.nn import Module
 
 
@@ -29,6 +30,16 @@ def build_stage(
     return stage.build(overrides=overrides)
 
 
+def _uses_soft_experts(model: ConfigBase) -> bool:
+    block = model.block_config if isinstance(model, RecurrentLayerConfig) else model
+    if not isinstance(block, MixtureOfExpertsModelConfig):
+        return False
+    stack = block.stack_config
+    if stack is None or stack.layer_config is None:
+        return False
+    return isinstance(stack.layer_config.layer_model_config, SoftMixtureOfExpertsConfig)
+
+
 class ThreeStageFeatures(nn.Module):
     def build_backbone(self, config: ModelConfig) -> None:
         stages = cast(ClassifierStages | None, config.experiment_config)
@@ -44,6 +55,7 @@ class ThreeStageFeatures(nn.Module):
             input_dim=config.input_dim,
             output_dim=config.hidden_dim,
         )
+        self.single_token_sequence = _uses_soft_experts(stages.model_config)
         self.main_model = build_stage(
             stages.model_config,
             input_dim=config.hidden_dim,
@@ -53,9 +65,17 @@ class ThreeStageFeatures(nn.Module):
     def forward(self, X: Tensor) -> LayerState:
         inputs = torch.flatten(X, start_dim=1)
         input_state = Layer.run_model_from_hidden(self.input_model, inputs)
-        main_state = Layer.run_model_from_hidden(self.main_model, input_state.hidden)
+        # Each flat classifier example is its own sequence. Never pool across the batch.
+        features = (
+            input_state.hidden.unsqueeze(1)
+            if self.single_token_sequence
+            else input_state.hidden
+        )
+        main_state = Layer.run_model_from_hidden(self.main_model, features)
         return LayerState(
-            hidden=main_state.hidden,
+            hidden=main_state.hidden.squeeze(1)
+            if self.single_token_sequence
+            else main_state.hidden,
             loss=LayerState.sum_losses(input_state.loss, main_state.loss),
         )
 

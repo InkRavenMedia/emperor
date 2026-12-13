@@ -1,5 +1,10 @@
 from dataclasses import dataclass, field, replace
 
+from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -45,6 +50,7 @@ class ParametricStackOptions:
 
 @dataclass(frozen=True)
 class ParametricMixtureOptions:
+    generator_expert_option: type[TokenMixtureOfExpertsConfig]
     top_k: int
     num_experts: int
     weighted_parameters_flag: bool
@@ -91,8 +97,8 @@ class ParametricGeneratorStackOptions:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class _ParametricGeneratorConfigBuilderImplementation:
-    """Bind the legacy builder arguments under their original Python error name."""
+class _ParametricGeneratorInputs:
+    """Resolve package defaults and explicit options before constructing the generator."""
 
     batch_size: int = config.BATCH_SIZE
     learning_rate: float = config.LEARNING_RATE
@@ -132,6 +138,9 @@ class _ParametricGeneratorConfigBuilderImplementation:
         config.RESIDUAL_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG
     )
     residual_stack_bias_flag: bool | None = config.RESIDUAL_STACK_BIAS_FLAG
+    generator_expert_option: type[TokenMixtureOfExpertsConfig] = (
+        config.GENERATOR_EXPERT_OPTION
+    )
     adaptive_mixture_top_k: int = config.ADAPTIVE_MIXTURE_TOP_K
     adaptive_mixture_num_experts: int = config.ADAPTIVE_MIXTURE_NUM_EXPERTS
     adaptive_mixture_weighted_parameters_flag: bool = (
@@ -196,7 +205,7 @@ class ParametricGeneratorConstructionOptions:
 
     @classmethod
     def from_inputs(
-        cls, values: _ParametricGeneratorConfigBuilderImplementation
+        cls, values: _ParametricGeneratorInputs
     ) -> "ParametricGeneratorConstructionOptions":
         stack = values.stack_options or ParametricStackOptions(
             hidden_dim=values.hidden_dim,
@@ -232,12 +241,23 @@ class ParametricGeneratorConstructionOptions:
             )
         )
         mixture = values.mixture_options or ParametricMixtureOptions(
+            generator_expert_option=values.generator_expert_option,
             top_k=values.adaptive_mixture_top_k,
             num_experts=values.adaptive_mixture_num_experts,
             weighted_parameters_flag=values.adaptive_mixture_weighted_parameters_flag,
             clip_parameter_option=values.adaptive_mixture_clip_parameter_option,
             clip_range=values.adaptive_mixture_clip_range,
         )
+        if mixture.generator_expert_option is DenseMixtureOfExpertsConfig:
+            mixture = replace(mixture, top_k=mixture.num_experts)
+        elif mixture.generator_expert_option is not SparseTopKMixtureOfExpertsConfig:
+            raise ValueError(
+                "generator_expert_option requires a concrete token mixture."
+            )
+        elif mixture.top_k >= mixture.num_experts:
+            raise ValueError(
+                "Sparse generator requires adaptive_mixture_top_k < adaptive_mixture_num_experts."
+            )
         sampler = values.sampler_options or ParametricSamplerOptions(
             threshold=values.sampler_threshold,
             filter_above_threshold=values.sampler_filter_above_threshold,
@@ -294,4 +314,4 @@ class RuntimeOptions(ResolvedRuntimeOptions, ParametricRecurrentOptions):
         self.construction_options()
 
 
-_DEFAULT_CONSTRUCTION_INPUTS = _ParametricGeneratorConfigBuilderImplementation()
+_DEFAULT_CONSTRUCTION_INPUTS = _ParametricGeneratorInputs()

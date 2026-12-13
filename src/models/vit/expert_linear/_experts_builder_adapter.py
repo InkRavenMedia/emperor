@@ -61,6 +61,7 @@ def _mixture_options_from_kwargs(
     updates = _pop_updates(
         kwargs,
         {
+            "expert_option": "expert_option",
             "top_k": "top_k",
             "num_experts": "num_experts",
             "capacity_factor": "capacity_factor",

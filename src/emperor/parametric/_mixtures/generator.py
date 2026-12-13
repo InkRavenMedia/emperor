@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
-from emperor.experts import MixtureOfExpertsConfig, RoutingInitializationMode
+from emperor.experts import RoutingInitializationMode
 from emperor.parametric._mixtures.base import AdaptiveMixtureBase
 from emperor.parametric._mixtures.config import (
     AdaptiveMixtureConfig,
@@ -27,11 +27,9 @@ class GeneratorMixtureBase(AdaptiveMixtureBase):
         return self.top_k == 1
 
     def _build_generator(self, output_dim: int, **kwargs):
-        overrides = MixtureOfExpertsConfig(
+        overrides = type(self.generator_config)(
             input_dim=self.input_dim,
             output_dim=output_dim,
-            top_k=self.top_k,
-            num_experts=self.num_experts,
             **kwargs,
         )
         return self.generator_config.build(overrides)

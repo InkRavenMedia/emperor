@@ -118,14 +118,14 @@ def test_memory_uses_masked_original_tokens_with_soft_mixing(
 def test_soft_mixer_routes_channel_vectors_then_restores_token_layout(
     batch_first, with_memory
 ):
-    from emperor.experts import MixtureOfExpertsLayerState, SoftMoEConfig
-    from emperor.transformer._soft_moe_config import build_soft_moe_stack
+    from emperor.experts import MixtureOfExpertsLayerState, SoftMixtureOfExpertsConfig
+    from emperor.transformer import build_soft_moe_stack
     from tests.unit.test_expert_soft_moe import scoring_config
 
     config = _mixer_config(batch_first_flag=batch_first)
     config.mixing_model_config = build_soft_moe_stack(
         config.mixing_model_config,
-        SoftMoEConfig(
+        SoftMixtureOfExpertsConfig(
             num_experts=2,
             slots_per_expert=2,
             router_config=RouterConfig(

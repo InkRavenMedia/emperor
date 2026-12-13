@@ -7,10 +7,13 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
 )
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
-    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+    TokenMixtureOfExpertsConfig,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -76,7 +79,7 @@ def _router_config(input_dim: int, num_experts: int) -> RouterConfig:
     )
 
 
-def _sampler_config(top_k: int, num_experts: int) -> SamplerConfig:
+def _sampler_config(top_k: int | None, num_experts: int) -> SamplerConfig:
     return SamplerConfig(
         top_k=top_k,
         threshold=0.0,
@@ -151,20 +154,25 @@ def _generator_config(
     top_k: int = 2,
     num_experts: int = 2,
     sampler_config: SamplerConfig | None = None,
-) -> MixtureOfExpertsConfig:
-    return MixtureOfExpertsConfig(
+) -> TokenMixtureOfExpertsConfig:
+    common = dict(
         input_dim=input_dim,
         output_dim=input_dim,
-        top_k=top_k,
         num_experts=num_experts,
-        capacity_factor=0.0,
-        dropped_token_behavior=DroppedTokenOptions.ZEROS,
         compute_expert_mixture_flag=False,
         weighted_parameters_flag=False,
         weighting_position_option=ExpertWeightingPositionOptions.BEFORE_EXPERTS,
         routing_initialization_mode=RoutingInitializationMode.DISABLED,
         sampler_config=sampler_config,
         expert_model_config=_linear_stack(input_dim, input_dim),
+    )
+    if top_k == num_experts:
+        return DenseMixtureOfExpertsConfig(**common)
+    return SparseTopKMixtureOfExpertsConfig(
+        top_k=top_k,
+        capacity_factor=0.0,
+        dropped_token_behavior=DroppedTokenOptions.ZEROS,
+        **common,
     )
 
 
@@ -1264,12 +1272,34 @@ class ParametricValidationBehavioralContractTests(unittest.TestCase):
         ):
             ParametricLayerHandlerValidator._validate_layer_handler(layer_handler)
 
+    def test_generator_infers_sampler_width_without_mutating_the_template(self) -> None:
+        for num_experts in (2, 3):
+            with self.subTest(num_experts=num_experts):
+                sampler = _sampler_config(None, num_experts)
+                sampler.router_config = _router_config(2, num_experts)
+                generator = _generator_config(
+                    top_k=2, num_experts=num_experts, sampler_config=sampler
+                )
+                generator.routing_initialization_mode = RoutingInitializationMode.LAYER
+                config = GeneratorWeightsMixtureConfig(
+                    **_mixture_kwargs(top_k=2, num_experts=num_experts, weighted=False),
+                    generator_config=generator,
+                )
+
+                mixture = config.build()
+                weights, _ = mixture.compute_mixture(None, None, torch.ones(4, 2))
+
+                self.assertEqual(weights.shape, (4, 2, 2))
+                self.assertIsNone(sampler.top_k)
+
     def test_generator_configuration_relationships_are_exact(self) -> None:
         top_k_mismatch = GeneratorWeightsMixtureConfig(
             **_mixture_kwargs(top_k=2, num_experts=2),
             generator_config=_generator_config(top_k=1),
         )
-        with self.assertRaisesRegex(ValueError, "generator_config.top_k must match"):
+        with self.assertRaisesRegex(
+            ValueError, "generator_config.routing_width must match"
+        ):
             AdaptiveMixtureValidator._validate_generator_config(top_k_mismatch)
 
         num_experts_mismatch = GeneratorWeightsMixtureConfig(
@@ -1288,9 +1318,16 @@ class ParametricValidationBehavioralContractTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             TypeError,
-            "generator_config must be a MixtureOfExpertsConfig",
+            "generator_config must be a TokenMixtureOfExpertsConfig",
         ):
             AdaptiveMixtureValidator._validate_generator_config(bad_type)
+
+        soft_generator = GeneratorWeightsMixtureConfig(
+            **_mixture_kwargs(top_k=2, num_experts=2),
+            generator_config=SoftMixtureOfExpertsConfig(),
+        )
+        with self.assertRaisesRegex(TypeError, "TokenMixtureOfExpertsConfig"):
+            soft_generator.build()
 
         sampler_top_mismatch = GeneratorWeightsMixtureConfig(
             **_mixture_kwargs(top_k=2, num_experts=2),

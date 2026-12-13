@@ -39,6 +39,7 @@ from emperor.experts import (
     MixtureOfExpertsConfig,
     MixtureOfExpertsModelConfig,
     RoutingInitializationMode,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import HaltingHiddenStateModeOptions
 from emperor.layers import (
@@ -211,7 +212,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         moe_layer_cfg = self._moe_layer_config(cfg)
         expert_stack_cfg = self._expert_stack_config(cfg)
         expert_layer_model_cfg = expert_stack_cfg.layer_config.layer_model_config
-        router_layer_model_cfg = self._moe_model_config(
+        router_layer_model_cfg = self._moe_layer_config(
             cfg
         ).sampler_config.router_config.model_config.layer_config.layer_model_config
 
@@ -253,6 +254,8 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             bias_flag=True,
         )
         mixture_options = ExpertsMixtureOptions(
+            expert_option=SparseTopKMixtureOfExpertsConfig,
+            slots_per_expert=4,
             top_k=2,
             num_experts=5,
             capacity_factor=1.25,
@@ -800,9 +803,9 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             submodule_stack_apply_output_postprocessing_flag=True,
             submodule_stack_bias_flag=False,
         )
-        router_stack = (
-            cfg.experiment_config.model_config.sampler_config.router_config.model_config
-        )
+        router_stack = self._moe_layer_config(
+            cfg
+        ).sampler_config.router_config.model_config
 
         self.assertEqual(router_stack.hidden_dim, config.ROUTER_STACK_HIDDEN_DIM)
         self.assertEqual(router_stack.num_layers, config.ROUTER_STACK_NUM_LAYERS)
@@ -851,9 +854,9 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             router_stack_apply_output_postprocessing_flag=True,
             router_bias_flag=False,
         )
-        router_stack = (
-            cfg.experiment_config.model_config.sampler_config.router_config.model_config
-        )
+        router_stack = self._moe_layer_config(
+            cfg
+        ).sampler_config.router_config.model_config
 
         self.assertEqual(router_stack.hidden_dim, 88)
         self.assertEqual(
@@ -873,7 +876,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             router_recurrent_stack_halting_flag=True,
             router_weight_option=LayeredWeightedBankDynamicWeightConfig,
         )
-        router_model_cfg = self._moe_model_config(
+        router_model_cfg = self._moe_layer_config(
             cfg
         ).sampler_config.router_config.model_config
 
@@ -931,7 +934,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             router_recurrent_stack_gate_flag=True,
             router_recurrent_stack_halting_flag=True,
         )
-        router_model_cfg = self._moe_model_config(
+        router_model_cfg = self._moe_layer_config(
             cfg
         ).sampler_config.router_config.model_config
         recurrent_cfg = router_model_cfg.trunk_config
@@ -993,7 +996,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             router_recurrent_halting_stack_independent_flag=True,
             router_recurrent_halting_stack_hidden_dim=49,
         )
-        router_model_cfg = self._moe_model_config(
+        router_model_cfg = self._moe_layer_config(
             cfg
         ).sampler_config.router_config.model_config
         recurrent_cfg = router_model_cfg.trunk_config
@@ -2213,7 +2216,6 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.ADAPTIVE_SHARED_ROUTER,
                 "config_role": "adaptive shared router",
-                "model_routing": RoutingInitializationMode.SHARED,
                 "layer_routing": RoutingInitializationMode.SHARED,
                 "expert_weight": OuterProductDynamicWeightConfig,
             },
@@ -2234,7 +2236,6 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.ADAPTIVE_FULL_SHARED,
                 "config_role": "adaptive full shared",
-                "model_routing": RoutingInitializationMode.SHARED,
                 "layer_routing": RoutingInitializationMode.SHARED,
                 "full_adaptive": True,
             },
@@ -2250,7 +2251,6 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
             {
                 "preset": ExperimentPreset.ADAPTIVE_BANK_ROUTER,
                 "config_role": "adaptive bank router",
-                "model_routing": RoutingInitializationMode.SHARED,
                 "layer_routing": RoutingInitializationMode.SHARED,
                 "router_weight": LayeredWeightedBankDynamicWeightConfig,
             },
@@ -2263,15 +2263,9 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                 expected_config_role=case["config_role"],
             ):
                 cfg = presets.get_config(preset)[0]
-                moe_model_cfg = cfg.experiment_config.model_config
                 moe_layer_cfg = self._moe_layer_config(cfg)
                 expert_augmentation_config = self._expert_augmentation_config(cfg)
 
-                if "model_routing" in case:
-                    self.assertEqual(
-                        moe_model_cfg.routing_initialization_mode,
-                        case["model_routing"],
-                    )
                 if "layer_routing" in case:
                     self.assertEqual(
                         moe_layer_cfg.routing_initialization_mode,
@@ -2284,7 +2278,6 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
                     )
                 if "top_k" in case:
                     self.assertEqual(moe_layer_cfg.top_k, case["top_k"])
-                    self.assertEqual(moe_model_cfg.top_k, case["top_k"])
                 if "capacity_factor" in case:
                     self.assertEqual(
                         moe_layer_cfg.capacity_factor,
@@ -2559,7 +2552,7 @@ class TestLinearAdaptiveExpertModel(unittest.TestCase):
         ).layer_config.layer_model_config.adaptive_augmentation_config
 
     def _router_augmentation_config(self, cfg):
-        return self._moe_model_config(
+        return self._moe_layer_config(
             cfg
         ).sampler_config.router_config.model_config.layer_config.layer_model_config.adaptive_augmentation_config
 

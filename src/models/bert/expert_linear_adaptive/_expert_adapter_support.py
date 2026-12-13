@@ -87,6 +87,7 @@ def _mixture_options_from_kwargs(
     provided: expert_options.ExpertsMixtureOptions | None,
 ) -> expert_options.ExpertsMixtureOptions:
     options = provided or expert_options.ExpertsMixtureOptions(
+        expert_option=config_module.EXPERT_OPTION,
         top_k=config_module.TOP_K,
         num_experts=config_module.NUM_EXPERTS,
         capacity_factor=config_module.CAPACITY_FACTOR,
@@ -99,6 +100,7 @@ def _mixture_options_from_kwargs(
     updates = _pop_updates(
         kwargs,
         {
+            "expert_option": "expert_option",
             "top_k": "top_k",
             "num_experts": "num_experts",
             "capacity_factor": "capacity_factor",

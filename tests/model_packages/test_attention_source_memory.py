@@ -5,6 +5,7 @@ import json
 import pytest
 import torch
 
+from emperor.attention import SoftMixtureAttentionConfig
 from emperor.layers import LayerStackConfig, RecurrentLayerConfig
 from emperor.linears import LinearLayerConfig
 from emperor.sampler import RouterConfig
@@ -272,12 +273,13 @@ def test_source_memory_options_are_visible_parseable_and_independent(package_nam
 def test_soft_expert_packages_preserve_causality_samples_and_checkpoints(
     package_name,
 ):
-    from emperor.experts import SoftMoEConfig
+    from emperor.experts import SoftMixtureOfExpertsConfig
     from tests.unit.test_expert_soft_moe import scoring_config
 
     config = configuration(
         package_name,
-        attention_soft_moe_config=SoftMoEConfig(
+        attention_option=SoftMixtureAttentionConfig,
+        attention_soft_moe_config=SoftMixtureOfExpertsConfig(
             num_experts=2,
             slots_per_expert=2,
             router_config=RouterConfig(

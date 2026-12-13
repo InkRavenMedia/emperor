@@ -1,7 +1,7 @@
 """Private zero-attention operations."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn.functional as F
@@ -16,10 +16,10 @@ if TYPE_CHECKING:
 
 
 class ZeroAttention:
-    def __init__(self, cfg: "MultiHeadAttentionConfig"):
+    def __init__(self, cfg: "MultiHeadAttentionConfig") -> None:
         self.cfg = cfg
-        self.batch_size = self.cfg.batch_size
-        self.num_heads = self.cfg.num_heads
+        self.batch_size = cast(int, cfg.batch_size)
+        self.num_heads = cast(int, cfg.num_heads)
         self.zero_attention_flag = self.cfg.zero_attention_flag
 
     def add_zero_attention(

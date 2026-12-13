@@ -4,6 +4,12 @@ import math
 from numbers import Integral, Real
 from typing import Final, Protocol
 
+from emperor.experts import (
+    MixtureOfExpertsConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
+
 from ._submodule import PathSettings, StackSettings
 
 
@@ -23,6 +29,8 @@ class _AttentionPath(PathSettings[_OptionalDimensions, StackSettings], Protocol)
 
 
 class _Experts(Protocol):
+    expert_option: Final[type[MixtureOfExpertsConfig]]
+    slots_per_expert: Final[int]
     num_experts: Final[int]
     top_k: Final[int]
     switch_loss_weight: Final[float]
@@ -153,15 +161,15 @@ def _validate_path(
 
 def _validate_experts(name: str, options: _Experts) -> None:
     _positive_integer(f"{name}_num_experts", options.num_experts)
-    _positive_integer(f"{name}_top_k", options.top_k)
-    if options.top_k > options.num_experts:
-        raise ValueError(f"{name}_top_k cannot exceed {name}_num_experts.")
+    if options.expert_option is SoftMixtureOfExpertsConfig:
+        _positive_integer(f"{name}_slots_per_expert", options.slots_per_expert)
+        return
     _non_negative_number(f"{name}_switch_loss_weight", options.switch_loss_weight)
-    _non_negative_number(f"{name}_capacity_factor", options.capacity_factor)
-    if options.capacity_factor > 0 and options.top_k == options.num_experts:
-        raise ValueError(
-            f"{name}_capacity_factor must be 0 when top_k equals num_experts."
-        )
+    if options.expert_option is SparseTopKMixtureOfExpertsConfig:
+        _positive_integer(f"{name}_top_k", options.top_k)
+        if options.top_k >= options.num_experts:
+            raise ValueError(f"{name}_top_k must be less than {name}_num_experts.")
+        _non_negative_number(f"{name}_capacity_factor", options.capacity_factor)
 
 
 def validate_runtime(runtime: ExpertSettings) -> None:

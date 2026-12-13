@@ -10,7 +10,7 @@ from torch import Tensor
 
 from emperor.attention._memory.masking import GroupedMemoryMask
 from emperor.attention._runtime import AttentionRuntimeLayout
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
@@ -22,18 +22,15 @@ class Mask:
 
     def __init__(self, cfg: MultiHeadAttentionConfig) -> None:
         self.cfg = cfg
-        self.num_heads = self.cfg.num_heads
+        self.num_heads = cast(int, cfg.num_heads)
         self.target_dtype = self.cfg.target_dtype
-        self.causal_attention_mask_flag = self.cfg.causal_attention_mask_flag
-        self.return_attention_weights_flag = self.cfg.return_attention_weights_flag
-        self.source_memory_flag: bool = self.cfg.source_memory_flag
+        self.causal_attention_mask_flag = bool(cfg.causal_attention_mask_flag)
+        self.source_memory_flag = bool(cfg.source_memory_flag)
         self.grouped_memory_mask = (
             GroupedMemoryMask(self.cfg.source_memory_config, num_heads=self.num_heads)
-            if self.source_memory_flag
+            if self.source_memory_flag and self.cfg.source_memory_config is not None
             else None
         )
-        self.query_dtype: torch.dtype | None = None
-        self.query_device: torch.device | None = None
 
     def prepare_attention_masks(
         self,
@@ -45,17 +42,23 @@ class Mask:
             runtime_layout
         )
         runtime_layout = cast(AttentionRuntimeLayout, runtime_layout)
-        self.__set_runtime_query_properties(query)
-        key_padding_mask, attention_mask = self.__process_attention_masks(
+        self._validate_mask_shapes(
             attention_inputs.key_padding_mask,
             attention_inputs.attention_mask,
             runtime_layout,
         )
-        attention_mask = self.__resolve_causal_attention_mask(
-            attention_mask, runtime_layout
+        key_padding_mask = self.__canonical_mask(
+            attention_inputs.key_padding_mask, "key_padding_mask", query
         )
-        attention_mask = self.__validate_attention_mask(attention_mask)
-        self.__clear_runtime_query_properties()
+        attention_mask = self.__canonical_mask(
+            attention_inputs.attention_mask, "attention_mask", query
+        )
+        attention_mask = self.__resolve_causal_attention_mask(
+            attention_mask, runtime_layout, query
+        )
+        self.VALIDATOR.validate_attention_mask_for_required_causal_mask(
+            attention_mask, self.causal_attention_mask_flag
+        )
         if (
             key_padding_mask is attention_inputs.key_padding_mask
             and attention_mask is attention_inputs.attention_mask
@@ -70,7 +73,7 @@ class Mask:
     def prepare_masks(
         self, attention_inputs: MultiHeadAttentionInputs
     ) -> tuple[MultiHeadAttentionInputs, Tensor | None]:
-        if not self.source_memory_flag:
+        if self.grouped_memory_mask is None:
             return self.prepare_attention_masks(attention_inputs), None
         token_mask, memory_mask = self.grouped_memory_mask.split_attention_mask(
             attention_inputs
@@ -81,12 +84,13 @@ class Mask:
             replace(attention_inputs, attention_mask=token_mask)
         )
         memory_layout = replace(
-            attention_inputs.runtime_layout, source_sequence_length=memory_mask.size(-1)
+            cast(AttentionRuntimeLayout, attention_inputs.runtime_layout),
+            source_sequence_length=memory_mask.size(-1),
         )
         self._validate_mask_shapes(None, memory_mask, memory_layout)
-        self.__set_runtime_query_properties(attention_inputs.query)
-        prepared_memory = self.__canonical_mask(memory_mask, "attention_mask")
-        self.__clear_runtime_query_properties()
+        prepared_memory = self.__canonical_mask(
+            memory_mask, "attention_mask", attention_inputs.query
+        )
         return prepared_tokens, prepared_memory
 
     def extend_source_memory_masks(
@@ -94,66 +98,26 @@ class Mask:
         attention_inputs: MultiHeadAttentionInputs,
         memory_mask: Tensor | None = None,
     ) -> MultiHeadAttentionInputs:
-        if not self.source_memory_flag:
+        if self.grouped_memory_mask is None:
             return attention_inputs
         return self.grouped_memory_mask.extend_masks(attention_inputs, memory_mask)
-
-    def __set_runtime_query_properties(self, query: Tensor) -> None:
-        self.query_dtype = query.dtype
-        self.query_device = query.device
-
-    def __clear_runtime_query_properties(self) -> None:
-        self.query_dtype = None
-        self.query_device = None
 
     def __resolve_causal_attention_mask(
         self,
         attention_mask: Tensor | None,
         runtime_layout: AttentionRuntimeLayout,
+        query: Tensor,
     ) -> Tensor | None:
         if not self.causal_attention_mask_flag:
             return attention_mask
-        target_length = runtime_layout.target_sequence_length
-        source_length = runtime_layout.source_sequence_length
-        causal_mask = self.__generate_causal_mask(target_length, source_length)
+        shape = (
+            runtime_layout.target_sequence_length,
+            runtime_layout.source_sequence_length,
+        )
+        causal_mask = query.new_full(shape, -torch.inf).triu_(diagonal=1)
         if attention_mask is None:
             return causal_mask
         return attention_mask.masked_fill(causal_mask.isneginf(), -torch.inf)
-
-    def __generate_causal_mask(
-        self,
-        target_length: int,
-        source_length: int,
-    ) -> Tensor:
-        causal_mask_shape = (target_length, source_length)
-        negative_infinity_tensor = torch.full(
-            causal_mask_shape,
-            -torch.inf,
-            dtype=self.query_dtype,
-            device=self.query_device,
-        )
-        return torch.triu(negative_infinity_tensor, diagonal=1)
-
-    def __process_attention_masks(
-        self,
-        key_padding_mask: Tensor | None,
-        attention_mask: Tensor | None,
-        runtime_layout: AttentionRuntimeLayout,
-    ) -> tuple[Tensor | None, Tensor | None]:
-        self._validate_mask_shapes(
-            key_padding_mask,
-            attention_mask,
-            runtime_layout,
-        )
-        prepared_key_padding_mask = self.__canonical_mask(
-            key_padding_mask,
-            "key_padding_mask",
-        )
-        prepared_attention_mask = self.__canonical_mask(
-            attention_mask,
-            "attention_mask",
-        )
-        return prepared_key_padding_mask, prepared_attention_mask
 
     def _validate_mask_shapes(
         self,
@@ -179,24 +143,16 @@ class Mask:
         self,
         mask: Tensor | None,
         mask_name: str,
+        query: Tensor,
     ) -> Tensor | None:
         if mask is None:
             return None
         self.VALIDATOR.validate_mask_is_float_or_bool(mask, mask_name)
         if torch.is_floating_point(mask):
-            return mask.to(dtype=self.query_dtype, device=self.query_device)
-        boolean_mask = mask.to(device=self.query_device)
-        placeholder = torch.zeros_like(boolean_mask, dtype=self.query_dtype)
+            return mask.to(dtype=query.dtype, device=query.device)
+        boolean_mask = mask.to(device=query.device)
+        placeholder = torch.zeros_like(boolean_mask, dtype=query.dtype)
         return placeholder.masked_fill_(boolean_mask, -torch.inf)
-
-    def __validate_attention_mask(
-        self,
-        attention_mask: Tensor | None,
-    ) -> Tensor | None:
-        self.VALIDATOR.validate_attention_mask_for_required_causal_mask(
-            attention_mask, self.causal_attention_mask_flag
-        )
-        return self.__canonical_mask(attention_mask, "attention_mask")
 
     def merge_padding_and_attention_mask(
         self,

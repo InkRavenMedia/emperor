@@ -6,9 +6,9 @@ from torch import Tensor
 
 from emperor.attention import (
     IndependentAttentionConfig,
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
+    SparseTopKAttentionConfig,
 )
 from support.attention import build_attention_config
 
@@ -90,7 +90,7 @@ class TestStaticSourceSelectionAndGradients(unittest.TestCase):
 
     def _build_model(self, config_class, *, configured_batch_size=None):
         options = {}
-        if config_class is MixtureOfAttentionHeadsConfig:
+        if config_class is SparseTopKAttentionConfig:
             options = {
                 "experts_top_k": 1,
                 "experts_num_experts": 2,
@@ -113,7 +113,7 @@ class TestStaticSourceSelectionAndGradients(unittest.TestCase):
         ).build()
         model.eval()
         with torch.no_grad():
-            if config_class is MixtureOfAttentionHeadsConfig:
+            if config_class is SparseTopKAttentionConfig:
                 for parameter in model.parameters():
                     parameter.zero_()
                 for expert in model.projector.query_model.expert_modules:
@@ -178,7 +178,7 @@ class TestStaticSourceSelectionAndGradients(unittest.TestCase):
         )
         for config_class in (
             IndependentAttentionConfig,
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
         ):
             for name, use_static_key, use_static_value in cases:
                 with self.subTest(config_class=config_class, case=name):
@@ -221,7 +221,7 @@ class TestStaticSourceSelectionAndGradients(unittest.TestCase):
                         reference_static_value,
                         num_heads=self.num_heads,
                     )
-                    if config_class is MixtureOfAttentionHeadsConfig:
+                    if config_class is SparseTopKAttentionConfig:
                         reference_output = reference_output * 0.5
 
                     torch.testing.assert_close(
@@ -384,7 +384,7 @@ class TestStaticSourceSelectionAndGradients(unittest.TestCase):
         self,
     ) -> None:
         model = self._build_model(
-            MixtureOfAttentionHeadsConfig,
+            SparseTopKAttentionConfig,
             configured_batch_size=3,
         )
         query, dynamic_key, dynamic_value = self._dynamic_inputs()

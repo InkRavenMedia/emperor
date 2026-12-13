@@ -267,7 +267,7 @@ class ParametricValidationMutationContractTests(unittest.TestCase):
         )
         self.assert_rejected_before_rng_consumption(
             TypeError,
-            "generator_config must be a MixtureOfExpertsConfig for generator "
+            "generator_config must be a TokenMixtureOfExpertsConfig for generator "
             "mixtures, got object.",
             lambda: ParametricLayer(invalid_generator_type),
         )

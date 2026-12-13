@@ -1,6 +1,10 @@
 from typing import Annotated
 
-from emperor.attention import AttentionSourceMemoryConfig  # noqa: F401
+from emperor.attention import (
+    AttentionSourceMemoryConfig,  # noqa: F401
+    SoftMixtureAttentionConfig,
+    SparseTopKAttentionConfig,
+)
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,  # noqa: F401
     AdaptiveParameterAugmentationConfig,  # noqa: F401
@@ -63,10 +67,13 @@ from emperor.embedding.absolute import (
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,  # noqa: F401
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -513,8 +520,12 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 
 
 _attention = Section(("Attention Options",))
-ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _attention] = None
-ATTENTION_SOFT_MOE_FLAG: Annotated[bool, _attention] = False
+ATTENTION_OPTION: Annotated[
+    type[SparseTopKAttentionConfig] | type[SoftMixtureAttentionConfig], _attention
+] = SparseTopKAttentionConfig
+ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _attention] = (
+    None
+)
 ATTN_NUM_HEADS: Annotated[int, _attention] = 4
 ATTN_ADD_KEY_VALUE_BIAS_FLAG: Annotated[bool, _attention] = False
 
@@ -897,10 +908,11 @@ ATTN_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 
 _feed_forward_stack = Section(("Feed-Forward Stack Options",))
 FF_NUM_LAYERS: Annotated[int, _feed_forward_stack] = 1
-SOFT_MOE_CONFIG: Annotated[SoftMoEConfig | None, _feed_forward_stack] = None
-SOFT_MOE_FLAG: Annotated[bool, _feed_forward_stack] = False
+SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _feed_forward_stack] = (
+    None
+)
 # Shared defaults for the attention and feedforward Soft MoE configurations.
-# Explicit SoftMoEConfig instances retain their own router and slot settings.
+# Explicit SoftMixtureOfExpertsConfig instances retain their own router and slot settings.
 SOFT_MOE_SLOTS_PER_EXPERT: Annotated[int, _feed_forward_stack] = 2
 SOFT_MOE_SCORING_HIDDEN_DIM: Annotated[int, _feed_forward_stack] = 32
 SOFT_MOE_SCORING_NUM_LAYERS: Annotated[int, _feed_forward_stack] = 2
@@ -1208,6 +1220,9 @@ _mixture_of_experts_model = Section(("Mixture Of Experts Model Options",))
 EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG: Annotated[
     bool, _mixture_of_experts_model
 ] = False
+EXPERT_OPTION: Annotated[type[MixtureOfExpertsConfig], _mixture_of_experts_model] = (
+    SparseTopKMixtureOfExpertsConfig
+)
 TOP_K: Annotated[int, _mixture_of_experts_model] = 3
 NUM_EXPERTS: Annotated[int, _mixture_of_experts_model] = 12
 CAPACITY_FACTOR: Annotated[float, _mixture_of_experts_model] = 0.0

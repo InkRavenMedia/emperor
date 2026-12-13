@@ -58,9 +58,13 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.experts import (
+    DenseMixtureOfExpertsConfig,  # noqa: F401
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
+    SoftMixtureOfExpertsConfig,  # noqa: F401
+    SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.halting import (
     HaltingConfig,
@@ -843,10 +847,15 @@ ENCODER_FEED_FORWARD_NUM_LAYERS: Annotated[int, _transformer] = FF_NUM_LAYERS
 DECODER_FEED_FORWARD_NUM_LAYERS: Annotated[int, _transformer] = FF_NUM_LAYERS
 
 _mixture_of_experts = Section(("Mixture Of Experts Options",))
+# Applies to self-attention. Decoder cross-attention projects the encoder context separately.
 EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG: Annotated[
     bool | None, _mixture_of_experts
 ] = None
 NUM_EXPERTS: Annotated[int, _mixture_of_experts] = 4
+EXPERT_OPTION: Annotated[type[MixtureOfExpertsConfig], _mixture_of_experts] = (
+    SparseTopKMixtureOfExpertsConfig
+)
+SLOTS_PER_EXPERT: Annotated[int, _mixture_of_experts] = 4
 TOP_K: Annotated[int, _mixture_of_experts] = 2
 DROPPED_TOKEN_BEHAVIOR: Annotated[DroppedTokenOptions, _mixture_of_experts] = (
     DroppedTokenOptions.ZEROS

@@ -3,9 +3,9 @@ from pathlib import Path
 
 import torch
 
-from emperor.attention import MixtureOfAttentionHeadsConfig
+from emperor.attention import SparseTopKAttentionConfig
 from emperor.attention._monitoring.diagnostics import (
-    _resolve_attention_monitor_adapter,
+    resolve_attention_monitor_adapter,
 )
 from emperor.attention._runtime import (
     AttentionRuntimeLayout,
@@ -15,7 +15,7 @@ from emperor.attention._variants.mixture.bias import (
     MixtureOfAttentionHeadsKeyValueBias,
 )
 from emperor.attention._variants.mixture.monitoring import (
-    _MixtureOfAttentionHeadsMonitorAdapter,
+    MixtureAttentionMonitorAdapter,
 )
 from emperor.attention._variants.mixture.reshaping import (
     MixtureOfAttentionHeadsReshaper,
@@ -24,7 +24,7 @@ from emperor.attention._variants.mixture.zero_attention import (
     MixtureOfAttentionHeadsZeroAttention,
 )
 from emperor.embedding.relative import DynamicPositionalBiasConfig
-from emperor.experts import SoftMoEConfig
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.sampler import RouterConfig
 from support.attention import build_attention_config, make_projection_model_config
 
@@ -47,7 +47,7 @@ class SummingRelativeEmbedding(torch.nn.Module):
 class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
     def preset(self, **overrides):
         values = {
-            "config_class": MixtureOfAttentionHeadsConfig,
+            "config_class": SparseTopKAttentionConfig,
             "batch_size": 2,
             "num_heads": 2,
             "embedding_dim": 8,
@@ -125,8 +125,8 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
             MixtureOfAttentionHeadsZeroAttention,
         )
         self.assertIsInstance(
-            _resolve_attention_monitor_adapter(model),
-            _MixtureOfAttentionHeadsMonitorAdapter,
+            resolve_attention_monitor_adapter(model),
+            MixtureAttentionMonitorAdapter,
         )
         self.assertFalse(hasattr(model, "_MONITOR_ADAPTER"))
 
@@ -397,7 +397,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                     self.assertIsNone(attention_weights)
                     self.assertIsInstance(auxiliary_loss, torch.Tensor)
                     self.assertTrue(torch.isfinite(auxiliary_loss).all())
-                    self.assertIsNone(model.projector.auxiliary_loss)
+                    self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
 
                     (output.square().mean() + auxiliary_loss).backward()
 
@@ -849,8 +849,8 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                     cfg.target_sequence_length,
                     cfg.source_sequence_length,
                 ),
-                "3-D attention_mask leading dimension must be batch_size * num_heads "
-                "or batch_size * top_k * num_heads (4 or 8), got 3.",
+                "3-D attention_mask leading dimension must be 1, batch_size * num_heads, "
+                "or batch_size * top_k * num_heads (1, 4, or 8), got 3.",
             ),
             (
                 "key_padding_mask",
@@ -1142,7 +1142,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                 output, _, auxiliary_loss = model(inputs, inputs, inputs)
                 self.assertEqual(output.shape, inputs.shape)
                 self.assertIsInstance(auxiliary_loss, torch.Tensor)
-                self.assertIsNone(model.projector.auxiliary_loss)
+                self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
 
     def test_shared_static_key_value_remains_supported(self):
         cfg = self.preset(
@@ -1202,11 +1202,11 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                 static_v=static_key,
             )
 
-        self.assertIsNone(model.projector.auxiliary_loss)
+        self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
         output, _, auxiliary_loss = model(inputs, inputs, inputs)
         self.assertEqual(output.shape, inputs.shape)
         self.assertIsInstance(auxiliary_loss, torch.Tensor)
-        self.assertIsNone(model.projector.auxiliary_loss)
+        self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
 
     def test_routing_is_sampled_once_reused_and_loss_is_cleared(self):
         for use_kv_expert_models_flag in (False, True):
@@ -1266,36 +1266,25 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                         value=model.projector.value_model,
                     )
 
-                for label, expert_model in expert_models.items():
-                    original_forward = expert_model.forward
-                    routing_inputs[label] = []
-
-                    def forward_with_loss(
-                        input_batch,
-                        probabilities=None,
-                        indices=None,
-                        skip_mask=None,
-                        *,
-                        _label=label,
-                        _original_forward=original_forward,
-                        _routing_inputs=routing_inputs,
-                    ):
-                        _routing_inputs[_label].append(
-                            (probabilities, indices, skip_mask)
-                        )
-                        output, updated_skip_mask, loss = _original_forward(
-                            input_batch,
-                            probabilities,
-                            indices,
-                            skip_mask,
-                        )
+                def route_observer(records):
+                    def record_and_add_loss(module, args, result):
+                        inputs, probabilities, indices, skip_mask = args
+                        records.append((probabilities, indices, skip_mask))
+                        projected, updated_skip_mask, loss = result
                         return (
-                            output,
+                            projected,
                             updated_skip_mask,
-                            loss + input_batch.new_tensor(1.0),
+                            loss + inputs.new_tensor(1.0),
                         )
 
-                    expert_model.forward = forward_with_loss
+                    return record_and_add_loss
+
+                for label, expert_model in expert_models.items():
+                    routing_inputs[label] = []
+                    handle = expert_model.register_forward_hook(
+                        route_observer(routing_inputs[label])
+                    )
+                    self.addCleanup(handle.remove)
 
                 expected_loss = 5.0 if use_kv_expert_models_flag else 3.0
                 for forward_index in range(2):
@@ -1303,7 +1292,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
 
                     self.assertEqual(output.shape, inputs.shape)
                     self.assertEqual(auxiliary_loss.item(), expected_loss)
-                    self.assertIsNone(model.projector.auxiliary_loss)
+                    self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
                     routed_probabilities = [
                         records[forward_index][0] for records in routing_inputs.values()
                     ]
@@ -1331,7 +1320,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                             for skip_mask in routed_skip_masks
                         )
                     )
-                    self.assertIsNone(model.projector.skip_mask)
+                    self.assertFalse(hasattr(model.projector, "skip_mask"))
 
                 self.assertEqual(len(sampler_calls), 2)
                 self.assertTrue(
@@ -1341,12 +1330,8 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
                     self.assertEqual(len(records), 2)
 
     def test_returning_attention_weights_is_unsupported(self):
-        cfg = self.preset(return_attention_weights_flag=True)
-        model = cfg.build()
-        inputs = self.input_tensor(cfg)
-
-        with self.assertRaisesRegex(RuntimeError, "attention_weights"):
-            model(inputs, inputs, inputs)
+        with self.assertRaisesRegex(TypeError, "return_attention_weights_flag"):
+            SparseTopKAttentionConfig(return_attention_weights_flag=True)
 
     def test_expert_projections_are_reshaped_for_processor(self):
         torch.manual_seed(0)
@@ -1413,6 +1398,14 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
         ):
             cfg.build()
 
+    def test_expert_sampler_inherits_width_from_sparse_config(self):
+        config = self.preset()
+        config.experts_config.sampler_config.top_k = None
+        inputs = self.input_tensor(config)
+        output, _, _ = config.build()(inputs, inputs, inputs)
+        self.assertEqual(output.shape, inputs.shape)
+        self.assertIsNone(config.experts_config.sampler_config.top_k)
+
     def test_expert_sampler_and_router_dimensions_must_match(self):
         cfg = self.preset()
         cfg.experts_config.sampler_config.top_k = 1
@@ -1438,26 +1431,21 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dense routing is not supported"):
             cfg.build()
 
-    def test_soft_moe_rejects_expert_key_value_before_sparse_routing_validation(self):
-        for keep_sparse_sampler in (False, True):
-            with self.subTest(keep_sparse_sampler=keep_sparse_sampler):
-                attention_config = self.preset(use_kv_expert_models_flag=True)
-                scoring_stack_config = make_projection_model_config()
-                soft_routing_config = SoftMoEConfig(
-                    slots_per_expert=2,
-                    router_config=RouterConfig(
-                        noisy_topk_flag=False, model_config=scoring_stack_config
-                    ),
-                )
-                attention_config.experts_config.soft_moe_config = soft_routing_config
-                if not keep_sparse_sampler:
-                    attention_config.experts_config.sampler_config = None
-
-                with self.assertRaisesRegex(
-                    ValueError,
-                    "Soft MoE attention does not yet support expert key/value projections",
-                ):
-                    attention_config.build()
+    def test_sparse_attention_rejects_soft_experts(self):
+        attention_config = self.preset(use_kv_expert_models_flag=True)
+        attention_config.experts_config = SoftMixtureOfExpertsConfig(
+            num_experts=2,
+            slots_per_expert=2,
+            expert_model_config=make_projection_model_config(),
+            router_config=RouterConfig(
+                noisy_topk_flag=False, model_config=make_projection_model_config()
+            ),
+        )
+        with self.assertRaisesRegex(
+            TypeError,
+            "SparseTopKMixtureOfExpertsConfig",
+        ):
+            attention_config.build()
 
     def test_expert_key_value_requires_shared_query_key_value_tensor(self):
         cfg = self.preset()
@@ -1472,7 +1460,7 @@ class TestMixtureOfAttentionHeadsExpertKeyValue(unittest.TestCase):
         ):
             model(query, key, value)
 
-        self.assertIsNone(model.projector.auxiliary_loss)
+        self.assertFalse(hasattr(model.projector, "auxiliary_loss"))
 
     def test_flag_matrix_propagates_auxiliary_loss_and_gradients(self):
         cases = [
@@ -1580,7 +1568,10 @@ class TestMixtureOfAttentionHeadsLocality(unittest.TestCase):
             "top_k",
             "expert_branch_count",
             "supports_expert_branches",
-            "MixtureOfAttentionHeads",
+            "SparseTopKAttention",
+            "SoftMixtureAttention",
+            "MixtureOfAttention",
+            "MixtureAttention",
             "Mixture attention",
             "mixture of attention heads",
             "selected_expert",

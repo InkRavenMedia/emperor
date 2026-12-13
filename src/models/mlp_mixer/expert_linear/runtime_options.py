@@ -6,8 +6,9 @@ from typing import TypedDict
 from emperor.experts import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
+    MixtureOfExpertsConfig,
     RoutingInitializationMode,
-    SoftMoEConfig,
+    SoftMixtureOfExpertsConfig,
 )
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
@@ -40,10 +41,12 @@ class RuntimeOptions(
     residual_coefficient_activation: ActivationOptions = field(
         default=ActivationOptions.SIGMOID, kw_only=True
     )
-    token_mixer_soft_moe_config: SoftMoEConfig | None = field(
+    token_mixer_soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
         default=None, kw_only=True
     )
-    soft_moe_config: SoftMoEConfig | None = field(default=None, kw_only=True)
+    soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
+        default=None, kw_only=True
+    )
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )
@@ -624,6 +627,7 @@ class RuntimeOptions(
     )
     channel_mixer_recurrent_halting_stack_apply_output_postprocessing_flag: bool | None
     channel_mixer_recurrent_halting_stack_bias_flag: bool | None
+    expert_option: type[MixtureOfExpertsConfig]
     top_k: int
     num_experts: int
     capacity_factor: float
@@ -834,4 +838,5 @@ class PresetValues(TypedDict, total=False):
     sampler_switch_loss_weight: float
     stack_gate_flag: bool
     stack_halting_flag: bool
+    expert_option: type[MixtureOfExpertsConfig]
     top_k: int

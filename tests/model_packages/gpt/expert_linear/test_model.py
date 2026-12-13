@@ -11,15 +11,18 @@ import models.gpt.expert_linear.config as config
 import models.gpt.expert_linear.dataset_options as dataset_options
 import models.gpt.expert_linear.runtime_options as runtime_options
 from emperor.attention import (
-    MixtureOfAttentionHeadsConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.datasets.text.language_modeling import WikiText103Hierarchical
 from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.experiments.language_model import LanguageModelExperiment
-from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+from emperor.experts import (
+    MixtureOfExpertsModelConfig,
+    SparseTopKMixtureOfExpertsConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     LayerNormPositionOptions,
@@ -52,9 +55,9 @@ from tests.model_packages.training_test_utils import (
     tiny_cpu_trainer,
 )
 
-_MIXTURE_ATTENTION_TYPE = MixtureOfAttentionHeadsConfig().registry_owner()
+_SPARSE_ATTENTION_TYPE = SparseTopKAttentionConfig().registry_owner()
 _MIXTURE_OF_EXPERTS_TYPE = MixtureOfExpertsModelConfig().registry_owner()
-_MIXTURE_OF_EXPERTS_LAYER_TYPE = MixtureOfExpertsConfig().registry_owner()
+_MIXTURE_OF_EXPERTS_LAYER_TYPE = SparseTopKMixtureOfExpertsConfig().registry_owner()
 _SELF_ATTENTION_TYPE = SelfAttentionConfig().registry_owner()
 _TRANSFORMER_DECODER_LAYER_TYPE = TransformerDecoderLayerConfig().registry_owner()
 
@@ -75,7 +78,7 @@ class TestGptExpertLinearModel(unittest.TestCase):
         )
         self.assertFalse(config.FF_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG)
 
-    backend_module_name = "MixtureOfExperts"
+    backend_module_name = _MIXTURE_OF_EXPERTS_LAYER_TYPE.__name__
 
     def config(self, **overrides):
         runtime = model_package("gpt/expert_linear").bind_runtime_defaults(
@@ -387,8 +390,8 @@ class TestGptExpertLinearModel(unittest.TestCase):
         mixture = self._decoder_layer_config(cfg).feed_forward_config.stack_config
         expert_core = mixture.stack_config.layer_config.layer_model_config
         self.assertIsInstance(mixture, MixtureOfExpertsModelConfig)
-        self.assertEqual(mixture.top_k, 1)
-        self.assertEqual(mixture.sampler_config.switch_loss_weight, 0.1)
+        self.assertEqual(expert_core.top_k, 1)
+        self.assertEqual(expert_core.sampler_config.switch_loss_weight, 0.1)
         self.assertIsInstance(
             expert_core.expert_model_config.layer_config.layer_model_config,
             LinearLayerConfig,
@@ -450,7 +453,7 @@ class TestGptExpertLinearModel(unittest.TestCase):
         attention = self._decoder_layer_config(cfg).self_attention_config
         projection = attention.projection_model_config
         experts = attention.experts_config.expert_model_config
-        self.assertIsInstance(attention, MixtureOfAttentionHeadsConfig)
+        self.assertIsInstance(attention, SparseTopKAttentionConfig)
         self.assertEqual(projection.hidden_dim, 17)
         self.assertIsNotNone(projection.layer_config.gate_config)
         self.assertEqual(experts.hidden_dim, 11)
@@ -467,7 +470,7 @@ class TestGptExpertLinearModel(unittest.TestCase):
                 logits, auxiliary_loss = model(self._input_ids(cfg))
                 modules = tuple(model.modules())
                 self.assertTrue(
-                    any(isinstance(m, _MIXTURE_ATTENTION_TYPE) for m in modules)
+                    any(isinstance(m, _SPARSE_ATTENTION_TYPE) for m in modules)
                 )
                 self.assertTrue(
                     any(isinstance(m, _MIXTURE_OF_EXPERTS_TYPE) for m in modules)
@@ -520,7 +523,7 @@ class TestGptExpertLinearModel(unittest.TestCase):
                 model = Model(cfg)
                 logits, auxiliary_loss = model(self._input_ids(cfg))
                 attention = next(
-                    m for m in model.modules() if isinstance(m, _MIXTURE_ATTENTION_TYPE)
+                    m for m in model.modules() if isinstance(m, _SPARSE_ATTENTION_TYPE)
                 )
                 self.assertEqual(
                     attention.cfg.use_kv_expert_models_flag,

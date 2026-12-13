@@ -458,6 +458,7 @@ def experts_recurrent_controller_options(
 
 def experts_mixture_options(config: ModuleType) -> ExpertsMixtureOptions:
     return ExpertsMixtureOptions(
+        expert_option=config.EXPERT_OPTION,
         top_k=config.TOP_K,
         num_experts=config.NUM_EXPERTS,
         capacity_factor=config.CAPACITY_FACTOR,

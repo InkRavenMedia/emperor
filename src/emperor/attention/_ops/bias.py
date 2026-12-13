@@ -1,13 +1,13 @@
 """Private attention bias operations."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from emperor.attention._validation import AttentionValidatorBase
+from emperor.attention._shapes import AttentionValidatorBase
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -21,14 +21,14 @@ if TYPE_CHECKING:
 class KeyValueBias(Module):
     VALIDATOR = AttentionValidatorBase
 
-    def __init__(self, cfg: "MultiHeadAttentionConfig"):
+    def __init__(self, cfg: "MultiHeadAttentionConfig") -> None:
         super().__init__()
         self.cfg = cfg
-        self.batch_size = self.cfg.batch_size
-        self.num_heads = self.cfg.num_heads
-        self.embedding_dim = self.cfg.embedding_dim
-        self.query_key_projection_dim = self.cfg.query_key_projection_dim
-        self.value_projection_dim = self.cfg.value_projection_dim
+        self.batch_size = cast(int, cfg.batch_size)
+        self.num_heads = cast(int, cfg.num_heads)
+        self.embedding_dim = cast(int, cfg.embedding_dim)
+        self.query_key_projection_dim = cast(int, cfg.query_key_projection_dim)
+        self.value_projection_dim = cast(int, cfg.value_projection_dim)
         self.add_key_value_bias_flag = self.cfg.add_key_value_bias_flag
         self.__resolve_kv_dimensions()
 
@@ -40,7 +40,9 @@ class KeyValueBias(Module):
         if not self.value_projection_dim:
             self.value_projection_dim = self.embedding_dim
 
-    def __build_kv_bias_vectors(self):
+    def __build_kv_bias_vectors(
+        self,
+    ) -> tuple[torch.nn.Parameter | None, torch.nn.Parameter | None]:
         if not self.add_key_value_bias_flag:
             return None, None
         bias_k = self._init_parameter_bank((1, 1, self.query_key_projection_dim))
@@ -51,7 +53,7 @@ class KeyValueBias(Module):
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> "MultiHeadAttentionInputs":
-        if not self.add_key_value_bias_flag:
+        if self.key_bias_vector is None or self.value_bias_vector is None:
             return attention_inputs
         runtime_layout = attention_inputs.runtime_layout
         key = self.__append_bias_vector(
