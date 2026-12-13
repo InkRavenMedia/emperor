@@ -1,5 +1,8 @@
 import pytest
+import torch
+from torch.utils.data import TensorDataset
 
+from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import basic_english_tokenizer, build_vocabulary
 
 
@@ -26,3 +29,31 @@ def test_vocabulary_cannot_lose_or_duplicate_specials():
         [["a"]], specials=["[PAD]", "[UNK]"], unknown_token="[UNK]", max_tokens=2
     )
     assert vocab(["[PAD]", "a", "missing"]) == [0, 1, 1]
+
+
+@pytest.mark.parametrize("size", [0, 1, 3, 4, 5])
+def test_evaluation_keeps_every_row_in_source_order(size):
+    data = TensorDataset(torch.arange(size))
+    loader = standard_loader(data, batch_size=4, num_workers=0, train=False)
+    assert [sample.item() for (batch,) in loader for sample in batch] == list(
+        range(size)
+    )
+
+
+def test_explicit_zero_seed_repeats_shuffled_training_batches():
+    def order():
+        data = TensorDataset(torch.arange(13))
+        loader = standard_loader(data, batch_size=4, num_workers=0, train=True, seed=0)
+        return torch.cat([batch for (batch,) in loader])
+
+    first = order()
+    assert len(first) == 12
+    torch.testing.assert_close(first, order())
+
+
+def test_empty_training_has_no_batches():
+    loader = standard_loader(
+        TensorDataset(torch.empty(0)), batch_size=4, num_workers=0, train=True
+    )
+    assert loader.drop_last
+    assert list(loader) == []
