@@ -8,11 +8,11 @@ from emperor.datasets.image._spatial import (
     datasets,
 )
 from emperor.datasets.image._transforms import (
+    ImageNetNormalization,
     ImageTransform,
-    normalized_image_transform,
 )
 
-from ._targets import Detection, DetectionDataModule, Target, detection_target
+from ._targets import Detection, DetectionDataModule, Target
 
 _CLASS_TO_IDX = {name: index for index, name in enumerate(VOC_LABELS)}
 
@@ -53,7 +53,7 @@ class _DetectionDataset(Dataset[Detection]):
                 ]
             )
             labels.append(_CLASS_TO_IDX.get(obj["name"], 0))
-        return detection_target(boxes, labels)
+        return DetectionDataModule.target(boxes, labels)
 
 
 class VOCDetection(DetectionDataModule):
@@ -86,4 +86,4 @@ class VOCDetection(DetectionDataModule):
         source = datasets.VOCDetection(
             root=self.root, year=self.year, image_set="train" if train else "val"
         )
-        return _DetectionDataset(source, normalized_image_transform(self.resize))
+        return _DetectionDataset(source, ImageNetNormalization.resized(self.resize))

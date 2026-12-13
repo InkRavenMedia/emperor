@@ -1,11 +1,15 @@
 from collections.abc import Iterable, Sequence
+from typing import TypeVar
 
+import torch
 from lightning import LightningDataModule
 from torch import Tensor
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, Dataset, TensorDataset
 
 from emperor.datasets._metadata import ResolvedDatasetMetadata
-from emperor.datasets._visualization import display_images, show_images
+from emperor.datasets._visualization import ImageGrid
+
+_Sample = TypeVar("_Sample")
 
 
 class DataModule(LightningDataModule):
@@ -146,6 +150,27 @@ class DataModule(LightningDataModule):
                 f"{setup_hint} before requesting its loader"
             )
 
+    def standard_loader(
+        self,
+        data: Dataset[_Sample],
+        *,
+        train: bool,
+        seed: int | None = None,
+        drop_last: bool | None = None,
+    ) -> DataLoader[_Sample]:
+        """Shuffle training rows and retain all evaluation rows by default."""
+        generator = (
+            torch.Generator().manual_seed(seed) if train and seed is not None else None
+        )
+        return DataLoader(
+            data,
+            batch_size=self.batch_size,
+            shuffle=train and bool(data),
+            num_workers=self.num_workers,
+            drop_last=train if drop_last is None else drop_last,
+            generator=generator,
+        )
+
     def get_tensorloader(
         self,
         tensors: Iterable[Tensor],
@@ -164,7 +189,8 @@ class DataModule(LightningDataModule):
     ) -> None:
         images, targets = batch
         titles = labels or self._text_labels(targets)
-        show_images(display_images(images), nrows, ncols, titles=titles)
+        grid = ImageGrid(nrows, ncols)
+        grid.show(grid.display_images(images), titles=titles)
 
     def _text_labels(self, indices: Iterable[int | Tensor]) -> list[str]:
         raise NotImplementedError(

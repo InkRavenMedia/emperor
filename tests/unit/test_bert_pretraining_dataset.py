@@ -11,7 +11,6 @@ from torch.utils.data import SequentialSampler
 
 from emperor.datasets.text._bert_vocabulary import (
     BertSpecialTokenIds,
-    get_bert_special_token_ids,
 )
 from emperor.datasets.text.bert_pretraining import (
     PennTreebankBertPretraining,
@@ -21,14 +20,13 @@ from emperor.datasets.text.bert_pretraining._collation import (
     BertPretrainingCollator,
 )
 from emperor.datasets.text.bert_pretraining._examples import (
-    build_bert_pretraining_examples,
-    build_bert_sentence_pair_inputs,
+    BertPretrainingExample,
 )
 from emperor.datasets.text.bert_pretraining._next_sentence import (
-    build_bert_next_sentence_pairs,
+    BertNextSentencePair,
 )
 from emperor.datasets.text.bert_pretraining._tokenizer import (
-    train_local_wordpiece_tokenizer,
+    BertWordPieceTrainer,
 )
 
 WORDPIECE_ROWS = (
@@ -420,18 +418,20 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
     def test_wordpiece_merge_ties_and_continuation_ids_are_repeatable(self):
         for size in (64, 128, 30522):
             with self.subTest(target=size):
-                first = train_local_wordpiece_tokenizer(
-                    iter(WORDPIECE_ROWS), vocab_size=size
+                first = BertWordPieceTrainer(vocab_size=size).train(
+                    iter(WORDPIECE_ROWS)
                 )
-                another = train_local_wordpiece_tokenizer(
-                    reversed(WORDPIECE_ROWS), vocab_size=size
+                another = BertWordPieceTrainer(vocab_size=size).train(
+                    reversed(WORDPIECE_ROWS)
                 )
                 self.assertEqual(first.get_vocab(), another.get_vocab())
                 self.assertEqual(
                     first.encode(WORDPIECE_ROWS[0]).ids,
                     another.encode(WORDPIECE_ROWS[0].upper()).ids,
                 )
-                self.assertEqual(get_bert_special_token_ids(first), self.preset())
+                self.assertEqual(
+                    BertSpecialTokenIds.from_vocabulary(first), self.preset()
+                )
                 self.assertEqual(first.encode("[MASK] cat").ids[0], self.preset().mask)
                 self.assertNotEqual(first.encode("apples").ids, [self.preset().unk])
                 self.assertEqual(first.encode("☃").ids, [self.preset().unk])
@@ -461,12 +461,11 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         torch.testing.assert_close(batch(), batch())
 
     def test_local_wordpiece_tokenizer_uses_fixed_bert_special_ids(self):
-        tokenizer = train_local_wordpiece_tokenizer(
-            ["Hello world", "hello there world"],
-            vocab_size=24,
+        tokenizer = BertWordPieceTrainer(vocab_size=24).train(
+            ["Hello world", "hello there world"]
         )
 
-        token_ids = get_bert_special_token_ids(tokenizer)
+        token_ids = BertSpecialTokenIds.from_vocabulary(tokenizer)
 
         self.assertEqual(token_ids, self.preset())
         self.assertEqual(tokenizer.token_to_id("[PAD]"), 0)
@@ -475,16 +474,15 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
     def test_local_wordpiece_tokenizer_uses_unknown_fallback_for_blank_corpus(self):
         for text_units in ([], ["", "   "]):
             with self.subTest(text_units=text_units):
-                tokenizer = train_local_wordpiece_tokenizer(
-                    text_units,
-                    vocab_size=12,
-                )
+                tokenizer = BertWordPieceTrainer(vocab_size=12).train(text_units)
 
-                self.assertEqual(get_bert_special_token_ids(tokenizer), self.preset())
+                self.assertEqual(
+                    BertSpecialTokenIds.from_vocabulary(tokenizer), self.preset()
+                )
                 self.assertEqual(tokenizer.encode("unseen-token").ids, [1, 1, 1])
 
     def test_sentence_pair_inputs_have_cls_sep_token_types_and_padding(self):
-        input_ids, token_type_ids = build_bert_sentence_pair_inputs(
+        input_ids, token_type_ids = BertPretrainingExample.pair_inputs(
             tokens_a=[5],
             tokens_b=[6],
             sequence_length=7,
@@ -501,7 +499,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         )
 
     def test_sentence_pair_inputs_truncate_longest_first(self):
-        input_ids, token_type_ids = build_bert_sentence_pair_inputs(
+        input_ids, token_type_ids = BertPretrainingExample.pair_inputs(
             tokens_a=[5, 6, 7],
             tokens_b=[8, 9],
             sequence_length=7,
@@ -521,7 +519,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         for tokens_a, tokens_b in (([], [5]), ([5], [])):
             with self.subTest(tokens_a=tokens_a, tokens_b=tokens_b):
                 with self.assertRaises(ValueError) as raised:
-                    build_bert_sentence_pair_inputs(
+                    BertPretrainingExample.pair_inputs(
                         tokens_a=tokens_a,
                         tokens_b=tokens_b,
                         sequence_length=5,
@@ -534,7 +532,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
 
     def test_sentence_pair_inputs_require_room_for_both_segments(self):
         with self.assertRaises(ValueError) as raised:
-            build_bert_sentence_pair_inputs(
+            BertPretrainingExample.pair_inputs(
                 tokens_a=[5],
                 tokens_b=[6],
                 sequence_length=4,
@@ -546,7 +544,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         )
 
     def test_sentence_pair_inputs_truncate_the_longer_second_segment(self):
-        input_ids, token_type_ids = build_bert_sentence_pair_inputs(
+        input_ids, token_type_ids = BertPretrainingExample.pair_inputs(
             tokens_a=[5, 6],
             tokens_b=[7, 8, 9],
             sequence_length=7,
@@ -560,7 +558,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         )
 
     def test_sentence_pair_input_tie_truncates_the_first_segment(self):
-        input_ids, token_type_ids = build_bert_sentence_pair_inputs(
+        input_ids, token_type_ids = BertPretrainingExample.pair_inputs(
             tokens_a=[5, 6, 7],
             tokens_b=[8, 9, 10],
             sequence_length=8,
@@ -577,7 +575,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         )
 
     def test_next_sentence_pairs_label_adjacent_and_random_next(self):
-        pairs = build_bert_next_sentence_pairs(
+        pairs = BertNextSentencePair.from_text(
             ["alpha", "beta", "gamma", "delta"],
             random_next_probability=1.0,
             rng=random.Random(0),
@@ -590,7 +588,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
                 self.assertNotEqual(pair.sentence_b_index, pair.sentence_a_index)
                 self.assertNotEqual(pair.sentence_b_index, pair.sentence_a_index + 1)
 
-        positive_pairs = build_bert_next_sentence_pairs(
+        positive_pairs = BertNextSentencePair.from_text(
             ["alpha", "beta", "gamma", "delta"],
             random_next_probability=0.0,
             rng=random.Random(0),
@@ -607,14 +605,14 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
                     ValueError,
                     "random_next_probability must be between 0.0 and 1.0",
                 ):
-                    build_bert_next_sentence_pairs(
+                    BertNextSentencePair.from_text(
                         ["alpha", "beta"],
                         random_next_probability=probability,
                     )
 
     def test_next_sentence_pairs_require_two_normalized_units(self):
         self.assertEqual(
-            build_bert_next_sentence_pairs(
+            BertNextSentencePair.from_text(
                 ["  ", "only unit", ""],
                 random_next_probability=1.0,
                 rng=random.Random(0),
@@ -623,15 +621,14 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         )
 
     def test_build_bert_pretraining_examples_uses_tokenizer_and_pair_labels(self):
-        tokenizer = train_local_wordpiece_tokenizer(
-            ["alpha beta", "gamma delta", "epsilon zeta"],
-            vocab_size=32,
+        tokenizer = BertWordPieceTrainer(vocab_size=32).train(
+            ["alpha beta", "gamma delta", "epsilon zeta"]
         )
-        examples = build_bert_pretraining_examples(
+        examples = BertPretrainingExample.from_text(
             ["alpha beta", "gamma delta", "epsilon zeta"],
             tokenizer=tokenizer,
             sequence_length=8,
-            special_token_ids=get_bert_special_token_ids(tokenizer),
+            special_token_ids=BertSpecialTokenIds.from_vocabulary(tokenizer),
             random_next_probability=0.0,
             rng=random.Random(0),
         )
@@ -642,7 +639,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         self.assertEqual(examples[0].next_sentence_label.item(), 0)
 
     def test_example_builder_skips_pairs_with_an_empty_tokenizer_encoding(self):
-        examples = build_bert_pretraining_examples(
+        examples = BertPretrainingExample.from_text(
             ["empty", "tokens"],
             tokenizer=_LiteralTokenizer({"empty": [], "tokens": [5]}),
             sequence_length=8,
@@ -654,7 +651,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         self.assertEqual(examples, [])
 
     def test_example_builder_skips_pairs_that_cannot_fit_the_sequence(self):
-        examples = build_bert_pretraining_examples(
+        examples = BertPretrainingExample.from_text(
             ["alpha", "beta"],
             tokenizer=_LiteralTokenizer({"alpha": [5], "beta": [6]}),
             sequence_length=4,

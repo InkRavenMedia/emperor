@@ -12,16 +12,12 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets._vocabulary import (
     Vocabulary,
-    basic_english_tokenizer,
-    build_vocabulary,
-    encode_text,
 )
 from emperor.datasets.image._transforms import (
+    ImageNetNormalization,
     ImageTransform,
-    normalized_image_transform,
 )
 
 
@@ -79,7 +75,7 @@ class QuestionAdapter(DataModule, ABC):
         self.question_length = question_length
         self.resize = resize
         self.num_answer_classes = num_answer_classes
-        self.tokenizer = basic_english_tokenizer()
+        self.tokenizer = Vocabulary.basic_english_tokenizer()
         self.question_vocab: Vocabulary | None = None
         self.answer_vocab: dict[str, int] = {}
         self._validation_vocab = False
@@ -108,7 +104,7 @@ class QuestionAdapter(DataModule, ABC):
     ) -> None:
         if self.question_vocab is not None and not (train and self._validation_vocab):
             return
-        vocab = build_vocabulary(
+        vocab = Vocabulary.from_tokens(
             (self.tokenizer(question) for question in questions),
             specials=("<unk>", "<pad>"),
         )
@@ -128,20 +124,18 @@ class QuestionAdapter(DataModule, ABC):
         for path, question, answer in split.rows:
             if answer not in self.answer_vocab:
                 continue
-            tokens = encode_text(
-                question, self.tokenizer, self.question_vocab, self.question_length
+            tokens = self.question_vocab.encode_text(
+                question, self.tokenizer, self.question_length
             )
             label = torch.tensor(self.answer_vocab[answer], dtype=torch.long)
             samples.append((path, tokens, label))
         return QuestionDataset(
-            samples, split.image_root, normalized_image_transform(self.resize)
+            samples, split.image_root, ImageNetNormalization.resized(self.resize)
         )
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

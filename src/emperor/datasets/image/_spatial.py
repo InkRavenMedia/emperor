@@ -12,7 +12,6 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 
 _Sample = TypeVar("_Sample")
 _Target = TypeVar("_Target", covariant=True)
@@ -46,14 +45,6 @@ class _CocoAPI(Protocol):
 
 class CocoSource(PairedImages[list[CocoAnnotation]], Protocol):
     coco: _CocoAPI
-
-
-def coco_label_ids(source: CocoSource) -> dict[int, int]:
-    """Assign contiguous IDs after the background class."""
-    return {
-        category: index
-        for index, category in enumerate(sorted(source.coco.getCatIds()), start=1)
-    }
 
 
 class _VOCObject(TypedDict):
@@ -114,6 +105,14 @@ class SpatialDataModule(DataModule, Generic[_Sample]):
     labels: tuple[str, ...]
     resize: tuple[int, int]
 
+    @staticmethod
+    def coco_label_ids(source: CocoSource) -> dict[int, int]:
+        """Assign contiguous IDs after the background class."""
+        return {
+            category: index
+            for index, category in enumerate(sorted(source.coco.getCatIds()), start=1)
+        }
+
     @abstractmethod
     def _dataset(self, train: bool) -> Dataset[_Sample]:
         """Open the training or validation view."""
@@ -126,10 +125,8 @@ class SpatialDataModule(DataModule, Generic[_Sample]):
         self.val = self._dataset(train=False)
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
         )
 

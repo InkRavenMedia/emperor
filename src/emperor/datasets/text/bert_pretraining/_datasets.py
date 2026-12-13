@@ -16,7 +16,6 @@ from emperor.datasets._base import DataModule
 from emperor.datasets.text._bert_vocabulary import (
     BERT_UNK_TOKEN,
     BertSpecialTokenIds,
-    get_bert_special_token_ids,
 )
 from emperor.datasets.text._corpus import (
     PennTreebankSource,
@@ -28,11 +27,11 @@ from emperor.datasets.text.bert_pretraining._collation import (
     BertPretrainingCollator,
 )
 from emperor.datasets.text.bert_pretraining._examples import (
-    build_bert_pretraining_examples,
+    BertPretrainingExample,
 )
 from emperor.datasets.text.bert_pretraining._tokenizer import (
     BERT_PRETRAINING_TARGET_VOCAB_SIZE,
-    train_local_wordpiece_tokenizer,
+    BertWordPieceTrainer,
 )
 
 
@@ -138,11 +137,10 @@ class _TorchTextBertPretraining(DataModule):
     def _build_tokenizer(self) -> WordPieceTokenizer:
         if self.tokenizer is not None:
             return self.tokenizer
-        self.tokenizer = train_local_wordpiece_tokenizer(
-            self._dataset(self.train_split),
-            vocab_size=self.target_vocab_size,
+        self.tokenizer = BertWordPieceTrainer(vocab_size=self.target_vocab_size).train(
+            self._dataset(self.train_split)
         )
-        self.special_token_ids = get_bert_special_token_ids(self.tokenizer)
+        self.special_token_ids = BertSpecialTokenIds.from_vocabulary(self.tokenizer)
         self.actual_vocab_size = self.tokenizer.get_vocab_size(with_added_tokens=True)
         self._resolve_metadata(
             vocab_size=self.actual_vocab_size,
@@ -158,7 +156,7 @@ class _TorchTextBertPretraining(DataModule):
     ) -> TensorDataset:
         if self.tokenizer is None or self.special_token_ids is None:
             raise RuntimeError("Tokenizer must be built before the dataset.")
-        examples = build_bert_pretraining_examples(
+        examples = BertPretrainingExample.from_text(
             data_iter,
             tokenizer=self.tokenizer,
             sequence_length=self.sequence_length,
@@ -216,7 +214,7 @@ class _TorchTextBertPretraining(DataModule):
         ]
 
     def bert_special_token_ids(self) -> BertSpecialTokenIds:
-        return get_bert_special_token_ids(self._build_tokenizer())
+        return BertSpecialTokenIds.from_vocabulary(self._build_tokenizer())
 
 
 class PennTreebankBertPretraining(_TorchTextBertPretraining):

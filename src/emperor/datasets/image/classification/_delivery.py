@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from typing import TypeVar, cast
+from dataclasses import dataclass
+from typing import Generic, TypeVar, cast
 
 import torch
 from torch.utils.data import DataLoader, Dataset
@@ -15,17 +16,17 @@ _IteratorMethod = TypeVar(
 )
 
 
-def _iterator_contract(
-    method: _IteratorMethod,
-) -> Callable[[Callable[[MixedTrainLoader], Iterator[object]]], _IteratorMethod]:
-    # PyTorch annotates __iter__ with a private concrete type. Preserve its method
-    # signature while implementing only the public Python iterator contract.
-    def adapt(
+@dataclass(frozen=True)
+class _IteratorContract(Generic[_IteratorMethod]):
+    """Keep PyTorch's concrete return annotation on the public Python iterator."""
+
+    base_method: _IteratorMethod
+
+    def __call__(
+        self,
         implementation: Callable[[MixedTrainLoader], Iterator[object]],
     ) -> _IteratorMethod:
         return cast(_IteratorMethod, implementation)
-
-    return adapt
 
 
 class MixedTrainLoader(DataLoader[object]):
@@ -72,7 +73,7 @@ class MixedTrainLoader(DataLoader[object]):
         self._restoring = True
         self._schedule.set_epoch(epoch)
 
-    @_iterator_contract(DataLoader[object].__iter__)
+    @_IteratorContract(DataLoader[object].__iter__)
     def __iter__(self) -> Iterator[object]:
         # Lightning restores the sampler epoch after constructing its first iterator.
         # Delay worker creation until the first request sees the restored state.

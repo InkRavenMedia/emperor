@@ -12,7 +12,6 @@ from torch import Tensor
 from torch.utils.data import ConcatDataset, DataLoader, Dataset, Subset
 
 from emperor.datasets._base import DataModule
-from emperor.datasets._loading import standard_loader
 from emperor.datasets.image._transforms import ImageSize, ImageTransform, transforms
 
 ImageSample = tuple[Tensor, int]
@@ -22,11 +21,6 @@ class _IndexVector(Protocol):
     @abstractmethod
     def tolist(self) -> list[int]:
         """Return the indices as Python integers."""
-
-
-def random_indices(size: int, generator: torch.Generator | None) -> list[int]:
-    # randperm always returns a one-dimensional int64 tensor.
-    return cast(_IndexVector, torch.randperm(size, generator=generator)).tolist()
 
 
 class ImageDataset(Dataset[ImageSample]):
@@ -74,7 +68,7 @@ datasets = cast(_ImageSources, import_module("torchvision.datasets"))
 
 
 @dataclass(frozen=True)
-class _Partition:
+class ClassificationPartition:
     root: Path
     size: int
     val_split: float
@@ -83,11 +77,16 @@ class _Partition:
     train_indices: tuple[int, ...]
     val_indices: tuple[int, ...]
 
+    @staticmethod
+    def random_indices(size: int, generator: torch.Generator | None) -> list[int]:
+        # randperm always returns a one-dimensional int64 tensor.
+        return cast(_IndexVector, torch.randperm(size, generator=generator)).tolist()
+
 
 class SingleSourceClassification(DataModule):
     """Build ordinary image loaders and keep a holdout stable across setup stages."""
 
-    _partition: _Partition | None = None
+    _partition: ClassificationPartition | None = None
     seed: int | None = None
     val: Subset[ImageSample] | ImageDataset
     test: ImageDataset
@@ -95,7 +94,7 @@ class SingleSourceClassification(DataModule):
 
     def _partition_for(
         self, size: int, val_split: float, seed: int | None, *, min_validation: int = 0
-    ) -> _Partition:
+    ) -> ClassificationPartition:
         previous = self._partition
         root = Path(self.root).resolve()
         if previous is not None and (
@@ -109,9 +108,9 @@ class SingleSourceClassification(DataModule):
 
         # Match random_split's single permutation and its integer split lengths.
         generator = torch.Generator().manual_seed(seed) if seed is not None else None
-        order = random_indices(size, generator)
+        order = ClassificationPartition.random_indices(size, generator)
         train_size = size - max(min_validation, int(size * val_split))
-        split = _Partition(
+        split = ClassificationPartition(
             root,
             size,
             val_split,
@@ -126,19 +125,15 @@ class SingleSourceClassification(DataModule):
         return split
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.train if train else self.val,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=train,
             seed=self.seed,
         )
 
     def _get_test_dataloader(self) -> DataLoader[object]:
-        return standard_loader(
+        return self.standard_loader(
             self.test,
-            batch_size=self.batch_size,
-            num_workers=self.num_workers,
             train=False,
         )
 

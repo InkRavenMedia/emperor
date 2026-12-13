@@ -6,7 +6,7 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
-from emperor.datasets._vocabulary import build_vocabulary
+from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.text.language_modeling import WikiText103
 
 
@@ -29,7 +29,7 @@ class WikiText103DatasetTests(unittest.TestCase):
 
     def test_literal_short_boundary_and_discarded_tail_windows(self) -> None:
         dataset = WikiText103(sequence_length=3)
-        dataset.vocab = build_vocabulary(
+        dataset.vocab = Vocabulary.from_tokens(
             (("zero", "one", "two", "three", "four", "five", "six", "tail"),),
             specials=["<unk>"],
         )
@@ -66,9 +66,8 @@ class WikiText103DatasetTests(unittest.TestCase):
         dataset.num_workers = 0
         with (
             patch(self.source_target, side_effect=source),
-            patch(
-                "emperor.datasets.text.language_modeling._causal.build_vocabulary",
-                wraps=build_vocabulary,
+            patch.object(
+                Vocabulary, "from_tokens", wraps=Vocabulary.from_tokens
             ) as vocabulary_builder,
         ):
             dataset.setup("fit")

@@ -44,11 +44,18 @@ class _Transforms(Protocol):
 transforms = cast(_Transforms, import_module("torchvision.transforms"))
 
 
-def normalized_image_transform(resize: tuple[int, int]) -> ImageTransform:
-    return transforms.Compose(
-        [
-            transforms.Resize(resize),
-            transforms.ToTensor(),
-            transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
-        ]
-    )
+class ImageNetNormalization:
+    """Resize and normalize an RGB image with the ImageNet channel statistics."""
+
+    MEAN = (0.485, 0.456, 0.406)
+    STD = (0.229, 0.224, 0.225)
+
+    @classmethod
+    def resized(cls, resize: tuple[int, int]) -> ImageTransform:
+        return transforms.Compose(
+            [
+                transforms.Resize(resize),
+                transforms.ToTensor(),
+                transforms.Normalize(cls.MEAN, cls.STD),
+            ]
+        )

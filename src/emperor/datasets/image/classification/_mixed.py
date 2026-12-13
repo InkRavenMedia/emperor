@@ -19,6 +19,7 @@ from ._joint import (
     JointImageClassificationWithSVHN,
     SourceTransform,
 )
+from ._mixed_class_targets import CLASS_COUNTS, CLASS_OFFSETS
 from ._sampling import MixedBatchSampler
 from ._stl10 import STL10, STL10Unlabeled
 
@@ -222,6 +223,40 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
         if labeled_only and self.sources.keys() == {"stl10"}:
             raise ValueError("A labeled-only image mix requires a labeled source.")
         self.labeled_only = labeled_only
+
+    @staticmethod
+    def class_targets(source_ids: Tensor, local_class_ids: Tensor) -> Tensor:
+        """Map native dense source IDs to disjoint class ranges, with -1 for STL-10."""
+        if (
+            source_ids.ndim != 1
+            or source_ids.shape != local_class_ids.shape
+            or source_ids.device != local_class_ids.device
+            or source_ids.dtype != torch.long
+            or local_class_ids.dtype != torch.long
+        ):
+            raise ValueError(
+                "Mixed image source and local class IDs must be matching int64 vectors "
+                "on the same device."
+            )
+        if ((source_ids < 0) | (source_ids >= len(CLASS_COUNTS))).any():
+            raise ValueError(
+                "Mixed image source IDs are outside the canonical source tuple."
+            )
+
+        class_counts = local_class_ids.new_tensor(CLASS_COUNTS)[source_ids]
+        unlabeled = class_counts == 0
+        invalid_labels = torch.where(
+            unlabeled,
+            local_class_ids != -1,
+            (local_class_ids < 0) | (local_class_ids >= class_counts),
+        )
+        if invalid_labels.any():
+            raise ValueError(
+                "Mixed image local class IDs are invalid for their sources."
+            )
+
+        class_offsets = local_class_ids.new_tensor(CLASS_OFFSETS)[source_ids]
+        return torch.where(unlabeled, -1, local_class_ids + class_offsets)
 
     def _batches(
         self, splits: Mapping[str, ImageSplit], *, train: bool
