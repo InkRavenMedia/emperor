@@ -2,13 +2,13 @@ import unittest
 
 import torch
 
+from emperor.datasets._vocabulary import build_vocabulary
 from emperor.datasets.text._bert_vocabulary import (
     BERT_SPECIAL_TOKENS,
     BertSpecialTokenIds,
     get_bert_special_token_ids,
-    set_bert_default_index,
 )
-from emperor.datasets.text._masked_token_policy import _MaskedTokenPolicy
+from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
 from emperor.datasets.text.bert_pretraining._collation import BertPretrainingCollator
 from emperor.datasets.text.masked_language_modeling._collation import (
     MaskedLanguageModelingCollator,
@@ -26,13 +26,9 @@ from emperor.datasets.text.masked_language_modeling._windows import (
 class FakeVocab:
     def __init__(self, token_to_index: dict[str, int]):
         self.token_to_index = token_to_index
-        self.default_index = None
 
     def get_stoi(self):
         return self.token_to_index
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
 
 
 class TestBertVocabularyHelpers(unittest.TestCase):
@@ -62,15 +58,13 @@ class TestBertVocabularyHelpers(unittest.TestCase):
 
         self.assertEqual(token_ids, self.preset())
 
-    def test_set_bert_default_index_uses_unk_token(self):
-        vocab = FakeVocab(
-            {token: index for index, token in enumerate(BERT_SPECIAL_TOKENS)}
+    def test_bert_vocabulary_uses_unk_for_unseen_tokens(self):
+        vocab = build_vocabulary(
+            [["hello"]], specials=BERT_SPECIAL_TOKENS, unknown_token="[UNK]"
         )
-
-        token_ids = set_bert_default_index(vocab)
-
+        token_ids = get_bert_special_token_ids(vocab)
         self.assertEqual(token_ids.unk, 1)
-        self.assertEqual(vocab.default_index, 1)
+        self.assertEqual(vocab["unseen"], token_ids.unk)
 
     def test_missing_bert_special_token_raises_key_error(self):
         vocab = FakeVocab({"[PAD]": 0, "[UNK]": 1})
@@ -361,8 +355,8 @@ class TestMaskedLanguageModelingCollator(unittest.TestCase):
             for index, row in enumerate(token_ids)
         ]
 
-        self.assertIsInstance(standalone.masked_token_policy, _MaskedTokenPolicy)
-        self.assertIsInstance(bert.masked_token_policy, _MaskedTokenPolicy)
+        self.assertIsInstance(standalone.masked_token_policy, MaskedTokenPolicy)
+        self.assertIsInstance(bert.masked_token_policy, MaskedTokenPolicy)
         for _ in range(2):
             standalone_output = standalone(token_ids)
             bert_output = bert(bert_batch)
@@ -494,7 +488,7 @@ class TestMaskedLanguageModelingDatasetPath(unittest.TestCase):
             torch.tensor([[5, 6, 7], [8, 0, 0]]),
         )
 
-    def test_dataset_classes_provide_mlm_path_without_changing_legacy_datasets(self):
+    def test_masked_language_adapters_preserve_requested_geometry_and_source(self):
         for dataset_cls in (
             PennTreebankMaskedLanguageModeling,
             WikiText2MaskedLanguageModeling,

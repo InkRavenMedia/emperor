@@ -4,7 +4,7 @@ import torch
 from torch import Tensor
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
-from emperor.datasets.text._masked_token_policy import _MaskedTokenPolicy
+from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
 
 
 class BertPretrainingCollator:
@@ -18,7 +18,7 @@ class BertPretrainingCollator:
         ignore_index: int = -100,
         generator: torch.Generator | None = None,
     ) -> None:
-        self.masked_token_policy = _MaskedTokenPolicy(
+        self.masked_token_policy = MaskedTokenPolicy(
             special_token_ids=special_token_ids,
             vocab_size=vocab_size,
             mlm_probability=mlm_probability,
@@ -30,7 +30,7 @@ class BertPretrainingCollator:
 
     def __call__(
         self,
-        batch,
+        batch: Sequence[Sequence[Tensor] | Tensor],
     ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
         input_ids, token_type_ids, next_sentence_labels = self._stack_batch(batch)
         input_ids, mlm_labels, attention_mask = self.masked_token_policy(input_ids)
@@ -42,13 +42,15 @@ class BertPretrainingCollator:
             next_sentence_labels,
         )
 
-    def _stack_batch(self, batch) -> tuple[Tensor, Tensor, Tensor]:
+    def _stack_batch(
+        self, batch: Sequence[Sequence[Tensor] | Tensor]
+    ) -> tuple[Tensor, Tensor, Tensor]:
         if len(batch) == 0:
             raise ValueError("BertPretrainingCollator received no samples.")
 
-        input_ids = []
-        token_type_ids = []
-        next_sentence_labels = []
+        input_ids: list[Tensor] = []
+        token_type_ids: list[Tensor] = []
+        next_sentence_labels: list[Tensor] = []
         for sample in batch:
             if not isinstance(sample, Sequence) or len(sample) != 3:
                 raise TypeError(

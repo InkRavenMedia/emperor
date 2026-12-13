@@ -19,13 +19,16 @@ def build_mlm_token_windows(
             "sequence_length must be at least 3 when adding [CLS] and [SEP]."
         )
 
-    if isinstance(token_ids, Tensor):
-        token_ids = token_ids.tolist()
+    tokens: Sequence[int] = (
+        [int(token) for token in token_ids]
+        if isinstance(token_ids, Tensor)
+        else token_ids
+    )
 
     content_length = sequence_length - 2 if add_special_tokens else sequence_length
-    windows = []
-    for start in range(0, len(token_ids), content_length):
-        chunk = list(token_ids[start : start + content_length])
+    windows: list[list[int]] = []
+    for start in range(0, len(tokens), content_length):
+        chunk = list(tokens[start : start + content_length])
         if add_special_tokens:
             window = [special_token_ids.cls, *chunk, special_token_ids.sep]
         else:

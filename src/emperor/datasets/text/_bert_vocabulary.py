@@ -1,5 +1,7 @@
+from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 BERT_PAD_TOKEN = "[PAD]"
 BERT_UNK_TOKEN = "[UNK]"
@@ -28,8 +30,29 @@ class BertSpecialTokenIds:
         return self.pad, self.unk, self.cls, self.sep, self.mask
 
 
-def get_bert_special_token_ids(vocab) -> BertSpecialTokenIds:
-    token_to_index = _token_to_index_mapping(vocab)
+@runtime_checkable
+class _IndexedVocabulary(Protocol):
+    @abstractmethod
+    def get_stoi(self) -> Mapping[str, int]:
+        """Map dataset tokens to their IDs."""
+
+
+@runtime_checkable
+class _WordPieceVocabulary(Protocol):
+    @abstractmethod
+    def get_vocab(self) -> Mapping[str, int]:
+        """Map WordPiece strings to their IDs."""
+
+
+def get_bert_special_token_ids(
+    vocab: Mapping[str, int] | _IndexedVocabulary | _WordPieceVocabulary,
+) -> BertSpecialTokenIds:
+    if isinstance(vocab, _IndexedVocabulary):
+        token_to_index = vocab.get_stoi()
+    elif isinstance(vocab, _WordPieceVocabulary):
+        token_to_index = vocab.get_vocab()
+    else:
+        token_to_index = vocab
     missing = [token for token in BERT_SPECIAL_TOKENS if token not in token_to_index]
     if missing:
         raise KeyError(f"Missing BERT special tokens in vocabulary: {missing}")
@@ -40,17 +63,3 @@ def get_bert_special_token_ids(vocab) -> BertSpecialTokenIds:
         sep=int(token_to_index[BERT_SEP_TOKEN]),
         mask=int(token_to_index[BERT_MASK_TOKEN]),
     )
-
-
-def set_bert_default_index(vocab) -> BertSpecialTokenIds:
-    token_ids = get_bert_special_token_ids(vocab)
-    vocab.set_default_index(token_ids.unk)
-    return token_ids
-
-
-def _token_to_index_mapping(vocab) -> Mapping[str, int]:
-    if hasattr(vocab, "get_stoi"):
-        return vocab.get_stoi()
-    if hasattr(vocab, "get_vocab"):
-        return vocab.get_vocab()
-    return vocab

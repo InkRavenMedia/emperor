@@ -1,10 +1,11 @@
 from collections.abc import Sequence
+from typing import cast
 
 import torch
 from torch import Tensor
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
-from emperor.datasets.text._masked_token_policy import _MaskedTokenPolicy
+from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
 
 
 class MaskedLanguageModelingCollator:
@@ -18,7 +19,7 @@ class MaskedLanguageModelingCollator:
         ignore_index: int = -100,
         generator: torch.Generator | None = None,
     ) -> None:
-        self.masked_token_policy = _MaskedTokenPolicy(
+        self.masked_token_policy = MaskedTokenPolicy(
             special_token_ids=special_token_ids,
             vocab_size=vocab_size,
             mlm_probability=mlm_probability,
@@ -28,22 +29,24 @@ class MaskedLanguageModelingCollator:
             generator=generator,
         )
 
-    def __call__(self, batch) -> tuple[Tensor, Tensor, Tensor]:
+    def __call__(
+        self, batch: Tensor | Sequence[object]
+    ) -> tuple[Tensor, Tensor, Tensor]:
         return self.masked_token_policy(self._stack_batch(batch))
 
-    def _stack_batch(self, batch) -> Tensor:
+    def _stack_batch(self, batch: Tensor | Sequence[object]) -> Tensor:
         if isinstance(batch, Tensor):
             token_ids = batch
         else:
             if len(batch) == 0:
                 raise ValueError("MaskedLanguageModelingCollator received no samples.")
-            samples = []
+            samples: list[Tensor] = []
             for sample in batch:
                 if isinstance(sample, Tensor):
                     samples.append(sample)
                 elif (
                     isinstance(sample, Sequence)
-                    and len(sample) == 1
+                    and len(cast(Sequence[object], sample)) == 1
                     and isinstance(sample[0], Tensor)
                 ):
                     samples.append(sample[0])

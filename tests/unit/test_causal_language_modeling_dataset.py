@@ -1,14 +1,12 @@
 import unittest
-from types import SimpleNamespace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
-import emperor.datasets.text.language_modeling._open_web_text as open_web_module
 import emperor.datasets.text.language_modeling._penn_treebank as penn_module
-import emperor.datasets.text.language_modeling._wiki_text_2 as wiki_module
-import emperor.datasets.text.language_modeling._wiki_text_103 as wiki103_module
 from emperor.datasets.text.language_modeling import (
     OpenWebText,
     PennTreebank,
@@ -55,48 +53,6 @@ class InMemoryWikiText103(_InMemoryCorpusMixin, WikiText103):
 
 class InMemoryOpenWebText(_InMemoryCorpusMixin, OpenWebText):
     pass
-
-
-class FakeLegacyCorpus:
-    calls = []
-
-    @classmethod
-    def splits(cls, field, root):
-        cls.calls.append(root)
-        return tuple(
-            SimpleNamespace(
-                examples=[SimpleNamespace(text=[split, "one", "two"])],
-            )
-            for split in ("train", "valid", "test")
-        )
-
-
-class FakeLegacyDownloadCorpus:
-    calls = []
-
-    @classmethod
-    def download(cls, root):
-        cls.calls.append(root)
-
-    @classmethod
-    def splits(cls, *_args, **_kwargs):
-        raise AssertionError("prepare_data must not materialize legacy splits")
-
-
-class _ModernVocabulary:
-    def __init__(self) -> None:
-        self.mapping = {"<unk>": 0, "one": 1, "two": 2}
-        self.tokens = ["<unk>", "one", "two"]
-        self.default_index = None
-
-    def __getitem__(self, token: str) -> int:
-        return self.mapping[token]
-
-    def set_default_index(self, index: int) -> None:
-        self.default_index = index
-
-    def lookup_token(self, index: int) -> str:
-        return self.tokens[index]
 
 
 class TestCausalLanguageModelingDatasets(unittest.TestCase):
@@ -151,6 +107,42 @@ class TestCausalLanguageModelingDatasets(unittest.TestCase):
                 self.assertEqual(tuple(inputs.shape), (1, 3))
                 self.assertEqual(tuple(targets.shape), (1, 3))
 
+    def test_validation_retains_partial_batch_unless_explicitly_dropped(self):
+        for cls in self.dataset_types():
+            for options, counts in [
+                ({}, (0, 1, 1)),
+                ({"drop_last": True}, (0, 0, 0)),
+                ({"drop_last": False}, (1, 1, 1)),
+            ]:
+                with self.subTest(adapter=cls.__name__, options=options):
+                    data = cls(
+                        batch_size=3,
+                        sequence_length=3,
+                        num_workers=0,
+                        seed=0,
+                        **options,
+                    )
+                    data.setup()
+                    self.assertEqual(
+                        tuple(
+                            map(
+                                len,
+                                (
+                                    data.train_dataloader(),
+                                    data.val_dataloader(),
+                                    data.test_dataloader(),
+                                ),
+                            )
+                        ),
+                        counts,
+                    )
+
+    def test_short_corpus_has_an_empty_loader_even_when_shuffling(self):
+        data = InMemoryWikiText2(sequence_length=100, num_workers=0)
+        data.setup("fit")
+        self.assertEqual(list(data.train_dataloader()), [])
+        self.assertEqual(list(data.val_dataloader()), [])
+
     def test_setup_without_stage_prepares_every_split(self):
         for dataset_type in self.dataset_types():
             with self.subTest(dataset=dataset_type.__name__):
@@ -160,118 +152,67 @@ class TestCausalLanguageModelingDatasets(unittest.TestCase):
                 self.assertEqual(len(dataset.val), 1)
                 self.assertEqual(len(dataset.test), 1)
 
-    def test_legacy_torchtext_split_api_is_loaded_once_and_cached(self):
-        cases = (
-            (
-                WikiText2,
-                "emperor.datasets.text.language_modeling._wiki_text_2.WikiText2Dataset",
-                "emperor.datasets.text.language_modeling._wiki_text_2."
-                "_legacy_text_field",
-            ),
-            (
-                PennTreebank,
-                "emperor.datasets.text.language_modeling._penn_treebank."
-                "PennTreebankDataset",
-                "emperor.datasets.text.language_modeling._penn_treebank."
-                "_legacy_text_field",
-            ),
-            (
-                WikiText103,
-                "emperor.datasets.text.language_modeling._wiki_text_103."
-                "WikiText103Dataset",
-                "emperor.datasets.text.language_modeling._wiki_text_103."
-                "_legacy_text_field",
-            ),
-        )
-        for dataset_type, patch_target, field_patch_target in cases:
-            with self.subTest(dataset=dataset_type.__name__):
-                FakeLegacyCorpus.calls = []
-                with (
-                    patch(patch_target, FakeLegacyCorpus),
-                    patch(field_patch_target, return_value=object()),
-                ):
-                    dataset = dataset_type(root="fake-root", num_workers=0)
-                    self.assertEqual(
-                        list(dataset._dataset("valid")),
-                        ["valid", "one", "two"],
-                    )
-                    self.assertEqual(
-                        list(dataset._dataset("test")),
-                        ["test", "one", "two"],
-                    )
-                self.assertEqual(FakeLegacyCorpus.calls, ["fake-root"])
+    def test_penn_treebank_reuses_pinned_splits_after_download(self):
+        source = penn_module.PennTreebankSource
+        with TemporaryDirectory() as root:
+            for split, text in (
+                ("train", "One Two\nTHREE"),
+                ("valid", "One Four"),
+                ("test", "Two"),
+            ):
+                Path(root, f"ptb.{split}.txt").write_text(text, encoding="utf-8")
+            with (
+                patch.object(source, "download", return_value=root) as download,
+                patch.object(source, "splits", wraps=source.splits) as reader,
+            ):
+                data = PennTreebank(
+                    root=root, batch_size=1, sequence_length=2, num_workers=0
+                )
+                data.prepare_data()
+                download.assert_called_once_with(root)
+                reader.assert_not_called()
+                data.setup()
+                self.assertEqual(
+                    list(data._dataset("train")),
+                    ["one", "two", "<eos>", "three", "<eos>"],
+                )
+                reader.assert_called_once()
+                inputs, targets = next(iter(data.val_dataloader()))
+                self.assertEqual(data.decode_batch(inputs), ["one <unk>"])
+                self.assertEqual(data.decode_batch(targets), ["<unk> <eos>"])
+                self.assertEqual(data.encode_text("THREE unknown"), [3, 0])
 
-    def test_legacy_prepare_data_downloads_without_materializing_splits(self):
-        cases = (
-            (PennTreebank, penn_module, "PennTreebankDataset"),
-            (WikiText2, wiki_module, "WikiText2Dataset"),
-            (WikiText103, wiki103_module, "WikiText103Dataset"),
-        )
-        for dataset_type, module, provider_name in cases:
-            with self.subTest(dataset=dataset_type.__name__):
-                FakeLegacyDownloadCorpus.calls = []
-                with patch.object(
-                    module,
-                    provider_name,
-                    new=FakeLegacyDownloadCorpus,
-                ):
-                    dataset_type(root="download-root", num_workers=0).prepare_data()
-
-                self.assertEqual(FakeLegacyDownloadCorpus.calls, ["download-root"])
-
-    def test_modern_vocab_and_legacy_field_compatibility_helpers_are_literal(self):
-        for module in (penn_module, wiki_module, wiki103_module):
-            with self.subTest(module=module.__name__):
-                vocabulary = _ModernVocabulary()
-
-                module._set_unknown_default(vocabulary)
-                decoded = module._lookup_token(vocabulary, 2)
-                field = module._legacy_text_field(str.split)
-
-                self.assertEqual(vocabulary.default_index, 0)
-                self.assertEqual(decoded, "two")
-                self.assertEqual(field.tokenize("one two"), ["one", "two"])
-
-    def test_modern_provider_path_requests_the_literal_split(self):
-        cases = (
-            (PennTreebank, penn_module, "PennTreebankDataset"),
-            (WikiText2, wiki_module, "WikiText2Dataset"),
-            (WikiText103, wiki103_module, "WikiText103Dataset"),
-            (OpenWebText, open_web_module, "OpenWebTextDataset"),
-        )
-        for dataset_type, module, provider_name in cases:
-            with self.subTest(dataset=dataset_type.__name__):
-                calls: list[tuple[str, str]] = []
-
-                def provider(*, root: str, split: str, calls=calls):
-                    calls.append((root, split))
-                    return iter(("one two",))
-
-                with patch.object(module, provider_name, new=provider):
-                    data = dataset_type(root="offline-root", num_workers=0)
-                    text_units = tuple(data._dataset("valid"))
-
-                self.assertEqual(text_units, ("one two",))
-                self.assertEqual(calls, [("offline-root", "valid")])
+    def test_row_providers_request_the_literal_split(self):
+        for dataset_type, expected in (
+            (WikiText2, "validation"),
+            (WikiText103, "validation"),
+            (OpenWebText, "train[98%:99%]"),
+        ):
+            with (
+                self.subTest(dataset=dataset_type.__name__),
+                patch(
+                    "datasets.load_dataset", return_value=[{"text": "one two"}]
+                ) as load,
+            ):
+                data = dataset_type(root="offline-root", num_workers=0)
+                self.assertEqual(tuple(data._dataset("valid")), ("one two",))
+                self.assertEqual(
+                    load.call_args.kwargs,
+                    {"cache_dir": "offline-root", "split": expected},
+                )
 
     def test_wikitext_providers_use_the_maintained_hugging_face_source(self):
         cases = (
-            (wiki_module, "WikiText2Dataset", "wikitext-2-v1"),
-            (wiki103_module, "WikiText103Dataset", "wikitext-103-v1"),
+            (WikiText2, "wikitext-2-v1"),
+            (WikiText103, "wikitext-103-v1"),
         )
-        for module, provider_name, config_name in cases:
+        for adapter, config_name in cases:
             with self.subTest(config=config_name):
-                with patch.object(
-                    module,
-                    "load_dataset",
+                with patch(
+                    "datasets.load_dataset",
                     return_value=({"text": "one two"}, {"text": "three four"}),
                 ) as loader:
-                    text_units = tuple(
-                        getattr(module, provider_name)(
-                            root="cache-root",
-                            split="valid",
-                        )
-                    )
+                    text_units = tuple(adapter(root="cache-root")._dataset("valid"))
 
                 self.assertEqual(text_units, ("one two", "three four"))
                 loader.assert_called_once_with(
@@ -289,17 +230,11 @@ class TestCausalLanguageModelingDatasets(unittest.TestCase):
         }
         for split, instruction in instructions.items():
             with self.subTest(split=split):
-                with patch.object(
-                    open_web_module,
-                    "load_dataset",
+                with patch(
+                    "datasets.load_dataset",
                     return_value=({"text": "one two"}, {"text": "three four"}),
                 ) as loader:
-                    text_units = tuple(
-                        open_web_module.OpenWebTextDataset(
-                            root="cache-root",
-                            split=split,
-                        )
-                    )
+                    text_units = tuple(OpenWebText(root="cache-root")._dataset(split))
 
                 self.assertEqual(text_units, ("one two", "three four"))
                 loader.assert_called_once_with(
@@ -309,40 +244,25 @@ class TestCausalLanguageModelingDatasets(unittest.TestCase):
                 )
 
         with self.assertRaisesRegex(ValueError, "Unsupported OpenWebText split"):
-            open_web_module.OpenWebTextDataset(
-                root="cache-root",
-                split="validation",
-            )
+            OpenWebText(root="cache-root")._dataset("validation")
 
     def test_open_web_text_prepare_data_materializes_each_cached_slice(self):
-        calls: list[tuple[str, str]] = []
-
-        def provider(*, root: str, split: str):
-            calls.append((root, split))
-            return iter((f"{split} text",))
-
-        with patch.object(
-            open_web_module,
-            "OpenWebTextDataset",
-            new=provider,
-        ):
+        with patch("datasets.load_dataset", return_value=[{"text": "example"}]) as load:
             OpenWebText(root="cache-root", num_workers=0).prepare_data()
-
         self.assertEqual(
-            calls,
+            [call.kwargs for call in load.call_args_list],
             [
-                ("cache-root", "train"),
-                ("cache-root", "valid"),
-                ("cache-root", "test"),
+                {"cache_dir": "cache-root", "split": instruction}
+                for instruction in ("train[:98%]", "train[98%:99%]", "train[99%:]")
             ],
         )
 
     def test_open_web_text_vocabulary_is_bounded_to_its_catalog_size(self):
-        with patch.object(open_web_module, "OPEN_WEB_TEXT_VOCAB_SIZE", 4):
-            vocabulary = open_web_module._build_compatible_vocab(
-                iter((("one", "one", "two", "three", "four"),))
-            )
-
+        self.assertEqual(OpenWebText._vocabulary_limit, OpenWebText.vocab_size)
+        with patch.object(InMemoryOpenWebText, "_vocabulary_limit", 4):
+            data = InMemoryOpenWebText()
+            data.encode_text("one")
+            vocabulary = data.vocab
         self.assertEqual(len(vocabulary), 4)
         self.assertEqual(vocabulary["not-in-vocabulary"], vocabulary["<unk>"])
 
