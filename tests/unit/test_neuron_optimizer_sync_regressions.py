@@ -7,11 +7,11 @@ import torch
 from torch import nn
 
 from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
-from emperor.neuron import _optimizer_sync as optimizer_sync
 from emperor.neuron._optimizer_layout import (
     OPTIMIZER_LAYOUT_CHECKPOINT_KEY,
     NeuronOptimizerNamedLayout,
 )
+from emperor.neuron._optimizer_scheduler import SchedulerGroupRemoval
 from unit.test_neuron import NeuronTestCase
 
 
@@ -342,8 +342,8 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         cluster.cluster["neuron_0_0_0"] = _RoleNeuron()
         del cluster.cluster["neuron_1_0_0"]
         with patch.object(
-            optimizer_sync,
-            "preflight_scheduler_group_removal",
+            SchedulerGroupRemoval,
+            "plan",
             side_effect=RuntimeError("reject pruning"),
         ):
             with self.assertRaisesRegex(RuntimeError, "reject pruning"):
@@ -441,11 +441,16 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         original_parameter_lists = [group["params"] for group in original_groups]
         original_state = optimizer.state
         del cluster.cluster["neuron_1_0_0"]
-        events = []
-        preflight = optimizer_sync.preflight_scheduler_group_removal
-        remove_groups = optimizer_sync.remove_scheduler_groups
+        events: list[tuple[str, int]] = []
+        preflight = SchedulerGroupRemoval.plan
+        remove_groups = SchedulerGroupRemoval.apply
 
-        def record_preflight(scheduler, indices, *, previous_group_count):
+        def record_preflight(
+            scheduler: torch.optim.lr_scheduler.StepLR,
+            indices: tuple[int, ...],
+            *,
+            previous_group_count: int,
+        ) -> SchedulerGroupRemoval:
             events.append(("preflight", schedulers.index(scheduler)))
             self.assertEqual(indices, (1,))
             self.assertEqual(previous_group_count, 2)
@@ -455,22 +460,27 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
             self.assertIn(removed_parameter, optimizer.state)
             if fail_second_preflight and scheduler is schedulers[1]:
                 raise RuntimeError("second scheduler rejected pruning")
-            preflight(scheduler, indices, previous_group_count=previous_group_count)
+            return preflight(
+                scheduler, indices, previous_group_count=previous_group_count
+            )
 
-        def record_removal(scheduler, indices, *, previous_group_count):
-            events.append(("remove", schedulers.index(scheduler)))
+        def record_removal(removal: SchedulerGroupRemoval) -> None:
+            assert isinstance(removal.scheduler, torch.optim.lr_scheduler.StepLR)
+            events.append(("remove", schedulers.index(removal.scheduler)))
+            self.assertEqual(removal.removed_group_indices, (1,))
+            self.assertEqual(removal.previous_group_count, 2)
             self.assertEqual(len(optimizer.param_groups), 1)
             self.assertIs(optimizer.param_groups[0], original_groups[0])
             self.assertNotIn(removed_parameter, optimizer.state)
-            remove_groups(scheduler, indices, previous_group_count=previous_group_count)
+            remove_groups(removal)
 
         with (
             patch.object(
-                optimizer_sync,
-                "preflight_scheduler_group_removal",
-                record_preflight,
+                SchedulerGroupRemoval,
+                "plan",
+                side_effect=record_preflight,
             ),
-            patch.object(optimizer_sync, "remove_scheduler_groups", record_removal),
+            patch.object(SchedulerGroupRemoval, "apply", record_removal),
         ):
             if fail_second_preflight:
                 with self.assertRaisesRegex(RuntimeError, "second scheduler"):

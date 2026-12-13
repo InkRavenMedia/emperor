@@ -12,7 +12,7 @@ from torch.utils.hooks import RemovableHandle
 
 from emperor.neuron._distributed_gradients import (
     ConditionalDDPStrategyAdapter,
-    average_post_wrap_gradients,
+    PostWrapGradientReducer,
 )
 from emperor.neuron._optimizer_layout import (
     OPTIMIZER_LAYOUT_CHECKPOINT_KEY,
@@ -28,13 +28,9 @@ from emperor.neuron._optimizer_membership import (
 from emperor.neuron._optimizer_scheduler import (
     NeuronSchedulerCheckpointReconciler,
     NeuronSchedulerMutationTransaction,
-    preflight_scheduler_group_removal,
-    remove_scheduler_groups,
+    SchedulerGroupRemoval,
 )
-from emperor.neuron._optimizer_state import (
-    StateRecord,
-    is_record_list,
-)
+from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
 from emperor.neuron._optimizer_transaction import NeuronOptimizerLoadTransaction
 
 if TYPE_CHECKING:
@@ -274,7 +270,10 @@ class NeuronClusterOptimizerSyncCallback(Callback):
     ) -> None:
         saved_optimizer_states = checkpoint.get("optimizer_states")
         optimizers = list(trainer.optimizers)
-        if not is_record_list(saved_optimizer_states) or not optimizers:
+        if (
+            not OptimizerStateSchema.is_record_list(saved_optimizer_states)
+            or not optimizers
+        ):
             return
         checkpoint[OPTIMIZER_LAYOUT_CHECKPOINT_KEY] = (
             NeuronOptimizerNamedLayout.capture(
@@ -385,7 +384,7 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         # Reduce each microbatch while scaled so overflow decisions agree on all ranks.
         reduced_parameter_ids: set[int] = set()
         for optimizer in list(trainer.optimizers):
-            average_post_wrap_gradients(
+            PostWrapGradientReducer.average(
                 pl_module,
                 optimizer,
                 self.membership.post_wrap_parameter_ids - reduced_parameter_ids,
@@ -456,24 +455,18 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         changes: list[OptimizerGroupChange], schedulers: list[object]
     ) -> None:
         # Preflight every affected scheduler before mutating any optimizer.
-        scheduler_changes = [
-            (scheduler, change)
+        removals = [
+            SchedulerGroupRemoval.plan(
+                scheduler,
+                change.removed_indices,
+                previous_group_count=len(change.groups),
+            )
             for change in changes
             if change.removed_indices
             for scheduler in schedulers
             if getattr(scheduler, "optimizer", None) is change.optimizer
         ]
-        for scheduler, change in scheduler_changes:
-            preflight_scheduler_group_removal(
-                scheduler,
-                change.removed_indices,
-                previous_group_count=len(change.groups),
-            )
         for change in changes:
             change.apply()
-        for scheduler, change in scheduler_changes:
-            remove_scheduler_groups(
-                scheduler,
-                change.removed_indices,
-                previous_group_count=len(change.groups),
-            )
+        for removal in removals:
+            removal.apply()
