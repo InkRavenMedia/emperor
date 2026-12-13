@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import TypedDict, Unpack
 
 import torch
 from torch import Tensor
@@ -14,9 +17,16 @@ from emperor.datasets.text._bert_vocabulary import (
 )
 from emperor.embedding.hierarchical.decoder import END_OF_TOKEN
 
-from ._examples import _truncate_longest_first
+from ._examples import truncate_longest_first
 
 BertWordPair = tuple[Sequence[str], Sequence[str], int]
+
+
+class _TransferOptions(TypedDict, total=False):
+    dtype: torch.dtype
+    non_blocking: bool
+    copy: bool
+    memory_format: torch.memory_format
 
 
 @dataclass(frozen=True)
@@ -33,7 +43,9 @@ class BertMaskedWordBatch:
     next_sentence_labels: Tensor
     oversized_word_count: int
 
-    def to(self, device, **kwargs):
+    def to(
+        self, device: torch.device | str | int, **kwargs: Unpack[_TransferOptions]
+    ) -> BertMaskedWordBatch:
         return replace(
             self,
             attention_mask=self.attention_mask.to(device, **kwargs),
@@ -54,7 +66,7 @@ class BertMaskedWordBatch:
         max_token_bytes: int,
         mlm_probability: float,
         generator: torch.Generator | None = None,
-    ):
+    ) -> BertMaskedWordBatch:
         if not pairs or sequence_length < 5:
             raise ValueError(
                 "Masked-word batches require sentence pairs and at least five positions."
@@ -65,13 +77,13 @@ class BertMaskedWordBatch:
         attention_mask = torch.zeros(shape, dtype=torch.bool)
         token_type_ids = torch.zeros(shape, dtype=torch.long)
         prediction_mask = torch.zeros_like(attention_mask)
-        input_words = []
-        candidates = []
-        next_sentence_labels = []
+        input_words: list[list[str]] = []
+        candidates: list[tuple[int, int, bytes]] = []
+        next_sentence_labels: list[int] = []
         oversized_word_count = 0
         for row, (first, second, nsp_label) in enumerate(pairs):
             first, second = list(first), list(second)
-            _truncate_longest_first(first, second, sequence_length - 3)
+            truncate_longest_first(first, second, sequence_length - 3)
             words = [BERT_CLS_TOKEN, *first, BERT_SEP_TOKEN, *second, BERT_SEP_TOKEN]
             attention_mask[row, : len(words)] = True
             token_type_ids[row, len(first) + 2 : len(words)] = 1
@@ -96,30 +108,42 @@ class BertMaskedWordBatch:
         )
         if candidates and mlm_probability > 0 and selected.numel() == 0:
             selected = torch.randint(len(candidates), (1,), generator=generator)
-        targets = []
-        for index in selected.tolist():
-            row, column, encoded = candidates[index]
+        targets: list[bytes] = []
+        for index in selected:
+            row, column, encoded = candidates[int(index)]
             prediction_mask[row, column] = True
             input_words[row][column] = BERT_MASK_TOKEN
             targets.append(encoded)
 
-        byte_prefix_ids = torch.zeros(
-            (len(targets), 1, max_token_bytes), dtype=torch.long
+        byte_prefix_ids, byte_lengths, byte_labels = _pack_targets(
+            targets, max_token_bytes
         )
-        byte_lengths = torch.tensor([len(word) for word in targets], dtype=torch.long)
-        byte_labels = []
-        for index, encoded in enumerate(targets):
-            byte_prefix_ids[index, 0, : len(encoded)] = torch.tensor(list(encoded))
-            byte_labels.extend(encoded)
-            byte_labels.append(END_OF_TOKEN)
         return cls(
             input_words=tuple(tuple(words) for words in input_words),
             attention_mask=attention_mask,
             token_type_ids=token_type_ids,
             prediction_mask=prediction_mask,
             byte_prefix_ids=byte_prefix_ids,
-            byte_lengths=byte_lengths.unsqueeze(1),
-            byte_labels=torch.tensor(byte_labels, dtype=torch.long),
+            byte_lengths=byte_lengths,
+            byte_labels=byte_labels,
             next_sentence_labels=torch.tensor(next_sentence_labels, dtype=torch.long),
             oversized_word_count=oversized_word_count,
         )
+
+
+def _pack_targets(
+    targets: Sequence[bytes], max_token_bytes: int
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Pack prefixes and end markers in the same order as the prediction mask."""
+    byte_prefix_ids = torch.zeros((len(targets), 1, max_token_bytes), dtype=torch.long)
+    byte_lengths = torch.tensor([len(word) for word in targets], dtype=torch.long)
+    byte_labels: list[int] = []
+    for index, encoded in enumerate(targets):
+        byte_prefix_ids[index, 0, : len(encoded)] = torch.tensor(list(encoded))
+        byte_labels.extend(encoded)
+        byte_labels.append(END_OF_TOKEN)
+    return (
+        byte_prefix_ids,
+        byte_lengths.unsqueeze(1),
+        torch.tensor(byte_labels, dtype=torch.long),
+    )

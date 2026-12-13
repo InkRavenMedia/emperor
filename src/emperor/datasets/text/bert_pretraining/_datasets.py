@@ -1,11 +1,16 @@
+from __future__ import annotations
+
 import random
 from collections.abc import Iterable
+from functools import cached_property
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
-import torch.utils.data
-from tokenizers import Tokenizer
-from torchtext.datasets import PennTreebank as PennTreebankDataset
-from torchtext.datasets import WikiText2 as WikiText2Dataset
+from torch.utils.data import DataLoader, TensorDataset
+
+if TYPE_CHECKING:
+    from emperor.datasets.text._corpus import CorpusSource
+    from emperor.datasets.text._wordpiece import WordPieceTokenizer
 
 from emperor.datasets._base import DataModule
 from emperor.datasets.text._bert_vocabulary import (
@@ -13,6 +18,12 @@ from emperor.datasets.text._bert_vocabulary import (
     BertSpecialTokenIds,
     get_bert_special_token_ids,
 )
+from emperor.datasets.text._corpus import (
+    PennTreebankSource,
+    TextCorpus,
+    WikiText2Source,
+)
+from emperor.datasets.text._masking_randomness import MaskingRandomness, SplitRandomness
 from emperor.datasets.text.bert_pretraining._collation import (
     BertPretrainingCollator,
 )
@@ -31,7 +42,7 @@ class _TorchTextBertPretraining(DataModule):
     num_classes: int = target_vocab_size
     flattened_input_dim: int = target_vocab_size
     sequence_length: int = 35
-    torchtext_dataset = None
+    torchtext_dataset: ClassVar[CorpusSource]
     train_split = "train"
     validation_split = "valid"
     test_split = "test"
@@ -45,11 +56,19 @@ class _TorchTextBertPretraining(DataModule):
         random_next_probability: float = 0.5,
         root: str = "data",
         num_workers: int = 4,
-        drop_last: bool = True,
+        drop_last: bool | None = None,
         seed: int | None = None,
     ) -> None:
         if sequence_length < 5:
             raise ValueError("sequence_length must be at least 5.")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than 0.")
+        for name, value in (
+            ("mlm_probability", mlm_probability),
+            ("random_next_probability", random_next_probability),
+        ):
+            if not 0 <= value <= 1:
+                raise ValueError(f"{name} must be between 0.0 and 1.0.")
         super().__init__(root=root, num_workers=num_workers)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
@@ -58,79 +77,67 @@ class _TorchTextBertPretraining(DataModule):
         self.random_next_probability = random_next_probability
         self.drop_last = drop_last
         self.seed = None if seed is None else int(seed)
-        self.tokenizer: Tokenizer | None = None
+        self.tokenizer: WordPieceTokenizer | None = None
         self.special_token_ids: BertSpecialTokenIds | None = None
-        self.collator: BertPretrainingCollator | None = None
         self.actual_vocab_size = 0
-        self._legacy_split_text_units: dict[str, tuple[str, ...]] | None = None
+        self._collators: dict[SplitRandomness, BertPretrainingCollator] = {}
+
+    @cached_property
+    def _corpus(self) -> TextCorpus:
+        return TextCorpus(self.root, self.torchtext_dataset, str.split)
 
     def prepare_data(self) -> None:
-        self._dataset(self.train_split)
-        self._dataset(self.validation_split)
-        self._dataset(self.test_split)
+        self._corpus.prepare()
 
-    def _rng(self, offset: int = 0) -> random.Random | None:
-        if self.seed is None:
-            return None
-        return random.Random(self.seed + offset)
+    def _dataset(self, split: str) -> Iterable[str]:
+        return self._corpus.lines(split)
 
-    def _generator(self, offset: int = 0) -> torch.Generator | None:
-        if self.seed is None:
-            return None
-        return torch.Generator().manual_seed(self.seed + offset)
+    @cached_property
+    def _randomness(self) -> MaskingRandomness:
+        return MaskingRandomness(self.seed)
+
+    def state_dict(self) -> dict[str, object]:
+        return self._randomness.state_dict() if "_randomness" in vars(self) else {}
+
+    def load_state_dict(self, state_dict: dict[str, object]) -> None:
+        if not state_dict:
+            return
+        if "_randomness" not in vars(self):
+            self._randomness = MaskingRandomness.from_state_dict(state_dict)
+            return
+        previous_seed = self._randomness.seed
+        self._randomness.load_state_dict(state_dict)
+        if previous_seed == self._randomness.seed:
+            return
+        # Lightning can restore after setup. Rebuild sentence pair choices for
+        # a restored unseeded run and retain datasets held by active loaders.
+        for data, split, stream in (
+            (getattr(self, "train", None), self.train_split, self._randomness.train),
+            (getattr(self, "val", None), self.validation_split, self._randomness.valid),
+            (getattr(self, "test", None), self.test_split, self._randomness.test),
+        ):
+            if data is not None:
+                data.tensors = self._split_data(split, stream).tensors
 
     def _setup_fit(self) -> None:
         self._build_tokenizer()
-        self.train = self._build_dataset(
-            self._dataset(self.train_split),
-            rng=self._rng(),
-        )
-        self.val = self._build_dataset(
-            self._dataset(self.validation_split),
-            rng=self._rng(1),
-        )
+        self.train = self._split_data(self.train_split, self._randomness.train)
+        self.val = self._split_data(self.validation_split, self._randomness.valid)
 
     def _setup_validate(self) -> None:
         self._build_tokenizer()
-        self.val = self._build_dataset(
-            self._dataset(self.validation_split),
-            rng=self._rng(1),
-        )
+        self.val = self._split_data(self.validation_split, self._randomness.valid)
 
     def _setup_test(self) -> None:
         self._build_tokenizer()
-        self.test = self._build_dataset(
-            self._dataset(self.test_split),
-            rng=self._rng(2),
-        )
+        self.test = self._split_data(self.test_split, self._randomness.test)
 
-    def _get_test_dataloader(self):
-        return self._dataloader(self.test, train=False)
+    def _split_data(self, split: str, stream: SplitRandomness) -> TensorDataset:
+        return self._build_dataset(self._dataset(split), rng=random.Random(stream.seed))
 
-    def _dataset(self, split: str):
-        dataset_source = type(self).torchtext_dataset
-        if isinstance(dataset_source, type) and hasattr(dataset_source, "splits"):
-            return iter(self._load_legacy_split_text_units()[split])
-        return dataset_source(root=self.root, split=split)
-
-    def _load_legacy_split_text_units(self) -> dict[str, tuple[str, ...]]:
-        if self._legacy_split_text_units is not None:
-            return self._legacy_split_text_units
-        dataset_source = type(self).torchtext_dataset
-        datasets = dataset_source.splits(_legacy_text_field(), root=self.root)
-        self._legacy_split_text_units = {
-            split: tuple(_legacy_dataset_text_units(dataset))
-            for split, dataset in zip(
-                (self.train_split, self.validation_split, self.test_split),
-                datasets,
-                strict=True,
-            )
-        }
-        return self._legacy_split_text_units
-
-    def _build_tokenizer(self) -> None:
+    def _build_tokenizer(self) -> WordPieceTokenizer:
         if self.tokenizer is not None:
-            return
+            return self.tokenizer
         self.tokenizer = train_local_wordpiece_tokenizer(
             self._dataset(self.train_split),
             vocab_size=self.target_vocab_size,
@@ -142,18 +149,13 @@ class _TorchTextBertPretraining(DataModule):
             flattened_input_dim=self.actual_vocab_size,
             num_classes=self.actual_vocab_size,
         )
-        self.collator = BertPretrainingCollator(
-            special_token_ids=self.special_token_ids,
-            vocab_size=self.actual_vocab_size,
-            mlm_probability=self.mlm_probability,
-            generator=self._generator(),
-        )
+        return self.tokenizer
 
     def _build_dataset(
         self,
-        data_iter,
+        data_iter: Iterable[str],
         rng: random.Random | None,
-    ) -> torch.utils.data.TensorDataset:
+    ) -> TensorDataset:
         if self.tokenizer is None or self.special_token_ids is None:
             raise RuntimeError("Tokenizer must be built before the dataset.")
         examples = build_bert_pretraining_examples(
@@ -165,76 +167,61 @@ class _TorchTextBertPretraining(DataModule):
             rng=rng,
         )
         if not examples:
-            return torch.utils.data.TensorDataset(
+            return TensorDataset(
                 torch.empty((0, self.sequence_length), dtype=torch.long),
                 torch.empty((0, self.sequence_length), dtype=torch.long),
                 torch.empty((0,), dtype=torch.long),
             )
-        return torch.utils.data.TensorDataset(
+        return TensorDataset(
             torch.stack([example.input_ids for example in examples]),
             torch.stack([example.token_type_ids for example in examples]),
             torch.stack([example.next_sentence_label for example in examples]),
         )
 
-    def get_dataloader(self, train: bool):
-        data = self.train if train else self.val
-        return self._dataloader(data, train)
+    def get_dataloader(self, train: bool) -> DataLoader[object]:
+        if train:
+            return self._dataloader(self.train, self._randomness.train, train=True)
+        return self._dataloader(self.val, self._randomness.valid)
 
-    def _dataloader(self, data, train: bool):
-        if self.collator is None:
+    def _get_test_dataloader(self) -> DataLoader[object]:
+        return self._dataloader(self.test, self._randomness.test)
+
+    def _dataloader(
+        self, data: TensorDataset, stream: SplitRandomness, *, train: bool = False
+    ) -> DataLoader[object]:
+        if self.special_token_ids is None:
             raise RuntimeError("Tokenizer must be built before creating loaders.")
-        return torch.utils.data.DataLoader(
+        # Each split advances its own masking stream across loader requests.
+        if stream not in self._collators:
+            self._collators[stream] = BertPretrainingCollator(
+                special_token_ids=self.special_token_ids,
+                vocab_size=self.actual_vocab_size,
+                mlm_probability=self.mlm_probability,
+                generator=stream.masking,
+            )
+        return DataLoader(
             data,
             batch_size=self.batch_size,
-            shuffle=train,
+            shuffle=train and len(data) > 0,
             num_workers=self.num_workers,
-            drop_last=self.drop_last,
-            collate_fn=self.collator,
-            generator=self._generator(0 if train else 1),
+            drop_last=train if self.drop_last is None else self.drop_last,
+            collate_fn=self._collators[stream],
+            generator=stream.loader,
         )
 
-    def _text_labels(self, indices) -> list:
-        if self.tokenizer is None:
-            self._build_tokenizer()
-        labels = []
-        for index in indices:
-            token = self.tokenizer.id_to_token(int(index))
-            labels.append(token if token is not None else BERT_UNK_TOKEN)
-        return labels
+    def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:
+        tokenizer = self._build_tokenizer()
+        return [
+            tokenizer.id_to_token(int(index)) or BERT_UNK_TOKEN for index in indices
+        ]
 
     def bert_special_token_ids(self) -> BertSpecialTokenIds:
-        if self.tokenizer is None:
-            self._build_tokenizer()
-        return get_bert_special_token_ids(self.tokenizer)
+        return get_bert_special_token_ids(self._build_tokenizer())
 
 
 class PennTreebankBertPretraining(_TorchTextBertPretraining):
-    torchtext_dataset = staticmethod(PennTreebankDataset)
+    torchtext_dataset = PennTreebankSource
 
 
 class WikiText2BertPretraining(_TorchTextBertPretraining):
-    torchtext_dataset = staticmethod(WikiText2Dataset)
-
-
-def _legacy_text_field():
-    from torchtext.data import Field
-
-    return Field(tokenize=_split_on_whitespace)
-
-
-def _split_on_whitespace(text: str) -> list[str]:
-    return text.split()
-
-
-def _legacy_dataset_text_units(dataset) -> Iterable[str]:
-    for example in dataset.examples:
-        text_unit_tokens = []
-        for token in example.text:
-            if token == "<eos>":
-                if text_unit_tokens:
-                    yield " ".join(text_unit_tokens)
-                    text_unit_tokens = []
-                continue
-            text_unit_tokens.append(str(token))
-        if text_unit_tokens:
-            yield " ".join(text_unit_tokens)
+    torchtext_dataset = WikiText2Source

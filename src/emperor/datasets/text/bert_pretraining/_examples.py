@@ -1,11 +1,15 @@
+from __future__ import annotations
+
 import random
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import torch
-from tokenizers import Tokenizer
 from torch import Tensor
+
+if TYPE_CHECKING:
+    from emperor.datasets.text._wordpiece import WordPieceTokenizer
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
 from emperor.datasets.text.bert_pretraining._next_sentence import (
@@ -34,7 +38,7 @@ def build_bert_sentence_pair_inputs(
     if not tokens_a or not tokens_b:
         raise ValueError("Both sentence-pair segments must contain tokens.")
 
-    _truncate_longest_first(tokens_a, tokens_b, sequence_length - 3)
+    truncate_longest_first(tokens_a, tokens_b, sequence_length - 3)
 
     input_ids = [
         special_token_ids.cls,
@@ -55,13 +59,13 @@ def build_bert_sentence_pair_inputs(
 
 def build_bert_pretraining_examples(
     text_units: Iterable[str],
-    tokenizer: Tokenizer,
+    tokenizer: WordPieceTokenizer,
     sequence_length: int,
     special_token_ids: BertSpecialTokenIds,
     random_next_probability: float = 0.5,
     rng: random.Random | None = None,
 ) -> list[BertPretrainingExample]:
-    examples = []
+    examples: list[BertPretrainingExample] = []
     pairs = build_bert_next_sentence_pairs(
         text_units,
         random_next_probability=random_next_probability,
@@ -97,7 +101,7 @@ def build_bert_pretraining_examples(
 _Token = TypeVar("_Token")
 
 
-def _truncate_longest_first(
+def truncate_longest_first(
     tokens_a: list[_Token],
     tokens_b: list[_Token],
     max_content_length: int,

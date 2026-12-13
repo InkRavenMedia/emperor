@@ -1,32 +1,55 @@
 """Disk-backed WikiText sentence pairs for hierarchical masked-word BERT."""
 
-import hashlib
+from __future__ import annotations
+
 import random
 import re
+from collections.abc import Iterable, Iterator, Mapping
 from functools import partial
+from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 import torch
-from datasets import Dataset, Features, Sequence, Value, load_dataset
 from tokenizers import Regex
 from tokenizers.pre_tokenizers import Split
 
 from emperor.datasets._base import DataModule
 from emperor.datasets.text._bert_vocabulary import BERT_SPECIAL_TOKENS
-from emperor.datasets.text._wikitext103 import is_article_heading, load_raw_wikitext103
+from emperor.datasets.text._raw_wikitext import (
+    cached_rows,
+    is_article_heading,
+    raw_wikitext,
+    source_fingerprint,
+)
+
+if TYPE_CHECKING:
+    from emperor.datasets.text._raw_wikitext import CachedRows, RawText
+    from emperor.datasets.text._wordpiece import PreTokenizer
 from emperor.embedding.hierarchical.decoder import OUTPUT_SYMBOLS
 
-from ._masked_words import BertMaskedWordBatch
+from ._masked_words import BertMaskedWordBatch, BertWordPair
 from ._next_sentence import sample_next_sentence
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?。！？])\s+")
 _WORD_PATTERN = r"[\p{L}\p{N}\p{M}]+(?:['’\-‐‑][\p{L}\p{N}\p{M}]+)*|\S"
 
 
-def _sentence_rows(source, max_words):
+class _Sentence(TypedDict):
+    document: int
+    words: list[str]
+
+
+def _word_splitter() -> PreTokenizer:
+    return Split(Regex(_WORD_PATTERN), behavior="removed", invert=True)
+
+
+def _sentence_rows(
+    source: Iterable[Mapping[str, str]], max_words: int
+) -> Iterator[_Sentence]:
     # Keep case, combining marks and internal apostrophes/hyphens. Other
     # punctuation becomes context-only, and whitespace separates positions.
-    pre_tokenizer = Split(Regex(_WORD_PATTERN), behavior="removed", invert=True)
+    pre_tokenizer = _word_splitter()
     document = 0
     for row in source:
         for line in row["text"].splitlines():
@@ -42,16 +65,21 @@ def _sentence_rows(source, max_words):
                     }
 
 
-class _SentencePairs(torch.utils.data.Dataset):
-    def __init__(self, sentences, seed, random_next_probability):
+class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
+    def __init__(
+        self,
+        sentences: CachedRows[_Sentence],
+        seed: int,
+        random_next_probability: float,
+    ) -> None:
         self.sentences = sentences
         self.seed = seed
         self.random_next_probability = random_next_probability
 
-    def __len__(self):
+    def __len__(self) -> int:
         return max(0, len(self.sentences) - 1)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> BertWordPair:
         first = self.sentences[index]
         next_sentence = self.sentences[index + 1]
         has_successor = first["document"] == next_sentence["document"]
@@ -75,18 +103,19 @@ class _WikiTextBertHierarchical(DataModule):
     num_classes = OUTPUT_SYMBOLS
     sequence_length = 35
     hierarchical_masked_word_flag = True
+    _subset: str
 
     def __init__(
         self,
-        batch_size=64,
-        sequence_length=35,
-        max_token_bytes=64,
-        mlm_probability=0.15,
-        random_next_probability=0.5,
-        root="data",
-        num_workers=4,
-        seed=None,
-    ):
+        batch_size: int = 64,
+        sequence_length: int = 35,
+        max_token_bytes: int = 64,
+        mlm_probability: float = 0.15,
+        random_next_probability: float = 0.5,
+        root: str = "data",
+        num_workers: int = 4,
+        seed: int | None = None,
+    ) -> None:
         super().__init__(root=root, num_workers=num_workers)
         if type(batch_size) is not int or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer.")
@@ -107,46 +136,48 @@ class _WikiTextBertHierarchical(DataModule):
         self.random_next_probability = random_next_probability
         self.seed = seed
 
-    def _dataset(self, split):
-        raise NotImplementedError
+    def _dataset(self, split: str) -> RawText:
+        return raw_wikitext(self._subset, split, self.root)
 
-    def prepare_data(self):
+    def prepare_data(self) -> None:
         for split in ("train", "validation", "test"):
             self._dataset(split)
 
-    def _build_split(self, split, offset):
+    def _build_split(self, split: str, offset: int) -> _SentencePairs:
         source = self._dataset(split)
-        identity = (
-            f"masked-bert-v1:{split}:{source._fingerprint}:{self.sequence_length}"
-        )
-        sentences = Dataset.from_generator(
+        identity = f"masked-bert-v1:{split}:{source_fingerprint(source)}:{self.sequence_length}"
+        arrow = import_module("datasets")
+        sentences = cached_rows(
             _sentence_rows,
-            gen_kwargs={"source": source, "max_words": self.sequence_length - 4},
-            features=Features(
-                {"document": Value("int64"), "words": Sequence(Value("string"))}
-            ),
-            fingerprint=hashlib.sha256(identity.encode()).hexdigest(),
-            cache_dir=str(Path(self.root) / "bert_masked_word_sentences"),
-            keep_in_memory=False,
+            source=source,
+            options={"max_words": self.sequence_length - 4},
+            schema={
+                "document": arrow.Value("int64"),
+                "words": arrow.Sequence(arrow.Value("string")),
+            },
+            identity=identity,
+            cache_dir=Path(self.root) / "bert_masked_word_sentences",
         )
         seed = (
-            torch.empty((), dtype=torch.long).random_().item()
+            int(torch.empty((), dtype=torch.long).random_().item())
             if self.seed is None
             else self.seed + offset
         )
         return _SentencePairs(sentences, seed, self.random_next_probability)
 
-    def _setup_fit(self):
+    def _setup_fit(self) -> None:
         self.train = self._build_split("train", 0)
         self._setup_validate()
 
-    def _setup_validate(self):
+    def _setup_validate(self) -> None:
         self.val = self._build_split("validation", 1)
 
-    def _setup_test(self):
+    def _setup_test(self) -> None:
         self.test = self._build_split("test", 2)
 
-    def _loader(self, data, train=False):
+    def _loader(
+        self, data: _SentencePairs, train: bool = False
+    ) -> torch.utils.data.DataLoader[object]:
         generator = (
             torch.Generator().manual_seed(self.seed) if self.seed is not None else None
         )
@@ -165,27 +196,20 @@ class _WikiTextBertHierarchical(DataModule):
             ),
         )
 
-    def get_dataloader(self, train):
+    def get_dataloader(self, train: bool) -> torch.utils.data.DataLoader[object]:
         return self._loader(self.train if train else self.val, train)
 
-    def _get_test_dataloader(self):
+    def _get_test_dataloader(self) -> torch.utils.data.DataLoader[object]:
         return self._loader(self.test)
 
 
 class WikiText103BertHierarchical(_WikiTextBertHierarchical):
     """Raw WikiText-103 for hierarchical masked-word pretraining."""
 
-    def _dataset(self, split):
-        return load_raw_wikitext103(split, self.root)
+    _subset = "wikitext-103-raw-v1"
 
 
 class WikiText2BertHierarchical(_WikiTextBertHierarchical):
     """Raw WikiText-2 for hierarchical masked-word pretraining."""
 
-    def _dataset(self, split):
-        return load_dataset(
-            "Salesforce/wikitext",
-            "wikitext-2-raw-v1",
-            split=split,
-            cache_dir=str(self.root),
-        )
+    _subset = "wikitext-2-raw-v1"

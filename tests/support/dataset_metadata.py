@@ -8,7 +8,6 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import patch
 
 import numpy as np
@@ -198,44 +197,43 @@ class _OfflineVisionDataset(Dataset):
         return image, -1 if self.split == "unlabeled" else index % self.spec.num_classes
 
 
-@dataclass
-class _OfflineLegacyExample:
-    text: list[str]
+@contextmanager
+def _offline_text_source(dataset_type: type, root: Path):
+    if dataset_type in (
+        PennTreebank,
+        PennTreebankBertPretraining,
+        WikiText2BertPretraining,
+    ):
+        from torchtext.datasets import PennTreebank as PennSource
+        from torchtext.datasets import WikiText2 as WikiSource
 
-
-class _OfflineLegacyDataset:
-    def __init__(self, text_units: tuple[str, ...]) -> None:
-        tokens = []
-        for text_unit in text_units:
-            tokens.extend(text_unit.split())
-            tokens.append("<eos>")
-        self.examples = [_OfflineLegacyExample(tokens)]
-
-
-class _OfflineLegacyTextSource:
-    @classmethod
-    def splits(cls, _text_field, root):
-        del root
-        return tuple(
-            _OfflineLegacyDataset(BERT_OFFLINE_TEXT_SPLITS[split])
-            for split in ("train", "valid", "test")
+        root.mkdir(parents=True, exist_ok=True)
+        rows = (
+            OFFLINE_TEXT_SPLITS
+            if dataset_type is PennTreebank
+            else BERT_OFFLINE_TEXT_SPLITS
         )
+        source = WikiSource if dataset_type is WikiText2BertPretraining else PennSource
+        for split, lines in rows.items():
+            filename = (
+                f"wiki.{split}.tokens" if source is WikiSource else f"ptb.{split}.txt"
+            )
+            (root / filename).write_text("\n".join(lines), encoding="utf-8")
+        with patch.object(source, "download", return_value=str(root)):
+            yield
+        return
 
+    def load_rows(*_args, split, cache_dir):
+        key = {
+            "validation": "valid",
+            "train[:98%]": "train",
+            "train[98%:99%]": "valid",
+            "train[99%:]": "test",
+        }.get(split, split)
+        return [{"text": text} for text in OFFLINE_TEXT_SPLITS[key]]
 
-def _offline_modern_text_source(*, root, split):
-    del root
-    return iter(OFFLINE_TEXT_SPLITS[split])
-
-
-def _causal_source_module(dataset_type: type) -> tuple[ModuleType, str]:
-    module = __import__(dataset_type.__module__, fromlist=["*"])
-    source_name = {
-        PennTreebank: "PennTreebankDataset",
-        WikiText2: "WikiText2Dataset",
-        WikiText103: "WikiText103Dataset",
-        OpenWebText: "OpenWebTextDataset",
-    }[dataset_type]
-    return module, source_name
+    with patch("datasets.load_dataset", side_effect=load_rows):
+        yield
 
 
 def _translation_archives() -> tuple[dict[str, bytes], tuple[_Multi30kFile, ...]]:
@@ -326,8 +324,7 @@ def offline_dataset_metadata(
         return
 
     if dataset_type in (PennTreebank, WikiText2, WikiText103, OpenWebText):
-        module, source_name = _causal_source_module(dataset_type)
-        with patch.object(module, source_name, _offline_modern_text_source):
+        with _offline_text_source(dataset_type, root):
             yield dataset_type(
                 batch_size=2,
                 sequence_length=4,
@@ -361,7 +358,11 @@ def offline_dataset_metadata(
 
         with patch.object(dataset_type, "_dataset", wiki_source):
             yield dataset_type(
-                batch_size=2, sequence_length=10, root=str(root), num_workers=0, seed=seed
+                batch_size=2,
+                sequence_length=10,
+                root=str(root),
+                num_workers=0,
+                seed=seed,
             )
         return
 
@@ -369,7 +370,7 @@ def offline_dataset_metadata(
         PennTreebankBertPretraining,
         WikiText2BertPretraining,
     ):
-        with patch.object(dataset_type, "torchtext_dataset", _OfflineLegacyTextSource):
+        with _offline_text_source(dataset_type, root):
             yield dataset_type(
                 batch_size=2,
                 sequence_length=10,

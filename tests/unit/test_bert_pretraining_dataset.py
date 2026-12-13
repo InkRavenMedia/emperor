@@ -1,6 +1,10 @@
 import random
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 from torch.utils.data import SequentialSampler
@@ -16,10 +20,6 @@ from emperor.datasets.text.bert_pretraining import (
 from emperor.datasets.text.bert_pretraining._collation import (
     BertPretrainingCollator,
 )
-from emperor.datasets.text.bert_pretraining._datasets import (
-    _legacy_dataset_text_units,
-    _split_on_whitespace,
-)
 from emperor.datasets.text.bert_pretraining._examples import (
     build_bert_pretraining_examples,
     build_bert_sentence_pair_inputs,
@@ -29,6 +29,15 @@ from emperor.datasets.text.bert_pretraining._next_sentence import (
 )
 from emperor.datasets.text.bert_pretraining._tokenizer import (
     train_local_wordpiece_tokenizer,
+)
+
+WORDPIECE_ROWS = (
+    "apples pears oranges twelve donkeys",
+    "horse queen dog cat mouse",
+    "white bear badger cub panda",
+    "green snake red fish violet",
+    "fox monkey gorilla giraffe",
+    "cat kitten kittens cats",
 )
 
 OFFLINE_TEXT_SPLITS = {
@@ -52,48 +61,14 @@ OFFLINE_TEXT_SPLITS = {
 }
 
 
-@dataclass
-class OfflineLegacyExample:
-    text: list[str]
+class RecordingPennTreebank(PennTreebankBertPretraining):
+    def __init__(self, *args, **kwargs):
+        self.requests = []
+        super().__init__(*args, **kwargs)
 
-
-class OfflineLegacyDataset:
-    def __init__(self, text_units: tuple[str, ...]):
-        tokens = []
-        for text_unit in text_units:
-            tokens.extend(text_unit.split())
-            tokens.append("<eos>")
-        self.examples = [OfflineLegacyExample(tokens)]
-
-
-class OfflineLegacyTextSource:
-    @classmethod
-    def splits(cls, text_field, root):
-        return tuple(
-            OfflineLegacyDataset(OFFLINE_TEXT_SPLITS[split])
-            for split in ("train", "valid", "test")
-        )
-
-
-class OfflinePennTreebankBertPretraining(PennTreebankBertPretraining):
-    torchtext_dataset = staticmethod(OfflineLegacyTextSource)
-
-
-class OfflineWikiText2BertPretraining(WikiText2BertPretraining):
-    torchtext_dataset = staticmethod(OfflineLegacyTextSource)
-
-
-class OfflineModernTextSource:
-    calls: list[tuple[str, str]] = []
-
-    @classmethod
-    def load(cls, *, root: str, split: str):
-        cls.calls.append((root, split))
-        return iter(OFFLINE_TEXT_SPLITS[split])
-
-
-class OfflineModernPennTreebankBertPretraining(PennTreebankBertPretraining):
-    torchtext_dataset = staticmethod(OfflineModernTextSource.load)
+    def _dataset(self, split: str):
+        self.requests.append(split)
+        return super()._dataset(split)
 
 
 @dataclass(frozen=True)
@@ -110,42 +85,248 @@ class _LiteralTokenizer:
 
 
 class TestBertPretrainingDatasetHelpers(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(TemporaryDirectory())
+        for dataset, filename in (
+            (PennTreebankBertPretraining, "ptb.{}.txt"),
+            (WikiText2BertPretraining, "wiki.{}.tokens"),
+        ):
+            for split, lines in OFFLINE_TEXT_SPLITS.items():
+                Path(root, filename.format(split)).write_text(
+                    "\n".join(lines), encoding="utf-8"
+                )
+            self.enterContext(
+                patch.object(dataset.torchtext_dataset, "download", return_value=root)
+            )
+
     def preset(self) -> BertSpecialTokenIds:
         return BertSpecialTokenIds(pad=0, unk=1, cls=2, sep=3, mask=4)
 
+    def test_masks_are_independent_across_stage_orders(self):
+        def draw(order, seed):
+            data = WikiText2BertPretraining(
+                batch_size=2,
+                sequence_length=10,
+                target_vocab_size=32,
+                num_workers=0,
+                drop_last=False,
+                seed=seed,
+                mlm_probability=0.5,
+            )
+            with torch.random.fork_rng(devices=[]):
+                torch.random.default_generator.manual_seed(7)
+                data.setup(None)
+            loaders = {
+                "train": data.train_dataloader(),
+                "valid": data.val_dataloader(),
+                "test": data.test_dataloader(),
+            }
+            return {split: next(iter(loaders[split]))[1] for split in order}
+
+        stages = ("train", "valid", "test")
+        for seed in (None, 0, 7):
+            with self.subTest(seed=seed):
+                normal = draw(stages, seed)
+                alternate = draw(("test", "train", "valid"), seed)
+                validation_first = draw(("valid", "test", "train"), seed)
+                for split in stages:
+                    torch.testing.assert_close(normal[split], alternate[split])
+                    torch.testing.assert_close(normal[split], validation_first[split])
+
+    def test_multiworker_masks_are_independent_and_repeatable_across_epochs(self):
+        def draw(consume_training):
+            data = WikiText2BertPretraining(
+                batch_size=1,
+                sequence_length=10,
+                target_vocab_size=32,
+                mlm_probability=0.5,
+            )
+            data.seed = 7
+            data.num_workers = 2
+            data.setup("fit")
+            if consume_training:
+                list(data.train_dataloader())
+
+            def positions(adapter):
+                return torch.cat(
+                    [labels != -100 for _, labels, *_ in adapter.val_dataloader()]
+                )
+
+            first = positions(data)
+            state = data.state_dict()
+            second = positions(data)
+            if consume_training:
+                restored = WikiText2BertPretraining(
+                    seed=7,
+                    num_workers=2,
+                    batch_size=1,
+                    sequence_length=10,
+                    target_vocab_size=32,
+                    mlm_probability=0.5,
+                )
+                restored.load_state_dict(state)
+                restored.setup("validate")
+                torch.testing.assert_close(second, positions(restored))
+            return first, second
+
+        epochs = draw(consume_training=True)
+        for actual, replay in zip(epochs, draw(consume_training=False), strict=True):
+            torch.testing.assert_close(actual, replay)
+        self.assertFalse(torch.equal(epochs[0], epochs[1]))
+        self.assertFalse(torch.equal(epochs[0][0], epochs[0][1]))
+
+    def test_validation_retains_partial_batch_unless_explicitly_dropped(self):
+        for options, counts in [
+            ({}, (1, 1, 1)),
+            ({"drop_last": True}, (1, 0, 0)),
+            ({"drop_last": False}, (2, 1, 1)),
+        ]:
+            with self.subTest(options=options):
+                data = WikiText2BertPretraining(
+                    batch_size=3, sequence_length=10, num_workers=0, seed=0, **options
+                )
+                data.setup()
+                self.assertEqual(
+                    tuple(
+                        map(
+                            len,
+                            (
+                                data.train_dataloader(),
+                                data.val_dataloader(),
+                                data.test_dataloader(),
+                            ),
+                        )
+                    ),
+                    counts,
+                )
+
     def test_dataset_rejects_sequence_lengths_without_pair_capacity(self):
         with self.assertRaisesRegex(ValueError, "sequence_length must be at least 5"):
-            OfflinePennTreebankBertPretraining(sequence_length=4)
+            PennTreebankBertPretraining(sequence_length=4)
 
-    def test_prepare_requests_every_modern_provider_split(self):
-        OfflineModernTextSource.calls.clear()
-        data = OfflineModernPennTreebankBertPretraining(
-            root="offline-root",
-            num_workers=0,
+    def test_prepare_downloads_without_materializing_splits(self):
+        data = PennTreebankBertPretraining(root="offline-root", num_workers=0)
+        source = data.torchtext_dataset
+        with patch.object(source, "splits", wraps=source.splits) as reader:
+            data.prepare_data()
+            source.download.assert_called_once_with("offline-root")
+            reader.assert_not_called()
+            data.setup(None)
+            reader.assert_called_once()
+
+    def test_invalid_loader_and_probability_options_fail_before_io(self):
+        for name, value in (
+            ("batch_size", 0),
+            ("mlm_probability", -1.0),
+            ("random_next_probability", 1.1),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                PennTreebankBertPretraining(**{name: value})
+        PennTreebankBertPretraining.torchtext_dataset.download.assert_not_called()
+
+    def test_masking_stream_advances_across_repeated_loaders(self):
+        data = WikiText2BertPretraining(
+            batch_size=2, sequence_length=10, num_workers=0, seed=13
+        )
+        data.setup("validate")
+        first = next(iter(data.val_dataloader()))[1]
+        second = next(iter(data.val_dataloader()))[1]
+        self.assertFalse(torch.equal(first, second))
+
+    def test_unseeded_instances_draw_independent_base_seeds_at_setup(self):
+        def prepared():
+            data = RecordingPennTreebank(seed=None, num_workers=0)
+            data.setup("fit")
+            self.assertIsNone(data.seed)
+            return data.train_dataloader().generator.initial_seed()
+
+        with torch.random.fork_rng(devices=[]):
+            torch.random.default_generator.manual_seed(7)
+            first = prepared()
+            self.assertNotEqual(first, prepared())
+            torch.random.default_generator.manual_seed(7)
+            self.assertEqual(first, prepared())
+
+    def test_resume_reproduces_next_shuffle_masks_and_sentence_pairs(self):
+        for seed in (None, 0, 7):
+            with self.subTest(seed=seed):
+
+                def build(seed=seed):
+                    module = PennTreebankBertPretraining(
+                        seed=seed, batch_size=2, num_workers=0, sequence_length=10
+                    )
+                    module.setup()
+                    return module
+
+                def batches(data):
+                    return [
+                        next(iter(loader()))
+                        for loader in (
+                            data.train_dataloader,
+                            data.val_dataloader,
+                            data.test_dataloader,
+                        )
+                    ]
+
+                original = build()
+                batches(original)
+                saved = original.state_dict()
+                expected = batches(original)
+                restored = build()
+                restored.load_state_dict(saved)
+                for batch, replay in zip(expected, batches(restored), strict=True):
+                    for tensor, actual in zip(batch, replay, strict=True):
+                        torch.testing.assert_close(tensor, actual)
+
+    def test_pre_setup_checkpoint_keeps_global_rng_and_late_seed_injection(self):
+        data = WikiText2BertPretraining(num_workers=0)
+        state = torch.random.get_rng_state()
+        self.assertEqual(data.state_dict(), {})
+        data.load_state_dict({})
+        torch.testing.assert_close(torch.random.get_rng_state(), state)
+        data.seed = 0
+        data.setup("fit")
+        self.assertEqual(data.train_dataloader().generator.initial_seed(), 0)
+
+    def test_invalid_masking_checkpoint_does_not_change_loaded_streams(self):
+        data = WikiText2BertPretraining(seed=0, num_workers=0)
+        data.setup("validate")
+        original = data.state_dict()
+        for key in ("seed", "test_masking"):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                data.load_state_dict({**original, key: None})
+        with self.assertRaisesRegex(ValueError, "seed"):
+            data.load_state_dict({**original, "seed": 3})
+        torch.testing.assert_close(original, data.state_dict())
+
+    def test_restore_before_setup_replays_unseeded_validation(self):
+        first = WikiText2BertPretraining(batch_size=2, num_workers=0)
+        first.setup("validate")
+        next(iter(first.val_dataloader()))
+        restored = WikiText2BertPretraining(batch_size=2, num_workers=0)
+        rng_state = torch.random.get_rng_state()
+        restored.load_state_dict(first.state_dict())
+        torch.testing.assert_close(torch.random.get_rng_state(), rng_state)
+        restored.setup("validate")
+        torch.testing.assert_close(
+            next(iter(first.val_dataloader())), next(iter(restored.val_dataloader()))
         )
 
-        data.prepare_data()
-
-        self.assertEqual(
-            OfflineModernTextSource.calls,
-            [
-                ("offline-root", "train"),
-                ("offline-root", "valid"),
-                ("offline-root", "test"),
-            ],
+    def test_restore_validation_keeps_loaded_references_and_missing_stages(self):
+        original = WikiText2BertPretraining(seed=9, batch_size=2, num_workers=0)
+        original.setup("validate")
+        restored = WikiText2BertPretraining(seed=None, batch_size=2, num_workers=0)
+        restored.setup("validate")
+        loader = restored.val_dataloader()
+        restored.load_state_dict(original.state_dict())
+        self.assertFalse(hasattr(restored, "train"))
+        self.assertFalse(hasattr(restored, "test"))
+        torch.testing.assert_close(
+            next(iter(loader)), next(iter(original.val_dataloader()))
         )
-
-    def test_unseeded_dataset_delegates_random_state_to_callers(self):
-        data = OfflineModernPennTreebankBertPretraining(seed=None, num_workers=0)
-
-        self.assertIsNone(data._rng())
-        self.assertIsNone(data._rng(2))
-        self.assertIsNone(data._generator())
-        self.assertIsNone(data._generator(2))
 
     def test_validate_and_test_stages_reuse_train_owned_tokenizer(self):
-        OfflineModernTextSource.calls.clear()
-        data = OfflineModernPennTreebankBertPretraining(
+        data = RecordingPennTreebank(
             batch_size=2,
             sequence_length=8,
             target_vocab_size=32,
@@ -161,7 +342,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         test_loader = data.test_dataloader()
 
         self.assertEqual(
-            [split for _, split in OfflineModernTextSource.calls],
+            data.requests,
             ["train", "valid", "test"],
         )
         self.assertIs(data.tokenizer, tokenizer)
@@ -171,7 +352,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         self.assertEqual(next(iter(test_loader))[0].shape, torch.Size([2, 8]))
 
     def test_dataset_build_requires_a_train_owned_tokenizer(self):
-        data = OfflineModernPennTreebankBertPretraining(num_workers=0)
+        data = RecordingPennTreebank(num_workers=0)
 
         with self.assertRaisesRegex(
             RuntimeError,
@@ -180,17 +361,17 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
             data._build_dataset(iter(("alpha", "beta")), rng=None)
 
     def test_loader_build_requires_the_masking_collator(self):
-        data = OfflineModernPennTreebankBertPretraining(num_workers=0)
+        data = RecordingPennTreebank(num_workers=0)
         empty_dataset = torch.utils.data.TensorDataset(torch.empty((0, 8)))
 
         with self.assertRaisesRegex(
             RuntimeError,
             "Tokenizer must be built before creating loaders",
         ):
-            data._dataloader(empty_dataset, train=False)
+            data._dataloader(empty_dataset, data._randomness.valid)
 
     def test_empty_text_units_build_ranked_long_dataset_tensors(self):
-        data = OfflineModernPennTreebankBertPretraining(
+        data = RecordingPennTreebank(
             sequence_length=8,
             target_vocab_size=32,
             num_workers=0,
@@ -206,8 +387,7 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         self.assertTrue(all(tensor.dtype == torch.long for tensor in dataset.tensors))
 
     def test_special_ids_and_text_labels_auto_build_tokenizer_once(self):
-        OfflineModernTextSource.calls.clear()
-        data = OfflineModernPennTreebankBertPretraining(
+        data = RecordingPennTreebank(
             target_vocab_size=32,
             num_workers=0,
         )
@@ -224,20 +404,61 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
         self.assertEqual(repeated_labels, ["[PAD]", "[UNK]"])
         self.assertIs(data.tokenizer, tokenizer)
         self.assertEqual(
-            [split for _, split in OfflineModernTextSource.calls],
+            data.requests,
             ["train"],
         )
 
-    def test_legacy_text_helpers_skip_empty_eos_and_flush_final_buffer(self):
-        legacy_dataset = OfflineLegacyDataset(())
-        legacy_dataset.examples = [
-            OfflineLegacyExample(["<eos>", "alpha", "<eos>", "<eos>", "beta", "gamma"])
-        ]
+    def test_line_reader_skips_empty_eos_and_flushes_final_buffer(self):
+        example = SimpleNamespace(
+            text=["<eos>", "alpha", "<eos>", "<eos>", "beta", "gamma"]
+        )
+        splits = (SimpleNamespace(examples=[example]),) * 3
+        data = PennTreebankBertPretraining()
+        with patch.object(data.torchtext_dataset, "splits", return_value=splits):
+            self.assertEqual(tuple(data._dataset("train")), ("alpha", "beta gamma"))
 
-        text_units = tuple(_legacy_dataset_text_units(legacy_dataset))
+    def test_wordpiece_merge_ties_and_continuation_ids_are_repeatable(self):
+        for size in (64, 128, 30522):
+            with self.subTest(target=size):
+                first = train_local_wordpiece_tokenizer(
+                    iter(WORDPIECE_ROWS), vocab_size=size
+                )
+                another = train_local_wordpiece_tokenizer(
+                    reversed(WORDPIECE_ROWS), vocab_size=size
+                )
+                self.assertEqual(first.get_vocab(), another.get_vocab())
+                self.assertEqual(
+                    first.encode(WORDPIECE_ROWS[0]).ids,
+                    another.encode(WORDPIECE_ROWS[0].upper()).ids,
+                )
+                self.assertEqual(get_bert_special_token_ids(first), self.preset())
+                self.assertEqual(first.encode("[MASK] cat").ids[0], self.preset().mask)
+                self.assertNotEqual(first.encode("apples").ids, [self.preset().unk])
+                self.assertEqual(first.encode("☃").ids, [self.preset().unk])
+                self.assertEqual(
+                    first.decode(first.encode("cat").ids).replace(" ##", ""), "cat"
+                )
 
-        self.assertEqual(_split_on_whitespace(" alpha\t beta \n"), ["alpha", "beta"])
-        self.assertEqual(text_units, ("alpha", "beta gamma"))
+    def test_seeded_wordpiece_training_reproduces_held_out_masks(self):
+        root = PennTreebankBertPretraining.torchtext_dataset.download.return_value
+        for split in ("train", "valid", "test"):
+            Path(root, f"ptb.{split}.txt").write_text(
+                "\n".join(WORDPIECE_ROWS), encoding="utf-8"
+            )
+
+        def batch():
+            data = PennTreebankBertPretraining(
+                seed=7,
+                num_workers=0,
+                batch_size=2,
+                sequence_length=30,
+                target_vocab_size=64,
+                mlm_probability=0.5,
+            )
+            data.setup("validate")
+            return next(iter(data.val_dataloader()))
+
+        torch.testing.assert_close(batch(), batch())
 
     def test_local_wordpiece_tokenizer_uses_fixed_bert_special_ids(self):
         tokenizer = train_local_wordpiece_tokenizer(
@@ -514,10 +735,10 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
                 self.assertEqual(data.sequence_length, 8)
                 self.assertIsNotNone(data.torchtext_dataset)
 
-    def test_legacy_source_preserves_text_units(self):
+    def test_pinned_source_preserves_text_units(self):
         for dataset_cls in (
-            OfflinePennTreebankBertPretraining,
-            OfflineWikiText2BertPretraining,
+            PennTreebankBertPretraining,
+            WikiText2BertPretraining,
         ):
             with self.subTest(dataset_cls=dataset_cls.__name__):
                 data = dataset_cls(num_workers=0)
@@ -528,8 +749,8 @@ class TestBertPretrainingDatasetHelpers(unittest.TestCase):
 
     def test_catalogued_adapters_produce_deterministic_offline_batch(self):
         for dataset_cls in (
-            OfflinePennTreebankBertPretraining,
-            OfflineWikiText2BertPretraining,
+            PennTreebankBertPretraining,
+            WikiText2BertPretraining,
         ):
             with self.subTest(dataset_cls=dataset_cls.__name__):
                 batches = []

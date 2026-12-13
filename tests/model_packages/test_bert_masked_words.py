@@ -35,6 +35,44 @@ def masked_batch(first=("Café",), second=("dog",)):
 
 
 class BertMaskedWordTests(unittest.TestCase):
+    def test_invalid_dataset_bounds_fail_before_loading(self):
+        for name, value in (
+            ("batch_size", 0),
+            ("sequence_length", 4),
+            ("max_token_bytes", 5),
+            ("mlm_probability", -0.5),
+            ("random_next_probability", 1.5),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                WikiText103BertHierarchical(**{name: value})
+        for rows, length in (([], 5), ([(("a",), ("b",), 0)], 4)):
+            with (
+                self.subTest(length=length),
+                self.assertRaisesRegex(ValueError, "sentence pairs"),
+            ):
+                BertMaskedWordBatch.collate(
+                    rows, sequence_length=length, max_token_bytes=8, mlm_probability=0
+                )
+
+    def test_positive_probability_has_one_target_and_worker_owns_randomness(self):
+        generator = torch.Generator().manual_seed(7)
+        state = generator.get_state()
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch("torch.utils.data.get_worker_info", return_value=object()),
+        ):
+            torch.random.default_generator.manual_seed(7)
+            batch = BertMaskedWordBatch.collate(
+                [(("a",), ("b",), 0)],
+                sequence_length=5,
+                max_token_bytes=8,
+                mlm_probability=1.0e-8,
+                generator=generator,
+            )
+            self.assertEqual(int(batch.prediction_mask.sum()), 1)
+            self.assertEqual(batch.byte_lengths.tolist(), [[1]])
+        torch.testing.assert_close(generator.get_state(), state)
+
     def test_targets_are_aligned_and_isolated_from_encoder_words(self):
         batch = masked_batch(("Café", "elephant", ","), ("dog",))
         self.assertEqual(
@@ -58,6 +96,7 @@ class BertMaskedWordTests(unittest.TestCase):
         source = Dataset.from_dict(
             {
                 "text": [
+                    "   ",
                     " = First = ",
                     "Café runs. A dog doesn’t stop.",
                     " = Second = ",
@@ -101,7 +140,7 @@ class BertMaskedWordTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as root,
             patch(
-                "emperor.datasets.text.bert_pretraining._wiki_text_103.load_dataset",
+                "datasets.load_dataset",
                 return_value=source,
             ) as load_dataset,
         ):
