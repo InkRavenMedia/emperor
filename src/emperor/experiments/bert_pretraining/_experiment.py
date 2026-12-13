@@ -35,7 +35,7 @@ class BertPretrainingExperiment(LightningModule):
         resolved_config = self.VALIDATOR.resolve(cfg, "BERT-pretraining")
         self.learning_rate = resolved_config.learning_rate
         self.vocab_size = resolved_config.output_dim
-        self.mlm_loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
+        self.mlm_loss_fn = nn.CrossEntropyLoss(ignore_index=-100, reduction="sum")
         self.nsp_loss_fn = nn.CrossEntropyLoss()
         self.metrics = BertPretrainingMetricsLogger()
         self._auxiliary_loss = AuxiliaryLoss("BERT-pretraining")
@@ -157,7 +157,11 @@ class BertPretrainingExperiment(LightningModule):
                 next_sentence_labels,
             )
         )
-        mlm_loss = self.mlm_loss_fn(mlm_logits.transpose(1, 2), mlm_labels)
+        # A retained tail can contain only special or unknown tokens.
+        masked_count = mlm_labels.ne(self.mlm_loss_fn.ignore_index).sum()
+        mlm_loss = self.mlm_loss_fn(
+            mlm_logits.transpose(1, 2), mlm_labels
+        ) / masked_count.clamp_min(1)
         nsp_loss = self.nsp_loss_fn(nsp_logits, next_sentence_labels)
         task_loss = mlm_loss + nsp_loss
         total_loss = task_loss
