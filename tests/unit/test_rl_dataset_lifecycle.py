@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+import gymnasium as gym
 import numpy as np
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
@@ -127,6 +128,45 @@ def _assert_transition_datasets_equal(
 
 
 class GymDatasetLifecycleTests(unittest.TestCase):
+    environments = (Acrobot, CartPole, FrozenLake, LunarLander, MountainCar, Pendulum)
+
+    def test_all_environment_ids_are_registered(self) -> None:
+        for environment in self.environments:
+            with self.subTest(environment=environment.env_id):
+                self.assertEqual(gym.spec(environment.env_id).id, environment.env_id)
+
+    def test_real_environment_observations_and_actions_match_the_catalog(self) -> None:
+        for environment in self.environments:
+            with self.subTest(environment=environment.env_id):
+                data = environment(num_episodes=1, seed=0)
+                data.num_workers = 0
+                try:
+                    data.setup("validate")
+                except gym.error.DependencyNotInstalled as error:
+                    self.assertIs(environment, LunarLander)
+                    self.assertIn("Box2D", str(error))
+                    self.assertIn("gymnasium[box2d]", str(error))
+                    self.assertIsNone(data.env)
+                    continue
+                try:
+                    self.assertEqual(data.val.states.shape[1:], (data.observation_dim,))
+                    self.assertEqual(data.val.next_states.shape, data.val.states.shape)
+                    self.assertEqual(data.val.dones[-1].item(), 1.0)
+                    self.assertEqual(data.val.dones.sum().item(), 1.0)
+                    self.assertEqual(data.num_classes, data.num_actions)
+                    if environment is Pendulum:
+                        self.assertEqual(data.val.actions.dtype, torch.float32)
+                        self.assertEqual(data.val.actions.shape[1:], (1,))
+                    else:
+                        self.assertEqual(data.val.actions.dtype, torch.long)
+                        self.assertEqual(data.env.action_space.n, data.num_actions)
+                    self.assertEqual(
+                        sum(len(batch[0]) for batch in data.val_dataloader()),
+                        len(data.val),
+                    )
+                finally:
+                    data.close()
+
     def test_transition_dataset_indexes_fields_in_canonical_order(self) -> None:
         dataset = _TransitionDataset(
             states=torch.tensor([[1.0, 2.0], [3.0, 4.0]]),
@@ -160,7 +200,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
 
     def test_equal_seeds_reproduce_train_and_validation_transitions(self) -> None:
         factory = _EnvironmentFactory()
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             first = CartPole(num_episodes=3, seed=7)
             second = CartPole(num_episodes=3, seed=7)
             first.setup("fit")
@@ -173,7 +213,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
 
     def test_different_seeds_produce_different_transitions(self) -> None:
         factory = _EnvironmentFactory()
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             first = CartPole(num_episodes=2, seed=3)
             second = CartPole(num_episodes=2, seed=4)
             first.setup("fit")
@@ -184,7 +224,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
 
     def test_none_is_unseeded_and_zero_is_an_explicit_seed(self) -> None:
         factory = _EnvironmentFactory()
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             unseeded = CartPole(num_episodes=1, seed=None)
             seeded = CartPole(num_episodes=1, seed=0)
             unseeded.setup("fit")
@@ -198,7 +238,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
     def test_repeated_setup_closes_the_replaced_environment_once(self) -> None:
         factory = _EnvironmentFactory()
         dataset = CartPole(num_episodes=1, seed=5)
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             dataset.setup("fit")
             first_environment = dataset.env
             dataset.setup("validate")
@@ -212,7 +252,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
         dataset = CartPole(num_episodes=1, seed=5)
 
         with (
-            patch("emperor.datasets.rl._base.gym.make", side_effect=factory),
+            patch("gymnasium.make", side_effect=factory),
             self.assertRaisesRegex(RuntimeError, "step failed"),
         ):
             dataset.setup("fit")
@@ -226,7 +266,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
         dataset = CartPole(num_episodes=1, seed=5)
 
         with (
-            patch("emperor.datasets.rl._base.gym.make", side_effect=factory),
+            patch("gymnasium.make", side_effect=factory),
             self.assertRaisesRegex(RuntimeError, "step failed"),
         ):
             dataset.setup("validate")
@@ -254,7 +294,8 @@ class GymDatasetLifecycleTests(unittest.TestCase):
         self.assertIsInstance(training_loader.sampler, RandomSampler)
         self.assertIsInstance(validation_loader.sampler, SequentialSampler)
         self.assertTrue(training_loader.drop_last)
-        self.assertTrue(validation_loader.drop_last)
+        self.assertFalse(validation_loader.drop_last)
+        self.assertEqual([len(batch[0]) for batch in validation_loader], [2, 1])
         self.assertEqual(training_loader.batch_size, 2)
         self.assertEqual(validation_loader.batch_size, 2)
         with self.assertRaisesRegex(
@@ -266,7 +307,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
     def test_close_and_teardown_are_idempotent(self) -> None:
         factory = _EnvironmentFactory()
         dataset = CartPole(num_episodes=1, seed=5)
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             dataset.setup("fit")
 
         environment = dataset.env
@@ -280,7 +321,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
     def test_termination_and_truncation_both_emit_done(self) -> None:
         factory = _EnvironmentFactory()
         dataset = CartPole(num_episodes=2, seed=2)
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             dataset.setup("fit")
 
         torch.testing.assert_close(dataset.train.dones, torch.ones(2))
@@ -288,10 +329,21 @@ class GymDatasetLifecycleTests(unittest.TestCase):
         self.assertEqual(len(dataset.val), 1)
         self.assertIs(dataset.env, factory.environments[0])
 
+    def test_frozen_lake_rejects_vector_observations_and_releases_the_env(self) -> None:
+        environment = _FakeEnvironment(observation_dim=4)
+        data = FrozenLake(num_episodes=1)
+        with (
+            patch("gymnasium.make", return_value=environment),
+            self.assertRaisesRegex(TypeError, "discrete tile index"),
+        ):
+            data.setup("validate")
+        self.assertIsNone(data.env)
+        self.assertEqual(environment.close_calls, 1)
+
     def test_frozen_lake_keeps_options_and_one_hot_state_schema(self) -> None:
         factory = _EnvironmentFactory()
         dataset = FrozenLake(num_episodes=2, is_slippery=False, seed=2)
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             dataset.setup("fit")
 
         self.assertEqual(factory.calls, [("FrozenLake-v1", {"is_slippery": False})])
@@ -304,7 +356,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
     def test_pendulum_keeps_float_action_schema(self) -> None:
         factory = _EnvironmentFactory()
         dataset = Pendulum(num_episodes=2, seed=2)
-        with patch("emperor.datasets.rl._base.gym.make", side_effect=factory):
+        with patch("gymnasium.make", side_effect=factory):
             dataset.setup("fit")
 
         self.assertEqual(dataset.train.states.shape, torch.Size([2, 3]))
@@ -316,7 +368,7 @@ class GymDatasetLifecycleTests(unittest.TestCase):
         cases = (
             (Acrobot, "Acrobot-v1", 6, 3),
             (CartPole, "CartPole-v1", 4, 2),
-            (LunarLander, "LunarLander-v2", 8, 4),
+            (LunarLander, "LunarLander-v3", 8, 4),
             (MountainCar, "MountainCar-v0", 2, 3),
         )
         for dataset_type, env_id, observation_dim, num_actions in cases:

@@ -2,7 +2,7 @@ from emperor.datasets.rl._base import GymEnvironment
 
 
 class LunarLander(GymEnvironment):
-    """LunarLander-v2: land a spacecraft between two flags.
+    """LunarLander-v3: land a spacecraft between two flags.
 
     Observation: [x, y, vel_x, vel_y, angle, angular_vel, left_leg,
     right_leg] — 8 floats
@@ -13,7 +13,7 @@ class LunarLander(GymEnvironment):
     Episode end: landing, crash, or out of bounds
     """
 
-    env_id: str = "LunarLander-v2"
+    env_id: str = "LunarLander-v3"
     observation_dim: int = 8
     num_actions: int = 4
     num_classes: int = num_actions
