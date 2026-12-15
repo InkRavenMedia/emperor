@@ -4,6 +4,7 @@ from typing import Any, TypeVar, cast, get_type_hints
 
 from emperor.config import ConfigBase
 from emperor.halting import (
+    AdaptiveComputationTimeConfig,
     HaltingConfig,
     HaltingHiddenStateModeOptions,
     StickBreakingConfig,
@@ -12,6 +13,7 @@ from emperor.layers import (
     HierarchicalReasoningModelRecurrentConfig,
     LastLayerBiasOptions,
     LayerNormPositionOptions,
+    LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
@@ -20,6 +22,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
+from models._adaptive_config_types import adaptive_config_types
 from models._attention_settings import strict_float_validation
 from models._halting import build_weighted_halting
 from models._projection_model import projection_stack_config
@@ -29,7 +32,45 @@ _Block = TypeVar("_Block", bound=ConfigBase)
 
 
 @dataclass(frozen=True, kw_only=True)
-class RecurrentVariantOptions:
+class RecurrentHaltingModelOptions:
+    recurrent_halting_model_config: LayerStackConfig | None = None
+
+    @staticmethod
+    def declare(namespace: dict[str, Any]) -> None:
+        key = "RECURRENT_HALTING_MODEL_CONFIG"
+        namespace[key] = None
+        namespace["__annotations__"][key] = LayerStackConfig | None
+        namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})[key] = (
+            "RECURRENT_HALTING_OPTION"
+        )
+        namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[key] = adaptive_config_types()
+        conditions = {
+            "RECURRENT_FLAG": (True,),
+            "RECURRENT_STACK_HALTING_FLAG": (True,),
+            "RECURRENT_HALTING_OPTION": (AdaptiveComputationTimeConfig,),
+        }
+        skipped = namespace.get("CONFIG_SCHEMA_SKIP_KEYS", set())
+        skipped.difference_update(conditions)
+        skipped.discard("RECURRENT_HALTING_THRESHOLD")
+        namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[key] = conditions
+
+    def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
+        model = self.recurrent_halting_model_config
+        if model is None:
+            return stack
+        if not isinstance(stack, RecurrentCompositionConfig) or not isinstance(
+            stack.halting_config, AdaptiveComputationTimeConfig
+        ):
+            raise ValueError("recurrent_halting_model_config requires recurrent ACT.")
+        halting = stack.halting_config
+        gate = HaltingConfig.scalar_gate_stack(
+            model, halting.input_dim or stack.output_dim
+        )
+        return replace(stack, halting_config=replace(halting, halting_gate_config=gate))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecurrentVariantOptions(RecurrentHaltingModelOptions):
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
         RecurrentLayerConfig
     )
@@ -40,14 +81,15 @@ class RecurrentVariantOptions:
     recurrent_initialization_standard_deviation: float = 1.0
 
     def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
+        configured = super().configure_stack(stack)
         option = self.recurrent_composition_option
         if option is RecurrentLayerConfig:
-            return stack
-        if not isinstance(stack, RecurrentLayerConfig):
+            return configured
+        if not isinstance(configured, RecurrentLayerConfig):
             raise ValueError(
                 "Selecting a recurrent composition requires recurrent_flag=True."
             )
-        return self.build_composition(stack)
+        return self.build_composition(configured)
 
     def build_composition(
         self, stack: RecurrentLayerConfig
@@ -189,6 +231,7 @@ def declare_variant_options(
     options_type: type[RecurrentVariantOptions] = RecurrentVariantOptions,
 ) -> None:
     namespace["_RECURRENT_VARIANT_OPTIONS_TYPE"] = options_type
+    RecurrentHaltingModelOptions.declare(namespace)
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
     hints = get_type_hints(options_type)
     for field in fields(options_type):
@@ -214,6 +257,12 @@ def variant_updates(
         key = field.name
         default = getattr(base, key, getattr(source, key.upper()))
         updates[key] = values.pop(key, default)
+    if updates["recurrent_halting_model_config"] is not None and values.get(
+        "recurrent_halting_stack_independent_flag"
+    ):
+        raise ValueError(
+            "Choose either recurrent_halting_model_config or an independent halting stack."
+        )
     validate_runtime_default_value_types(
         updates, package=source.__name__, config_module=source
     )

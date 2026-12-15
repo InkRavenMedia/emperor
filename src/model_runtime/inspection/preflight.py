@@ -226,7 +226,11 @@ class _InspectionPreflight:
         self._validate_maximum_declarations()
         self._validate_field_values()
         multiplier = self._dense_parameter_multiplier()
-        estimate = max(minimum_estimate, self._parameter_estimate(multiplier))
+        estimate = max(
+            minimum_estimate,
+            self._parameter_estimate(multiplier)
+            + self._recurrent_gate_estimate(multiplier),
+        )
         estimate += self._feedback_estimate(multiplier)
         maximum, maximum_source = self._maximum_parameter_estimate()
         if estimate > maximum:
@@ -272,6 +276,46 @@ class _InspectionPreflight:
                     augmentation, width, width
                 )
         return initial_sites * per_site
+
+    def _recurrent_gate_estimate(self, initial_sites: int) -> int:
+        key = "RECURRENT_HALTING_MODEL_CONFIG"
+        if key not in self._supported_keys:
+            return 0
+        gate = self._runtime_value(key, "recurrent gate")
+        if not isinstance(gate, ConfigBase):
+            return 0
+        width = self._effective_by_key.get("MODEL_DIM") or self._effective_by_key.get(
+            "HIDDEN_DIM"
+        )
+        if not isinstance(width, int):
+            raise InspectionError("Recurrent ACT requires a resolved feature width.")
+        copies = initial_sites + int("DECODER_NUM_LAYERS" in self._supported_keys)
+        return copies * self._gate_estimate(gate, width)
+
+    def _gate_estimate(self, gate: ConfigBase, width: int) -> int:
+        from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
+        from emperor.layers import LayerStackConfig
+
+        if not isinstance(gate, LayerStackConfig):
+            raise InspectionError("Expected a LayerStackConfig for a scalar gate.")
+        for name, value in _nested_config_sizes(gate):
+            limit = self._limits.maximum_for(name)
+            if limit is not None and value > limit:
+                raise InspectionError(
+                    f"Gate field '{name}' value {value} exceeds the Inspection maximum of {limit}."
+                )
+        depth = gate.num_layers or 1
+        size = max(width, gate.hidden_dim or width)
+        estimate = _DENSE_PARAMETER_ALLOWANCE * depth * size * (size + 1)
+        layer = gate.layer_config.layer_model_config if gate.layer_config else None
+        if (
+            isinstance(layer, AdaptiveLinearLayerConfig)
+            and layer.adaptive_augmentation_config is not None
+        ):
+            estimate += depth * self._configured_adaptive_head_estimate(
+                layer.adaptive_augmentation_config, size, size
+            )
+        return estimate
 
     def _validate_maximum_declarations(self) -> None:
         unknown_keys = sorted(set(self._limits.field_maximums) - self._supported_keys)

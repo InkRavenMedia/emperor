@@ -378,6 +378,12 @@ def test_feedback_search_axis_is_available_only_when_explicitly_selected(key):
 def test_local_learning_follows_the_package_cluster_route(package):
     family = package.catalog_key.split("/")[0]
     fields = {field.key: field for field in configuration_schema(package).fields}
+    inner_gate = fields["RECURRENT_HALTING_MODEL_CONFIG"]
+    assert {rule.key: rule.values for rule in inner_gate.applicable_when} == {
+        "RECURRENT_FLAG": (True,),
+        "RECURRENT_STACK_HALTING_FLAG": (True,),
+        "RECURRENT_HALTING_OPTION": ("AdaptiveComputationTimeConfig",),
+    }
     axes = {axis.key: axis for axis in search_space_schema(package).axes}
     spec = package.runtime_defaults_spec
     if family == "gpt":
