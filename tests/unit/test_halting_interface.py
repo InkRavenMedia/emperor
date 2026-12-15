@@ -32,13 +32,18 @@ EXPECTED_EXPORTS = (
     "AdaptiveComputationTimeConfig",
     "AdaptiveComputationTime",
     "AdaptiveComputationTimeState",
+    "PixelEntropyConfig",
     "RavenConfig",
+    "TokenConvergenceConfig",
+    "TokenConvergenceState",
     "CATEConfig",
     "DynamicConfidenceConfig",
     "ExitIdentity",
     "ReferenceRun",
     "AnswerConvergenceConfig",
     "ContinuousStabilityConfig",
+    "JustOnTimeConfig",
+    "TokenCommitment",
 )
 
 EXPECTED_OWNERS = {
@@ -65,13 +70,18 @@ EXPECTED_OWNERS = {
     "AdaptiveComputationTimeConfig": "emperor.halting._config",
     "AdaptiveComputationTime": "emperor.halting._variants.adaptive_computation_time",
     "AdaptiveComputationTimeState": "emperor.halting._variants.adaptive_computation_time",
+    "PixelEntropyConfig": "emperor.halting._stopping.position",
     "RavenConfig": "emperor.halting._stopping.prediction",
+    "TokenConvergenceConfig": "emperor.halting._stopping.position",
+    "TokenConvergenceState": "emperor.halting._stopping.position",
     "CATEConfig": "emperor.halting._stopping.prediction",
     "DynamicConfidenceConfig": "emperor.halting._stopping.prediction",
     "ExitIdentity": "emperor.halting._stopping.reference",
     "ReferenceRun": "emperor.halting._stopping.reference",
     "AnswerConvergenceConfig": "emperor.halting._stopping.prediction",
     "ContinuousStabilityConfig": "emperor.halting._stopping.convergence",
+    "JustOnTimeConfig": "emperor.halting._stopping.position",
+    "TokenCommitment": "emperor.halting._stopping.position",
 }
 
 
@@ -102,6 +112,7 @@ private_modules = (
     "emperor.halting._base",
     "emperor.halting._stopping",
     "emperor.halting._stopping.convergence",
+    "emperor.halting._stopping.position",
     "emperor.halting._stopping.prediction",
     "emperor.halting._stopping.reference",
     "emperor.halting._stopping.session",

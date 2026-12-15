@@ -43,6 +43,9 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     "CLUSTER_STOPPING_SMOOTHING": (
         "Weight of current confidence in the moving reference, between zero and one."
     ),
+    "DECODER_TOKEN_KL_THRESHOLD": (
+        "Select each token at the first divergence below this positive threshold. Later decoder steps retain its attention context."
+    ),
     "CLUSTER_STOPPING_SCALE": (
         "Divide classification logits by this positive scale before taking softmax. Select using held-out data."
     ),

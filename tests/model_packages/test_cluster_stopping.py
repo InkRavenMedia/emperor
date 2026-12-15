@@ -344,6 +344,21 @@ def test_scalar_and_two_logit_projections(option: str, adaptive: bool):
     assert weights.model_config.num_layers == 2
 
 
+@pytest.mark.parametrize("model", ["gpt/linear", "transformer/linear"])
+def test_decoder_token_preflight_requires_recurrence(model: str):
+    package = model_package(model)
+    assert package is not None
+    with pytest.raises(InvalidRunRequest, match="recurrent decoder"):
+        plan_runs(
+            package,
+            RunRequest(
+                presets=("baseline",),
+                datasets=(package.resolve_dataset(None).__name__,),
+                overrides={"recurrent_flag": False, "decoder_token_kl_threshold": 0.05},
+            ),
+        )
+
+
 def test_continuous_stability_for_masked_reconstruction_packages():
     from emperor.experiments import ExperimentTask
 

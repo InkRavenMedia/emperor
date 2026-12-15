@@ -10,7 +10,11 @@ from emperor.layers._options import LayerNormPositionOptions, NormalizationOptio
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from emperor.halting import AccelerationConfig, HaltingConfig
+    from emperor.halting import (
+        AccelerationConfig,
+        HaltingConfig,
+        TokenConvergenceConfig,
+    )
     from emperor.layers._composition.residual.config import ResidualConfig
     from emperor.layers._config import GateConfig
     from emperor.linears import LinearLayerConfig
@@ -59,7 +63,7 @@ class RecurrentCompressionConfig(ConfigBase):
 class RecurrentCompositionConfig(ConfigBase):
     _TRANSITION_CONFIG_FIELDS: ClassVar[tuple[str, ...]] = ()
 
-    stopping_config: AccelerationConfig | None = field(
+    stopping_config: AccelerationConfig | TokenConvergenceConfig | None = field(
         default=None,
         kw_only=True,
         metadata={

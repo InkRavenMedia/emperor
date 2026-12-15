@@ -37,6 +37,24 @@ class SequenceResidualOptions(CompressionOptions, RecurrentResidualOptions):
 
 
 def declare_compression_options(namespace: dict[str, Any]) -> None:
+    if namespace["__name__"].startswith(("models.gpt.", "models.transformer.")):
+        key = "DECODER_TOKEN_KL_THRESHOLD"
+        namespace[key] = None
+        namespace["__annotations__"][key] = float | None
+        namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})[key] = (
+            "RECURRENT_FLAG"
+        )
+        conditions = {
+            "RECURRENT_FLAG": (True,),
+            "RECURRENT_STACK_HALTING_FLAG": (False,),
+        }
+        visible = {
+            k: v
+            for k, v in conditions.items()
+            if k not in namespace.get("CONFIG_SCHEMA_SKIP_KEYS", ())
+        }
+        if visible:
+            namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[key] = visible
     fields = {
         "RECURRENT_COMPRESSION_CONFIG": RecurrentCompressionConfig,
         "RECURRENT_COMPRESSION_SLOTS": int,

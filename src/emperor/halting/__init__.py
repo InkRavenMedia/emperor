@@ -19,6 +19,13 @@ from emperor.halting._stopping.convergence import (
     AccelerationState,
     ContinuousStabilityConfig,
 )
+from emperor.halting._stopping.position import (
+    JustOnTimeConfig,
+    PixelEntropyConfig,
+    TokenCommitment,
+    TokenConvergenceConfig,
+    TokenConvergenceState,
+)
 from emperor.halting._stopping.prediction import (
     AnswerConvergenceConfig,
     CATEConfig,
@@ -63,11 +70,16 @@ __all__ = (
     "AdaptiveComputationTimeConfig",
     "AdaptiveComputationTime",
     "AdaptiveComputationTimeState",
+    "PixelEntropyConfig",
     "RavenConfig",
+    "TokenConvergenceConfig",
+    "TokenConvergenceState",
     "CATEConfig",
     "DynamicConfidenceConfig",
     "ExitIdentity",
     "ReferenceRun",
     "AnswerConvergenceConfig",
     "ContinuousStabilityConfig",
+    "JustOnTimeConfig",
+    "TokenCommitment",
 )

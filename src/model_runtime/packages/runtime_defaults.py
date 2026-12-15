@@ -385,6 +385,7 @@ class RuntimeDefaultsSpec:
                 (
                     "cluster_stopping_",
                     "cluster_nucleus_acceleration_threshold",
+                    "decoder_token_kl_threshold",
                     "cluster_halting_model_",
                 )
             )
