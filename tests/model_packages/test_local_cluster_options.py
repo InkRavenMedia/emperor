@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 from dataclasses import replace
+from random import Random
 
 import pytest
 
@@ -21,8 +22,16 @@ from model_runtime.inspection import (
     InspectionRequest,
     configuration_schema,
     inspect_model,
+    search_space_schema,
 )
 from model_runtime.packages import RuntimeDefaultsError
+from model_runtime.runs import (
+    PlanningBudget,
+    RunRequest,
+    SearchAxisSelection,
+    SearchSpec,
+    plan_runs,
+)
 from models.catalog import discover_model_packages, model_package
 from models.config_overrides import (
     add_config_override_arguments,
@@ -156,15 +165,49 @@ def test_unknown_feedback_controls_are_rejected_even_for_historical_settings(key
                 load({"feedback_option": "ALL"}, ignore_unknown=True)
 
 
+@pytest.mark.parametrize("key", ["linears/linear", "vit/linear"])
+def test_feedback_search_axis_is_available_only_when_explicitly_selected(key):
+    package = model_package(key)
+    choices = tuple(option.name for option in NeuronFeedbackOptions)
+    axes = {axis.key: axis for axis in search_space_schema(package).axes}
+    assert axes["FEEDBACK_OPTION"].values == choices
+    settings = {"cluster_flag": True}
+    if "CLUSTER_ROUTING_MODE" in package.runtime_defaults_spec.supported_keys:
+        settings["cluster_routing_mode"] = "LEARNED"
+    request = RunRequest(
+        presets=("baseline",),
+        datasets=(package.resolve_dataset(None).__name__,),
+        overrides=settings,
+        search=SearchSpec(
+            mode="grid", axes=(SearchAxisSelection(key="FEEDBACK_OPTION"),)
+        ),
+    )
+    plan = plan_runs(package, request)
+    assert [run.overrides["FEEDBACK_OPTION"] for run in plan.runs] == list(choices)
+    for run in plan.runs:
+        parsed = package.runtime_defaults_spec.parse_overrides(run.overrides)
+        package.build_configuration(config_overrides=parsed)
+
+    implicit = plan_runs(
+        package,
+        replace(request, search=SearchSpec(mode="random", random_samples=1)),
+        budget=PlanningBudget.unlimited(),
+        random_source=Random(1),
+    )
+    assert "FEEDBACK_OPTION" not in {axis.key for axis in implicit.search.axes}
+
+
 @pytest.mark.parametrize(
     "package", discover_model_packages(), ids=lambda package: package.catalog_key
 )
 def test_local_learning_follows_the_package_cluster_route(package):
     family = package.catalog_key.split("/")[0]
     fields = {field.key: field for field in configuration_schema(package).fields}
+    axes = {axis.key: axis for axis in search_space_schema(package).axes}
     spec = package.runtime_defaults_spec
     if family == "gpt":
         assert "FEEDBACK_OPTION" not in fields
+        assert "FEEDBACK_OPTION" not in axes
         assert "FEEDBACK_OPTION" not in spec.supported_keys
         with pytest.raises(ValueError, match="feedback_option"):
             package.build_configuration(
@@ -184,6 +227,7 @@ def test_local_learning_follows_the_package_cluster_route(package):
         "ALL",
     )
     assert selector.flag == "--feedback-option"
+    assert axes["FEEDBACK_OPTION"].values == selector.choices
     tensor = family in {"linears", "experts", "parametric"}
     dependencies = {rule.key for rule in selector.applicable_when}
     assert dependencies == (
