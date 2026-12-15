@@ -10,6 +10,14 @@ from emperor.neuron._config import (
     TerminalConfig,
     TerminalRoutingTreeConfig,
 )
+from emperor.neuron._feedback import (
+    DirectInputGradientConfig,
+    IndependentFeedbackConfig,
+    InputReconstructionConfig,
+    NeuronFeedbackConfig,
+    PreviousVisitSumConfig,
+    SharedFeedbackConfig,
+)
 from emperor.neuron._monitoring.callback import NeuronClusterMonitorCallback
 from emperor.neuron._neuron import Neuron
 from emperor.neuron._nucleus import Nucleus
@@ -26,6 +34,9 @@ from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
 __all__ = (
     "Axons",
     "AxonsConfig",
+    "DirectInputGradientConfig",
+    "IndependentFeedbackConfig",
+    "InputReconstructionConfig",
     "Neuron",
     "NeuronCluster",
     "NeuronClusterConfig",
@@ -34,9 +45,12 @@ __all__ = (
     "NeuronClusterTrace",
     "NeuronClusterTraceStep",
     "NeuronConfig",
+    "NeuronFeedbackConfig",
     "NeuronSequenceRoutingOptions",
     "Nucleus",
     "NucleusConfig",
+    "PreviousVisitSumConfig",
+    "SharedFeedbackConfig",
     "Terminal",
     "TerminalConfig",
     "TerminalConnectionShapeOptions",
