@@ -112,6 +112,33 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
                 overrides={"WEIGHT_OPTION_FLAG": "true"},
             )
 
+    def test_snapshot_rejects_duplicate_feedback_settings(self) -> None:
+        with self.assertRaisesRegex(ConfigSnapshotFailure, "FEEDBACK_OPTION"):
+            self.service.create_snapshot(
+                model="linears/linear",
+                preset="baseline",
+                name="Conflicting feedback",
+                overrides={
+                    "cluster_flag": "true",
+                    "FEEDBACK_OPTION": "ALL",
+                    "feedback_option": "MEMORY",
+                },
+            )
+
+    def test_snapshot_rejects_unavailable_feedback_fields(self) -> None:
+        for model, key in (
+            ("linears/linear", "local_learning_unavailable_flag"),
+            ("gpt/linear", "FEEDBACK_OPTION"),
+        ):
+            with self.subTest(model=model, key=key):
+                with self.assertRaisesRegex(ConfigSnapshotFailure, key):
+                    self.service.create_snapshot(
+                        model=model,
+                        preset="baseline",
+                        name="Unsupported feedback",
+                        overrides={"batch_size": "8", key: "true"},
+                    )
+
     def test_update_rejects_adaptive_flag_without_matching_option(self) -> None:
         snapshot = self.service.create_snapshot(
             model="linears/linear_adaptive",

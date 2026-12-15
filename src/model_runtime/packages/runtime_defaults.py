@@ -365,6 +365,24 @@ class RuntimeDefaultsSpec:
             "local_learning_"
         )
 
+    def _resolved_overrides(
+        self, overrides: Mapping[str, Any], *, ignore_unknown: bool = False
+    ) -> Iterator[tuple[str, str, Any]]:
+        feedback_keys: set[str] = set()
+        for raw_key, value in overrides.items():
+            config_key = self.resolve_key(raw_key)
+            feedback = self.is_feedback_key(raw_key)
+            if config_key is None:
+                self._reject_legacy_matrix_bias_override(raw_key, value)
+                if ignore_unknown and not feedback:
+                    continue
+                raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
+            if feedback:
+                if config_key in feedback_keys:
+                    raise RuntimeDefaultsError(f"Duplicate override '{config_key}'.")
+                feedback_keys.add(config_key)
+            yield raw_key, config_key, value
+
     def canonicalize_overrides(
         self,
         overrides: Mapping[str, Any] | None,
@@ -373,16 +391,12 @@ class RuntimeDefaultsSpec:
     ) -> dict[str, Any]:
         if not overrides:
             return {}
-        canonical: dict[str, Any] = {}
-        for raw_key, raw_value in self._migrate_legacy_overrides(overrides).items():
-            config_key = self.resolve_key(raw_key)
-            if config_key is None:
-                self._reject_legacy_matrix_bias_override(raw_key, raw_value)
-                if ignore_unknown:
-                    continue
-                raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
-            canonical[config_key] = raw_value
-        return canonical
+        return {
+            key: value
+            for _, key, value in self._resolved_overrides(
+                self._migrate_legacy_overrides(overrides), ignore_unknown=ignore_unknown
+            )
+        }
 
     def parse_overrides(
         self,
@@ -393,13 +407,9 @@ class RuntimeDefaultsSpec:
     ) -> dict[str, Any]:
         parsed: dict[str, Any] = {}
         if overrides:
-            for raw_key, raw_value in self._migrate_legacy_overrides(overrides).items():
-                config_key = self.resolve_key(raw_key)
-                if config_key is None:
-                    self._reject_legacy_matrix_bias_override(raw_key, raw_value)
-                    if ignore_unknown:
-                        continue
-                    raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
+            for raw_key, config_key, raw_value in self._resolved_overrides(
+                self._migrate_legacy_overrides(overrides), ignore_unknown=ignore_unknown
+            ):
                 parsed[self.model_parameter(config_key)] = self._parse_override_value(
                     config_key,
                     raw_key,
@@ -445,12 +455,10 @@ class RuntimeDefaultsSpec:
         *,
         preset: str | None = None,
     ) -> dict[str, Any]:
-        canonical: dict[str, Any] = {}
-        for raw_key, value in (overrides or {}).items():
-            config_key = self.resolve_key(raw_key)
-            if config_key is None:
-                raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
-            canonical[self.model_parameter(config_key)] = value
+        canonical = {
+            self.model_parameter(key): value
+            for _, key, value in self._resolved_overrides(overrides or {})
+        }
         self._ensure_typed_override_values(canonical)
         if preset is not None:
             self.reject_locked_overrides(preset, canonical)

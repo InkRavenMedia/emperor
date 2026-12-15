@@ -385,6 +385,29 @@ class HistoricalInspectionCheckpointSafetyTests(unittest.TestCase):
                     log_run_id=run_id,
                 )
 
+            for key, value in (
+                ("local_learning_unavailable_flag", True),
+                ("local_learning_memory_weight", 0.1),
+            ):
+                with (
+                    self.subTest(key=key),
+                    mock.patch(
+                        "emperor_workbench.project_adapter.ModelPackageReference."
+                        "checkpoint_config_overrides",
+                        return_value={key: value},
+                    ),
+                    self.assertRaises(InspectionFailure),
+                ):
+                    _http_inspection(
+                        _inspection_service(run_history),
+                        model_type="linears",
+                        model="linear",
+                        preset="baseline",
+                        dataset="Mnist",
+                        overrides={},
+                        log_run_id=run_id,
+                    )
+
         interpret_checkpoint.assert_called_once()
         tensor_shapes = interpret_checkpoint.call_args.args[0]
         self.assertEqual(
