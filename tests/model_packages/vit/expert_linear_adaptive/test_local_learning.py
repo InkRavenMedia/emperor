@@ -573,7 +573,7 @@ def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
     assert feedback.memory is not None and feedback.synthetic is not None
 
 
-def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback():
+def _small_recurrent_model(**settings):
     torch.manual_seed(314)
     config = configuration(
         image_patch_size=8,
@@ -598,8 +598,13 @@ def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback
         feedback_option="ALL",
         local_learning_readiness_flag=True,
         local_learning_readiness_shared_summary_flag=True,
+        **settings,
     )
-    model = PACKAGE.build_model(config).train()
+    return PACKAGE.build_model(config).train()
+
+
+def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback():
+    model = _small_recurrent_model()
     batch = (torch.randn(1, 3, 32, 32), torch.tensor([0]), torch.tensor([1]))
     loss = model.training_step(batch, 0)
     assert loss.isfinite()
@@ -642,3 +647,45 @@ def test_inspection_exposes_role_controls_and_counts_each_shared_trunk_once():
     )
     model = PACKAGE.build_model(configuration(**options))
     assert result.parameter_count == sum(p.numel() for p in model.parameters())
+
+
+@pytest.mark.training
+def test_per_visit_compressed_recurrence_steps_private_ponder_and_exits(monkeypatch):
+    from integration.test_neuron_local_learning import force_terminal
+
+    task = _small_recurrent_model(
+        update_option="PER_VISIT",
+        local_learning_readiness_min_rounds=2,
+        cluster_initial_x_axis_total_neurons=1,
+        cluster_max_steps=1,
+        recurrent_ponder_cost_weight=0.1,
+        recurrent_min_steps=1,
+    )
+    (site,) = task.network.encoder.transformer.cluster.values()
+    force_terminal(monkeypatch, site, (1, 1, 1))
+    optimizer = task.configure_optimizers()
+    before = {name: p.detach().clone() for name, p in site.named_parameters()}
+    inputs = (torch.randn(2, 3, 32, 32), torch.tensor([0, 0]), torch.tensor([1, 2]))
+    loss = task.training_step(inputs, 0)
+    assert loss.isfinite()
+    assert site.updates.local_steps == site.updates.visits == 2
+    assert task.local_feedback_metrics["private_loss"] > 0
+    assert all(
+        not value.requires_grad for value in task.local_feedback_metrics.values()
+    )
+    changed = {
+        name for name, p in site.named_parameters() if not torch.equal(before[name], p)
+    }
+    for role in ("sequence_compressor.", "nucleus.", "feedback."):
+        assert any(name.startswith(role) for name in changed)
+    assert any("halt" in name for name in changed)
+    assert all(
+        name.startswith(("sequence_compressor.", "nucleus.", "feedback."))
+        for name in changed
+    )
+    loss.backward()
+    assert all(p.grad is None for p in site.feedback.parameters())
+    assert any(p.grad is not None for p in site.sequence_compressor.parameters())
+    task.on_after_backward()
+    assert site.updates.supervised_steps == 1
+    optimizer.step()

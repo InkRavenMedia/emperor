@@ -1,6 +1,33 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "UPDATE_OPTION": (
+        "BATCH is the default with active feedback. PER_VISIT updates each Neuron "
+        "after an eligible packed visit, then applies its exit supervision at batch close."
+    ),
+    "LOCAL_LEARNING_OPTIMIZER_OPTION": (
+        "Chooses the optimizer each Neuron uses for local and supervised steps. "
+        "Defaults to ADAM."
+    ),
+    "LOCAL_LEARNING_LEARNING_RATE": (
+        "Sets the learning rate per Neuron optimizer step. Defaults to 0.0001. "
+        "Repeated visits can apply several updates within a batch."
+    ),
+    "LOCAL_LEARNING_WEIGHT_DECAY": (
+        "Sets weight decay for active Neuron parameters. Defaults to zero."
+    ),
+    "LOCAL_LEARNING_GRADIENT_CLIP_VAL": (
+        "Limits the combined gradient norm for one Neuron step. "
+        "Leave blank or set zero to disable local clipping."
+    ),
+    "LOCAL_LEARNING_WARMUP_STEPS": (
+        "Sets the number of optimizer steps each Neuron uses to reach its full "
+        "learning rate. Defaults to zero."
+    ),
+    "LOCAL_LEARNING_DECAY_RATE": (
+        "Multiplies the learning rate after each Neuron optimizer step following "
+        "warmup. Defaults to 1 for a constant rate."
+    ),
     "RESIDUAL_COEFFICIENT_ACTIVATION": (
         "Activation applied to scalar and model-generated coefficients in weighted "
         "and weighted-blend residuals throughout this model. SIGMOID is recommended "

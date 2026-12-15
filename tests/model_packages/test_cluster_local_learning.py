@@ -2,7 +2,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from emperor.neuron import NeuronCluster, NeuronFeedbackOptions
+from emperor.neuron import LocalLearningBatch, NeuronCluster, NeuronFeedbackOptions
 from models.catalog import discover_model_packages
 
 
@@ -25,7 +25,7 @@ def _small_backbone(family):
     return dimensions
 
 
-def _cluster_model(package, option, shared=None):
+def _cluster_model(package, option, shared=None, *, update=None):
     spec = package.runtime_defaults_spec
     settings = {
         **_small_backbone(package.identity.model_type),
@@ -35,6 +35,8 @@ def _cluster_model(package, option, shared=None):
     }
     if option is not None:
         settings["feedback_option"] = option.name
+    if update is not None:
+        settings["update_option"] = update
     if shared is not None:
         settings["local_learning_shared_flag"] = shared
     if option is NeuronFeedbackOptions.ALL:
@@ -96,6 +98,44 @@ learned_packages = pytest.mark.parametrize(
     [p for p in discover_model_packages() if p.identity.model_type != "gpt"],
     ids=lambda package: package.catalog_key,
 )
+
+
+@learned_packages
+@pytest.mark.training
+def test_per_visit_learning_reaches_every_cluster_backbone(package):
+    torch.manual_seed(512)
+    model = _cluster_model(package, NeuronFeedbackOptions.ALL, update="PER_VISIT")
+    (cluster,) = (m for m in model.modules() if isinstance(m, NeuronCluster))
+    (neuron,) = cluster.cluster.values()
+    _prefer_revisit(neuron.terminal)
+    outer = tuple(LocalLearningBatch.outer_parameters(model))
+    optimizer = torch.optim.SGD(outer, lr=1e-3)
+    updates = neuron.updates
+    assert updates.optimizer is None
+    with LocalLearningBatch.capture() as feedback:
+        task, auxiliary = _losses(model, package.identity.model_type)
+        sender = feedback.loss()
+    assert updates.visits == updates.local_steps == 2
+    assert updates.supervised_steps == 0
+    assert all(p.grad is None for p in model.parameters())
+    private = set(updates.optimizer.param_groups[0]["params"])
+    assert private == set(model.parameters()) - set(outer)
+    assert private == set(neuron.nucleus.parameters()) | set(
+        neuron.feedback.parameters()
+    )
+    assert sender.requires_grad and torch.isfinite(sender)
+    objective = task + sender
+    if auxiliary is not None:
+        objective = objective + auxiliary
+    assert torch.isfinite(objective)
+    objective.backward()
+    assert any(p.grad is not None for p in neuron.nucleus.parameters())
+    assert all(p.grad is None for p in neuron.feedback.parameters())
+    assert feedback.supervise() == updates.supervised_steps == 1
+    assert all(p.grad is None for p in private)
+    assert any(p.grad is not None for p in neuron.terminal.parameters())
+    optimizer.step()
+    assert all(torch.isfinite(p).all() for p in model.parameters())
 
 
 @learned_packages

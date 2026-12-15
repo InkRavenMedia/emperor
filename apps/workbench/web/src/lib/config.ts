@@ -713,11 +713,16 @@ export function configFieldSelectOptions(
   overrides: OverrideValues,
 ) {
   const includeNone = field.nullable && !isAdaptiveOptionNoneSuppressed(field, overrides);
+  const defaultLabel = configFieldMatchesKey(field, "UPDATE_OPTION")
+    ? "Default (BATCH)"
+    : configFieldMatchesKey(field, "LOCAL_LEARNING_OPTIMIZER_OPTION")
+      ? "Default (ADAM)"
+      : "None";
   return [
     ...(isScopedWeightNormalization(field)
       ? [{ value: SCOPED_WEIGHT_NORMALIZATION_DEFAULT, label: "Default" }]
       : []),
-    ...(includeNone ? [{ value: "", label: "None" }] : []),
+    ...(includeNone ? [{ value: "", label: defaultLabel }] : []),
     ...field.choices.map((choice) => ({
       value: String(choice),
       label: String(choice),

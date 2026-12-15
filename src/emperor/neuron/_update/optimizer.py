@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+import torch
+from torch import Tensor, nn
+from torch.optim import Optimizer
+
+from .config import NeuronOptimizerOptions, VisitOptimizerConfig
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Protocol
+
+    from emperor.neuron._neuron.core import Neuron
+
+    class _LoadHooks(Protocol):
+        def register_load_state_dict_post_hook(
+            self, hook: Callable[..., None]
+        ) -> object: ...
+
+
+class VisitOptimizer(nn.Module):
+    _PRIVATE = ("nucleus.", "sequence_compressor.", "feedback.")
+
+    def __init__(self, neuron: Neuron, config: VisitOptimizerConfig) -> None:
+        super().__init__()
+        self.cfg = config
+        self.optimizer: Optimizer | None = None
+        self.visits = self.local_steps = self.supervised_steps = 0
+        self._batch: object | None = None
+        self._failed = False
+        self._load_errors: list[str] = []
+        self._owned: dict[str, nn.Parameter] = {}
+        self._placement: tuple[tuple[torch.device, torch.dtype], ...] = ()
+        self._restored: dict[str, dict[str, Tensor]] = {}
+        cast("_LoadHooks", neuron).register_load_state_dict_post_hook(self.restore)
+
+    @classmethod
+    def owned(cls, neuron: Neuron) -> dict[str, nn.Parameter]:
+        return {
+            name: parameter
+            for name, parameter in neuron.named_parameters()
+            if name.startswith(cls._PRIVATE)
+        }
+
+    @classmethod
+    def private_ids(cls, module: nn.Module) -> set[int]:
+        from emperor.neuron._neuron.core import Neuron
+
+        owners: dict[int, Neuron] = {}
+        private_names: set[str] = set()
+        modules = cast(
+            "Iterator[tuple[str, nn.Module]]",
+            module.named_modules(remove_duplicate=False),
+        )
+        for path, child in modules:
+            if not isinstance(child, Neuron) or child.updates is None:
+                continue
+            prefix = path + "." if path else ""
+            for name, parameter in child.named_parameters(remove_duplicate=False):
+                if not name.startswith(cls._PRIVATE):
+                    continue
+                if owners.setdefault(id(parameter), child) is not child:
+                    raise ValueError(
+                        "A private parameter cannot belong to two Neurons."
+                    )
+                private_names.add(prefix + name)
+        for name, parameter in module.named_parameters(remove_duplicate=False):
+            if id(parameter) in owners and name not in private_names:
+                raise ValueError("A private parameter cannot also have an outer role.")
+        return set(owners)
+
+    def require_closed(self) -> None:
+        if self._failed or self._load_errors:
+            raise RuntimeError("Partial Neuron update. Restore a clean checkpoint.")
+        if self._batch is not None:
+            raise RuntimeError(
+                "Unfinished Neuron update. Complete supervised backward or "
+                "restore a clean checkpoint before continuing."
+            )
+
+    def abort(self) -> None:
+        self._failed = True
+        self.__clear_gradients()
+
+    def visit(self, neuron: Neuron, objective: Tensor | None) -> Tensor | None:
+        from emperor.neuron._learning.batch import LocalLearningBatch
+
+        batch = LocalLearningBatch.enlist(neuron)
+        if self._batch is not batch:
+            self.require_closed()
+            self._batch = batch
+            self.__bind(neuron)
+        self.visits += 1
+        if objective is None or not objective.requires_grad:
+            return None
+        trainable = [p for p in self._owned.values() if p.requires_grad]
+        if not trainable:
+            return None
+        try:
+            torch.autograd.backward(objective, inputs=trainable, retain_graph=True)
+            norm = self.__step()
+            if norm is not None:
+                self.local_steps += 1
+            return norm
+        finally:
+            self.__clear_gradients()
+
+    def supervise(self, neuron: Neuron) -> bool:
+        if self._failed:
+            self.require_closed()
+        if self._batch is None:
+            return False
+        if neuron.updates is not self:
+            raise RuntimeError("Cannot supervise another Neuron's parameters.")
+        try:
+            stepped = self.__step() is not None
+            if stepped:
+                self.supervised_steps += 1
+            self._batch = None
+            return stepped
+        except BaseException:
+            self._failed = True
+            raise
+        finally:
+            self.__clear_gradients()
+
+    def __step(self) -> Tensor | None:
+        active = [p for p in self._owned.values() if p.grad is not None]
+        if not active:
+            return None
+        if self.optimizer is None:
+            self.optimizer = self.cfg.build(tuple(self._owned.values()))
+        step = self.local_steps + self.supervised_steps + 1
+        self.optimizer.param_groups[0]["lr"] = self.cfg.rate(step)
+        limit = self.cfg.gradient_clip_val
+        if limit:
+            norm = nn.utils.clip_grad_norm_(active, limit)
+        else:
+            norm = nn.utils.get_total_norm(
+                [p.grad for p in active if p.grad is not None]
+            )
+        self.optimizer.step()
+        return norm.detach()
+
+    def __clear_gradients(self) -> None:
+        if self.optimizer is not None:
+            self.optimizer.zero_grad(set_to_none=True)
+        else:
+            for parameter in self._owned.values():
+                parameter.grad = None
+
+    def __bind(self, neuron: Neuron) -> None:
+        owned = self.owned(neuron)
+        placement = tuple((p.device, p.dtype) for p in owned.values())
+        if self.optimizer is not None and (
+            placement != self._placement
+            or any(
+                owned.get(name) is not parameter
+                for name, parameter in self._owned.items()
+            )
+        ):
+            self._restored = {
+                name: state
+                for name, state in self.__moments().items()
+                if name in owned and owned[name].shape == state["exp_avg"].shape
+            }
+            self.optimizer = None
+        self._placement = placement
+        self._owned = owned
+        if self._restored:
+            self.optimizer = self.cfg.build(tuple(owned.values()))
+            for name, moments in self._restored.items():
+                parameter = owned[name]
+                self.optimizer.state[parameter] = {
+                    "step": moments["step"].cpu().clone(),
+                    "exp_avg": moments["exp_avg"].to(parameter, copy=True),
+                    "exp_avg_sq": moments["exp_avg_sq"].to(parameter, copy=True),
+                }
+            self._restored = {}
+        self.__clear_gradients()
+
+    def __moments(self) -> dict[str, dict[str, Tensor]]:
+        if self.optimizer is None:
+            return self._restored
+        return {
+            name: cast(dict[str, Tensor], self.optimizer.state[parameter])
+            for name, parameter in self._owned.items()
+            if parameter in self.optimizer.state
+        }
+
+    def _save_to_state_dict(
+        self, destination: dict[str, Tensor], prefix: str, keep_vars: bool
+    ) -> None:
+        self.require_closed()
+        moments = self.__moments()
+        destination[prefix + "counts"] = torch.tensor(
+            [self.visits, self.local_steps, self.supervised_steps, len(moments)],
+            dtype=torch.long,
+        )
+        for name, state in moments.items():
+            for slot, value in state.items():
+                destination[f"{prefix}{name}.{slot}"] = value
+
+    def _load_from_state_dict(
+        self,
+        state_dict: dict[str, Tensor],
+        prefix: str,
+        local_metadata: dict[str, object],
+        strict: bool,
+        missing_keys: list[str],
+        unexpected_keys: list[str],
+        error_msgs: list[str],
+    ) -> None:
+        # PyTorch appends missing-key and sibling diagnostics after child hooks run.
+        self._load_errors = error_msgs
+        self._failed = True
+        counts = state_dict.get(prefix + "counts")
+        if (
+            not isinstance(counts, Tensor)
+            or counts.dtype != torch.long
+            or counts.shape != (4,)
+        ):
+            raise RuntimeError(
+                f"Missing or invalid Neuron update counters at {prefix}."
+            )
+        visits, local, supervised, size = (
+            int(value) for value in counts.cpu().unbind()
+        )
+        moments: dict[str, dict[str, Tensor]] = {}
+        for key, value in state_dict.items():
+            if key == prefix + "counts":
+                continue
+            if not isinstance(cast(object, value), Tensor):
+                raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
+            name, _, slot = key[len(prefix) :].rpartition(".")
+            moments.setdefault(name, {})[slot] = value
+        adam = self.cfg.optimizer_option is not NeuronOptimizerOptions.SGD
+        if (
+            min(visits, local, supervised, size) < 0
+            or max(local, supervised) > visits
+            or len(moments) != size
+            or bool(moments) != (adam and local + supervised > 0)
+        ):
+            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint at {prefix}.")
+        self.visits, self.local_steps, self.supervised_steps = visits, local, supervised
+        self.optimizer = None
+        self._owned = {}
+        self._restored = moments
+
+    def restore(self, neuron: nn.Module, result: object) -> None:
+        owned = self.owned(cast("Neuron", neuron))
+        for name, state in self._restored.items():
+            if (
+                name not in owned
+                or state.keys() != {"step", "exp_avg", "exp_avg_sq"}
+                or not self.__valid_step(state["step"])
+                or state["exp_avg"].shape != owned[name].shape
+                or state["exp_avg_sq"].shape != owned[name].shape
+                or not state["exp_avg"].is_floating_point()
+                or state["exp_avg_sq"].dtype != state["exp_avg"].dtype
+            ):
+                raise RuntimeError(
+                    f"Incompatible Neuron optimizer checkpoint for {name}."
+                )
+        for parameter in owned.values():
+            parameter.grad = None
+        self._batch = None
+        self._failed = False
+
+    def __valid_step(self, step: Tensor) -> bool:
+        if step.ndim or step.dtype not in (torch.float32, torch.float64):
+            return False
+        value = float(step)
+        return (
+            value.is_integer() and 0 < value <= self.local_steps + self.supervised_steps
+        )

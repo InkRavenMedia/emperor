@@ -7,11 +7,12 @@ import torch
 
 from emperor.layers import LayerState
 from emperor.neuron._learning import LocalLearningPass
-from emperor.neuron._options import NeuronFeedbackOptions
+from emperor.neuron._learning.batch import LocalLearningBatch
+from emperor.neuron._options import NeuronFeedbackOptions, NeuronUpdateOptions
 from emperor.neuron._trace import NeuronClusterTraceStep
 
 from .local_producers import LocalProducers
-from .local_round import LocalRound, MemoryGates
+from .local_round import LocalRound, SenderGates
 from .sequence_tokens import SequenceTokens
 
 if TYPE_CHECKING:
@@ -97,7 +98,7 @@ class LocalSequence:
         if self.visits.history_enabled:
             history.append(replace(tokens, hidden=tokens.hidden.detach()))
 
-        gates = self.__memory_gates()
+        gates = self.__sender_gates()
         for number in range(1, traversal.limit + 1):
             current = LocalRound.process(
                 self.visits,
@@ -132,16 +133,26 @@ class LocalSequence:
             traversal.active = routes.called_mask
         return loss
 
-    def __memory_gates(self) -> MemoryGates | None:
+    def __sender_gates(self) -> SenderGates | None:
         owner = self.visits.owner
         config = owner.cfg.learning_config
         assert config is not None
-        if (
-            owner.training
-            and torch.is_grad_enabled()
-            and config.feedback.feedback_option is NeuronFeedbackOptions.MEMORY
-        ):
-            return MemoryGates()
+        if not owner.training or not torch.is_grad_enabled():
+            return None
+        feedback = config.feedback
+        if config.update_option is NeuronUpdateOptions.PER_VISIT:
+            if not LocalLearningBatch.is_active():
+                return None
+            immediate = (
+                feedback.reconstruction is not None
+                and feedback.reconstruction.weight > 0
+            ) or (
+                feedback.synthetic is not None
+                and feedback.synthetic.injection_weight > 0
+            )
+            return SenderGates(revisits_only=not immediate)
+        if feedback.feedback_option is NeuronFeedbackOptions.MEMORY:
+            return SenderGates(revisits_only=True)
         return None
 
     def __empty_entry(self, hidden: torch.Tensor) -> NeuronClusterTraceStep:

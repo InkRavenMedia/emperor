@@ -377,7 +377,8 @@ def training_inputs(key):
         "transformer/linear",
     ],
 )
-def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
+@pytest.mark.parametrize("per_visit", [False, True])
+def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch, per_visit):
     from emperor.neuron import NeuronCluster
     from model_runtime.inspection.preflight import preflight_inspection_configuration
 
@@ -410,6 +411,8 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
         "local_learning_readiness_flag": True,
         "local_learning_readiness_min_rounds": 2,
     }
+    if per_visit:
+        enabled.update(spec.parse_overrides({"update_option": "PER_VISIT"}))
     cfg = package.build_configuration(config_overrides=enabled)
     model = package.build_model(cfg).train()
     (cluster,) = [m for m in model.modules() if isinstance(m, NeuronCluster)]
@@ -419,6 +422,8 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
     monkeypatch.setattr(model, "log", lambda *args, **kwargs: None)
     configured = model.configure_optimizers()
     optimizer = configured["optimizer"] if isinstance(configured, dict) else configured
+    private = set(site.nucleus.parameters()) | set(site.feedback.parameters())
+    initial_private = {p: p.detach().clone() for p in private}
     loss = model.training_step(training_inputs(key), 0)
     assert model.local_feedback_metrics["memory_elements"] > 0
     assert torch.isfinite(loss)
@@ -432,6 +437,20 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
         site.nucleus,
         site.readiness,
     )
+    if per_visit:
+        outer = {p for group in optimizer.param_groups for p in group["params"]}
+        assert outer.isdisjoint(private)
+        assert site.updates.local_steps == site.updates.visits == 2
+        for module in modules[:-1]:
+            assert any(
+                not torch.equal(p, initial_private[p]) for p in module.parameters()
+            )
+        assert all(p.grad is None for p in site.feedback.parameters())
+        assert any(p.grad is not None for p in site.nucleus.parameters())
+        model.on_after_backward()
+        assert site.updates.supervised_steps == 1
+        assert all(p.grad is None for p in private)
+        modules = (site.readiness,)
     initial = {p: p.detach().clone() for module in modules for p in module.parameters()}
     optimizer.step()
     for module in modules:
@@ -458,8 +477,7 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
         model.on_train_start()
 
 
-@pytest.mark.parametrize("kind", ["masked", "mixed", "joint"])
-def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
+def wrapped_image_task(kind, monkeypatch, **options):
     from emperor.datasets.image.classification import (
         Cifar10,
         JointImageBatch,
@@ -479,6 +497,7 @@ def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
             "image_patch_size": 16,
             "stack_num_layers": 1,
             "feedback_option": "ALL",
+            **options,
         }
     )
     images = torch.randn(2, 3, 32, 32)
@@ -513,6 +532,12 @@ def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
         assert all(p.grad is None for p in receiver.parameters())
         assert any(p.grad is not None for p in model.decoder.parameters())
         model.zero_grad(set_to_none=True)
+    return model, samples, receiver
+
+
+@pytest.mark.parametrize("kind", ["masked", "mixed", "joint"])
+def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
+    model, samples, receiver = wrapped_image_task(kind, monkeypatch)
     total = model.training_step(samples, 0)
     assert total.isfinite()
     total.backward()
@@ -525,3 +550,58 @@ def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
         assert any(
             p.grad is not None and p.grad.abs().sum() > 0 for p in role.parameters()
         )
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("kind", ["masked", "mixed", "joint"])
+def test_wrapped_tasks_keep_per_visit_parameters_out_of_outer_step(kind, monkeypatch):
+    model, samples, receiver = wrapped_image_task(
+        kind, monkeypatch, update_option="PER_VISIT"
+    )
+    optimizer = model.configure_optimizers()
+    outer = {p for group in optimizer.param_groups for p in group["params"]}
+    private = set(receiver.nucleus.parameters()) | set(receiver.feedback.parameters())
+    assert outer.isdisjoint(private)
+    loss = model.training_step(samples, 0)
+    assert receiver.updates.local_steps == receiver.updates.visits == 2
+    assert model.local_feedback_metrics["memory_elements"] == 2 * 5 * 8
+    loss.backward()
+    model.on_after_backward()
+    assert receiver.updates.supervised_steps == int(kind != "masked")
+    assert all(p.grad is None for p in private)
+    latest = {p: p.detach().clone() for p in private}
+    assert any(p.grad is not None for p in outer)
+    optimizer.step()
+    for parameter, value in latest.items():
+        torch.testing.assert_close(parameter, value, rtol=0, atol=0)
+
+
+@pytest.mark.training
+def test_unlabeled_exit_never_gets_a_delayed_adamw_step():
+    from unit.test_neuron_local_routing import _PerSampleEntry
+
+    torch.manual_seed(9)
+    task = local_experiment(
+        update_option="PER_VISIT",
+        cluster_initial_x_axis_total_neurons=2,
+        cluster_terminal_top_k=1,
+        feedback_option="RECONSTRUCTION",
+        local_learning_fixed_rounds=1,
+        local_learning_optimizer_option="ADAMW",
+        local_learning_weight_decay=0.1,
+    )
+    cluster = task.network.encoder.transformer
+    cluster.entry_sampler = _PerSampleEntry([0], [1.0])
+    labeled, unlabeled = cluster.cluster.values()
+    objective = task.training_step(batch(), 0)
+    assert labeled.updates.local_steps == unlabeled.updates.local_steps == 1
+    current = [p.detach().clone() for p in unlabeled.nucleus.parameters()]
+    objective.backward()
+    assert all(p.grad is None for p in unlabeled.nucleus.parameters())
+    assert any(p.grad is not None for p in task.network.decoder.parameters())
+    task.on_after_backward()
+    assert labeled.updates.supervised_steps == 1
+    assert unlabeled.updates.supervised_steps == 0
+    torch.testing.assert_close(
+        list(unlabeled.nucleus.parameters()), current, rtol=0, atol=0
+    )

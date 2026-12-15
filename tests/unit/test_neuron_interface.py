@@ -56,7 +56,9 @@ EXPECTED_EXPORTS = (
     "NeuronConfig",
     "NeuronFeedbackConfig",
     "NeuronFeedbackOptions",
+    "NeuronOptimizerOptions",
     "NeuronSequenceRoutingOptions",
+    "NeuronUpdateOptions",
     "Nucleus",
     "NucleusConfig",
     "PreviousVisitSumConfig",
@@ -67,6 +69,7 @@ EXPECTED_EXPORTS = (
     "TerminalRangeOptions",
     "TerminalRoutingTreeConfig",
     "TerminalRoutingTreeDepthOptions",
+    "VisitOptimizerConfig",
     "WeightedReadinessVoteConfig",
 )
 
@@ -89,7 +92,9 @@ EXPECTED_OWNERS = {
     "NeuronConfig": "emperor.neuron._config",
     "NeuronFeedbackConfig": "emperor.neuron._feedback.config",
     "NeuronFeedbackOptions": "emperor.neuron._options",
+    "NeuronOptimizerOptions": "emperor.neuron._update.config",
     "NeuronSequenceRoutingOptions": "emperor.neuron._options",
+    "NeuronUpdateOptions": "emperor.neuron._options",
     "Nucleus": "emperor.neuron._nucleus.core",
     "NucleusConfig": "emperor.neuron._config",
     "PreviousVisitSumConfig": "emperor.neuron._feedback.config",
@@ -100,6 +105,7 @@ EXPECTED_OWNERS = {
     "TerminalRangeOptions": "emperor.neuron._options",
     "TerminalRoutingTreeConfig": "emperor.neuron._config",
     "TerminalRoutingTreeDepthOptions": "emperor.neuron._options",
+    "VisitOptimizerConfig": "emperor.neuron._update.config",
     "WeightedReadinessVoteConfig": "emperor.neuron._exit",
 }
 
@@ -124,8 +130,11 @@ PRIVATE_MODULES = (
     "emperor.neuron._terminal.routing_tree_topology",
     "emperor.neuron._terminal.validation",
     "emperor.neuron._trace",
+    "emperor.neuron._update",
     "emperor.neuron._validation",
     "emperor.neuron._validation.common",
+    "emperor.neuron._update.config",
+    "emperor.neuron._update.optimizer",
     "emperor.neuron._optimizer_sync",
     "emperor.neuron._monitoring",
     "emperor.neuron._monitoring.callback",
@@ -450,6 +459,7 @@ for module_name in (
     "emperor.neuron._nucleus",
     "emperor.neuron._terminal",
     "emperor.neuron._terminal.routing",
+    "emperor.neuron._update",
     "emperor.neuron._validation",
 ):
     module = importlib.import_module(module_name)
@@ -511,6 +521,11 @@ print(json.dumps({{
                 "emperor.neuron._nucleus": ["Nucleus"],
                 "emperor.neuron._terminal": ["Terminal"],
                 "emperor.neuron._terminal.routing": ["RoutingTreeDelegate"],
+                "emperor.neuron._update": [
+                    "NeuronOptimizerOptions",
+                    "VisitOptimizer",
+                    "VisitOptimizerConfig",
+                ],
                 "emperor.neuron._validation": [],
             },
         )

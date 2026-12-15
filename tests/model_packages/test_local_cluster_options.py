@@ -26,6 +26,7 @@ from model_runtime.inspection import (
 )
 from model_runtime.packages import RuntimeDefaultsError
 from model_runtime.runs import (
+    InvalidRunRequest,
     PlanningBudget,
     RunRequest,
     SearchAxisSelection,
@@ -37,6 +38,180 @@ from models.config_overrides import (
     add_config_override_arguments,
     extract_config_overrides,
 )
+
+OPTIMIZER_FIELDS = {
+    "LOCAL_LEARNING_OPTIMIZER_OPTION": "ADAMW",
+    "LOCAL_LEARNING_LEARNING_RATE": 0.0007,
+    "LOCAL_LEARNING_WEIGHT_DECAY": 0.0,
+    "LOCAL_LEARNING_GRADIENT_CLIP_VAL": 0.0,
+    "LOCAL_LEARNING_WARMUP_STEPS": 5,
+    "LOCAL_LEARNING_DECAY_RATE": 0.95,
+}
+
+
+def test_update_cli_and_explicit_search_select_timing_independently():
+    package = model_package("linears/linear")
+    parser = ArgumentParser()
+    keys = add_config_override_arguments(parser, package)
+    args = parser.parse_args(
+        [
+            "--cluster-flag",
+            "true",
+            "--feedback-option",
+            "RECONSTRUCTION",
+            "--update-option",
+            "PER_VISIT",
+            "--local-learning-optimizer-option",
+            "SGD",
+            "--local-learning-learning-rate",
+            "0.001",
+        ]
+    )
+    settings, search = extract_config_overrides(args, package, keys)
+    assert not search
+    stages = package.build_configuration(config_overrides=settings).experiment_config
+    learning = stages.model_config.cluster_config.learning_config
+    assert learning.feedback.feedback_option.name == "RECONSTRUCTION"
+    assert learning.update_option.name == "PER_VISIT"
+    assert learning.optimizer_config.optimizer_option.name == "SGD"
+    assert learning.optimizer_config.learning_rate == 0.001
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--update-option", "BATCH", "--update-option", "PER_VISIT"])
+    args = parser.parse_args(["--search-set", "UPDATE_OPTION=BATCH,PER_VISIT"])
+    _, axes = extract_config_overrides(args, package, keys)
+    assert [option.name for option in axes["update_option"]] == ["BATCH", "PER_VISIT"]
+    request = RunRequest(
+        presets=("baseline",),
+        datasets=(package.resolve_dataset(None).__name__,),
+        overrides={"cluster_flag": True, "feedback_option": "MEMORY"},
+        search=SearchSpec(
+            mode="grid", axes=(SearchAxisSelection(key="UPDATE_OPTION"),)
+        ),
+    )
+    plan = plan_runs(package, request)
+    assert [run.overrides["UPDATE_OPTION"] for run in plan.runs] == [
+        "BATCH",
+        "PER_VISIT",
+    ]
+    with pytest.raises(InvalidRunRequest, match="update_option"):
+        plan_runs(package, replace(request, overrides={"cluster_flag": True}))
+    with pytest.raises(InvalidRunRequest, match="local_learning_weight_decay"):
+        plan_runs(
+            package,
+            replace(
+                request,
+                overrides={**request.overrides, "local_learning_weight_decay": 0.0},
+            ),
+        )
+    implicit = plan_runs(
+        package,
+        replace(request, search=SearchSpec(mode="random", random_samples=1)),
+        budget=PlanningBudget.unlimited(),
+        random_source=Random(1),
+    )
+    assert "UPDATE_OPTION" not in {axis.key for axis in implicit.search.axes}
+
+
+@pytest.mark.parametrize("key", ["linears/linear", "vit/linear"])
+def test_inspection_reports_update_mode_without_extra_parameters(key):
+    package = model_package(key)
+    options = {"cluster_flag": True, "feedback_option": "MEMORY", "hidden_dim": 8}
+    if "CLUSTER_ROUTING_MODE" in package.runtime_defaults_spec.supported_keys:
+        options["cluster_routing_mode"] = "LEARNED"
+    batch = inspect_model(
+        package, InspectionRequest(preset="baseline", overrides=options)
+    )
+    visit = inspect_model(
+        package,
+        InspectionRequest(
+            preset="baseline",
+            overrides={**options, "update_option": "PER_VISIT", **OPTIMIZER_FIELDS},
+        ),
+    )
+    assert batch.parameter_count == visit.parameter_count
+    assert not any(node.type_name == "VisitOptimizer" for node in batch.nodes)
+    for inspection, timing in ((batch, "BATCH"), (visit, "PER_VISIT")):
+        (cluster,) = (
+            node for node in inspection.nodes if node.type_name == "NeuronCluster"
+        )
+        assert cluster.details["update_option"] == timing
+    (optimizer,) = (node for node in visit.nodes if node.type_name == "VisitOptimizer")
+    assert optimizer.graph_role == "runtime"
+    assert optimizer.parameter_count == 0
+    assert {field.key: field.value for field in optimizer.configuration.fields} == {
+        name.removeprefix("LOCAL_LEARNING_").lower(): value
+        for name, value in OPTIMIZER_FIELDS.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "identity"),
+    [
+        (
+            "linears/linear",
+            "e3e0fa7f0db67b50555bdd604d4f9357c3e7872a18dee6505954afad539e9a1c",
+        ),
+        (
+            "vit/linear",
+            "5f8d2325944e7669143c10c4cc4eac747f8d598b52af780afa3d1e4708ab2576",
+        ),
+        (
+            "transformer/linear",
+            "af7ab794403687e0fc7f79211ac4713062102142e243324f9b19517f4c6fc5f8",
+        ),
+    ],
+)
+def test_batch_keeps_the_821631ab_learning_identity(key, identity):
+    package = model_package(key)
+    spec = package.runtime_defaults_spec
+    settings = {"cluster_flag": True, "feedback_option": "ALL"}
+    sequence = "CLUSTER_ROUTING_MODE" in spec.supported_keys
+    if sequence:
+        settings["cluster_routing_mode"] = "LEARNED"
+    for update in (None, "BATCH", "PER_VISIT"):
+        if update is not None:
+            settings["update_option"] = update
+        overrides = spec.parse_overrides(settings)
+        stages = package.build_configuration(
+            config_overrides=overrides
+        ).experiment_config
+        cluster = (
+            stages.encoder_config if sequence else stages.model_config.cluster_config
+        )
+        assert (cluster.learning_identity() == identity) is (update != "PER_VISIT")
+
+
+@pytest.mark.parametrize("key", ["linears/linear", "vit/linear"])
+def test_reject_stale_update_settings_before_eliding_defaults(key):
+    package = model_package(key)
+    spec = package.runtime_defaults_spec
+    settings = {"cluster_flag": True}
+    if "CLUSTER_ROUTING_MODE" in spec.supported_keys:
+        settings["cluster_routing_mode"] = "LEARNED"
+    for update in ("BATCH", "PER_VISIT"):
+        parsed = spec.parse_overrides({**settings, "update_option": update})
+        with pytest.raises(ValueError, match="update_option"):
+            package.build_configuration(config_overrides=parsed)
+        with pytest.raises(ValueError, match="update_option"):
+            package.bind_runtime_defaults(parsed)
+    settings["feedback_option"] = "SYNTHETIC"
+    for option in ({}, {"update_option": "BATCH"}):
+        for field, value in OPTIMIZER_FIELDS.items():
+            parsed = spec.parse_overrides({**settings, **option, field: value})
+            with pytest.raises(ValueError, match=field.lower()):
+                package.build_configuration(config_overrides=parsed)
+            with pytest.raises(ValueError, match=field.lower()):
+                package.bind_runtime_defaults(parsed)
+    invalid = spec.parse_overrides(
+        {**settings, "update_option": "PER_VISIT", "local_learning_warmup_steps": -1}
+    )
+    with pytest.raises(ValueError, match="warmup_steps"):
+        package.bind_runtime_defaults(invalid)
+    with pytest.raises(RuntimeDefaultsError, match="update_option"):
+        spec.parse_overrides({"update_option": False})
+    for loader in (spec.parse_overrides, spec.serialize_overrides):
+        with pytest.raises(RuntimeDefaultsError, match="UPDATE_OPTION"):
+            loader({"update-option": "PER_VISIT", "UPDATE_OPTION": "BATCH"})
 
 
 def test_feedback_cli_selector_and_search_use_enum_names():
@@ -209,13 +384,19 @@ def test_local_learning_follows_the_package_cluster_route(package):
         assert "FEEDBACK_OPTION" not in fields
         assert "FEEDBACK_OPTION" not in axes
         assert "FEEDBACK_OPTION" not in spec.supported_keys
+        assert "UPDATE_OPTION" not in fields
+        assert "UPDATE_OPTION" not in axes
+        assert not OPTIMIZER_FIELDS.keys() & fields.keys()
+        with pytest.raises(RuntimeDefaultsError, match="update_option"):
+            spec.parse_overrides({"update_option": "BATCH"}, ignore_unknown=True)
         with pytest.raises(ValueError, match="feedback_option"):
             package.build_configuration(
                 config_overrides={"cluster_flag": True, "feedback_option": "ALL"}
             )
         return
     controls = {key for key in spec.supported_keys if key.startswith("LOCAL_LEARNING_")}
-    assert len(controls) == 16
+    assert len(controls - OPTIMIZER_FIELDS.keys()) == 16
+    assert OPTIMIZER_FIELDS.keys() <= controls
     assert controls <= fields.keys()
     selector = fields["FEEDBACK_OPTION"]
     assert selector.default == "DISABLED"
@@ -228,6 +409,17 @@ def test_local_learning_follows_the_package_cluster_route(package):
     )
     assert selector.flag == "--feedback-option"
     assert axes["FEEDBACK_OPTION"].values == selector.choices
+    update = fields["UPDATE_OPTION"]
+    assert update.flag == "--update-option"
+    assert update.default is None
+    assert update.choices == axes["UPDATE_OPTION"].values == ("BATCH", "PER_VISIT")
+    assert {rule.key: rule.values for rule in update.applicable_when} == {
+        "FEEDBACK_OPTION": selector.choices[1:]
+    }
+    for key in OPTIMIZER_FIELDS:
+        assert {rule.key: rule.values for rule in fields[key].applicable_when} == {
+            "UPDATE_OPTION": ("PER_VISIT",)
+        }
     tensor = family in {"linears", "experts", "parametric"}
     dependencies = {rule.key for rule in selector.applicable_when}
     assert dependencies == (
@@ -254,9 +446,23 @@ def test_local_learning_follows_the_package_cluster_route(package):
     assert isinstance(learning.exit, WeightedReadinessVoteConfig)
     assert learning.feedback.feedback_option.name == "ALL"
     assert learning.feedback.memory is not None
+    assert learning.update_option.name == "BATCH"
+    assert learning.optimizer_config is None
     assert learning.feedback.synthetic is not None
     assert learning.feedback.projections.trunk.input_dim == config.hidden_dim
     assert learning.feedback.projections.memory_readout.bias_flag is False
+    settings.update(UPDATE_OPTION="PER_VISIT", **OPTIMIZER_FIELDS)
+    restored = spec.parse_overrides(spec.serialize_overrides(settings))
+    stages = package.build_configuration(config_overrides=restored).experiment_config
+    cluster = stages.model_config.cluster_config if tensor else stages.encoder_config
+    learning = cluster.learning_config
+    assert learning.update_option.name == "PER_VISIT"
+    optimizer = learning.optimizer_config
+    assert optimizer.optimizer_option.name == "ADAMW"
+    assert optimizer.learning_rate == 0.0007
+    assert optimizer.weight_decay == optimizer.gradient_clip_val == 0.0
+    assert optimizer.warmup_steps == 5
+    assert optimizer.decay_rate == 0.95
 
 
 @pytest.mark.parametrize(

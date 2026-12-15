@@ -5,6 +5,7 @@ from torch import Tensor, nn
 from emperor.layers import LayerState
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._feedback.projections import FeedbackProjections
+from emperor.neuron._feedback.rows import FeedbackRows
 from emperor.nn import ForwardSchedule
 
 
@@ -14,6 +15,7 @@ class FeedbackOutput:
     memory: Tensor | None
     synthetic: Tensor | None
     auxiliary: Tensor | None
+    empty_response: bool = False
 
 
 class NeuronFeedback(nn.Module):
@@ -35,8 +37,9 @@ class NeuronFeedback(nn.Module):
             h, valid, self.width, memory_input, memory_valid
         )
         heads = self.projections
+        rows = FeedbackRows(valid)
         with ForwardSchedule.once_per_recurrent_run():
-            reconstruction, synthetic, feature_loss = heads.project_response(h, valid)
+            reconstruction, synthetic, feature_loss = heads.project_response(h, rows)
             memory = heads.compare_memory(memory_input, memory_valid, valid)
         return FeedbackOutput(
             reconstruction=reconstruction.hidden
@@ -50,4 +53,6 @@ class NeuronFeedback(nn.Module):
                 memory.loss if memory is not None else None,
                 synthetic.loss if synthetic is not None else None,
             ),
+            empty_response=(reconstruction is not None or synthetic is not None)
+            and not rows.positions.numel(),
         )

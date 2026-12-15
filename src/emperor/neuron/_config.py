@@ -1,7 +1,7 @@
 import hashlib
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
@@ -11,10 +11,12 @@ from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
     NeuronSequenceRoutingOptions,
+    NeuronUpdateOptions,
     TerminalConnectionShapeOptions,
     TerminalRangeOptions,
     TerminalRoutingTreeDepthOptions,
 )
+from emperor.neuron._update.config import VisitOptimizerConfig
 from emperor.sampler import SamplerConfig
 
 if TYPE_CHECKING:
@@ -136,9 +138,16 @@ class NeuronConfig(ConfigBase):
 class LocalSequenceLearningConfig:
     feedback: NeuronFeedbackConfig
     exit: ExitConfig
+    # The original repr is part of the BATCH checkpoint identity.
+    update_option: NeuronUpdateOptions = field(
+        default=NeuronUpdateOptions.BATCH, repr=False
+    )
+    optimizer_config: VisitOptimizerConfig | None = field(default=None, repr=False)
 
     def validate(self, width: int, max_steps: int) -> None:
-        self.__validate_components(self.feedback, self.exit)
+        self.__validate_components(
+            self.feedback, self.exit, self.update_option, self.optimizer_config
+        )
         self.exit.validate(max_steps)
         self.feedback.validate(width)
         if (
@@ -148,11 +157,21 @@ class LocalSequenceLearningConfig:
             raise ValueError("Local readiness voting requires reconstruction feedback.")
 
     @staticmethod
-    def __validate_components(feedback: object, policy: object) -> None:
+    def __validate_components(
+        feedback: object, policy: object, update: object, optimizer: object
+    ) -> None:
         if not isinstance(feedback, NeuronFeedbackConfig):
             raise TypeError("feedback must be a NeuronFeedbackConfig.")
         if not isinstance(policy, ExitConfig):
             raise TypeError("exit must be a concrete ExitConfig.")
+        if not isinstance(update, NeuronUpdateOptions):
+            raise TypeError("update_option requires a NeuronUpdateOptions value.")
+        if optimizer is not None:
+            if update is not NeuronUpdateOptions.PER_VISIT:
+                raise ValueError("optimizer_config requires PER_VISIT.")
+            if not isinstance(optimizer, VisitOptimizerConfig):
+                raise TypeError("optimizer_config requires a VisitOptimizerConfig.")
+            optimizer.validate()
 
 
 @dataclass
@@ -279,7 +298,7 @@ class NeuronClusterConfig(ConfigBase):
         if self.learning_config is None:
             raise ValueError("A local learning identity requires learning_config.")
         assert self.neuron_config is not None
-        contract = (
+        contract: tuple[object, ...] = (
             "restored-local-v1",
             self.learning_config,
             self.neuron_config.terminal_config,
@@ -288,6 +307,11 @@ class NeuronClusterConfig(ConfigBase):
             self.sequence_routing_mode,
             self.sequence_preserve_positions,
         )
+        if self.learning_config.update_option is NeuronUpdateOptions.PER_VISIT:
+            contract += (
+                self.learning_config.update_option,
+                self.learning_config.optimizer_config or VisitOptimizerConfig(),
+            )
         stable = re.sub(r" at 0x[0-9a-fA-F]+>", ">", repr(contract))
         return hashlib.sha256(stable.encode()).hexdigest()
 

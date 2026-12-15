@@ -371,9 +371,10 @@ class RuntimeDefaultsSpec:
     @staticmethod
     def is_feedback_key(key: str) -> bool:
         normalized = normalize_key(key)
-        return normalized == "feedback_option" or normalized.startswith(
-            "local_learning_"
-        )
+        return normalized in {
+            "feedback_option",
+            "update_option",
+        } or normalized.startswith("local_learning_")
 
     def _resolved_overrides(
         self, overrides: Mapping[str, Any], *, ignore_unknown: bool = False
