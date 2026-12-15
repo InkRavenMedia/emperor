@@ -12,6 +12,7 @@ class NeuronClusterTraceStep:
     chosen_branch_indices: Tensor
     halt_mask: Tensor
     active_mask: Tensor
+    exit_branch_indices: Tensor | None = None
 
     @classmethod
     def capture(
@@ -50,3 +51,5 @@ class NeuronClusterTrace:
     steps: list[NeuronClusterTraceStep] = field(
         default_factory=list[NeuronClusterTraceStep]
     )
+    exit_coordinates: Tensor | None = None
+    exit_rounds: Tensor | None = None

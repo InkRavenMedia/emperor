@@ -1,10 +1,14 @@
+import hashlib
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
 from emperor.halting import HaltingConfig
 from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
+from emperor.neuron._exit import ExitConfig
+from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
     NeuronSequenceRoutingOptions,
     TerminalConnectionShapeOptions,
@@ -128,6 +132,24 @@ class NeuronConfig(ConfigBase):
         return Neuron
 
 
+@dataclass(frozen=True)
+class LocalSequenceLearningConfig:
+    feedback: NeuronFeedbackConfig
+    exit: ExitConfig
+
+    def validate(self, width: int, max_steps: int) -> None:
+        self.__validate_components(self.feedback, self.exit)
+        self.exit.validate(max_steps)
+        self.feedback.validate(width)
+
+    @staticmethod
+    def __validate_components(feedback: object, policy: object) -> None:
+        if not isinstance(feedback, NeuronFeedbackConfig):
+            raise TypeError("feedback must be a NeuronFeedbackConfig.")
+        if not isinstance(policy, ExitConfig):
+            raise TypeError("exit must be a concrete ExitConfig.")
+
+
 @dataclass
 class NeuronClusterConfig(ConfigBase):
     x_axis_total_neurons: int | None = optional_field(
@@ -244,6 +266,25 @@ class NeuronClusterConfig(ConfigBase):
         "settle at full Nucleus processing depth. Requires growth_threshold. "
         "Defaults to False."
     )
+    learning_config: LocalSequenceLearningConfig | None = optional_field(
+        "Local feedback and single-producer exit for learned encoder routes."
+    )
+
+    def learning_identity(self) -> str:
+        if self.learning_config is None:
+            raise ValueError("A local learning identity requires learning_config.")
+        assert self.neuron_config is not None
+        contract = (
+            "restored-local-v1",
+            self.learning_config,
+            self.neuron_config.terminal_config,
+            self.entry_sampler_config,
+            self.max_steps,
+            self.sequence_routing_mode,
+            self.sequence_preserve_positions,
+        )
+        stable = re.sub(r" at 0x[0-9a-fA-F]+>", ">", repr(contract))
+        return hashlib.sha256(stable.encode()).hexdigest()
 
     def sequential_backbone_config(self) -> ConfigBase:
         """Expose the stack executed in order, without routing between tokens."""

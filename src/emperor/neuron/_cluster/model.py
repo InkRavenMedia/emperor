@@ -163,6 +163,11 @@ class NeuronCluster(Module):
         return ((maximum_value - initial_value) // 2) + 1
 
     def __initialize_buffers(self) -> None:
+        if self.cfg.learning_config is not None:
+            identity = bytes.fromhex(self.cfg.learning_identity())
+            self.register_buffer(
+                "learning_identity", torch.tensor(list(identity), dtype=torch.uint8)
+            )
         self.register_buffer(
             "entry_coordinates",
             self.__initialize_entry_coordinates(),
@@ -270,6 +275,10 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = cast(Neuron, neuron_config.build())
+        if self.cfg.learning_config is not None:
+            initialized_neuron.initialize_learning(
+                self.cfg.learning_config, self.input_dim
+            )
         if self.growth_local_maturity_flag:
             initialized_neuron.register_buffer(
                 "routed_training_calls", initialized_neuron.batch_counter.new_zeros(())
@@ -370,7 +379,7 @@ class NeuronCluster(Module):
             output, loss, tensor_trace = self.__route_tensor(
                 input, return_trace, context
             )
-            if self.training:
+            if self.training and (self.cfg.learning_config is None or input.numel()):
                 self.__finish_training_forward(baseline, context)
             if return_trace:
                 assert tensor_trace is not None
@@ -379,7 +388,7 @@ class NeuronCluster(Module):
 
         routing = SequenceRouting(self, self.__routing, self.__topology)
         result, steps = routing.run(input, return_trace, context)
-        if self.training:
+        if self.training and (self.cfg.learning_config is None or input.hidden.size(0)):
             self.__finish_training_forward(baseline, context)
         if return_trace:
             return result, routing.trace(input.hidden.shape, steps)
@@ -394,8 +403,12 @@ class NeuronCluster(Module):
                 )
             self.VALIDATOR.validate_forward_input(input)
             self.__validate_feature_dimension(input)
+            if self.cfg.learning_config is not None and self.training:
+                self.VALIDATOR.validate_local_training(input)
             return
         self.VALIDATOR.validate_sequence_state("NeuronCluster input", input)
+        if self.cfg.learning_config is not None and self.training:
+            self.VALIDATOR.validate_local_training(input)
         if self.sequence_routing_mode is None:
             raise ValueError(
                 "A sequence routing mode is required for transformer states."
@@ -408,12 +421,18 @@ class NeuronCluster(Module):
         forward_context: NeuronClusterForwardContext,
     ) -> tuple[Tensor, Tensor, NeuronClusterTrace | None]:
         flattened_input = input.reshape(-1, input.shape[-1])
-        routed_output, auxiliary_loss, trace = self.__routing.propagate(
-            flattened_input,
-            tuple(input.shape),
-            return_trace,
-            forward_context,
-        )
+        if self.cfg.learning_config is None:
+            routed_output, auxiliary_loss, trace = self.__routing.propagate(
+                flattened_input,
+                tuple(input.shape),
+                return_trace,
+                forward_context,
+            )
+        else:
+            routing = SequenceRouting(self, self.__routing, self.__topology)
+            routed_output, auxiliary_loss, trace = routing.local_tensor(
+                flattened_input, tuple(input.shape), return_trace, forward_context
+            )
         if forward_context.processing_loss is not None:
             auxiliary_loss = auxiliary_loss + forward_context.processing_loss
         auxiliary_loss = forward_context.add_routing_loss(auxiliary_loss)

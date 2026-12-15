@@ -31,6 +31,16 @@ class CheckpointPlanner:
     def prepare(
         self, state: Mapping[str, Tensor], prefix: str
     ) -> CheckpointPlan | None:
+        incoming = state.get(prefix + "learning_identity")
+        expected_policy = getattr(self.__owner, "learning_identity", None)
+        if (incoming is None) != (expected_policy is None) or (
+            incoming is not None
+            and expected_policy is not None
+            and not torch.equal(incoming.cpu(), expected_policy.cpu())
+        ):
+            raise RuntimeError(
+                "Checkpoint does not match the cluster local learning policy."
+            )
         cluster = f"{prefix}cluster."
         names = self.__incoming_neuron_names(state, cluster)
         if not names:
