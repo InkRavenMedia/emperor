@@ -8,18 +8,28 @@ from torch import Tensor
 
 from emperor.halting import (
     AdaptiveComputationTimeState,
+    ContinuousStabilityConfig,
     HaltingBase,
     HaltingHiddenStateModeOptions,
     HaltingStateBase,
+    PredictionConfig,
     SoftHaltingState,
     StickBreakingState,
+    StoppingSession,
 )
 from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 
 
 class SequenceHalting:
-    def __init__(self, model: HaltingBase[HaltingStateBase] | None) -> None:
+    def __init__(
+        self,
+        model: HaltingBase[HaltingStateBase] | None,
+        stopping: PredictionConfig | ContinuousStabilityConfig | None = None,
+        training: bool = False,
+    ) -> None:
+        self.session = StoppingSession.create(stopping, training)
+        self.stopped: Tensor | None = None
         self.model = model
         self.state: HaltingStateBase | None = None
         self.accumulated: Tensor | None = None
@@ -40,6 +50,11 @@ class SequenceHalting:
     def update(
         self, tokens: SequenceTokens, active: Tensor, *, final_step: bool = False
     ) -> SequenceTokens:
+        if self.session is not None:
+            if final_step and not self.session.needs_final:
+                return tokens
+            self.stopped = self.session.update(tokens.hidden, active, tokens.padding)
+            return tokens
         if self.model is None or not active.any():
             return tokens
         summary = tokens.summary()
@@ -112,6 +127,8 @@ class SequenceHalting:
         return tokens
 
     def halt_mask(self, tokens: SequenceTokens) -> Tensor:
+        if self.stopped is not None:
+            return self.stopped
         return NeuronHaltingLifecycle.halt_mask_tensor(
             self.state, tokens.hidden.size(0), tokens.hidden.device
         )

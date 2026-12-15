@@ -323,6 +323,15 @@ class ModelPackage:
             )
         overrides: Mapping[str, Any] = kwargs.get("config_overrides") or {}
         self._validate_halting_overrides(overrides)
+        stopping = overrides.get("cluster_stopping_option")
+        if stopping is not None:
+            required = stopping.required_task
+            if (task or self.default_experiment_task) is not required or (
+                task is None and issubclass(selected_dataset, MixedImageClassification)
+            ):
+                raise ValueError(
+                    f"{stopping.name} requires the {required.command_name} task."
+                )
         task_fields: tuple[str, ...] = ()
         if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
             kwargs["experiment_task"] = task
@@ -371,6 +380,8 @@ class ModelPackage:
         preset_name: str,
         dataset: type,
         overrides: Mapping[str, Any],
+        *,
+        experiment_task: str | None = None,
     ) -> None:
         """Check the package's input representation before admitting a Run."""
         validate = self.presets.dataset_validator
@@ -379,8 +390,10 @@ class ModelPackage:
         routing = any(
             key.lower().startswith(
                 (
+                    "cluster_nucleus_acceleration_threshold",
                     "cluster_halting_option",
                     "cluster_halting_model_",
+                    "cluster_stopping_",
                     "cluster_entry_top_k",
                     "cluster_entry_router_model_config",
                     "cluster_terminal_router_model_config",
@@ -406,6 +419,9 @@ class ModelPackage:
                 self.resolve_preset(preset_name),
                 dataset,
                 config_overrides=parsed,
+                experiment_task=experiment_task
+                if parsed.get("cluster_stopping_option") is not None
+                else None,
             )
         elif local:
             self.bind_runtime_defaults(

@@ -73,6 +73,7 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
 
     def forward(self, state: LayerState) -> LayerState:
         self.VALIDATOR.validate_state(state, self.input_dim)
+        self.validate_stopping_input(state)
         self.VALIDATOR.validate_initial_buffers(
             state.hidden,
             answer_initial=self.answer_initial,

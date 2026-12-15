@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, cast
 import torch
 from torch import Tensor
 
+from emperor.halting import StoppingSession
 from emperor.layers import LayerState, RecurrentRuntimeStateGuard
 from emperor.neuron._cluster.routing.beam import BeamRoutingDelegate
+from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._cluster.routing.state import (
     CollectedRoutes,
     IndexRows,
@@ -63,6 +65,9 @@ class ClusterRoutingDelegate:
         if self.__owner.beam_width > 1:
             return self.__beam_routes.propagate(input, forward_context)
 
+        forward_context.stopping = StoppingSession.create(
+            self.__owner.cfg.stopping_config, self.__owner.training
+        )
         route_state = self.__run_entry_routes(
             input,
             input_shape,
@@ -128,6 +133,9 @@ class ClusterRoutingDelegate:
         continuation_hidden = torch.where(
             active_mask.unsqueeze(-1), continuation_hidden, weighted_candidate
         )
+        active_mask, final_mask, stopped = NeuronHaltingLifecycle.stop_tensor_routes(
+            forward_context.stopping, continuation_hidden, active_mask, final_mask
+        )
         route_trace = self.__create_entry_trace(
             input,
             input_shape,
@@ -139,6 +147,7 @@ class ClusterRoutingDelegate:
             chosen_branch_indices,
             halting_state,
             active_mask,
+            stopped,
         )
 
         return NeuronClusterRouteState(
@@ -368,6 +377,7 @@ class ClusterRoutingDelegate:
         chosen_branch_indices: Tensor,
         halting_state: HaltingStateBase | None,
         active_mask: Tensor,
+        stopped: Tensor | None,
     ) -> NeuronClusterTrace | None:
         if not return_trace:
             return None
@@ -386,7 +396,9 @@ class ClusterRoutingDelegate:
                 chosen_branch_indices
             ),
             entry_halt_mask=self.__state.detach_trace_tensor(
-                self.__state.halt_mask_tensor(
+                stopped
+                if stopped is not None
+                else self.__state.halt_mask_tensor(
                     halting_state, input.shape[0], input.device
                 )
             ),
@@ -556,6 +568,15 @@ class ClusterRoutingDelegate:
             continuation_hidden,
             next_state.hidden,
         )
+        next_state.active_mask, next_state.final_mask, stopped = (
+            NeuronHaltingLifecycle.stop_tensor_routes(
+                forward_context.stopping,
+                next_state.hidden,
+                next_state.active_mask,
+                next_state.final_mask,
+                final_step=route_state.final_hop,
+            )
+        )
         self.__append_route_trace(
             route_state,
             next_state,
@@ -564,6 +585,7 @@ class ClusterRoutingDelegate:
             valid_target_mask,
             escape_mask,
             chosen_branch_indices,
+            stopped,
         )
         next_state.trace = route_state.trace
 
@@ -634,6 +656,7 @@ class ClusterRoutingDelegate:
         valid_target_mask: Tensor,
         escape_mask: Tensor,
         chosen_branch_indices: Tensor,
+        stopped: Tensor | None,
     ) -> None:
         if route_state.trace is None:
             return
@@ -647,7 +670,9 @@ class ClusterRoutingDelegate:
                     chosen_branch_indices
                 ),
                 halt_mask=self.__state.detach_trace_tensor(
-                    self.__state.halt_mask_tensor(
+                    stopped
+                    if stopped is not None
+                    else self.__state.halt_mask_tensor(
                         next_state.halting_state,
                         route_state.hidden.shape[0],
                         route_state.hidden.device,

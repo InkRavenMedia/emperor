@@ -192,6 +192,9 @@ class NeuronDetails:
                 details["terminalTopK"] = getattr(sampler, "top_k", None)
                 entry = getattr(module, "entry_sampler_config", None)
                 details["entryTopK"] = getattr(entry, "top_k", None)
+            stopping = getattr(getattr(module, "cfg", None), "stopping_config", None)
+            if stopping is not None:
+                details["stopping"] = type(stopping).__name__.removesuffix("Config")
             learning = getattr(getattr(module, "cfg", None), "learning_config", None)
             update = getattr(learning, "update_option", None)
             if isinstance(update, Enum):

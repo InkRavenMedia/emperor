@@ -174,7 +174,9 @@ def _details_suffix(details: Mapping[str, Any]) -> str:
     pieces: list[str] = []
     if "gate" in details:
         pieces.append(f"gate={'enabled' if details['gate'] else 'off'}")
-    if "halting" in details:
+    if "stopping" in details:
+        pieces.append(f"stopping={details['stopping']}")
+    elif "halting" in details:
         pieces.append(f"halting={'enabled' if details['halting'] else 'off'}")
     if "dims" in details:
         pieces.append(str(details["dims"]).replace(" -> ", "->"))
@@ -375,9 +377,7 @@ def _parse_args(
         action="append",
         choices=[package.preset_name(preset) for preset in package.preset_type],
     )
-    parser.add_argument(
-        "--datasets", metavar="DATASET", action="append"
-    )
+    parser.add_argument("--datasets", metavar="DATASET", action="append")
     parser.add_argument(
         "--experiment-task",
         choices=[package.task_name(task) for task in package.metadata.experiment_tasks],

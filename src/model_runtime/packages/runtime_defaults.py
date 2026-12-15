@@ -383,6 +383,8 @@ class RuntimeDefaultsSpec:
             cls.is_feedback_key(key)
             or normalized.startswith(
                 (
+                    "cluster_stopping_",
+                    "cluster_nucleus_acceleration_threshold",
                     "cluster_halting_model_",
                 )
             )

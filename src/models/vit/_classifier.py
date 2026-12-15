@@ -6,6 +6,7 @@ from torch import Tensor
 
 from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
+from emperor.halting import TaskReadout
 from emperor.layers import (
     Layer,
     LayerConfig,
@@ -96,8 +97,13 @@ class VisionClassifier(ImageTokenBackbone, ClassifierExperiment):
         logits = self.output(features[:, 0, :])
         return logits, LayerState.module_loss(self.output)
 
+    def _predict(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        features = self.encoder_layer_norm.before_model(LayerState(hidden=hidden))
+        return self._classify_tokens(features.hidden)[0]
+
     def _classify_image(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        encoded = super().forward(images.to(self.device))
+        with TaskReadout.bind(self._predict):
+            encoded = super().forward(images.to(self.device))
         logits, head_loss = self._classify_tokens(encoded.hidden)
         loss = LayerState.sum_losses(encoded.loss, head_loss)
         if loss is None:

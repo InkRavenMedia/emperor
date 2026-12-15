@@ -16,6 +16,54 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH": (
         "Positive number of layers in each adaptive gate weight generator."
     ),
+    "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD": (
+        "Requires a recurrent Nucleus without weighted halting. During evaluation, stop "
+        "after two consecutive second differences below this positive L2 threshold "
+        "at every valid position. Leave blank to disable."
+    ),
+    "CLUSTER_STOPPING_OPTION": (
+        "During evaluation, check the current task output after each routing round. "
+        "Leave blank for the original exit rule. Training keeps its original round limit."
+    ),
+    "CLUSTER_STOPPING_MIN_STEPS": (
+        "First round eligible for stopping. The entry visit counts as round one."
+    ),
+    "CLUSTER_STOPPING_ENTROPY_THRESHOLD": (
+        "Maximum entropy in nats, exclusive. Low entropy indicates a confident prediction."
+    ),
+    "CLUSTER_STOPPING_INITIAL_THRESHOLD": (
+        "Initial confidence reference for CATE, between zero and one."
+    ),
+    "CLUSTER_STOPPING_AGREEMENT_STEPS": (
+        "Consecutive predictions of the same class needed for full discount. At least two."
+    ),
+    "CLUSTER_STOPPING_DISCOUNT": (
+        "Threshold multiplier after full agreement, between zero and one."
+    ),
+    "CLUSTER_STOPPING_SMOOTHING": (
+        "Weight of current confidence in the moving reference, between zero and one."
+    ),
+    "CLUSTER_STOPPING_SCALE": (
+        "Divide classification logits by this positive scale before taking softmax. Select using held-out data."
+    ),
+    "CLUSTER_STOPPING_THRESHOLD": (
+        "Exit when the largest scaled class probability strictly exceeds this threshold in [0,1]. Select using held-out data."
+    ),
+    "CLUSTER_STOPPING_CONFIDENCE_THRESHOLD": (
+        "Minimum top class probability of the current answer."
+    ),
+    "CLUSTER_STOPPING_JS_THRESHOLD": (
+        "Maximum mean Jensen–Shannon divergence between adjacent predictions in the window."
+    ),
+    "CLUSTER_STOPPING_WINDOW": (
+        "Number of successive answers to compare, at least two."
+    ),
+    "CLUSTER_STOPPING_DISTANCE_THRESHOLD": (
+        "During masked-image pretraining evaluation, stop when the mean squared change in aligned reconstructed patches falls below this positive threshold."
+    ),
+    "CLUSTER_STOPPING_KL_THRESHOLD": (
+        "Maximum divergence in nats, exclusive. Confidence stability compares current to previous from round two. Raven compares previous to current, starting with a uniform prior."
+    ),
     "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": (
         "Sets the projection as JSON, for example AdaptiveLinearLayerConfig "
         "with input-dependent weights and biases. Individual stack fields "

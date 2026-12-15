@@ -6,6 +6,7 @@ from torch import Tensor, nn
 from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
 from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
+from emperor.halting import TaskReadout
 from emperor.layers import Layer, LayerState, RecurrentLayerConfig
 from emperor.nn import Module
 
@@ -94,8 +95,14 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
             output_dim=config.output_dim,
         )
 
+    def _predict(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        if self.single_token_sequence and hidden.ndim == 3:
+            hidden = hidden.squeeze(1)
+        return Layer.run_model_from_hidden(self.output_model, hidden).hidden
+
     def forward(self, X: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        features = super().forward(X.to(self.device))
+        with TaskReadout.bind(self._predict):
+            features = super().forward(X.to(self.device))
         output_state = Layer.run_model_from_hidden(self.output_model, features.hidden)
         loss = LayerState.sum_losses(features.loss, output_state.loss)
         if loss is None:

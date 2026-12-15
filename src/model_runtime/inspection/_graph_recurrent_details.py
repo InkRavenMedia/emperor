@@ -167,4 +167,7 @@ class RecurrentDetails:
             schedule_snapshot,
             controllers,
         )
+        stopping = getattr(module, "stopping_config", None)
+        if stopping is not None:
+            details["stopping"] = type(stopping).__name__.removesuffix("Config")
         details["recurrent"] = recurrent
