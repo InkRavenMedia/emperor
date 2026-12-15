@@ -10,6 +10,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.memory import DynamicMemoryConfig
+from models._halting import build_weighted_halting
 from models._recurrent_block import RecurrentSchedule, build_recurrent_block
 from models.linears.linear._residual import build_residual_config
 from models.linears.linear.runtime_options import (
@@ -93,7 +94,8 @@ class ControlConfigFactory:
         if not options.enabled:
             return None
         halting_gate_config = self.__controller_stack(options)
-        halting_config = selection.implementation(
+        halting_config = build_weighted_halting(
+            selection.implementation,
             threshold=options.threshold,
             min_steps=1,
             ponder_cost_weight=1.0,

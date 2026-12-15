@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from emperor.layers._composition.recurrent.base import RecurrentCompositionAbstract
@@ -71,6 +72,11 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
 
     def __run_recurrence_with_step_limit(self, state: LayerState) -> LayerState:
         recurrent_state = self.step.initialize_recurrent_state(state)
+        if self.has_halting:
+            recurrent_state = replace(
+                recurrent_state,
+                transition_limit=self.recurrent_iteration_schedule.active_transition_count,
+            )
         while recurrent_state.has_active_step(
             self.recurrent_iteration_schedule.active_transition_count
         ):

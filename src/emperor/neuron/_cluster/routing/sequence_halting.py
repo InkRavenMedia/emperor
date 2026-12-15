@@ -7,6 +7,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from emperor.halting import (
+    AdaptiveComputationTimeState,
     HaltingBase,
     HaltingHiddenStateModeOptions,
     HaltingStateBase,
@@ -36,25 +37,33 @@ class SequenceHalting:
             self._soft_raw = self._soft_raw.index_select(0, parents)
             self._soft_output = self._soft_output.index_select(0, parents)
 
-    def update(self, tokens: SequenceTokens, active: Tensor) -> SequenceTokens:
+    def update(
+        self, tokens: SequenceTokens, active: Tensor, *, final_step: bool = False
+    ) -> SequenceTokens:
         if self.model is None or not active.any():
             return tokens
         summary = tokens.summary()
         previous = self.state
         self.state, _ = NeuronHaltingLifecycle.update(
-            self.model, previous, summary, summary, active
+            self.model, previous, summary, summary, active, final_step=final_step
         )
         if isinstance(self.state, SoftHaltingState):
             return self._update_soft(tokens, self.state, active)
-        assert isinstance(self.state, StickBreakingState)
+        assert isinstance(
+            self.state, (StickBreakingState, AdaptiveComputationTimeState)
+        )
         prior_mass = (
             previous.accumulated_halt_probabilities
-            if isinstance(previous, StickBreakingState)
+            if isinstance(previous, (StickBreakingState, AdaptiveComputationTimeState))
             else 0
         )
         mass = (self.state.accumulated_halt_probabilities - prior_mass).masked_fill(
             ~active, 0
         )
+        accumulating = active
+        if isinstance(self.state, AdaptiveComputationTimeState):
+            mass = mass.to(tokens.hidden.dtype)
+            accumulating = active & (self.state.accumulated_halt_probabilities > 0)
         weighted = tokens.hidden * mass[:, None, None]
         if self.accumulated is not None:
             weighted = weighted + F.pad(
@@ -62,7 +71,7 @@ class SequenceHalting:
             )
         self.accumulated = weighted
         if self.model.hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:
-            hidden = weighted.where(active[:, None, None], tokens.hidden)
+            hidden = weighted.where(accumulating[:, None, None], tokens.hidden)
             return replace(tokens, hidden=hidden)
         return tokens
 
@@ -124,11 +133,16 @@ class SequenceHalting:
             assert self._soft_output is not None
             hidden = tokens.hidden.where(escaped[:, None, None], self._soft_output)
             return replace(tokens, hidden=hidden), ponder
-        assert isinstance(self.state, StickBreakingState)
+        assert isinstance(
+            self.state, (StickBreakingState, AdaptiveComputationTimeState)
+        )
+        assert self.state.halt_mask is not None
         remaining = (1 - self.state.accumulated_halt_probabilities).masked_fill(
             self.state.halt_mask, 0
         )
         assert self.accumulated is not None
+        if isinstance(self.state, AdaptiveComputationTimeState):
+            remaining = remaining.to(raw.hidden.dtype)
         hidden = self.accumulated + remaining[:, None, None] * raw.hidden
         hidden = tokens.hidden.where(escaped[:, None, None], hidden)
         return replace(tokens, hidden=hidden), ponder

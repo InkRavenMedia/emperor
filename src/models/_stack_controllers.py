@@ -15,6 +15,7 @@ from emperor.memory import (
     DynamicMemoryConfig,
     MemoryPositionOptions,
 )
+from models._halting import build_weighted_halting
 
 
 class _Width(Protocol):
@@ -229,7 +230,8 @@ class HaltingConfigFactory(Generic[_SourceT, _HaltingStackT]):
         defaults = self.__stack_defaults()
         options = self.stacks.resolve(layer.halting_stack_source, defaults)
         gate_config = self.__build_gate(options)
-        return layer.halting_option(
+        return build_weighted_halting(
+            layer.halting_option,
             threshold=layer.halting_threshold,
             min_steps=1,
             ponder_cost_weight=1.0,
@@ -251,7 +253,8 @@ class HaltingConfigFactory(Generic[_SourceT, _HaltingStackT]):
             recurrent.recurrent_halting_stack_source, defaults
         )
         gate_config = self.__build_gate(options)
-        return recurrent.recurrent_halting_option(
+        return build_weighted_halting(
+            recurrent.recurrent_halting_option,
             threshold=recurrent.recurrent_halting_threshold,
             min_steps=self._minimum_recurrent_steps(),
             ponder_cost_weight=self._recurrent_ponder_cost_weight(),

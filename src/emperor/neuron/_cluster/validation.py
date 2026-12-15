@@ -216,10 +216,15 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                     "Sequential routing requires fixed membership and completes every neuron visit; use learned routing for growth, pruning or cluster halting."
                 )
         elif cfg.halting_config is not None:
-            from emperor.halting import SoftHaltingConfig, StickBreakingConfig
+            from emperor.halting import (
+                AdaptiveComputationTimeConfig,
+                SoftHaltingConfig,
+                StickBreakingConfig,
+            )
 
             if not isinstance(
-                cfg.halting_config, (StickBreakingConfig, SoftHaltingConfig)
+                cfg.halting_config,
+                (StickBreakingConfig, SoftHaltingConfig, AdaptiveComputationTimeConfig),
             ):
                 raise ValueError(
                     "Whole-sequence outer halting requires stick-breaking or soft halting."
@@ -374,7 +379,9 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
         halting_model_type = cls.__resolve_halting_model_type(halting_config)
         cls.__validate_halting_lifecycle(halting_config, halting_model_type)
-        cls.__validate_halting_owner_steps(halting_config, halting_model_type)
+        cls.__validate_halting_owner_steps(
+            halting_config, halting_model_type, getattr(cfg, "max_steps", None)
+        )
         cls.__validate_halting_input_dimension(cfg, halting_config)
         assert (
             cfg.neuron_config is not None
@@ -430,6 +437,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     def __validate_halting_owner_steps(
         halting_config: "HaltingConfig",
         halting_model_type: type,
+        max_steps: int | None,
     ) -> None:
         validator = getattr(halting_model_type, "VALIDATOR", None)
         validate_owner_step_contract = getattr(
@@ -440,7 +448,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         if callable(validate_owner_step_contract):
             validate_owner_step_contract(
                 halting_config,
-                owner_step_limit=None,
+                owner_step_limit=max_steps + 1
+                if max_steps is not None
+                and getattr(halting_model_type, "supports_forced_remainder", False)
+                else None,
                 owner_name="NeuronClusterConfig",
             )
 

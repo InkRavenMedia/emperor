@@ -23,6 +23,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from models import _controller_stack
+from models._halting import build_weighted_halting
 
 _Model = TypeVar("_Model", bound=ConfigBase)
 _Source = TypeVar("_Source")
@@ -165,7 +166,8 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
         halting_gate_config = self.__controller_stack(
             source, stack_defaults, residual_stack_options, output_dim=2
         )
-        return implementation(
+        return build_weighted_halting(
+            implementation,
             threshold=threshold,
             min_steps=1,
             ponder_cost_weight=1.0,

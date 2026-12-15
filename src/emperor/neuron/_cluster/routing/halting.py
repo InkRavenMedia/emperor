@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING, Protocol, cast, get_args
 import torch
 from torch import Tensor
 
-from emperor.halting import HaltingHiddenStateModeOptions
+from emperor.halting import (
+    AdaptiveComputationTime,
+    AdaptiveComputationTimeState,
+    HaltingHiddenStateModeOptions,
+)
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase
@@ -31,6 +35,8 @@ class NeuronHaltingLifecycle:
         current_hidden: Tensor,
         weighted_candidate: Tensor,
         update_mask: Tensor,
+        *,
+        final_step: bool = False,
     ) -> "tuple[HaltingStateBase | None, Tensor]":
         if halting_model is None or not bool(update_mask.any().item()):
             return previous_state, weighted_candidate
@@ -41,10 +47,23 @@ class NeuronHaltingLifecycle:
             current_hidden,
         )
         prepared_previous_state = cls.__copy_previous_state(previous_state)
-        halting_state, continuation_hidden = halting_model.update_halting_state(
-            prepared_previous_state,
-            halting_input,
-        )
+        if isinstance(halting_model, AdaptiveComputationTime):
+            if prepared_previous_state is not None and not isinstance(
+                prepared_previous_state, AdaptiveComputationTimeState
+            ):
+                raise TypeError("Expected adaptive computation time state.")
+            act = cast(AdaptiveComputationTime, halting_model)
+            halting_state, continuation_hidden = act.update_halting_state(
+                prepared_previous_state,
+                halting_input,
+                valid=update_mask,
+                final_step=final_step,
+            )
+        else:
+            halting_state, continuation_hidden = halting_model.update_halting_state(
+                prepared_previous_state,
+                halting_input,
+            )
         has_native_continuation = hasattr(halting_state, "continuation_probability")
         if prepared_previous_state is not None:
             halting_state = cls.__merge_state_row_updates(

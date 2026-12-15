@@ -39,6 +39,7 @@ class NeuronClusterRouteState:
     loss: Tensor
     trace: NeuronClusterTrace | None = None
     beam_path_probabilities: Tensor | None = None
+    final_hop: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,8 @@ class RouteStateDelegate:
         current_hidden: Tensor,
         weighted_candidate: Tensor,
         update_mask: Tensor,
+        *,
+        final_step: bool = False,
     ) -> tuple[HaltingStateBase | None, Tensor]:
         return NeuronHaltingLifecycle.update(
             self.__owner.halting_model,
@@ -145,6 +148,7 @@ class RouteStateDelegate:
             current_hidden,
             weighted_candidate,
             update_mask,
+            final_step=final_step,
         )
 
     def maybe_finalize_cluster_halting(

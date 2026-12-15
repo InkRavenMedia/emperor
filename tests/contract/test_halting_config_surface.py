@@ -10,7 +10,7 @@ def _direct_and_recurrent(role: str) -> set[str]:
 def _expected_halting_options(catalog_key: str) -> set[str]:
     family, variant = catalog_key.split("/", 1)
     if family == "parametric":
-        return set()
+        return {"RECURRENT_HALTING_OPTION"}
     if family == "linears":
         return _direct_and_recurrent("")
     if family == "experts":
@@ -35,7 +35,11 @@ def _expected_halting_options(catalog_key: str) -> set[str]:
             expected |= _direct_and_recurrent("EXPERT_")
         return expected
     if family == "transformer":
-        expected = _direct_and_recurrent("ATTN_") | _direct_and_recurrent("FF_")
+        expected = (
+            _direct_and_recurrent("")
+            | _direct_and_recurrent("ATTN_")
+            | _direct_and_recurrent("FF_")
+        )
         for role in (
             "ENCODER_ATTN_",
             "ENCODER_FF_",
@@ -68,4 +72,7 @@ def test_every_package_advertises_its_complete_halting_strategy_surface() -> Non
             for key in package.runtime_defaults_spec.supported_keys
             if key.endswith("HALTING_OPTION")
         }
-        assert advertised == _expected_halting_options(package.catalog_key)
+        expected = _expected_halting_options(package.catalog_key)
+        if package.identity.model_type != "gpt":
+            expected.add("CLUSTER_HALTING_OPTION")
+        assert advertised == expected

@@ -23,6 +23,9 @@ EXPECTED_EXPORTS = (
     "HaltingMonitorCallback",
     "HaltingUsageTracker",
     "HaltingUsageTrackerManager",
+    "AdaptiveComputationTimeConfig",
+    "AdaptiveComputationTime",
+    "AdaptiveComputationTimeState",
 )
 
 EXPECTED_OWNERS = {
@@ -40,6 +43,9 @@ EXPECTED_OWNERS = {
     "HaltingMonitorCallback": "emperor.halting._monitoring.callback",
     "HaltingUsageTracker": "emperor.halting._monitoring.tracking",
     "HaltingUsageTrackerManager": "emperor.halting._monitoring.tracking",
+    "AdaptiveComputationTimeConfig": "emperor.halting._config",
+    "AdaptiveComputationTime": "emperor.halting._variants.adaptive_computation_time",
+    "AdaptiveComputationTimeState": "emperor.halting._variants.adaptive_computation_time",
 }
 
 
@@ -68,6 +74,7 @@ private_modules = (
     "emperor.halting._config",
     "emperor.halting._interface",
     "emperor.halting._base",
+    "emperor.halting._variants.adaptive_computation_time",
     "emperor.halting._variants",
     "emperor.halting._variants.soft",
     "emperor.halting._variants.stick_breaking",

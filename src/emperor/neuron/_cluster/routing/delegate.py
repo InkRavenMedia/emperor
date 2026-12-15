@@ -70,10 +70,11 @@ class ClusterRoutingDelegate:
             forward_context,
         )
 
-        for _ in range(self.__owner.max_steps):
+        for hop in range(1, self.__owner.max_steps + 1):
             route_mask = self.current_route_mask(route_state)
             if not bool(route_mask.any().item()):
                 break
+            route_state.final_hop = hop == self.__owner.max_steps
             route_state = self.__run_recurrent_route_step(
                 route_state,
                 route_mask,
@@ -547,6 +548,7 @@ class ClusterRoutingDelegate:
                 route_state.hidden,
                 weighted_candidate,
                 valid_target_mask.any(dim=1),
+                **({"final_step": True} if route_state.final_hop else {}),
             )
         )
         next_state.hidden = torch.where(

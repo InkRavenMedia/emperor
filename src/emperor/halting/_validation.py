@@ -1,7 +1,7 @@
 import math
 from numbers import Integral, Real
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from torch import Tensor
@@ -131,8 +131,8 @@ class StickBreakingValidator(_HaltingContractValidator):
     }
 
     @classmethod
-    def validate(cls, model: "HaltingBase") -> None:
-        cfg = model.cfg
+    def validate(cls, model: "HaltingBase[Any] | SimpleNamespace") -> None:
+        cfg = cast("HaltingConfig", model.cfg)
         cls._validate_required_fields(cfg)
         cls._validate_input_dim(cfg.input_dim)
         cls._validate_threshold(cfg.threshold)
@@ -141,6 +141,7 @@ class StickBreakingValidator(_HaltingContractValidator):
         cls._validate_dropout_probability(cfg.dropout_probability)
         cls._validate_hidden_state_mode(cfg.hidden_state_mode)
         cls._validate_halting_gate_config(cfg.halting_gate_config)
+        assert cfg.halting_gate_config is not None
         cls._validate_halting_gate_layer_config(cfg.halting_gate_config.layer_config)
 
     @classmethod
@@ -158,7 +159,7 @@ class StickBreakingValidator(_HaltingContractValidator):
                 )
 
     @staticmethod
-    def _validate_input_dim(input_dim: int) -> None:
+    def _validate_input_dim(input_dim: int | None) -> None:
         if isinstance(input_dim, bool) or not isinstance(input_dim, Integral):
             raise TypeError(
                 "input_dim must be a positive integer, "
@@ -168,7 +169,7 @@ class StickBreakingValidator(_HaltingContractValidator):
             raise ValueError(f"input_dim must be greater than 0, received {input_dim}")
 
     @staticmethod
-    def _validate_threshold(threshold: float) -> None:
+    def _validate_threshold(threshold: float | None) -> None:
         if isinstance(threshold, bool) or not isinstance(threshold, Real):
             raise TypeError(
                 f"threshold must be a number, received {type(threshold).__name__}"
@@ -265,7 +266,7 @@ class StickBreakingValidator(_HaltingContractValidator):
             )
 
     @staticmethod
-    def _is_gate_config_active(gate_config) -> bool:
+    def _is_gate_config_active(gate_config: object) -> bool:
         return gate_config is not None
 
     @staticmethod
@@ -309,8 +310,8 @@ class SoftHaltingValidator(StickBreakingValidator):
     }
 
     @classmethod
-    def validate(cls, model: "HaltingBase") -> None:
-        cfg = model.cfg
+    def validate(cls, model: "HaltingBase[Any] | SimpleNamespace") -> None:
+        cfg = cast("HaltingConfig", model.cfg)
         cls._validate_required_fields(cfg)
         cls._validate_input_dim(cfg.input_dim)
         cls._validate_threshold(cfg.threshold)
@@ -322,3 +323,29 @@ class SoftHaltingValidator(StickBreakingValidator):
             return
         cls._validate_halting_gate_config(cfg.halting_gate_config)
         cls._validate_halting_gate_layer_config(cfg.halting_gate_config.layer_config)
+
+
+class AdaptiveComputationTimeValidator(StickBreakingValidator):
+    @classmethod
+    def validate(cls, model: "HaltingBase[Any] | SimpleNamespace") -> None:
+        super().validate(model)
+        cfg = cast("HaltingConfig", model.cfg)
+        if cfg.ponder_cost_weight != 0:
+            raise ValueError("Adaptive computation time requires zero ponder cost.")
+        if cfg.dropout_probability:
+            raise ValueError("Use the configured gate stack for dropout.")
+
+    @classmethod
+    def _validate_halting_gate_config(
+        cls, halting_gate_config: "LayerStackConfig | None"
+    ) -> None:
+        if (
+            not isinstance(halting_gate_config, LayerStackConfig)
+            or halting_gate_config.output_dim != 1
+        ):
+            raise ValueError("Adaptive computation time requires a scalar gate stack.")
+        if (
+            halting_gate_config.shared_halting_config is not None
+            or cls._is_gate_config_active(halting_gate_config.shared_gate_config)
+        ):
+            raise ValueError("Nested halting and gates are unsupported.")

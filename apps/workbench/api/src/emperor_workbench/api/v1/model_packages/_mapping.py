@@ -111,6 +111,11 @@ def monitors_response(
 
 
 _CONFIG_LABELS = {
+    "CLUSTER_HALTING_OPTION": "Weighted halting",
+    "CLUSTER_HALTING_MODEL_OPTION": "Gate projection",
+    "CLUSTER_HALTING_MODEL_CONFIG": "Gate template",
+    "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH": "Generator width",
+    "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH": "Generator depth",
     "CLUSTER_ENTRY_TOP_K": "Entry top-k",
     "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG": "Entry projection (JSON)",
     "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": "Terminal projection (JSON)",
