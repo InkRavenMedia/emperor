@@ -258,9 +258,10 @@ class _InspectionPreflight:
             raise InspectionError("Neuron feedback requires a resolved hidden_dim.")
         projections = learning.feedback.projections
         heads = projections.readouts()
-        per_site = (
-            width + 1 if isinstance(learning.exit, WeightedReadinessVoteConfig) else 0
-        )
+        per_site = 0
+        if isinstance(learning.exit, WeightedReadinessVoteConfig):
+            gate = learning.exit.model_config
+            per_site = width + 1 if gate is None else self._gate_estimate(gate, width)
         for layer in (
             projections.trunk,
             heads.reconstruction,

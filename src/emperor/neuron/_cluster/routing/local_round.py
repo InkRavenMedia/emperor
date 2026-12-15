@@ -13,6 +13,8 @@ from .sequence_tokens import SequenceTokens
 from .sequence_visits import SequenceBranch
 
 if TYPE_CHECKING:
+    from emperor.layers import LayerStack
+    from emperor.linears import LinearAbstract
     from emperor.neuron._learning import LocalLearningPass
     from emperor.neuron._neuron.core import Neuron
 
@@ -104,7 +106,7 @@ class ReceiverVersion(nn.Module):
 
 @dataclass(frozen=True)
 class LocalBranch(SequenceBranch):
-    readiness: nn.Module | None
+    readiness: LinearAbstract | LayerStack | None
     relative_error: Tensor | None
 
 
