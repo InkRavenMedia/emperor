@@ -33,7 +33,9 @@ class JointImageClassifierConfig(ModelConfig):
         dataset: type[JointImageClassification] = JointImageClassification,
     ) -> JointImageClassifierConfig:
         return cls(
-            **{field.name: getattr(config, field.name) for field in fields(ModelConfig)},
+            **{
+                field.name: getattr(config, field.name) for field in fields(ModelConfig)
+            },
             head_sizes=tuple(
                 (name, source.num_classes) for name, source in dataset.sources.items()
             ),
