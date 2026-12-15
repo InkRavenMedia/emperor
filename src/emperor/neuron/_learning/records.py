@@ -14,14 +14,22 @@ if TYPE_CHECKING:
 @dataclass
 class ActiveVisit:
     neuron: Neuron
+    updating: bool
     restored: Tensor | None = None
+    private_loss: Tensor | None = None
 
-    def capture(self, neuron: Neuron, output: Tensor) -> None:
+    def capture(
+        self, neuron: Neuron, output: Tensor, loss: Tensor | None
+    ) -> Tensor | None:
         if neuron is not self.neuron:
-            return
+            return loss
         if self.restored is not None:
             raise RuntimeError("The same visit produced two Nucleus responses.")
         self.restored = output
+        if self.updating and loss is not None:
+            self.private_loss = loss
+            return loss.detach()
+        return loss
 
 
 @dataclass(frozen=True)

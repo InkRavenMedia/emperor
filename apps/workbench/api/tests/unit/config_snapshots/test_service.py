@@ -129,6 +129,7 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
         for model, key in (
             ("linears/linear", "local_learning_unavailable_flag"),
             ("gpt/linear", "FEEDBACK_OPTION"),
+            ("gpt/linear", "UPDATE_OPTION"),
         ):
             with self.subTest(model=model, key=key):
                 with self.assertRaisesRegex(ConfigSnapshotFailure, key):
@@ -138,6 +139,32 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
                         name="Unsupported feedback",
                         overrides={"batch_size": "8", key: "true"},
                     )
+
+    def test_visit_update_snapshot_round_trip_and_stale_settings(self) -> None:
+        overrides = {
+            "CLUSTER_FLAG": "true",
+            "FEEDBACK_OPTION": "SYNTHETIC",
+            "UPDATE_OPTION": "PER_VISIT",
+            "LOCAL_LEARNING_OPTIMIZER_OPTION": "ADAMW",
+            "LOCAL_LEARNING_WEIGHT_DECAY": "0",
+        }
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Visit settings",
+            overrides=overrides,
+        )
+        self.assertEqual(snapshot.overrides, overrides)
+        for stale in (
+            {"UPDATE_OPTION": "BATCH"},
+            {"FEEDBACK_OPTION": "DISABLED"},
+            {"update_option": "PER_VISIT"},
+        ):
+            with self.subTest(stale=stale), self.assertRaises(ConfigSnapshotFailure):
+                self.service.update_snapshot(
+                    snapshot.id, overrides={**overrides, **stale}
+                )
+        self.assertEqual(self.store.get(snapshot.id), snapshot)
 
     def test_update_rejects_adaptive_flag_without_matching_option(self) -> None:
         snapshot = self.service.create_snapshot(

@@ -105,7 +105,7 @@ class JointImageClassifier(ClusterExperiment):
         return loss
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=self.encoder.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.encoder.learning_rate)
 
     def _reset_evaluation(self) -> None:
         # Keep local sums off the DDP broadcast-buffer path until epoch end.

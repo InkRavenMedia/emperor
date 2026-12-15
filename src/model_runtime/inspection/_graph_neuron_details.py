@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum
 from itertools import islice
 from typing import Any, Protocol, cast
 
@@ -175,6 +176,10 @@ class NeuronDetails:
     ) -> bool:
         cluster = self._cluster_details(module, limits)
         if cluster is not None:
+            learning = getattr(getattr(module, "cfg", None), "learning_config", None)
+            update = getattr(learning, "update_option", None)
+            if isinstance(update, Enum):
+                details["updateOption"] = update.name
             halting_model = getattr(module, "halting_model", _MISSING_ATTRIBUTE)
             if halting_model is not _MISSING_ATTRIBUTE:
                 details["halting"] = halting_model is not None

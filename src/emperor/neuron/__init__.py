@@ -28,12 +28,14 @@ from emperor.neuron._optimizer_sync import NeuronClusterOptimizerSyncCallback
 from emperor.neuron._options import (
     NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
+    NeuronUpdateOptions,
     TerminalConnectionShapeOptions,
     TerminalRangeOptions,
     TerminalRoutingTreeDepthOptions,
 )
 from emperor.neuron._terminal import Terminal
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
+from emperor.neuron._update import NeuronOptimizerOptions, VisitOptimizerConfig
 
 __all__ = (
     "Axons",
@@ -54,7 +56,9 @@ __all__ = (
     "NeuronConfig",
     "NeuronFeedbackConfig",
     "NeuronFeedbackOptions",
+    "NeuronOptimizerOptions",
     "NeuronSequenceRoutingOptions",
+    "NeuronUpdateOptions",
     "Nucleus",
     "NucleusConfig",
     "PreviousVisitSumConfig",
@@ -65,5 +69,6 @@ __all__ = (
     "TerminalRangeOptions",
     "TerminalRoutingTreeConfig",
     "TerminalRoutingTreeDepthOptions",
+    "VisitOptimizerConfig",
     "WeightedReadinessVoteConfig",
 )

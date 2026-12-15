@@ -107,7 +107,19 @@ class InspectionAdapterEquivalenceTests(unittest.TestCase):
                 if key == "gpt/linear":
                     self.assertNotIn("FEEDBACK_OPTION", fields)
                     self.assertNotIn("FEEDBACK_OPTION", axes)
+                    self.assertNotIn("UPDATE_OPTION", fields)
+                    self.assertNotIn("UPDATE_OPTION", axes)
                     continue
+                update = fields["UPDATE_OPTION"]
+                self.assertEqual(update.label, "Neuron update")
+                self.assertEqual(update.flag, "--update-option")
+                self.assertEqual(update.choices, ["BATCH", "PER_VISIT"])
+                self.assertEqual(axes[update.key].values, update.choices)
+                self.assertEqual(axes[update.key].label, update.label)
+                self.assertEqual(update.applicableWhen[0].key, "FEEDBACK_OPTION")
+                optimizer = fields["LOCAL_LEARNING_OPTIMIZER_OPTION"]
+                self.assertEqual(optimizer.applicableWhen[0].key, update.key)
+                self.assertEqual(optimizer.applicableWhen[0].values, ["PER_VISIT"])
                 selector = fields["FEEDBACK_OPTION"]
                 self.assertEqual(selector.label, "Neuron feedback")
                 self.assertEqual(selector.flag, "--feedback-option")

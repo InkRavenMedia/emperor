@@ -38,6 +38,9 @@ export function nodeBadges(details: GraphNode["details"]) {
   if (details.halting === true) {
     badges.push(["halt", "on"]);
   }
+  if (typeof details.updateOption === "string") {
+    badges.push(["update", details.updateOption]);
+  }
   if (isRecord(details.recurrent)) {
     badges.push(["steps", details.recurrent.maxSteps]);
     if (

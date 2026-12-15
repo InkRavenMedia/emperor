@@ -17,6 +17,7 @@ _FRESH_COUNTERS = {
     "escape_counts",
     "forwards_since_last_growth",
     "forward_call_progress",
+    "learning_identity",
     "num_batches_tracked",
     "total_growth_count",
     "warmup_remaining_steps",
@@ -66,11 +67,14 @@ def transfer_pretrained_backbone(checkpoint_path: Path, model: object) -> None:
         for key, value in classifier.state_dict().items()
         if not key.startswith(("output.", "output_model.", "metrics.", "loss_fn."))
         and "._usage_tracker." not in key
+        and ".updates." not in key
     }
     source_keys = {
         key
         for key in source
-        if not key.startswith("decoder.") and "._usage_tracker." not in key
+        if not key.startswith("decoder.")
+        and "._usage_tracker." not in key
+        and ".updates." not in key
     }
     if target.keys() != source_keys:
         raise ValueError(

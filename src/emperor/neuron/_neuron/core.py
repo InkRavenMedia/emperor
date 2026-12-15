@@ -13,8 +13,10 @@ from emperor.neuron._feedback import NeuronFeedback
 from emperor.neuron._learning import LocalLearningPass
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._nucleus import Nucleus
+from emperor.neuron._options import NeuronUpdateOptions
 from emperor.neuron._terminal import Terminal
 from emperor.neuron._terminal.core import RouteObserver
+from emperor.neuron._update import VisitOptimizer, VisitOptimizerConfig
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -79,6 +81,7 @@ class Neuron(Module):
         self.__initialize_components()
         self.feedback: NeuronFeedback | None = None
         self.readiness: torch.nn.Module | None = None
+        self.updates: VisitOptimizer | None = None
         self.__initialize_counters()
         self.__register_coordinate_embedding()
 
@@ -87,6 +90,10 @@ class Neuron(Module):
     ) -> None:
         self.feedback = NeuronFeedback(config.feedback, width)
         self.readiness = config.exit.build_readiness(width)
+        if config.update_option is NeuronUpdateOptions.PER_VISIT:
+            self.updates = VisitOptimizer(
+                self, config.optimizer_config or VisitOptimizerConfig()
+            )
 
     def __initialize_components(self) -> None:
         nucleus_config = self.cfg.nucleus_config
@@ -211,9 +218,10 @@ class Neuron(Module):
         if record_loss is None:
             return self.axons(self.nucleus(embedded_input))
         state = LayerState.run_tensor_module(self.nucleus, embedded_input)
-        record_loss(state.loss)
+        loss = state.loss
         if self.feedback is not None:
-            LocalLearningPass.capture(self, state.hidden.unsqueeze(1))
+            loss = LocalLearningPass.capture(self, state.hidden.unsqueeze(1), loss)
+        record_loss(loss)
         return self.axons(state.hidden)
 
     def process_signal_state(self, input: Tensor) -> LayerState:
@@ -244,15 +252,16 @@ class Neuron(Module):
             halting_state=None,
         )
         result = self.__process_sequence_nucleus(local)
+        loss = result.loss
         if self.feedback is not None:
-            LocalLearningPass.capture(self, result.hidden)
+            loss = LocalLearningPass.capture(self, result.hidden, loss)
         hidden = self.axons.process_sequence(
             result.hidden, result.expansion_padding_mask
         )
         return replace(
             result,
             hidden=hidden,
-            loss=LayerState.sum_losses(state.loss, result.loss),
+            loss=LayerState.sum_losses(state.loss, loss),
             residual_state=None,
             halting_state=None,
         )

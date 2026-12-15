@@ -414,6 +414,10 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Configures a 3D routed neuron cluster, including capacity, traversal, sampling, and growth controls.",
         ),
         _semantic_type_policy(
+            "emperor.neuron._update.optimizer.VisitOptimizer",
+            graph_role="runtime",
+        ),
+        _semantic_type_policy(
             "emperor.transformer._config.TransformerEncoderLayerConfig",
             residual_field_descriptions=_TRANSFORMER_RESIDUAL_DESCRIPTIONS,
         ),

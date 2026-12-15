@@ -304,7 +304,7 @@ class MixedImageClassifier(ClusterExperiment):
         return self.encoder(images)
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=self.encoder.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.encoder.learning_rate)
 
     def _new_totals(self) -> Tensor:
         dtype = torch.float32 if self.device.type == "mps" else torch.float64

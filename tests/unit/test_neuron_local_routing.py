@@ -15,6 +15,7 @@ from emperor.neuron import (
     NeuronFeedbackConfig,
     NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
+    NeuronUpdateOptions,
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
     WeightedReadinessVoteConfig,
@@ -88,7 +89,15 @@ def test_fixed_exit_ties_use_lowest_coordinate_and_ignore_escapes():
     assert best.tolist() == [2, 0]
 
 
-def _local_cluster(policy, *, count=2, steps=2, history=False, feedback=None):
+def _local_cluster(
+    policy,
+    *,
+    count=2,
+    steps=2,
+    history=False,
+    feedback=None,
+    update_option=NeuronUpdateOptions.BATCH,
+):
     model = encoder_stack(embedding_dim=4, num_layers=1)
     attention = model.layer_config.layer_model_config.attention_config
     attention.target_sequence_length = attention.source_sequence_length = 4
@@ -114,7 +123,9 @@ def _local_cluster(policy, *, count=2, steps=2, history=False, feedback=None):
         sequence_preserve_positions=True,
         sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
         neuron_config=neuron_config,
-        learning_config=LocalSequenceLearningConfig(feedback=feedback, exit=policy),
+        learning_config=LocalSequenceLearningConfig(
+            feedback=feedback, exit=policy, update_option=update_option
+        ),
     )
     cluster = config.build().eval()
     for neuron in cluster.cluster.values():
@@ -190,13 +201,22 @@ class _Scale(torch.nn.Module):
         return replace(state, hidden=state.hidden * self.gain)
 
 
-def _branching_cluster(top_k, *, history=False, rounds=2, count=3, feedback=None):
+def _branching_cluster(
+    top_k,
+    *,
+    history=False,
+    rounds=2,
+    count=3,
+    feedback=None,
+    update_option=NeuronUpdateOptions.BATCH,
+):
     cluster = (
         _local_cluster(
             FixedRoundsExitConfig(rounds=rounds),
             count=count,
             history=history,
             feedback=feedback,
+            update_option=update_option,
         )
         .train()
         .double()
