@@ -9,12 +9,16 @@ import {
 } from "@/lib/api/training-jobs";
 import { type SearchAxis } from "@/lib/api/models";
 import {
+  configKeyToken,
   configSectionsFields,
   type ConfigSection,
   type OverrideValues,
 } from "@/lib/config";
 import { type ConfigSnapshot } from "@/lib/config-snapshots";
-import { effectivePresetOverrides } from "@/features/workbench/state/runtime-defaults/runtime-defaults";
+import {
+  effectivePresetOverrides,
+  inapplicableConfigTokens,
+} from "@/features/workbench/state/runtime-defaults/runtime-defaults";
 import { trainingQueryKeys } from "@/lib/query-keys";
 import {
   DEFAULT_TRAINING_SEARCH_STATE,
@@ -163,13 +167,25 @@ export function useTrainingPlanState({
   const baseTrainingSearch = hasActiveConfigSnapshots
     ? DEFAULT_TRAINING_SEARCH_STATE
     : searchMetadata.value;
+  const inactiveKeys = useMemo(
+    () => inapplicableConfigTokens(
+      configFields,
+      editablePresetOverrides,
+      baseTrainingSearch.mode === "off" ? undefined : baseTrainingSearch.selectedValues,
+    ),
+    [baseTrainingSearch, configFields, editablePresetOverrides],
+  );
+  const searchAxes = useMemo(
+    () => searchMetadata.axes.filter((axis) => !inactiveKeys.has(configKeyToken(axis.key))),
+    [inactiveKeys, searchMetadata.axes],
+  );
   const searchLockSummary = useMemo(
-    () => deriveTrainingSearchLockSummary(baseTrainingSearch, searchMetadata.axes),
-    [baseTrainingSearch, searchMetadata.axes],
+    () => deriveTrainingSearchLockSummary(baseTrainingSearch, searchAxes),
+    [baseTrainingSearch, searchAxes],
   );
   const effectiveTrainingSearch = useMemo(
-    () => effectiveUnlockedTrainingSearch(baseTrainingSearch, searchMetadata.axes),
-    [baseTrainingSearch, searchMetadata.axes],
+    () => effectiveUnlockedTrainingSearch(baseTrainingSearch, searchAxes),
+    [baseTrainingSearch, searchAxes],
   );
   const effectiveOverrides = useMemo<OverrideValues>(
     () =>
@@ -178,11 +194,13 @@ export function useTrainingPlanState({
         : buildEffectiveOverrides(
             editablePresetOverrides,
             effectiveTrainingSearch,
+            inactiveKeys,
           ),
     [
       editablePresetOverrides,
       effectiveTrainingSearch,
       hasActiveConfigSnapshots,
+      inactiveKeys,
     ],
   );
   const searchConflictKeys = useMemo(
@@ -190,18 +208,19 @@ export function useTrainingPlanState({
       searchOverrideConflictKeys(
         editablePresetOverrides,
         effectiveTrainingSearch,
+        inactiveKeys,
       ),
-    [editablePresetOverrides, effectiveTrainingSearch],
+    [editablePresetOverrides, effectiveTrainingSearch, inactiveKeys],
   );
   const searchValidation = useMemo(
     () =>
-      validateTrainingSearch(effectiveTrainingSearch, searchMetadata.axes, {
+      validateTrainingSearch(effectiveTrainingSearch, searchAxes, {
         allowEmptySelected: searchLockSummary.skippedSelectedAxisCount > 0,
       }),
     [
       effectiveTrainingSearch,
       searchLockSummary.skippedSelectedAxisCount,
-      searchMetadata.axes,
+      searchAxes,
     ],
   );
   const selectedPresetCount = modelPackage.selectedPresets.length;
@@ -475,8 +494,8 @@ export function useTrainingPlanState({
   }, []);
 
   const unlockedAxes = useMemo(
-    () => unlockedSearchAxes(searchMetadata.axes),
-    [searchMetadata.axes],
+    () => unlockedSearchAxes(searchAxes),
+    [searchAxes],
   );
   const searchDisabledReason = execution.isJobRunning
     ? "Training setup is locked while the active job is running or queued."
@@ -510,7 +529,7 @@ export function useTrainingPlanState({
     }`,
     search: {
       effective: effectiveTrainingSearch,
-      axes: searchMetadata.axes,
+      axes: searchAxes,
       isLoading: searchMetadata.isLoading,
       conflictKeys: searchConflictKeys,
       validation: searchValidation,

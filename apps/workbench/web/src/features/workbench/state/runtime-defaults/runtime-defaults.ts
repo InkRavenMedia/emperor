@@ -1,4 +1,5 @@
 import { type ConfigField } from "@/lib/api/models";
+import { type ConfigValue } from "@/lib/api/schemas";
 import {
   ADAPTIVE_OPTION_PAIRS,
   concreteConfigOptionChoice,
@@ -30,7 +31,13 @@ export type RuntimeDefaultsMetrics = {
 function createApplicabilityEvaluator(
   fields: ConfigField[],
   overrides: OverrideValues,
+  searchValues: Record<string, ConfigValue[]> = {},
 ) {
+  const candidates = new Map(
+    Object.entries(searchValues)
+      .filter(([, values]) => values.length > 0)
+      .map(([key, values]) => [configKeyToken(key), values]),
+  );
   const fieldsByKey = new Map<string, ConfigField>();
   for (const field of fields) {
     fieldsByKey.set(configKeyToken(field.key), field);
@@ -54,13 +61,15 @@ function createApplicabilityEvaluator(
       if (!isApplicable(controller)) {
         return controller.nullable && condition.values.includes(null);
       }
-      const rawValue = controller.locked
-        ? controller.lockedValue
-        : (overrideValue(overrides, controller.key) ?? controller.default);
-      const value = normalizeConfigFieldValue(controller, rawValue ?? null);
-      return condition.values.some(
-        (allowedValue) =>
-          normalizeConfigFieldValue(controller, allowedValue) === value,
+      const values = controller.locked
+        ? [controller.lockedValue ?? null]
+        : candidates.get(configKeyToken(controller.key)) ??
+          [overrideValue(overrides, controller.key) ?? controller.default];
+      const allowed = condition.values.map((value) =>
+        normalizeConfigFieldValue(controller, value),
+      );
+      return values.every((value) =>
+        allowed.includes(normalizeConfigFieldValue(controller, value)),
       );
     });
     visiting.delete(token);
@@ -77,6 +86,17 @@ export function applicableConfigFields(
 ) {
   const isApplicable = createApplicabilityEvaluator(fields, overrides);
   return fields.filter(isApplicable);
+}
+
+export function inapplicableConfigTokens(
+  fields: ConfigField[],
+  overrides: OverrideValues,
+  searchValues?: Record<string, ConfigValue[]>,
+) {
+  const isApplicable = createApplicabilityEvaluator(fields, overrides, searchValues);
+  return new Set(
+    fields.filter((field) => !isApplicable(field)).map((field) => configKeyToken(field.key)),
+  );
 }
 
 function canonicalizeOverrideKeys(
@@ -162,14 +182,10 @@ function normalizedOverrides(
     fields,
     canonicalizeOverrideKeys(fields, overrides),
   );
-  const applicableKeys = new Set(
-    applicableConfigFields(fields, normalized).map((field) =>
-      configKeyToken(field.key),
-    ),
-  );
-  for (const field of fields) {
-    if (!applicableKeys.has(configKeyToken(field.key))) {
-      deleteOverrideByKey(normalized, field.key);
+  const inactiveKeys = inapplicableConfigTokens(fields, normalized);
+  for (const key of Object.keys(normalized)) {
+    if (inactiveKeys.has(configKeyToken(key))) {
+      delete normalized[key];
     }
   }
   return normalized;

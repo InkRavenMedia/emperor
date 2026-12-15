@@ -114,25 +114,28 @@ export function estimatePlannedRuns(
 export function buildEffectiveOverrides(
   overrides: OverrideValues,
   search: TrainingSearchState,
+  inactiveKeys?: ReadonlySet<string>,
 ) {
-  if (search.mode === "off") {
-    return { ...overrides };
+  const effective = { ...overrides };
+  for (const key of searchOverrideConflictKeys(overrides, search, inactiveKeys)) {
+    delete effective[key];
   }
-  const searchKeys = new Set(selectedSearchAxisKeys(search).map(configKeyToken));
-  return Object.fromEntries(
-    Object.entries(overrides).filter(([key]) => !searchKeys.has(configKeyToken(key))),
-  );
+  return effective;
 }
 
 export function searchOverrideConflictKeys(
   overrides: OverrideValues,
   search: TrainingSearchState,
+  inactiveKeys?: ReadonlySet<string>,
 ) {
   if (search.mode === "off") {
     return [];
   }
   const searchKeys = new Set(selectedSearchAxisKeys(search).map(configKeyToken));
-  return Object.keys(overrides).filter((key) => searchKeys.has(configKeyToken(key)));
+  return Object.keys(overrides).filter((key) => {
+    const token = configKeyToken(key);
+    return searchKeys.has(token) || inactiveKeys?.has(token);
+  });
 }
 
 export function unlockedSearchAxes(axes: SearchAxis[]) {
