@@ -182,6 +182,11 @@ function normalizedOverrides(
     fields,
     canonicalizeOverrideKeys(fields, overrides),
   );
+  const key = "CLUSTER_STOPPING_OPTION";
+  const selected = normalized[key];
+  if (selected && !configFieldByKey(fields, key)?.choices.includes(selected)) {
+    delete normalized[key];
+  }
   const inactiveKeys = inapplicableConfigTokens(fields, normalized);
   for (const key of Object.keys(normalized)) {
     if (inactiveKeys.has(configKeyToken(key))) {
