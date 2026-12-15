@@ -3,15 +3,26 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from emperor._validation import RecurrentSlotLayout
+from emperor._validation import ConfigurationVisit, RecurrentSlotLayout
+from emperor.augmentations.adaptive_parameters._biases.config import (
+    GeneratorDynamicBiasConfig,
+)
 from emperor.augmentations.adaptive_parameters._config import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
 )
+from emperor.augmentations.adaptive_parameters._decay.config import (
+    ExponentialDecayConfig,
+    LinearDecayConfig,
+    MultiplicativeDecayConfig,
+)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveLinearValidator,
 )
-from emperor.linears import LinearAbstract
+from emperor.augmentations.adaptive_parameters._weights.config import (
+    MatrixWeightsMixtureConfig,
+)
+from emperor.linears import LinearAbstract, LinearLayerConfig
 
 
 class AdaptiveLinearLayer(LinearAbstract):
@@ -51,6 +62,45 @@ class AdaptiveLinearLayer(LinearAbstract):
             output_dim=self.output_dim,
         )
         return self.adaptive_cfg.build(overrides)
+
+    @property
+    def supports_batched_scoring(self) -> bool:
+        from emperor.layers import (
+            AdditiveResidualConfig,
+            LayerConfig,
+            LayerStackConfig,
+            WeightedResidualConfig,
+        )
+
+        row_local = (
+            AdaptiveParameterAugmentationConfig,
+            MatrixWeightsMixtureConfig,
+            GeneratorDynamicBiasConfig,
+            ExponentialDecayConfig,
+            LinearDecayConfig,
+            MultiplicativeDecayConfig,
+            LayerStackConfig,
+            LayerConfig,
+            LinearLayerConfig,
+            AdditiveResidualConfig,
+            WeightedResidualConfig,
+        )
+        if (
+            type(self) is not AdaptiveLinearLayer
+            or type(self.cfg) is not AdaptiveLinearLayerConfig
+        ):
+            return False
+        for visit in ConfigurationVisit.walk(
+            self.cfg.adaptive_augmentation_config, "scorer"
+        ):
+            config = visit.config
+            if type(config) not in row_local:
+                return False
+            if isinstance(config, LayerConfig) and config.dropout_probability:
+                return False
+            if isinstance(config, WeightedResidualConfig) and config.model_config:
+                return False
+        return True
 
     def forward(
         self,

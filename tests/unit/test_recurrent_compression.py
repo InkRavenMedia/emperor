@@ -1,5 +1,7 @@
 """Token-space contracts across each recurrent block boundary."""
 
+from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
 
 import pytest
@@ -11,11 +13,16 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
+    ExponentialDecayConfig,
+    LinearDecayConfig,
     MeanGroupingConfig,
+    MultiplicativeDecayConfig,
 )
 from emperor.experts import MixtureOfExpertsLayerState
 from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.linears import LinearLayer, LinearLayerConfig
+from emperor.nn import ForwardSchedule
+from support.adaptive_generation import weight_mixture_config
 from support.adaptive_grouping_variants import GROUPING_CONFIGS, grouping_config
 from support.layers import linear_stack_config
 from support.recurrent import RecordingBlockConfig, inner_thinking_config
@@ -38,6 +45,113 @@ def adaptive_scorer(width, slots, grouped=False):
             bias_config=make_bias_config(width, slots), grouping_config=grouping
         ),
     )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [nullcontext, ForwardSchedule.once_per_recurrent_run, ForwardSchedule.freeze],
+)
+@pytest.mark.parametrize(
+    "decay", [ExponentialDecayConfig, LinearDecayConfig, MultiplicativeDecayConfig]
+)
+@pytest.mark.parametrize("training", [True, False])
+def test_matrix_scorer_batches_images_and_preserves_decay(scope, decay, training):
+    torch.manual_seed(71)
+    scorer = adaptive_scorer(2, 3)
+    scorer.adaptive_augmentation_config.weight_config = weight_mixture_config(
+        decay_config=decay(decay_rate=0.1, decay_warmup_batches=1)
+    )
+    compressor = (
+        RecurrentCompressionConfig(input_dim=2, max_slots=3, scorer_config=scorer)
+        .build()
+        .double()
+        .train(training)
+    )
+    reference = deepcopy(compressor)
+    block = RecordingBlockConfig().build().double()
+    inputs = torch.randn(4, 5, 2, dtype=torch.double, requires_grad=True)
+    calls = []
+    with (
+        compressor.scorer.register_forward_hook(
+            lambda _module, _args, output: calls.append(output.shape)
+        ),
+        scope(),
+    ):
+        result = compressor(block, LayerState(inputs))
+    with scope():
+        scores = torch.stack([reference.scorer(image) for image in inputs])
+    assert calls == [(4, 5, 3)]
+    assert result.loss.item() == 0.25
+    pooled = scores.softmax(1).transpose(1, 2) @ inputs
+    expected = scores.softmax(2) @ (pooled * block.scale)
+    torch.testing.assert_close(result.hidden, expected)
+    torch.testing.assert_close(compressor.state_dict(), reference.state_dict())
+    direction = torch.randn_like(inputs)
+    actual_gradients = torch.autograd.grad(
+        result.hidden, (inputs, *compressor.parameters()), direction, allow_unused=True
+    )
+    expected_gradients = torch.autograd.grad(
+        expected, (inputs, *reference.parameters()), direction, allow_unused=True
+    )
+    torch.testing.assert_close(actual_gradients, expected_gradients)
+
+
+@pytest.mark.parametrize("warmup_batches", [0, 5000])
+def test_batched_decay_preserves_single_step_rounding(warmup_batches):
+    scorer = adaptive_scorer(2, 3)
+    scorer.adaptive_augmentation_config.weight_config = weight_mixture_config(
+        decay_config=LinearDecayConfig(
+            decay_rate=0.001, decay_warmup_batches=warmup_batches
+        )
+    )
+    compressor = (
+        RecurrentCompressionConfig(input_dim=2, max_slots=3, scorer_config=scorer)
+        .build()
+        .bfloat16()
+    )
+    counter = "warmup_step" if warmup_batches else "decay_step"
+    for name, value in compressor.named_buffers():
+        if name.endswith(counter):
+            value.fill_(254)
+    reference = deepcopy(compressor)
+    inputs = torch.randn(6, 5, 2, dtype=torch.bfloat16)
+    scores = compressor._score(inputs).hidden
+    expected = torch.stack([reference.scorer(image) for image in inputs])
+    torch.testing.assert_close(
+        compressor.state_dict(), reference.state_dict(), rtol=0, atol=0
+    )
+    torch.testing.assert_close(scores, expected)
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_padded_scorer_keeps_images_independent_within_length_buckets(grouped):
+    torch.manual_seed(47)
+    scorer = adaptive_scorer(2, 3)
+    if grouped:
+        scorer.adaptive_augmentation_config.grouping_config = MeanGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.ROWS, chunk_size=3
+        )
+    compressor = RecurrentCompressionConfig(
+        input_dim=2, max_slots=3, scorer_config=scorer
+    ).build()
+    block = RecordingBlockConfig().build()
+    padding = torch.tensor(
+        [[0, 0, 1, 0, 0], [1, 0, 0, 0, 0], [0, 1, 0, 1, 1]], dtype=torch.bool
+    )
+    inputs = torch.randn(3, 5, 2).masked_fill(padding[..., None], float("nan"))
+    calls = []
+    with compressor.scorer.register_forward_hook(
+        lambda _module, _args, output: calls.append(output.shape)
+    ):
+        result = compressor(
+            block, AttentionLayerState(inputs, key_padding_mask=padding)
+        )
+    if not grouped:
+        assert calls == [(1, 2, 3), (2, 4, 3)]
+    for row, valid in enumerate(~padding):
+        separate = compressor(block, LayerState(inputs[row, valid]))
+        torch.testing.assert_close(result.hidden[row, valid], separate.hidden)
+    assert (result.hidden[padding] == 0).all()
 
 
 @pytest.mark.parametrize("adaptive", [False, True])
