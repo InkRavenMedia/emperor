@@ -555,6 +555,83 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       }
     }, 90_000);
 
+    it("switches cluster stopping rules and restores saved decisions", async () => {
+      await setWorkbenchApiBaseUrl(alpha.baseUrl);
+      await setSessionAuthToken(TOKEN);
+      observeWorkbenchAuthMode("bearer");
+      await fetchModels();
+      const identity = { modelType: "vit", model: "linear", preset: "baseline" };
+      const { fields } = await fetchConfigSchema(identity, identity.preset);
+      const sections = groupConfigFieldsBySectionPath(fields);
+      const cluster = { CLUSTER_FLAG: "true", CLUSTER_ROUTING_MODE: "LEARNED" };
+      let overrides: OverrideValues = { ...cluster };
+      function edit(key: string, value: string) {
+        overrides = runtimeDefaultsEditor.edit(fields, overrides, key, value);
+      }
+      function stoppingSection() {
+        const presentation = presentRuntimeDefaultsSchema({
+          sections, overrides, search: { query: "" },
+        });
+        const section = presentation.sections
+          .flatMap((section) => section.children)
+          .find((child) => child.title === "Stopping");
+        return section ? (
+          <ConfigSectionAccordion
+            section={section}
+            isOpen
+            refCallback={() => undefined}
+            onToggle={() => undefined}
+            onFieldChange={edit}
+            onFieldReset={(key) => {
+              overrides = runtimeDefaultsEditor.clear(fields, overrides, key);
+            }}
+          />
+        ) : null;
+      }
+      const form = render(stoppingSection());
+      const selector = { name: "Cluster stopping" };
+      function select(name: string) {
+        fireEvent.click(screen.getByRole("button", selector));
+        fireEvent.click(screen.getByRole("option", { name }));
+        form.rerender(stoppingSection());
+      }
+      select("CONFIDENCE_STABILITY");
+      expect(screen.getByText(/^entropy threshold$/i)).toBeInTheDocument();
+      edit("CLUSTER_STOPPING_ENTROPY_THRESHOLD", "0");
+      const command = buildTrainingCommand({ ...identity, sections, overrides });
+      expect(command).toContain("--cluster-stopping-entropy-threshold 0");
+      const inspected = await inspectModel({ ...identity, overrides, dataset: "Mnist" });
+      const node = inspected.nodes.find((entry) => entry.typeName === "NeuronCluster");
+      expect(nodeBadges(node?.details ?? {})).toContainEqual(["stop", "ConfidenceStability"]);
+      const saved = await createConfigSnapshot(
+        { ...identity, overrides, name: "Confidence stability" },
+        createMutationRequestOptions(),
+      );
+      expect(saved.overrides).toEqual(overrides);
+      select("RAVEN");
+      expect(screen.queryByText(/^entropy threshold$/i)).toBeNull();
+      expect(overrides).not.toHaveProperty("CLUSTER_STOPPING_ENTROPY_THRESHOLD");
+      edit("CLUSTER_HALTING_FLAG", "true");
+      form.rerender(stoppingSection());
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      expect(overrides).not.toHaveProperty("CLUSTER_STOPPING_OPTION");
+      const { snapshots } = await fetchConfigSnapshots(identity);
+      overrides = runtimeDefaultsEditor.replace(fields, snapshots.find(({ id }) => id === saved.id)?.overrides);
+      form.rerender(stoppingSection());
+      expect(screen.getByRole("button", selector)).toHaveTextContent("CONFIDENCE_STABILITY");
+      expect(overrides.CLUSTER_STOPPING_ENTROPY_THRESHOLD).toBe("0");
+      const { axes } = await fetchSearchSpace(identity, identity.preset);
+      expect(axes.find(({ key }) => key === "CLUSTER_STOPPING_OPTION")?.label).toBe("Cluster stopping");
+      const options = ["CONFIDENCE_STABILITY", "RAVEN"];
+      const plan = await fetchTrainingRunPlan({
+        ...identity,
+        datasets: ["Mnist"],
+        overrides: cluster,
+        search: { mode: "grid", values: { CLUSTER_STOPPING_OPTION: options } },
+      });
+      expect(plan.runs.map((run) => run.overrides.CLUSTER_STOPPING_OPTION)).toEqual(options);
+    }, 60_000);
+
     it("selects neuron feedback through the package form and plans a search", async () => {
       await setWorkbenchApiBaseUrl(alpha.baseUrl);
       await setSessionAuthToken(TOKEN);

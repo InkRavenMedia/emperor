@@ -12,7 +12,7 @@ from emperor.neuron._trace import NeuronClusterTrace
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from emperor.halting import HaltingStateBase
+    from emperor.halting import HaltingStateBase, StoppingSession
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
@@ -58,6 +58,7 @@ class NeuronClusterForwardContext:
     called_neuron_names: set[str] = field(default_factory=set[str])
     processing_loss: Tensor | None = None
     routing_balance: NeuronRoutingBalance | None = None
+    stopping: StoppingSession | None = None
 
     @property
     def observe_routes(self) -> RouteObserver | None:

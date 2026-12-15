@@ -5,6 +5,7 @@ from torch import Tensor, nn
 
 from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
+from emperor.halting import TaskReadout
 from emperor.layers import Layer, LayerState
 from emperor.parametric import ParametricLayerState
 from models._classifier_stages import ClassifierStages, build_stage
@@ -69,8 +70,12 @@ class ParametricClassifier(ParametricImageFeatures, ClassifierExperiment):
             output_dim=config.output_dim,
         )
 
+    def _predict(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        return Layer.run_model_from_hidden(self.output_model, hidden).hidden
+
     def forward(self, X: Tensor) -> tuple[Tensor, Tensor]:
-        features = super().forward(X.to(self.device))
+        with TaskReadout.bind(self._predict):
+            features = super().forward(X.to(self.device))
         output_state = Layer.run_model_from_hidden(self.output_model, features.hidden)
         logits = output_state.hidden
         loss = LayerState.sum_losses(features.loss, output_state.loss)

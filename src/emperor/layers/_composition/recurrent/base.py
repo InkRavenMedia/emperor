@@ -25,7 +25,10 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         super().__init__()
         self.cfg: RecurrentCompositionConfig = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
-        self.has_halting = self.cfg.halting_config is not None
+        self.stopping_config = self.cfg.stopping_config
+        self.has_halting = (
+            self.cfg.halting_config is not None or self.stopping_config is not None
+        )
         self.input_dim: int = self.cfg.input_dim
         self.output_dim: int = self.cfg.output_dim
         self.register_load_state_dict_pre_hook(self.__load_step_checkpoint_keys)
@@ -65,6 +68,10 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
 
     def _new_recurrent_initial_buffer(self, standard_deviation: float) -> Tensor:
         return RecurrentState.new_initial_buffer(self.output_dim, standard_deviation)
+
+    def validate_stopping_input(self, state: LayerState) -> None:
+        if self.stopping_config is not None:
+            self.stopping_config.validate_input(state, self.training)
 
     def forward_sequence(self, hidden: Tensor) -> LayerState:
         if self.step.compressor is None:

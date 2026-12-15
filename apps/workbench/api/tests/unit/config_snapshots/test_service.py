@@ -253,6 +253,70 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
             )
         self.assertEqual(self.store.get(snapshot.id), snapshot)
 
+    def test_stopping_snapshot_rejects_stale_and_duplicate_keys(self) -> None:
+        settings = {"CLUSTER_FLAG": "true", "CLUSTER_STOPPING_OPTION": "RAVEN"}
+        for index, overrides in enumerate(
+            (
+                {**settings, "CLUSTER_STOPPING_BAD_KEY": "1"},
+                {**settings, "cluster_stopping_option": "CATE"},
+                {
+                    "CLUSTER_FLAG": "true",
+                    "CLUSTER_HALTING_FLAG": "true",
+                    "CLUSTER_HALTING_OPTION": "AdaptiveComputationTimeConfig",
+                    "CLUSTER_HALTING_PONDER_COST_WEIGHT": "1",
+                },
+            )
+        ):
+            with self.subTest(settings=overrides):
+                with self.assertRaises(ConfigSnapshotFailure):
+                    self.service.create_snapshot(
+                        model="linears/linear",
+                        preset="baseline",
+                        name=f"Invalid settings {index}",
+                        overrides=overrides,
+                    )
+
+    def test_reconstruction_stopping_snapshot_uses_masked_task(self) -> None:
+        overrides = {
+            "CLUSTER_FLAG": "true",
+            "CLUSTER_STOPPING_OPTION": "CONTINUOUS_STABILITY",
+            "CLUSTER_STOPPING_DISTANCE_THRESHOLD": "0.05",
+        }
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Patch stability",
+            overrides=overrides,
+        )
+        self.assertEqual(self.service.canonical_overrides(snapshot), overrides)
+
+    def test_stopping_snapshot_preserves_zero(self) -> None:
+        overrides = {
+            "CLUSTER_FLAG": "true",
+            "CLUSTER_STOPPING_OPTION": "CONFIDENCE_STABILITY",
+            "CLUSTER_STOPPING_ENTROPY_THRESHOLD": "0",
+        }
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Confidence and stability",
+            overrides=overrides,
+        )
+        (reopened,) = self.service.list_snapshots(snapshot.model)
+        settings = self.service.canonical_overrides(reopened)
+        self.assertEqual(float(settings["CLUSTER_STOPPING_ENTROPY_THRESHOLD"]), 0.0)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=settings, dataset="Mnist"
+        )
+        cluster = next(n for n in result.nodes if n.type_name == "NeuronCluster")
+        self.assertEqual(cluster.details["stopping"], "ConfidenceStability")
+        with self.assertRaises(ConfigSnapshotFailure):
+            self.service.update_snapshot(
+                snapshot.id, overrides={**settings, "CLUSTER_HALTING_FLAG": "true"}
+            )
+        self.assertEqual(self.store.get(snapshot.id), snapshot)
+
     def test_terminal_snapshot_rejects_a_stale_gain(self) -> None:
         route = {
             "CLUSTER_FLAG": "true",

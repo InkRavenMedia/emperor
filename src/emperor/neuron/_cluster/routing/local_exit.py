@@ -9,6 +9,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 if TYPE_CHECKING:
+    from emperor.halting import StoppingSession
     from emperor.neuron._cluster.routing.local_round import LocalBranch, LocalRound
     from emperor.neuron._exit import WeightedReadinessVoteConfig
     from emperor.neuron._learning import LocalLearningPass
@@ -38,6 +39,31 @@ class LocalExit(ABC):
             )
             candidates = candidates & (axis == smallest)
         return candidates.long().argmax(1)
+
+
+class PredictionExit(LocalExit):
+    def __init__(self, session: StoppingSession, tensor: bool, limit: int) -> None:
+        self.session = session
+        self.limit = limit
+        self.tensor = tensor
+
+    @torch.no_grad()
+    def decide(self, current: LocalRound, learning: LocalLearningPass) -> ExitDecision:
+        selected = self.best_receiver(
+            current.probabilities, current.coordinates, current.valid
+        )
+        if current.number == self.limit and not self.session.needs_final:
+            return ExitDecision(selected, torch.zeros_like(selected, dtype=torch.bool))
+        hidden = torch.zeros_like(current.mixture.hidden)
+        for branch in current.branches:
+            keep = selected[branch.rows] == branch.slots
+            hidden[branch.rows[keep]] = branch.tokens.hidden[keep]
+        ready = self.session.update(
+            hidden.squeeze(1) if self.tensor else hidden,
+            current.valid.any(1),
+            None if self.tensor else current.mixture.padding,
+        )
+        return ExitDecision(selected, ready)
 
 
 class FixedRoundsExit(LocalExit):

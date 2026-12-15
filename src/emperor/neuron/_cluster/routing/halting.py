@@ -13,7 +13,7 @@ from emperor.halting import (
 )
 
 if TYPE_CHECKING:
-    from emperor.halting import HaltingBase, HaltingStateBase
+    from emperor.halting import HaltingBase, HaltingStateBase, StoppingSession
 
 
 class _RouteFields(Protocol):
@@ -26,6 +26,22 @@ class _RouteFields(Protocol):
 
 class NeuronHaltingLifecycle:
     """Advance only computed route rows through a shared halting strategy."""
+
+    @staticmethod
+    def stop_tensor_routes(
+        session: "StoppingSession | None",
+        hidden: Tensor,
+        active: Tensor,
+        final: Tensor,
+        *,
+        final_step: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor | None]:
+        if session is None:
+            return active, final, None
+        if final_step and not session.needs_final:
+            return active, final, session.halted
+        stopped = session.update(hidden, active)
+        return active & ~stopped, final | stopped, stopped
 
     @classmethod
     def update(

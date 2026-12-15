@@ -43,6 +43,7 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         super().__init__()
         self.cfg = cfg
         self.pipeline = LayerProcessingPipeline(self.cfg)
+        self.stopping_config = cfg.stopping_config
         compression = cfg.resolve_compression_config()
         self.compressor = (
             RecurrentTokenCompressor(
@@ -118,6 +119,11 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
             recurrent_state.output_hidden,
             recurrent_state.branch_loss,
         )
+        if (
+            self.stopping_config is not None
+            and recurrent_state.halting_state is not None
+        ):
+            hidden = recurrent_state.halting_state.output_hidden
         return replace(recurrent_state.context_state, hidden=hidden, loss=loss)
 
     def _apply_halting(
@@ -134,6 +140,14 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
             update_enabled,
             recurrent_state.transition_limit == recurrent_state.transition_index + 1,
         )
+        if update_enabled and self.stopping_config is not None and not self.training:
+            halting_state, output_hidden = self.stopping_config.check_answer(
+                halting_state,
+                previous_hidden,
+                output_state,
+                recurrent_state.transition_limit
+                == recurrent_state.transition_index + 1,
+            )
         if observe_transition:
             aligned_previous_hidden = output_state.align_recurrent_hidden(
                 previous_hidden, source_state=recurrent_state.context_state

@@ -14,6 +14,21 @@ from emperor.halting._monitoring.tracking import (
     HaltingUsageTracker,
     HaltingUsageTrackerManager,
 )
+from emperor.halting._stopping.convergence import (
+    AccelerationConfig,
+    AccelerationState,
+    ContinuousStabilityConfig,
+)
+from emperor.halting._stopping.prediction import (
+    AnswerConvergenceConfig,
+    CATEConfig,
+    ConfidenceStabilityConfig,
+    DynamicConfidenceConfig,
+    PredictionConfig,
+    RavenConfig,
+)
+from emperor.halting._stopping.reference import ExitIdentity, ReferenceRun
+from emperor.halting._stopping.session import StoppingSession, TaskReadout
 from emperor.halting._variants.adaptive_computation_time import (
     AdaptiveComputationTime,
     AdaptiveComputationTimeState,
@@ -39,7 +54,20 @@ __all__ = (
     "HaltingMonitorCallback",
     "HaltingUsageTracker",
     "HaltingUsageTrackerManager",
+    "ConfidenceStabilityConfig",
+    "PredictionConfig",
+    "TaskReadout",
+    "StoppingSession",
+    "AccelerationConfig",
+    "AccelerationState",
     "AdaptiveComputationTimeConfig",
     "AdaptiveComputationTime",
     "AdaptiveComputationTimeState",
+    "RavenConfig",
+    "CATEConfig",
+    "DynamicConfidenceConfig",
+    "ExitIdentity",
+    "ReferenceRun",
+    "AnswerConvergenceConfig",
+    "ContinuousStabilityConfig",
 )

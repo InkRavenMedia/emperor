@@ -21,6 +21,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
 
     OPTIONAL_FIELDS = {
         "learning_config",
+        "stopping_config",
         "sequence_routing_mode",
         "sequence_preserve_positions",
         "routing_balance_loss_weight",
@@ -73,6 +74,28 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_growth_warmup_steps(model.cfg)
         cls.validate_halting_config(model.cfg)
         cls.validate_sequence_routing(model.cfg)
+        cfg = model.cfg
+        if cfg.stopping_config is not None:
+            from emperor.halting import ContinuousStabilityConfig, PredictionConfig
+            from emperor.neuron._exit import WeightedReadinessVoteConfig
+
+            stopping: object = getattr(cfg, "stopping_config", None)
+            if not isinstance(stopping, (PredictionConfig, ContinuousStabilityConfig)):
+                raise TypeError("Expected a prediction stopping policy.")
+            if cfg.max_steps is not None and stopping.min_steps > cfg.max_steps + 1:
+                raise ValueError("min_steps exceeds the cluster round limit.")
+            if (
+                cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
+                or cfg.beam_width not in (None, 1)
+                or cfg.halting_config is not None
+            ):
+                raise ValueError(
+                    "Prediction stopping requires learned routing, beam width one and no weighted gate."
+                )
+            if cfg.learning_config is not None and isinstance(
+                cfg.learning_config.exit, WeightedReadinessVoteConfig
+            ):
+                raise ValueError("Prediction stopping cannot replace a readiness vote.")
         if model.cfg.learning_config is not None:
             cls.validate_learning(model.cfg)
 

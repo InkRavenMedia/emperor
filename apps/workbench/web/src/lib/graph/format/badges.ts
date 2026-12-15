@@ -38,6 +38,9 @@ export function nodeBadges(details: GraphNode["details"]) {
   if (details.halting === true) {
     badges.push(["halt", "on"]);
   }
+  if (typeof details.stopping === "string") {
+    badges.push(["stop", details.stopping]);
+  }
   if (typeof details.updateOption === "string") {
     badges.push(["update", details.updateOption]);
   }

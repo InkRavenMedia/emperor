@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from torch import Tensor, nn
 
 from emperor.experiments.classifier import ClassifierExperiment
+from emperor.halting import TaskReadout
 from emperor.layers import (
     Layer,
     LayerConfig,
@@ -91,7 +92,22 @@ class MixerImageClassifier(MixerImageFeatures, ClassifierExperiment):
         self.output = self.experiment_config.output_config.build()
 
     def forward(self, X: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        state = super().forward(X.to(self.device))
+        with TaskReadout.bind(self._predict):
+            state = super().forward(X.to(self.device))
+        output_state = self._classify_tokens(state)
+        loss = LayerState.sum_losses(state.loss, output_state.loss)
+        if loss is not None:
+            return output_state.hidden, loss
+        return output_state.hidden
+
+    def _predict(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        features = self.encoder_layer_norm.before_model(LayerState(hidden=hidden))
+        state = TransformerEncoderLayerState(
+            hidden=features.hidden, key_padding_mask=padding
+        )
+        return self._classify_tokens(state).hidden
+
+    def _classify_tokens(self, state: TransformerEncoderLayerState) -> LayerState:
         if self.patch.class_token_flag:
             pooled_hidden = state.hidden[:, 0, :]
         elif state.key_padding_mask is None:
@@ -104,9 +120,4 @@ class MixerImageClassifier(MixerImageFeatures, ClassifierExperiment):
             pooled_hidden = pooled_hidden / valid_tokens.sum(
                 dim=1, keepdim=True
             ).clamp_min(1)
-        output_state = Layer.run_model_from_hidden(self.output, pooled_hidden)
-        logits = output_state.hidden
-        loss = LayerState.sum_losses(state.loss, output_state.loss)
-        if loss is not None:
-            return logits, loss
-        return logits
+        return Layer.run_model_from_hidden(self.output, pooled_hidden)

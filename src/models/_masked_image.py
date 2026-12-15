@@ -2,7 +2,7 @@
 
 import hashlib
 import math
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn.functional as F
@@ -10,11 +10,12 @@ from torch import Tensor, nn
 
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
 from emperor.experiments.classifier import ClusterExperiment
+from emperor.halting import TaskReadout
+from emperor.layers import LayerState
 from models._masked_image_decoder import resolve_reconstruction_head
 
 if TYPE_CHECKING:
     from emperor.experiments.classifier import MaskedImageModelConfig
-    from emperor.layers import LayerState
     from emperor.linears import LinearLayerConfig
 
 
@@ -147,7 +148,7 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
     def __init__(
         self,
         config: "MaskedImageModelConfig",
-        model_class,
+        model_class: Any,
         *,
         package_key: str,
     ) -> None:
@@ -159,9 +160,17 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
         self.encoder.build_backbone(config)
         self._build_image_decoder(config)
 
+    def _predict_pixels(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        norm = getattr(self.encoder, "encoder_layer_norm", None)
+        if norm is not None:
+            hidden = norm.before_model(LayerState(hidden=hidden)).hidden
+        shape = hidden.new_empty((hidden.size(0), self.channels, *self.image_size))
+        return self._decode_image(hidden, shape).flatten(2).transpose(1, 2)
+
     def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
         """Decode masked native features into an image with the source channel count."""
-        encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
+        with TaskReadout.bind(self._predict_pixels, mask.flatten(1)):
+            encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
         hidden = encoded.hidden.detach() if self._local_learning else encoded.hidden
         return self._decode_image(hidden, images), encoded.loss
 

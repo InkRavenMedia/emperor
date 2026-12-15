@@ -317,7 +317,12 @@ def _materialize_planned_runs(
                     ),
                 )
                 try:
-                    package.validate_run_dataset(preset_name, dataset, run.overrides)
+                    package.validate_run_dataset(
+                        preset_name,
+                        dataset,
+                        run.overrides,
+                        experiment_task=run.experiment_task,
+                    )
                 except (ValueError, RuntimeDefaultsError) as exc:
                     raise _request_error(exc) from exc
                 runs.append(run)
@@ -356,10 +361,13 @@ def _submitted_parameters(
     package: ModelPackage,
     submitted: SubmittedRun,
     dataset: type,
+    experiment_task: str,
 ) -> tuple[RunParameter, ...]:
     overrides = submitted.overrides
     try:
-        package.validate_run_dataset(submitted.preset, dataset, overrides)
+        package.validate_run_dataset(
+            submitted.preset, dataset, overrides, experiment_task=experiment_task
+        )
         runtime_defaults = package.runtime_defaults_spec
         parsed = runtime_defaults.parse_overrides(overrides)
         runtime_defaults.reject_locked_overrides(submitted.preset, parsed)
@@ -419,6 +427,7 @@ def accept_run_plan(
                     package,
                     submitted,
                     valid_datasets[submitted.dataset],
+                    resolved.experiment_task_name,
                 ),
             )
         )
