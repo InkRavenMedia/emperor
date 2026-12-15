@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 from torchmetrics.text import SacreBLEUScore
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 
 from ._config_validation import _TranslationConfigValidator
 from ._records import TranslationBatch, TranslationStepOutput
@@ -17,13 +17,13 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class TranslationExperiment(LightningModule):
+class TranslationExperiment(ClusterExperiment):
     """Shared teacher-forced training and corpus evaluation for translation models."""
 
     VALIDATOR = _TranslationConfigValidator
 
     def __init__(self, cfg: ModelConfig) -> None:
-        super().__init__()
+        super().__init__(cfg)
         self.cfg = cfg
         resolved_config = self.VALIDATOR.resolve(cfg)
         self.learning_rate = resolved_config.learning_rate
@@ -44,7 +44,7 @@ class TranslationExperiment(LightningModule):
         self._test_references: list[str] = []
         self._auxiliary_loss = AuxiliaryLoss("Translation")
 
-    def training_step(self, batch: TranslationBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: TranslationBatch, batch_idx: int) -> Tensor:
         output = self._model_step_outputs(batch)
         self._log_step("train", output, prog_bar=True)
         return output.total_loss

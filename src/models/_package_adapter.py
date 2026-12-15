@@ -102,14 +102,26 @@ class ModelPackageAdapter:
         stage = getattr(experiment, self.cluster_stage, None)
         if stage is None:
             raise ValueError(f"{self.cluster_stage} is required for Neuron clustering.")
-        clustered = self.build_cluster_stage(stage, config.hidden_dim, options)
+        clustered = self.build_cluster_stage(
+            stage,
+            config.hidden_dim,
+            options,
+            sequence_length=getattr(
+                experiment, "source_sequence_length", config.sequence_length
+            ),
+        )
         return replace(
             config,
             experiment_config=replace(experiment, **{self.cluster_stage: clustered}),
         )
 
     def build_cluster_stage(
-        self, stage: ConfigBase, width: int, options: ClusterOptions
+        self,
+        stage: ConfigBase,
+        width: int,
+        options: ClusterOptions,
+        *,
+        sequence_length: int | None = None,
     ) -> ConfigBase:
         from models._cluster_config import (
             build_cluster_config,
@@ -127,6 +139,7 @@ class ModelPackageAdapter:
             options,
             router_template=router,
             tensor=self.cluster_kind == "tensor",
+            sequence_length=sequence_length,
         )
         if self.cluster_kind == "sequence":
             cluster.sequence_preserve_positions = True

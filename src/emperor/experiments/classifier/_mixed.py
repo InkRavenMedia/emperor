@@ -6,7 +6,6 @@ from dataclasses import dataclass, fields, replace
 from typing import ClassVar
 
 import torch
-from lightning import LightningModule
 from torch import Tensor
 from torch.nn import functional as F
 
@@ -18,6 +17,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.config import ConfigBase, ModelConfig
 from emperor.datasets.image.classification import MixedImageClassification
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions,
     ImageHeadOptions,
@@ -268,7 +268,7 @@ _ACCURACIES = ("dataset_accuracy", "class_accuracy", "pair_accuracy")
 _MixedBatch = tuple[Tensor, Tensor, Tensor]
 
 
-class MixedImageClassifier(LightningModule):
+class MixedImageClassifier(ClusterExperiment):
     """Predict the source dataset and local class from one shared image projection."""
 
     dataset_logit_count = len(_DEFAULT_SOURCE_CLASSES)
@@ -278,7 +278,7 @@ class MixedImageClassifier(LightningModule):
     )
 
     def __init__(self, encoder):
-        super().__init__()
+        super().__init__(encoder.cfg)
         self.encoder = encoder
         self.cfg = encoder.cfg
         source_classes = _DEFAULT_SOURCE_CLASSES
@@ -393,7 +393,7 @@ class MixedImageClassifier(LightningModule):
             metrics[f"{stage}/invalid_pair_rate"] = invalid / count
         return metrics
 
-    def training_step(self, batch: _MixedBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: _MixedBatch, batch_idx: int) -> Tensor:
         if self._train_totals is None:
             self._train_totals = self._new_totals()
         loss = self._step(batch, self._train_totals)
@@ -445,6 +445,7 @@ class MixedImageClassifier(LightningModule):
         )
 
     def on_train_start(self) -> None:
+        super().on_train_start()
         # A mid-epoch restart skips on_train_epoch_start. Give the saved global
         # sums to rank zero only so the next reduction counts them once.
         self._train_epoch_totals = self._new_totals()

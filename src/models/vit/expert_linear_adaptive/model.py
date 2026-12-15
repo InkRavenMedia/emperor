@@ -1,6 +1,7 @@
 from torch import Tensor, nn
 
 from emperor.layers import LayerState
+from emperor.neuron import LocalLearningBatch
 from models._masked_image import MaskedImageReadout
 from models.vit._classifier import ExpertHeadClassifier, ImageTokenBackbone
 
@@ -27,6 +28,7 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
             )
         self.encoder = ImageTokenBackbone()
         self.encoder.build_backbone(config)
+        self._local_learning = LocalLearningBatch.cluster_for(config) is not None
         class_head = config.classifier_head_config
         self.classifier = class_head.build() if class_head is not None else None
         self.decoder = None
@@ -58,7 +60,10 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
             logits = classifier(encoded.hidden[:, 0, :])
             class_auxiliary = LayerState.module_loss(classifier)
         if decoder is not None:
-            reconstruction = self._decode_image(encoded.hidden, images)
+            features = (
+                encoded.hidden.detach() if self._local_learning else encoded.hidden
+            )
+            reconstruction = self._decode_image(features, images)
             reconstruction_auxiliary = LayerState.module_loss(decoder)
         auxiliary = LayerState.sum_losses(
             encoded.loss, class_auxiliary, reconstruction_auxiliary
