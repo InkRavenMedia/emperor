@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ from emperor_workbench.config_snapshots._memory_store import (
     InMemoryConfigSnapshotStore,
 )
 from emperor_workbench.config_snapshots._store import ConfigSnapshotStore
+from emperor_workbench.inspection import InProcessInspectionExecutor, InspectionService
 from emperor_workbench.model_packages import ModelPackageCatalog, ModelPackageFailure
 from tests.support import API_ROOT
 from tests.support.model_packages import project_adapter_client
@@ -139,6 +141,136 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
                         name="Unsupported feedback",
                         overrides={"batch_size": "8", key: "true"},
                     )
+
+    def test_adaptive_terminal_snapshot_preserves_nested_choices(self) -> None:
+        generator = {
+            "type": "LayerStackConfig",
+            "num_layers": 1,
+            "hidden_dim": 8,
+            "apply_output_postprocessing_flag": False,
+            "last_layer_bias_option": "LastLayerBiasOptions.DEFAULT",
+            "layer_config": {
+                "type": "LayerConfig",
+                "activation": "ActivationOptions.DISABLED",
+                "dropout_probability": 0.0,
+                "layer_norm_position": "LayerNormPositionOptions.DISABLED",
+                "layer_model_config": {"type": "LinearLayerConfig", "bias_flag": True},
+            },
+        }
+        projection = {
+            "type": "AdaptiveLinearLayerConfig",
+            "bias_flag": True,
+            "adaptive_augmentation_config": {
+                "type": "AdaptiveParameterAugmentationConfig",
+                "model_config": generator,
+                "bias_config": {"type": "GeneratorDynamicBiasConfig"},
+                "weight_config": {
+                    "type": "OuterProductDynamicWeightConfig",
+                    "generator_depth": 2,
+                    "share_generator_flag": False,
+                    "normalization_config": {
+                        "type": "WeightNormalizationConfig",
+                        "normalization_option": "WeightNormalizationOptions.SOFTSIGN",
+                        "normalization_position_option": (
+                            "WeightNormalizationPositionOptions.AFTER_OUTER_PRODUCT"
+                        ),
+                        "normalization_learnable_scale_flag": False,
+                    },
+                },
+            },
+        }
+        terminal = {
+            **generator,
+            "layer_config": {
+                **generator["layer_config"],
+                "layer_model_config": projection,
+            },
+        }
+        entry = {
+            "type": "AdaptiveLinearLayerConfig",
+            "bias_flag": True,
+            "adaptive_augmentation_config": {
+                "type": "AdaptiveParameterAugmentationConfig",
+                "bias_config": {
+                    "type": "AdditiveDynamicBiasConfig",
+                    "gate_activation": "ActivationOptions.DISABLED",
+                    "model_config": generator,
+                },
+            },
+        }
+        entry_router = "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG"
+        router = "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG"
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Adaptive Terminal",
+            overrides={
+                "HIDDEN_DIM": "8",
+                "CLUSTER_FLAG": "true",
+                "CLUSTER_ENTRY_TOP_K": "1",
+                "CLUSTER_TERMINAL_TOP_K": "3",
+                "CLUSTER_TERMINAL_BALANCING_OPTION": "SIGN",
+                router: json.dumps(terminal),
+                entry_router: json.dumps(entry),
+            },
+        )
+        (reopened,) = self.service.list_snapshots(snapshot.model)
+        settings = self.service.canonical_overrides(reopened)
+        self.assertEqual(json.loads(settings[router]), terminal)
+        self.assertEqual(json.loads(settings[entry_router]), entry)
+        self.assertEqual(settings["CLUSTER_TERMINAL_BALANCING_OPTION"], "SIGN")
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=settings, dataset="Mnist"
+        )
+        kinds = {node.type_name for node in result.nodes}
+        self.assertIn("OuterProductDynamicWeight", kinds)
+        self.assertIn("GeneratorDynamicBias", kinds)
+        self.assertIn("AdditiveDynamicBias", kinds)
+        self.assertIn("SignBalance", kinds)
+        branch = dict(settings)
+        del branch["CLUSTER_TERMINAL_BALANCING_OPTION"]
+        branch["CLUSTER_TERMINAL_ROUTER_OPTION"] = "BRANCH"
+        branch[router] = json.dumps(projection)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=branch, dataset="Mnist"
+        )
+        kinds = {node.type_name for node in result.nodes}
+        self.assertIn("BranchRouter", kinds)
+        self.assertIn("OuterProductDynamicWeight", kinds)
+        self.assertIn("GeneratorDynamicBias", kinds)
+        self.assertNotIn("SignBalance", kinds)
+        with self.assertRaises(ConfigSnapshotFailure):
+            self.service.update_snapshot(
+                snapshot.id,
+                overrides={**branch, "CLUSTER_TERMINAL_ROUTER_OPTION": "CENTROID"},
+            )
+        self.assertEqual(self.store.get(snapshot.id), snapshot)
+        invalid = json.dumps(terminal).replace("SOFTSIGN", "UNKNOWN")
+        with self.assertRaises(ConfigSnapshotFailure):
+            self.service.update_snapshot(
+                snapshot.id, overrides={**settings, router: invalid}
+            )
+        self.assertEqual(self.store.get(snapshot.id), snapshot)
+
+    def test_terminal_snapshot_rejects_a_stale_gain(self) -> None:
+        route = {
+            "CLUSTER_FLAG": "true",
+            "CLUSTER_TERMINAL_TOP_K": "3",
+            "CLUSTER_ENTRY_TOP_K": "1",
+            "CLUSTER_TERMINAL_BALANCING_GAIN": "0.002",
+        }
+        settings = {**route, "CLUSTER_TERMINAL_BALANCING_OPTION": "SIGN"}
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Terminal balancing",
+            overrides=settings,
+        )
+        self.assertEqual(snapshot.overrides, settings)
+        with self.assertRaises(ConfigSnapshotFailure):
+            self.service.update_snapshot(snapshot.id, overrides=route)
+        self.assertEqual(self.store.get(snapshot.id), snapshot)
 
     def test_visit_update_snapshot_round_trip_and_stale_settings(self) -> None:
         overrides = {

@@ -110,12 +110,30 @@ def monitors_response(
     )
 
 
+_CONFIG_LABELS = {
+    "CLUSTER_ENTRY_TOP_K": "Entry top-k",
+    "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG": "Entry projection (JSON)",
+    "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": "Terminal projection (JSON)",
+    "CLUSTER_TERMINAL_ROUTER_OPTION": "Terminal router",
+    "CLUSTER_TERMINAL_CENTROID_GAIN": "Centroid gain",
+    "CLUSTER_TERMINAL_CENTROID_RETENTION": "Centroid retention",
+    "CLUSTER_TERMINAL_BALANCING_OPTION": "Terminal balancing",
+    "CLUSTER_TERMINAL_BALANCING_GAIN": "Balancing gain",
+    "CLUSTER_TERMINAL_DERIVATIVE_GAIN": "Derivative gain",
+    "CLUSTER_TERMINAL_SQUARE_ROOT": "Square root decay",
+    "CLUSTER_TERMINAL_HISTOGRAM_BINS": "Histogram bins",
+    "CLUSTER_TERMINAL_SELECTION_OPTION": "Terminal selection",
+    "CLUSTER_TERMINAL_PRICE_ITERATIONS": "Price iterations",
+    "CLUSTER_TERMINAL_TRANSPORT_PROBABILITY": "Transport probability",
+    "CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE": "Transport temperature",
+    "CLUSTER_TERMINAL_TRANSPORT_SOFTMAX": "Transport softmax",
+    "FEEDBACK_OPTION": "Neuron feedback",
+    "UPDATE_OPTION": "Neuron update",
+}
+
+
 def _config_label(key: str) -> str:
-    if key == "FEEDBACK_OPTION":
-        return "Neuron feedback"
-    if key == "UPDATE_OPTION":
-        return "Neuron update"
-    return key.lower().replace("_", " ")
+    return _CONFIG_LABELS.get(key, key.lower().replace("_", " "))
 
 
 def config_schema_response(schema: ConfigurationSchema) -> ConfigSchemaResponse:

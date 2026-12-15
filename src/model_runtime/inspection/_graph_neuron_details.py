@@ -176,6 +176,22 @@ class NeuronDetails:
     ) -> bool:
         cluster = self._cluster_details(module, limits)
         if cluster is not None:
+            neuron = getattr(module, "neuron_config", None)
+            terminal = getattr(neuron, "terminal_config", None)
+            sampler = getattr(terminal, "sampler_config", None)
+            if getattr(sampler, "has_routing_policy", False):
+                for key, field in (
+                    ("terminalBalance", "balancing_config"),
+                    ("terminalSelection", "selection_config"),
+                    ("terminalRouter", "router_config"),
+                ):
+                    policy = getattr(sampler, field, None)
+                    if policy is not None:
+                        details[key] = type(policy).__name__.removesuffix("Config")
+                        break
+                details["terminalTopK"] = getattr(sampler, "top_k", None)
+                entry = getattr(module, "entry_sampler_config", None)
+                details["entryTopK"] = getattr(entry, "top_k", None)
             learning = getattr(getattr(module, "cfg", None), "learning_config", None)
             update = getattr(learning, "update_option", None)
             if isinstance(update, Enum):

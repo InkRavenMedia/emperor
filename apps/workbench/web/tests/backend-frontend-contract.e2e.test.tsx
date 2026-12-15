@@ -7,6 +7,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigSectionAccordion } from "@/features/workbench/components/config/config-section-accordion";
+import { SelectedNodeDetailsView } from "@/features/workbench/components/graph/selected-node-details-view";
 import { runtimeDefaultsEditor } from "@/features/workbench/state/runtime-defaults/runtime-defaults";
 import { presentRuntimeDefaultsSchema } from "@/features/workbench/state/runtime-defaults/runtime-defaults-presentation";
 import {
@@ -363,6 +364,196 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       );
       expect(isUnauthorizedApiError(logoutError)).toBe(true);
     }, 30_000);
+
+    it("round-trips Terminal routing and clears dependent fields", async () => {
+      await setWorkbenchApiBaseUrl(alpha.baseUrl);
+      await setSessionAuthToken(TOKEN);
+      observeWorkbenchAuthMode("bearer");
+      await fetchModels();
+      const identity = { modelType: "vit", model: "linear", preset: "baseline" };
+      const { fields } = await fetchConfigSchema(identity, identity.preset);
+      const sections = groupConfigFieldsBySectionPath(fields);
+      const cluster = {
+        CLUSTER_FLAG: "true",
+        CLUSTER_ROUTING_MODE: "LEARNED",
+        CLUSTER_X_AXIS_TOTAL_NEURONS: "3",
+        CLUSTER_TERMINAL_TOP_K: "3",
+      };
+      let overrides: OverrideValues = { CLUSTER_FLAG: "true" };
+      function routingSection(title = "Routing") {
+        const presentation = presentRuntimeDefaultsSchema({
+          sections,
+          overrides,
+          search: { query: "" },
+        });
+        const routing = presentation.sections
+          .flatMap((section) => section.children)
+          .find((section) => section.title === title);
+        return routing ? (
+          <ConfigSectionAccordion
+            section={routing}
+            isOpen
+            refCallback={() => undefined}
+            onToggle={() => undefined}
+            onFieldChange={(key, value) => {
+              overrides = runtimeDefaultsEditor.edit(fields, overrides, key, value);
+            }}
+            onFieldReset={(key) => {
+              overrides = runtimeDefaultsEditor.clear(fields, overrides, key);
+            }}
+          />
+        ) : null;
+      }
+      const form = render(routingSection());
+      const selector = { name: "Terminal balancing" };
+      const gain = { name: "Balancing gain" };
+      function selectBalance(name: string) {
+        fireEvent.click(screen.getByRole("button", selector));
+        fireEvent.click(screen.getByRole("option", { name }));
+        form.rerender(routingSection());
+      }
+      async function inspectRouting(badge: string) {
+        const inspected = await inspectModel({ ...identity, overrides, dataset: "Mnist" });
+        const node = inspected.nodes.find((item) => item.typeName === "NeuronCluster");
+        if (!node) throw new Error("Missing NeuronCluster");
+        const details = render(
+          <SelectedNodeDetailsView
+            node={node}
+            canOpenMonitors={false}
+            onOpenMonitors={() => undefined}
+          />,
+        );
+        expect(details.getByText(badge)).toBeVisible();
+        expect(details.getByText("entry k: 1")).toBeVisible();
+        expect(details.getByText("terminal k: 3")).toBeVisible();
+        details.unmount();
+      }
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      overrides = { ...cluster };
+      form.rerender(routingSection());
+      expect(screen.queryByRole("textbox", gain)).toBeNull();
+      selectBalance("GATED");
+      fireEvent.change(screen.getByRole("textbox", { name: "Derivative gain" }), {
+        target: { value: "0" },
+      });
+      expect(overrides.CLUSTER_TERMINAL_DERIVATIVE_GAIN).toBe("0");
+      selectBalance("DECAY");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_DERIVATIVE_GAIN");
+      const decay = screen.getByRole("radiogroup", { name: "Square root decay" });
+      fireEvent.click(within(decay).getByRole("radio", { name: "Off" }));
+      form.rerender(routingSection());
+      expect(overrides.CLUSTER_TERMINAL_SQUARE_ROOT).toBe("false");
+      selectBalance("INTEGRAL");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_SQUARE_ROOT");
+      fireEvent.change(screen.getByRole("textbox", gain), { target: { value: "0.001" } });
+      selectBalance("HISTOGRAM");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_BALANCING_GAIN");
+      expect(screen.queryByRole("textbox", gain)).toBeNull();
+      fireEvent.change(screen.getByRole("textbox", { name: "Histogram bins" }), {
+        target: { value: "512" },
+      });
+      expect(overrides.CLUSTER_TERMINAL_HISTOGRAM_BINS).toBe("512");
+      selectBalance("EXACT");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_HISTOGRAM_BINS");
+      expect(screen.queryByRole("textbox", gain)).toBeNull();
+      selectBalance("SIGN");
+      fireEvent.change(screen.getByRole("textbox", gain), { target: { value: "0" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Entry top-k" }), {
+        target: { value: "1" },
+      });
+      const command = buildTrainingCommand({ ...identity, sections, overrides });
+      expect(command).toContain("--cluster-terminal-balancing-option SIGN");
+      expect(command).toContain("--cluster-terminal-balancing-gain 0");
+      expect(command).toContain("--cluster-entry-top-k 1");
+      await inspectRouting("balance: SignBalance");
+      const saved = await createConfigSnapshot(
+        { ...identity, overrides, name: "Terminal top 3" },
+        createMutationRequestOptions(),
+      );
+      const { snapshots } = await fetchConfigSnapshots(identity);
+      const reopened = snapshots.find((item) => item.id === saved.id);
+      expect(reopened?.overrides).toEqual(overrides);
+      overrides = runtimeDefaultsEditor.replace(fields, reopened?.overrides);
+      form.rerender(routingSection());
+      expect(screen.getByRole("textbox", gain)).toHaveValue("0");
+      fireEvent.click(screen.getByTitle("Reset Terminal balancing"));
+      form.rerender(routingSection());
+      expect(screen.queryByRole("textbox", gain)).toBeNull();
+      expect(overrides).toEqual({ ...cluster, CLUSTER_ENTRY_TOP_K: "1" });
+      selectBalance("SIGN");
+      fireEvent.change(screen.getByRole("textbox", gain), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Terminal selection" }));
+      expect(screen.queryByRole("option", { name: "SINKHORN" })).toBeNull();
+      fireEvent.click(screen.getByRole("option", { name: "PRICE" }));
+      form.rerender(routingSection());
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_BALANCING_OPTION");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_BALANCING_GAIN");
+      fireEvent.change(screen.getByRole("textbox", { name: "Price iterations" }), {
+        target: { value: "4" },
+      });
+      expect(overrides.CLUSTER_TERMINAL_PRICE_ITERATIONS).toBe("4");
+      await inspectRouting("selection: PriceSelection");
+      fireEvent.click(screen.getByRole("button", { name: "Terminal router" }));
+      fireEvent.click(screen.getByRole("option", { name: "BRANCH" }));
+      form.rerender(routingSection());
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Terminal selection" })).toBeNull();
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_SELECTION_OPTION");
+      expect(overrides).not.toHaveProperty("CLUSTER_TERMINAL_PRICE_ITERATIONS");
+      const projection = "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG";
+      const linear = JSON.stringify({ type: "LinearLayerConfig", bias_flag: true });
+      form.rerender(routingSection("Terminal Router"));
+      fireEvent.change(screen.getByRole("textbox", { name: "Terminal projection (JSON)" }), {
+        target: { value: linear },
+      });
+      expect(overrides[projection]).toBe(linear);
+      form.rerender(routingSection());
+      await inspectRouting("router: BranchRouter");
+      fireEvent.click(screen.getByRole("button", { name: "Terminal router" }));
+      fireEvent.click(screen.getByRole("option", { name: "CENTROID" }));
+      form.rerender(routingSection());
+      expect(overrides).not.toHaveProperty(projection);
+      fireEvent.change(screen.getByRole("textbox", { name: "Centroid gain" }), {
+        target: { value: "0" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Centroid retention" }), {
+        target: { value: "0.95" },
+      });
+      expect(overrides.CLUSTER_TERMINAL_CENTROID_GAIN).toBe("0");
+      expect(overrides.CLUSTER_TERMINAL_CENTROID_RETENTION).toBe("0.95");
+      await inspectRouting("router: CentroidRouter");
+      fireEvent.click(screen.getByTitle("Reset Terminal router"));
+      form.rerender(routingSection());
+      expect(overrides).toEqual({ ...cluster, CLUSTER_ENTRY_TOP_K: "1" });
+      const plan = await fetchTrainingRunPlan({
+        ...identity,
+        datasets: ["Mnist"],
+        overrides,
+        search: {
+          mode: "grid",
+          values: { CLUSTER_TERMINAL_BALANCING_OPTION: ["SIGN", "INTEGRAL"] },
+        },
+      });
+      expect(plan.runs.map((run) => run.overrides.CLUSTER_TERMINAL_BALANCING_OPTION))
+        .toEqual(["SIGN", "INTEGRAL"]);
+      const entry = "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG";
+      overrides = runtimeDefaultsEditor.edit(fields, overrides, projection, linear);
+      form.rerender(routingSection("Entry Router"));
+      fireEvent.change(screen.getByRole("textbox", { name: "Entry projection (JSON)" }), {
+        target: { value: linear },
+      });
+      expect(overrides[projection]).toBe(linear);
+      expect(overrides[entry]).toBe(linear);
+      for (const [key, value] of [
+        ["CLUSTER_FLAG", "false"],
+        ["CLUSTER_ROUTING_MODE", "SEQUENTIAL"],
+      ] as const) {
+        const inactive = runtimeDefaultsEditor.edit(fields, overrides, key, value);
+        expect(inactive).not.toHaveProperty(projection);
+        expect(inactive).not.toHaveProperty(entry);
+      }
+    }, 90_000);
 
     it("selects neuron feedback through the package form and plans a search", async () => {
       await setWorkbenchApiBaseUrl(alpha.baseUrl);

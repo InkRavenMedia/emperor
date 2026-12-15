@@ -1,6 +1,72 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": (
+        "Sets the projection as JSON, for example AdaptiveLinearLayerConfig "
+        "with input-dependent weights and biases. Individual stack fields "
+        "require LayerStackConfig and override its settings."
+    ),
+    "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG": (
+        "Supplies the entry projection as a model configuration in JSON. "
+        "The initial entry plane determines its output width."
+    ),
+    "CLUSTER_ENTRY_TOP_K": (
+        "Sets the number of initial routes independently of Terminal top-k. "
+        "Leave blank to use Terminal top-k up to the number of entry positions."
+    ),
+    "CLUSTER_TERMINAL_ROUTER_OPTION": (
+        "Leave blank for the default learned router. BRANCH learns a binary "
+        "tree and selects destinations by path probability. CENTROID uses "
+        "cosine similarity and moving averages without a learned projection."
+    ),
+    "CLUSTER_TERMINAL_CENTROID_GAIN": (
+        "Sets the size of the ranking bias update. Zero freezes the biases "
+        "while centroids still update. Defaults to 0.001."
+    ),
+    "CLUSTER_TERMINAL_CENTROID_RETENTION": (
+        "Fraction of each assigned centroid to retain when mixing in the "
+        "mean of its new inputs. Defaults to 0.99."
+    ),
+    "CLUSTER_TERMINAL_BALANCING_OPTION": (
+        "Selects a balancing rule for each Terminal. Leave blank for ordinary "
+        "routing. Balancing requires zero routing and sampler loss weights."
+    ),
+    "CLUSTER_TERMINAL_BALANCING_GAIN": (
+        "Controls how strongly recent route counts adjust the next ranking. "
+        "Leave blank to use the selected rule’s default gain."
+    ),
+    "CLUSTER_TERMINAL_DERIVATIVE_GAIN": (
+        "Sets the additional correction when an imbalance worsens. "
+        "Zero disables the derivative term."
+    ),
+    "CLUSTER_TERMINAL_SQUARE_ROOT": (
+        "Divide the gain by the square root of the update number by default. "
+        "Turn off to divide by the update number itself."
+    ),
+    "CLUSTER_TERMINAL_HISTOGRAM_BINS": (
+        "Sets the number of bins per destination. More bins increase both "
+        "quantile resolution and memory use. Defaults to 1000."
+    ),
+    "CLUSTER_TERMINAL_SELECTION_OPTION": (
+        "Chooses destinations jointly for the rows at each Terminal during "
+        "training. Leave blank for ordinary top-k selection."
+    ),
+    "CLUSTER_TERMINAL_PRICE_ITERATIONS": (
+        "Sets the number of updates to destination prices for each training "
+        "batch. Evaluation uses the saved prices. Defaults to 14."
+    ),
+    "CLUSTER_TERMINAL_TRANSPORT_PROBABILITY": (
+        "Chance that a training visit uses a detached Sinkhorn plan. "
+        "Defaults to 0.001. Evaluation always uses ordinary top-k."
+    ),
+    "CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE": (
+        "Sets the positive Sinkhorn temperature. Lower values favor the "
+        "highest scores more strongly. Defaults to 0.5."
+    ),
+    "CLUSTER_TERMINAL_TRANSPORT_SOFTMAX": (
+        "Apply softmax before computing the Sinkhorn plan. Leave off to use "
+        "the router logits directly."
+    ),
     "UPDATE_OPTION": (
         "BATCH is the default with active feedback. PER_VISIT updates each Neuron "
         "after an eligible packed visit, then applies its exit supervision at batch close."

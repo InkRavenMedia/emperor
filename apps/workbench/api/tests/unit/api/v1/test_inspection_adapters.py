@@ -27,6 +27,7 @@ from emperor_workbench.api.v1.model_packages._routes import (
 )
 from emperor_workbench.inspection import (
     InProcessInspectionExecutor,
+    InspectionFailure,
     InspectionService,
 )
 from emperor_workbench.model_packages import (
@@ -96,6 +97,207 @@ def _selected_with_metadata(payload: object) -> SelectedModelPackage:
 
 
 class InspectionAdapterEquivalenceTests(unittest.TestCase):
+    def test_terminal_balancing_options_require_an_active_terminal(self) -> None:
+        selector = "CLUSTER_TERMINAL_BALANCING_OPTION"
+        selection = "CLUSTER_TERMINAL_SELECTION_OPTION"
+        router = "CLUSTER_TERMINAL_ROUTER_OPTION"
+        gain = "CLUSTER_TERMINAL_BALANCING_GAIN"
+        entry = "CLUSTER_ENTRY_TOP_K"
+        for key in ("vit/linear", "linears/linear", "gpt/linear"):
+            with self.subTest(model=key):
+                selected = self.catalog().select(key)
+                schema = config_schema_response(selected.configuration("baseline"))
+                space = search_space_response(selected.search_space("baseline"))
+                fields = {field.key: field for field in schema.fields}
+                axes = {axis.key: axis for axis in space.axes}
+                if key == "gpt/linear":
+                    self.assertFalse(
+                        {selector, gain, selection, router, entry} & fields.keys()
+                    )
+                    self.assertNotIn(selector, axes)
+                    self.assertNotIn(selection, axes)
+                    self.assertNotIn(router, axes)
+                    continue
+                self.assertEqual(fields[router].label, "Terminal router")
+                self.assertCountEqual(fields[router].choices, ["BRANCH", "CENTROID"])
+                self.assertEqual(axes[router].values, fields[router].choices)
+                self.assertEqual(
+                    fields["CLUSTER_TERMINAL_CENTROID_GAIN"].label, "Centroid gain"
+                )
+                self.assertEqual(fields[selection].label, "Terminal selection")
+                self.assertEqual(fields[selection].choices, ["PRICE"])
+                self.assertEqual(axes[selection].values, fields[selection].choices)
+                self.assertNotIn("CLUSTER_TERMINAL_TRANSPORT_PROBABILITY", fields)
+                option = fields[selector]
+                self.assertEqual(option.label, "Terminal balancing")
+                self.assertEqual(option.section, "Routing")
+                self.assertEqual(option.flag, "--cluster-terminal-balancing-option")
+                self.assertIn("SIGN", option.choices)
+                self.assertEqual(axes[selector].values, option.choices)
+                self.assertEqual(axes[selector].label, option.label)
+                for field in (
+                    option,
+                    fields[gain],
+                    fields[selection],
+                    fields[router],
+                    fields[entry],
+                    fields["CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG"],
+                    fields["CLUSTER_ENTRY_ROUTER_MODEL_CONFIG"],
+                    fields["CLUSTER_TERMINAL_ROUTER_HIDDEN_DIM"],
+                ):
+                    self.assertTrue(field.nullable)
+                    self.assertIsNone(field.default)
+                    conditions = {c.key: c.values for c in field.applicableWhen}
+                    self.assertEqual(conditions["CLUSTER_FLAG"], [True])
+                    if key.startswith("vit/"):
+                        self.assertEqual(
+                            conditions["CLUSTER_ROUTING_MODE"], ["LEARNED"]
+                        )
+                    else:
+                        self.assertNotIn("CLUSTER_ROUTING_MODE", conditions)
+                    if field.key == gain:
+                        self.assertIn("SIGN", conditions[selector])
+
+    def test_terminal_transport_is_limited_to_language_packages(self) -> None:
+        selector = "CLUSTER_TERMINAL_SELECTION_OPTION"
+        transport = {
+            "CLUSTER_TERMINAL_TRANSPORT_PROBABILITY": "0",
+            "CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE": "0.5",
+            "CLUSTER_TERMINAL_TRANSPORT_SOFTMAX": "false",
+        }
+        cases = (
+            ("bert/linear", "PennTreebankBertPretraining", "bert-pretraining"),
+            ("transformer/linear", "Multi30kDeEn", "text-translation"),
+        )
+        for key, dataset, task in cases:
+            with self.subTest(model=key):
+                selected = self.catalog().select(key)
+                schema = config_schema_response(selected.configuration("baseline"))
+                space = search_space_response(selected.search_space("baseline"))
+                fields = {field.key: field for field in schema.fields}
+                axes = {axis.key: axis for axis in space.axes}
+                self.assertEqual(fields[selector].choices, ["PRICE", "SINKHORN"])
+                self.assertEqual(axes[selector].values, fields[selector].choices)
+                for name in transport:
+                    conditions = {c.key: c.values for c in fields[name].applicableWhen}
+                    self.assertEqual(conditions[selector], ["SINKHORN"])
+                    self.assertTrue(fields[name].label.startswith("Transport "))
+                result = InspectionService(InProcessInspectionExecutor()).inspect(
+                    selected,
+                    preset="baseline",
+                    overrides={
+                        "CLUSTER_FLAG": "true",
+                        "CLUSTER_ROUTING_MODE": "LEARNED",
+                        "CLUSTER_TERMINAL_TOP_K": "2",
+                        selector: "SINKHORN",
+                        **transport,
+                    },
+                    dataset=dataset,
+                    experiment_task=task,
+                )
+                clusters = [n for n in result.nodes if n.type_name == "NeuronCluster"]
+                self.assertTrue(clusters)
+                for cluster in clusters:
+                    self.assertEqual(
+                        cluster.details["terminal_selection"], "SinkhornSelection"
+                    )
+
+    def test_terminal_inspection_keeps_entry_selection_independent(self) -> None:
+        selected = self.catalog().select("linears/linear")
+        inspector = InspectionService(InProcessInspectionExecutor())
+        route = {
+            "CLUSTER_FLAG": "true",
+            "CLUSTER_X_AXIS_TOTAL_NEURONS": "3",
+            "CLUSTER_ENTRY_TOP_K": "1",
+            "CLUSTER_TERMINAL_TOP_K": "3",
+        }
+        cases = (
+            (
+                "terminal_balance",
+                "SignBalance",
+                {
+                    "CLUSTER_TERMINAL_BALANCING_OPTION": "SIGN",
+                    "CLUSTER_TERMINAL_BALANCING_GAIN": "0",
+                },
+            ),
+            (
+                "terminal_selection",
+                "PriceSelection",
+                {
+                    "CLUSTER_TERMINAL_SELECTION_OPTION": "PRICE",
+                    "CLUSTER_TERMINAL_PRICE_ITERATIONS": "3",
+                },
+            ),
+            (
+                "terminal_router",
+                "BranchRouter",
+                {"CLUSTER_TERMINAL_ROUTER_OPTION": "BRANCH"},
+            ),
+            (
+                "terminal_router",
+                "CentroidRouter",
+                {
+                    "CLUSTER_TERMINAL_ROUTER_OPTION": "CENTROID",
+                    "CLUSTER_TERMINAL_CENTROID_GAIN": "0",
+                    "CLUSTER_TERMINAL_CENTROID_RETENTION": "0.95",
+                },
+            ),
+        )
+        for field, kind, settings in cases:
+            with self.subTest(kind=kind):
+                result = inspector.inspect(
+                    selected,
+                    preset="baseline",
+                    overrides={**route, **settings},
+                    dataset="Mnist",
+                )
+                (cluster,) = (n for n in result.nodes if n.type_name == "NeuronCluster")
+                self.assertEqual(cluster.details[field], kind)
+                self.assertEqual(cluster.details["terminal_top_k"], 3)
+                self.assertEqual(cluster.details["entry_top_k"], 1)
+                policies = [n for n in result.nodes if n.type_name == kind]
+                self.assertEqual(len(policies), 3)
+                if kind != "BranchRouter":
+                    for policy in policies:
+                        self.assertEqual(policy.parameter_count, 0)
+                else:
+                    self.assertTrue(
+                        any(n.type_name == "ArrivalAnchors" for n in result.nodes)
+                    )
+
+    def test_terminal_inspection_rejects_penalties_and_stale_settings(self) -> None:
+        selected = self.catalog().select("vit/linear")
+        inspector = InspectionService(InProcessInspectionExecutor())
+        route = {
+            "CLUSTER_FLAG": "true",
+            "CLUSTER_ROUTING_MODE": "LEARNED",
+            "CLUSTER_TERMINAL_BALANCING_OPTION": "SIGN",
+        }
+        invalid = (
+            {"CLUSTER_TERMINAL_SAMPLER_SWITCH_LOSS_WEIGHT": "0.02"},
+            {"CLUSTER_ROUTING_BALANCE_LOSS_WEIGHT": "0.02"},
+            {"CLUSTER_TERMINAL_BALANCING_GAIN": "-1"},
+            {"CLUSTER_ROUTING_MODE": "SEQUENTIAL"},
+            {"CLUSTER_TERMINAL_PRICE_ITERATIONS": "3"},
+            {"CLUSTER_TERMINAL_SELECTION_OPTION": "SINKHORN"},
+            {"CLUSTER_TERMINAL_SELECTION_OPTION": "PRICE"},
+            {"CLUSTER_TERMINAL_ROUTER_OPTION": "BRANCH"},
+            {"CLUSTER_TERMINAL_CENTROID_GAIN": "0"},
+            {"CLUSTER_TERMINAL_DERIVATIVE_GAIN": "0"},
+            {
+                "CLUSTER_TERMINAL_BALANCING_OPTION": "EXACT",
+                "CLUSTER_TERMINAL_SAMPLER_NORMALIZE_PROBABILITIES_FLAG": "true",
+            },
+        )
+        for settings in invalid:
+            with self.subTest(settings=settings), self.assertRaises(InspectionFailure):
+                inspector.inspect(
+                    selected,
+                    preset="baseline",
+                    overrides={**route, **settings},
+                    dataset="Mnist",
+                )
+
     def test_feedback_selector_and_search_use_the_same_enum(self) -> None:
         for key in ("vit/expert_linear_adaptive", "linears/linear", "gpt/linear"):
             with self.subTest(model=key):
