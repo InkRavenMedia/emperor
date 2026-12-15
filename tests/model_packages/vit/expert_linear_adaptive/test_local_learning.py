@@ -1,6 +1,9 @@
+from dataclasses import asdict
+
 import pytest
 import torch
 
+from emperor.datasets.image.classification import MixedImagePretrainingExtended
 from emperor.experiments import ExperimentTask
 from models.catalog import model_package
 
@@ -22,13 +25,13 @@ def configuration(**settings):
     return PACKAGE.build_configuration(experiment_task=TASK, config_overrides=parsed)
 
 
-def test_local_configuration_is_explicit_and_defaults_to_shared_reconstruction():
+def test_feedback_is_disabled_unless_selected_and_shares_projections_by_default():
     baseline = configuration()
     assert (
         getattr(baseline.experiment_config.encoder_config, "learning_config", None)
         is None
     )
-    candidate = configuration(local_learning_flag=True)
+    candidate = configuration(feedback_option="RECONSTRUCTION")
     learning = candidate.experiment_config.encoder_config.learning_config
     assert learning.feedback.reconstruction.weight == 1.0
     assert learning.feedback.memory is None
@@ -50,14 +53,12 @@ def test_feedback_grouping_must_include_every_image_position_before_build(role):
     from emperor.augmentations.adaptive_parameters import MeanGroupingConfig
 
     settings = {
-        "local_learning_flag": True,
-        "local_learning_memory_flag": True,
-        "local_learning_synthetic_flag": True,
+        "feedback_option": "ALL",
         "local_learning_shared_flag": role in ("trunk", "reconstruction"),
         "cluster_nucleus_compression_flag": True,
         "cluster_nucleus_compression_slots": 4,
     }
-    config = configuration(local_learning_flag=True)
+    config = configuration(feedback_option="RECONSTRUCTION")
     learning = config.experiment_config.encoder_config.learning_config
     trunk = learning.feedback.projections.trunk
     for length in (4, 5):
@@ -82,7 +83,9 @@ def test_feedback_grouping_must_include_every_image_position_before_build(role):
 
 def test_external_rgb_training_stays_on_decoder_and_ce_reaches_one_candidate():
     torch.manual_seed(127)
-    config = configuration(local_learning_flag=True, local_learning_fixed_rounds=1)
+    config = configuration(
+        feedback_option="RECONSTRUCTION", local_learning_fixed_rounds=1
+    )
     model = PACKAGE.build_model(config).train()
     encoder = model.network.encoder
     images = torch.randn(1, 3, 32, 32)
@@ -107,42 +110,50 @@ def test_external_rgb_training_stays_on_decoder_and_ce_reaches_one_candidate():
     assert all(p.grad is None for p in encoder.transformer.entry_sampler.parameters())
 
 
-def test_inspection_estimate_counts_each_materialized_role_and_trunk_once_per_site():
+def _inspection_estimate(**settings) -> int:
     from model_runtime.inspection.preflight import preflight_inspection_configuration
 
-    spec = PACKAGE.runtime_defaults_spec
-    settings = spec.parse_overrides(CLUSTER)
-    estimates = []
-    for options in (
-        {},
-        {"local_learning_flag": True},
-        {"local_learning_flag": True, "local_learning_synthetic_flag": True},
-        {
-            "local_learning_flag": True,
-            "local_learning_synthetic_flag": True,
-            "local_learning_shared_flag": False,
-        },
-    ):
-        estimates.append(
-            preflight_inspection_configuration(
-                PACKAGE,
-                {**settings, **options},
-                PACKAGE.default_preset,
-                effective_configuration=configuration(**options),
-            )
-        )
-    baseline, reconstruction, shared, independent = estimates
-    assert reconstruction > baseline
-    assert shared - reconstruction == 2 * (8 * 8 + 8)
+    return preflight_inspection_configuration(
+        PACKAGE,
+        PACKAGE.runtime_defaults_spec.parse_overrides({**CLUSTER, **settings}),
+        PACKAGE.default_preset,
+        effective_configuration=configuration(**settings),
+    )
+
+
+def test_inspection_estimate_counts_each_materialized_role_and_trunk_once_per_site():
+    from emperor.linears import LinearLayerConfig
+
+    baseline = _inspection_estimate()
+    assert baseline == _inspection_estimate(feedback_option="DISABLED")
+    memory = _inspection_estimate(feedback_option="MEMORY")
+    assert memory > baseline
+    assert memory == _inspection_estimate(feedback_option="RECONSTRUCTION")
+    assert memory == _inspection_estimate(feedback_option="SYNTHETIC")
+
+    shared = _inspection_estimate(feedback_option="ALL")
+    assert shared - memory == 2 * 2 * (8 * 8 + 8)
+    readiness = _inspection_estimate(
+        feedback_option="ALL", local_learning_readiness_flag=True
+    )
+    assert readiness - shared == 2 * (8 + 1)
+    independent = _inspection_estimate(
+        feedback_option="ALL", local_learning_shared_flag=False
+    )
     assert independent > shared
+
+    plain_memory = _inspection_estimate(
+        feedback_option="MEMORY",
+        local_learning_shared_flag=False,
+        local_learning_memory_config=LinearLayerConfig(bias_flag=False),
+    )
+    assert plain_memory - baseline == 2 * 8 * 8
 
 
 def test_joint_training_routes_one_masked_pass_through_each_feedback_role():
     torch.manual_seed(911)
     config = configuration(
-        local_learning_flag=True,
-        local_learning_memory_flag=True,
-        local_learning_synthetic_flag=True,
+        feedback_option="ALL",
         local_learning_readiness_flag=True,
         local_learning_readiness_min_rounds=2,
         cluster_max_steps=1,
@@ -227,10 +238,8 @@ def test_saved_overrides_rebuild_independent_typed_projection_families():
     )
     options = {
         **CLUSTER,
-        "local_learning_flag": True,
+        "feedback_option": "ALL",
         "local_learning_shared_flag": False,
-        "local_learning_memory_flag": True,
-        "local_learning_synthetic_flag": True,
         "local_learning_synthetic_injection_weight": 0.0,
         "local_learning_synthetic_return_weight": 0.2,
         "local_learning_synthetic_config": outer,
@@ -261,12 +270,12 @@ def test_saved_overrides_rebuild_independent_typed_projection_families():
     ("overrides", "reason"),
     [
         (
-            {"local_learning_flag": False, "local_learning_memory_flag": False},
-            "local_learning_flag",
+            {"feedback_option": "DISABLED", "local_learning_memory_weight": 0.0},
+            "feedback_option",
         ),
         (
             {"local_learning_synthetic_return_weight": 0.0},
-            "local_learning_synthetic_flag",
+            "local_learning_synthetic_return_weight",
         ),
         ({"cluster_flag": False}, "cluster_flag"),
         ({"cluster_halting_flag": True}, "cluster_halting_flag"),
@@ -284,12 +293,12 @@ def test_saved_overrides_rebuild_independent_typed_projection_families():
 )
 def test_incompatible_local_controls_fail_at_configuration_time(overrides, reason):
     with pytest.raises(ValueError, match=reason):
-        configuration(**{"local_learning_flag": True, **overrides})
+        configuration(**{"feedback_option": "RECONSTRUCTION", **overrides})
 
 
 def test_standard_classifier_can_select_local_learning():
     parsed = PACKAGE.runtime_defaults_spec.parse_overrides(
-        {**CLUSTER, "image_patch_size": 14, "local_learning_flag": True}
+        {**CLUSTER, "image_patch_size": 14, "feedback_option": "RECONSTRUCTION"}
     )
     config = PACKAGE.build_configuration(config_overrides=parsed)
     assert config.experiment_config.encoder_config.learning_config is not None
@@ -302,7 +311,7 @@ def test_runtime_backbone_carries_the_same_cluster_feedback_options():
     from models.vit.expert_linear_adaptive.runtime_defaults import runtime_from_flat
 
     parsed = PACKAGE.runtime_defaults_spec.parse_overrides(
-        {**CLUSTER, "local_learning_flag": True}
+        {**CLUSTER, "feedback_option": "RECONSTRUCTION"}
     )
     runtime = runtime_from_flat(parsed)
     backbone = VitExpertLinearAdaptiveConfigBuilder(runtime=runtime).build()
@@ -318,8 +327,7 @@ def test_cli_builds_three_way_independent_feedback_from_joint_task_controls():
         --cluster-flag true --cluster-routing-mode LEARNED
         --cluster-x-axis-total-neurons 3 --cluster-terminal-top-k 3
         --hidden-dim 8 --stack-num-layers 1 --image-patch-size 16
-        --local-learning-flag true --local-learning-shared-flag false
-        --local-learning-memory-flag true --local-learning-synthetic-flag true
+        --feedback-option ALL --local-learning-shared-flag false
         """.split(),
     )
     config = PACKAGE.build_configuration(
@@ -343,17 +351,33 @@ def test_cli_builds_three_way_independent_feedback_from_joint_task_controls():
         )
 
 
-def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
-    config = configuration(
+def _vit016_configuration(**settings):
+    options = dict(
+        cluster_flag=True,
+        cluster_routing_mode="LEARNED",
+        cluster_terminal_top_k=2,
         hidden_dim=32,
+        image_height=32,
         image_patch_size=5,
         image_patch_stride=3,
+        mixed_image_sources="mnist,fashion-mnist,cifar10,cifar100,svhn,image-net32",
+        mask_block_size=4,
+        mask_ratio=0.5,
+        objective="both",
+        reconstruction_loss_weight=1.0,
+        reconstruction_head_option="ADAPTIVE_LINEAR",
+        reconstruction_head_bank_size=32,
+        classifier_head_option="ADAPTIVE_LINEAR",
+        classifier_head_bank_size=12,
+        layer_norm_position="AFTER",
+        submodule_stack_layer_norm_position="AFTER",
+        stack_dropout_probability=0.1,
         stack_num_layers=2,
         cluster_x_axis_total_neurons=11,
         cluster_y_axis_total_neurons=11,
         cluster_initial_x_axis_total_neurons=3,
         cluster_initial_y_axis_total_neurons=3,
-        cluster_max_steps=7,
+        cluster_initial_z_axis_total_neurons=1,
         cluster_adaptive_router_flag=True,
         cluster_attention_residual_flag=True,
         cluster_nucleus_compression_flag=True,
@@ -364,11 +388,43 @@ def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
         attention_option="SoftMixtureAttentionConfig",
         expert_option="SoftMixtureOfExpertsConfig",
         attention_soft_moe_num_experts=4,
+        attn_bias_flag=False,
+        attn_chunk_size=3,
+        attn_grouping_input_order="SEQUENCE_FIRST",
+        attn_grouping_method="SumGroupingConfig",
+        attn_grouping_scope="SEQUENCE",
+        attn_grouping_sequence_length=30,
+        attn_source_memory_chunk_size=5,
+        attn_source_memory_flag=True,
+        attn_source_memory_grouping_method="SumGroupingConfig",
+        attn_source_memory_model_option="ADAPTIVE_LINEAR",
+        attn_stack_activation="DISABLED",
+        attn_stack_apply_output_postprocessing_flag=False,
+        expert_stack_num_layers=1,
+        ff_num_layers=1,
+        ff_stack_apply_output_postprocessing_flag=False,
+        ff_stack_layer_norm_position="DISABLED",
+        num_experts=4,
+        sampler_switch_loss_weight=0.0,
         soft_moe_num_experts=4,
         soft_moe_slots_per_expert=4,
+        bias_option="GeneratorDynamicBiasConfig",
+        bias_option_flag=True,
+        generator_depth=5,
+        adaptive_generator_stack_last_layer_bias_option="DISABLED",
+        adaptive_generator_stack_num_layers=5,
+        adaptive_generator_stack_residual_connection_option="WeightedResidualConfig",
         weight_option_flag=True,
         weight_option="MatrixWeightsMixtureConfig",
         weight_mixture_num_experts=32,
+        weight_mixture_router_generator_stack_independent_flag=True,
+        weight_mixture_router_generator_stack_num_layers=5,
+        weight_mixture_router_generator_stack_residual_connection_option="WeightedResidualConfig",
+        weight_normalization_position_option="DISABLED",
+        weight_decay_option="ExponentialDecayConfig",
+        weight_decay_rate=0.0001,
+        weight_decay_warmup_batches=5_000,
+        learning_rate=0.0001,
         recurrent_flag=True,
         recurrent_composition_option="TinyRecursiveModelRecurrentConfig",
         recurrent_compression_slots=12,
@@ -378,9 +434,129 @@ def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
         recurrent_forward_calls_before_iteration_increment=20_000,
         recurrent_latent_updates_per_answer_update=2,
         recurrent_stack_halting_flag=True,
-        local_learning_flag=True,
-        local_learning_memory_flag=True,
-        local_learning_synthetic_flag=True,
+        recurrent_min_steps=2,
+        recurrent_no_gradient_transition_count=0,
+        recurrent_ponder_cost_weight=0.01,
+        recurrent_residual_block_size=1,
+        recurrent_residual_connection_option="AttentionResidualConfig",
+        recurrent_residual_rms_norm_epsilon=1e-6,
+        recurrent_smooth_iteration_growth_flag=True,
+    )
+    return PACKAGE.build_configuration(
+        preset=PACKAGE.resolve_preset("baseline"),
+        experiment_task=TASK,
+        dataset=MixedImagePretrainingExtended,
+        config_overrides=PACKAGE.runtime_defaults_spec.parse_overrides(
+            options | settings
+        ),
+    )
+
+
+def _ordinary_vit016(**settings):
+    torch.manual_seed(741)
+    config = _vit016_configuration(
+        cluster_max_steps=2,
+        cluster_halting_flag=True,
+        cluster_halting_option="StickBreakingConfig",
+        cluster_halting_hidden_state_mode="RAW",
+        cluster_halting_min_steps=1,
+        cluster_halting_ponder_cost_weight=1.0,
+        cluster_halting_threshold=0.999,
+        cluster_routing_balance_loss_weight=0.01,
+        **settings,
+    )
+    task = PACKAGE.build_model(config).train()
+    cluster = task.network.encoder.transformer
+    assert sum(p.numel() for p in task.parameters() if p.requires_grad) == 20_691_105
+    assert task.cfg.hidden_dim == 32 and task.cfg.reconstruction_loss_weight == 1.0
+    assert len(cluster.cluster) == 9 and cluster.max_steps == 2
+    assert cluster.cfg.entry_sampler_config.top_k == 2
+    assert cluster.cfg.learning_config is None
+    assert cluster.cfg.halting_config is not None
+    assert cluster.cfg.routing_balance_loss_weight == 0.01
+    assert all(
+        site.feedback is site.readiness is None for site in cluster.cluster.values()
+    )
+    return task
+
+
+def _vit016_step(task):
+    cluster = task.network.encoder.transformer
+    outputs = {}
+
+    def capture_heads(_module, _args, result):
+        logits, rgb, auxiliary = result
+        outputs["logits"] = logits.detach()
+        outputs["rgb"] = rgb.detach()
+        outputs["auxiliary"] = auxiliary.detach()
+
+    def request_trace(_module, args, kwargs):
+        return args, {**kwargs, "return_trace": True}
+
+    def capture_route(_module, _args, result):
+        response, trace = result
+        outputs["route"] = asdict(trace)
+        return response
+
+    torch.manual_seed(735)
+    batch = (torch.rand(1, 3, 32, 32), torch.tensor([0]), torch.tensor([5]))
+    with (
+        task.network.register_forward_hook(capture_heads),
+        cluster.register_forward_pre_hook(request_trace, with_kwargs=True),
+        cluster.register_forward_hook(capture_route),
+    ):
+        loss = task.training_step(batch, 0)
+    assert loss.isfinite()
+    loss.backward()
+    assert outputs["logits"].shape == (1, 1_140)
+    assert outputs["rgb"].shape == batch[0].shape
+    assert outputs["route"]["entry_selected_coordinates"].shape[1] == 2
+    return outputs, loss.detach(), torch.get_rng_state()
+
+
+def _assert_identical_tensors(expected, actual):
+    assert tuple(expected) == tuple(actual)
+    for name, tensor in expected.items():
+        other = actual[name]
+        if tensor is None:
+            assert other is None, name
+        else:
+            assert other is not None and tensor.dtype == other.dtype, name
+            assert torch.equal(tensor, other), name
+
+
+@torch.random.fork_rng(devices=[])
+def test_vit016_omitted_and_disabled_feedback_keep_identical_training_state():
+    omitted = _ordinary_vit016()
+    initial_rng = torch.get_rng_state()
+    checkpoint = {"state_dict": omitted.state_dict()}
+    omitted.on_save_checkpoint(checkpoint)
+    disabled = _ordinary_vit016(feedback_option="DISABLED")
+    assert torch.equal(torch.get_rng_state(), initial_rng)
+    _assert_identical_tensors(checkpoint["state_dict"], disabled.state_dict())
+    disabled.on_load_checkpoint(checkpoint)
+    disabled.load_state_dict(checkpoint["state_dict"], strict=True)
+    torch.testing.assert_close(
+        _vit016_step(omitted), _vit016_step(disabled), rtol=0, atol=0
+    )
+    _assert_identical_tensors(omitted.state_dict(), disabled.state_dict())
+    gradients = {name: p.grad for name, p in omitted.named_parameters()}
+    assert any(gradient is None for gradient in gradients.values())
+    assert any(gradient is not None for gradient in gradients.values())
+    assert all(
+        gradient.isfinite().all()
+        for gradient in gradients.values()
+        if gradient is not None
+    )
+    _assert_identical_tensors(
+        gradients, {name: p.grad for name, p in disabled.named_parameters()}
+    )
+
+
+def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
+    config = _vit016_configuration(
+        cluster_max_steps=7,
+        feedback_option="ALL",
         local_learning_readiness_flag=True,
     )
     cluster = config.experiment_config.encoder_config
@@ -419,9 +595,7 @@ def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback
         recurrent_answer_update_count=2,
         recurrent_latent_updates_per_answer_update=1,
         recurrent_stack_halting_flag=True,
-        local_learning_flag=True,
-        local_learning_memory_flag=True,
-        local_learning_synthetic_flag=True,
+        feedback_option="ALL",
         local_learning_readiness_flag=True,
         local_learning_readiness_shared_summary_flag=True,
     )
@@ -438,7 +612,7 @@ def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback
 @pytest.mark.parametrize("objective", ["classification", "reconstruction"])
 def test_local_configuration_rejects_single_objective_before_model_build(objective):
     with pytest.raises(ValueError, match="joint"):
-        configuration(local_learning_flag=True, objective=objective)
+        configuration(feedback_option="RECONSTRUCTION", objective=objective)
 
 
 def test_inspection_exposes_role_controls_and_counts_each_shared_trunk_once():
@@ -451,14 +625,11 @@ def test_inspection_exposes_role_controls_and_counts_each_shared_trunk_once():
     fields = {field.key: field for field in configuration_schema(PACKAGE).fields}
     control = fields["LOCAL_LEARNING_SYNTHETIC_RETURN_WEIGHT"]
     assert control.section_path == ("Neuron Cluster", "Local Learning")
-    assert {rule.key for rule in control.applicable_when} == {
-        "LOCAL_LEARNING_FLAG",
-        "LOCAL_LEARNING_SYNTHETIC_FLAG",
-    }
+    (condition,) = control.applicable_when
+    assert condition.key == "FEEDBACK_OPTION"
+    assert condition.values == ("SYNTHETIC", "ALL")
     options = dict(
-        local_learning_flag=True,
-        local_learning_memory_flag=True,
-        local_learning_synthetic_flag=True,
+        feedback_option="ALL",
         local_learning_readiness_flag=True,
     )
     result = inspect_model(

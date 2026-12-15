@@ -4,14 +4,40 @@ import pytest
 import torch
 
 from emperor.linears import LinearLayerConfig
-from emperor.neuron import IndependentFeedbackConfig, NeuronFeedbackConfig
+from emperor.neuron import (
+    IndependentFeedbackConfig,
+    InputReconstructionConfig,
+    NeuronFeedbackConfig,
+    NeuronFeedbackOptions,
+)
 from emperor.neuron._feedback import NeuronFeedback
+
+
+def test_feedback_enum_defines_exactly_the_public_choices_and_their_roles():
+    choices = {
+        "DISABLED": (0, False, False, False),
+        "RECONSTRUCTION": (1, True, False, False),
+        "MEMORY": (2, False, True, False),
+        "SYNTHETIC": (3, False, False, True),
+        "ALL": (4, True, True, True),
+    }
+    assert NeuronFeedbackOptions.names() == list(choices)
+    for name, roles in choices.items():
+        option = NeuronFeedbackOptions.get_member(name)
+        assert (
+            option.value,
+            option.uses_reconstruction,
+            option.uses_memory,
+            option.uses_synthetic,
+        ) == roles
 
 
 def test_reconstruction_uses_its_own_projection_and_only_valid_rows():
     projection = LinearLayerConfig(bias_flag=True)
     config = NeuronFeedbackConfig(
-        projections=IndependentFeedbackConfig(reconstruction=projection)
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        projections=IndependentFeedbackConfig(reconstruction=projection),
+        reconstruction=InputReconstructionConfig(),
     )
     first = NeuronFeedback(config, width=3)
     second = NeuronFeedback(config, width=3)
@@ -58,12 +84,14 @@ def shared_config():
     )
     readout = LinearLayerConfig(bias_flag=True)
     return NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.ALL,
         projections=SharedFeedbackConfig(
             trunk=trunk,
             reconstruction_readout=readout,
             memory_readout=readout,
             synthetic_readout=readout,
         ),
+        reconstruction=InputReconstructionConfig(),
         memory=PreviousVisitSumConfig(),
         synthetic=DirectInputGradientConfig(),
     )
@@ -116,6 +144,24 @@ def test_invalid_feedback_settings_fail_before_projection_builds():
     config = shared_config()
     dense = LinearLayerConfig(bias_flag=True)
     for invalid, match in (
+        (replace(config, feedback_option="ALL"), "feedback_option"),
+        (replace(config, feedback_option=False), "feedback_option"),
+        (replace(config, feedback_option=NeuronFeedbackOptions.DISABLED), "DISABLED"),
+        (
+            replace(config, feedback_option=NeuronFeedbackOptions.MEMORY),
+            "reconstruction",
+        ),
+        (
+            replace(config, feedback_option=NeuronFeedbackOptions.RECONSTRUCTION),
+            "memory",
+        ),
+        (
+            replace(
+                config,
+                projections=replace(config.projections, reconstruction_readout=None),
+            ),
+            "reconstruction",
+        ),
         (replace(config, reconstruction=None), "reconstruction"),
         (replace(config, synthetic=None), "synthetic"),
         (replace(config, memory=None), "memory"),
@@ -166,13 +212,96 @@ def test_independent_heads_use_distinct_registered_weights_and_call_schedules():
     )
 
 
+@pytest.mark.parametrize("shared", [True, False])
+def test_memory_alone_uses_only_the_eligible_detached_context(shared):
+    template = shared_config()
+    trunk = template.projections.trunk
+    projections = (
+        replace(
+            template.projections, reconstruction_readout=None, synthetic_readout=None
+        )
+        if shared
+        else IndependentFeedbackConfig(memory=trunk)
+    )
+    config = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.MEMORY,
+        projections=projections,
+        memory=template.memory,
+    )
+    feedback = NeuronFeedback(config, width=2)
+    heads = feedback.projections
+    assert heads.reconstruction is heads.synthetic is None
+    projection = heads.trunk if shared else heads.memory
+    layer = projection.layer
+    decay = layer.adaptive_behaviour.weight_model._decay_policy.decay_step
+    current = torch.randn(3, 5, 2, requires_grad=True)
+    context = torch.randn_like(current, requires_grad=True)
+    valid = torch.ones(3, 5, dtype=torch.bool)
+    valid[0, 3:] = False
+    previous_valid = torch.ones_like(valid)
+    previous_valid[1] = False
+    overlap = valid & previous_valid
+    calls = []
+    with layer.register_forward_pre_hook(lambda _, inputs: calls.append(inputs[0])):
+        assert feedback(current, valid).memory is None
+        assert feedback(current, valid, context, ~valid).memory is None
+        assert not calls and decay.item() == 0
+        output = feedback(current, valid, context, previous_valid)
+    assert len(calls) == 1 and decay.item() == 1
+    torch.testing.assert_close(calls[0], context[overlap])
+    assert output.reconstruction is output.synthetic is None
+    assert output.memory[~overlap].count_nonzero() == 0
+    output.memory.sum().backward()
+    assert current.grad is context.grad is None
+    assert all(p.grad is not None for p in feedback.parameters())
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_synthetic_alone_uses_only_valid_restored_features(shared):
+    template = shared_config()
+    trunk = template.projections.trunk
+    projections = (
+        replace(template.projections, reconstruction_readout=None, memory_readout=None)
+        if shared
+        else IndependentFeedbackConfig(synthetic=trunk)
+    )
+    config = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.SYNTHETIC,
+        projections=projections,
+        synthetic=template.synthetic,
+    )
+    feedback = NeuronFeedback(config, width=2)
+    heads = feedback.projections
+    assert heads.reconstruction is heads.memory is None
+    projection = heads.trunk if shared else heads.synthetic
+    layer = projection.layer
+    decay = layer.adaptive_behaviour.weight_model._decay_policy.decay_step
+    current = torch.randn(3, 5, 2, requires_grad=True)
+    valid = torch.arange(5) < torch.tensor([2, 0, 5])[:, None]
+    empty = feedback(current, torch.zeros_like(valid))
+    assert empty.reconstruction is empty.memory is None
+    assert empty.synthetic.count_nonzero() == 0 and decay.item() == 0
+    calls = []
+    with layer.register_forward_pre_hook(lambda _, inputs: calls.append(inputs[0])):
+        output = feedback(current, valid)
+    assert len(calls) == 1 and decay.item() == 1
+    torch.testing.assert_close(calls[0], current[valid])
+    assert output.reconstruction is output.memory is None
+    assert output.synthetic[~valid].count_nonzero() == 0
+    output.synthetic.sum().backward()
+    assert current.grad[~valid].count_nonzero() == 0
+    assert all(p.grad is not None for p in feedback.parameters())
+
+
 def grouped_template(grouping):
     trunk = shared_config().projections.trunk
     augmentation = replace(trunk.adaptive_augmentation_config, grouping_config=grouping)
     return NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
         projections=IndependentFeedbackConfig(
             reconstruction=replace(trunk, adaptive_augmentation_config=augmentation)
-        )
+        ),
+        reconstruction=InputReconstructionConfig(),
     )
 
 
@@ -349,7 +478,11 @@ def test_projection_variants_match_direct_builds(components):
         bias_flag=True,
         adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(**components),
     )
-    config = NeuronFeedbackConfig(IndependentFeedbackConfig(template))
+    config = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        projections=IndependentFeedbackConfig(template),
+        reconstruction=InputReconstructionConfig(),
+    )
     feedback = NeuronFeedback(config, width=2)
     direct = template.build(LinearLayerConfig(input_dim=2, output_dim=2))
     direct.load_state_dict(feedback.projections.reconstruction.layer.state_dict())
@@ -467,3 +600,22 @@ def test_shared_auxiliary_is_collected_once_per_real_call(monkeypatch):
     torch.testing.assert_close(first.auxiliary, torch.tensor(0.25))
     second = feedback(values, valid, values, valid)
     torch.testing.assert_close(second.auxiliary, torch.tensor(1.25))
+
+
+def test_auxiliary_reduction_preserves_shared_readout_order():
+    from contextlib import ExitStack
+
+    feedback = NeuronFeedback(shared_config(), width=2)
+    heads = feedback.projections
+    losses = iter((1e10, 0.0, 1.0, 0.0, -1e10))
+
+    def observe_loss(module, arguments, state):
+        state.loss = torch.tensor(next(losses))
+
+    values = torch.randn(4, 3, 2)
+    valid = torch.ones(4, 3, dtype=torch.bool)
+    with ExitStack() as stack:
+        for head in (heads.trunk, heads.reconstruction, heads.memory, heads.synthetic):
+            stack.enter_context(head.register_forward_hook(observe_loss))
+        result = feedback(values, valid, values, valid)
+    torch.testing.assert_close(result.auxiliary, torch.tensor(1.0), atol=0, rtol=0)

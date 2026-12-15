@@ -7,6 +7,7 @@ import torch
 
 from emperor._validation import AdaptiveGroupingTraversal
 from emperor.linears import LinearLayerConfig
+from emperor.neuron._options import NeuronFeedbackOptions
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -17,27 +18,17 @@ if TYPE_CHECKING:
 class FeedbackValidator:
     @classmethod
     def validate(cls, config: NeuronFeedbackConfig, width: int) -> None:
-        from .config import (
-            DirectInputGradientConfig,
-            IndependentFeedbackConfig,
-            InputReconstructionConfig,
-            PreviousVisitSumConfig,
-            SharedFeedbackConfig,
-        )
+        from .config import IndependentFeedbackConfig, SharedFeedbackConfig
 
         if type(width) is not int or width <= 0:
             raise ValueError("Feedback width must be a positive integer.")
-        cls._require_type(
-            "reconstruction", config.reconstruction, InputReconstructionConfig
-        )
-        cls._validate_weight("reconstruction.weight", config.reconstruction.weight)
-        if config.memory is not None:
-            cls._require_type("memory", config.memory, PreviousVisitSumConfig)
-            cls._validate_weight("memory.weight", config.memory.weight)
-        if config.synthetic is not None:
-            cls._require_type("synthetic", config.synthetic, DirectInputGradientConfig)
-            cls._validate_weight("injection_weight", config.synthetic.injection_weight)
-            cls._validate_weight("return_weight", config.synthetic.return_weight)
+        option = config.feedback_option
+        cls._require_type("feedback_option", option, NeuronFeedbackOptions)
+        if option is NeuronFeedbackOptions.DISABLED:
+            raise ValueError(
+                "DISABLED requires the cluster learning_config to be absent."
+            )
+        cls._validate_roles(config)
 
         projections = config.projections
         cls._require_type(
@@ -48,19 +39,56 @@ class FeedbackValidator:
         if isinstance(projections, SharedFeedbackConfig):
             cls._validate_projection("trunk", projections.trunk, width)
         heads = projections.readouts()
-        cls._validate_projection("reconstruction", heads.reconstruction, width)
-        if (config.memory is None) != (heads.memory is None):
-            raise ValueError(
-                "Provide a memory projection exactly when memory is enabled."
-            )
-        if (config.synthetic is None) != (heads.synthetic is None):
-            raise ValueError(
-                "Provide a synthetic projection exactly when synthetic feedback is enabled."
-            )
-        if heads.memory is not None:
-            cls._validate_projection("memory", heads.memory, width)
-        if heads.synthetic is not None:
-            cls._validate_projection("synthetic", heads.synthetic, width)
+        for name, settings, projection in (
+            ("reconstruction", config.reconstruction, heads.reconstruction),
+            ("memory", config.memory, heads.memory),
+            ("synthetic", config.synthetic, heads.synthetic),
+        ):
+            if (settings is None) != (projection is None):
+                raise ValueError(
+                    f"Provide a {name} projection exactly when {name} is enabled."
+                )
+            if projection is not None:
+                cls._validate_projection(name, projection, width)
+
+    @classmethod
+    def _validate_roles(cls, config: NeuronFeedbackConfig) -> None:
+        from .config import (
+            DirectInputGradientConfig,
+            InputReconstructionConfig,
+            PreviousVisitSumConfig,
+        )
+
+        option = config.feedback_option
+        for name, enabled, settings, expected in (
+            (
+                "reconstruction",
+                option.uses_reconstruction,
+                config.reconstruction,
+                InputReconstructionConfig,
+            ),
+            ("memory", option.uses_memory, config.memory, PreviousVisitSumConfig),
+            (
+                "synthetic",
+                option.uses_synthetic,
+                config.synthetic,
+                DirectInputGradientConfig,
+            ),
+        ):
+            if enabled != (settings is not None):
+                raise ValueError(
+                    f"{name} settings must match feedback_option {option.name}."
+                )
+            if settings is not None:
+                cls._require_type(name, settings, expected)
+
+        if config.reconstruction is not None:
+            cls._validate_weight("reconstruction.weight", config.reconstruction.weight)
+        if config.memory is not None:
+            cls._validate_weight("memory.weight", config.memory.weight)
+        if config.synthetic is not None:
+            cls._validate_weight("injection_weight", config.synthetic.injection_weight)
+            cls._validate_weight("return_weight", config.synthetic.return_weight)
 
     @staticmethod
     def _require_type(

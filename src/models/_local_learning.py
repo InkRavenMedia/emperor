@@ -19,6 +19,7 @@ from emperor.neuron import (
     LocalSequenceLearningConfig,
     NeuronClusterConfig,
     NeuronFeedbackConfig,
+    NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
@@ -34,14 +35,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class LocalLearningOptions:
+    feedback_option: NeuronFeedbackOptions
     shared_flag: bool = True
     trunk_config: LinearLayerConfig | None = None
     reconstruction_config: LinearLayerConfig | None = None
     reconstruction_weight: float = 1.0
-    memory_flag: bool = False
     memory_config: LinearLayerConfig | None = None
     memory_weight: float = 1.0
-    synthetic_flag: bool = False
     synthetic_config: LinearLayerConfig | None = None
     synthetic_injection_weight: float = 0.01
     synthetic_return_weight: float = 1.0
@@ -58,16 +58,18 @@ class LocalLearningOptions:
         cls, namespace: dict[str, Any], section: Section, *, tensor: bool
     ) -> None:
         annotations = namespace["__annotations__"]
-        namespace["LOCAL_LEARNING_FLAG"] = False
-        annotations["LOCAL_LEARNING_FLAG"] = Annotated[bool, section]
+        namespace["FEEDBACK_OPTION"] = NeuronFeedbackOptions.DISABLED
+        annotations["FEEDBACK_OPTION"] = Annotated[NeuronFeedbackOptions, section]
         constructors = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
         applicability = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
-        applicability["LOCAL_LEARNING_FLAG"] = {"CLUSTER_FLAG": (True,)}
+        applicability["FEEDBACK_OPTION"] = {"CLUSTER_FLAG": (True,)}
         if not tensor:
-            applicability["LOCAL_LEARNING_FLAG"]["CLUSTER_ROUTING_MODE"] = (
+            applicability["FEEDBACK_OPTION"]["CLUSTER_ROUTING_MODE"] = (
                 NeuronSequenceRoutingOptions.LEARNED,
             )
         for name, kind in get_type_hints(cls).items():
+            if name == "feedback_option":
+                continue
             key = "LOCAL_LEARNING_" + name.upper()
             namespace[key] = None
             annotations[key] = getitem(cast(Any, Annotated), (kind | None, section))
@@ -76,15 +78,30 @@ class LocalLearningOptions:
                 constructors[key] = adaptive_config_types()
 
     @staticmethod
-    def _applicability(name: str) -> dict[str, tuple[bool | None, ...]]:
-        rules: dict[str, tuple[bool | None, ...]] = {"LOCAL_LEARNING_FLAG": (True,)}
-        role, _, setting = name.partition("_")
+    def _uses_field(option: NeuronFeedbackOptions, name: str) -> bool:
+        if name.startswith(("reconstruction_", "readiness_")):
+            return option.uses_reconstruction
+        if name.startswith("memory_"):
+            return option.uses_memory
+        if name.startswith("synthetic_"):
+            return option.uses_synthetic
+        return option is not NeuronFeedbackOptions.DISABLED
+
+    @classmethod
+    def _applicability(cls, name: str) -> dict[str, tuple[object, ...]]:
+        rules: dict[str, tuple[object, ...]] = {
+            "FEEDBACK_OPTION": tuple(
+                option
+                for option in NeuronFeedbackOptions
+                if cls._uses_field(option, name)
+            )
+        }
         if name == "trunk_config":
             rules["LOCAL_LEARNING_SHARED_FLAG"] = (None, True)
         elif name == "fixed_rounds":
             rules["LOCAL_LEARNING_READINESS_FLAG"] = (None, False)
-        elif role in {"memory", "synthetic", "readiness"} and setting != "flag":
-            rules[f"LOCAL_LEARNING_{role.upper()}_FLAG"] = (True,)
+        elif name.startswith("readiness_") and name != "readiness_flag":
+            rules["LOCAL_LEARNING_READINESS_FLAG"] = (True,)
         return rules
 
     @classmethod
@@ -94,16 +111,22 @@ class LocalLearningOptions:
         source: ModuleType,
         cluster_enabled: bool,
     ) -> LocalLearningOptions | None:
-        enabled = values.pop("local_learning_flag", source.LOCAL_LEARNING_FLAG)
+        option = values.pop("feedback_option", source.FEEDBACK_OPTION)
+        if not isinstance(option, NeuronFeedbackOptions):
+            raise TypeError("feedback_option requires a NeuronFeedbackOptions value.")
         supplied: dict[str, Any] = {}
         for field in fields(cls):
+            if field.name == "feedback_option":
+                continue
             key = "local_learning_" + field.name
             value = values.pop(key, getattr(source, key.upper()))
             if value is not None:
+                if not cls._uses_field(option, field.name):
+                    raise ValueError(
+                        f"{key} is unavailable with feedback_option={option.name}."
+                    )
                 supplied[field.name] = value
-        if not enabled:
-            if supplied:
-                raise ValueError("Local feedback options require local_learning_flag.")
+        if option is NeuronFeedbackOptions.DISABLED:
             return None
         if not cluster_enabled:
             raise ValueError("Local learning requires cluster_flag.")
@@ -113,7 +136,7 @@ class LocalLearningOptions:
             raise ValueError(
                 "Local learning requires fixed positions without sequence expansion."
             )
-        options = cls(**supplied)
+        options = cls(feedback_option=option, **supplied)
         options._validate_selection(set(supplied))
         return options
 
@@ -147,16 +170,13 @@ class LocalLearningOptions:
             raise ValueError("local_learning_trunk_config requires shared feedback.")
         if self.readiness_flag and "fixed_rounds" in supplied:
             raise ValueError("Choose either local readiness or fixed rounds.")
-        for role, enabled in (
-            ("memory", self.memory_flag),
-            ("synthetic", self.synthetic_flag),
-            ("readiness", self.readiness_flag),
+        if not self.readiness_flag and any(
+            name.startswith("readiness_") and name != "readiness_flag"
+            for name in supplied
         ):
-            flag = role + "_flag"
-            if not enabled and any(
-                name.startswith(role + "_") and name != flag for name in supplied
-            ):
-                raise ValueError(f"Local {role} options require local_learning_{flag}.")
+            raise ValueError(
+                "Local readiness options require local_learning_readiness_flag."
+            )
 
     @staticmethod
     def _adaptive_projection(width: int) -> AdaptiveLinearLayerConfig:
@@ -174,38 +194,49 @@ class LocalLearningOptions:
             ),
         )
 
+    def _projection(
+        self, width: int, config: LinearLayerConfig | None, enabled: bool
+    ) -> LinearLayerConfig | None:
+        if not enabled:
+            return None
+        if config is not None:
+            return config
+        if self.shared_flag:
+            return LinearLayerConfig(input_dim=width, output_dim=width, bias_flag=True)
+        return self._adaptive_projection(width)
+
     def _projections(
         self, width: int
     ) -> SharedFeedbackConfig | IndependentFeedbackConfig:
+        option = self.feedback_option
+        reconstruction = self._projection(
+            width, self.reconstruction_config, option.uses_reconstruction
+        )
+        memory = self._projection(width, self.memory_config, option.uses_memory)
+        synthetic = self._projection(
+            width, self.synthetic_config, option.uses_synthetic
+        )
         if self.shared_flag:
-            readout = LinearLayerConfig(
-                input_dim=width, output_dim=width, bias_flag=True
-            )
             return SharedFeedbackConfig(
                 trunk=self.trunk_config or self._adaptive_projection(width),
-                reconstruction_readout=self.reconstruction_config or readout,
-                memory_readout=(self.memory_config or readout)
-                if self.memory_flag
-                else None,
-                synthetic_readout=(self.synthetic_config or readout)
-                if self.synthetic_flag
-                else None,
+                reconstruction_readout=reconstruction,
+                memory_readout=memory,
+                synthetic_readout=synthetic,
             )
         return IndependentFeedbackConfig(
-            reconstruction=self.reconstruction_config
-            or self._adaptive_projection(width),
-            memory=(self.memory_config or self._adaptive_projection(width))
-            if self.memory_flag
-            else None,
-            synthetic=(self.synthetic_config or self._adaptive_projection(width))
-            if self.synthetic_flag
-            else None,
+            reconstruction=reconstruction, memory=memory, synthetic=synthetic
         )
 
     def _feedback(self, width: int) -> NeuronFeedbackConfig:
+        option = self.feedback_option
+        reconstruction = (
+            InputReconstructionConfig(weight=self.reconstruction_weight)
+            if option.uses_reconstruction
+            else None
+        )
         memory = (
             PreviousVisitSumConfig(weight=self.memory_weight)
-            if self.memory_flag
+            if option.uses_memory
             else None
         )
         synthetic = (
@@ -213,12 +244,13 @@ class LocalLearningOptions:
                 injection_weight=self.synthetic_injection_weight,
                 return_weight=self.synthetic_return_weight,
             )
-            if self.synthetic_flag
+            if option.uses_synthetic
             else None
         )
         return NeuronFeedbackConfig(
+            feedback_option=option,
             projections=self._projections(width),
-            reconstruction=InputReconstructionConfig(weight=self.reconstruction_weight),
+            reconstruction=reconstruction,
             memory=memory,
             synthetic=synthetic,
         )

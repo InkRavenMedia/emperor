@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from emperor.linears import LinearLayerConfig
+from emperor.neuron._options import NeuronFeedbackOptions
 
 from .validation import FeedbackValidator
 
@@ -25,7 +26,7 @@ class DirectInputGradientConfig:
 
 @dataclass(frozen=True, slots=True)
 class IndependentFeedbackConfig:
-    reconstruction: LinearLayerConfig
+    reconstruction: LinearLayerConfig | None = None
     memory: LinearLayerConfig | None = None
     synthetic: LinearLayerConfig | None = None
 
@@ -40,7 +41,7 @@ class IndependentFeedbackConfig:
 @dataclass(frozen=True, slots=True)
 class SharedFeedbackConfig:
     trunk: LinearLayerConfig
-    reconstruction_readout: LinearLayerConfig
+    reconstruction_readout: LinearLayerConfig | None = None
     memory_readout: LinearLayerConfig | None = None
     synthetic_readout: LinearLayerConfig | None = None
 
@@ -52,8 +53,9 @@ class SharedFeedbackConfig:
 
 @dataclass(frozen=True, slots=True)
 class NeuronFeedbackConfig:
+    feedback_option: NeuronFeedbackOptions
     projections: IndependentFeedbackConfig | SharedFeedbackConfig
-    reconstruction: InputReconstructionConfig = InputReconstructionConfig()
+    reconstruction: InputReconstructionConfig | None = None
     memory: PreviousVisitSumConfig | None = None
     synthetic: DirectInputGradientConfig | None = None
 

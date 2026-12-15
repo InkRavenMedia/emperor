@@ -447,6 +447,7 @@ class ClusterRoutingDelegate:
         route_mask: Tensor,
         *,
         observe_routes: RouteObserver | None = None,
+        prepare_gates: Callable[[list[int], Tensor, Tensor], Tensor] | None = None,
     ) -> CollectedRoutes:
         called_neuron_mask = torch.zeros_like(route_mask)
         probabilities = None
@@ -473,6 +474,10 @@ class ClusterRoutingDelegate:
                 route_probabilities,
                 route_state.hidden,
             )
+            if prepare_gates is not None:
+                route_probabilities = prepare_gates(
+                    batch_indices, batch_index_tensor, route_probabilities
+                )
             probabilities[batch_index_tensor] = route_probabilities.to(
                 probabilities.dtype
             )

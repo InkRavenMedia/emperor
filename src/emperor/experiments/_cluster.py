@@ -27,7 +27,7 @@ class ClusterExperiment(LightningModule):
                 "and one batch per optimizer step."
             )
 
-    def training_step(self, batch: Any, batch_idx: int) -> Tensor:
+    def training_step(self, batch: Any, batch_idx: int) -> Tensor | None:
         if not self._local_learning:
             return self._training_loss(batch, batch_idx)
         from emperor.neuron import LocalLearningBatch
@@ -54,7 +54,8 @@ class ClusterExperiment(LightningModule):
                 on_step=True,
                 on_epoch=False,
             )
-        return task + local
+        loss = task if local is None else task + local
+        return loss if loss.requires_grad else None
 
     @abstractmethod
     def _training_loss(self, batch: Any, batch_idx: int) -> Tensor: ...

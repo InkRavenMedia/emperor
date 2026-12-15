@@ -4,12 +4,18 @@ import pytest
 import torch
 
 from emperor.experiments import ExperimentTask
-from emperor.neuron import NeuronClusterOptimizerSyncCallback
+from emperor.neuron import NeuronClusterOptimizerSyncCallback, NeuronFeedbackOptions
 from models.catalog import model_package
 
 
-def local_experiment(**overrides):
+def local_experiment(*, feedback_option="ALL", **overrides):
     package = model_package("vit/expert_linear_adaptive")
+    readiness = {}
+    if feedback_option == "ALL":
+        readiness = {
+            "local_learning_readiness_flag": True,
+            "local_learning_readiness_min_rounds": 2,
+        }
     options = package.runtime_defaults_spec.parse_overrides(
         {
             "cluster_flag": True,
@@ -21,11 +27,8 @@ def local_experiment(**overrides):
             "hidden_dim": 8,
             "stack_num_layers": 1,
             "image_patch_size": 16,
-            "local_learning_flag": True,
-            "local_learning_memory_flag": True,
-            "local_learning_synthetic_flag": True,
-            "local_learning_readiness_flag": True,
-            "local_learning_readiness_min_rounds": 2,
+            "feedback_option": feedback_option,
+            **readiness,
             **overrides,
         }
     )
@@ -51,6 +54,15 @@ def test_checkpoint_rejects_same_shape_different_learning_rule():
         changed.load_state_dict(original.state_dict(), strict=True)
 
 
+def test_single_role_checkpoint_cannot_change_feedback():
+    original = local_experiment(feedback_option="MEMORY")
+    changed = local_experiment(feedback_option="SYNTHETIC")
+    checkpoint = {}
+    original.on_save_checkpoint(checkpoint)
+    with pytest.raises(ValueError, match="Checkpoint"):
+        changed.on_load_checkpoint(checkpoint)
+
+
 def force_terminal(monkeypatch, sender, target):
     index = sender.terminal.neuron_connections.tolist().index(list(target))
 
@@ -61,6 +73,47 @@ def force_terminal(monkeypatch, sender, target):
 
     monkeypatch.setattr(
         sender.terminal.sampler, "sample_probabilities_and_indices", fixed
+    )
+
+
+@pytest.mark.training
+def test_memory_waits_for_a_revisit_without_skipping_the_task_step(monkeypatch):
+    torch.manual_seed(52)
+    task = local_experiment(feedback_option="MEMORY")
+    (site,) = task.network.encoder.transformer.cluster.values()
+    optimizer = task.configure_optimizers()
+    feedback = list(site.feedback.parameters())
+    assert all(
+        any(p is q for group in optimizer.param_groups for q in group["params"])
+        for p in feedback
+    )
+    initial = [p.detach().clone() for p in feedback]
+    samples = batch()
+    force_terminal(monkeypatch, site, (1, 1, 0))
+    with site.feedback.register_forward_pre_hook(
+        lambda *_: pytest.fail("No memory comparison on entry")
+    ):
+        task.training_step(samples, 0).backward()
+    assert task.local_feedback_metrics == {"memory_elements": 0}
+    for module in (site.feedback, task.network.encoder.patch):
+        assert all(p.grad is None for p in module.parameters())
+    for module in (site.nucleus, task.network.classifier, task.network.decoder):
+        assert any(
+            p.grad is not None and p.grad.count_nonzero() for p in module.parameters()
+        )
+    optimizer.step()
+    assert all(p not in optimizer.state for p in feedback)
+    torch.testing.assert_close(feedback, initial, rtol=0, atol=0)
+
+    force_terminal(monkeypatch, site, (1, 1, 1))
+    optimizer.zero_grad(set_to_none=True)
+    task.training_step(samples, 1).backward()
+    assert task.local_feedback_metrics["memory_elements"] == 2 * 5 * 8
+    assert task.local_feedback_metrics["memory_loss"] > 0
+    assert all(p.grad is None for p in task.network.encoder.patch.parameters())
+    optimizer.step()
+    assert any(
+        not torch.equal(p, old) for p, old in zip(feedback, initial, strict=True)
     )
 
 
@@ -187,6 +240,20 @@ def test_child_feedback_optimizer_membership_warmup_resume_and_pruning(
     )
 
 
+def test_memory_without_revisit_or_trainable_task_skips_the_step():
+    task = local_experiment(
+        feedback_option="MEMORY",
+        local_learning_fixed_rounds=1,
+        expert_option="SoftMixtureOfExpertsConfig",
+        attention_option="SoftMixtureAttentionConfig",
+    )
+    task.network.decoder.requires_grad_(False)
+    samples = (torch.randn(2, 3, 32, 32), torch.full((2,), 6), torch.full((2,), -1))
+    assert task.training_step(samples, 0) is None
+    assert task.local_feedback_metrics == {"memory_elements": 0}
+    assert all(p.grad is None for p in task.parameters())
+
+
 def test_unlabeled_batch_keeps_classifier_out_of_local_optimizer_updates():
     task = local_experiment()
     samples = (torch.randn(2, 3, 32, 32), torch.full((2,), 6), torch.full((2,), -1))
@@ -297,6 +364,7 @@ def training_inputs(key):
     return torch.rand(2, 1, 28, 28), torch.tensor([0, 1])
 
 
+@pytest.mark.training
 @pytest.mark.parametrize(
     "key",
     [
@@ -338,9 +406,7 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
     base = spec.parse_overrides(settings)
     enabled = {
         **base,
-        "local_learning_flag": True,
-        "local_learning_synthetic_flag": True,
-        "local_learning_memory_flag": True,
+        "feedback_option": NeuronFeedbackOptions.ALL,
         "local_learning_readiness_flag": True,
         "local_learning_readiness_min_rounds": 2,
     }
@@ -351,19 +417,27 @@ def test_local_task_coordinator_serves_each_learned_family(key, monkeypatch):
     force_terminal(monkeypatch, site, (1, 1, 1))
     monkeypatch.setattr(model, "log_dict", lambda *args, **kwargs: None)
     monkeypatch.setattr(model, "log", lambda *args, **kwargs: None)
+    configured = model.configure_optimizers()
+    optimizer = configured["optimizer"] if isinstance(configured, dict) else configured
     loss = model.training_step(training_inputs(key), 0)
     assert model.local_feedback_metrics["memory_elements"] > 0
     assert torch.isfinite(loss)
     assert all(p.grad is None for p in model.parameters())
     loss.backward()
-    for module in (
+    modules = (
+        site.feedback.projections.trunk,
+        site.feedback.projections.reconstruction,
         site.feedback.projections.memory,
         site.feedback.projections.synthetic,
         site.nucleus,
         site.readiness,
-    ):
+    )
+    initial = {p: p.detach().clone() for module in modules for p in module.parameters()}
+    optimizer.step()
+    for module in modules:
         assert any(
-            p.grad is not None and p.grad.abs().sum() > 0 for p in module.parameters()
+            p.grad is not None and not torch.equal(p, initial[p])
+            for p in module.parameters()
         )
     estimates = [
         preflight_inspection_configuration(
@@ -404,9 +478,7 @@ def test_wrapped_image_tasks_collect_one_cluster_pass(kind, monkeypatch):
             "hidden_dim": 8,
             "image_patch_size": 16,
             "stack_num_layers": 1,
-            "local_learning_flag": True,
-            "local_learning_synthetic_flag": True,
-            "local_learning_memory_flag": True,
+            "feedback_option": "ALL",
         }
     )
     images = torch.randn(2, 3, 32, 32)

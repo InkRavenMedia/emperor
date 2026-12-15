@@ -5,20 +5,19 @@ from torch import Tensor, nn
 from emperor.layers import LayerState
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._feedback.projections import FeedbackProjections
-from emperor.neuron._feedback.rows import FeedbackRows
 from emperor.nn import ForwardSchedule
 
 
 @dataclass(frozen=True, slots=True)
 class FeedbackOutput:
-    reconstruction: Tensor
+    reconstruction: Tensor | None
     memory: Tensor | None
     synthetic: Tensor | None
     auxiliary: Tensor | None
 
 
 class NeuronFeedback(nn.Module):
-    def __init__(self, cfg: NeuronFeedbackConfig, width: int):
+    def __init__(self, cfg: NeuronFeedbackConfig, width: int) -> None:
         super().__init__()
         cfg.validate(width)
         self.width = width
@@ -36,28 +35,18 @@ class NeuronFeedback(nn.Module):
             h, valid, self.width, memory_input, memory_valid
         )
         heads = self.projections
-        rows = FeedbackRows(valid)
-        if not rows.positions.numel():
-            empty = h.masked_fill(~valid[..., None], 0)
-            return FeedbackOutput(
-                empty, None, empty if heads.synthetic is not None else None, None
-            )
         with ForwardSchedule.once_per_recurrent_run():
-            features = heads.features(h, rows)
-            reconstruction = heads.reconstruction(features.hidden, rows)
-            synthetic = (
-                heads.synthetic(features.hidden, rows)
-                if heads.synthetic is not None
-                else None
-            )
-            memory = heads.compare_memory(memory_input, memory_valid)
+            reconstruction, synthetic, feature_loss = heads.project_response(h, valid)
+            memory = heads.compare_memory(memory_input, memory_valid, valid)
         return FeedbackOutput(
-            reconstruction.hidden,
-            memory.hidden if memory is not None else None,
-            synthetic.hidden if synthetic is not None else None,
-            LayerState.sum_losses(
-                features.loss,
-                reconstruction.loss,
+            reconstruction=reconstruction.hidden
+            if reconstruction is not None
+            else None,
+            memory=memory.hidden if memory is not None else None,
+            synthetic=synthetic.hidden if synthetic is not None else None,
+            auxiliary=LayerState.sum_losses(
+                feature_loss,
+                reconstruction.loss if reconstruction is not None else None,
                 memory.loss if memory is not None else None,
                 synthetic.loss if synthetic is not None else None,
             ),

@@ -1,5 +1,27 @@
 from enum import Enum
 
+from emperor.config import BaseOptions
+
+
+class NeuronFeedbackOptions(BaseOptions):
+    DISABLED = 0
+    RECONSTRUCTION = 1
+    MEMORY = 2
+    SYNTHETIC = 3
+    ALL = 4
+
+    @property
+    def uses_reconstruction(self) -> bool:
+        return self in (self.RECONSTRUCTION, self.ALL)
+
+    @property
+    def uses_memory(self) -> bool:
+        return self in (self.MEMORY, self.ALL)
+
+    @property
+    def uses_synthetic(self) -> bool:
+        return self in (self.SYNTHETIC, self.ALL)
+
 
 class NeuronSequenceRoutingOptions(Enum):
     SEQUENTIAL = "sequential"

@@ -18,8 +18,9 @@ class PreviousInputs:
 
 
 class VisitMemory:
-    def __init__(self) -> None:
+    def __init__(self, device: torch.device) -> None:
         self._previous: dict[Neuron, PreviousInputs] = {}
+        self.element_count = torch.zeros((), dtype=torch.long, device=device)
 
     def clear(self) -> None:
         self._previous.clear()
@@ -38,6 +39,7 @@ class VisitMemory:
         overlap = (
             valid & found.bool()[:, None] & previous.valid.index_select(0, indices)
         )
+        self.element_count += overlap.sum() * current.size(-1)
         combined = current + previous.hidden.index_select(0, indices)
         retained = ~matches.any(dim=0)
         self._previous[neuron] = PreviousInputs(

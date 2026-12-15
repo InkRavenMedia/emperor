@@ -21,6 +21,31 @@ if TYPE_CHECKING:
     from .sequence_visits import SequenceVisits
 
 
+class MemoryGates:
+    def __init__(self) -> None:
+        self._visited: set[tuple[str, int]] = set()
+        self._senders: list[tuple[list[int], Tensor, Tensor]] = []
+
+    def defer(self, samples: list[int], rows: Tensor, gates: Tensor) -> Tensor:
+        self._senders.append((samples, rows, gates))
+        return gates.detach()
+
+    def connect(
+        self, groups: dict[str, list[tuple[int, int]]], probabilities: Tensor
+    ) -> None:
+        receivers = {
+            (name, sample)
+            for name, selections in groups.items()
+            for sample, _ in selections
+        }
+        revisits = {row for _, row in self._visited.intersection(receivers)}
+        self._visited.update(receivers)
+        for samples, rows, gates in self._senders:
+            if not revisits.isdisjoint(samples):
+                probabilities[rows] = gates.to(probabilities.dtype)
+        self._senders.clear()
+
+
 @dataclass(frozen=True)
 class LocalBranch(SequenceBranch):
     readiness: nn.Module | None
@@ -49,12 +74,15 @@ class LocalRound:
         probabilities: Tensor,
         coordinates: Tensor,
         history: list[SequenceTokens],
+        gates: MemoryGates | None = None,
     ) -> LocalRound:
         groups, valid, escapes = visits.routing.group_valid_process_calls(
             coordinates, active
         )
         if number == 1 and not valid.any(dim=1).all():
             raise ValueError("Local routing requires a real entry receiver per sample.")
+        if gates is not None:
+            gates.connect(groups, probabilities)
         weights = probabilities.detach()
         relay = (weights * escapes).sum(1)
         mixture = replace(tokens, hidden=tokens.hidden.detach() * relay[:, None, None])
