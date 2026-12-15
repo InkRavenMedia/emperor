@@ -2,7 +2,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from emperor.neuron import NeuronCluster
+from emperor.neuron import NeuronCluster, NeuronFeedbackOptions
 from models.catalog import discover_model_packages
 
 
@@ -25,19 +25,21 @@ def _small_backbone(family):
     return dimensions
 
 
-def _local_model(package):
+def _cluster_model(package, option, shared=None):
     spec = package.runtime_defaults_spec
     settings = {
         **_small_backbone(package.identity.model_type),
         "batch_size": 2,
         "cluster_flag": True,
         "cluster_max_steps": 1,
-        "local_learning_flag": True,
-        "local_learning_memory_flag": True,
-        "local_learning_synthetic_flag": True,
-        "local_learning_readiness_flag": True,
-        "local_learning_readiness_min_rounds": 2,
     }
+    if option is not None:
+        settings["feedback_option"] = option.name
+    if shared is not None:
+        settings["local_learning_shared_flag"] = shared
+    if option is NeuronFeedbackOptions.ALL:
+        settings["local_learning_readiness_flag"] = True
+        settings["local_learning_readiness_min_rounds"] = 2
     if "CLUSTER_ROUTING_MODE" in spec.supported_keys:
         settings["cluster_routing_mode"] = "LEARNED"
     config = package.build_configuration(
@@ -68,7 +70,8 @@ def _losses(model, family):
         target = torch.tensor([[2, 8, 11, 3], [2, 10, 7, 3]])
         logits, auxiliary = model(source, target[:, :-1])
         return F.cross_entropy(logits.transpose(1, 2), target[:, 1:]), auxiliary
-    logits, auxiliary = model(torch.randn(2, 1, 28, 28))
+    result = model(torch.randn(2, 1, 28, 28))
+    logits, auxiliary = result if isinstance(result, tuple) else (result, None)
     return F.cross_entropy(logits, torch.tensor([0, 6])), auxiliary
 
 
@@ -77,6 +80,7 @@ def _assert_task_gradient_stops_at_exit(task, neuron):
     internal = [
         p
         for module in (neuron.terminal, neuron.feedback, neuron.readiness)
+        if module is not None
         for p in module.parameters()
         if p.requires_grad
     ]
@@ -87,14 +91,53 @@ def _assert_task_gradient_stops_at_exit(task, neuron):
     assert all(g is None for g in gradients[len(nucleus) :])
 
 
-@pytest.mark.parametrize(
+learned_packages = pytest.mark.parametrize(
     "package",
     [p for p in discover_model_packages() if p.identity.model_type != "gpt"],
     ids=lambda package: package.catalog_key,
 )
-def test_native_task_and_local_feedback_reach_every_cluster_backbone(package):
+
+
+@learned_packages
+def test_omitted_and_disabled_feedback_keep_the_original_cluster(package):
+    results = []
+    for option in (None, NeuronFeedbackOptions.DISABLED):
+        torch.manual_seed(512)
+        model = _cluster_model(package, option)
+        (cluster,) = (m for m in model.modules() if isinstance(m, NeuronCluster))
+        assert cluster.cfg.learning_config is None
+        assert not hasattr(cluster, "learning_identity")
+        for neuron in cluster.cluster.values():
+            assert neuron.feedback is neuron.readiness is None
+        task, auxiliary = _losses(model, package.identity.model_type)
+        loss = task if auxiliary is None else task + auxiliary
+        loss.backward()
+        results.append(
+            (
+                loss.detach(),
+                model.state_dict(),
+                torch.get_rng_state(),
+                {name: p.grad for name, p in model.named_parameters()},
+            )
+        )
+    torch.testing.assert_close(*results, atol=0, rtol=0)
+
+
+@learned_packages
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize(
+    "option",
+    [
+        option
+        for option in NeuronFeedbackOptions
+        if option is not NeuronFeedbackOptions.DISABLED
+    ],
+)
+def test_native_task_and_local_feedback_reach_every_cluster_backbone(
+    package, option, shared
+):
     torch.manual_seed(512)
-    model = _local_model(package)
+    model = _cluster_model(package, option, shared)
     (cluster,) = (m for m in model.modules() if isinstance(m, NeuronCluster))
     (neuron,) = cluster.cluster.values()
     _prefer_revisit(neuron.terminal)
@@ -106,6 +149,12 @@ def test_native_task_and_local_feedback_reach_every_cluster_backbone(package):
     assert all(p.grad is None for p in model.parameters())
     (task + auxiliary).backward()
     projections = neuron.feedback.projections
+    assert neuron.feedback.cfg.feedback_option is option
+    assert (projections.trunk is not None) == shared
+    assert (projections.reconstruction is not None) == option.uses_reconstruction
+    assert (projections.memory is not None) == option.uses_memory
+    assert (projections.synthetic is not None) == option.uses_synthetic
+    assert (neuron.readiness is not None) == (option is NeuronFeedbackOptions.ALL)
     for role in (
         projections.trunk,
         projections.reconstruction,
@@ -115,6 +164,8 @@ def test_native_task_and_local_feedback_reach_every_cluster_backbone(package):
         neuron.terminal,
         neuron.readiness,
     ):
+        if role is None:
+            continue
         gradients = [p.grad for p in role.parameters() if p.grad is not None]
         assert all(g.isfinite().all() for g in gradients), role
         assert any(g.count_nonzero() for g in gradients), role

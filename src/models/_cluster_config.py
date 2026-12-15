@@ -37,6 +37,7 @@ from emperor.sampler import RouterConfig, SamplerConfig
 from emperor.transformer import TransformerEncoderLayerConfig
 from model_runtime.packages.configuration import iter_supported_config_keys
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.runtime_defaults import RuntimeDefaultsSpec
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models import _sequence_expansion
 from models._attention_settings import strict_float_validation
@@ -216,7 +217,7 @@ def pop_optional_cluster_options(
     supplied = {
         key: value
         for key, value in kwargs.items()
-        if key.startswith(("cluster_", "local_learning_"))
+        if key.startswith("cluster_") or RuntimeDefaultsSpec.is_feedback_key(key)
     }
     if supplied:
         # Validate before dropping defaults. False and True compare equal to 0 and 1.
@@ -244,7 +245,7 @@ def pop_optional_cluster_options(
     }
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
-    if "LOCAL_LEARNING_FLAG" in vars(config_module):
+    if "FEEDBACK_OPTION" in vars(config_module):
         values["local_learning_options"] = LocalLearningOptions.consume(
             kwargs, config_module, enabled
         )

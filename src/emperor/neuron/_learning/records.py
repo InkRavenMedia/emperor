@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from torch import Tensor
@@ -32,11 +33,19 @@ class VisitFeedback:
     local: Tensor
     valid: Tensor
     predictions: FeedbackOutput
-    reconstruction_error: Tensor
     memory_valid: Tensor | None = None
 
+    @cached_property
+    def reconstruction_error(self) -> Tensor | None:
+        prediction = self.predictions.reconstruction
+        if prediction is None:
+            return None
+        difference = prediction - self.input.detach()
+        return difference.masked_fill(~self.valid[..., None], 0).square()
+
     def relative_error(self) -> Tensor:
+        error = self.reconstruction_error
+        if error is None:
+            raise RuntimeError("Readiness requires a reconstruction prediction.")
         energy = self.input.detach().masked_fill(~self.valid[..., None], 0).square()
-        return self.reconstruction_error.detach().sum((1, 2)) / (
-            energy.sum((1, 2)) + 1e-8
-        )
+        return error.detach().sum((1, 2)) / (energy.sum((1, 2)) + 1e-8)

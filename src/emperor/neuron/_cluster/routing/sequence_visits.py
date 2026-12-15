@@ -16,6 +16,8 @@ from emperor.neuron._cluster.routing.state import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.routing.delegate import ClusterRoutingDelegate
     from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
@@ -83,6 +85,8 @@ class SequenceVisits:
         active: Tensor,
         escaped: Tensor,
         loss: Tensor,
+        *,
+        prepare_gates: Callable[[list[int], Tensor, Tensor], Tensor] | None = None,
     ) -> CollectedRoutes:
         routes = NeuronClusterRouteState(
             hidden=tokens.summary(),
@@ -94,7 +98,10 @@ class SequenceVisits:
             loss=loss,
         )
         return self.routing.collect_routes(
-            routes, active, observe_routes=self.context.observe_routes
+            routes,
+            active,
+            observe_routes=self.context.observe_routes,
+            prepare_gates=prepare_gates,
         )
 
     def process(

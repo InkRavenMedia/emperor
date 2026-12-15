@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from emperor.config import ConfigBase, optional_field
 from emperor.halting import HaltingConfig
 from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
-from emperor.neuron._exit import ExitConfig
+from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
     NeuronSequenceRoutingOptions,
@@ -141,6 +141,11 @@ class LocalSequenceLearningConfig:
         self.__validate_components(self.feedback, self.exit)
         self.exit.validate(max_steps)
         self.feedback.validate(width)
+        if (
+            isinstance(self.exit, WeightedReadinessVoteConfig)
+            and self.feedback.reconstruction is None
+        ):
+            raise ValueError("Local readiness voting requires reconstruction feedback.")
 
     @staticmethod
     def __validate_components(feedback: object, policy: object) -> None:

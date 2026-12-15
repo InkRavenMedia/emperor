@@ -358,6 +358,13 @@ class RuntimeDefaultsSpec:
         overrides = self._migrate_legacy_outer_product_options(overrides)
         return self._migrate_legacy_factor_sources(overrides)
 
+    @staticmethod
+    def is_feedback_key(key: str) -> bool:
+        normalized = normalize_key(key)
+        return normalized == "feedback_option" or normalized.startswith(
+            "local_learning_"
+        )
+
     def canonicalize_overrides(
         self,
         overrides: Mapping[str, Any] | None,

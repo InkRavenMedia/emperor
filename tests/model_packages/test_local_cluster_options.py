@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from dataclasses import replace
 
 import pytest
@@ -10,13 +11,104 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.augmentations.adaptive_parameters import MeanGroupingConfig
 from emperor.linears import LinearLayerConfig
-from emperor.neuron import LocalSequenceLearningConfig, WeightedReadinessVoteConfig
+from emperor.neuron import (
+    LocalSequenceLearningConfig,
+    NeuronFeedbackOptions,
+    NeuronSequenceRoutingOptions,
+    WeightedReadinessVoteConfig,
+)
 from model_runtime.inspection import (
     InspectionRequest,
     configuration_schema,
     inspect_model,
 )
+from model_runtime.packages import RuntimeDefaultsError
 from models.catalog import discover_model_packages, model_package
+from models.config_overrides import (
+    add_config_override_arguments,
+    extract_config_overrides,
+)
+
+
+def test_feedback_cli_selector_and_search_use_enum_names():
+    package = model_package("vit/linear")
+    parser = ArgumentParser()
+    keys = add_config_override_arguments(parser, package)
+    args = parser.parse_args(
+        [
+            "--cluster-flag",
+            "true",
+            "--cluster-routing-mode",
+            "LEARNED",
+            "--feedback-option",
+            "ALL",
+        ]
+    )
+    settings, search = extract_config_overrides(args, package, keys)
+    assert settings["feedback_option"] is NeuronFeedbackOptions.ALL
+    assert not search
+    config = package.build_configuration(config_overrides=settings)
+    assert (
+        config.experiment_config.encoder_config.learning_config.feedback.feedback_option
+        is NeuronFeedbackOptions.ALL
+    )
+    args = parser.parse_args(["--search-set", "FEEDBACK_OPTION=DISABLED,MEMORY"])
+    settings, search = extract_config_overrides(args, package, keys)
+    assert not settings
+    assert search == {
+        "feedback_option": [
+            NeuronFeedbackOptions.DISABLED,
+            NeuronFeedbackOptions.MEMORY,
+        ]
+    }
+
+
+@pytest.mark.parametrize("cluster_flag", [False, True])
+def test_explicit_disabled_keeps_ordinary_configuration(cluster_flag):
+    package = model_package("vit/linear")
+    settings = {"cluster_flag": cluster_flag}
+    if cluster_flag:
+        settings.update(
+            cluster_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            cluster_halting_flag=True,
+            cluster_routing_balance_loss_weight=0.01,
+        )
+    ordinary = package.build_configuration(config_overrides=settings)
+    disabled = package.build_configuration(
+        config_overrides={**settings, "feedback_option": NeuronFeedbackOptions.DISABLED}
+    )
+    assert (
+        disabled.experiment_config.encoder_config
+        == ordinary.experiment_config.encoder_config
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "control", "value"),
+    [
+        ("DISABLED", "shared_flag", False),
+        ("RECONSTRUCTION", "memory_weight", 0.0),
+        ("MEMORY", "readiness_flag", True),
+        ("MEMORY", "synthetic_return_weight", 0.0),
+        ("SYNTHETIC", "reconstruction_weight", 0.0),
+        ("SYNTHETIC", "readiness_flag", False),
+    ],
+)
+def test_feedback_rejects_settings_for_inactive_roles(option, control, value):
+    package = model_package("linears/linear")
+    key = f"local_learning_{control}"
+    settings = {"cluster_flag": True, "feedback_option": option, key: value}
+    parsed = package.runtime_defaults_spec.parse_overrides(settings)
+    with pytest.raises(ValueError, match=key):
+        package.build_configuration(config_overrides=parsed)
+
+
+def test_feedback_selector_does_not_accept_boolean_overrides():
+    package = model_package("linears/linear")
+    with pytest.raises(RuntimeDefaultsError, match="feedback_option"):
+        package.runtime_defaults_spec.parse_overrides({"feedback_option": False})
+    with pytest.raises(TypeError, match="feedback_option"):
+        package.build_configuration(config_overrides={"feedback_option": False})
 
 
 @pytest.mark.parametrize(
@@ -27,29 +119,36 @@ def test_local_learning_follows_the_package_cluster_route(package):
     fields = {field.key: field for field in configuration_schema(package).fields}
     spec = package.runtime_defaults_spec
     if family == "gpt":
-        assert "LOCAL_LEARNING_FLAG" not in fields
-        assert "LOCAL_LEARNING_FLAG" not in spec.supported_keys
-        with pytest.raises(ValueError, match="local_learning_flag"):
+        assert "FEEDBACK_OPTION" not in fields
+        assert "FEEDBACK_OPTION" not in spec.supported_keys
+        with pytest.raises(ValueError, match="feedback_option"):
             package.build_configuration(
-                config_overrides={"cluster_flag": True, "local_learning_flag": True}
+                config_overrides={"cluster_flag": True, "feedback_option": "ALL"}
             )
         return
     controls = {key for key in spec.supported_keys if key.startswith("LOCAL_LEARNING_")}
-    assert len(controls) == 19
+    assert len(controls) == 16
     assert controls <= fields.keys()
+    selector = fields["FEEDBACK_OPTION"]
+    assert selector.default == "DISABLED"
+    assert selector.choices == (
+        "DISABLED",
+        "RECONSTRUCTION",
+        "MEMORY",
+        "SYNTHETIC",
+        "ALL",
+    )
+    assert selector.flag == "--feedback-option"
     tensor = family in {"linears", "experts", "parametric"}
-    dependencies = {rule.key for rule in fields["LOCAL_LEARNING_FLAG"].applicable_when}
+    dependencies = {rule.key for rule in selector.applicable_when}
     assert dependencies == (
         {"CLUSTER_FLAG"} if tensor else {"CLUSTER_FLAG", "CLUSTER_ROUTING_MODE"}
     )
-    assert spec.current_value("LOCAL_LEARNING_FLAG") is False
     settings = {
         "cluster_flag": True,
         "cluster_x_axis_total_neurons": 2,
         "cluster_terminal_top_k": 2,
-        "local_learning_flag": True,
-        "local_learning_memory_flag": True,
-        "local_learning_synthetic_flag": True,
+        "feedback_option": "ALL",
         "local_learning_readiness_flag": True,
         "local_learning_memory_config": LinearLayerConfig(bias_flag=False),
     }
@@ -64,6 +163,7 @@ def test_local_learning_follows_the_package_cluster_route(package):
     learning = cluster.learning_config
     assert isinstance(learning, LocalSequenceLearningConfig)
     assert isinstance(learning.exit, WeightedReadinessVoteConfig)
+    assert learning.feedback.feedback_option.name == "ALL"
     assert learning.feedback.memory is not None
     assert learning.feedback.synthetic is not None
     assert learning.feedback.projections.trunk.input_dim == config.hidden_dim
@@ -83,10 +183,12 @@ def test_local_learning_follows_the_package_cluster_route(package):
 def test_local_options_require_active_cluster_and_role(key):
     package = model_package(key)
     with pytest.raises(ValueError, match="cluster_flag"):
-        package.build_configuration(config_overrides={"local_learning_flag": True})
-    with pytest.raises(ValueError, match="local_learning_flag"):
         package.build_configuration(
-            config_overrides={"local_learning_memory_flag": False}
+            config_overrides={"feedback_option": NeuronFeedbackOptions.RECONSTRUCTION}
+        )
+    with pytest.raises(ValueError, match="feedback_option"):
+        package.build_configuration(
+            config_overrides={"local_learning_memory_weight": 0.0}
         )
 
 
@@ -107,8 +209,7 @@ def test_inspection_uses_routed_length_for_adaptive_feedback(key):
     spec = package.runtime_defaults_spec
     settings = {
         "cluster_flag": True,
-        "local_learning_flag": True,
-        "local_learning_synthetic_flag": True,
+        "feedback_option": "SYNTHETIC",
     }
     if "MODEL_DIM" in spec.supported_keys:
         settings.update(model_dim=8, source_sequence_length=6, target_sequence_length=8)

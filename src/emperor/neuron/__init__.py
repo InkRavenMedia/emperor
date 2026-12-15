@@ -26,6 +26,7 @@ from emperor.neuron._neuron import Neuron
 from emperor.neuron._nucleus import Nucleus
 from emperor.neuron._optimizer_sync import NeuronClusterOptimizerSyncCallback
 from emperor.neuron._options import (
+    NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
     TerminalConnectionShapeOptions,
     TerminalRangeOptions,
@@ -52,6 +53,7 @@ __all__ = (
     "NeuronClusterTraceStep",
     "NeuronConfig",
     "NeuronFeedbackConfig",
+    "NeuronFeedbackOptions",
     "NeuronSequenceRoutingOptions",
     "Nucleus",
     "NucleusConfig",

@@ -23,7 +23,7 @@ class LocalLearningPass:
     )
 
     def __init__(self) -> None:
-        self.memory = VisitMemory()
+        self.memory: VisitMemory | None = None
         self.visits: list[VisitFeedback] = []
         self.readiness: list[tuple[Tensor, int | Tensor]] = []
 
@@ -52,29 +52,44 @@ class LocalLearningPass:
             raise RuntimeError(
                 "Local feedback requires an aligned restored Nucleus output."
             )
+        self.__record(neuron, rows, edge, valid, incoming, restored)
+
+    def __record(
+        self,
+        neuron: Neuron,
+        rows: Tensor,
+        edge: Tensor,
+        valid: Tensor,
+        incoming: Tensor,
+        restored: Tensor,
+    ) -> None:
         feedback = neuron.feedback
         if feedback is None:
             raise RuntimeError("A local visit requires a registered feedback module.")
-        local = restored.detach().requires_grad_(True)
+        config = feedback.cfg
         memory_input = memory_valid = None
-        if feedback.cfg.memory is not None:
+        if config.memory is not None:
+            if self.memory is None:
+                self.memory = VisitMemory(incoming.device)
             memory_input, memory_valid = self.memory.recall_and_store(
                 neuron, rows, incoming, valid
             )
+            if config.reconstruction is None and (
+                memory_valid is None or not memory_valid.any()
+            ):
+                return
+
+        local = restored.detach().requires_grad_(True)
         predictions = feedback(local, valid, memory_input, memory_valid)
-        difference = (predictions.reconstruction - incoming.detach()).masked_fill(
-            ~valid[..., None], 0
-        )
         self.visits.append(
             VisitFeedback(
-                feedback.cfg,
+                config,
                 edge,
                 incoming,
                 restored,
                 local,
                 valid,
                 predictions,
-                difference.square(),
                 memory_valid,
             )
         )
@@ -86,14 +101,26 @@ class LocalLearningPass:
         self.readiness.append((loss_sum, count))
 
     def finish(self) -> Tensor | None:
-        self.memory.clear()
-        if not self.visits or LocalLearningBatch.collect(self):
+        if self.memory is not None:
+            self.memory.clear()
+        elif not self.visits:
+            return None
+        if LocalLearningBatch.collect(self):
             return None
         return self.resolve()
 
-    def resolve(self, metrics: dict[str, Tensor] | None = None) -> Tensor:
+    def resolve(self, metrics: dict[str, Tensor] | None = None) -> Tensor | None:
         try:
-            objective = LocalGradientCoordinator(self.visits, metrics).loss()
+            memory_elements = (
+                self.memory.element_count if self.memory is not None else None
+            )
+            if metrics is not None and memory_elements is not None:
+                metrics["memory_elements"] = memory_elements
+            if not self.visits:
+                return None
+            objective = LocalGradientCoordinator(
+                self.visits, memory_elements, metrics
+            ).loss()
             if self.readiness:
                 amount = torch.stack([value for value, _ in self.readiness]).sum()
                 count = sum(size for _, size in self.readiness)
@@ -103,5 +130,11 @@ class LocalLearningPass:
                 objective = objective + readiness
             return objective
         finally:
-            self.visits.clear()
-            self.readiness.clear()
+            self.clear()
+
+    def clear(self) -> None:
+        if self.memory is not None:
+            self.memory.clear()
+            self.memory = None
+        self.visits.clear()
+        self.readiness.clear()

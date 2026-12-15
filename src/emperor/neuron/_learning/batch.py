@@ -48,7 +48,9 @@ class LocalLearningBatch:
             yield batch
         finally:
             cls._active.reset(token)
-            batch._route = None
+            if batch._route is not None:
+                batch._route.clear()
+                batch._route = None
 
     @classmethod
     def collect(cls, route: LocalLearningPass) -> bool:
@@ -60,7 +62,7 @@ class LocalLearningBatch:
         batch._route = route
         return True
 
-    def loss(self) -> Tensor:
+    def loss(self) -> Tensor | None:
         if self._route is None:
             raise RuntimeError("Expected local feedback from the training forward.")
         route, self._route = self._route, None

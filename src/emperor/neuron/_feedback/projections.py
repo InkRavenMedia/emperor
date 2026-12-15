@@ -11,7 +11,7 @@ from .rows import FeedbackRows
 
 
 class FeedbackProjection(nn.Module):
-    def __init__(self, config: LinearLayerConfig, width: int):
+    def __init__(self, config: LinearLayerConfig, width: int) -> None:
         super().__init__()
         augmentation = getattr(config, "adaptive_augmentation_config", None)
         grouping = getattr(augmentation, "grouping_config", None)
@@ -63,40 +63,60 @@ class FeedbackProjection(nn.Module):
 class FeedbackProjections(nn.Module):
     def __init__(
         self, config: IndependentFeedbackConfig | SharedFeedbackConfig, width: int
-    ):
+    ) -> None:
         super().__init__()
         heads = config.readouts()
-        self.trunk = (
-            FeedbackProjection(config.trunk, width)
-            if config.trunk is not None
-            else None
-        )
-        self.reconstruction = FeedbackProjection(heads.reconstruction, width)
-        self.memory = (
-            FeedbackProjection(heads.memory, width)
-            if heads.memory is not None
-            else None
-        )
-        self.synthetic = (
-            FeedbackProjection(heads.synthetic, width)
-            if heads.synthetic is not None
-            else None
-        )
+        self.trunk = self.__build_projection(config.trunk, width)
+        self.reconstruction = self.__build_projection(heads.reconstruction, width)
+        self.memory = self.__build_projection(heads.memory, width)
+        self.synthetic = self.__build_projection(heads.synthetic, width)
 
-    def features(self, hidden: Tensor, rows: FeedbackRows) -> LayerState:
+    @staticmethod
+    def __build_projection(
+        config: LinearLayerConfig | None, width: int
+    ) -> FeedbackProjection | None:
+        return FeedbackProjection(config, width) if config is not None else None
+
+    def project_response(
+        self, hidden: Tensor, valid: Tensor
+    ) -> tuple[LayerState | None, LayerState | None, Tensor | None]:
+        if self.reconstruction is None and self.synthetic is None:
+            return None, None, None
+        rows = FeedbackRows(valid)
+        if not rows.positions.numel():
+            empty = LayerState(hidden.masked_fill(~valid[..., None], 0))
+            return (
+                empty if self.reconstruction is not None else None,
+                empty if self.synthetic is not None else None,
+                None,
+            )
+        features = self.__features(hidden, rows)
+        reconstruction = (
+            self.reconstruction(features.hidden, rows)
+            if self.reconstruction is not None
+            else None
+        )
+        synthetic = (
+            self.synthetic(features.hidden, rows)
+            if self.synthetic is not None
+            else None
+        )
+        return reconstruction, synthetic, features.loss
+
+    def __features(self, hidden: Tensor, rows: FeedbackRows) -> LayerState:
         if self.trunk is None:
             return LayerState(hidden)
         return self.trunk(hidden, rows)
 
     def compare_memory(
-        self, memory_input: Tensor | None, memory_valid: Tensor | None
+        self, memory_input: Tensor | None, memory_valid: Tensor | None, valid: Tensor
     ) -> LayerState | None:
         if self.memory is None or memory_input is None or memory_valid is None:
             return None
-        rows = FeedbackRows(memory_valid)
+        rows = FeedbackRows(memory_valid & valid)
         if not rows.positions.numel():
             return None
-        memory = self.features(memory_input.detach(), rows)
+        memory = self.__features(memory_input.detach(), rows)
         result = self.memory(memory.hidden, rows)
         return LayerState(
             result.hidden, LayerState.sum_losses(memory.loss, result.loss)
