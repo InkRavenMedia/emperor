@@ -174,6 +174,7 @@ class _InspectionPreflight:
         self._memory_limit_bytes = memory_limit_bytes
         self._overrides = overrides
         self._preset = preset
+        self._configuration = effective_configuration
         self._reconstruction_head_config, self._mixed_image_head_config = (
             _adaptive_image_head_configurations(effective_configuration)
         )
@@ -221,11 +222,12 @@ class _InspectionPreflight:
             return self._runtime_flag(key, "matrix-bank estimate") is expected
         return self._runtime_value(key, "matrix-bank estimate") is expected
 
-    def validate(self) -> int:
+    def validate(self, minimum_estimate: int = 0) -> int:
         self._validate_maximum_declarations()
         self._validate_field_values()
         multiplier = self._dense_parameter_multiplier()
-        estimate = self._parameter_estimate(multiplier)
+        estimate = max(minimum_estimate, self._parameter_estimate(multiplier))
+        estimate += self._feedback_estimate(multiplier)
         maximum, maximum_source = self._maximum_parameter_estimate()
         if estimate > maximum:
             raise InspectionError(
@@ -233,6 +235,43 @@ class _InspectionPreflight:
                 f"{maximum_source} of {maximum}."
             )
         return estimate
+
+    def _feedback_estimate(self, initial_sites: int) -> int:
+        config = self._configuration
+        if config is None:
+            return 0
+        if "LOCAL_LEARNING_FLAG" not in self._supported_keys:
+            return 0
+        from emperor.neuron import LocalLearningBatch, WeightedReadinessVoteConfig
+
+        cluster = LocalLearningBatch.cluster_for(config)
+        if cluster is None:
+            return 0
+        learning = cluster.learning_config
+        assert learning is not None
+        width = config.hidden_dim
+        if width is None:
+            raise InspectionError("Neuron feedback requires a resolved hidden_dim.")
+        projections = learning.feedback.projections
+        heads = projections.readouts()
+        per_site = (
+            width + 1 if isinstance(learning.exit, WeightedReadinessVoteConfig) else 0
+        )
+        for layer in (
+            projections.trunk,
+            heads.reconstruction,
+            heads.memory,
+            heads.synthetic,
+        ):
+            if layer is None:
+                continue
+            per_site += width * (width + int(bool(layer.bias_flag)))
+            augmentation = getattr(layer, "adaptive_augmentation_config", None)
+            if augmentation is not None:
+                per_site += self._configured_adaptive_head_estimate(
+                    augmentation, width, width
+                )
+        return initial_sites * per_site
 
     def _validate_maximum_declarations(self) -> None:
         unknown_keys = sorted(set(self._limits.field_maximums) - self._supported_keys)
@@ -628,14 +667,13 @@ def preflight_inspection_configuration(
         ).validate()
         if validated_configuration is None:
             return raw_estimate
-        effective_estimate = _InspectionPreflight(
+        return _InspectionPreflight(
             package,
             overrides,
             preset,
             memory_limit_bytes,
             validated_configuration,
-        ).validate()
-        return max(raw_estimate, effective_estimate)
+        ).validate(minimum_estimate=raw_estimate)
     except RuntimeDefaultsError as exc:
         raise_runtime_defaults_inspection_error(exc)
 

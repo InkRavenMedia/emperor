@@ -3,10 +3,10 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments._config_validation import _ExperimentConfigValidator
 from emperor.layers import LayerState
 
@@ -26,11 +26,11 @@ _INTEGER_DTYPES = {
 }
 
 
-class BertPretrainingExperiment(LightningModule):
+class BertPretrainingExperiment(ClusterExperiment):
     VALIDATOR = _ExperimentConfigValidator
 
     def __init__(self, cfg: "ModelConfig"):
-        super().__init__()
+        super().__init__(cfg)
         self.cfg = cfg
         resolved_config = self.VALIDATOR.resolve(cfg, "BERT-pretraining")
         self.learning_rate = resolved_config.learning_rate
@@ -111,7 +111,7 @@ class BertPretrainingExperiment(LightningModule):
         auxiliary_loss = token_embeddings.new_zeros(())
         return LayerState(hidden=token_embeddings, loss=auxiliary_loss)
 
-    def training_step(self, batch: BertPretrainingBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: BertPretrainingBatch, batch_idx: int) -> Tensor:
         step_output = self._model_step_outputs(batch)
         self.metrics.log_training_step(self.log_dict, step_output)
         return step_output.total_loss

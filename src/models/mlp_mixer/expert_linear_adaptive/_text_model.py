@@ -147,7 +147,7 @@ class MaskedWordModel(BertPretrainingExperiment):
         )
         return predictions, nsp_logits, auxiliary_loss, conditioning
 
-    def training_step(self, batch: BertMaskedWordBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: BertMaskedWordBatch, batch_idx: int) -> Tensor:
         return self._masked_word_step("train", batch)
 
     def validation_step(self, batch: BertMaskedWordBatch, batch_idx: int) -> Tensor:

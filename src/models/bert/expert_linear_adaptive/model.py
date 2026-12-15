@@ -141,12 +141,12 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         )
         return mlm_logits, nsp_logits, total_auxiliary_loss
 
-    def training_step(
+    def _training_loss(
         self, batch: tuple[Tensor, ...] | BertMaskedWordBatch, batch_idx: int
     ) -> Tensor:
         if isinstance(batch, BertMaskedWordBatch):
             return self.__masked_word_step("train", batch)
-        return super().training_step(batch, batch_idx)
+        return super()._training_loss(batch, batch_idx)
 
     def validation_step(
         self, batch: tuple[Tensor, ...] | BertMaskedWordBatch, batch_idx: int

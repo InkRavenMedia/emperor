@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, replace
 
 import torch
-from lightning import LightningModule
 from torch import Tensor, nn
 
 from emperor.config import ModelConfig
@@ -12,6 +11,7 @@ from emperor.datasets.image.classification import (
     JointImageClassification,
 )
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.layers import Layer
 
 _ORIGINAL_HEAD_SIZES = tuple(
@@ -40,11 +40,11 @@ class JointImageClassifierConfig(ModelConfig):
         )
 
 
-class JointImageClassifier(LightningModule):
+class JointImageClassifier(ClusterExperiment):
     def __init__(
         self, encoder, head_sizes: tuple[tuple[str, int], ...] = _ORIGINAL_HEAD_SIZES
     ):
-        super().__init__()
+        super().__init__(encoder.cfg)
         self.encoder = encoder
         self.cfg = encoder.cfg
         head_config = encoder.experiment_config.output_config
@@ -87,7 +87,7 @@ class JointImageClassifier(LightningModule):
         )
         return loss, (logits.argmax(dim=1) == labels).sum()
 
-    def training_step(self, batch: JointImageBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: JointImageBatch, batch_idx: int) -> Tensor:
         loss, correct = self._step(batch)
         count = batch.labels.numel()
         self.log_dict(

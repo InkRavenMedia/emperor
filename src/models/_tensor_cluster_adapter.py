@@ -15,7 +15,12 @@ class TensorClusterPackageAdapter(ModelPackageAdapter):
     cluster_parametric: ClassVar[bool] = False
 
     def build_cluster_stage(
-        self, stage: ConfigBase, width: int, options: ClusterOptions
+        self,
+        stage: ConfigBase,
+        width: int,
+        options: ClusterOptions,
+        *,
+        sequence_length: int | None = None,
     ) -> ConfigBase:
         from models._cluster_tensor import build_tensor_cluster_stage
 

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.datasets.image.classification import (
@@ -17,6 +16,7 @@ from emperor.datasets.image.classification import (
     MixedImagePretrainingExtended,
 )
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments._tasks import (
     ExperimentTask,
     ImageClassificationReconstructionObjective,
@@ -63,9 +63,9 @@ class _ImageTaskNetwork(Protocol):
     ) -> tuple[Tensor | None, Tensor | None, Tensor | None]: ...
 
 
-class ImageClassificationReconstructionExperiment(LightningModule):
+class ImageClassificationReconstructionExperiment(ClusterExperiment):
     def __init__(self, network: _ImageTaskNetwork, *, package_key: str) -> None:
-        super().__init__()
+        super().__init__(network.cfg)
         self.network = network
         self.cfg = network.cfg
         if self.cfg.source_names is None:
@@ -107,6 +107,16 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             self._checkpoint_identity["reconstruction_loss_weight"] = (
                 self._reconstruction_weight
             )
+        if self._local_learning:
+            from emperor.neuron import LocalLearningBatch
+
+            encoder = LocalLearningBatch.cluster_for(self.cfg)
+            assert encoder is not None
+            if objective is not ImageClassificationReconstructionObjective.BOTH:
+                raise ValueError(
+                    "Local learning requires joint classification and reconstruction."
+                )
+            self._checkpoint_identity["local_learning"] = encoder.learning_identity()
         self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
         # Rank-local totals must stay outside DDP's buffer broadcasts.
         self._totals: dict[_Stage, Tensor] = {}
@@ -174,7 +184,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
             stage == "train"
             and trainer is not None
             and bool(trainer.loggers)
-            and trainer.log_every_n_steps > 0
+            and getattr(trainer, "log_every_n_steps", 0) > 0
         )
         class_loss = reconstruction_loss = auxiliary_sum = images.new_zeros(
             (), dtype=torch.float32
@@ -195,10 +205,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         if self._use_reconstruction:
             inputs = self._nonempty_inputs(images)
             mask = self.network.spatial_mask(inputs, deterministic=stage != "train")
+            classify = self._use_classifier and not clean_classification
+            if self._local_learning and classify:
+                classify = bool(labeled.any())
             logits, prediction, auxiliary = self(
                 inputs,
                 mask=mask,
-                classify=self._use_classifier and not clean_classification,
+                classify=classify,
             )
             count = images.size(0)
             assert prediction is not None
@@ -329,13 +342,13 @@ class ImageClassificationReconstructionExperiment(LightningModule):
                     metrics[f"{prefix}/{source}/classification_example_count"] = count
         return metrics
 
-    def training_step(self, batch: _Batch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: _Batch, batch_idx: int) -> Tensor:
         return self._step(batch, "train")
 
     def on_before_optimizer_step(self, optimizer) -> None:
         loss_totals = self._training_interval_loss_totals
         step = self.global_step + 1
-        interval = self.trainer.log_every_n_steps
+        interval = getattr(self.trainer, "log_every_n_steps", 0)
         if loss_totals is None or interval <= 0 or step % interval != 0:
             return
         source_totals = self._training_interval_source_totals
@@ -371,6 +384,7 @@ class ImageClassificationReconstructionExperiment(LightningModule):
         return self._step(batch, "test")
 
     def on_train_start(self) -> None:
+        super().on_train_start()
         self._training_interval_loss_totals = None
         self._training_interval_source_totals = None
         self._reset_epoch_totals("train")

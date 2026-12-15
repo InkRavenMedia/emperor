@@ -40,6 +40,7 @@ from model_runtime.packages.configuration_metadata import Section
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models import _sequence_expansion
 from models._attention_settings import strict_float_validation
+from models._local_learning import LocalLearningOptions
 
 _CLUSTER_DEFAULTS = {
     "routing_mode": NeuronSequenceRoutingOptions.SEQUENTIAL,
@@ -98,6 +99,9 @@ class ClusterOptions:
     advanced: Mapping[str, object] = field(
         default_factory=dict[str, object], kw_only=True
     )
+    local_learning_options: LocalLearningOptions | None = field(
+        default=None, kw_only=True
+    )
 
     def __post_init__(self) -> None:
         validation = strict_float_validation(__package__)
@@ -117,6 +121,8 @@ class ClusterOptions:
         validation.nonnegative_float(
             "halting_ponder_cost_weight", self.halting_ponder_cost_weight
         )
+        if self.local_learning_options is not None:
+            self.local_learning_options.validate_cluster(self)
 
     @property
     def max_visits(self) -> int:
@@ -182,6 +188,10 @@ def declare_cluster_defaults(
         namespace[key] = None if tensor and name == "routing_mode" else value
         annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
     declare_advanced_cluster_defaults(namespace, section)
+    if not causal:
+        LocalLearningOptions.declare(
+            namespace, section.child("Local Learning"), tensor=tensor
+        )
     if hidden or causal:
         namespace["CONFIG_OVERRIDE_SKIP_KEYS"] = (
             set(namespace.get("CONFIG_OVERRIDE_SKIP_KEYS", ()))
@@ -204,7 +214,9 @@ def pop_optional_cluster_options(
         if key not in vars(config_module):
             raise ValueError(f"{config_module.__name__}: missing cluster default {key}")
     supplied = {
-        key: value for key, value in kwargs.items() if key.startswith("cluster_")
+        key: value
+        for key, value in kwargs.items()
+        if key.startswith(("cluster_", "local_learning_"))
     }
     if supplied:
         # Validate before dropping defaults. False and True compare equal to 0 and 1.
@@ -232,6 +244,10 @@ def pop_optional_cluster_options(
     }
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
+    if "LOCAL_LEARNING_FLAG" in vars(config_module):
+        values["local_learning_options"] = LocalLearningOptions.consume(
+            kwargs, config_module, enabled
+        )
     return ClusterOptions(**values, advanced=advanced) if enabled else None
 
 
@@ -367,6 +383,7 @@ def build_cluster_config(
     *,
     router_template: LayerStackConfig | None = None,
     tensor: bool = False,
+    sequence_length: int | None = None,
 ) -> NeuronClusterConfig:
     xy_range = options.terminal_xy_axis_range
     z_range = options.terminal_z_axis_range
@@ -442,6 +459,13 @@ def build_cluster_config(
         pruning_threshold=options.pruning_threshold,
         neuron_config=neuron_config,
     )
+    if options.local_learning_options is not None:
+        cluster = options.local_learning_options.configure(
+            cluster,
+            width=width,
+            terminal_top_k=options.terminal_top_k,
+            sequence_length=1 if tensor else sequence_length,
+        )
     if not options.advanced:
         return cluster
     if not tensor and options.routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
@@ -485,5 +509,9 @@ def configure_clustered_encoder(
     if options is None:
         return configured
     return build_cluster_config(
-        configured, width, options, router_template=router_template
+        configured,
+        width,
+        options,
+        router_template=router_template,
+        sequence_length=sequence_length,
     )
