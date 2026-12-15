@@ -9,6 +9,8 @@ from torch import Tensor
 from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.neuron._axons import Axons
 from emperor.neuron._config import NeuronConfig
+from emperor.neuron._feedback import NeuronFeedback
+from emperor.neuron._learning import LocalLearningPass
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._nucleus import Nucleus
 from emperor.neuron._terminal import Terminal
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from emperor.config import ConfigBase
-    from emperor.neuron._config import NucleusConfig
+    from emperor.neuron._config import LocalSequenceLearningConfig, NucleusConfig
     from emperor.transformer import (
         TransformerDecoderLayerState,
         TransformerEncoderLayerState,
@@ -75,8 +77,16 @@ class Neuron(Module):
         self.VALIDATOR.validate(self.cfg)
         self.coordinate_embedding_flag: bool = bool(self.cfg.coordinate_embedding_flag)
         self.__initialize_components()
+        self.feedback: NeuronFeedback | None = None
+        self.readiness: torch.nn.Module | None = None
         self.__initialize_counters()
         self.__register_coordinate_embedding()
+
+    def initialize_learning(
+        self, config: LocalSequenceLearningConfig, width: int
+    ) -> None:
+        self.feedback = NeuronFeedback(config.feedback, width)
+        self.readiness = config.exit.build_readiness(width)
 
     def __initialize_components(self) -> None:
         nucleus_config = self.cfg.nucleus_config
@@ -202,6 +212,8 @@ class Neuron(Module):
             return self.axons(self.nucleus(embedded_input))
         state = LayerState.run_tensor_module(self.nucleus, embedded_input)
         record_loss(state.loss)
+        if self.feedback is not None:
+            LocalLearningPass.capture(self, state.hidden.unsqueeze(1))
         return self.axons(state.hidden)
 
     def process_signal_state(self, input: Tensor) -> LayerState:
@@ -232,6 +244,8 @@ class Neuron(Module):
             halting_state=None,
         )
         result = self.__process_sequence_nucleus(local)
+        if self.feedback is not None:
+            LocalLearningPass.capture(self, result.hidden)
         hidden = self.axons.process_sequence(
             result.hidden, result.expansion_padding_mask
         )

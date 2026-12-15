@@ -2,6 +2,7 @@ import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import torch
 from torch import Tensor
 
 from emperor._validation import ValidatorBase
@@ -19,6 +20,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     NEURON_VALIDATOR = NeuronValidator
 
     OPTIONAL_FIELDS = {
+        "learning_config",
         "sequence_routing_mode",
         "sequence_preserve_positions",
         "routing_balance_loss_weight",
@@ -71,6 +73,73 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_growth_warmup_steps(model.cfg)
         cls.validate_halting_config(model.cfg)
         cls.validate_sequence_routing(model.cfg)
+        if model.cfg.learning_config is not None:
+            cls.validate_learning(model.cfg)
+
+    @staticmethod
+    def validate_learning(cfg: "NeuronClusterConfig") -> None:
+        from emperor.neuron._config import LocalSequenceLearningConfig
+
+        if not isinstance(cfg.learning_config, LocalSequenceLearningConfig):
+            raise TypeError("learning_config must be a LocalSequenceLearningConfig.")
+        if cfg.sequence_routing_mode not in (
+            None,
+            NeuronSequenceRoutingOptions.LEARNED,
+        ):
+            raise ValueError(
+                "Local learning requires learned encoder or tensor routing."
+            )
+        if cfg.beam_width not in (None, 1):
+            raise ValueError("Local learning requires beam_width=1.")
+        if cfg.halting_config is not None:
+            raise ValueError("Local learning replaces cluster halting_config.")
+        if cfg.routing_balance_loss_weight:
+            raise ValueError(
+                "Local learning requires zero routing_balance_loss_weight."
+            )
+        assert cfg.neuron_config is not None and cfg.max_steps is not None
+        terminal = cfg.neuron_config.terminal_config
+        assert terminal is not None and terminal.input_dim is not None
+        if terminal.routing_tree_config is not None:
+            raise ValueError("Local learning requires a flat Terminal sampler.")
+        for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
+            if sampler is not None and any(
+                (
+                    sampler.coefficient_of_variation_loss_weight,
+                    sampler.switch_loss_weight,
+                    sampler.zero_centred_loss_weight,
+                    sampler.mutual_information_loss_weight,
+                )
+            ):
+                raise ValueError(
+                    "Local learning requires zero routing sampler penalties."
+                )
+        cfg.learning_config.validate(terminal.input_dim, cfg.max_steps)
+
+    @staticmethod
+    def validate_local_training(state: object) -> None:
+        from emperor.transformer import TransformerEncoderLayerState
+
+        if isinstance(state, torch.Tensor):
+            hidden = state
+        elif isinstance(state, TransformerEncoderLayerState):
+            hidden = state.hidden
+        else:
+            raise TypeError(
+                "Local learning requires a tensor or TransformerEncoderLayerState."
+            )
+        if hidden.dtype not in (
+            torch.float32,
+            torch.float64,
+        ) or torch.is_autocast_enabled(hidden.device.type):
+            raise ValueError(
+                "Local learning requires FP32 training or FP64 gradient checks."
+            )
+        if (
+            torch.distributed.is_initialized()
+            and torch.distributed.get_world_size() > 1
+        ):
+            raise ValueError("Local learning requires single-device training.")
 
     @staticmethod
     def validate_sequence_routing(cfg: "NeuronClusterConfig") -> None:

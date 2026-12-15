@@ -4,12 +4,14 @@ from emperor.neuron._axons import Axons
 from emperor.neuron._cluster.model import NeuronCluster
 from emperor.neuron._config import (
     AxonsConfig,
+    LocalSequenceLearningConfig,
     NeuronClusterConfig,
     NeuronConfig,
     NucleusConfig,
     TerminalConfig,
     TerminalRoutingTreeConfig,
 )
+from emperor.neuron._exit import FixedRoundsExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback import (
     DirectInputGradientConfig,
     IndependentFeedbackConfig,
@@ -18,6 +20,7 @@ from emperor.neuron._feedback import (
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
 )
+from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._monitoring.callback import NeuronClusterMonitorCallback
 from emperor.neuron._neuron import Neuron
 from emperor.neuron._nucleus import Nucleus
@@ -35,8 +38,11 @@ __all__ = (
     "Axons",
     "AxonsConfig",
     "DirectInputGradientConfig",
+    "FixedRoundsExitConfig",
     "IndependentFeedbackConfig",
     "InputReconstructionConfig",
+    "LocalLearningBatch",
+    "LocalSequenceLearningConfig",
     "Neuron",
     "NeuronCluster",
     "NeuronClusterConfig",
@@ -57,4 +63,5 @@ __all__ = (
     "TerminalRangeOptions",
     "TerminalRoutingTreeConfig",
     "TerminalRoutingTreeDepthOptions",
+    "WeightedReadinessVoteConfig",
 )

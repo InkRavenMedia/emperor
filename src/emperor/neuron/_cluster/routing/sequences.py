@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import torch
@@ -36,6 +37,22 @@ class SequenceRouting:
         self.owner = owner
         self.routing = routing
         self.topology = topology
+        self.exit_coordinates: torch.Tensor | None = None
+        self.exit_rounds: torch.Tensor | None = None
+
+    def local_tensor(
+        self,
+        hidden: torch.Tensor,
+        input_shape: tuple[int, ...],
+        return_trace: bool,
+        context: NeuronClusterForwardContext,
+    ) -> tuple[torch.Tensor, torch.Tensor, NeuronClusterTrace | None]:
+        visits = SequenceVisits(self.owner, self.routing, context)
+        padding = hidden.new_zeros((hidden.size(0), 1), dtype=torch.bool)
+        tokens = SequenceTokens(hidden.unsqueeze(1), padding, preserve_positions=True)
+        output, loss, steps = self.__local(visits, tokens, None, return_trace)
+        trace = self.trace(input_shape, steps) if return_trace else None
+        return output.squeeze(1), loss, trace
 
     def run(
         self,
@@ -59,9 +76,33 @@ class SequenceRouting:
         if self.owner.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
             return self.__sequential(state, return_trace, context)
         visits = SequenceVisits(self.owner, self.routing, context)
+        if self.owner.cfg.learning_config is not None:
+            tokens = SequenceTokens.from_state(state, preserve_positions=True)
+            hidden, loss, steps = self.__local(visits, tokens, state.loss, return_trace)
+            result = tokens.state() if hidden.size(0) else state
+            return replace(result, hidden=hidden, loss=loss), steps
         if self.owner.beam_width > 1:
             return SequenceBeams.route(visits, state), []
         return LearnedSequence.route(visits, state, return_trace)
+
+    def __local(
+        self,
+        visits: SequenceVisits,
+        tokens: SequenceTokens,
+        loss: torch.Tensor | None,
+        return_trace: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor, list[NeuronClusterTraceStep]]:
+        from emperor.neuron._cluster.routing.local_sequence import LocalSequence
+
+        assert self.owner.cfg.learning_config is not None
+        policy = self.owner.cfg.learning_config.exit.build_policy()
+        local = LocalSequence(visits, policy)
+        result = local.route(tokens, loss, return_trace)
+        if return_trace:
+            assert local.producers is not None
+            self.exit_coordinates = local.producers.coordinates
+            self.exit_rounds = local.producers.rounds
+        return result
 
     def __validate_decoder(self, state: TransformerDecoderLayerState) -> None:
         neuron = self.owner.neuron_config
@@ -153,4 +194,6 @@ class SequenceRouting:
             entry.halt_mask,
             entry.active_mask,
             following,
+            self.exit_coordinates,
+            self.exit_rounds,
         )
