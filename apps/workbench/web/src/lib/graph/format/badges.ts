@@ -41,6 +41,21 @@ export function nodeBadges(details: GraphNode["details"]) {
   if (typeof details.updateOption === "string") {
     badges.push(["update", details.updateOption]);
   }
+  if (typeof details.terminalBalance === "string") {
+    badges.push(["balance", details.terminalBalance]);
+  }
+  if (typeof details.terminalSelection === "string") {
+    badges.push(["selection", details.terminalSelection]);
+  }
+  if (typeof details.terminalRouter === "string") {
+    badges.push(["router", details.terminalRouter]);
+  }
+  if (typeof details.entryTopK === "number") {
+    badges.push(["entry k", details.entryTopK]);
+  }
+  if (typeof details.terminalTopK === "number") {
+    badges.push(["terminal k", details.terminalTopK]);
+  }
   if (isRecord(details.recurrent)) {
     badges.push(["steps", details.recurrent.maxSteps]);
     if (

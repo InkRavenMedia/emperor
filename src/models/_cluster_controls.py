@@ -2,16 +2,11 @@
 
 from collections.abc import Mapping
 from dataclasses import fields, replace
+from enum import Enum
 from operator import getitem
 from types import SimpleNamespace
 from typing import Annotated, Any, cast
 
-from emperor.augmentations.adaptive_parameters import (
-    AdaptiveLinearLayerConfig,
-    AdaptiveParameterAugmentationConfig,
-    GeneratorDynamicBiasConfig,
-    MatrixWeightsMixtureConfig,
-)
 from emperor.config import ConfigBase
 from emperor.halting import (
     HaltingConfig,
@@ -27,8 +22,8 @@ from emperor.layers import (
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
-    MirroredLayerStackConfig,
     NormalizationOptions,
+    RecurrentCompositionConfig,
     ResidualConfig,
     WeightedBlendResidualConfig,
     WeightedResidualConfig,
@@ -36,10 +31,25 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
     NeuronClusterConfig,
+    NeuronSequenceRoutingOptions,
     TerminalRoutingTreeConfig,
     TerminalRoutingTreeDepthOptions,
+    WeightedReadinessVoteConfig,
 )
-from emperor.sampler import RouterConfig, SamplerConfig
+from emperor.sampler import (
+    BranchRouterConfig,
+    CentroidRouterConfig,
+    DecayBalanceConfig,
+    ExactBalanceConfig,
+    GatedBalanceConfig,
+    HistogramBalanceConfig,
+    IntegralBalanceConfig,
+    PriceSelectionConfig,
+    RouterConfig,
+    SamplerConfig,
+    SignBalanceConfig,
+    SinkhornSelectionConfig,
+)
 from model_runtime.packages.configuration_metadata import Section
 from models._residual_stack import ResidualStackSettings, build_residual_config
 
@@ -83,6 +93,58 @@ _ROUTER_OPTIONS = {
         for name, kind in _STACK_OPTIONS.items()
     },
 }
+
+
+class TerminalRouterOptions(Enum):
+    BRANCH = "branch"
+    CENTROID = "centroid"
+
+
+class TerminalBalanceOptions(Enum):
+    SIGN = "sign"
+    EXACT = "exact"
+    HISTOGRAM = "histogram"
+    DECAY = "decay"
+    GATED = "gated"
+    INTEGRAL = "integral"
+
+
+class TerminalSelectionOptions(Enum):
+    PRICE = "price"
+    SINKHORN = "sinkhorn"
+
+
+class ImageSelectionOptions(Enum):
+    PRICE = "price"
+
+
+_TRANSPORT_OPTIONS = {
+    "CLUSTER_TERMINAL_TRANSPORT_PROBABILITY": (float | None, None),
+    "CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE": (float | None, None),
+    "CLUSTER_TERMINAL_TRANSPORT_SOFTMAX": (bool | None, None),
+}
+
+
+_GAIN_OPTIONS = (
+    TerminalBalanceOptions.SIGN,
+    TerminalBalanceOptions.INTEGRAL,
+    TerminalBalanceOptions.GATED,
+    TerminalBalanceOptions.DECAY,
+)
+_ROUTING_OPTIONS = {
+    "CLUSTER_ENTRY_TOP_K": (int | None, None),
+    "CLUSTER_TERMINAL_ROUTER_OPTION": (TerminalRouterOptions | None, None),
+    "CLUSTER_TERMINAL_CENTROID_GAIN": (float | None, None),
+    "CLUSTER_TERMINAL_CENTROID_RETENTION": (float | None, None),
+    "CLUSTER_TERMINAL_SELECTION_OPTION": (TerminalSelectionOptions | None, None),
+    "CLUSTER_TERMINAL_PRICE_ITERATIONS": (int | None, None),
+    **_TRANSPORT_OPTIONS,
+    "CLUSTER_TERMINAL_BALANCING_OPTION": (TerminalBalanceOptions | None, None),
+    "CLUSTER_TERMINAL_BALANCING_GAIN": (float | None, None),
+    "CLUSTER_TERMINAL_DERIVATIVE_GAIN": (float | None, None),
+    "CLUSTER_TERMINAL_SQUARE_ROOT": (bool | None, None),
+    "CLUSTER_TERMINAL_HISTOGRAM_BINS": (int | None, None),
+}
 _ENTRY_OPTIONS = {"CLUSTER_ENTRY_ROUTER_MODEL_CONFIG": (ConfigBase | None, None)}
 _SAMPLER_OPTIONS = {
     "CLUSTER_TERMINAL_SAMPLER_THRESHOLD": (float, 0.0),
@@ -113,6 +175,7 @@ _OPTIONS_BY_SECTION = (
     ("Routing Tree", _TREE_OPTIONS),
     ("Terminal Router", _ROUTER_OPTIONS),
     ("Entry Router", _ENTRY_OPTIONS),
+    ("Routing", _ROUTING_OPTIONS),
     ("Terminal Sampler", _SAMPLER_OPTIONS),
     ("Halting", _HALTING_OPTIONS),
 )
@@ -124,15 +187,83 @@ ADVANCED_CLUSTER_DEFAULTS = {
 
 
 def declare_advanced_cluster_defaults(
-    namespace: dict[str, Any], section: Section
+    namespace: dict[str, Any],
+    section: Section,
+    *,
+    causal: bool = False,
+    tensor: bool = False,
 ) -> None:
+    text = namespace.get("__name__", "").startswith(
+        ("models.bert.", "models.transformer.")
+    )
+    selection_type = TerminalSelectionOptions if text else ImageSelectionOptions
     annotations = namespace["__annotations__"]
     for title, options in _OPTIONS_BY_SECTION:
         group = section if title is None else section.child(title)
         for key, (kind, value) in options.items():
+            if key == "CLUSTER_TERMINAL_SELECTION_OPTION":
+                kind = selection_type | None
             if key not in namespace:
                 namespace[key] = value
                 annotations[key] = getitem(cast(Any, Annotated), (kind, group))
+    axes = namespace.setdefault("_EXPLICIT_SEARCH_AXES", {})
+    if not causal:
+        axes["CLUSTER_TERMINAL_ROUTER_OPTION"] = tuple(TerminalRouterOptions)
+        axes["CLUSTER_TERMINAL_BALANCING_OPTION"] = tuple(TerminalBalanceOptions)
+        applicability = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
+        if not text:
+            namespace["CONFIG_OVERRIDE_SKIP_KEYS"] = set(
+                namespace.get("CONFIG_OVERRIDE_SKIP_KEYS", ())
+            ) | set(_TRANSPORT_OPTIONS)
+        for key in (*_ROUTING_OPTIONS, *_ENTRY_OPTIONS, *_ROUTER_OPTIONS):
+            if key in _TRANSPORT_OPTIONS and not text:
+                continue
+            applicability[key] = {"CLUSTER_FLAG": (True,)}
+            if not tensor:
+                applicability[key]["CLUSTER_ROUTING_MODE"] = (
+                    NeuronSequenceRoutingOptions.LEARNED,
+                )
+        applicability["CLUSTER_TERMINAL_BALANCING_GAIN"][
+            "CLUSTER_TERMINAL_BALANCING_OPTION"
+        ] = _GAIN_OPTIONS
+        applicability["CLUSTER_TERMINAL_DERIVATIVE_GAIN"][
+            "CLUSTER_TERMINAL_BALANCING_OPTION"
+        ] = (TerminalBalanceOptions.GATED,)
+        applicability["CLUSTER_TERMINAL_SQUARE_ROOT"][
+            "CLUSTER_TERMINAL_BALANCING_OPTION"
+        ] = (TerminalBalanceOptions.DECAY,)
+        applicability["CLUSTER_TERMINAL_HISTOGRAM_BINS"][
+            "CLUSTER_TERMINAL_BALANCING_OPTION"
+        ] = (TerminalBalanceOptions.HISTOGRAM,)
+        applicability["CLUSTER_TERMINAL_BALANCING_OPTION"][
+            "CLUSTER_TERMINAL_SELECTION_OPTION"
+        ] = (None,)
+        for key in (
+            "CLUSTER_TERMINAL_SELECTION_OPTION",
+            "CLUSTER_TERMINAL_BALANCING_OPTION",
+        ):
+            applicability[key]["CLUSTER_TERMINAL_ROUTER_OPTION"] = (None,)
+        axes["CLUSTER_TERMINAL_SELECTION_OPTION"] = tuple(selection_type)
+        applicability["CLUSTER_TERMINAL_PRICE_ITERATIONS"][
+            "CLUSTER_TERMINAL_SELECTION_OPTION"
+        ] = (selection_type.PRICE,)
+        for key in (
+            "CLUSTER_TERMINAL_CENTROID_GAIN",
+            "CLUSTER_TERMINAL_CENTROID_RETENTION",
+        ):
+            applicability[key]["CLUSTER_TERMINAL_ROUTER_OPTION"] = (
+                TerminalRouterOptions.CENTROID,
+            )
+        for key in _ROUTER_OPTIONS:
+            applicability[key]["CLUSTER_TERMINAL_ROUTER_OPTION"] = (
+                None,
+                TerminalRouterOptions.BRANCH,
+            )
+        if text:
+            for key in _TRANSPORT_OPTIONS:
+                applicability[key]["CLUSTER_TERMINAL_SELECTION_OPTION"] = (
+                    TerminalSelectionOptions.SINKHORN,
+                )
     for option in (
         AdditiveResidualConfig,
         AttentionResidualConfig,
@@ -143,23 +274,9 @@ def declare_advanced_cluster_defaults(
     ):
         namespace.setdefault(option.__name__, option)
 
-    router_types = {
-        kind.__name__: kind
-        for kind in (
-            ActivationOptions,
-            AdaptiveLinearLayerConfig,
-            AdaptiveParameterAugmentationConfig,
-            GeneratorDynamicBiasConfig,
-            LastLayerBiasOptions,
-            LayerConfig,
-            LayerNormPositionOptions,
-            LayerStackConfig,
-            LinearLayerConfig,
-            MatrixWeightsMixtureConfig,
-            MirroredLayerStackConfig,
-            NormalizationOptions,
-        )
-    }
+    from models._adaptive_config_types import adaptive_config_types
+
+    router_types = adaptive_config_types()
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
     object_types.setdefault("CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG", router_types)
     object_types.setdefault("CLUSTER_ENTRY_ROUTER_MODEL_CONFIG", router_types)
@@ -271,6 +388,66 @@ def _configure_stack(
     return replace(config, layer_config=layer, **stack_overrides)
 
 
+def validate_routing_options(options: Mapping[str, Any], enabled: bool) -> None:
+    for field in (
+        "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG",
+        "CLUSTER_ENTRY_ROUTER_MODEL_CONFIG",
+    ):
+        if field in options and not isinstance(
+            options[field],
+            (
+                LinearLayerConfig,
+                LayerConfig,
+                LayerStackConfig,
+                RecurrentCompositionConfig,
+            ),
+        ):
+            raise ValueError(f"{field} requires a layer or stack projection model.")
+    if (
+        not enabled
+        and (_ROUTING_OPTIONS.keys() | _ROUTER_OPTIONS.keys() | _ENTRY_OPTIONS.keys())
+        & options.keys()
+    ):
+        raise ValueError("Routing controls require cluster_flag.")
+    option = options.get("CLUSTER_TERMINAL_BALANCING_OPTION")
+    selection = options.get("CLUSTER_TERMINAL_SELECTION_OPTION")
+    if options.get("CLUSTER_TERMINAL_ROUTER_OPTION") is TerminalRouterOptions.CENTROID:
+        if _ROUTER_OPTIONS.keys() & options.keys():
+            raise ValueError("CENTROID has no projection model.")
+    elif (
+        "CLUSTER_TERMINAL_CENTROID_GAIN" in options
+        or "CLUSTER_TERMINAL_CENTROID_RETENTION" in options
+    ):
+        raise ValueError("Centroid settings require CENTROID.")
+    if (
+        _TRANSPORT_OPTIONS.keys() & options.keys()
+        and selection is not TerminalSelectionOptions.SINKHORN
+    ):
+        raise ValueError("Transport settings require SINKHORN.")
+    if "CLUSTER_TERMINAL_PRICE_ITERATIONS" in options and selection not in (
+        TerminalSelectionOptions.PRICE,
+        ImageSelectionOptions.PRICE,
+    ):
+        raise ValueError("CLUSTER_TERMINAL_PRICE_ITERATIONS requires PRICE.")
+    if (
+        "CLUSTER_TERMINAL_DERIVATIVE_GAIN" in options
+        and option is not TerminalBalanceOptions.GATED
+    ):
+        raise ValueError("CLUSTER_TERMINAL_DERIVATIVE_GAIN requires GATED.")
+    if (
+        "CLUSTER_TERMINAL_SQUARE_ROOT" in options
+        and option is not TerminalBalanceOptions.DECAY
+    ):
+        raise ValueError("CLUSTER_TERMINAL_SQUARE_ROOT requires DECAY.")
+    if (
+        "CLUSTER_TERMINAL_HISTOGRAM_BINS" in options
+        and option is not TerminalBalanceOptions.HISTOGRAM
+    ):
+        raise ValueError("CLUSTER_TERMINAL_HISTOGRAM_BINS requires HISTOGRAM.")
+    if option not in _GAIN_OPTIONS and "CLUSTER_TERMINAL_BALANCING_GAIN" in options:
+        raise ValueError("Set cluster_terminal_balancing_option before its gain.")
+
+
 def _terminal_sampler(
     sampler: SamplerConfig, options: Mapping[str, Any]
 ) -> SamplerConfig:
@@ -298,11 +475,69 @@ def _terminal_sampler(
             "noisy_topk_flag", router.noisy_topk_flag
         ),
     )
+    option = options.get("CLUSTER_TERMINAL_BALANCING_OPTION")
+    if option is TerminalBalanceOptions.SIGN:
+        sampler_overrides["balancing_config"] = SignBalanceConfig(
+            gain=options.get("CLUSTER_TERMINAL_BALANCING_GAIN", 0.001)
+        )
+    elif option is TerminalBalanceOptions.INTEGRAL:
+        sampler_overrides["balancing_config"] = IntegralBalanceConfig(
+            gain=options.get("CLUSTER_TERMINAL_BALANCING_GAIN", 0.001)
+        )
+    elif option is TerminalBalanceOptions.GATED:
+        sampler_overrides["balancing_config"] = GatedBalanceConfig(
+            gain=options.get("CLUSTER_TERMINAL_BALANCING_GAIN", 0.006),
+            derivative_gain=options.get("CLUSTER_TERMINAL_DERIVATIVE_GAIN", 0.006),
+        )
+    elif option is TerminalBalanceOptions.DECAY:
+        sampler_overrides["balancing_config"] = DecayBalanceConfig(
+            gain=options.get("CLUSTER_TERMINAL_BALANCING_GAIN", 0.001),
+            square_root=options.get("CLUSTER_TERMINAL_SQUARE_ROOT", True),
+        )
+    elif option is TerminalBalanceOptions.HISTOGRAM:
+        sampler_overrides["balancing_config"] = HistogramBalanceConfig(
+            bins=options.get("CLUSTER_TERMINAL_HISTOGRAM_BINS", 1000)
+        )
+    elif option is TerminalBalanceOptions.EXACT:
+        sampler_overrides["balancing_config"] = ExactBalanceConfig()
+        sampler_overrides.setdefault("normalize_probabilities_flag", False)
+    selection = options.get("CLUSTER_TERMINAL_SELECTION_OPTION")
+    if selection is TerminalSelectionOptions.SINKHORN:
+        sampler_overrides["selection_config"] = SinkhornSelectionConfig(
+            probability=options.get("CLUSTER_TERMINAL_TRANSPORT_PROBABILITY", 0.001),
+            temperature=options.get("CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE", 0.5),
+            softmax=options.get("CLUSTER_TERMINAL_TRANSPORT_SOFTMAX", False),
+        )
+    elif selection in (TerminalSelectionOptions.PRICE, ImageSelectionOptions.PRICE):
+        sampler_overrides["selection_config"] = PriceSelectionConfig(
+            iterations=options.get("CLUSTER_TERMINAL_PRICE_ITERATIONS", 14)
+        )
+    if options.get("CLUSTER_TERMINAL_ROUTER_OPTION") is TerminalRouterOptions.BRANCH:
+        router = BranchRouterConfig(
+            input_dim=router.input_dim,
+            num_experts=router.num_experts,
+            noisy_topk_flag=router.noisy_topk_flag,
+            model_config=router.model_config,
+        )
+    elif (
+        options.get("CLUSTER_TERMINAL_ROUTER_OPTION") is TerminalRouterOptions.CENTROID
+    ):
+        sampler_overrides.setdefault("normalize_probabilities_flag", False)
+        router = CentroidRouterConfig(
+            input_dim=router.input_dim,
+            num_experts=router.num_experts,
+            noisy_topk_flag=False,
+            retention=options.get("CLUSTER_TERMINAL_CENTROID_RETENTION", 0.99),
+            gain=options.get("CLUSTER_TERMINAL_CENTROID_GAIN", 0.001),
+        )
     return replace(sampler, router_config=router, **sampler_overrides)
 
 
 def _entry_sampler(
-    cluster: NeuronClusterConfig, width: int, config: ConfigBase
+    cluster: NeuronClusterConfig,
+    width: int,
+    config: ConfigBase | None,
+    top_k: int | None,
 ) -> SamplerConfig:
     x = cluster.initial_x_axis_total_neurons or cluster.x_axis_total_neurons
     y = cluster.initial_y_axis_total_neurons or cluster.y_axis_total_neurons
@@ -311,16 +546,23 @@ def _entry_sampler(
         cluster.entry_sampler_config
         or cluster.neuron_config.terminal_config.sampler_config
     )
+    if top_k is None:
+        top_k = min(sampler.top_k, outputs)
+    if not 1 <= top_k <= outputs:
+        raise ValueError("cluster_entry_top_k must fit the initial entry plane.")
     return replace(
         sampler,
         num_experts=outputs,
-        top_k=min(sampler.top_k, outputs),
-        num_topk_samples=min(sampler.num_topk_samples, sampler.top_k, outputs),
+        top_k=top_k,
+        normalize_probabilities_flag=top_k > 1,
+        num_topk_samples=min(sampler.num_topk_samples, top_k),
         router_config=RouterConfig(
             input_dim=width,
             num_experts=outputs,
             noisy_topk_flag=sampler.noisy_topk_flag,
-            model_config=config,
+            model_config=config
+            if config is not None
+            else sampler.router_config.model_config,
         ),
     )
 
@@ -371,8 +613,30 @@ def apply_advanced_cluster_controls(
     )
     terminal = replace(terminal, sampler_config=sampler, routing_tree_config=tree)
     updates["neuron_config"] = replace(neuron, terminal_config=terminal)
-    if (entry := options.get("CLUSTER_ENTRY_ROUTER_MODEL_CONFIG")) is not None:
-        updates["entry_sampler_config"] = _entry_sampler(cluster, width, entry)
+    if sampler.has_routing_policy:
+        if tree or cluster.routing_balance_loss_weight:
+            raise ValueError(
+                "Routing variants require a flat Terminal and zero routing_balance_loss_weight."
+            )
+        if sampler.top_k != options.get("CLUSTER_TERMINAL_TOP_K", sampler.top_k):
+            raise ValueError("cluster_terminal_top_k exceeds available connections.")
+        if isinstance(sampler.router_config, CentroidRouterConfig) and (
+            options.get("CLUSTER_BEAM_WIDTH", 1) != 1
+            or (
+                cluster.learning_config is not None
+                and isinstance(
+                    cluster.learning_config.exit, WeightedReadinessVoteConfig
+                )
+            )
+        ):
+            raise ValueError(
+                "Signed centroid gates require beam width one and no readiness vote."
+            )
+        sampler.validate_for_router_input_dim(width)
+    entry = options.get("CLUSTER_ENTRY_ROUTER_MODEL_CONFIG")
+    entry_k = options.get("CLUSTER_ENTRY_TOP_K")
+    if entry is not None or entry_k is not None or sampler.has_routing_policy:
+        updates["entry_sampler_config"] = _entry_sampler(cluster, width, entry, entry_k)
     if cluster.halting_config is not None:
         updates["halting_config"] = _halting_config(cluster.halting_config, options)
     return replace(cluster, **updates)

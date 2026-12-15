@@ -312,6 +312,13 @@ class NeuronClusterConfig(ConfigBase):
                 self.learning_config.update_option,
                 self.learning_config.optimizer_config or VisitOptimizerConfig(),
             )
+        terminal = self.neuron_config.terminal_config
+        for role, sampler in (
+            ("terminal", terminal.sampler_config if terminal else None),
+            ("entry", self.entry_sampler_config),
+        ):
+            if sampler is not None and sampler.has_routing_policy:
+                contract += (role, sampler.balancing_config, sampler.selection_config)
         stable = re.sub(r" at 0x[0-9a-fA-F]+>", ">", repr(contract))
         return hashlib.sha256(stable.encode()).hexdigest()
 

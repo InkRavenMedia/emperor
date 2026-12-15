@@ -336,10 +336,35 @@ class ModelPackage:
         validate = self.presets.dataset_validator
         defaults = self.runtime_defaults_spec
         local = any(map(defaults.is_feedback_key, overrides))
-        if validate is None and not local:
+        routing = any(
+            key.lower().startswith(
+                (
+                    "cluster_entry_top_k",
+                    "cluster_entry_router_model_config",
+                    "cluster_terminal_router_model_config",
+                    "cluster_terminal_centroid_",
+                    "cluster_terminal_router_option",
+                    "cluster_terminal_transport_",
+                    "cluster_terminal_selection_",
+                    "cluster_terminal_price_",
+                    "cluster_terminal_balancing_",
+                    "cluster_terminal_derivative_gain",
+                    "cluster_terminal_histogram_bins",
+                    "cluster_terminal_square_root",
+                )
+            )
+            for key in overrides
+        )
+        if validate is None and not local and not routing:
             return
         parsed = defaults.parse_overrides(overrides)
-        if local:
+        if routing:
+            self.build_configuration(
+                self.resolve_preset(preset_name),
+                dataset,
+                config_overrides=parsed,
+            )
+        elif local:
             self.bind_runtime_defaults(
                 {
                     key: value

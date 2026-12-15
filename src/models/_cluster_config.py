@@ -188,7 +188,7 @@ def declare_cluster_defaults(
         key = f"CLUSTER_{name.upper()}"
         namespace[key] = None if tensor and name == "routing_mode" else value
         annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
-    declare_advanced_cluster_defaults(namespace, section)
+    declare_advanced_cluster_defaults(namespace, section, causal=causal, tensor=tensor)
     if not causal:
         LocalLearningOptions.declare(
             namespace, section.child("Local Learning"), tensor=tensor
@@ -204,7 +204,10 @@ def declare_cluster_defaults(
 def pop_optional_cluster_options(
     kwargs: dict[str, Any], config_module: ModuleType
 ) -> ClusterOptions | None:
-    from models._cluster_controls import ADVANCED_CLUSTER_DEFAULTS
+    from models._cluster_controls import (
+        ADVANCED_CLUSTER_DEFAULTS,
+        validate_routing_options,
+    )
 
     defaults = (
         "CLUSTER_FLAG",
@@ -243,6 +246,7 @@ def pop_optional_cluster_options(
         for key, default in ADVANCED_CLUSTER_DEFAULTS.items()
         if (value := kwargs.pop(key.lower(), getattr(config_module, key))) != default
     }
+    validate_routing_options(advanced, enabled)
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
     if "FEEDBACK_OPTION" in vars(config_module):
