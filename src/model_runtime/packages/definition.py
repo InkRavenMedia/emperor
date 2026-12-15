@@ -390,6 +390,7 @@ class ModelPackage:
         routing = any(
             key.lower().startswith(
                 (
+                    "decoder_token_kl_threshold",
                     "cluster_nucleus_acceleration_threshold",
                     "cluster_halting_option",
                     "cluster_halting_model_",

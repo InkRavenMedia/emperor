@@ -10,6 +10,7 @@ from emperor.embedding.hierarchical.decoder import (
     HierarchicalByteDecoderOutput,
 )
 from emperor.experiments.language_model import LanguageModelExperiment
+from emperor.halting import TaskReadout
 from emperor.layers import (
     LayerConfig,
     LayerNormalizationDelegate,
@@ -167,18 +168,25 @@ class GptBackbone(LanguageModelExperiment, Generic[_Experiment, _Boundary]):
             return super().forward_for_input_tokens(input_ids)
         return self(input_ids, align_to_input=True)
 
+    def _predict_tokens(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        normalized = self.decoder_layer_norm.before_model(
+            LayerState(hidden=hidden)
+        ).hidden
+        return self.lm_head(normalized)
+
     def _run_decoder(
         self,
         hidden: Tensor,
         attention_mask: Tensor,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor]:
-        decoder_state = self.transformer(
-            TransformerDecoderLayerState(
-                hidden=hidden,
-                target_key_padding_mask=attention_mask == 0,
+        with TaskReadout.bind(self._predict_tokens):
+            decoder_state = self.transformer(
+                TransformerDecoderLayerState(
+                    hidden=hidden,
+                    target_key_padding_mask=attention_mask == 0,
+                )
             )
-        )
         sequence_output = self.decoder_layer_norm.before_model(
             LayerState(hidden=decoder_state.hidden)
         ).hidden

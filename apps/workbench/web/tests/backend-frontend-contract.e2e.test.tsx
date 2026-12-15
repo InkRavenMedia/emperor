@@ -630,6 +630,9 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         search: { mode: "grid", values: { CLUSTER_STOPPING_OPTION: options } },
       });
       expect(plan.runs.map((run) => run.overrides.CLUSTER_STOPPING_OPTION)).toEqual(options);
+      const decoder = await fetchConfigSchema({ modelType: "gpt", model: "linear" }, "baseline");
+      expect(decoder.fields.some(({ key }) => key === "DECODER_TOKEN_KL_THRESHOLD")).toBe(true);
+      expect(decoder.fields.some(({ key }) => key === "CLUSTER_STOPPING_OPTION")).toBe(false);
     }, 60_000);
 
     it("selects neuron feedback through the package form and plans a search", async () => {

@@ -8,6 +8,7 @@ import torch.nn as nn
 from torch import Tensor
 
 from emperor.experiments.translation import TranslationExperiment
+from emperor.halting import TaskReadout
 from emperor.layers import (
     LayerConfig,
     LayerNormalizationDelegate,
@@ -215,6 +216,12 @@ class TranslationModel(TranslationExperiment):
         padding_mask = target_ids.eq(self.pad_token_id)
         return target_embedding, padding_mask
 
+    def _predict_tokens(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        normalized = self.decoder_layer_norm.before_model(
+            LayerState(hidden=hidden)
+        ).hidden
+        return self.output_projection(normalized)
+
     def _decode(
         self,
         target_ids: Tensor,
@@ -225,17 +232,18 @@ class TranslationModel(TranslationExperiment):
         self._validate_ids(target_ids, self.target_sequence_length, "target")
         target_ids = target_ids.to(self.device, dtype=torch.long)
         target_embedding, padding_mask = self._decoder_inputs(target_ids)
-        state = cast(
-            TransformerDecoderLayerState,
-            self.decoder(
-                TransformerDecoderLayerState(
-                    hidden=target_embedding,
-                    target_key_padding_mask=padding_mask,
-                    encoder_output=encoder_output,
-                    encoder_padding_mask=source_padding_mask,
-                )
-            ),
-        )
+        with TaskReadout.bind(self._predict_tokens):
+            state = cast(
+                TransformerDecoderLayerState,
+                self.decoder(
+                    TransformerDecoderLayerState(
+                        hidden=target_embedding,
+                        target_key_padding_mask=padding_mask,
+                        encoder_output=encoder_output,
+                        encoder_padding_mask=source_padding_mask,
+                    )
+                ),
+            )
         loss = LayerState.sum_losses(
             state.loss, LayerState.module_loss(self.target_positional_embedding)
         )

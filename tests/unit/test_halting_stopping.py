@@ -107,6 +107,20 @@ def test_act_adaptive_projection():
     assert state.accumulated_hidden.isfinite().all()
 
 
+def test_pixel_categorical_entropy_excludes_invalid_positions():
+    from emperor.halting import PixelEntropyConfig
+
+    pixels = torch.tensor(
+        [[[0.99, 0.01], [1.0, 0.0]], [[0.99, 0.01], [1.0, 0.0]]]
+    ).log()
+    policy = PixelEntropyConfig()
+    valid = torch.tensor([[True, True], [True, False]])
+    assert policy.ready(pixels, valid).tolist() == [True, False]
+    assert not policy.ready(pixels, torch.zeros_like(valid)).any()
+    with pytest.raises(ValueError):
+        policy.ready(pixels[:, 0], valid)
+
+
 def test_raven_uses_uniform_start_then_previous_to_current():
     from emperor.halting import RavenConfig
 
@@ -114,6 +128,22 @@ def test_raven_uses_uniform_start_then_previous_to_current():
     run = RavenConfig(kl_threshold=0.5).start()
     assert not run.observe(torch.tensor([[0.99, 0.01]]).log()).item()
     assert run.observe(torch.tensor([[0.7, 0.3]]).log()).item()
+
+
+def test_per_token_first_stable_answer_keeps_context():
+    from emperor.halting import TokenConvergenceConfig
+
+    policy = TokenConvergenceConfig(0.01)
+    valid = torch.tensor([[True, True, False]])
+    state = None
+    for step, probs in enumerate([[0.5, 0.5], [0.5, 0.9], [0.9, 0.88]], 1):
+        p = torch.tensor([probs + [0.0]])
+        logits = torch.stack((p, 1 - p), -1).log()
+        hidden = torch.full((1, 3, 1), float(step))
+        state = policy.advance(state, hidden, logits, valid)
+    assert state.depths.tolist() == [[2, 3, 0]]
+    assert state.output_hidden[0, :2, 0].tolist() == [2, 3]
+    assert state.halt_mask.all()
 
 
 def test_cate_threshold_and_reset():
@@ -190,6 +220,54 @@ def test_js_identical_at_zero_threshold():
     assert run.observe(x).all()
 
 
+def test_neighborhood_commits_simultaneously_and_retains_context():
+    from emperor.halting import JustOnTimeConfig
+
+    rule = JustOnTimeConfig(radius=1, maximum=9.0)
+    tokens = torch.tensor([[6, 7, 7, 7, 0]])
+    valid = torch.tensor([[True, True, True, True, False]])
+    resolved = torch.tensor([[True, False, False, False, False]])
+    candidates = valid & ~resolved
+    logits = torch.tensor([[[7.0, 1.0]]]).log().expand(1, 5, 2)
+    result = rule.commit(tokens, logits, valid, resolved, candidates)
+    assert result.tokens.tolist() == [[6, 0, 7, 7, 0]]
+    assert result.resolved.tolist() == [[True, True, False, False, False]]
+    assert not result.done.item()
+    ties = rule.commit(tokens, torch.zeros_like(logits), valid, resolved, candidates)
+    assert torch.equal(ties.tokens, tokens)
+    forced = rule.commit(
+        tokens, logits, valid, resolved, candidates, scheduled=candidates
+    )
+    assert forced.done.item()
+
+
+def test_full_context_preserves_ratio_floor_for_large_maximum():
+    from emperor.halting import JustOnTimeConfig
+
+    resolved = torch.tensor([[True, False, True]])
+    result = JustOnTimeConfig(radius=1, maximum=1e20).commit(
+        torch.tensor([[1, 7, 1]]),
+        torch.zeros(1, 3, 2),
+        torch.ones_like(resolved),
+        resolved,
+        ~resolved,
+    )
+    assert result.tokens.tolist() == [[1, 7, 1]]
+
+
+def test_token_cap_rejects_changed_padding():
+    from emperor.halting import TokenConvergenceConfig
+    from emperor.transformer import TransformerDecoderLayerState
+
+    policy = TokenConvergenceConfig(0.1)
+    hidden = torch.zeros(1, 2, 3)
+    valid = torch.tensor([[True, False]])
+    state = policy.advance(None, hidden, torch.zeros(1, 2, 2), valid)
+    output = TransformerDecoderLayerState(hidden=hidden, target_key_padding_mask=valid)
+    with pytest.raises(ValueError, match="fixed positions"):
+        policy.check_answer(state, hidden, output, True)
+
+
 def test_act_existing_monitor_observes_masked_survival_and_releases_graph():
     from emperor.halting import HaltingUsageTrackerManager
 
@@ -222,16 +300,21 @@ def test_invalid_tolerances_are_rejected(invalid):
     from emperor.halting import (
         ConfidenceStabilityConfig,
         DynamicConfidenceConfig,
+        JustOnTimeConfig,
+        TokenConvergenceConfig,
     )
 
     for policy in (
         ConfidenceStabilityConfig,
+        TokenConvergenceConfig,
         AccelerationConfig,
     ):
         with pytest.raises(ValueError):
             policy(invalid)
     with pytest.raises(ValueError):
         DynamicConfidenceConfig(invalid, 0.5)
+    with pytest.raises(ValueError):
+        JustOnTimeConfig(decay=invalid)
 
 
 def test_masked_classes_cannot_contribute_mass_or_hide_nonfinite_values():
