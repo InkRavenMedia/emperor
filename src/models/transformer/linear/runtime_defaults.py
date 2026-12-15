@@ -569,6 +569,7 @@ def runtime_from_config() -> RuntimeOptions:
     )
     return RuntimeOptions(
         recurrent_compression_config=compression_from_config(config),
+        recurrent_halting_model_config=config.RECURRENT_HALTING_MODEL_CONFIG,
         batch_size=config.BATCH_SIZE,
         learning_rate=config.LEARNING_RATE,
         vocab_size=config.VOCAB_SIZE,

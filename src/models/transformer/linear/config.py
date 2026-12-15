@@ -64,7 +64,12 @@ from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
     positive_runtime_fields,
 )
-from models import _attention_source_memory, _component_defaults, _recurrent_compression
+from models import (
+    _attention_source_memory,
+    _component_defaults,
+    _recurrent_compression,
+    _recurrent_variants,
+)
 from models._cluster_config import declare_cluster_defaults
 
 _general = Section(("Global",))
@@ -1062,5 +1067,6 @@ DECODER_SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_compression_options(globals())
+_recurrent_variants.RecurrentHaltingModelOptions.declare(globals())
 
 declare_cluster_defaults(globals())

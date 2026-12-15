@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from emperor.config import BaseOptions, ConfigBase, optional_field
@@ -48,6 +48,25 @@ class HaltingConfig(ConfigBase):
         "Minimum number of completed owner steps before adaptive halting becomes "
         "eligible."
     )
+
+    @staticmethod
+    def scalar_gate_stack(
+        template: "LayerStackConfig", width: int | None
+    ) -> "LayerStackConfig":
+        from emperor.halting._variants.adaptive_computation_time import (
+            AdaptiveComputationTime,
+        )
+        from emperor.layers import LayerStack
+
+        AdaptiveComputationTime.VALIDATOR.validate_gate_template(template, width)
+        stack = replace(
+            template,
+            input_dim=template.input_dim if width is None else width,
+            output_dim=1,
+        )
+        if stack.input_dim is not None:
+            LayerStack.VALIDATOR.validate_config(stack)
+        return stack
 
 
 @dataclass

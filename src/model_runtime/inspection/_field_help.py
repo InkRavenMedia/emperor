@@ -1,6 +1,10 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "RECURRENT_HALTING_MODEL_CONFIG": (
+        "Supply a LayerStackConfig for the recurrent ACT gate. Its layers can use plain or adaptive linear models. "
+        "It predicts one logit per active position. Leave blank to use the existing halting stack."
+    ),
     "CLUSTER_HALTING_OPTION": (
         "Choose weighted halting. Adaptive computation time uses one gate output and zero ponder cost."
     ),

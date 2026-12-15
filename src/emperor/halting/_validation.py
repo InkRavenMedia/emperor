@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from torch import Tensor
 
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.layers import LastLayerBiasOptions, LayerConfig, LayerStackConfig
 
 if TYPE_CHECKING:
@@ -327,6 +328,26 @@ class SoftHaltingValidator(StickBreakingValidator):
 
 class AdaptiveComputationTimeValidator(StickBreakingValidator):
     @classmethod
+    def validate_gate_template(cls, template: object, width: int | None) -> None:
+        if not isinstance(template, LayerStackConfig):
+            raise TypeError("A scalar gate requires a LayerStackConfig.")
+        if template.input_dim is not None and (
+            type(template.input_dim) is not int
+            or template.input_dim < 1
+            or (width is not None and template.input_dim != width)
+        ):
+            raise ValueError(f"Gate input_dim must match the input width {width}.")
+        if template.output_dim is not None and (
+            type(template.output_dim) is not int or template.output_dim != 1
+        ):
+            raise ValueError("A scalar gate requires output_dim=1.")
+        cls._validate_nested_controllers(template)
+        cls._validate_halting_gate_layer_config(template.layer_config)
+        grouped = AdaptiveGroupingTraversal(template, "gate").first_path()
+        if grouped is not None:
+            raise ValueError(f"Packed gate inputs do not support grouping at {grouped}.")
+
+    @classmethod
     def validate(cls, model: "HaltingBase[Any] | SimpleNamespace") -> None:
         super().validate(model)
         cfg = cast("HaltingConfig", model.cfg)
@@ -344,6 +365,10 @@ class AdaptiveComputationTimeValidator(StickBreakingValidator):
             or halting_gate_config.output_dim != 1
         ):
             raise ValueError("Adaptive computation time requires a scalar gate stack.")
+        cls._validate_nested_controllers(halting_gate_config)
+
+    @classmethod
+    def _validate_nested_controllers(cls, halting_gate_config: LayerStackConfig) -> None:
         if (
             halting_gate_config.shared_halting_config is not None
             or cls._is_gate_config_active(halting_gate_config.shared_gate_config)
