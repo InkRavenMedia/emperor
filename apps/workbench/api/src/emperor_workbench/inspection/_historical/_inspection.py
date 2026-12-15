@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from model_runtime.inspection import GraphNode, InspectionRequest, InspectionResult
-from model_runtime.packages import normalize_dataset_name
+from model_runtime.packages import RuntimeDefaultsSpec, normalize_dataset_name
 
 from emperor_workbench.inspection._errors import (
     InspectionFailure,
@@ -135,7 +135,11 @@ class HistoricalInspection:
                 ),
             )
         except InspectionFailure as exc:
-            if checkpoint_shapes is None or not checkpoint_overrides:
+            if (
+                checkpoint_shapes is None
+                or not checkpoint_overrides
+                or any(map(RuntimeDefaultsSpec.is_feedback_key, checkpoint_overrides))
+            ):
                 raise
             fallback_overrides = {
                 **saved_run_overrides,
@@ -221,7 +225,9 @@ class HistoricalInspection:
                 override_candidates,
                 ignore_unknown=True,
             ).values
-        except ModelPackageFailure:
+        except ModelPackageFailure as exc:
+            if any(map(RuntimeDefaultsSpec.is_feedback_key, override_candidates)):
+                raise inspection_failure(exc) from exc
             return {}, True
 
         try:
