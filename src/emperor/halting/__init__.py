@@ -14,6 +14,11 @@ from emperor.halting._monitoring.tracking import (
     HaltingUsageTracker,
     HaltingUsageTrackerManager,
 )
+from emperor.halting._stopping.calibration import (
+    SpikeCalibration,
+    SpikeCPConfig,
+    SpikeRun,
+)
 from emperor.halting._stopping.convergence import (
     AccelerationConfig,
     AccelerationState,
@@ -35,6 +40,11 @@ from emperor.halting._stopping.prediction import (
     RavenConfig,
 )
 from emperor.halting._stopping.reference import ExitIdentity, ReferenceRun
+from emperor.halting._stopping.retrieval import (
+    RetrievalExitConfig,
+    RetrievalIndex,
+    RetrievalRun,
+)
 from emperor.halting._stopping.session import StoppingSession, TaskReadout
 from emperor.halting._variants.adaptive_computation_time import (
     AdaptiveComputationTime,
@@ -78,6 +88,12 @@ __all__ = (
     "DynamicConfidenceConfig",
     "ExitIdentity",
     "ReferenceRun",
+    "SpikeCPConfig",
+    "SpikeCalibration",
+    "SpikeRun",
+    "RetrievalExitConfig",
+    "RetrievalIndex",
+    "RetrievalRun",
     "AnswerConvergenceConfig",
     "ContinuousStabilityConfig",
     "JustOnTimeConfig",
