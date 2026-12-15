@@ -507,14 +507,7 @@ class TestRecurrentRuntimeControlScope(unittest.TestCase):
             "mlp_mixer/expert_linear_adaptive",
         }
 
-        self.assertEqual(
-            recurrent_packages,
-            {
-                key
-                for key in RECURRENT_MODEL_PACKAGES
-                if not key.startswith("parametric/")
-            },
-        )
+        self.assertEqual(recurrent_packages, RECURRENT_MODEL_PACKAGES)
         self.assertEqual(
             {
                 catalog_key

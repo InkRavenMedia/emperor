@@ -51,7 +51,12 @@ class LearnedSequence:
             path.raw = path.__mix_branches(branches, probabilities)
             loss = LayerState.sum_losses(loss, branches.loss)
             winner = probabilities.argmax(dim=1)
-            halted = path.__advance(branches, branches.valid[rows, winner], halting)
+            halted = path.__advance(
+                branches,
+                branches.valid[rows, winner],
+                halting,
+                hop == visits.owner.max_steps,
+            )
             if visits.history_enabled:
                 history.append(path.raw)
             if return_trace:
@@ -87,9 +92,12 @@ class LearnedSequence:
         branches: SequenceBranches,
         winning_valid: Tensor,
         halting: SequenceHalting,
+        final_step: bool,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
-        continuation = halting.update(self.raw, branches.valid.any(dim=1))
+        continuation = halting.update(
+            self.raw, branches.valid.any(dim=1), final_step=final_step
+        )
         # A winning escape leaves with this round's mixed output.
         self.tokens = replace(
             self.raw,

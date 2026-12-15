@@ -7,8 +7,14 @@ from operator import getitem
 from types import SimpleNamespace
 from typing import Annotated, Any, cast
 
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdaptiveParameterAugmentationConfig,
+    OuterProductDynamicWeightConfig,
+)
 from emperor.config import ConfigBase
 from emperor.halting import (
+    AdaptiveComputationTimeConfig,
     HaltingConfig,
     HaltingHiddenStateModeOptions,
     SoftHaltingConfig,
@@ -51,6 +57,7 @@ from emperor.sampler import (
     SinkhornSelectionConfig,
 )
 from model_runtime.packages.configuration_metadata import Section
+from models._projection_model import projection_stack_config
 from models._residual_stack import ResidualStackSettings, build_residual_config
 
 _STACK_OPTIONS = {
@@ -93,6 +100,11 @@ _ROUTER_OPTIONS = {
         for name, kind in _STACK_OPTIONS.items()
     },
 }
+
+
+class HaltingProjectionOptions(Enum):
+    LINEAR = "linear"
+    ADAPTIVE_LINEAR = "adaptive_linear"
 
 
 class TerminalRouterOptions(Enum):
@@ -159,6 +171,10 @@ _SAMPLER_OPTIONS = {
 }
 _HALTING_OPTIONS = {
     "CLUSTER_HALTING_OPTION": (type[HaltingConfig], StickBreakingConfig),
+    "CLUSTER_HALTING_MODEL_OPTION": (HaltingProjectionOptions | None, None),
+    "CLUSTER_HALTING_MODEL_CONFIG": (ConfigBase | None, None),
+    "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH": (int | None, None),
+    "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH": (int | None, None),
     "CLUSTER_HALTING_DROPOUT": (float, 0.0),
     "CLUSTER_HALTING_HIDDEN_STATE_MODE": (
         HaltingHiddenStateModeOptions,
@@ -207,10 +223,53 @@ def declare_advanced_cluster_defaults(
                 namespace[key] = value
                 annotations[key] = getitem(cast(Any, Annotated), (kind, group))
     axes = namespace.setdefault("_EXPLICIT_SEARCH_AXES", {})
+    weighted = (StickBreakingConfig, SoftHaltingConfig, AdaptiveComputationTimeConfig)
+    for selector in ("HALTING_OPTION", "RECURRENT_HALTING_OPTION"):
+        if selector in namespace:
+            axes[selector] = weighted
     if not causal:
+        axes["CLUSTER_HALTING_OPTION"] = weighted
+        axes["CLUSTER_HALTING_MODEL_OPTION"] = tuple(HaltingProjectionOptions)
         axes["CLUSTER_TERMINAL_ROUTER_OPTION"] = tuple(TerminalRouterOptions)
         axes["CLUSTER_TERMINAL_BALANCING_OPTION"] = tuple(TerminalBalanceOptions)
         applicability = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
+        if namespace.get("__name__", "").startswith(
+            ("models.parametric.", "models.transformer.")
+        ):
+            applicability["RECURRENT_STACK_HALTING_FLAG"] = {"RECURRENT_FLAG": (True,)}
+            for key in ("RECURRENT_HALTING_OPTION", "RECURRENT_HALTING_THRESHOLD"):
+                applicability[key] = {"RECURRENT_STACK_HALTING_FLAG": (True,)}
+            if "HALTING_OPTION" in namespace:
+                applicability["HALTING_OPTION"] = {"STACK_HALTING_FLAG": (True,)}
+        for field in _HALTING_OPTIONS:
+            applicability[field] = {
+                "CLUSTER_FLAG": (True,),
+                "CLUSTER_HALTING_FLAG": (True,),
+            }
+            if not tensor:
+                applicability[field]["CLUSTER_ROUTING_MODE"] = (
+                    NeuronSequenceRoutingOptions.LEARNED,
+                )
+        for field in (
+            "CLUSTER_HALTING_DROPOUT",
+            "CLUSTER_HALTING_OUTPUT_DIM",
+            "CLUSTER_HALTING_PONDER_COST_WEIGHT",
+            "CLUSTER_HALTING_HIDDEN_STATE_MODE",
+        ):
+            applicability.setdefault(field, {})["CLUSTER_HALTING_OPTION"] = (
+                StickBreakingConfig,
+                SoftHaltingConfig,
+            )
+        for field in (
+            "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH",
+            "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH",
+        ):
+            applicability[field]["CLUSTER_HALTING_MODEL_OPTION"] = (
+                HaltingProjectionOptions.ADAPTIVE_LINEAR,
+            )
+        applicability["CLUSTER_HALTING_MODEL_CONFIG"][
+            "CLUSTER_HALTING_MODEL_OPTION"
+        ] = (None,)
         if not text:
             namespace["CONFIG_OVERRIDE_SKIP_KEYS"] = set(
                 namespace.get("CONFIG_OVERRIDE_SKIP_KEYS", ())
@@ -267,6 +326,7 @@ def declare_advanced_cluster_defaults(
     for option in (
         AdditiveResidualConfig,
         AttentionResidualConfig,
+        AdaptiveComputationTimeConfig,
         SoftHaltingConfig,
         StickBreakingConfig,
         WeightedBlendResidualConfig,
@@ -278,6 +338,7 @@ def declare_advanced_cluster_defaults(
 
     router_types = adaptive_config_types()
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
+    object_types.setdefault("CLUSTER_HALTING_MODEL_CONFIG", router_types)
     object_types.setdefault("CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG", router_types)
     object_types.setdefault("CLUSTER_ENTRY_ROUTER_MODEL_CONFIG", router_types)
 
@@ -567,13 +628,90 @@ def _entry_sampler(
     )
 
 
+def validate_halting_options(
+    options: Mapping[str, Any], supplied: Mapping[str, Any], enabled: bool
+) -> None:
+    act = options.get("CLUSTER_HALTING_OPTION") is AdaptiveComputationTimeConfig
+    if (
+        act or any(key.startswith("CLUSTER_HALTING_MODEL_") for key in options)
+    ) and not enabled:
+        raise ValueError(
+            "Set cluster_flag and cluster_halting_flag to enable a learned halting gate."
+        )
+    if act:
+        if supplied.get("cluster_halting_ponder_cost_weight", 0.0) != 0.0:
+            raise ValueError("Adaptive computation time requires zero ponder cost.")
+        if supplied.get("cluster_halting_output_dim", 1) != 1:
+            raise ValueError("Adaptive computation time requires one scalar output.")
+        if (
+            "CLUSTER_HALTING_DROPOUT" in options
+            or "CLUSTER_HALTING_HIDDEN_STATE_MODE" in options
+        ):
+            raise ValueError(
+                "Adaptive computation time requires raw states and zero dedicated dropout."
+            )
+    projection = options.get("CLUSTER_HALTING_MODEL_OPTION")
+    if projection is not None and "CLUSTER_HALTING_MODEL_CONFIG" in options:
+        raise ValueError(
+            "Select either a halting projection option or a custom model config."
+        )
+    for key in (
+        "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH",
+        "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH",
+    ):
+        if key in options and (
+            projection is not HaltingProjectionOptions.ADAPTIVE_LINEAR
+            or options[key] <= 0
+        ):
+            raise ValueError(f"{key} requires ADAPTIVE_LINEAR and a positive integer.")
+
+
 def _halting_config(config: HaltingConfig, options: Mapping[str, Any]) -> HaltingConfig:
-    gate = _configure_stack(
-        config.halting_gate_config, "CLUSTER_HALTING_STACK_", options
-    )
-    if "CLUSTER_HALTING_OUTPUT_DIM" in options:
-        gate = replace(gate, output_dim=options["CLUSTER_HALTING_OUTPUT_DIM"])
     option = options.get("CLUSTER_HALTING_OPTION", type(config))
+    act = option is AdaptiveComputationTimeConfig
+    outputs = 1 if act else options.get("CLUSTER_HALTING_OUTPUT_DIM", 2)
+    gate = config.halting_gate_config
+    if not isinstance(gate, LayerStackConfig) or gate.layer_config is None:
+        raise ValueError("A cluster halting gate requires a layer stack.")
+    base_layer = gate.layer_config
+    projection = options.get("CLUSTER_HALTING_MODEL_CONFIG")
+    if (
+        options.get("CLUSTER_HALTING_MODEL_OPTION")
+        is HaltingProjectionOptions.ADAPTIVE_LINEAR
+    ):
+        generator = projection_stack_config(
+            LinearLayerConfig(bias_flag=True),
+            hidden_dim=options.get(
+                "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH", config.input_dim
+            ),
+            num_layers=options.get("CLUSTER_HALTING_MODEL_GENERATOR_DEPTH", 1),
+        )
+        projection = AdaptiveLinearLayerConfig(
+            bias_flag=False,
+            adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+                weight_config=OuterProductDynamicWeightConfig(
+                    share_generator_flag=False,
+                    generator_depth=1,
+                    model_config=generator,
+                )
+            ),
+        )
+    if act and projection is not None:
+        gate = replace(gate, last_layer_bias_option=LastLayerBiasOptions.DEFAULT)
+    if isinstance(projection, LayerStackConfig):
+        gate = projection
+    elif isinstance(projection, LayerConfig):
+        gate = replace(gate, layer_config=projection)
+    elif isinstance(projection, LinearLayerConfig):
+        gate = replace(
+            gate, layer_config=replace(base_layer, layer_model_config=projection)
+        )
+    elif projection is not None:
+        raise ValueError(
+            "Cluster halting requires a linear projection, layer or layer stack."
+        )
+    gate = replace(gate, input_dim=config.input_dim, output_dim=outputs)
+    gate = _configure_stack(gate, "CLUSTER_HALTING_STACK_", options)
     return option(
         input_dim=config.input_dim,
         threshold=config.threshold,
@@ -584,7 +722,7 @@ def _halting_config(config: HaltingConfig, options: Mapping[str, Any]) -> Haltin
             "CLUSTER_HALTING_HIDDEN_STATE_MODE", config.hidden_state_mode
         ),
         halting_gate_config=gate,
-        ponder_cost_weight=config.ponder_cost_weight,
+        ponder_cost_weight=0.0 if act else config.ponder_cost_weight,
         min_steps=config.min_steps,
     )
 

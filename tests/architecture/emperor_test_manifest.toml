@@ -200,6 +200,29 @@ modules = [
   "src/emperor/patch/_variants/linear.py",
 ]
 
+[families.stopping]
+status = "partial"
+pytest_mark = "not training"
+focused_tests = [
+  "tests/unit/test_halting_interface.py",
+  "tests/unit/test_halting_stopping.py",
+]
+integration_tests = [
+  "tests/integration/test_tensor_stopping.py",
+  "tests/model_packages/test_cluster_stopping.py",
+]
+mutation_scope = [
+  "src/emperor/halting/_variants/adaptive_computation_time.py",
+]
+environment = ["cpu", "float32", "float64", "synthetic"]
+coverage_evidence = ""
+mutation_evidence = ""
+review_evidence = ""
+blocked_reason = ""
+modules = [
+  "src/emperor/halting/_variants/adaptive_computation_time.py",
+]
+
 [families.halting]
 status = "partial"
 focused_tests = [

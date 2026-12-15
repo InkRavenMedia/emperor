@@ -847,11 +847,15 @@ ROUTER_NOISY_TOPK_FLAG: Annotated[bool, _mixture_of_experts] = False
 _controller = Section(("Controller Options",))
 STACK_GATE_FLAG: Annotated[bool, _controller] = False
 STACK_HALTING_FLAG: Annotated[bool, _controller] = False
+HALTING_OPTION: Annotated[type[HaltingConfig], _controller] = StickBreakingConfig
 HALTING_THRESHOLD: Annotated[float | None, _controller] = None
 MEMORY_FLAG: Annotated[bool, _controller] = False
 RECURRENT_FLAG: Annotated[bool, _controller] = False
 RECURRENT_STACK_GATE_FLAG: Annotated[bool, _controller] = False
 RECURRENT_STACK_HALTING_FLAG: Annotated[bool, _controller] = False
+RECURRENT_HALTING_OPTION: Annotated[type[HaltingConfig], _controller] = (
+    StickBreakingConfig
+)
 RECURRENT_HALTING_THRESHOLD: Annotated[float | None, _controller] = None
 RECURRENT_MAX_STEPS: Annotated[int, _controller] = 2
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _controller] = 2

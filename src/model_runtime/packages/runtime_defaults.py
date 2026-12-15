@@ -376,22 +376,35 @@ class RuntimeDefaultsSpec:
             "update_option",
         } or normalized.startswith("local_learning_")
 
+    @classmethod
+    def requires_unique_override(cls, key: str) -> bool:
+        normalized = normalize_key(key)
+        return (
+            cls.is_feedback_key(key)
+            or normalized.startswith(
+                (
+                    "cluster_halting_model_",
+                )
+            )
+            or normalized.endswith(("halting_option", "ponder_cost_weight"))
+        )
+
     def _resolved_overrides(
         self, overrides: Mapping[str, Any], *, ignore_unknown: bool = False
     ) -> Iterator[tuple[str, str, Any]]:
-        feedback_keys: set[str] = set()
+        unique_keys: set[str] = set()
         for raw_key, value in overrides.items():
             config_key = self.resolve_key(raw_key)
-            feedback = self.is_feedback_key(raw_key)
+            strict = self.requires_unique_override(raw_key)
             if config_key is None:
                 self._reject_legacy_matrix_bias_override(raw_key, value)
-                if ignore_unknown and not feedback:
+                if ignore_unknown and not strict:
                     continue
                 raise RuntimeDefaultsError(f"Unknown override '{raw_key}'.")
-            if feedback:
-                if config_key in feedback_keys:
+            if strict:
+                if config_key in unique_keys:
                     raise RuntimeDefaultsError(f"Duplicate override '{config_key}'.")
-                feedback_keys.add(config_key)
+                unique_keys.add(config_key)
             yield raw_key, config_key, value
 
     def canonicalize_overrides(

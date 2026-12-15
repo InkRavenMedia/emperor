@@ -25,6 +25,7 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         super().__init__()
         self.cfg: RecurrentCompositionConfig = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
+        self.has_halting = self.cfg.halting_config is not None
         self.input_dim: int = self.cfg.input_dim
         self.output_dim: int = self.cfg.output_dim
         self.register_load_state_dict_pre_hook(self.__load_step_checkpoint_keys)

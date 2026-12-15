@@ -57,7 +57,9 @@ class SequenceBeams:
                 selection = BeamSelection.from_paths(
                     beams.probabilities, probabilities, beams.active, batch, width
                 )
-            beams = beams.__advance(branches, coordinates, selection, halting)
+            beams = beams.__advance(
+                branches, coordinates, selection, halting, hop == visits.owner.max_steps
+            )
             if visits.history_enabled:
                 history = [item.rows(selection.parent_rows) for item in history] + [
                     beams.raw
@@ -101,6 +103,7 @@ class SequenceBeams:
         coordinates: Tensor,
         selection: BeamSelection,
         halting: SequenceHalting,
+        final_step: bool,
     ) -> SequenceBeams:
         parents = selection.parent_rows
         retained = selection.usable_mask
@@ -108,7 +111,7 @@ class SequenceBeams:
         selected_valid = expanded & branches.valid[parents, selection.branch_indices]
         raw = self.__gather_tokens(branches, selection, coordinates.size(1))
         halting.gather_rows(parents, retained)
-        tokens = halting.update(raw, selected_valid)
+        tokens = halting.update(raw, selected_valid, final_step=final_step)
         escaped = retained & torch.where(
             expanded, ~selected_valid, self.escaped[parents]
         )

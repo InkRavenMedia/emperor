@@ -160,6 +160,43 @@ class ModelPackage:
             self._adapter.load_runtime_options_type,
         )
 
+    def _validate_halting_overrides(self, values: Mapping[str, object]) -> None:
+        from emperor.halting import (
+            AdaptiveComputationTimeConfig,
+            HaltingHiddenStateModeOptions,
+        )
+
+        for key, option in values.items():
+            if option is not AdaptiveComputationTimeConfig or not key.endswith(
+                "halting_option"
+            ):
+                continue
+            prefix = key.removesuffix("halting_option")
+            if prefix == "cluster_":
+                continue
+            defaults = self.runtime_defaults_spec
+            required = [prefix + "stack_halting_flag"]
+            if prefix.endswith("recurrent_"):
+                required.append(prefix + "flag")
+            for flag in required:
+                if flag.upper() in defaults.supported_keys and not values.get(
+                    flag, defaults.current_value(flag.upper())
+                ):
+                    raise ValueError(f"{key} requires {flag}.")
+            if values.get(prefix + "ponder_cost_weight", 0.0) != 0.0:
+                raise ValueError(f"{key} requires zero ponder cost.")
+            if (
+                values.get(prefix + "halting_dropout", 0.0) != 0.0
+                or values.get(
+                    prefix + "halting_hidden_state_mode",
+                    HaltingHiddenStateModeOptions.RAW,
+                )
+                is not HaltingHiddenStateModeOptions.RAW
+            ):
+                raise ValueError(
+                    f"{key} requires raw states and zero dedicated dropout."
+                )
+
     def bind_runtime_defaults(
         self,
         values: Mapping[str, object] | None = None,
@@ -175,6 +212,7 @@ class ModelPackage:
             )
 
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
+            self._validate_halting_overrides(runtime_values)
             # Task-specific readout and masking settings are separate from the backbone.
             task_keys = {
                 key
@@ -283,6 +321,8 @@ class ModelPackage:
             raise ValueError(
                 f"{selected_dataset.__name__} is not registered for {task.command_name}."
             )
+        overrides: Mapping[str, Any] = kwargs.get("config_overrides") or {}
+        self._validate_halting_overrides(overrides)
         task_fields: tuple[str, ...] = ()
         if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
             kwargs["experiment_task"] = task
@@ -339,6 +379,8 @@ class ModelPackage:
         routing = any(
             key.lower().startswith(
                 (
+                    "cluster_halting_option",
+                    "cluster_halting_model_",
                     "cluster_entry_top_k",
                     "cluster_entry_router_model_config",
                     "cluster_terminal_router_model_config",
@@ -355,10 +397,11 @@ class ModelPackage:
             )
             for key in overrides
         )
-        if validate is None and not local and not routing:
+        weighted = any(key.lower().endswith("halting_option") for key in overrides)
+        if validate is None and not local and not routing and not weighted:
             return
         parsed = defaults.parse_overrides(overrides)
-        if routing:
+        if routing or weighted:
             self.build_configuration(
                 self.resolve_preset(preset_name),
                 dataset,

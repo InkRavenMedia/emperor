@@ -21,6 +21,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from emperor.patch import LinearPatchEmbeddingConfig, PatchConfig
+from models._halting import build_weighted_halting
 from models._image_patches import (
     ImagePatchEmbedding,
     build_conv_patch_config,
@@ -303,7 +304,8 @@ class MixerComponentFactory(Generic[_Settings]):
             defaults=defaults,
             halting_gate=True,
         )
-        return options.implementation(
+        return build_weighted_halting(
+            options.implementation,
             input_dim=model_dim,
             threshold=options.threshold,
             min_steps=self._halting_min_steps(options),

@@ -5,6 +5,9 @@ from emperor.config import BaseOptions, ConfigBase, optional_field
 
 if TYPE_CHECKING:
     from emperor.halting._interface import HaltingInterface
+    from emperor.halting._variants.adaptive_computation_time import (
+        AdaptiveComputationTime,
+    )
     from emperor.layers import LayerStackConfig
 
 
@@ -61,3 +64,13 @@ class SoftHaltingConfig(HaltingConfig):
         from emperor.halting._variants.soft import SoftHalting
 
         return SoftHalting
+
+
+@dataclass
+class AdaptiveComputationTimeConfig(HaltingConfig):
+    def _registry_owner(self) -> "type[AdaptiveComputationTime]":
+        from emperor.halting._variants.adaptive_computation_time import (
+            AdaptiveComputationTime,
+        )
+
+        return AdaptiveComputationTime

@@ -186,10 +186,11 @@ class BeamRoutingDelegate:
         batch_size = input.shape[0]
         route_state = self.__run_entry_routes_with_beams(input, forward_context)
 
-        for _ in range(self.__owner.max_steps):
+        for hop in range(1, self.__owner.max_steps + 1):
             route_mask = self.__routing.current_route_mask(route_state)
             if not bool(route_mask.any().item()):
                 break
+            route_state.final_hop = hop == self.__owner.max_steps
             route_state = self.__run_beam_route_step(
                 route_state,
                 route_mask,
@@ -370,6 +371,7 @@ class BeamRoutingDelegate:
             next_hidden,
             next_hidden,
             selected_valid_target_mask,
+            **({"final_step": True} if route_state.final_hop else {}),
         )
 
         return NeuronClusterRouteState(

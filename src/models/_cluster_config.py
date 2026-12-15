@@ -206,6 +206,7 @@ def pop_optional_cluster_options(
 ) -> ClusterOptions | None:
     from models._cluster_controls import (
         ADVANCED_CLUSTER_DEFAULTS,
+        validate_halting_options,
         validate_routing_options,
     )
 
@@ -247,6 +248,7 @@ def pop_optional_cluster_options(
         if (value := kwargs.pop(key.lower(), getattr(config_module, key))) != default
     }
     validate_routing_options(advanced, enabled)
+    validate_halting_options(advanced, supplied, enabled and values["halting_flag"])
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
     if "FEEDBACK_OPTION" in vars(config_module):

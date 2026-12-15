@@ -106,6 +106,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         recurrent_state: RecurrentStateT,
         plan: RecurrentNestedSmoothHandoffExecutionPlan,
     ) -> LayerState:
+        recurrent_state = replace(
+            recurrent_state, transition_limit=plan.target_branch.transition_count
+        )
         recurrent_state = self.__run_steps(recurrent_state, plan.source_branch)
         source_result = self.step.finalize(recurrent_state)
         if recurrent_state.all_items_halted:
@@ -132,6 +135,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         common_state = self.__run_steps(recurrent_state, common_prefix)
         source_result, target_state = self.__run_shared_boundary(
             common_state, plan, runtime_modules
+        )
+        target_state = replace(
+            target_state, transition_limit=plan.target_branch.transition_count
         )
         target_state = self.__run_steps(target_state, plan.target_branch)
         target_result = self.step.finalize(target_state)
@@ -180,6 +186,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         source_branch: RecurrentBranchExecutionPlan,
         tracks_gradients: bool,
     ) -> LayerState:
+        recurrent_state = replace(
+            recurrent_state, transition_limit=source_branch.transition_count
+        )
         source_state = self.step.update_state(
             recurrent_state, output_state, tracks_gradients, observe_transition=False
         )
