@@ -1,8 +1,32 @@
 import pytest
 import torch
 
+from emperor.halting import AccelerationConfig
 from emperor.layers import LayerState
 from unit.test_recurrent_composition_tiny_recursive_model import _config
+
+
+def test_constant_drift_and_streak_reset():
+    policy = AccelerationConfig(0.01)
+    x = torch.zeros(2, 2, 1)
+    valid = torch.tensor([[True, False], [True, True]])
+    state = None
+    for i, second in enumerate([1.0, 2.0, 4.0, 6.0, 8.0], 1):
+        next_x = torch.tensor([[[float(i)], [float("nan")]], [[second], [second]]])
+        state = policy.advance(state, x, next_x, valid)
+        assert state.halt_mask.tolist() == [i >= 3, i >= 5]
+        assert not state.velocity.requires_grad
+        x = next_x
+
+
+def test_acceleration_only_compares_eligible_trm_answers():
+    cfg = _config(answer_update_count=6, no_gradient_transition_count=0)
+    cfg.stopping_config = AccelerationConfig(1e8)
+    model = cfg.build().eval()
+    with torch.no_grad():
+        result = model(LayerState(torch.ones(2, 1)))
+    assert len(model.block_model.inputs) == 9
+    assert result.hidden.isfinite().all()
 
 
 def act(min_steps=1, threshold=0.99):
@@ -83,6 +107,89 @@ def test_act_adaptive_projection():
     assert state.accumulated_hidden.isfinite().all()
 
 
+def test_raven_uses_uniform_start_then_previous_to_current():
+    from emperor.halting import RavenConfig
+
+    assert RavenConfig().start().observe(torch.zeros(1, 3)).item()
+    run = RavenConfig(kl_threshold=0.5).start()
+    assert not run.observe(torch.tensor([[0.99, 0.01]]).log()).item()
+    assert run.observe(torch.tensor([[0.7, 0.3]]).log()).item()
+
+
+def test_cate_threshold_and_reset():
+    from emperor.halting import CATEConfig
+
+    run = CATEConfig(
+        initial_threshold=0.9, agreement_steps=3, discount=0.8, smoothing=0.5
+    ).start()
+    for i, p in enumerate([0.6, 0.6, 0.35, 0.35]):
+        assert run.observe(torch.tensor([[p, 1 - p]]).log()).item() == (i == 3)
+    assert run.streak.item() == 2
+    assert run.threshold.item() == pytest.approx(0.65625)
+
+
+def test_dynamic_confidence_strict_and_scaled():
+    from emperor.halting import DynamicConfidenceConfig
+
+    x = torch.tensor([[9.0, 1.0]]).log()
+    assert DynamicConfidenceConfig(scale=1.0, threshold=0.8).start().observe(x).item()
+    assert (
+        not DynamicConfidenceConfig(scale=2.0, threshold=0.8).start().observe(x).item()
+    )
+    assert (
+        not DynamicConfidenceConfig(scale=1.0, threshold=0.5)
+        .start()
+        .observe(torch.zeros(1, 2))
+        .item()
+    )
+    for bad in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            DynamicConfidenceConfig(scale=bad, threshold=0.9)
+
+
+def test_full_answer_window_includes_confidence_spike():
+    from emperor.halting import AnswerConvergenceConfig
+
+    run = AnswerConvergenceConfig().start()
+    outputs = [
+        run.observe(torch.tensor([[p, 1 - p]]).log()).item()
+        for p in [0.001, 0.999, 0.999, 0.999]
+    ]
+    assert outputs == [False, False, False, True]
+    run = AnswerConvergenceConfig().start()
+    assert [run.observe(torch.tensor([[100.0, 0.0]])).item() for i in range(3)] == [
+        False,
+        False,
+        True,
+    ]
+
+
+def test_continuous_stability_means_valid_components():
+    from emperor.halting import ContinuousStabilityConfig
+
+    run = ContinuousStabilityConfig(distance_threshold=0.6).start()
+    valid = torch.tensor([[True, False], [True, True]])
+    positions = torch.tensor([[0, 1], [0, 1]])
+    x = torch.zeros(2, 2, 2)
+    assert not run.observe(x, valid, positions).any()
+    x[:, 0, 0] = 1.0
+    x[:, 1] = 100.0
+    assert run.observe(x, valid, positions).tolist() == [True, False]
+    with pytest.raises(ValueError):
+        run.observe(x, valid, positions.flip(1))
+
+
+def test_js_identical_at_zero_threshold():
+    from emperor.halting import AnswerConvergenceConfig
+
+    x = torch.randn(128, 5, dtype=torch.float64)
+    run = AnswerConvergenceConfig(
+        js_threshold=0.0, confidence_threshold=0.0, window=2
+    ).start()
+    run.observe(x)
+    assert run.observe(x).all()
+
+
 def test_act_existing_monitor_observes_masked_survival_and_releases_graph():
     from emperor.halting import HaltingUsageTrackerManager
 
@@ -108,3 +215,36 @@ def test_act_existing_monitor_observes_masked_survival_and_releases_graph():
     assert all(t.grad_fn is None for t in tracker.buffers())
     manager.detach(policy)
     assert tuple(policy.state_dict()) == initial_keys
+
+
+@pytest.mark.parametrize("invalid", [float("inf"), float("nan"), -0.1, True])
+def test_invalid_tolerances_are_rejected(invalid):
+    from emperor.halting import (
+        ConfidenceStabilityConfig,
+        DynamicConfidenceConfig,
+    )
+
+    for policy in (
+        ConfidenceStabilityConfig,
+        AccelerationConfig,
+    ):
+        with pytest.raises(ValueError):
+            policy(invalid)
+    with pytest.raises(ValueError):
+        DynamicConfidenceConfig(invalid, 0.5)
+
+
+def test_masked_classes_cannot_contribute_mass_or_hide_nonfinite_values():
+    from emperor.halting import ConfidenceStabilityConfig
+
+    run = ConfidenceStabilityConfig(0.01, 0.01).start()
+    prior = torch.tensor(
+        [[2.0, -torch.inf, -1e30], [0.0, 0.0, -torch.inf]], requires_grad=True
+    )
+    assert not run.observe(prior).any()
+    assert run.observe(prior).tolist() == [True, False]
+    assert run.previous.grad_fn is None
+    for invalid in [torch.nan, torch.inf, -torch.inf]:
+        with pytest.raises(ValueError):
+            run.observe(torch.full_like(prior, invalid))
+    assert run.step == 2

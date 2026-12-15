@@ -60,6 +60,7 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
 
     def forward(self, state: LayerState) -> LayerState:
         self.VALIDATOR.validate_state(state, self.input_dim)
+        self.validate_stopping_input(state)
 
         with ForwardSchedule.once_per_recurrent_run():
             if self.recurrent_iteration_schedule.transitioning:

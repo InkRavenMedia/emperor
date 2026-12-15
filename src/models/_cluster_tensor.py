@@ -91,7 +91,7 @@ def build_tensor_cluster_stage(
     nucleus_config = _TensorNucleusConfig(
         input_dim=width,
         output_dim=width,
-        model_config=stage,
+        model_config=options.configure_nucleus(stage),
         parametric=parametric,
     )
     cluster_config = build_cluster_config(nucleus_config, width, options, tensor=True)

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from emperor.config import ConfigBase, optional_field
-from emperor.halting import HaltingConfig
+from emperor.halting import ContinuousStabilityConfig, HaltingConfig, PredictionConfig
 from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
 from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
@@ -289,6 +289,13 @@ class NeuronClusterConfig(ConfigBase):
         "to reach the growth threshold in lifetime routed training calls and "
         "settle at full Nucleus processing depth. Requires growth_threshold. "
         "Defaults to False."
+    )
+    stopping_config: PredictionConfig | ContinuousStabilityConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={
+            "help": "Inference stopping on the task readout of each routed sample."
+        },
     )
     learning_config: LocalSequenceLearningConfig | None = optional_field(
         "Local feedback and single-producer exit for learned encoder routes."

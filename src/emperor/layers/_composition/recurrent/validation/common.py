@@ -35,6 +35,7 @@ from emperor.layers._validation.common import (
 RECURRENT_SHARED_OPTIONAL_FIELDS = {
     "smooth_iteration_growth_flag",
     "compression_config",
+    "stopping_config",
     "gate_config",
     "residual_config",
     "halting_config",
@@ -73,6 +74,22 @@ class RecurrentCompositionValidator(ValidatorBase):
         cls._validate_residual_execution(config)
 
         cls.__validate_halting_config(config.halting_config, owner_name)
+        if config.stopping_config is not None:
+            from emperor.layers._composition.recurrent.config import (
+                InnerThinkingRecurrentConfig,
+            )
+
+            if not all(
+                callable(getattr(config.stopping_config, name, None))
+                for name in ("validate_input", "check_answer")
+            ):
+                raise TypeError("Expected an answer stopping config.")
+            if config.halting_config is not None or isinstance(
+                config, InnerThinkingRecurrentConfig
+            ):
+                raise ValueError(
+                    "Stopping requires complete answers without weighted halting."
+                )
         memory_config = config.memory_config
         cls.__validate_memory_config(memory_config, owner_name)
         cls.CONTROLLER_VALIDATOR.validate_grouping(

@@ -202,6 +202,7 @@ CLUSTER_CONFIG_FIELDS = (
     "sequence_preserve_positions",
     "routing_balance_loss_weight",
     "growth_local_maturity_flag",
+    "stopping_config",
     "learning_config",
 )
 TRACE_STEP_FIELDS = (

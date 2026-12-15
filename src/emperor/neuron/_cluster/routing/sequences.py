@@ -96,6 +96,19 @@ class SequenceRouting:
 
         assert self.owner.cfg.learning_config is not None
         policy = self.owner.cfg.learning_config.exit.build_policy()
+        from emperor.halting import StoppingSession
+
+        session = StoppingSession.create(
+            self.owner.cfg.stopping_config, self.owner.training
+        )
+        if session is not None:
+            from .local_exit import PredictionExit
+
+            policy = PredictionExit(
+                session,
+                self.owner.sequence_routing_mode is None,
+                self.owner.max_steps + 1,
+            )
         local = LocalSequence(visits, policy)
         result = local.route(tokens, loss, return_trace)
         if return_trace:

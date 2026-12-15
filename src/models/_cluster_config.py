@@ -10,15 +10,23 @@ from emperor.augmentations.adaptive_parameters import (
     MatrixWeightsMixtureConfig,
 )
 from emperor.config import ConfigBase
-from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
+from emperor.halting import (
+    AccelerationConfig,
+    ContinuousStabilityConfig,
+    HaltingHiddenStateModeOptions,
+    PredictionConfig,
+    StickBreakingConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     AttentionResidualConfig,
+    InnerThinkingRecurrentConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
+    RecurrentCompositionConfig,
     RecurrentCompressionConfig,
     RecurrentLayerConfig,
 )
@@ -42,6 +50,7 @@ from model_runtime.packages.runtime_values import validate_runtime_default_value
 from models import _sequence_expansion
 from models._attention_settings import strict_float_validation
 from models._local_learning import LocalLearningOptions
+from models._stopping import ClusterStoppingOptions
 
 _CLUSTER_DEFAULTS = {
     "routing_mode": NeuronSequenceRoutingOptions.SEQUENTIAL,
@@ -97,6 +106,10 @@ class ClusterOptions:
     growth_local_maturity_flag: bool = field(default=False, kw_only=True)
     growth_warmup_steps: int | None
     pruning_threshold: int | None
+    nucleus_acceleration_threshold: float | None = field(default=None, kw_only=True)
+    stopping_config: PredictionConfig | ContinuousStabilityConfig | None = field(
+        default=None, kw_only=True
+    )
     advanced: Mapping[str, object] = field(
         default_factory=dict[str, object], kw_only=True
     )
@@ -122,8 +135,48 @@ class ClusterOptions:
         validation.nonnegative_float(
             "halting_ponder_cost_weight", self.halting_ponder_cost_weight
         )
+        if self.stopping_config is not None:
+            if self.halting_flag or self.advanced.get("CLUSTER_BEAM_WIDTH", 1) != 1:
+                raise ValueError(
+                    "Cluster stopping requires beam width one and no weighted gate."
+                )
+            if self.routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+                raise ValueError("Cluster stopping requires learned routing.")
+            if (
+                self.local_learning_options
+                and self.local_learning_options.readiness_flag
+            ):
+                raise ValueError("Cluster stopping cannot replace a readiness vote.")
         if self.local_learning_options is not None:
             self.local_learning_options.validate_cluster(self)
+
+    def configure_nucleus(self, stage: ConfigBase) -> ConfigBase:
+        if self.nucleus_acceleration_threshold is None:
+            return stage
+        if not isinstance(stage, RecurrentCompositionConfig) or isinstance(
+            stage, InnerThinkingRecurrentConfig
+        ):
+            raise ValueError(
+                "Nucleus acceleration requires an answer-producing recurrent stage."
+            )
+        if stage.halting_config is not None:
+            raise ValueError(
+                "Nucleus acceleration cannot coexist with weighted recurrent halting."
+            )
+        growth, layers = _sequence_expansion.expansion_schedule(stage)
+        if growth or any(
+            getattr(
+                getattr(layer, "attention_config", None),
+                "causal_attention_mask_flag",
+                False,
+            )
+            for layer in layers
+        ):
+            raise ValueError("Nucleus acceleration requires noncausal fixed positions.")
+        return replace(
+            stage,
+            stopping_config=AccelerationConfig(self.nucleus_acceleration_threshold),
+        )
 
     @property
     def max_visits(self) -> int:
@@ -193,6 +246,26 @@ def declare_cluster_defaults(
         LocalLearningOptions.declare(
             namespace, section.child("Local Learning"), tensor=tensor
         )
+        if not namespace["__name__"].startswith(
+            ("models.bert.", "models.transformer.")
+        ):
+            ClusterStoppingOptions.declare(
+                namespace, section.child("Stopping"), tensor=tensor
+            )
+        key = "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD"
+        namespace[key] = None
+        annotations[key] = Annotated[float | None, section.child("Stopping")]
+        rules: dict[str, tuple[object, ...]] = {"CLUSTER_FLAG": (True,)}
+        for controller, value in (
+            ("RECURRENT_FLAG", True),
+            ("RECURRENT_STACK_HALTING_FLAG", False),
+            ("SEQUENCE_EXPANSION_FLAG", False),
+        ):
+            if controller in namespace and controller not in namespace.get(
+                "CONFIG_SCHEMA_SKIP_KEYS", ()
+            ):
+                rules[controller] = (value,)
+        namespace["CONFIG_FIELD_APPLICABILITY"][key] = rules
     if hidden or causal:
         namespace["CONFIG_OVERRIDE_SKIP_KEYS"] = (
             set(namespace.get("CONFIG_OVERRIDE_SKIP_KEYS", ()))
@@ -251,6 +324,18 @@ def pop_optional_cluster_options(
     validate_halting_options(advanced, supplied, enabled and values["halting_flag"])
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
+    if "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD" in vars(config_module):
+        threshold = kwargs.pop(
+            "cluster_nucleus_acceleration_threshold",
+            config_module.CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD,
+        )
+        if threshold is not None and not enabled:
+            raise ValueError("Nucleus acceleration requires cluster_flag.")
+        values["nucleus_acceleration_threshold"] = threshold
+    if "CLUSTER_STOPPING_OPTION" in vars(config_module):
+        values["stopping_config"] = ClusterStoppingOptions.consume(
+            kwargs, config_module, enabled
+        )
     if "FEEDBACK_OPTION" in vars(config_module):
         values["local_learning_options"] = LocalLearningOptions.consume(
             kwargs, config_module, enabled
@@ -421,6 +506,8 @@ def build_cluster_config(
             ponder_cost_weight=options.halting_ponder_cost_weight,
             halting_gate_config=halting_gate_config,
         )
+    if not tensor:
+        encoder = options.configure_nucleus(encoder)
     nucleus_config = NucleusConfig(model_config=encoder)
     axons_config = AxonsConfig()
     sequence_residual_config = None
@@ -459,6 +546,7 @@ def build_cluster_config(
         initial_z_axis_total_neurons=options.initial_z_axis_total_neurons,
         max_steps=options.max_steps,
         halting_config=halting,
+        stopping_config=options.stopping_config,
         entry_sampler_config=entry_sampler,
         growth_threshold=options.growth_threshold,
         growth_local_maturity_flag=options.growth_local_maturity_flag,

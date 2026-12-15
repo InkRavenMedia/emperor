@@ -42,7 +42,11 @@ class LearnedSequence:
         rows = torch.arange(tokens.hidden.size(0), device=tokens.hidden.device)
         active = torch.ones_like(rows, dtype=torch.bool)
         path = cls(tokens, tokens, active, torch.zeros_like(active))
-        halting = SequenceHalting(visits.owner.halting_model)
+        halting = SequenceHalting(
+            visits.owner.halting_model,
+            visits.owner.cfg.stopping_config,
+            visits.owner.training,
+        )
         steps: list[NeuronClusterTraceStep] = []
 
         hop = 0

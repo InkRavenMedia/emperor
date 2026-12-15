@@ -48,7 +48,16 @@ def validate_config_snapshot(
     overrides = {entry["key"]: entry["value"] for entry in entries}
     try:
         model_packages.select(model).validate(
-            InspectionRequest(preset=preset, overrides=overrides)
+            InspectionRequest(
+                preset=preset,
+                overrides=overrides,
+                experiment_task=(
+                    "masked-image-pretraining"
+                    if overrides.get("CLUSTER_STOPPING_OPTION")
+                    == "CONTINUOUS_STABILITY"
+                    else None
+                ),
+            )
         )
     except ModelPackageFailure as exc:
         if exc.kind != FailureKind.INVALID:
