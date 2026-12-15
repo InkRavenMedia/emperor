@@ -96,6 +96,39 @@ def _selected_with_metadata(payload: object) -> SelectedModelPackage:
 
 
 class InspectionAdapterEquivalenceTests(unittest.TestCase):
+    def test_feedback_selector_and_search_use_the_same_enum(self) -> None:
+        for key in ("vit/expert_linear_adaptive", "linears/linear", "gpt/linear"):
+            with self.subTest(model=key):
+                selected = self.catalog().select(key)
+                schema = config_schema_response(selected.configuration("baseline"))
+                space = search_space_response(selected.search_space("baseline"))
+                fields = {field.key: field for field in schema.fields}
+                axes = {axis.key: axis for axis in space.axes}
+                if key == "gpt/linear":
+                    self.assertNotIn("FEEDBACK_OPTION", fields)
+                    self.assertNotIn("FEEDBACK_OPTION", axes)
+                    continue
+                selector = fields["FEEDBACK_OPTION"]
+                self.assertEqual(selector.label, "Neuron feedback")
+                self.assertEqual(selector.flag, "--feedback-option")
+                self.assertEqual(selector.type, "enum")
+                self.assertEqual(selector.default, "DISABLED")
+                self.assertEqual(
+                    selector.choices,
+                    ["DISABLED", "RECONSTRUCTION", "MEMORY", "SYNTHETIC", "ALL"],
+                )
+                self.assertEqual(axes[selector.key].values, selector.choices)
+                self.assertEqual(axes[selector.key].label, selector.label)
+                controllers = {
+                    condition.key: condition.values
+                    for condition in selector.applicableWhen
+                }
+                self.assertEqual(controllers["CLUSTER_FLAG"], [True])
+                if key.startswith("vit/"):
+                    self.assertEqual(controllers["CLUSTER_ROUTING_MODE"], ["LEARNED"])
+                else:
+                    self.assertNotIn("CLUSTER_ROUTING_MODE", controllers)
+
     def test_masked_word_mixer_exposes_flat_controls_and_text_dataset(self) -> None:
         selected = self.catalog().select("mlp_mixer/expert_linear_adaptive")
         response = config_schema_response(selected.configuration("baseline"))

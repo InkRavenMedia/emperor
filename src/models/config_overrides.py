@@ -196,7 +196,10 @@ def print_config_options(catalog_key: str) -> None:
             f"{_display_config_default(runtime_defaults.current_value(key))}"
         )
 
-    search_items = package.search_metadata
+    search_items = {
+        key: list(values)
+        for key, values in runtime_defaults.ordered_search_items(include_explicit=True)
+    }
     if search_items:
         print("")
         print("Search axes:")

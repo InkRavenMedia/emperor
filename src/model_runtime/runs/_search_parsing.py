@@ -100,6 +100,8 @@ def _search_context(
     package: ModelPackage,
     preset_name: str,
     budget: PlanningBudget,
+    *,
+    include_explicit: bool,
 ) -> _SearchContext:
     try:
         runtime_defaults = package.runtime_defaults_spec
@@ -108,7 +110,9 @@ def _search_context(
         raise _request_error(exc) from exc
     search_axes = tuple(
         _search_axis_definition(runtime_defaults, locks, search_key, values)
-        for search_key, values in runtime_defaults.ordered_search_items()
+        for search_key, values in runtime_defaults.ordered_search_items(
+            include_explicit=include_explicit
+        )
     )
     return _SearchContext(
         preset_name=preset_name,
@@ -176,7 +180,9 @@ def _search_axis_definition(
         key=config_key,
         config_key=config_key,
         model_param=model_param,
-        search_key=search_key,
+        search_key=search_key
+        if runtime_defaults.has_search_value(search_key)
+        else None,
         default_values=serialized_values,
         allowed_values=serialized_values,
         locked=locked,
@@ -381,7 +387,9 @@ def parse_search(
         return None
     mode, random_samples = resolve_search_options(spec.mode, spec.random_samples)
     _validate_search_spec(spec, budget)
-    context = _search_context(package, preset_name, budget)
+    context = _search_context(
+        package, preset_name, budget, include_explicit=spec.axes is not None
+    )
     selections = _selected_axes(context, spec)
     normalized, parsed_axes = _parse_axes(
         context,

@@ -140,7 +140,9 @@ class RuntimeDefaultsSpec:
             *(key for key in self.supported_keys if key in self.skipped_schema_keys),
         )
 
-    def ordered_search_items(self) -> tuple[tuple[str, tuple[Any, ...]], ...]:
+    def ordered_search_items(
+        self, *, include_explicit: bool = False
+    ) -> tuple[tuple[str, tuple[Any, ...]], ...]:
         """Return declared search axes in stable source order."""
 
         def order(key: str) -> tuple[int, ...]:
@@ -153,7 +155,15 @@ class RuntimeDefaultsSpec:
             self.search_values,
             key=order,
         )
-        return tuple((key, self.search_values[key]) for key in ordered_keys)
+        items = tuple((key, self.search_values[key]) for key in ordered_keys)
+        if not include_explicit:
+            return items
+        axes = self.current_value_or("_EXPLICIT_SEARCH_AXES", {})
+        return items + tuple(
+            (f"SEARCH_SPACE_{key}", values)
+            for key, values in axes.items()
+            if key in self.supported_keys
+        )
 
     def accepts_none(self, config_key: str) -> bool:
         current_value = self.current_value(config_key)

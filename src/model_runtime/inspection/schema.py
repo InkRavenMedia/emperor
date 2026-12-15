@@ -555,7 +555,7 @@ def search_space_schema(
         raise_runtime_defaults_inspection_error(exc)
     metadata = spec.search_metadata
     axes: list[SearchAxis] = []
-    for search_key, values in spec.ordered_search_items():
+    for search_key, values in spec.ordered_search_items(include_explicit=True):
         config_key = search_key.removeprefix("SEARCH_SPACE_")
         field = config_fields.get(config_key)
         lock_details = lock_details_by_param.get(

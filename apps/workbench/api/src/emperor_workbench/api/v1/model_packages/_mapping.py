@@ -110,6 +110,12 @@ def monitors_response(
     )
 
 
+def _config_label(key: str) -> str:
+    if key == "FEEDBACK_OPTION":
+        return "Neuron feedback"
+    return key.lower().replace("_", " ")
+
+
 def config_schema_response(schema: ConfigurationSchema) -> ConfigSchemaResponse:
     section_metadata = configuration_section_metadata(
         schema.fields, model_type=schema.identity.model_type
@@ -123,7 +129,7 @@ def config_schema_response(schema: ConfigurationSchema) -> ConfigSchemaResponse:
                 key=field.key,
                 configKey=field.key,
                 flag=field.flag,
-                label=field.key.lower().replace("_", " "),
+                label=_config_label(field.key),
                 section=field.section_path[-1],
                 sectionPath=list(field.section_path),
                 sectionIdPath=section_metadata[field.section_path][0],
@@ -161,7 +167,7 @@ def search_space_response(search_space: SearchSpace) -> SearchSpaceResponse:
                 key=axis.key,
                 configKey=axis.key,
                 searchKey=axis.search_key,
-                label=axis.key.lower().replace("_", " "),
+                label=_config_label(axis.key),
                 section=axis.section,
                 type=axis.value_type,
                 values=list(axis.values),

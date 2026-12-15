@@ -60,6 +60,8 @@ class LocalLearningOptions:
         annotations = namespace["__annotations__"]
         namespace["FEEDBACK_OPTION"] = NeuronFeedbackOptions.DISABLED
         annotations["FEEDBACK_OPTION"] = Annotated[NeuronFeedbackOptions, section]
+        axes = namespace.setdefault("_EXPLICIT_SEARCH_AXES", {})
+        axes["FEEDBACK_OPTION"] = tuple(NeuronFeedbackOptions)
         constructors = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
         applicability = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
         applicability["FEEDBACK_OPTION"] = {"CLUSTER_FLAG": (True,)}
