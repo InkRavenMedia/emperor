@@ -289,8 +289,8 @@ owners = ["emperor.patch._config", "emperor.patch._config", "emperor.patch._conf
 [[interfaces]]
 module = "emperor.sampler"
 kind = "runtime"
-exports = ["RouterConfig", "SamplerConfig", "RouterModel", "SamplerModel", "TokenSamplerConfig", "TokenSamplerModel", "TokenSamplingResult", "SamplerMonitorCallback", "SwitchLoss"]
-owners = ["emperor.sampler._config", "emperor.sampler._config", "emperor.sampler._router", "emperor.sampler._sampler", "emperor.sampler._token_config", "emperor.sampler._token_sampler", "emperor.sampler._token_sampler", "emperor.sampler._monitoring", "emperor.sampler._selection.losses"]
+exports = ["RouterConfig", "SamplerConfig", "RouterModel", "SamplerModel", "TokenSamplerConfig", "TokenSamplerModel", "TokenSamplingResult", "SamplerMonitorCallback", "SwitchLoss", "PriceSelectionConfig", "SinkhornSelectionConfig", "RoutingBatch", "IntegralBalanceConfig", "GatedBalanceConfig", "DecayBalanceConfig", "HistogramBalanceConfig", "ExactBalanceConfig", "SignBalanceConfig", "BranchRouterConfig", "CentroidRouterConfig"]
+owners = ["emperor.sampler._config", "emperor.sampler._config", "emperor.sampler._router", "emperor.sampler._sampler", "emperor.sampler._token_config", "emperor.sampler._token_sampler", "emperor.sampler._token_sampler", "emperor.sampler._monitoring", "emperor.sampler._selection.losses", "emperor.sampler._selection.price", "emperor.sampler._selection.sinkhorn", "emperor.sampler._balancing.base", "emperor.sampler._balancing.variants.integral", "emperor.sampler._balancing.variants.gated", "emperor.sampler._balancing.variants.decay", "emperor.sampler._balancing.variants.histogram", "emperor.sampler._balancing.variants.exact", "emperor.sampler._balancing.variants.sign", "emperor.sampler._config", "emperor.sampler._config"]
 
 [[interfaces]]
 module = "emperor.transformer"

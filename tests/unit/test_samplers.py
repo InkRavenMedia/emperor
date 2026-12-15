@@ -26,6 +26,17 @@ class TestSamplerPublicInterface(unittest.TestCase):
                 "TokenSamplingResult",
                 "SamplerMonitorCallback",
                 "SwitchLoss",
+                "PriceSelectionConfig",
+                "SinkhornSelectionConfig",
+                "RoutingBatch",
+                "IntegralBalanceConfig",
+                "GatedBalanceConfig",
+                "DecayBalanceConfig",
+                "HistogramBalanceConfig",
+                "ExactBalanceConfig",
+                "SignBalanceConfig",
+                "BranchRouterConfig",
+                "CentroidRouterConfig",
             ),
         )
         self.assertIs(sampler_interface.SamplerModel, SamplerModel)

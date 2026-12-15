@@ -3,8 +3,10 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor.nn import Module
+from emperor.sampler._balancing.base import RoutingBatch
 from emperor.sampler._config import RouterConfig, SamplerConfig
 from emperor.sampler._router import RouterModel
+from emperor.sampler._routers.centroid import CentroidRouter
 from emperor.sampler._selection.base import SamplerBase
 from emperor.sampler._selection.full import SamplerFull
 from emperor.sampler._selection.sparse import SamplerSparse
@@ -50,7 +52,7 @@ class SamplerModel(Module):
         else:
             return SamplerTopk(self.cfg, self.overrides)
 
-    def __maybe_init_router(self) -> RouterModel | None:
+    def __maybe_init_router(self) -> RouterModel | CentroidRouter | None:
         if self.router_config is None:
             return None
         return self.router_config.build()
@@ -61,6 +63,9 @@ class SamplerModel(Module):
         skip_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None, Tensor]:
         self.VALIDATOR.validate_forward_inputs(input_matrix)
+        if self.sampler_config.has_routing_policy:
+            output, _ = self.__route(input_matrix, skip_mask)
+            return output
         logits = self.__maybe_compute_routing(input_matrix)
         output = self.sampler_model.get_probabilities_and_indices(logits, skip_mask)
         SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)
@@ -71,13 +76,46 @@ class SamplerModel(Module):
     ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
         """Return the sampled routes and their full, noise-adjusted logits."""
         self.VALIDATOR.validate_forward_inputs(input_matrix)
+        if self.sampler_config.has_routing_policy:
+            return self.__route(input_matrix, None)
         logits = self.__maybe_compute_routing(input_matrix)
         output, routing_logits = self.sampler_model.select_with_logits(logits)
         SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)
         return output, routing_logits
 
+    def __route(
+        self, rows: Tensor, mask: Tensor | None
+    ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
+        if mask is not None:
+            if not isinstance(mask, Tensor) or mask.shape != (rows.shape[0], 1):
+                raise ValueError("Routing skip_mask must be [rows, 1].")
+            rows = rows.masked_fill((mask == 0) & ~rows.isfinite(), 0)
+        sampler = self.sampler_model
+        with RoutingBatch.collect(self.training):
+            if isinstance(self.router, CentroidRouter):
+                gates, indices, logits = self.router.select(rows, sampler.top_k, mask)
+                output = sampler.policy_output(gates, indices, mask)
+            else:
+                logits = rows
+                if self.router is not None:
+                    state = self.router(
+                        rows, input_mask=None if mask is None else mask.bool()
+                    )
+                    if state.loss is not None and (
+                        state.loss.requires_grad
+                        or bool(state.loss.detach().ne(0).any())
+                    ):
+                        raise ValueError(
+                            "Routing projections must not add an auxiliary loss."
+                        )
+                    logits = state.hidden
+                output, logits = sampler.select_with_logits(logits, mask)
+            SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)
+        return output, logits
+
     def __maybe_compute_routing(self, input_matrix: Tensor) -> Tensor:
         if self.router is not None:
+            assert not isinstance(self.router, CentroidRouter)
             return self.router.compute_logit_scores(input_matrix)
         return input_matrix
 

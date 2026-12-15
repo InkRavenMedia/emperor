@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 class SamplerBaseValidator(ValidatorBase):
-    OPTIONAL_FIELDS = {"router_config"}
+    OPTIONAL_FIELDS = {"router_config", "balancing_config", "selection_config"}
 
     @classmethod
     def validate(cls, model: "SamplerBase") -> None:
@@ -38,6 +38,74 @@ class SamplerBaseValidator(ValidatorBase):
             cfg.mutual_information_loss_weight,
         )
         cls._validate_num_topk_samples(cfg.num_topk_samples, cfg.top_k)
+        if cfg.has_routing_policy:
+            from emperor.sampler._config import (
+                BalanceConfig,
+                BranchRouterConfig,
+                CentroidRouterConfig,
+                SelectionConfig,
+            )
+            from emperor.sampler._selection.sinkhorn import SinkhornSelectionConfig
+
+            if isinstance(cfg.router_config, CentroidRouterConfig):
+                if (
+                    cfg.selection_config is not None
+                    or cfg.balancing_config is not None
+                    or cfg.normalize_probabilities_flag
+                ):
+                    raise ValueError(
+                        "Centroids require unnormalized signed cosine gates without other policies."
+                    )
+            if isinstance(cfg.router_config, BranchRouterConfig):
+                if cfg.selection_config is not None or cfg.balancing_config is not None:
+                    raise ValueError("BRANCH requires global leaf selection.")
+                if cfg.num_experts < 2 or (
+                    cfg.top_k > 1 and not cfg.normalize_probabilities_flag
+                ):
+                    raise ValueError(
+                        "BRANCH requires at least two leaves and normalized top-k."
+                    )
+            if (
+                isinstance(cfg.selection_config, SinkhornSelectionConfig)
+                and cfg.top_k > 1
+                and not cfg.normalize_probabilities_flag
+            ):
+                raise ValueError("Sinkhorn requires normalized gates.")
+            if cfg.selection_config is not None:
+                if not isinstance(cfg.selection_config, SelectionConfig):
+                    raise TypeError("Unsupported selection_config.")
+                if cfg.balancing_config is not None:
+                    raise ValueError(
+                        "Cannot combine a batch selector with a balancing controller."
+                    )
+
+            from emperor.sampler._balancing.variants.exact import ExactBalanceConfig
+
+            if (
+                isinstance(cfg.balancing_config, ExactBalanceConfig)
+                and cfg.normalize_probabilities_flag
+            ):
+                raise ValueError(
+                    "Exact quantile balancing requires unnormalized gates."
+                )
+            if cfg.balancing_config is not None and not isinstance(
+                cfg.balancing_config, BalanceConfig
+            ):
+                raise TypeError("Unsupported balancing_config.")
+            if any(
+                (
+                    cfg.coefficient_of_variation_loss_weight,
+                    cfg.switch_loss_weight,
+                    cfg.mutual_information_loss_weight,
+                    cfg.zero_centred_loss_weight,
+                    cfg.num_topk_samples,
+                    cfg.noisy_topk_flag,
+                    cfg.threshold,
+                )
+            ):
+                raise ValueError(
+                    "Routing variants require zero penalties, threshold and random sampling."
+                )
 
     @classmethod
     def validate_config(cls, cfg) -> None:
