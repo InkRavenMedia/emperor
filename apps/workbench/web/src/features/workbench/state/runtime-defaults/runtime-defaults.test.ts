@@ -152,6 +152,40 @@ const recurrentVariantFields = [
 ];
 
 describe("Runtime Defaults", () => {
+  it("uses fixed rounds when the optional readiness vote is unavailable", () => {
+    const feedback = field({
+      key: "feedback_option",
+      type: "enum",
+      default: "DISABLED",
+      choices: ["DISABLED", "RECONSTRUCTION", "MEMORY", "SYNTHETIC", "ALL"],
+    });
+    const readiness = field({
+      key: "local_learning_readiness_flag",
+      type: "bool",
+      nullable: true,
+      default: null,
+      applicableWhen: [{ key: feedback.key, values: ["RECONSTRUCTION", "ALL"] }],
+    });
+    const rounds = field({
+      key: "local_learning_fixed_rounds",
+      applicableWhen: [
+        { key: feedback.key, values: ["RECONSTRUCTION", "MEMORY", "SYNTHETIC", "ALL"] },
+        { key: readiness.key, values: [null, false] },
+      ],
+    });
+    const fields = [feedback, readiness, rounds];
+    const voting = { [feedback.key]: "ALL", [readiness.key]: "true" };
+    expect(applicableConfigFields(fields, voting)).toEqual([feedback, readiness]);
+    const memory = runtimeDefaultsEditor.edit(fields, voting, feedback.key, "MEMORY");
+    expect(memory).toEqual({ [feedback.key]: "MEMORY" });
+    expect(applicableConfigFields(fields, memory)).toEqual([feedback, rounds]);
+    expect(runtimeDefaultsEditor.edit(fields, memory, rounds.key, "3")).toEqual({
+      [feedback.key]: "MEMORY",
+      [rounds.key]: "3",
+    });
+    expect(applicableConfigFields(fields, {})).toEqual([feedback]);
+  });
+
   it("selects recurrent fields generically for Standard, TRM, and HRM", () => {
     const keysFor = (overrides: Record<string, string>) =>
       applicableConfigFields(recurrentVariantFields, overrides).map(
