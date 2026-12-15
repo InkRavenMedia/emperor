@@ -42,6 +42,7 @@ class ModelPackageAdapter:
     def bind_runtime_defaults(self, values: Mapping[str, object] | None) -> Any:
         if self.cluster_stage is not None and values:
             values, _ = self._split_cluster_overrides(values)
+            values.pop("decoder_token_kl_threshold", None)
         return self._bind_backbone_defaults(values)
 
     def _bind_backbone_defaults(self, values: Mapping[str, object] | None) -> Any:
@@ -75,10 +76,17 @@ class ModelPackageAdapter:
         **kwargs: Any,
     ) -> ModelConfig:
         options = None
+        token_threshold = None
         if self.cluster_stage is not None:
             overrides, options = self._split_cluster_overrides(
                 kwargs.get("config_overrides")
             )
+            if self.identity.model_type in ("gpt", "transformer"):
+                module = import_module(".config", self.package_name)
+                token_threshold = overrides.pop(
+                    "decoder_token_kl_threshold",
+                    getattr(module, "DECODER_TOKEN_KL_THRESHOLD", None),
+                )
             kwargs["config_overrides"] = overrides
         configs = presets.get_config(preset, dataset, **kwargs)
         if len(configs) != 1:
@@ -86,6 +94,39 @@ class ModelPackageAdapter:
                 f"Run materialization must produce exactly one configuration, got {len(configs)}."
             )
         config = configs[0]
+        if token_threshold is not None:
+            from emperor.halting import TokenConvergenceConfig
+            from emperor.layers import (
+                InnerThinkingRecurrentConfig,
+                RecurrentCompositionConfig,
+            )
+            from models._sequence_expansion import expanded_sequence_capacity
+
+            if not isinstance(token_threshold, (int, float)) or isinstance(
+                token_threshold, bool
+            ):
+                raise TypeError("Expected a numeric token KL threshold.")
+            experiment = config.experiment_config
+            decoder = getattr(experiment, "decoder_config", None)
+            if (
+                experiment is None
+                or not isinstance(decoder, RecurrentCompositionConfig)
+                or isinstance(decoder, InnerThinkingRecurrentConfig)
+                or decoder.halting_config is not None
+                or expanded_sequence_capacity(decoder, 0)
+                or getattr(experiment, "hierarchical_language_model_config", None)
+                is not None
+                or (options is not None and self.cluster_kind == "causal")
+            ):
+                raise ValueError(
+                    "Token convergence requires a recurrent decoder with fixed positions and no weighted gate."
+                )
+            decoder = replace(
+                decoder, stopping_config=TokenConvergenceConfig(token_threshold)
+            )
+            config = replace(
+                config, experiment_config=replace(experiment, decoder_config=decoder)
+            )
         return (
             config if options is None else self.cluster_configuration(config, options)
         )

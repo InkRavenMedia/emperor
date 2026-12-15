@@ -124,6 +124,7 @@ _CONFIG_LABELS = {
     "CLUSTER_STOPPING_AGREEMENT_STEPS": "Agreement steps",
     "CLUSTER_STOPPING_DISCOUNT": "Threshold discount",
     "CLUSTER_STOPPING_SMOOTHING": "Threshold smoothing",
+    "DECODER_TOKEN_KL_THRESHOLD": "Token KL threshold",
     "CLUSTER_STOPPING_SCALE": "Logit scale",
     "CLUSTER_STOPPING_THRESHOLD": "Confidence threshold",
     "CLUSTER_STOPPING_CONFIDENCE_THRESHOLD": "Minimum confidence",

@@ -211,6 +211,7 @@ integration_tests = [
   "tests/integration/test_prediction_stopping.py",
   "tests/integration/test_tensor_stopping.py",
   "tests/model_packages/test_cluster_stopping.py",
+  "tests/model_packages/test_decoder_stopping.py",
 ]
 mutation_scope = [
   "src/emperor/halting/_stopping/*",
@@ -224,6 +225,7 @@ blocked_reason = ""
 modules = [
   "src/emperor/halting/_stopping/__init__.py",
   "src/emperor/halting/_stopping/convergence.py",
+  "src/emperor/halting/_stopping/position.py",
   "src/emperor/halting/_stopping/prediction.py",
   "src/emperor/halting/_stopping/reference.py",
   "src/emperor/halting/_stopping/session.py",
