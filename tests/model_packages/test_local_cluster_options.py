@@ -33,6 +33,7 @@ from model_runtime.runs import (
     SearchSpec,
     plan_runs,
 )
+from models._projection_model import projection_stack_config
 from models.catalog import discover_model_packages, model_package
 from models.config_overrides import (
     add_config_override_arguments,
@@ -401,7 +402,12 @@ def test_local_learning_follows_the_package_cluster_route(package):
             )
         return
     controls = {key for key in spec.supported_keys if key.startswith("LOCAL_LEARNING_")}
-    assert len(controls - OPTIMIZER_FIELDS.keys()) == 16
+    assert len(controls - OPTIMIZER_FIELDS.keys()) == 17
+    readiness_model = fields["LOCAL_LEARNING_READINESS_MODEL_CONFIG"]
+    assert {rule.key: rule.values for rule in readiness_model.applicable_when} == {
+        "FEEDBACK_OPTION": ("RECONSTRUCTION", "ALL"),
+        "LOCAL_LEARNING_READINESS_FLAG": (True,),
+    }
     assert OPTIMIZER_FIELDS.keys() <= controls
     assert controls <= fields.keys()
     selector = fields["FEEDBACK_OPTION"]
@@ -438,6 +444,9 @@ def test_local_learning_follows_the_package_cluster_route(package):
         "feedback_option": "ALL",
         "local_learning_readiness_flag": True,
         "local_learning_memory_config": LinearLayerConfig(bias_flag=False),
+        "local_learning_readiness_model_config": projection_stack_config(
+            LinearLayerConfig(bias_flag=False), num_layers=2, hidden_dim=8
+        ),
     }
     if not tensor:
         settings["cluster_routing_mode"] = "LEARNED"
@@ -450,6 +459,9 @@ def test_local_learning_follows_the_package_cluster_route(package):
     learning = cluster.learning_config
     assert isinstance(learning, LocalSequenceLearningConfig)
     assert isinstance(learning.exit, WeightedReadinessVoteConfig)
+    assert (
+        learning.exit.model_config == settings["local_learning_readiness_model_config"]
+    )
     assert learning.feedback.feedback_option.name == "ALL"
     assert learning.feedback.memory is not None
     assert learning.update_option.name == "BATCH"

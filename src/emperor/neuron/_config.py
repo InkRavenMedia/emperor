@@ -148,7 +148,7 @@ class LocalSequenceLearningConfig:
         self.__validate_components(
             self.feedback, self.exit, self.update_option, self.optimizer_config
         )
-        self.exit.validate(max_steps)
+        self.exit.validate(max_steps, width=width)
         self.feedback.validate(width)
         if (
             isinstance(self.exit, WeightedReadinessVoteConfig)
@@ -314,6 +314,12 @@ class NeuronClusterConfig(ConfigBase):
             self.sequence_routing_mode,
             self.sequence_preserve_positions,
         )
+        policy = self.learning_config.exit
+        if (
+            isinstance(policy, WeightedReadinessVoteConfig)
+            and policy.model_config is not None
+        ):
+            contract += ("readiness", policy.model_config)
         if self.learning_config.update_option is NeuronUpdateOptions.PER_VISIT:
             contract += (
                 self.learning_config.update_option,

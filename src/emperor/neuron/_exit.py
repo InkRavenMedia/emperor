@@ -2,25 +2,26 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from emperor.halting import HaltingConfig
+from emperor.layers import LayerStack, LayerStackConfig
 from emperor.linears import LinearLayerConfig
 
 if TYPE_CHECKING:
-    from torch import nn
-
+    from emperor.linears import LinearAbstract
     from emperor.neuron._cluster.routing.local_exit import LocalExit
 
 
 class ExitConfig(ABC):
     @abstractmethod
-    def validate(self, max_steps: int) -> None: ...
+    def validate(self, max_steps: int, *, width: int | None = None) -> None: ...
 
     @abstractmethod
     def build_policy(self) -> LocalExit: ...
 
-    def build_readiness(self, width: int) -> nn.Module | None:
+    def build_readiness(self, width: int) -> LinearAbstract | LayerStack | None:
         return None
 
     @staticmethod
@@ -33,7 +34,7 @@ class ExitConfig(ABC):
 class FixedRoundsExitConfig(ExitConfig):
     rounds: int = 2
 
-    def validate(self, max_steps: int) -> None:
+    def validate(self, max_steps: int, *, width: int | None = None) -> None:
         self._validate_rounds("rounds", self.rounds, max_steps)
 
     def build_policy(self) -> LocalExit:
@@ -49,8 +50,9 @@ class WeightedReadinessVoteConfig(ExitConfig):
     target_threshold: float = 0.25
     loss_weight: float = 0.1
     shared_summary_flag: bool = False
+    model_config: LayerStackConfig | None = field(default=None, repr=False)
 
-    def validate(self, max_steps: int) -> None:
+    def validate(self, max_steps: int, *, width: int | None = None) -> None:
         self._validate_rounds("min_rounds", self.min_rounds, max_steps)
         self.__validate_positive("threshold", self.threshold)
         if self.threshold > 1:
@@ -59,14 +61,23 @@ class WeightedReadinessVoteConfig(ExitConfig):
         self.__validate_positive("loss_weight", self.loss_weight)
         if type(self.shared_summary_flag) is not bool:
             raise TypeError("shared_summary_flag must be a bool.")
+        if self.model_config is not None:
+            HaltingConfig.scalar_gate_stack(self.model_config, width)
 
     @staticmethod
     def __validate_positive(name: str, value: float) -> None:
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be a finite positive number.")
 
-    def build_readiness(self, width: int) -> nn.Module:
-        return LinearLayerConfig(input_dim=width, output_dim=1, bias_flag=True).build()
+    def build_readiness(self, width: int) -> LinearAbstract | LayerStack:
+        if self.model_config is None:
+            return LinearLayerConfig(
+                input_dim=width, output_dim=1, bias_flag=True
+            ).build()
+        stack = HaltingConfig.scalar_gate_stack(self.model_config, width).build()
+        if not isinstance(stack, LayerStack):
+            raise TypeError("A readiness model must build a LayerStack.")
+        return stack
 
     def build_policy(self) -> LocalExit:
         from emperor.neuron._cluster.routing.local_exit import WeightedReadinessVote
