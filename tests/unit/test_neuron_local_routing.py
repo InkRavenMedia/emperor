@@ -9,9 +9,11 @@ from emperor.neuron import (
     DirectInputGradientConfig,
     FixedRoundsExitConfig,
     IndependentFeedbackConfig,
+    InputReconstructionConfig,
     LocalSequenceLearningConfig,
     NeuronClusterConfig,
     NeuronFeedbackConfig,
+    NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
@@ -54,6 +56,29 @@ def test_only_learned_voting_builds_a_per_receiver_logit():
     assert head(torch.zeros(5, 7)).shape == (5, 1)
 
 
+@pytest.mark.parametrize(
+    "option", [NeuronFeedbackOptions.MEMORY, NeuronFeedbackOptions.SYNTHETIC]
+)
+def test_typed_readiness_requires_reconstruction_before_allocating_neurons(option):
+    linear = LinearLayerConfig(bias_flag=True)
+    feedback = NeuronFeedbackConfig(
+        feedback_option=option,
+        projections=IndependentFeedbackConfig(
+            memory=linear if option.uses_memory else None,
+            synthetic=linear if option.uses_synthetic else None,
+        ),
+        memory=PreviousVisitSumConfig() if option.uses_memory else None,
+        synthetic=DirectInputGradientConfig() if option.uses_synthetic else None,
+    )
+    config = _local_tensor_config(
+        feedback=feedback, policy=WeightedReadinessVoteConfig()
+    )
+    before = torch.get_rng_state()
+    with pytest.raises(ValueError, match="readiness.*reconstruction"):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
 def test_fixed_exit_ties_use_lowest_coordinate_and_ignore_escapes():
     policy = FixedRoundsExitConfig(rounds=2).build_policy()
     probabilities = torch.tensor([[0.2, 0.6, 0.2], [0.2, 0.9, 0.1]])
@@ -76,7 +101,9 @@ def _local_cluster(policy, *, count=2, steps=2, history=False, feedback=None):
             ),
         )
     feedback = feedback or NeuronFeedbackConfig(
-        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True))
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        reconstruction=InputReconstructionConfig(),
+        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True)),
     )
     config = NeuronClusterConfig(
         x_axis_total_neurons=count,
@@ -203,7 +230,9 @@ def _reconstruction(neuron, hidden, target):
 
 def _local_tensor_config(*, feedback=None, policy=None, **options):
     feedback = feedback or NeuronFeedbackConfig(
-        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True))
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        reconstruction=InputReconstructionConfig(),
+        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True)),
     )
     return NeuronClusterConfig(
         x_axis_total_neurons=2,
@@ -254,6 +283,8 @@ def test_tensor_revisit_trains_its_sender_and_readiness_with_memory_per_row():
     torch.manual_seed(928)
     linear = LinearLayerConfig(bias_flag=True)
     feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.ALL,
+        reconstruction=InputReconstructionConfig(),
         projections=SharedFeedbackConfig(linear, linear, linear, linear),
         memory=PreviousVisitSumConfig(),
         synthetic=DirectInputGradientConfig(),
@@ -432,6 +463,8 @@ def test_all_roles_match_direct_backward_with_revisit_and_restricted_exit():
     torch.manual_seed(912)
     linear = LinearLayerConfig(bias_flag=True)
     feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.ALL,
+        reconstruction=InputReconstructionConfig(),
         projections=SharedFeedbackConfig(linear, linear, linear, linear),
         memory=PreviousVisitSumConfig(weight=0.4),
         synthetic=DirectInputGradientConfig(injection_weight=0.2, return_weight=0.6),
@@ -757,3 +790,143 @@ def test_rejects_missing_entry_and_unalignable_feature_sequences():
 class _ShortSequence(torch.nn.Module):
     def forward(self, state):
         return replace(state, hidden=state.hidden[:, :-1])
+
+
+class _PerSampleEntry(ScriptedSampler):
+    def sample_probabilities_and_indices(self, input):
+        return (
+            input.new_ones((2, 1)),
+            torch.tensor([[0], [1]], device=input.device),
+            None,
+            input.new_zeros(()),
+        )
+
+
+class _ScalarGate(ScriptedSampler):
+    def __init__(self, destination):
+        super().__init__([destination], [1.0])
+        self.weight = torch.nn.Parameter(torch.tensor([0.3], dtype=torch.double))
+
+    def sample_probabilities_and_indices(self, input):
+        _, indices, _, auxiliary = super().sample_probabilities_and_indices(input)
+        return self.weight.sigmoid().expand(len(input), 1), indices, None, auxiliary
+
+
+@pytest.mark.parametrize("second_destination", [1, 2, 3])
+def test_memory_updates_only_senders_with_revisits(second_destination):
+    torch.manual_seed(173)
+    feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.MEMORY,
+        projections=IndependentFeedbackConfig(memory=LinearLayerConfig(bias_flag=True)),
+        memory=PreviousVisitSumConfig(),
+    )
+    cluster = (
+        _local_cluster(FixedRoundsExitConfig(rounds=2), count=3, feedback=feedback)
+        .train()
+        .double()
+    )
+    cluster.entry_sampler = _PerSampleEntry([0], [1.0])
+    first, second, third = cluster.cluster.values()
+    for neuron, destination in zip(
+        (first, second, third), (1, second_destination, 3), strict=True
+    ):
+        neuron.nucleus.model = _Scale(1.0)
+        connections = neuron.terminal.neuron_connections.tolist()
+        neuron.terminal.sampler = _ScalarGate(connections.index([destination, 1, 1]))
+    state = TransformerEncoderLayerState(torch.randn((2, 4, 4), dtype=torch.double))
+    result, trace = cluster(state, return_trace=True)
+    assert trace.exit_coordinates[:, 0].tolist() == [1, second_destination]
+    (result.hidden.sum() + result.loss).backward()
+    assert first.terminal.sampler.weight.grad.abs().item() > 0
+    second_gradient = second.terminal.sampler.weight.grad
+    if second_destination == 2:
+        assert second_gradient.abs().item() > 0
+    else:
+        assert second_gradient is None
+    assert third.terminal.sampler.weight.grad is None
+
+
+class _TwoReceiverEntry(ScriptedSampler):
+    def __init__(self, both_eligible):
+        super().__init__([0, 1], [0.7, 0.3])
+        self.both_eligible = both_eligible
+
+    def sample_probabilities_and_indices(self, input):
+        probabilities, _, _, auxiliary = super().sample_probabilities_and_indices(input)
+        destinations = [[0, 1], [2, 1 if self.both_eligible else 3]]
+        return (
+            probabilities,
+            torch.tensor(destinations, device=input.device),
+            None,
+            auxiliary,
+        )
+
+
+@pytest.mark.parametrize("both_eligible", [False, True])
+def test_memory_two_senders_share_one_packed_receiver(both_eligible):
+    torch.manual_seed(173)
+    feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.MEMORY,
+        projections=IndependentFeedbackConfig(memory=LinearLayerConfig(bias_flag=True)),
+        memory=PreviousVisitSumConfig(),
+    )
+    cluster = (
+        _local_cluster(FixedRoundsExitConfig(rounds=2), count=4, feedback=feedback)
+        .train()
+        .double()
+    )
+    cluster.entry_sampler = _TwoReceiverEntry(both_eligible)
+    first, receiver, second, _ = cluster.cluster.values()
+    for neuron in (first, second):
+        connections = neuron.terminal.neuron_connections.tolist()
+        neuron.terminal.sampler = _ScalarGate(connections.index([2, 1, 1]))
+    for neuron in cluster.cluster.values():
+        neuron.nucleus.model = _Scale(1.0)
+    state = TransformerEncoderLayerState(torch.randn((2, 4, 4), dtype=torch.double))
+    result, trace = cluster(state, return_trace=True)
+    assert trace.exit_coordinates[:, 0].tolist() == [2, 2]
+    (result.hidden.sum() + result.loss).backward()
+    assert first.terminal.sampler.weight.grad.abs().item() > 0
+    second_gradient = second.terminal.sampler.weight.grad
+    if both_eligible:
+        assert second_gradient.abs().item() > 0
+    else:
+        assert second_gradient is None
+
+
+def test_failed_revisit_releases_memory_and_visit_graphs(monkeypatch):
+    from emperor.neuron._learning import LocalLearningPass
+
+    linear = LinearLayerConfig(bias_flag=True)
+    feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.ALL,
+        reconstruction=InputReconstructionConfig(),
+        projections=IndependentFeedbackConfig(linear, linear, linear),
+        memory=PreviousVisitSumConfig(),
+        synthetic=DirectInputGradientConfig(),
+    )
+    cluster = _local_cluster(
+        WeightedReadinessVoteConfig(min_rounds=2), feedback=feedback
+    ).train()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    site, _ = cluster.cluster.values()
+    index = site.terminal.neuron_connections.tolist().index([1, 1, 1])
+    site.terminal.sampler = ScriptedSampler([index], [1.0])
+    routes = []
+    visit = LocalLearningPass.visit
+
+    def observe(route, *args):
+        routes.append(route)
+        return visit(route, *args)
+
+    def abort_on_revisit(module, args):
+        if args[2] is not None:
+            raise RuntimeError("abort revisit")
+
+    monkeypatch.setattr(LocalLearningPass, "visit", observe)
+    with site.feedback.register_forward_pre_hook(abort_on_revisit):
+        with pytest.raises(RuntimeError, match="abort revisit"):
+            cluster(TransformerEncoderLayerState(torch.randn(2, 4, 4)))
+    assert len(routes) == 2
+    assert routes[0].memory is None
+    assert not routes[0].visits and not routes[0].readiness

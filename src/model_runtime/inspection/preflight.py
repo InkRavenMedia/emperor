@@ -240,7 +240,7 @@ class _InspectionPreflight:
         config = self._configuration
         if config is None:
             return 0
-        if "LOCAL_LEARNING_FLAG" not in self._supported_keys:
+        if "FEEDBACK_OPTION" not in self._supported_keys:
             return 0
         from emperor.neuron import LocalLearningBatch, WeightedReadinessVoteConfig
 
