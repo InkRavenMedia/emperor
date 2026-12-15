@@ -240,6 +240,68 @@ beforeEach(() => {
 });
 
 describe("useTrainingPlanState", () => {
+  it("plans only applicable search axes and overrides common to all selected values", async () => {
+    const cluster: ConfigField = {
+      ...fields[0],
+      type: "bool",
+      default: false,
+      key: "CLUSTER_FLAG",
+      configKey: "CLUSTER_FLAG",
+    };
+    const feedback: ConfigField = {
+      ...fields[0],
+      type: "enum",
+      default: "DISABLED",
+      key: "FEEDBACK_OPTION",
+      configKey: "FEEDBACK_OPTION",
+      applicableWhen: [{ key: cluster.key, values: [true] }],
+    };
+    const memory = {
+      ...fields[1],
+      key: "LOCAL_LEARNING_MEMORY_WEIGHT",
+      configKey: "LOCAL_LEARNING_MEMORY_WEIGHT",
+      applicableWhen: [{ key: feedback.key, values: ["MEMORY", "ALL"] }],
+    };
+    const readiness = {
+      ...fields[1],
+      key: "LOCAL_LEARNING_READINESS_THRESHOLD",
+      configKey: "LOCAL_LEARNING_READINESS_THRESHOLD",
+      applicableWhen: [{ key: feedback.key, values: ["RECONSTRUCTION", "ALL"] }],
+    };
+    const input = planInput({
+      axes: [{
+        ...searchAxes[0], key: feedback.key, configKey: feedback.key,
+        type: "enum", values: ["MEMORY", "ALL"],
+      }],
+      search: { ...gridSearch, selectedValues: { FEEDBACK_OPTION: ["MEMORY", "ALL"] } },
+    });
+    const sections = [{ title: "Model", fields: [cluster, feedback, memory, readiness] }];
+    input.draft.runtimeDefaults = {
+      sections,
+      overrides: {
+        [cluster.key]: "true",
+        [feedback.key]: "ALL",
+        [memory.key]: "2",
+        [readiness.key]: "1",
+      },
+    };
+    mocks.fetchTrainingRunPlan.mockResolvedValue(runPlan());
+    const { result, rerender } = renderPlan(input);
+    await waitFor(() => expect(mocks.fetchTrainingRunPlan).toHaveBeenCalledOnce());
+    expect(mocks.fetchTrainingRunPlan.mock.calls[0][0].overrides).toEqual({
+      [cluster.key]: "true",
+      [memory.key]: "2",
+    });
+    expect(result.current.search.activeAxisCount).toBe(1);
+    rerender({ value: {
+      ...input,
+      draft: { ...input.draft, runtimeDefaults: { sections, overrides: {} } },
+    } });
+    expect(result.current.search.axes).toEqual([]);
+    expect(result.current.search.activeAxisCount).toBe(0);
+    expect(result.current.search.effective.selectedValues).toEqual({});
+  });
+
   it("fetches a fresh preview for reordered axes and reuses the original order", async () => {
     const axes = [...searchAxes, { ...searchAxes[0], key: "num_epochs", configKey: "NUM_EPOCHS",
       searchKey: "SEARCH_SPACE_NUM_EPOCHS", label: "Epochs", values: [2, 4] }];
