@@ -2,10 +2,10 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments._config_validation import _ExperimentConfigValidator
 
 from ._metrics import ClassifierMetricsLogger
@@ -15,11 +15,11 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class ClassifierExperiment(LightningModule):
+class ClassifierExperiment(ClusterExperiment):
     VALIDATOR = _ExperimentConfigValidator
 
     def __init__(self, cfg: "ModelConfig"):
-        super().__init__()
+        super().__init__(cfg)
         self.cfg = cfg
         resolved_config = self.VALIDATOR.resolve(
             cfg,
@@ -32,7 +32,7 @@ class ClassifierExperiment(LightningModule):
         self.metrics = ClassifierMetricsLogger(self.num_classes)
         self._auxiliary_loss = AuxiliaryLoss("Classifier")
 
-    def training_step(self, batch: ClassifierBatch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch: ClassifierBatch, batch_idx: int) -> Tensor:
         output = self._model_step(batch)
         self.metrics.log_training_step(self.log_dict, output)
         return output.total_loss

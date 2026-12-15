@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn.functional as F
-from lightning import LightningModule
 from torch import Tensor, nn
 
 from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
+from emperor.experiments.classifier import ClusterExperiment
 from models._masked_image_decoder import resolve_reconstruction_head
 
 if TYPE_CHECKING:
@@ -143,7 +143,7 @@ class MaskedImageReadout:
         return image_sum / coverage
 
 
-class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
+class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
     def __init__(
         self,
         config: "MaskedImageModelConfig",
@@ -151,7 +151,7 @@ class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
         *,
         package_key: str,
     ) -> None:
-        super().__init__()
+        super().__init__(config)
         self.package_key = package_key
         self.cfg = config
         config.validate_patch_reconstruction(output_dim=config.output_dim)
@@ -162,7 +162,8 @@ class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
     def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
         """Decode masked native features into an image with the source channel count."""
         encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
-        return self._decode_image(encoded.hidden, images), encoded.loss
+        hidden = encoded.hidden.detach() if self._local_learning else encoded.hidden
+        return self._decode_image(hidden, images), encoded.loss
 
     def forward(self, images: Tensor) -> Tensor:
         mask = self.spatial_mask(images, deterministic=not self.training)
@@ -206,7 +207,7 @@ class MaskedImagePretrainer(MaskedImageReadout, LightningModule):
         )
         return loss
 
-    def training_step(self, batch, batch_idx: int) -> Tensor:
+    def _training_loss(self, batch, batch_idx: int) -> Tensor:
         return self._step(batch, "train")
 
     def validation_step(self, batch, batch_idx: int) -> Tensor:

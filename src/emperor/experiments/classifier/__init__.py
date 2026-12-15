@@ -1,3 +1,4 @@
+from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments.classifier._classification_reconstruction import (
     ImageClassificationReconstructionExperiment,
 )
@@ -30,6 +31,7 @@ __all__ = (
     "MIXED_IMAGE_HEAD_FIELDS",
     "RECONSTRUCTION_HEAD_FIELDS",
     "ClassifierExperiment",
+    "ClusterExperiment",
     "ImageClassificationReconstructionExperiment",
     "ImageHeadBiasOptions",
     "ImageHeadOptions",

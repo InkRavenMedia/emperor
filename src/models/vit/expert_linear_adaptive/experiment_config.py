@@ -26,7 +26,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.neuron import NeuronClusterConfig
+from emperor.neuron import LocalLearningBatch, NeuronClusterConfig
 from emperor.patch import PatchConfig
 from models._image_patches import ImagePatchStages
 from models._masked_image_decoder import resolve_reconstruction_head
@@ -89,6 +89,13 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
     ) -> "ImageClassificationReconstructionModelConfig":
         if not isinstance(objective, ImageClassificationReconstructionObjective):
             raise ValueError("Select a classification/reconstruction objective.")
+        if (
+            LocalLearningBatch.cluster_for(backbone) is not None
+            and objective is not ImageClassificationReconstructionObjective.BOTH
+        ):
+            raise ValueError(
+                "Local learning requires joint classification and reconstruction for this task."
+            )
         if not isinstance(classifier_head_option, ImageHeadOptions):
             raise ValueError("Select a linear or adaptive-linear classifier head.")
         if type(classifier_head_bank_size) is not int or classifier_head_bank_size < 1:
