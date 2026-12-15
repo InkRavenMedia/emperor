@@ -26,7 +26,7 @@ from emperor.neuron._neuron.core import Neuron
 from emperor.neuron._options import NeuronUpdateOptions
 from emperor.neuron._trace import NeuronClusterTrace
 from emperor.nn import Module
-from emperor.sampler import SamplerModel
+from emperor.sampler import RoutingBatch, SamplerModel
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase
@@ -372,7 +372,7 @@ class NeuronCluster(Module):
                 "have no such branch."
             )
         self.__validate_input(input)
-        with self.__training_scope() as training:
+        with self.__training_scope() as training, RoutingBatch.collect(training):
             context = self.__forward_context()
             baseline = (
                 self.__plasticity.counters.capture_growth_counter_baseline()

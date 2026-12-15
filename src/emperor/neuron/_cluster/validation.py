@@ -155,6 +155,31 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             cfg.neuron_config is not None
             and cfg.neuron_config.terminal_config is not None
         )
+        from emperor.neuron._exit import WeightedReadinessVoteConfig
+        from emperor.sampler import CentroidRouterConfig, SamplerConfig
+
+        terminal = cfg.neuron_config.terminal_config
+        for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
+            if isinstance(sampler, SamplerConfig) and sampler.has_routing_policy:
+                if isinstance(sampler.router_config, CentroidRouterConfig) and (
+                    cfg.beam_width not in (None, 1)
+                    or (
+                        cfg.learning_config is not None
+                        and isinstance(
+                            cfg.learning_config.exit, WeightedReadinessVoteConfig
+                        )
+                    )
+                ):
+                    raise ValueError(
+                        "Signed centroid gates require beam width one and no readiness vote."
+                    )
+                if (
+                    mode not in (None, NeuronSequenceRoutingOptions.LEARNED)
+                    or cfg.routing_balance_loss_weight
+                ):
+                    raise ValueError(
+                        "Routing variants require learned routing and zero routing_balance_loss_weight."
+                    )
         cfg.validate_routing_balance_loss_weight(
             cfg.routing_balance_loss_weight,
             cfg.sequence_routing_mode,

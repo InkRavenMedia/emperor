@@ -6,7 +6,12 @@ from copy import deepcopy
 
 from emperor.neuron._config import NeuronClusterConfig
 from emperor.neuron._validation.common import NeuronValidationMixin
-from emperor.sampler import RouterConfig, SamplerConfig
+from emperor.sampler import (
+    BranchRouterConfig,
+    CentroidRouterConfig,
+    RouterConfig,
+    SamplerConfig,
+)
 
 
 class EntrySampler(NeuronValidationMixin):
@@ -35,6 +40,20 @@ class EntrySampler(NeuronValidationMixin):
     @staticmethod
     def __derive(template: SamplerConfig, count: int) -> SamplerConfig:
         sampler = deepcopy(template)
+        sampler.balancing_config = None
+        sampler.selection_config = None
+        if isinstance(sampler.router_config, CentroidRouterConfig):
+            raise ValueError(
+                "Centroid Terminals require a separate entry_sampler_config."
+            )
+        if isinstance(sampler.router_config, BranchRouterConfig):
+            router = sampler.router_config
+            sampler.router_config = RouterConfig(
+                input_dim=router.input_dim,
+                num_experts=count,
+                noisy_topk_flag=False,
+                model_config=router.model_config,
+            )
         assert sampler.top_k is not None and sampler.num_topk_samples is not None
         sampler.num_experts = count
         sampler.top_k = min(sampler.top_k, count)
