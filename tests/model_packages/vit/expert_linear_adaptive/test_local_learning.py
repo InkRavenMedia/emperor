@@ -573,7 +573,7 @@ def test_local_vit016_composition_uses_recurrent_compression_and_soft_experts():
     assert feedback.memory is not None and feedback.synthetic is not None
 
 
-def _small_recurrent_model(**settings):
+def _small_recurrent_model(*, recurrent_answer_update_count=2, **settings):
     torch.manual_seed(314)
     config = configuration(
         image_patch_size=8,
@@ -592,7 +592,7 @@ def _small_recurrent_model(**settings):
         recurrent_flag=True,
         recurrent_composition_option="TinyRecursiveModelRecurrentConfig",
         recurrent_compression_slots=4,
-        recurrent_answer_update_count=2,
+        recurrent_answer_update_count=recurrent_answer_update_count,
         recurrent_latent_updates_per_answer_update=1,
         recurrent_stack_halting_flag=True,
         feedback_option="ALL",
@@ -612,6 +612,149 @@ def test_small_recurrent_soft_mixture_runs_both_compression_stages_with_feedback
     for site in model.network.encoder.transformer.cluster.values():
         gradients = [p.grad for p in site.feedback.parameters() if p.grad is not None]
         assert gradients and all(grad.isfinite().all() for grad in gradients)
+
+
+def _gate_templates():
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveLinearLayerConfig,
+        AdaptiveParameterAugmentationConfig,
+        OuterProductDynamicWeightConfig,
+    )
+    from emperor.linears import LinearLayerConfig
+    from models._projection_model import projection_stack_config
+
+    plain = LinearLayerConfig(bias_flag=False)
+    adaptive = AdaptiveLinearLayerConfig(
+        bias_flag=False,
+        adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+            weight_config=OuterProductDynamicWeightConfig(
+                share_generator_flag=False,
+                generator_depth=1,
+                model_config=projection_stack_config(plain, num_layers=2, hidden_dim=6),
+            )
+        ),
+    )
+    return (
+        projection_stack_config(plain, num_layers=1, hidden_dim=8),
+        projection_stack_config(adaptive, num_layers=1, hidden_dim=8),
+        projection_stack_config(plain, num_layers=5, hidden_dim=8),
+    )
+
+
+@pytest.mark.parametrize("template_index", [0, 1, 2])
+def test_act_selects_configured_model(template_index):
+    from dataclasses import replace
+
+    from emperor.halting import AdaptiveComputationTime
+    from tests.model_packages.test_soft_moe_cli import cli_values
+
+    template = _gate_templates()[template_index]
+    spec = PACKAGE.runtime_defaults_spec
+    snapshot = spec.serialize_overrides({"recurrent_halting_model_config": template})
+    parsed = cli_values(
+        PACKAGE,
+        [
+            "--recurrent-halting-model-config",
+            snapshot["RECURRENT_HALTING_MODEL_CONFIG"],
+        ],
+    )
+    assert spec.serialize_overrides(parsed) == snapshot
+    settings = dict(
+        recurrent_halting_option="AdaptiveComputationTimeConfig",
+        recurrent_halting_threshold=0.999,
+        cluster_entry_top_k=2,
+        recurrent_min_steps=2,
+        recurrent_initial_iterations=3,
+        recurrent_answer_update_count=3,
+        recurrent_no_gradient_transition_count=0,
+        **parsed,
+    )
+    task = _small_recurrent_model(**settings)
+    gates = []
+    seen = set()
+    for site in task.network.encoder.transformer.cluster.values():
+        (act,) = (
+            m for m in site.nucleus.modules() if isinstance(m, AdaptiveComputationTime)
+        )
+        gate = act.halting_gate_model
+        assert gate.cfg == replace(template, input_dim=8, output_dim=1)
+        assert template.input_dim is None and template.output_dim is None
+        ids = {id(p) for p in gate.parameters()}
+        assert ids and ids.isdisjoint(seen)
+        seen.update(ids)
+        gates.append(gate)
+    # Keep the synthetic inputs away from saturated ACT decisions.
+    with torch.no_grad():
+        for gate in gates:
+            for parameter in gate.parameters():
+                parameter.mul_(0.1)
+    batch = (torch.randn(2, 3, 32, 32), torch.tensor([0, 0]), torch.tensor([1, 2]))
+    loss = task.training_step(batch, 0)
+    assert loss.isfinite()
+    loss.backward()
+    for gate in gates:
+        assert any(
+            p.grad is not None and p.grad.isfinite().all() and p.grad.abs().sum() > 0
+            for p in gate.parameters()
+        )
+    restored = _small_recurrent_model(**settings)
+    restored.load_state_dict(task.state_dict(), strict=True)
+    for parameter, loaded in zip(task.parameters(), restored.parameters(), strict=True):
+        torch.testing.assert_close(parameter, loaded)
+
+
+def test_custom_act_gate_rejects_inactive_and_conflicting_settings():
+    from dataclasses import replace
+
+    from model_runtime.packages import RuntimeDefaultsError
+
+    plain, adaptive, stack = _gate_templates()
+    with pytest.raises(ValueError, match="requires recurrent ACT"):
+        configuration(recurrent_halting_model_config=plain)
+    settings = dict(
+        recurrent_flag=True,
+        recurrent_stack_halting_flag=True,
+        recurrent_halting_option="AdaptiveComputationTimeConfig",
+        recurrent_halting_threshold=0.999,
+        feedback_option="ALL",
+        local_learning_readiness_flag=True,
+    )
+    with pytest.raises(ValueError, match="independent halting stack"):
+        configuration(
+            **settings,
+            recurrent_halting_stack_independent_flag=True,
+            recurrent_halting_model_config=plain,
+        )
+    key = "recurrent_halting_model_config"
+    with pytest.raises(ValueError, match="output_dim"):
+        configuration(**settings, **{key: replace(stack, output_dim=2)})
+    with pytest.raises(ValueError, match="input_dim"):
+        configuration(**settings, **{key: replace(plain, input_dim=11)})
+    for template in (plain, adaptive):
+        with pytest.raises(RuntimeDefaultsError, match="LayerStackConfig"):
+            configuration(**settings, **{key: template.layer_config.layer_model_config})
+
+
+@pytest.mark.parametrize("key", ["recurrent_halting_model_config"])
+def test_inspection_bounds_custom_gates_before_allocating_parameters(key):
+    from dataclasses import replace
+
+    from model_runtime.inspection.errors import InspectionError
+
+    plain, adaptive, stack = _gate_templates()
+    settings = dict(
+        recurrent_flag=True,
+        recurrent_stack_halting_flag=True,
+        recurrent_halting_option="AdaptiveComputationTimeConfig",
+        recurrent_halting_threshold=0.999,
+        feedback_option="ALL",
+        local_learning_readiness_flag=True,
+    )
+    minimum = _inspection_estimate(**settings, **{key: plain})
+    for template in (adaptive, stack):
+        assert _inspection_estimate(**settings, **{key: template}) > minimum
+    with pytest.raises(InspectionError, match="num_layers"):
+        _inspection_estimate(**settings, **{key: replace(stack, num_layers=10**8)})
 
 
 @pytest.mark.parametrize("objective", ["classification", "reconstruction"])
