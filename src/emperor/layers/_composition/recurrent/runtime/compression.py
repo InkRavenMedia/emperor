@@ -16,7 +16,7 @@ from emperor.layers._composition.recurrent.runtime.sequence_layout import (
 )
 from emperor.layers._state import LayerState
 from emperor.linears import LinearLayerConfig
-from emperor.nn import Module, SoftSlotRouting
+from emperor.nn import ForwardSchedule, Module, SoftSlotRouting
 
 
 class RecurrentTokenCompressor(Module):
@@ -38,6 +38,7 @@ class RecurrentTokenCompressor(Module):
             )
         self.max_slots = self.cfg.max_slots
         self.scorer = self.__build_scorer(self.cfg.scorer_config, feature_dim)
+        self._batch_scores = getattr(self.scorer, "supports_batched_scoring", False)
 
     def __build_scorer(
         self, scorer_config: LinearLayerConfig | None, feature_dim: int
@@ -275,9 +276,13 @@ class RecurrentTokenCompressor(Module):
             )
 
     def _score(self, features: Tensor) -> LayerState:
-        # Adaptive generators may share context or route rows. Keep examples independent.
         if getattr(self.scorer, "adaptive_cfg", None) is not None:
             with RecurrentSlotLayout.bind(features.size(1)):
+                if self._batch_scores:
+                    with ForwardSchedule.batched_calls(
+                        features.size(0), features.size(1)
+                    ):
+                        return LayerState.run_tensor_module(self.scorer, features)
                 example_scores = [
                     LayerState.run_tensor_module(self.scorer, example)
                     for example in features
