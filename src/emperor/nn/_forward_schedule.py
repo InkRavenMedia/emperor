@@ -27,6 +27,9 @@ _active_run: ContextVar[_ScheduleGroups | None] = ContextVar(
     "emperor_forward_schedule_run", default=None
 )
 _frozen: ContextVar[bool] = ContextVar("emperor_forward_schedule_frozen", default=False)
+_batched_calls: ContextVar[tuple[int, int] | None] = ContextVar(
+    "emperor_batched_calls", default=None
+)
 
 
 class _ScheduleGroups:
@@ -121,6 +124,21 @@ class ForwardSchedule:
         if run is None:
             return self.value(counter)
         return run.read_initial((self._module, counter)).detach().clone()
+
+    @staticmethod
+    @contextmanager
+    def batched_calls(count: int, rows_per_call: int) -> Generator[None, None, None]:
+        token = _batched_calls.set((count, rows_per_call))
+        try:
+            yield
+        finally:
+            _batched_calls.reset(token)
+
+    @staticmethod
+    def independent_calls() -> tuple[int, int] | None:
+        if _active_run.get() is not None or _frozen.get():
+            return None
+        return _batched_calls.get()
 
     def set_run_value(
         self, counter: ForwardScheduleCounterOptions, value: Tensor | int

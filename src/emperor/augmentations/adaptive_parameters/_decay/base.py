@@ -28,6 +28,10 @@ class DecayAbstract(nn.Module):
         self.schedule = ForwardSchedule(self)
 
     def forward(self, parameters: Tensor) -> Tensor:
+        calls = self.schedule.independent_calls()
+        if self.training and calls is not None:
+            return self.__decay_per_call(parameters, *calls)
+
         warmup_counter = ForwardScheduleCounterOptions.WARMUP_STEP
         warmup_step = self.schedule.run_value(warmup_counter)
         if warmup_step < self.decay_warmup_batches:
@@ -41,6 +45,33 @@ class DecayAbstract(nn.Module):
         if self.training:
             self.schedule.set_run_value(decay_counter, decay_step + 1)
         return parameters * factor
+
+    def __decay_per_call(
+        self, parameters: Tensor, count: int, rows_per_call: int
+    ) -> Tensor:
+        warmup_counter = ForwardScheduleCounterOptions.WARMUP_STEP
+        decay_counter = ForwardScheduleCounterOptions.DECAY_STEP
+        warmup_step = self.schedule.run_value(warmup_counter)
+        decay_step = self.schedule.run_value(decay_counter)
+        offsets = torch.arange(count + 1, device=decay_step.device)
+        warmup_steps = self.__advance_steps(warmup_step, offsets)
+        in_warmup = warmup_steps[:-1] < self.decay_warmup_batches
+        warmup_calls = in_warmup.sum().view(1)
+        decay_offsets = (offsets - warmup_calls).clamp_min(0)
+        decay_steps = self.__advance_steps(decay_step, decay_offsets)
+        factors = torch.where(in_warmup, 1.0, self.compute_factor(decay_steps[:-1]))
+        self.schedule.set_run_value(
+            warmup_counter, warmup_steps.gather(0, warmup_calls)
+        )
+        self.schedule.set_run_value(decay_counter, decay_steps[-1:])
+        row_factors = factors.repeat_interleave(rows_per_call)
+        return parameters * row_factors.view(-1, *([1] * parameters.ndim))
+
+    @staticmethod
+    def __advance_steps(step: Tensor, offsets: Tensor) -> Tensor:
+        last_consecutive_integer = 2.0 / torch.finfo(step.dtype).eps
+        available_steps = (last_consecutive_integer - step).clamp_min(0)
+        return step + torch.minimum(offsets, available_steps)
 
     def compute_factor(self, current_decay_step: Tensor) -> Tensor:
         raise NotImplementedError(
