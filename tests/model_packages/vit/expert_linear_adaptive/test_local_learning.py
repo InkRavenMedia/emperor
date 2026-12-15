@@ -641,21 +641,29 @@ def _gate_templates():
     )
 
 
-@pytest.mark.parametrize("template_index", [0, 1, 2])
-def test_act_selects_configured_model(template_index):
+@pytest.mark.parametrize("inner_index,outer_index", [(0, 1), (1, 2), (2, 0), (2, 2)])
+def test_act_and_readiness_select_independent_models(inner_index, outer_index):
     from dataclasses import replace
 
     from emperor.halting import AdaptiveComputationTime
     from tests.model_packages.test_soft_moe_cli import cli_values
 
-    template = _gate_templates()[template_index]
+    templates = _gate_templates()
+    inner, outer = templates[inner_index], templates[outer_index]
     spec = PACKAGE.runtime_defaults_spec
-    snapshot = spec.serialize_overrides({"recurrent_halting_model_config": template})
+    snapshot = spec.serialize_overrides(
+        {
+            "recurrent_halting_model_config": inner,
+            "local_learning_readiness_model_config": outer,
+        }
+    )
     parsed = cli_values(
         PACKAGE,
         [
             "--recurrent-halting-model-config",
             snapshot["RECURRENT_HALTING_MODEL_CONFIG"],
+            "--local-learning-readiness-model-config",
+            snapshot["LOCAL_LEARNING_READINESS_MODEL_CONFIG"],
         ],
     )
     assert spec.serialize_overrides(parsed) == snapshot
@@ -676,14 +684,17 @@ def test_act_selects_configured_model(template_index):
         (act,) = (
             m for m in site.nucleus.modules() if isinstance(m, AdaptiveComputationTime)
         )
-        gate = act.halting_gate_model
-        assert gate.cfg == replace(template, input_dim=8, output_dim=1)
-        assert template.input_dim is None and template.output_dim is None
-        ids = {id(p) for p in gate.parameters()}
-        assert ids and ids.isdisjoint(seen)
-        seen.update(ids)
-        gates.append(gate)
-    # Keep the synthetic inputs away from saturated ACT decisions.
+        for gate, template in (
+            (act.halting_gate_model, inner),
+            (site.readiness, outer),
+        ):
+            assert gate.cfg == replace(template, input_dim=8, output_dim=1)
+            assert template.input_dim is None and template.output_dim is None
+            ids = {id(p) for p in gate.parameters()}
+            assert ids and ids.isdisjoint(seen)
+            seen.update(ids)
+            gates.append(gate)
+    # Keep the synthetic inputs away from saturated ACT and readiness decisions.
     with torch.no_grad():
         for gate in gates:
             for parameter in gate.parameters():
@@ -703,7 +714,45 @@ def test_act_selects_configured_model(template_index):
         torch.testing.assert_close(parameter, loaded)
 
 
-def test_custom_act_gate_rejects_inactive_and_conflicting_settings():
+@pytest.mark.training
+def test_custom_gate_ownership_with_immediate_updates():
+    from emperor.halting import AdaptiveComputationTime
+
+    _, adaptive, stack = _gate_templates()
+    task = _small_recurrent_model(
+        update_option="PER_VISIT",
+        cluster_initial_x_axis_total_neurons=1,
+        recurrent_halting_option="AdaptiveComputationTimeConfig",
+        recurrent_halting_threshold=0.999,
+        recurrent_halting_model_config=adaptive,
+        local_learning_readiness_model_config=stack,
+        recurrent_min_steps=2,
+        recurrent_initial_iterations=3,
+        recurrent_answer_update_count=3,
+        recurrent_no_gradient_transition_count=0,
+    )
+    (site,) = task.network.encoder.transformer.cluster.values()
+    (act,) = (
+        m for m in site.nucleus.modules() if isinstance(m, AdaptiveComputationTime)
+    )
+    inner = list(act.halting_gate_model.parameters())
+    outer = list(site.readiness.parameters())
+    optimizer = task.configure_optimizers()
+    global_ids = {id(p) for group in optimizer.param_groups for p in group["params"]}
+    assert all(id(p) not in global_ids for p in inner)
+    assert all(id(p) in global_ids for p in outer)
+    initial = {id(p): p.detach().clone() for p in inner + outer}
+    batch = (torch.randn(2, 3, 32, 32), torch.tensor([0, 0]), torch.tensor([1, 2]))
+    loss = task.training_step(batch, 0)
+    assert any(not torch.equal(p, initial[id(p)]) for p in inner)
+    assert all(torch.equal(p, initial[id(p)]) for p in outer)
+    loss.backward()
+    task.on_after_backward()
+    optimizer.step()
+    assert any(not torch.equal(p, initial[id(p)]) for p in outer)
+
+
+def test_custom_gates_reject_inactive_and_conflicting_settings():
     from dataclasses import replace
 
     from model_runtime.packages import RuntimeDefaultsError
@@ -711,6 +760,10 @@ def test_custom_act_gate_rejects_inactive_and_conflicting_settings():
     plain, adaptive, stack = _gate_templates()
     with pytest.raises(ValueError, match="requires recurrent ACT"):
         configuration(recurrent_halting_model_config=plain)
+    with pytest.raises(ValueError, match="readiness_flag"):
+        configuration(
+            feedback_option="ALL", local_learning_readiness_model_config=plain
+        )
     settings = dict(
         recurrent_flag=True,
         recurrent_stack_halting_flag=True,
@@ -725,17 +778,42 @@ def test_custom_act_gate_rejects_inactive_and_conflicting_settings():
             recurrent_halting_stack_independent_flag=True,
             recurrent_halting_model_config=plain,
         )
-    key = "recurrent_halting_model_config"
-    with pytest.raises(ValueError, match="output_dim"):
-        configuration(**settings, **{key: replace(stack, output_dim=2)})
-    with pytest.raises(ValueError, match="input_dim"):
-        configuration(**settings, **{key: replace(plain, input_dim=11)})
-    for template in (plain, adaptive):
-        with pytest.raises(RuntimeDefaultsError, match="LayerStackConfig"):
-            configuration(**settings, **{key: template.layer_config.layer_model_config})
+    for key in (
+        "recurrent_halting_model_config",
+        "local_learning_readiness_model_config",
+    ):
+        with pytest.raises(ValueError, match="output_dim"):
+            configuration(**settings, **{key: replace(stack, output_dim=2)})
+        with pytest.raises(ValueError, match="input_dim"):
+            configuration(**settings, **{key: replace(plain, input_dim=11)})
+        for template in (plain, adaptive):
+            with pytest.raises(RuntimeDefaultsError, match="LayerStackConfig"):
+                configuration(
+                    **settings, **{key: template.layer_config.layer_model_config}
+                )
 
 
-@pytest.mark.parametrize("key", ["recurrent_halting_model_config"])
+def test_readiness_checkpoint_identity_includes_custom_model():
+    plain, _, stack = _gate_templates()
+    settings = dict(feedback_option="ALL", local_learning_readiness_flag=True)
+
+    def identity(template):
+        return configuration(
+            **settings, local_learning_readiness_model_config=template
+        ).experiment_config.encoder_config.learning_identity()
+
+    assert len({identity(None), identity(plain), identity(stack)}) == 3
+    assert (
+        identity(None)
+        == configuration(
+            **settings
+        ).experiment_config.encoder_config.learning_identity()
+    )
+
+
+@pytest.mark.parametrize(
+    "key", ["recurrent_halting_model_config", "local_learning_readiness_model_config"]
+)
 def test_inspection_bounds_custom_gates_before_allocating_parameters(key):
     from dataclasses import replace
 

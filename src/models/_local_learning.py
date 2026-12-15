@@ -10,6 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterAugmentationConfig,
     MatrixWeightsMixtureConfig,
 )
+from emperor.layers import LayerStackConfig
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
     DirectInputGradientConfig,
@@ -54,6 +55,7 @@ class LocalLearningOptions:
     readiness_target_threshold: float = 0.25
     readiness_loss_weight: float = 0.1
     readiness_shared_summary_flag: bool = False
+    readiness_model_config: LayerStackConfig | None = None
     update_option: NeuronUpdateOptions = NeuronUpdateOptions.BATCH
     optimizer_config: VisitOptimizerConfig | None = None
 
@@ -345,6 +347,7 @@ class LocalLearningOptions:
                 target_threshold=self.readiness_target_threshold,
                 loss_weight=self.readiness_loss_weight,
                 shared_summary_flag=self.readiness_shared_summary_flag,
+                model_config=self.readiness_model_config,
             )
             if self.readiness_flag
             else FixedRoundsExitConfig(rounds=self.fixed_rounds)

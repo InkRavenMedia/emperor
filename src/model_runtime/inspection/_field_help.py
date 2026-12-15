@@ -5,6 +5,10 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Supply a LayerStackConfig for the recurrent ACT gate. Its layers can use plain or adaptive linear models. "
         "It predicts one logit per active position. Leave blank to use the existing halting stack."
     ),
+    "LOCAL_LEARNING_READINESS_MODEL_CONFIG": (
+        "Supply a LayerStackConfig for each Neuron's readiness vote. Its layers can use plain or adaptive linear models. "
+        "It predicts one logit from a detached summary. Leave blank for a biased linear layer."
+    ),
     "CLUSTER_HALTING_OPTION": (
         "Choose weighted halting. Adaptive computation time uses one gate output and zero ponder cost."
     ),

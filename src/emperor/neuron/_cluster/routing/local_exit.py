@@ -112,7 +112,7 @@ class WeightedReadinessVote(LocalExit):
     ) -> Tensor:
         assert branch.readiness is not None
         summary = branch.tokens.summary() if shared is None else shared[branch.rows]
-        logits = branch.readiness(summary.detach()).squeeze(-1)
+        logits = branch.readiness.forward_hidden(summary.detach()).squeeze(-1)
         if branch.relative_error is not None:
             target = (branch.relative_error < self.cfg.target_threshold).to(logits)
             loss = F.binary_cross_entropy_with_logits(logits, target, reduction="sum")

@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from emperor.config import ConfigBase
+    from emperor.layers import LayerStack
+    from emperor.linears import LinearAbstract
     from emperor.neuron._config import LocalSequenceLearningConfig, NucleusConfig
     from emperor.transformer import (
         TransformerDecoderLayerState,
@@ -80,7 +82,7 @@ class Neuron(Module):
         self.coordinate_embedding_flag: bool = bool(self.cfg.coordinate_embedding_flag)
         self.__initialize_components()
         self.feedback: NeuronFeedback | None = None
-        self.readiness: torch.nn.Module | None = None
+        self.readiness: LinearAbstract | LayerStack | None = None
         self.updates: VisitOptimizer | None = None
         self.__initialize_counters()
         self.__register_coordinate_embedding()
