@@ -4,7 +4,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { QueryClient } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ConfigSectionAccordion } from "@/features/workbench/components/config/config-section-accordion";
+import { runtimeDefaultsEditor } from "@/features/workbench/state/runtime-defaults/runtime-defaults";
+import { presentRuntimeDefaultsSchema } from "@/features/workbench/state/runtime-defaults/runtime-defaults-presentation";
 import {
   logout,
   resetApiBaseUrl,
@@ -23,15 +27,19 @@ import {
 import {
   createConfigSnapshot,
   fetchConfigSnapshotLibrary,
+  fetchConfigSnapshots,
 } from "@/lib/api/config-snapshots";
 import { fetchCapabilities, fetchHealth } from "@/lib/api/health";
 import { fetchModels } from "@/lib/api/model-catalog";
-import { fetchConfigSchema } from "@/lib/api/models";
+import { fetchConfigSchema, fetchSearchSpace } from "@/lib/api/models";
 import { inspectModel } from "@/lib/api/inspection";
 import {
   createTrainingJob,
   fetchTrainingJob,
+  fetchTrainingRunPlan,
 } from "@/lib/api/training-jobs";
+import { groupConfigFieldsBySectionPath, type OverrideValues } from "@/lib/config";
+import { buildTrainingCommand } from "@/lib/training-command";
 import {
   matplotlibConfigDirectory,
   resolveRepositoryPython,
@@ -354,6 +362,120 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       );
       expect(isUnauthorizedApiError(logoutError)).toBe(true);
     }, 30_000);
+
+    it("selects neuron feedback through the package form and plans a search", async () => {
+      await setWorkbenchApiBaseUrl(alpha.baseUrl);
+      await setSessionAuthToken(TOKEN);
+      observeWorkbenchAuthMode("bearer");
+      await fetchModels();
+      const identity = { modelType: "vit", model: "linear", preset: "baseline" };
+      const { fields } = await fetchConfigSchema(identity, identity.preset);
+      const sections = groupConfigFieldsBySectionPath(fields);
+      const cluster = {
+        CLUSTER_FLAG: "true",
+        CLUSTER_ROUTING_MODE: "LEARNED",
+        CLUSTER_X_AXIS_TOTAL_NEURONS: "2",
+        CLUSTER_TERMINAL_TOP_K: "2",
+        BATCH_SIZE: "8",
+      };
+      let overrides: OverrideValues = { CLUSTER_FLAG: "true" };
+      function edit(key: string, value: string) {
+        overrides = runtimeDefaultsEditor.edit(fields, overrides, key, value);
+      }
+      function localLearningSection(activeSections = sections) {
+        const presentation = presentRuntimeDefaultsSchema({
+          sections: activeSections,
+          overrides,
+          search: { query: "" },
+        });
+        const local = presentation.sections
+          .flatMap((section) => section.children)
+          .find((section) => section.title === "Local Learning");
+        return local ? (
+          <ConfigSectionAccordion
+            section={local}
+            isOpen
+            refCallback={() => undefined}
+            onToggle={() => undefined}
+            onFieldChange={edit}
+            onFieldReset={(key) => {
+              overrides = runtimeDefaultsEditor.clear(fields, overrides, key);
+            }}
+          />
+        ) : null;
+      }
+      const form = render(localLearningSection());
+      const selector = { name: "Neuron feedback" };
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      overrides = { ...cluster };
+      form.rerender(localLearningSection());
+      expect(screen.getByRole("button", selector)).toHaveTextContent("DISABLED");
+      function selectFeedback(name: string) {
+        fireEvent.click(screen.getByRole("button", selector));
+        expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+          "DISABLED", "RECONSTRUCTION", "MEMORY", "SYNTHETIC", "ALL",
+        ]);
+        fireEvent.click(screen.getByRole("option", { name }));
+        form.rerender(localLearningSection());
+      }
+      selectFeedback("ALL");
+      edit("LOCAL_LEARNING_READINESS_FLAG", "true");
+      edit("LOCAL_LEARNING_READINESS_THRESHOLD", "0.8");
+      edit("LOCAL_LEARNING_SYNTHETIC_RETURN_WEIGHT", "0.2");
+      edit("LOCAL_LEARNING_MEMORY_WEIGHT", "0.4");
+      form.rerender(localLearningSection());
+      expect(screen.getByText(/^readiness threshold$/i)).toBeInTheDocument();
+      expect(screen.getByText(/^synthetic return weight$/i)).toBeInTheDocument();
+      selectFeedback("MEMORY");
+      expect(screen.queryByText(/^readiness threshold$/i)).toBeNull();
+      expect(screen.queryByText(/^synthetic return weight$/i)).toBeNull();
+      expect(screen.getByText(/^fixed rounds$/i)).toBeInTheDocument();
+      expect(screen.getByText(/^trunk config$/i)).toBeInTheDocument();
+      const shared = screen.getByRole("radiogroup", { name: /^shared/i });
+      fireEvent.click(within(shared).getByRole("radio", { name: "Off" }));
+      form.rerender(localLearningSection());
+      expect(screen.queryByText(/^trunk config$/i)).toBeNull();
+      expect(overrides).toEqual({
+        ...cluster,
+        FEEDBACK_OPTION: "MEMORY",
+        LOCAL_LEARNING_SHARED_FLAG: "false",
+        LOCAL_LEARNING_MEMORY_WEIGHT: "0.4",
+      });
+      const command = buildTrainingCommand({ ...identity, sections, overrides });
+      expect(command).toContain("--feedback-option MEMORY");
+      expect(command).not.toMatch(/readiness|synthetic/);
+      const inspected = await inspectModel({ ...identity, overrides, dataset: "Mnist" });
+      expect(inspected.nodes.some((node) => node.typeName === "NeuronFeedback")).toBe(true);
+      const saved = await createConfigSnapshot(
+        { ...identity, overrides, name: "Memory only" },
+        createMutationRequestOptions(),
+      );
+      expect(saved.overrides).toEqual(overrides);
+      selectFeedback("DISABLED");
+      expect(overrides).toEqual(cluster);
+      expect(buildTrainingCommand({ ...identity, sections, overrides }))
+        .not.toMatch(/--feedback-option|--local-learning/);
+      expect(screen.queryByText(/^memory weight$/i)).toBeNull();
+      const { axes } = await fetchSearchSpace(identity, identity.preset);
+      expect(axes.find(({ key }) => key === "FEEDBACK_OPTION")?.label).toBe("Neuron feedback");
+      const plan = await fetchTrainingRunPlan({
+        ...identity,
+        datasets: ["Mnist"],
+        overrides,
+        search: { mode: "grid", values: { FEEDBACK_OPTION: ["MEMORY", "SYNTHETIC"] } },
+      });
+      expect(plan.runs.map((run) => run.overrides.FEEDBACK_OPTION)).toEqual(["MEMORY", "SYNTHETIC"]);
+      const decoder = await fetchConfigSchema({ modelType: "gpt", model: "linear" }, "baseline");
+      form.rerender(localLearningSection(groupConfigFieldsBySectionPath(decoder.fields)));
+      expect(screen.queryByRole("button", selector)).toBeNull();
+      const { snapshots } = await fetchConfigSnapshots(identity);
+      const reopened = snapshots.find(({ id }) => id === saved.id);
+      overrides = runtimeDefaultsEditor.replace(fields, reopened?.overrides);
+      form.rerender(localLearningSection());
+      expect(screen.getByRole("button", selector)).toHaveTextContent("MEMORY");
+      fireEvent.click(screen.getByTitle("Reset Neuron feedback"));
+      expect(overrides).toEqual(cluster);
+    }, 60_000);
 
     it("inspects nested weight normalization through the frontend client", async () => {
       await setWorkbenchApiBaseUrl(alpha.baseUrl);
