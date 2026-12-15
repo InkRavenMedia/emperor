@@ -115,7 +115,7 @@ class SequenceVisits:
             )
             neuron = self.owner.cluster[name]
             incoming = tokens.rows(rows)
-            result = self.__process_neuron(neuron, incoming)
+            result = self.process_neuron(neuron, incoming)
             result = SequenceTokens.read_history(neuron, result, history, rows)
             output = SequenceTokens.from_state(
                 result, preserve_positions=tokens.preserve_positions
@@ -126,7 +126,7 @@ class SequenceVisits:
             self.context.called_neuron_names.add(name)
         return SequenceBranches(outputs, valid, escapes, loss)
 
-    def __process_neuron(
+    def process_neuron(
         self, neuron: Neuron, incoming: SequenceTokens
     ) -> TransformerEncoderLayerState:
         with self.routing.routed_processing_context():

@@ -41,8 +41,11 @@ EXPECTED_EXPORTS = (
     "Axons",
     "AxonsConfig",
     "DirectInputGradientConfig",
+    "FixedRoundsExitConfig",
     "IndependentFeedbackConfig",
     "InputReconstructionConfig",
+    "LocalLearningBatch",
+    "LocalSequenceLearningConfig",
     "Neuron",
     "NeuronCluster",
     "NeuronClusterConfig",
@@ -63,14 +66,18 @@ EXPECTED_EXPORTS = (
     "TerminalRangeOptions",
     "TerminalRoutingTreeConfig",
     "TerminalRoutingTreeDepthOptions",
+    "WeightedReadinessVoteConfig",
 )
 
 EXPECTED_OWNERS = {
     "Axons": "emperor.neuron._axons.core",
     "AxonsConfig": "emperor.neuron._config",
     "DirectInputGradientConfig": "emperor.neuron._feedback.config",
+    "FixedRoundsExitConfig": "emperor.neuron._exit",
     "IndependentFeedbackConfig": "emperor.neuron._feedback.config",
     "InputReconstructionConfig": "emperor.neuron._feedback.config",
+    "LocalLearningBatch": "emperor.neuron._learning.batch",
+    "LocalSequenceLearningConfig": "emperor.neuron._config",
     "Neuron": "emperor.neuron._neuron.core",
     "NeuronCluster": "emperor.neuron._cluster.model",
     "NeuronClusterConfig": "emperor.neuron._config",
@@ -91,6 +98,7 @@ EXPECTED_OWNERS = {
     "TerminalRangeOptions": "emperor.neuron._options",
     "TerminalRoutingTreeConfig": "emperor.neuron._config",
     "TerminalRoutingTreeDepthOptions": "emperor.neuron._options",
+    "WeightedReadinessVoteConfig": "emperor.neuron._exit",
 }
 
 PRIVATE_MODULES = (
@@ -183,6 +191,7 @@ CLUSTER_CONFIG_FIELDS = (
     "sequence_preserve_positions",
     "routing_balance_loss_weight",
     "growth_local_maturity_flag",
+    "learning_config",
 )
 TRACE_STEP_FIELDS = (
     "probabilities",
@@ -192,6 +201,7 @@ TRACE_STEP_FIELDS = (
     "chosen_branch_indices",
     "halt_mask",
     "active_mask",
+    "exit_branch_indices",
 )
 TRACE_FIELDS = (
     "input_shape",
@@ -204,6 +214,8 @@ TRACE_FIELDS = (
     "entry_halt_mask",
     "entry_active_mask",
     "steps",
+    "exit_coordinates",
+    "exit_rounds",
 )
 
 NEURON_TOPOLOGY = (
