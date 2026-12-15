@@ -3,8 +3,14 @@ from types import ModuleType
 from typing import Any, TypeVar, cast, get_type_hints
 
 from emperor.config import ConfigBase
+from emperor.halting import (
+    HaltingConfig,
+    HaltingHiddenStateModeOptions,
+    StickBreakingConfig,
+)
 from emperor.layers import (
     HierarchicalReasoningModelRecurrentConfig,
+    LastLayerBiasOptions,
     LayerNormPositionOptions,
     NormalizationOptions,
     RecurrentCompositionConfig,
@@ -12,7 +18,11 @@ from emperor.layers import (
     ResidualConfig,
     TinyRecursiveModelRecurrentConfig,
 )
+from emperor.linears import LinearLayerConfig
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
+from models._attention_settings import strict_float_validation
+from models._halting import build_weighted_halting
+from models._projection_model import projection_stack_config
 from models._residual_stack import build_residual_config
 
 _Block = TypeVar("_Block", bound=ConfigBase)
@@ -114,11 +124,52 @@ class ParametricRecurrentOptions(RecurrentResidualOptions):
         LayerNormPositionOptions.BEFORE
     )
     recurrent_normalization: NormalizationOptions = NormalizationOptions.RMS_NORM
+    recurrent_stack_halting_flag: bool = False
+    recurrent_halting_option: type[HaltingConfig] = StickBreakingConfig
+    recurrent_halting_threshold: float = 0.999
+
+    def _halting_config(self, stack: ConfigBase) -> HaltingConfig | None:
+        if not self.recurrent_stack_halting_flag:
+            if (
+                self.recurrent_halting_option is not StickBreakingConfig
+                or self.recurrent_halting_threshold != 0.999
+            ):
+                raise ValueError(
+                    "Set recurrent_stack_halting_flag to select a recurrent halting policy."
+                )
+            return None
+        strict_float_validation(__package__).halting_threshold(
+            "recurrent_halting_threshold", self.recurrent_halting_threshold
+        )
+        width = getattr(stack, "output_dim", None)
+        if not self.recurrent_flag or type(width) is not int:
+            raise ValueError(
+                "Recurrent halting requires a recurrent stack with a known output width."
+            )
+        gate = projection_stack_config(
+            LinearLayerConfig(bias_flag=True), hidden_dim=width, num_layers=1
+        )
+        return build_weighted_halting(
+            self.recurrent_halting_option,
+            threshold=self.recurrent_halting_threshold,
+            min_steps=1,
+            ponder_cost_weight=0.0,
+            dropout_probability=0.0,
+            hidden_state_mode=HaltingHiddenStateModeOptions.RAW,
+            halting_gate_config=replace(
+                gate,
+                input_dim=width,
+                output_dim=2,
+                last_layer_bias_option=LastLayerBiasOptions.DISABLED,
+            ),
+        )
 
     def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
+        halting = self._halting_config(stack)
         if self.recurrent_flag:
             configured = RecurrentLayerConfig(
                 block_config=stack,
+                halting_config=halting,
                 max_steps=self.recurrent_max_steps,
                 initial_iterations=self.recurrent_initial_iterations,
                 iteration_increment=self.recurrent_iteration_increment,

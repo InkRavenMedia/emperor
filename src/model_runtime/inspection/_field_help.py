@@ -1,6 +1,21 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "CLUSTER_HALTING_OPTION": (
+        "Choose weighted halting. Adaptive computation time uses one gate output and zero ponder cost."
+    ),
+    "CLUSTER_HALTING_MODEL_OPTION": (
+        "Use an ordinary linear projection or adaptive linear projection with separate input and output generators."
+    ),
+    "CLUSTER_HALTING_MODEL_CONFIG": (
+        "Provide a custom linear, layer or layer stack template. Leave the projection selector empty to use this template."
+    ),
+    "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH": (
+        "Positive hidden width for adaptive gate weight generators."
+    ),
+    "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH": (
+        "Positive number of layers in each adaptive gate weight generator."
+    ),
     "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": (
         "Sets the projection as JSON, for example AdaptiveLinearLayerConfig "
         "with input-dependent weights and biases. Individual stack fields "

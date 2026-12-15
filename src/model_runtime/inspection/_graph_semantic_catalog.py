@@ -390,6 +390,14 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Configures adaptive computation halting thresholds, dropout, hidden-state mode, and gate network.",
         ),
         _semantic_type_policy(
+            "emperor.halting._variants.adaptive_computation_time.AdaptiveComputationTime",
+            "Accumulates additive gate mass and assigns the remainder to the selected answer.",
+        ),
+        _semantic_type_policy(
+            "emperor.halting._config.AdaptiveComputationTimeConfig",
+            "Builds adaptive computation time with one scalar gate and zero ponder cost.",
+        ),
+        _semantic_type_policy(
             "emperor.halting._variants.soft.SoftHalting",
             "Accumulates weighted recurrent states until the halting threshold is met.",
         ),

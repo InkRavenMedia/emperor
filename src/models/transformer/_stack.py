@@ -17,6 +17,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.memory import GatedResidualDynamicMemoryConfig, MemoryPositionOptions
+from models._halting import build_weighted_halting
 from models._recurrent_block import RecurrentSchedule, build_recurrent_block
 from models._residual_stack import (
     ResidualStackSettings,
@@ -120,7 +121,8 @@ def build_halting(
     halting_gate_config = linear_stack(
         hidden_dim=model_dim, activation=activation, output_dim=2
     )
-    return option(
+    return build_weighted_halting(
+        option,
         threshold=threshold,
         min_steps=1,
         ponder_cost_weight=1.0,

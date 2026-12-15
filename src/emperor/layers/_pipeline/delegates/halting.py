@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+import torch
 
 from emperor.layers._pipeline.delegates.validation import LayerHaltingDelegateValidator
 from emperor.layers._state import (
@@ -11,7 +13,12 @@ from emperor.nn import Module
 if TYPE_CHECKING:
     from torch import Tensor
 
-    from emperor.halting import HaltingInterface, HaltingStateBase
+    from emperor.halting import (
+        AdaptiveComputationTime,
+        AdaptiveComputationTimeState,
+        HaltingInterface,
+        HaltingStateBase,
+    )
     from emperor.layers._config import LayerConfig
 
 
@@ -57,13 +64,35 @@ class LayerHaltingDelegate(Module):
             return False
         return bool(halting_state.halt_mask.all().item())
 
+    def update_answer(
+        self, previous: HaltingStateBase | None, output: LayerState, final_step: bool
+    ) -> tuple[HaltingStateBase, Tensor]:
+        model = self.model
+        assert model is not None
+        if getattr(model, "supports_forced_remainder", False):
+            padding = getattr(
+                output,
+                "key_padding_mask",
+                getattr(output, "target_key_padding_mask", None),
+            )
+            valid = None
+            if padding is not None:
+                valid = ~padding if padding.dtype == torch.bool else ~padding.isneginf()
+            return cast("AdaptiveComputationTime", model).update_halting_state(
+                cast("AdaptiveComputationTimeState | None", previous),
+                output.hidden,
+                final_step=final_step,
+                valid=valid,
+            )
+        return model.update_halting_state(previous, output.hidden)
+
     def apply_halting(self, state: LayerState) -> LayerState:
         model = self.model
         if model is None:
             return state
 
-        halting_state, halting_output = model.update_halting_state(
-            state.halting_state, state.hidden
+        halting_state, halting_output = self.update_answer(
+            state.halting_state, state, self.is_terminal
         )
         state.halting_state = halting_state
         if self.is_terminal or self.all_items_halted(halting_state):

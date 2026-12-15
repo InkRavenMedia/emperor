@@ -845,6 +845,7 @@ DECODER_FEED_FORWARD_NUM_LAYERS: Annotated[int, _transformer] = FF_NUM_LAYERS
 _controller = Section(("Controller Options",))
 STACK_GATE_FLAG: Annotated[bool, _controller] = False
 STACK_HALTING_FLAG: Annotated[bool, _controller] = False
+HALTING_OPTION: Annotated[type[HaltingConfig], _controller] = StickBreakingConfig
 HALTING_THRESHOLD: Annotated[float | None, _controller] = None
 MEMORY_FLAG: Annotated[bool, _controller] = False
 
@@ -878,6 +879,9 @@ RECURRENT_STACK_GATE_FLAG: Annotated[bool, _recurrent_gate] = False
 
 _recurrent_halting = _recurrent_layer.child("Recurrent Halting Options")
 RECURRENT_STACK_HALTING_FLAG: Annotated[bool, _recurrent_halting] = False
+RECURRENT_HALTING_OPTION: Annotated[type[HaltingConfig], _recurrent_halting] = (
+    StickBreakingConfig
+)
 RECURRENT_HALTING_THRESHOLD: Annotated[float | None, _recurrent_halting] = None
 
 _residual = _controller.child("Residual Options")

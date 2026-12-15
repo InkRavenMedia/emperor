@@ -21,6 +21,7 @@ class RecurrentState(ABC):
     transition_index: int
     halting_state: HaltingStateBase | None = None
     all_items_halted: bool = False
+    transition_limit: int | None = None
     residual_state: ResidualState | None = None
 
     @property

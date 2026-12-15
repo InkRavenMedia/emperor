@@ -212,9 +212,20 @@ def _override_entries(
         scoped_normalization = config_field.nullable and normalize_key(
             config_field.key
         ).endswith("_weight_normalization_option")
+        explicit_act = (
+            config_field.key
+            in {"CLUSTER_HALTING_PONDER_COST_WEIGHT", "CLUSTER_HALTING_OUTPUT_DIM"}
+            and canonical.get("CLUSTER_HALTING_OPTION")
+            == "AdaptiveComputationTimeConfig"
+        ) or (
+            config_field.key == "RECURRENT_PONDER_COST_WEIGHT"
+            and canonical.get("RECURRENT_HALTING_OPTION")
+            == "AdaptiveComputationTimeConfig"
+        )
         if (
             normalized == _default_value_for_field(config_field)
             and not scoped_normalization
+            and not explicit_act
         ):
             continue
         value = "" if config_field.nullable and normalized == "null" else normalized
@@ -231,12 +242,14 @@ def _canonical_override_values(
     for raw_key, raw_value in overrides.items():
         field = fields_by_key.get(normalize_key(str(raw_key)))
         if field is None:
-            if RuntimeDefaultsSpec.is_feedback_key(raw_key):
+            if RuntimeDefaultsSpec.requires_unique_override(raw_key):
                 raise ConfigSnapshotFailure(
                     f"Invalid config snapshot overrides: unknown field '{raw_key}'."
                 )
             continue
-        if field.key in canonical and RuntimeDefaultsSpec.is_feedback_key(field.key):
+        if field.key in canonical and RuntimeDefaultsSpec.requires_unique_override(
+            field.key
+        ):
             raise ConfigSnapshotFailure(
                 f"Invalid config snapshot overrides: duplicate field '{field.key}'."
             )

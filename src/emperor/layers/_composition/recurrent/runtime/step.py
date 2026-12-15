@@ -129,7 +129,10 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         observe_transition: bool,
     ) -> tuple[HaltingStateBase | None, Tensor]:
         halting_state, output_hidden = self.__maybe_update_halting(
-            recurrent_state.halting_state, output_state.hidden, update_enabled
+            recurrent_state.halting_state,
+            output_state,
+            update_enabled,
+            recurrent_state.transition_limit == recurrent_state.transition_index + 1,
         )
         if observe_transition:
             aligned_previous_hidden = output_state.align_recurrent_hidden(
@@ -142,13 +145,17 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
     def __maybe_update_halting(
         self,
         halting_state: HaltingStateBase | None,
-        hidden: Tensor,
+        output: LayerState,
         update_enabled: bool,
+        final_step: bool,
     ) -> tuple[HaltingStateBase | None, Tensor]:
+        hidden = output.hidden
         model = self.pipeline.halting.model
         if model is None or not update_enabled:
             return halting_state, hidden
-        halting_state, output_hidden = model.update_halting_state(halting_state, hidden)
+        halting_state, output_hidden = self.pipeline.halting.update_answer(
+            halting_state, output, final_step
+        )
         self.VALIDATOR.validate_halting_output(output_hidden, hidden)
         return halting_state, output_hidden
 

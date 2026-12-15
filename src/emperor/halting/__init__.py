@@ -2,6 +2,7 @@
 
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import (
+    AdaptiveComputationTimeConfig,
     HaltingConfig,
     HaltingHiddenStateModeOptions,
     SoftHaltingConfig,
@@ -12,6 +13,10 @@ from emperor.halting._monitoring.callback import HaltingMonitorCallback
 from emperor.halting._monitoring.tracking import (
     HaltingUsageTracker,
     HaltingUsageTrackerManager,
+)
+from emperor.halting._variants.adaptive_computation_time import (
+    AdaptiveComputationTime,
+    AdaptiveComputationTimeState,
 )
 from emperor.halting._variants.soft import SoftHalting, SoftHaltingState
 from emperor.halting._variants.stick_breaking import (
@@ -34,4 +39,7 @@ __all__ = (
     "HaltingMonitorCallback",
     "HaltingUsageTracker",
     "HaltingUsageTrackerManager",
+    "AdaptiveComputationTimeConfig",
+    "AdaptiveComputationTime",
+    "AdaptiveComputationTimeState",
 )
