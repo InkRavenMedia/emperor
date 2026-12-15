@@ -8,7 +8,7 @@ from model_runtime.inspection import (
     ConfigurationSchema,
     InspectionRequest,
 )
-from model_runtime.packages import normalize_key
+from model_runtime.packages import RuntimeDefaultsSpec, normalize_key
 
 from emperor_workbench.config_snapshots._errors import ConfigSnapshotFailure
 from emperor_workbench.failures import FailureKind
@@ -231,7 +231,15 @@ def _canonical_override_values(
     for raw_key, raw_value in overrides.items():
         field = fields_by_key.get(normalize_key(str(raw_key)))
         if field is None:
+            if RuntimeDefaultsSpec.is_feedback_key(raw_key):
+                raise ConfigSnapshotFailure(
+                    f"Invalid config snapshot overrides: unknown field '{raw_key}'."
+                )
             continue
+        if field.key in canonical and RuntimeDefaultsSpec.is_feedback_key(field.key):
+            raise ConfigSnapshotFailure(
+                f"Invalid config snapshot overrides: duplicate field '{field.key}'."
+            )
         normalized = _normalize_value_for_field(field, raw_value)
         canonical[field.key] = (
             "" if field.nullable and normalized == "null" else normalized

@@ -80,6 +80,19 @@ def parse_search_set(
     ]
 
 
+class _SingleOverride(argparse.Action):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "may only be supplied once")
+        setattr(namespace, self.dest, values)
+
+
 def add_config_override_arguments(
     parser: argparse.ArgumentParser,
     package: ModelPackage,
@@ -89,13 +102,15 @@ def add_config_override_arguments(
     if not isinstance(package, ModelPackage):
         raise TypeError("CLI overrides require a selected ModelPackage.")
     dest_to_key: dict[str, str] = {}
-    for key in package.runtime_defaults_spec.supported_keys:
+    defaults = package.runtime_defaults_spec
+    for key in defaults.supported_keys:
         dest = f"override_{key.lower()}"
         is_decay_control = key.endswith(
             ("_DECAY_OPTION", "_DECAY_RATE", "_DECAY_WARMUP_BATCHES")
         )
         parser.add_argument(
             _config_key_to_flag(key),
+            action=_SingleOverride if defaults.is_feedback_key(key) else "store",
             dest=dest,
             default=None,
             metavar="VALUE",
@@ -146,6 +161,8 @@ def extract_config_overrides(
     search_overrides: dict[str, list[Any]] = {}
     for raw_search_set in getattr(args, "search_set", []) or []:
         key, values = parse_search_set(package, raw_search_set)
+        if key in search_overrides and runtime_defaults.is_feedback_key(key):
+            raise ValueError(f"Duplicate search axis '{key}'.")
         search_overrides[key] = values
 
     duplicates = set(overrides) & set(search_overrides)

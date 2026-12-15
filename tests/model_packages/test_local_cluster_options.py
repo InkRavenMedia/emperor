@@ -111,6 +111,51 @@ def test_feedback_selector_does_not_accept_boolean_overrides():
         package.build_configuration(config_overrides={"feedback_option": False})
 
 
+def test_feedback_selector_cannot_be_supplied_twice():
+    spec = model_package("vit/linear").runtime_defaults_spec
+    settings = {
+        "FEEDBACK_OPTION": NeuronFeedbackOptions.ALL,
+        "feedback_option": NeuronFeedbackOptions.DISABLED,
+    }
+    for load in (
+        spec.parse_overrides,
+        spec.serialize_overrides,
+        spec.validate_typed_overrides,
+    ):
+        with pytest.raises(RuntimeDefaultsError, match="FEEDBACK_OPTION"):
+            load(settings)
+
+
+def test_cli_rejects_repeated_feedback_choices_and_search_axes():
+    package = model_package("vit/linear")
+    parser = ArgumentParser()
+    keys = add_config_override_arguments(parser, package)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--feedback-option", "ALL", "--feedback-option", "MEMORY"])
+    args = parser.parse_args(
+        [
+            "--search-set",
+            "FEEDBACK_OPTION=ALL",
+            "--search-set",
+            "feedback_option=MEMORY",
+        ]
+    )
+    with pytest.raises(ValueError, match="feedback_option"):
+        extract_config_overrides(args, package, keys)
+
+
+@pytest.mark.parametrize("key", ["linears/linear", "gpt/linear"])
+def test_unknown_feedback_controls_are_rejected_even_for_historical_settings(key):
+    spec = model_package(key).runtime_defaults_spec
+    for load in (spec.parse_overrides, spec.serialize_overrides):
+        assert load({"unrelated_control": False}, ignore_unknown=True) == {}
+        with pytest.raises(RuntimeDefaultsError, match="local-learning"):
+            load({"local-learning-unsupported-flag": False}, ignore_unknown=True)
+        if key == "gpt/linear":
+            with pytest.raises(RuntimeDefaultsError, match="feedback_option"):
+                load({"feedback_option": "ALL"}, ignore_unknown=True)
+
+
 @pytest.mark.parametrize(
     "package", discover_model_packages(), ids=lambda package: package.catalog_key
 )
