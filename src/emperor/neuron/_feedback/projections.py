@@ -78,13 +78,12 @@ class FeedbackProjections(nn.Module):
         return FeedbackProjection(config, width) if config is not None else None
 
     def project_response(
-        self, hidden: Tensor, valid: Tensor
+        self, hidden: Tensor, rows: FeedbackRows
     ) -> tuple[LayerState | None, LayerState | None, Tensor | None]:
         if self.reconstruction is None and self.synthetic is None:
             return None, None, None
-        rows = FeedbackRows(valid)
         if not rows.positions.numel():
-            empty = LayerState(hidden.masked_fill(~valid[..., None], 0))
+            empty = LayerState(hidden.masked_fill(~rows.valid[..., None], 0))
             return (
                 empty if self.reconstruction is not None else None,
                 empty if self.synthetic is not None else None,

@@ -339,4 +339,4 @@ class BertPretrainingExperiment(ClusterExperiment):
         return mlm_logits, nsp_logits, auxiliary_loss, resolved_auxiliary_loss
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=self.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.learning_rate)

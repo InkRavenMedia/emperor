@@ -23,6 +23,11 @@ class NeuronFeedbackOptions(BaseOptions):
         return self in (self.SYNTHETIC, self.ALL)
 
 
+class NeuronUpdateOptions(BaseOptions):
+    BATCH = 0
+    PER_VISIT = 1
+
+
 class NeuronSequenceRoutingOptions(Enum):
     SEQUENTIAL = "sequential"
     LEARNED = "learned"

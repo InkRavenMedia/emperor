@@ -334,8 +334,22 @@ class ModelPackage:
     ) -> None:
         """Check the package's input representation before admitting a Run."""
         validate = self.presets.dataset_validator
+        defaults = self.runtime_defaults_spec
+        local = any(map(defaults.is_feedback_key, overrides))
+        if validate is None and not local:
+            return
+        parsed = defaults.parse_overrides(overrides)
+        if local:
+            self.bind_runtime_defaults(
+                {
+                    key: value
+                    for key, value in parsed.items()
+                    if defaults.is_feedback_key(key)
+                    or key.startswith("cluster_")
+                    or key == "sequence_expansion_flag"
+                }
+            )
         if validate is not None:
-            parsed = self.runtime_defaults_spec.parse_overrides(overrides)
             validate(self.resolve_preset(preset_name), dataset, parsed)
 
     def build_experiment(

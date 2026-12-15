@@ -145,7 +145,7 @@ class ClassifierExperiment(ClusterExperiment):
         return logits, resolved_auxiliary_loss
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=self.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.learning_rate)
 
     def optimizer_health_metrics(self, optimizer) -> dict[str, Tensor]:
         totals = self._optimizer_health_totals(optimizer)

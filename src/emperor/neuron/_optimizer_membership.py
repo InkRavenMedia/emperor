@@ -11,6 +11,7 @@ from torch import nn
 from torch.optim import Optimizer
 
 from emperor.neuron._optimizer_state import OptimizerStateSchema
+from emperor.neuron._update import VisitOptimizer
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -125,6 +126,11 @@ class OptimizerMembershipChange:
         self.clusters = clusters
         self.optimizers = optimizers
         self.registered_ids = registered_ids
+        self.private_ids = VisitOptimizer.private_ids(module)
+        if self.private_ids.intersection(self.__parameter_locations()):
+            raise RuntimeError(
+                "The outer optimizer contains private Neuron parameters."
+            )
         self.parameters_by_name = dict(module.named_parameters(remove_duplicate=False))
         self.names_by_id: dict[int, str] = {}
         for name, parameter in self.parameters_by_name.items():
@@ -232,7 +238,11 @@ class OptimizerMembershipChange:
         }
         for name, parameter in self.parameters_by_name.items():
             old_id = self.previous.ids_by_name.get(name)
-            if old_id is None or old_id not in previous_ids:
+            if (
+                old_id is None
+                or old_id not in previous_ids
+                or id(parameter) in self.private_ids
+            ):
                 continue
             if id(parameter) in self.live_ids and id(parameter) not in locations:
                 candidates.setdefault(id(parameter), set()).add(old_id)
@@ -326,7 +336,7 @@ class OptimizerMembershipChange:
                 parameters_by_role.setdefault(role, []).append(parameter)
 
         for name, parameter in named_parameters:
-            if id(parameter) in locations:
+            if id(parameter) in locations or id(parameter) in self.private_ids:
                 continue
             role = self.__neuron_role(name)
             if role is None:
@@ -405,7 +415,9 @@ class OptimizerMembershipChange:
             missing_count = sum(
                 1
                 for parameter in parameters
-                if parameter.requires_grad and id(parameter) not in locations
+                if parameter.requires_grad
+                and id(parameter) not in locations
+                and id(parameter) not in self.private_ids
             )
             if missing_count:
                 warnings.warn(

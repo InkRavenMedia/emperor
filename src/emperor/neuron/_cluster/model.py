@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import ItemsView, ValuesView
+from collections.abc import Generator, ItemsView, ValuesView
+from contextlib import contextmanager
 from itertools import product
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -20,7 +21,9 @@ from emperor.neuron._cluster.runtime_policy import NeuronRuntimePolicy
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._config import NeuronClusterConfig, TerminalConfig
+from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._neuron.core import Neuron
+from emperor.neuron._options import NeuronUpdateOptions
 from emperor.neuron._trace import NeuronClusterTrace
 from emperor.nn import Module
 from emperor.sampler import SamplerModel
@@ -369,30 +372,51 @@ class NeuronCluster(Module):
                 "have no such branch."
             )
         self.__validate_input(input)
-        context = self.__forward_context()
-        baseline = (
-            self.__plasticity.counters.capture_growth_counter_baseline()
-            if self.training
-            else None
-        )
-        if isinstance(input, Tensor):
-            output, loss, tensor_trace = self.__route_tensor(
-                input, return_trace, context
+        with self.__training_scope() as training:
+            context = self.__forward_context()
+            baseline = (
+                self.__plasticity.counters.capture_growth_counter_baseline()
+                if training
+                else None
             )
-            if self.training and (self.cfg.learning_config is None or input.numel()):
+            if isinstance(input, Tensor):
+                output, loss, tensor_trace = self.__route_tensor(
+                    input, return_trace, context
+                )
+                if training and (self.cfg.learning_config is None or input.numel()):
+                    self.__finish_training_forward(baseline, context)
+                if return_trace:
+                    assert tensor_trace is not None
+                    return output, loss, tensor_trace
+                return output, loss
+
+            routing = SequenceRouting(self, self.__routing, self.__topology)
+            result, steps = routing.run(input, return_trace, context)
+            if training and (self.cfg.learning_config is None or input.hidden.size(0)):
                 self.__finish_training_forward(baseline, context)
             if return_trace:
-                assert tensor_trace is not None
-                return output, loss, tensor_trace
-            return output, loss
+                return result, routing.trace(input.hidden.shape, steps)
+            return result
 
-        routing = SequenceRouting(self, self.__routing, self.__topology)
-        result, steps = routing.run(input, return_trace, context)
-        if self.training and (self.cfg.learning_config is None or input.hidden.size(0)):
-            self.__finish_training_forward(baseline, context)
-        if return_trace:
-            return result, routing.trace(input.hidden.shape, steps)
-        return result
+    @contextmanager
+    def __training_scope(self) -> Generator[bool, None, None]:
+        learning = self.cfg.learning_config
+        if learning is None or learning.update_option is NeuronUpdateOptions.BATCH:
+            yield self.training
+            return
+        if self.training and torch.is_grad_enabled() and LocalLearningBatch.is_active():
+            yield True
+            return
+
+        from emperor.layers import RecurrentRuntimeStateGuard
+        from emperor.nn import ForwardSchedule
+
+        with ForwardSchedule.freeze():
+            if self.training:
+                with RecurrentRuntimeStateGuard().isolate_reference_forward(self):
+                    yield False
+            else:
+                yield False
 
     def __validate_input(self, input: object) -> None:
         if isinstance(input, Tensor):

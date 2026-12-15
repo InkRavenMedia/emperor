@@ -217,7 +217,7 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
         return self._step(batch, "test")
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=self.cfg.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.cfg.learning_rate)
 
     def on_save_checkpoint(self, checkpoint: dict) -> None:
         checkpoint["emperor_pretraining_task"] = "masked-image-pretraining"

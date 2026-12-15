@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from emperor.layers import LayerState
 from emperor.neuron._trace import NeuronClusterTraceStep
@@ -13,16 +13,15 @@ from .sequence_tokens import SequenceTokens
 from .sequence_visits import SequenceBranch
 
 if TYPE_CHECKING:
-    from torch import nn
-
     from emperor.neuron._learning import LocalLearningPass
     from emperor.neuron._neuron.core import Neuron
 
     from .sequence_visits import SequenceVisits
 
 
-class MemoryGates:
-    def __init__(self) -> None:
+class SenderGates:
+    def __init__(self, *, revisits_only: bool) -> None:
+        self.revisits_only = revisits_only
         self._visited: set[tuple[str, int]] = set()
         self._senders: list[tuple[list[int], Tensor, Tensor]] = []
 
@@ -38,12 +37,69 @@ class MemoryGates:
             for name, selections in groups.items()
             for sample, _ in selections
         }
-        revisits = {row for _, row in self._visited.intersection(receivers)}
-        self._visited.update(receivers)
+        eligible = receivers
+        if self.revisits_only:
+            eligible = self._visited.intersection(receivers)
+            self._visited.update(receivers)
+        credited = {row for _, row in eligible}
         for samples, rows, gates in self._senders:
-            if not revisits.isdisjoint(samples):
+            if not credited.isdisjoint(samples):
                 probabilities[rows] = gates.to(probabilities.dtype)
         self._senders.clear()
+
+
+class ReceiverVersion(nn.Module):
+    def __init__(self, neuron: Neuron) -> None:
+        super().__init__()
+        self.neuron = neuron
+
+    def evaluate(
+        self,
+        visits: SequenceVisits,
+        incoming: SequenceTokens,
+        history: list[SequenceTokens],
+        rows: Tensor,
+    ) -> tuple[SequenceTokens, Tensor | None]:
+        # CloneBackward sends exit derivatives to the live leaves. Saved values
+        # belong to this visit even after the optimizer mutates those leaves.
+        version = {
+            name: parameter.clone() if self.neuron.training else parameter.detach()
+            for name, parameter in self.named_parameters()
+            if parameter.requires_grad
+            and name.startswith(("neuron.nucleus.", "neuron.sequence_compressor."))
+        }
+        return torch.func.functional_call(
+            self, version, (visits, incoming, history, rows)
+        )
+
+    def forward(
+        self,
+        visits: SequenceVisits,
+        incoming: SequenceTokens,
+        history: list[SequenceTokens],
+        rows: Tensor,
+    ) -> tuple[SequenceTokens, Tensor | None]:
+        return self.process(visits, self.neuron, incoming, history, rows)
+
+    @staticmethod
+    def process(
+        visits: SequenceVisits,
+        neuron: Neuron,
+        incoming: SequenceTokens,
+        history: list[SequenceTokens],
+        rows: Tensor,
+    ) -> tuple[SequenceTokens, Tensor | None]:
+        if visits.owner.sequence_routing_mode is None:
+            signal = incoming.hidden.squeeze(1)
+            output = visits.routing.process_neuron(neuron, signal, visits.context)
+            if output.shape != signal.shape:
+                raise ValueError("Local routing requires unchanged signal dimensions.")
+            return replace(incoming, hidden=output.unsqueeze(1)), None
+        result = visits.process_neuron(neuron, incoming)
+        if result.sequence_expansions or result.hidden.shape != incoming.hidden.shape:
+            raise ValueError("Local routing requires unchanged token positions.")
+        result = SequenceTokens.read_history(neuron, result, history, rows)
+        return SequenceTokens.from_state(result, preserve_positions=True), result.loss
 
 
 @dataclass(frozen=True)
@@ -74,7 +130,7 @@ class LocalRound:
         probabilities: Tensor,
         coordinates: Tensor,
         history: list[SequenceTokens],
-        gates: MemoryGates | None = None,
+        gates: SenderGates | None = None,
     ) -> LocalRound:
         groups, valid, escapes = visits.routing.group_valid_process_calls(
             coordinates, active
@@ -82,7 +138,13 @@ class LocalRound:
         if number == 1 and not valid.any(dim=1).all():
             raise ValueError("Local routing requires a real entry receiver per sample.")
         if gates is not None:
-            gates.connect(groups, probabilities)
+            sendable = {
+                name: selections
+                for name, selections in groups.items()
+                if visits.owner.cluster[name].training
+                or not learning.versioned(visits.owner.cluster[name])
+            }
+            gates.connect(sendable, probabilities)
         weights = probabilities.detach()
         relay = (weights * escapes).sum(1)
         mixture = replace(tokens, hidden=tokens.hidden.detach() * relay[:, None, None])
@@ -94,15 +156,16 @@ class LocalRound:
             edge = incoming.hidden * probabilities[rows, slots, None, None]
             with learning.visit(neuron, rows, edge, ~incoming.padding) as local_input:
                 local = replace(incoming, hidden=local_input)
-                output, loss = cls.__process_receiver(
-                    visits, neuron, local, history, rows
-                )
+                if learning.versioned(neuron):
+                    output, loss = ReceiverVersion(neuron).evaluate(
+                        visits, local, history, rows
+                    )
+                else:
+                    output, loss = ReceiverVersion.process(
+                        visits, neuron, local, history, rows
+                    )
             relative_error = None
-            if (
-                neuron.readiness is not None
-                and neuron.training
-                and torch.is_grad_enabled()
-            ):
+            if neuron.readiness is not None and learning.collecting(neuron):
                 relative_error = learning.reconstruction_error()
             current.branches.append(
                 LocalBranch(rows, slots, output, neuron.readiness, relative_error)
@@ -112,26 +175,6 @@ class LocalRound:
             visits.routing.record_routed_training_call(neuron)
             visits.context.called_neuron_names.add(name)
         return current
-
-    @staticmethod
-    def __process_receiver(
-        visits: SequenceVisits,
-        neuron: Neuron,
-        incoming: SequenceTokens,
-        history: list[SequenceTokens],
-        rows: Tensor,
-    ) -> tuple[SequenceTokens, Tensor | None]:
-        if visits.owner.sequence_routing_mode is None:
-            signal = incoming.hidden.squeeze(1)
-            output = visits.routing.process_neuron(neuron, signal, visits.context)
-            if output.shape != signal.shape:
-                raise ValueError("Local routing requires unchanged signal dimensions.")
-            return replace(incoming, hidden=output.unsqueeze(1)), None
-        result = visits.process_neuron(neuron, incoming)
-        if result.sequence_expansions or result.hidden.shape != incoming.hidden.shape:
-            raise ValueError("Local routing requires unchanged token positions.")
-        result = SequenceTokens.read_history(neuron, result, history, rows)
-        return SequenceTokens.from_state(result, preserve_positions=True), result.loss
 
     def trace(
         self, winner: Tensor, selected: Tensor, halted: Tensor, active: Tensor

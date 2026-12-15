@@ -237,7 +237,7 @@ class TranslationExperiment(ClusterExperiment):
 
     def configure_optimizers(self):
         optimizer = torch.optim.Adam(
-            self.parameters(),
+            self._outer_parameters(),
             lr=self.learning_rate,
             betas=(0.9, 0.98),
             eps=1e-9,

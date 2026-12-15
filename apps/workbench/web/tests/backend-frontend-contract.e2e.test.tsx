@@ -39,6 +39,7 @@ import {
   fetchTrainingRunPlan,
 } from "@/lib/api/training-jobs";
 import { groupConfigFieldsBySectionPath, type OverrideValues } from "@/lib/config";
+import { nodeBadges } from "@/lib/graph/format/badges";
 import { buildTrainingCommand } from "@/lib/training-command";
 import {
   matplotlibConfigDirectory,
@@ -410,6 +411,13 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       overrides = { ...cluster };
       form.rerender(localLearningSection());
       expect(screen.getByRole("button", selector)).toHaveTextContent("DISABLED");
+      const updateSelector = { name: "Neuron update" };
+      expect(screen.queryByRole("button", updateSelector)).toBeNull();
+      function selectUpdate(name: string) {
+        fireEvent.click(screen.getByRole("button", updateSelector));
+        fireEvent.click(screen.getByRole("option", { name }));
+        form.rerender(localLearningSection());
+      }
       function selectFeedback(name: string) {
         fireEvent.click(screen.getByRole("button", selector));
         expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
@@ -419,6 +427,16 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
         form.rerender(localLearningSection());
       }
       selectFeedback("ALL");
+      expect(screen.getByRole("button", updateSelector)).toHaveTextContent("Default (BATCH)");
+      expect(screen.queryByText(/^learning rate$/i)).toBeNull();
+      selectUpdate("PER_VISIT");
+      expect(screen.getByText(/^learning rate$/i)).toBeInTheDocument();
+      edit("LOCAL_LEARNING_WEIGHT_DECAY", "0");
+      selectUpdate("BATCH");
+      expect(overrides).not.toHaveProperty("LOCAL_LEARNING_WEIGHT_DECAY");
+      expect(screen.queryByText(/^learning rate$/i)).toBeNull();
+      selectUpdate("PER_VISIT");
+      edit("LOCAL_LEARNING_WEIGHT_DECAY", "0");
       edit("LOCAL_LEARNING_READINESS_FLAG", "true");
       edit("LOCAL_LEARNING_READINESS_THRESHOLD", "0.8");
       edit("LOCAL_LEARNING_SYNTHETIC_RETURN_WEIGHT", "0.2");
@@ -438,26 +456,41 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       expect(overrides).toEqual({
         ...cluster,
         FEEDBACK_OPTION: "MEMORY",
+        UPDATE_OPTION: "PER_VISIT",
+        LOCAL_LEARNING_WEIGHT_DECAY: "0",
         LOCAL_LEARNING_SHARED_FLAG: "false",
         LOCAL_LEARNING_MEMORY_WEIGHT: "0.4",
       });
       const command = buildTrainingCommand({ ...identity, sections, overrides });
       expect(command).toContain("--feedback-option MEMORY");
+      expect(command).toContain("--update-option PER_VISIT");
+      expect(command).toContain("--local-learning-weight-decay 0");
       expect(command).not.toMatch(/readiness|synthetic/);
       const inspected = await inspectModel({ ...identity, overrides, dataset: "Mnist" });
       expect(inspected.nodes.some((node) => node.typeName === "NeuronFeedback")).toBe(true);
+      const neuronCluster = inspected.nodes.find((node) => node.typeName === "NeuronCluster");
+      expect(nodeBadges(neuronCluster?.details ?? {})).toContainEqual(["update", "PER_VISIT"]);
       const saved = await createConfigSnapshot(
         { ...identity, overrides, name: "Memory only" },
         createMutationRequestOptions(),
       );
       expect(saved.overrides).toEqual(overrides);
       selectFeedback("DISABLED");
+      expect(screen.queryByRole("button", updateSelector)).toBeNull();
       expect(overrides).toEqual(cluster);
       expect(buildTrainingCommand({ ...identity, sections, overrides }))
         .not.toMatch(/--feedback-option|--local-learning/);
       expect(screen.queryByText(/^memory weight$/i)).toBeNull();
       const { axes } = await fetchSearchSpace(identity, identity.preset);
       expect(axes.find(({ key }) => key === "FEEDBACK_OPTION")?.label).toBe("Neuron feedback");
+      expect(axes.find(({ key }) => key === "UPDATE_OPTION")?.values).toEqual(["BATCH", "PER_VISIT"]);
+      const updates = await fetchTrainingRunPlan({
+        ...identity,
+        datasets: ["Mnist"],
+        overrides: { ...cluster, FEEDBACK_OPTION: "MEMORY" },
+        search: { mode: "grid", values: { UPDATE_OPTION: ["BATCH", "PER_VISIT"] } },
+      });
+      expect(updates.runs.map((run) => run.overrides.UPDATE_OPTION)).toEqual(["BATCH", "PER_VISIT"]);
       const plan = await fetchTrainingRunPlan({
         ...identity,
         datasets: ["Mnist"],
@@ -473,6 +506,8 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       overrides = runtimeDefaultsEditor.replace(fields, reopened?.overrides);
       form.rerender(localLearningSection());
       expect(screen.getByRole("button", selector)).toHaveTextContent("MEMORY");
+      expect(screen.getByRole("button", updateSelector)).toHaveTextContent("PER_VISIT");
+      expect(overrides.LOCAL_LEARNING_WEIGHT_DECAY).toBe("0");
       fireEvent.click(screen.getByTitle("Reset Neuron feedback"));
       expect(overrides).toEqual(cluster);
     }, 60_000);

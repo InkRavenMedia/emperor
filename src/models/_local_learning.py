@@ -21,8 +21,10 @@ from emperor.neuron import (
     NeuronFeedbackConfig,
     NeuronFeedbackOptions,
     NeuronSequenceRoutingOptions,
+    NeuronUpdateOptions,
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
+    VisitOptimizerConfig,
     WeightedReadinessVoteConfig,
 )
 from model_runtime.packages.configuration_metadata import Section
@@ -52,6 +54,8 @@ class LocalLearningOptions:
     readiness_target_threshold: float = 0.25
     readiness_loss_weight: float = 0.1
     readiness_shared_summary_flag: bool = False
+    update_option: NeuronUpdateOptions = NeuronUpdateOptions.BATCH
+    optimizer_config: VisitOptimizerConfig | None = None
 
     @classmethod
     def declare(
@@ -62,6 +66,9 @@ class LocalLearningOptions:
         annotations["FEEDBACK_OPTION"] = Annotated[NeuronFeedbackOptions, section]
         axes = namespace.setdefault("_EXPLICIT_SEARCH_AXES", {})
         axes["FEEDBACK_OPTION"] = tuple(NeuronFeedbackOptions)
+        namespace["UPDATE_OPTION"] = None
+        annotations["UPDATE_OPTION"] = Annotated[NeuronUpdateOptions | None, section]
+        axes["UPDATE_OPTION"] = tuple(NeuronUpdateOptions)
         constructors = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
         applicability = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
         applicability["FEEDBACK_OPTION"] = {"CLUSTER_FLAG": (True,)}
@@ -69,8 +76,16 @@ class LocalLearningOptions:
             applicability["FEEDBACK_OPTION"]["CLUSTER_ROUTING_MODE"] = (
                 NeuronSequenceRoutingOptions.LEARNED,
             )
+        applicability["UPDATE_OPTION"] = cls._applicability("update_option")
+        optimizer_types = get_type_hints(VisitOptimizerConfig)
+        for field in fields(VisitOptimizerConfig):
+            key = "LOCAL_LEARNING_" + field.name.upper()
+            namespace[key] = None
+            kind = optimizer_types[field.name]
+            annotations[key] = getitem(cast(Any, Annotated), (kind | None, section))
+            applicability[key] = {"UPDATE_OPTION": (NeuronUpdateOptions.PER_VISIT,)}
         for name, kind in get_type_hints(cls).items():
-            if name == "feedback_option":
+            if name in {"feedback_option", "update_option", "optimizer_config"}:
                 continue
             key = "LOCAL_LEARNING_" + name.upper()
             namespace[key] = None
@@ -116,9 +131,26 @@ class LocalLearningOptions:
         option = values.pop("feedback_option", source.FEEDBACK_OPTION)
         if not isinstance(option, NeuronFeedbackOptions):
             raise TypeError("feedback_option requires a NeuronFeedbackOptions value.")
+        update = values.pop("update_option", source.UPDATE_OPTION)
+        if update is None:
+            update = NeuronUpdateOptions.BATCH
+        elif not isinstance(update, NeuronUpdateOptions):
+            raise TypeError("update_option requires a NeuronUpdateOptions value.")
+        elif option is NeuronFeedbackOptions.DISABLED:
+            raise ValueError(
+                "update_option is unavailable with feedback_option=DISABLED."
+            )
+        optimizer: dict[str, Any] = {}
+        for field in fields(VisitOptimizerConfig):
+            key = "local_learning_" + field.name
+            value = values.pop(key, getattr(source, key.upper()))
+            if value is not None:
+                if update is not NeuronUpdateOptions.PER_VISIT:
+                    raise ValueError(f"{key} requires update_option=PER_VISIT.")
+                optimizer[field.name] = value
         supplied: dict[str, Any] = {}
         for field in fields(cls):
-            if field.name == "feedback_option":
+            if field.name in {"feedback_option", "update_option", "optimizer_config"}:
                 continue
             key = "local_learning_" + field.name
             value = values.pop(key, getattr(source, key.upper()))
@@ -138,7 +170,14 @@ class LocalLearningOptions:
             raise ValueError(
                 "Local learning requires fixed positions without sequence expansion."
             )
-        options = cls(feedback_option=option, **supplied)
+        options = cls(
+            feedback_option=option,
+            update_option=update,
+            optimizer_config=VisitOptimizerConfig(**optimizer)
+            if update is NeuronUpdateOptions.PER_VISIT
+            else None,
+            **supplied,
+        )
         options._validate_selection(set(supplied))
         return options
 
@@ -168,6 +207,8 @@ class LocalLearningOptions:
             )
 
     def _validate_selection(self, supplied: set[str]) -> None:
+        if self.optimizer_config is not None:
+            self.optimizer_config.validate()
         if not self.shared_flag and self.trunk_config is not None:
             raise ValueError("local_learning_trunk_config requires shared feedback.")
         if self.readiness_flag and "fixed_rounds" in supplied:
@@ -309,7 +350,10 @@ class LocalLearningOptions:
             else FixedRoundsExitConfig(rounds=self.fixed_rounds)
         )
         learning = LocalSequenceLearningConfig(
-            feedback=self._feedback(width), exit=exit_policy
+            feedback=self._feedback(width),
+            exit=exit_policy,
+            update_option=self.update_option,
+            optimizer_config=self.optimizer_config,
         )
         learning.validate(width, cluster.max_steps)
         self._validate_grouping(learning.feedback, sequence_length)

@@ -113,6 +113,8 @@ def monitors_response(
 def _config_label(key: str) -> str:
     if key == "FEEDBACK_OPTION":
         return "Neuron feedback"
+    if key == "UPDATE_OPTION":
+        return "Neuron update"
     return key.lower().replace("_", " ")
 
 

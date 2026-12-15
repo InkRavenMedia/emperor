@@ -217,6 +217,8 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             classify = self._use_classifier and not clean_classification
             if self._local_learning and classify:
                 classify = bool(labeled.any())
+                if self._pending_updates is not None and stage == "train":
+                    self._pending_updates.supervised_rows = labeled
             logits, prediction, auxiliary = self(
                 inputs,
                 mask=mask,
@@ -433,7 +435,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
     def configure_optimizers(self):
         if self.cfg.learning_rate is None:
             raise ValueError("The joint image task requires a learning rate.")
-        return torch.optim.Adam(self.parameters(), lr=self.cfg.learning_rate)
+        return torch.optim.Adam(self._outer_parameters(), lr=self.cfg.learning_rate)
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         checkpoint[_CHECKPOINT_IDENTITY] = deepcopy(self._checkpoint_identity)
