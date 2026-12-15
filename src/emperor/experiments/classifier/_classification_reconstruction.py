@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 import torch
 import torch.distributed as dist
@@ -26,6 +26,11 @@ if TYPE_CHECKING:
     from emperor.linears import LinearLayerConfig
     from emperor.patch import PatchConfig
 
+    class _TaskCollectives(Protocol):
+        def all_reduce(self, value: Tensor) -> None: ...
+
+
+_collectives = cast("_TaskCollectives", dist)
 _Batch = tuple[Tensor, Tensor, Tensor]
 _Stage = Literal["train", "validation", "test"]
 _CHECKPOINT_IDENTITY = "emperor_image_classification_reconstruction"
@@ -33,6 +38,10 @@ _CHECKPOINT_TRAIN_TOTALS = "image_classification_reconstruction_training_metrics
 _CHECKPOINT_TRAIN_SOURCE_TOTALS = "image_classification_reconstruction_source_metrics"
 _POOLED_TOTALS_SHAPE = (2, 4)
 _SOURCE_TOTALS_SHAPE = (len(MIXED_IMAGE_LABELED_SOURCE_NAMES), 3)
+
+
+class _ObservationMask(Protocol):
+    def tolist(self) -> list[bool]: ...
 
 
 class _ImageTaskSettings(Protocol):
@@ -270,7 +279,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         self, loss_sums: Tensor, counts: Tensor, *, distributed: bool
     ) -> Tensor:
         if distributed and dist.is_initialized():
-            dist.all_reduce(counts)
+            _collectives.all_reduce(counts)
             # DDP averages gradients. Recover the gradient of each global mean.
             loss_sums = loss_sums * dist.get_world_size()
         classification, reconstruction, auxiliary = loss_sums / counts.clamp_min(1)
@@ -298,8 +307,12 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
     def _combined_totals(totals: Tensor) -> Tensor:
         combined = totals.clone()
         if dist.is_initialized():
-            dist.all_reduce(combined)
+            _collectives.all_reduce(combined)
         return combined
+
+    @staticmethod
+    def _observed(counts: Tensor) -> list[bool]:
+        return cast(_ObservationMask, counts.gt(0)).tolist()
 
     def _epoch_metrics(self, stage: _Stage) -> dict[str, Tensor]:
         totals = self._combined_totals(self._stage_totals(stage))
@@ -312,7 +325,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             + auxiliary,
             f"{stage}/auxiliary_loss": auxiliary,
         }
-        has_class_samples, has_masked_values, _ = counts.gt(0).tolist()
+        has_class_samples, has_masked_values, _ = self._observed(counts)
         if has_class_samples:
             metrics[f"{stage}/class_accuracy"] = totals[0, 3] / counts[0]
             metrics[f"{stage}/class_loss"] = classification
@@ -327,8 +340,8 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         self, prefix: str, totals: Tensor, *, include_example_count: bool = False
     ) -> dict[str, Tensor]:
         totals = self._combined_totals(totals)
-        observed = totals[:, 0].gt(0).tolist()
-        metrics = {}
+        observed = self._observed(totals[:, 0])
+        metrics: dict[str, Tensor] = {}
         for source, row, present in zip(
             MIXED_IMAGE_LABELED_SOURCE_NAMES, totals, observed, strict=True
         ):
@@ -345,7 +358,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
     def _training_loss(self, batch: _Batch, batch_idx: int) -> Tensor:
         return self._step(batch, "train")
 
-    def on_before_optimizer_step(self, optimizer) -> None:
+    def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer) -> None:
         loss_totals = self._training_interval_loss_totals
         step = self.global_step + 1
         interval = getattr(self.trainer, "log_every_n_steps", 0)
@@ -356,8 +369,8 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         self._training_interval_source_totals = None
         sums, counts = self._combined_totals(loss_totals)
         class_count, masked_count = counts
-        has_class_samples, has_masked_values = counts.gt(0).tolist()
-        metrics = {}
+        has_class_samples, has_masked_values = self._observed(counts)
+        metrics: dict[str, Tensor] = {}
         if has_class_samples:
             metrics["train_step/class_loss"] = sums[0] / class_count
             metrics["train_step/class_example_count"] = class_count
