@@ -9,7 +9,7 @@ from emperor.neuron._terminal.connection_topology import TargetCoordinateBuilder
 from emperor.neuron._terminal.routing import RoutingTreeDelegate
 from emperor.neuron._terminal.validation import Validator
 from emperor.nn import Module
-from emperor.sampler import SamplerModel
+from emperor.sampler import RoutingBatch, SamplerModel
 
 RouteObserver = Callable[[Tensor, Tensor, Tensor], None]
 
@@ -100,7 +100,10 @@ class Terminal(Module):
         self, input: Tensor, *, observe_routes: RouteObserver | None = None
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         self.VALIDATOR.validate_forward_input(self, input)
-        probabilities, selected_neurons, auxiliary_loss = self.sample_coordinate_routes(
-            self.sampler, input, self.neuron_connections, observe_routes
-        )
+        with RoutingBatch.collect(self.training):
+            probabilities, selected_neurons, auxiliary_loss = (
+                self.sample_coordinate_routes(
+                    self.sampler, input, self.neuron_connections, observe_routes
+                )
+            )
         return (input, probabilities, selected_neurons, auxiliary_loss)

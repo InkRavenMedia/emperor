@@ -98,6 +98,17 @@ class SamplerUsageTrackerManager:
         usage_tracker = sampler.usage_tracker
         if usage_tracker is None:
             return
+        values, indices, mask, loss = output
+        if sampler.sampler_config.has_routing_policy:
+            if mask is not None:
+                valid = mask[:, 0] != 0
+                values = values[valid]
+                indices = None if indices is None else indices[valid]
+            if indices is None:
+                indices = torch.arange(
+                    sampler.num_experts, device=values.device
+                ).expand(values.size(0), -1)
+            output = values.abs(), indices, mask, loss
         usage_tracker.record_sampler_output(output)
 
     def attach(self, sampler: "SamplerModel") -> SamplerUsageTracker:

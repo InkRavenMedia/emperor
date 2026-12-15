@@ -33,7 +33,7 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
     def validate_sampler(
         cfg: TokenMixtureOfExpertsConfig, *, input_dim: int | None
     ) -> None:
-        from emperor.sampler import RouterConfig, SamplerConfig
+        from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 
         sampler = cfg.sampler_config
         ownership = cfg.routing_initialization_mode
@@ -47,6 +47,8 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
                 "SamplerConfig when 'routing_initialization_mode' is LAYER, "
                 f"received type {type(sampler).__name__}"
             )
+        if isinstance(sampler.router_config, CentroidRouterConfig):
+            raise ValueError("Token experts require nonnegative routing gates.")
         if not isinstance(sampler.router_config, RouterConfig):
             if ownership == RoutingInitializationMode.SHARED:
                 raise TypeError(

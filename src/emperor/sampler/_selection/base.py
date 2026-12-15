@@ -4,7 +4,7 @@ import torch
 from torch import Tensor
 
 from emperor.nn import Module
-from emperor.sampler._config import SamplerConfig
+from emperor.sampler._config import BranchRouterConfig, SamplerConfig
 from emperor.sampler._selection.losses import SamplerAuxiliaryLosses
 from emperor.sampler._selection.validation import SamplerBaseValidator
 
@@ -40,6 +40,14 @@ class SamplerBase(Module):
         self.mutual_information_loss_weight = self.cfg.mutual_information_loss_weight
         self.VALIDATOR.validate(self)
 
+        selection = self.cfg.selection_config
+        self.selection = (
+            None if selection is None else selection.build(self.num_experts)
+        )
+        balance = self.cfg.balancing_config
+        self.balance = (
+            None if balance is None else balance.build(self.num_experts, self.top_k)
+        )
         self.noise_epsilon = 1e-2
         self.auxiliary_loss_model = SamplerAuxiliaryLosses(self.cfg)
         self.register_buffer("default_loss", torch.zeros(()))
@@ -60,6 +68,9 @@ class SamplerBase(Module):
         skip_mask: Tensor | None = None,
     ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
         self.VALIDATOR.validate_forward_inputs(self, router_logit_scores, skip_mask)
+        if self.cfg.has_routing_policy:
+            values, indices = self.__select_policy(router_logit_scores, skip_mask)
+            return self.policy_output(values, indices, skip_mask), router_logit_scores
         masked_full_probabilities, masked_router_logits = (
             self.__compute_masked_probabilities(router_logit_scores, skip_mask)
         )
@@ -89,6 +100,43 @@ class SamplerBase(Module):
             updated_skip_mask,
             auxiliary_loss,
         ), masked_router_logits
+
+    def __select_policy(
+        self, logits: Tensor, mask: Tensor | None
+    ) -> tuple[Tensor, Tensor | None]:
+        if isinstance(self.cfg.router_config, BranchRouterConfig):
+            if self.top_k == self.num_experts:
+                return logits.exp(), None
+            indices = logits.argsort(dim=1, descending=True, stable=True)[
+                :, : self.top_k
+            ]
+            selected = logits.gather(1, indices)
+            return (
+                selected.exp() if self.top_k == 1 else selected.softmax(dim=1)
+            ), indices
+        if self.selection is not None:
+            return self.selection(
+                logits, self.top_k, mask, self.normalize_probabilities_flag
+            )
+        if self.balance is None:
+            raise ValueError("Centroid selection requires the original input rows.")
+        values, indices = self.balance(logits, self.top_k, mask)
+        if self.balance.live_normalization and self.normalize_probabilities_flag:
+            selected = logits if indices is None else logits.gather(1, indices)
+            return torch.nn.functional.logsigmoid(selected).softmax(dim=1), indices
+        return self._normalize_probabilities(values), indices
+
+    def policy_output(
+        self, values: Tensor, indices: Tensor | None, mask: Tensor | None
+    ) -> tuple[Tensor, Tensor | None, Tensor | None, Tensor]:
+        if mask is not None:
+            values = values.masked_fill(mask == 0, 0)
+        if self.top_k == 1:
+            assert indices is not None
+            values, indices = values.squeeze(1), indices.squeeze(1)
+        self.set_auxiliary_loss(self.default_loss)
+        self.set_updated_skip_mask(mask)
+        return values, indices, mask, self.default_loss
 
     def set_updated_skip_mask(self, updated_skip_mask: Tensor | None) -> None:
         self.updated_skip_mask = updated_skip_mask

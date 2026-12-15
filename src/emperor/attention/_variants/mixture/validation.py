@@ -7,7 +7,7 @@ from torch import Tensor
 from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
-from emperor.sampler import RouterConfig, SamplerConfig
+from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
@@ -189,6 +189,10 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
                 f"{type(experts.sampler_config).__name__}."
             )
         sampler = experts.resolve_sampler_config()
+        if isinstance(sampler.router_config, CentroidRouterConfig):
+            raise ValueError("Sparse attention requires nonnegative gates.")
+        if model.causal_attention_mask_flag and sampler.couples_rows:
+            raise ValueError("Causal attention requires independent token routing.")
         cls.validate_sampler(experts, sampler)
         sampler.validate_for_router_input_dim(model.embedding_dim)
         cls.validate_expert_projections(model, experts)
@@ -298,9 +302,11 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         experts = cast(SparseTopKMixtureOfExpertsConfig, config.experts_config)
         if experts.capacity_factor:
             cls.validate_masked_capacity(token_mask)
+        elif experts.sampler_config is not None and experts.sampler_config.couples_rows:
+            cls.validate_masked_capacity(token_mask, coupled=True)
 
     @staticmethod
-    def validate_masked_capacity(mask: Tensor | None) -> None:
+    def validate_masked_capacity(mask: Tensor | None, *, coupled: bool = False) -> None:
         """Check the canonical token mask after any memory columns were split off."""
         if mask is None or mask.size(-1) < 2 or mask.size(-2) != mask.size(-1):
             return
@@ -309,6 +315,8 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         has_visible_tokens = visible.any(dim=(-2, -1))
         has_future_tokens = visible.triu(diagonal=1).any(dim=(-2, -1))
         if (has_visible_tokens & ~has_future_tokens).any():
+            if coupled:
+                raise ValueError("Causal attention requires independent token routing.")
             raise ValueError("An explicit causal mask requires capacity_factor=0.")
 
     @staticmethod

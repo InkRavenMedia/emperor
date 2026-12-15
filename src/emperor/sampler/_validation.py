@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class SamplerModelValidator(ValidatorBase):
-    OPTIONAL_FIELDS = {"router_config"}
+    OPTIONAL_FIELDS = {"router_config", "balancing_config", "selection_config"}
 
     @classmethod
     def validate(cls, model: "SamplerModel") -> None:

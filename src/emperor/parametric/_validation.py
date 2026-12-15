@@ -104,7 +104,12 @@ class ParametricLayerValidator(ValidatorBase):
 
     @staticmethod
     def _validate_router_and_sampler_configs(model: "ParametricLayer") -> None:
-        from emperor.sampler import RouterConfig, SamplerConfig
+        from emperor.sampler import (
+            BranchRouterConfig,
+            CentroidRouterConfig,
+            RouterConfig,
+            SamplerConfig,
+        )
 
         if not isinstance(model.router_config, RouterConfig):
             raise TypeError(
@@ -116,6 +121,11 @@ class ParametricLayerValidator(ValidatorBase):
                 "sampler_config must be a SamplerConfig for ParametricLayer, "
                 f"got {type(model.sampler_config).__name__}."
             )
+        if any(
+            isinstance(router, (BranchRouterConfig, CentroidRouterConfig))
+            for router in (model.router_config, model.sampler_config.router_config)
+        ):
+            raise ValueError("Parametric mixtures require their own parameter router.")
 
     @staticmethod
     def _validate_routing_initialization_mode(model: "ParametricLayer") -> None:

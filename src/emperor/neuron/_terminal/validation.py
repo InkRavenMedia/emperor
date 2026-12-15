@@ -71,6 +71,8 @@ class RoutingTreeDelegateValidator(ValidatorBase):
                 direction_sampler_config,
             ),
         ):
+            if sampler_template.has_routing_policy:
+                raise ValueError("Routing variants require a flat Terminal.")
             if not isinstance(sampler_template.router_config, RouterConfig):
                 raise ValueError(
                     f"{template_name}.router_config must be a RouterConfig for "
