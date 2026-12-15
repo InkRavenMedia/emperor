@@ -24,6 +24,7 @@ import {
   deriveModelPackageSelection,
   datasetsForExperimentTask,
   experimentTaskOptions,
+  stoppingChoicesForTask,
   normalizeExperimentTask,
 } from "@/features/workbench/state/model-package/model-package-selection";
 import { useModelPackageMetadata } from "@/features/workbench/state/model-package/use-model-package-metadata";
@@ -181,7 +182,14 @@ export function useTrainingDraftState({
     activeExperimentTask,
   );
   const monitors = metadata.monitorMetadata.records;
-  const searchAxes = metadata.searchMetadata.axes;
+  const searchAxes = useMemo(
+    () => metadata.searchMetadata.axes.flatMap((axis) => {
+      if (axis.key !== "CLUSTER_STOPPING_OPTION") return [axis];
+      const values = stoppingChoicesForTask(axis.values, activeExperimentTask);
+      return values.length > 0 ? [{ ...axis, values }] : [];
+    }),
+    [metadata.searchMetadata.axes, activeExperimentTask],
+  );
   const selectedMonitors = useMemo(() => {
     const monitorNames = monitors.map((monitor) => monitor.name);
     return uniqueValidValues(requestedMonitors, monitorNames);
@@ -198,6 +206,7 @@ export function useTrainingDraftState({
         datasets,
         presets,
         schemaFields: metadata.runtimeDefaults.fields,
+        experimentTask: activeExperimentTask,
         configSnapshots,
         selectedModelType,
         selectedModel,
@@ -461,12 +470,22 @@ export function useTrainingDraftState({
         datasetGroups,
         nextTask,
       ).map((dataset) => dataset.name);
+      if (activeExperimentTask !== nextTask) {
+        setBulkOverrides((draft) => Object.fromEntries(
+          Object.entries(draft).filter(([key]) => !key.startsWith("CLUSTER_STOPPING_")),
+        ));
+        setSearch((draft) => {
+          const selectedValues = { ...draft.value.selectedValues };
+          delete selectedValues.CLUSTER_STOPPING_OPTION;
+          return { ...draft, value: { ...draft.value, selectedValues } };
+        });
+      }
       setSelectedExperimentTask(nextTask);
       setSelectedDatasets(
         normalizeSelection(selectedDatasets, nextDatasetNames),
       );
     },
-    [datasetGroups, defaultExperimentTask, selectedDatasets],
+    [activeExperimentTask, datasetGroups, defaultExperimentTask, selectedDatasets],
   );
 
   const setDatasetSelection = useCallback(

@@ -5,6 +5,7 @@ import {
 } from "@/features/workbench/state/model-package/model-package-selection";
 import type { ConfigField, Dataset, Preset } from "@/lib/api/models";
 import { configSectionsFields } from "@/lib/config";
+import { runtimeDefaultsEditor } from "@/features/workbench/state/runtime-defaults/runtime-defaults";
 import { type ConfigSnapshot } from "@/lib/config-snapshots";
 
 function field(overrides: Partial<ConfigField> & Pick<ConfigField, "key">): ConfigField {
@@ -58,6 +59,34 @@ function snapshot(overrides: Partial<ConfigSnapshot> & Pick<ConfigSnapshot, "id"
 }
 
 describe("target selection", () => {
+  it("restricts stopping choices to the selected task and clears stale fields", () => {
+    const selector = "CLUSTER_STOPPING_OPTION";
+    const threshold = "CLUSTER_STOPPING_DISTANCE_THRESHOLD";
+    const settings = { [selector]: "CONTINUOUS_STABILITY", [threshold]: "0.01" };
+    function fields(experimentTask: string) {
+      return deriveModelPackageSelection({
+        schemaFields: [
+          field({ key: selector, choices: ["RAVEN", "CONTINUOUS_STABILITY"] }),
+          field({ key: threshold, applicableWhen: [{ key: selector, values: ["CONTINUOUS_STABILITY"] }] }),
+        ],
+        configSnapshots: [],
+        selectedModelType: "linears",
+        selectedModel: "linear",
+        selectedPreset: "baseline",
+        experimentTask,
+      }).configFields;
+    }
+    const masked = fields("masked-image-pretraining");
+    expect(masked.find((entry) => entry.key === selector)?.choices).toEqual(["CONTINUOUS_STABILITY"]);
+    expect(runtimeDefaultsEditor.replace(masked, settings)).toEqual(settings);
+    const classifier = fields("image-classification");
+    expect(classifier.find((entry) => entry.key === selector)?.choices).toEqual(["RAVEN"]);
+    expect(runtimeDefaultsEditor.replace(classifier, settings)).toEqual({});
+    const joint = fields("image-classification-reconstruction");
+    expect(joint.some((entry) => entry.key === selector)).toBe(false);
+    expect(runtimeDefaultsEditor.replace(joint, settings)).toEqual({});
+  });
+
   it("derives target, preset, dataset, and config counts", () => {
     const state = deriveModelPackageSelection({
       datasets: [dataset("Mnist"), dataset("Cifar10")],
