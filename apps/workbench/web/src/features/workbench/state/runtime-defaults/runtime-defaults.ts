@@ -45,14 +45,14 @@ function createApplicabilityEvaluator(
     if (existing !== undefined) {
       return existing;
     }
-    if (visiting.has(token)) {
-      return false;
-    }
     visiting.add(token);
     const applicable = field.applicableWhen.every((condition) => {
       const controller = fieldsByKey.get(configKeyToken(condition.key));
-      if (!controller || !isApplicable(controller)) {
+      if (!controller || visiting.has(configKeyToken(controller.key))) {
         return false;
+      }
+      if (!isApplicable(controller)) {
+        return controller.nullable && condition.values.includes(null);
       }
       const rawValue = controller.locked
         ? controller.lockedValue
