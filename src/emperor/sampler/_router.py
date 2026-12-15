@@ -1,6 +1,7 @@
 from torch import Tensor
 
 from emperor.layers import Layer, LayerState
+from emperor.linears import LinearAbstract
 from emperor.nn import Module
 from emperor.sampler._config import RouterConfig
 from emperor.sampler._validation import RouterModelValidator
@@ -46,6 +47,8 @@ class RouterModel(Module):
         self, input_batch: Tensor, *, input_mask: Tensor | None = None
     ) -> LayerState:
         self.VALIDATOR.validate_forward_inputs(self, input_batch)
+        if isinstance(self.model, LinearAbstract):
+            return LayerState.run_tensor_module(self.model, input_batch)
         router_state = Layer.run_model_from_hidden(
             self.model, input_batch, input_mask=input_mask
         )

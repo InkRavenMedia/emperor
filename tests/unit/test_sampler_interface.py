@@ -4,14 +4,31 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+import torch
+from lightning import LightningModule
+
+from emperor.linears import LinearLayerConfig
 from emperor.sampler import (
+    BranchRouterConfig,
+    CentroidRouterConfig,
+    DecayBalanceConfig,
+    ExactBalanceConfig,
+    GatedBalanceConfig,
+    HistogramBalanceConfig,
+    IntegralBalanceConfig,
+    PriceSelectionConfig,
     RouterConfig,
     SamplerConfig,
     SamplerModel,
+    SamplerMonitorCallback,
+    SignBalanceConfig,
+    SinkhornSelectionConfig,
 )
+from support.sampler import sampler_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +42,17 @@ EXPECTED_EXPORTS = (
     "TokenSamplingResult",
     "SamplerMonitorCallback",
     "SwitchLoss",
+    "PriceSelectionConfig",
+    "SinkhornSelectionConfig",
+    "RoutingBatch",
+    "IntegralBalanceConfig",
+    "GatedBalanceConfig",
+    "DecayBalanceConfig",
+    "HistogramBalanceConfig",
+    "ExactBalanceConfig",
+    "SignBalanceConfig",
+    "BranchRouterConfig",
+    "CentroidRouterConfig",
 )
 
 EXPECTED_OWNERS = {
@@ -37,6 +65,17 @@ EXPECTED_OWNERS = {
     "TokenSamplingResult": "emperor.sampler._token_sampler",
     "SamplerMonitorCallback": "emperor.sampler._monitoring",
     "SwitchLoss": "emperor.sampler._selection.losses",
+    "PriceSelectionConfig": "emperor.sampler._selection.price",
+    "SinkhornSelectionConfig": "emperor.sampler._selection.sinkhorn",
+    "RoutingBatch": "emperor.sampler._balancing.base",
+    "IntegralBalanceConfig": "emperor.sampler._balancing.variants.integral",
+    "GatedBalanceConfig": "emperor.sampler._balancing.variants.gated",
+    "DecayBalanceConfig": "emperor.sampler._balancing.variants.decay",
+    "HistogramBalanceConfig": "emperor.sampler._balancing.variants.histogram",
+    "ExactBalanceConfig": "emperor.sampler._balancing.variants.exact",
+    "SignBalanceConfig": "emperor.sampler._balancing.variants.sign",
+    "BranchRouterConfig": "emperor.sampler._config",
+    "CentroidRouterConfig": "emperor.sampler._config",
 }
 
 ROUTER_FIELDS = (
@@ -60,6 +99,8 @@ SAMPLER_FIELDS = (
     "zero_centred_loss_weight",
     "mutual_information_loss_weight",
     "router_config",
+    "selection_config",
+    "balancing_config",
 )
 
 
@@ -103,6 +144,15 @@ private_modules = (
     "emperor.sampler._token_config",
     "emperor.sampler._token_sampler",
     "emperor.sampler._monitoring",
+    "emperor.sampler._selection.price",
+    "emperor.sampler._selection.sinkhorn",
+    "emperor.sampler._balancing.base",
+    "emperor.sampler._balancing.variants.integral",
+    "emperor.sampler._balancing.variants.gated",
+    "emperor.sampler._balancing.variants.decay",
+    "emperor.sampler._balancing.variants.histogram",
+    "emperor.sampler._balancing.variants.exact",
+    "emperor.sampler._balancing.variants.sign",
 )
 before = {name: name in sys.modules for name in private_modules}
 runtime_before = {
@@ -177,7 +227,120 @@ print(json.dumps({
             )
         )
         self.assertEqual(RouterConfig().registry_owner().__name__, "RouterModel")
+        self.assertEqual(BranchRouterConfig().registry_owner().__name__, "BranchRouter")
+        self.assertEqual(
+            CentroidRouterConfig().registry_owner().__name__, "CentroidRouter"
+        )
         self.assertEqual(SamplerConfig().registry_owner().__name__, "SamplerModel")
+
+    def test_routing_variants_reject_each_auxiliary_penalty_in_preflight(self) -> None:
+        branch = BranchRouterConfig(
+            input_dim=2,
+            num_experts=4,
+            noisy_topk_flag=False,
+            model_config=LinearLayerConfig(bias_flag=False),
+        )
+        variants = (
+            sampler_config(balancing_config=SignBalanceConfig()),
+            sampler_config(balancing_config=IntegralBalanceConfig()),
+            sampler_config(balancing_config=GatedBalanceConfig()),
+            sampler_config(balancing_config=DecayBalanceConfig()),
+            sampler_config(balancing_config=HistogramBalanceConfig()),
+            sampler_config(balancing_config=ExactBalanceConfig()),
+            sampler_config(selection_config=PriceSelectionConfig()),
+            sampler_config(
+                selection_config=SinkhornSelectionConfig(),
+                normalize_probabilities_flag=True,
+            ),
+            sampler_config(router_config=branch, normalize_probabilities_flag=True),
+            sampler_config(
+                router_config=CentroidRouterConfig(
+                    input_dim=2, num_experts=4, noisy_topk_flag=False
+                )
+            ),
+        )
+        for variant in variants:
+            variant.validate_for_router_input_dim()
+            policy = (
+                variant.balancing_config
+                or variant.selection_config
+                or variant.router_config
+            )
+            for penalty in (
+                "coefficient_of_variation_loss_weight",
+                "switch_loss_weight",
+                "zero_centred_loss_weight",
+                "mutual_information_loss_weight",
+            ):
+                with self.subTest(policy=policy, penalty=penalty):
+                    invalid = replace(variant, **{penalty: 0.1})
+                    with self.assertRaises(ValueError):
+                        invalid.validate_for_router_input_dim()
+                    with self.assertRaises(ValueError):
+                        invalid.build()
+
+    def _monitor_sampler(
+        self, sampler: SamplerModel
+    ) -> tuple[SamplerMonitorCallback, LightningModule]:
+        module = LightningModule()
+        module.add_module("sampler", sampler)
+        callback = SamplerMonitorCallback()
+        trainer = Mock()
+        callback.on_fit_start(trainer, module)
+        self.addCleanup(callback.on_fit_end, trainer, module)
+        return callback, module
+
+    def test_masked_selection_and_unpadded_logits_report_the_same_usage(self) -> None:
+        sampler = sampler_config(balancing_config=SignBalanceConfig()).build().eval()
+        self._monitor_sampler(sampler)
+        scores = torch.tensor([[2.0, 1.0, 0.0, -1.0], [-1.0, 0.0, 1.0, 2.0]])
+        mask = torch.tensor([[True], [False]])
+        padded = sampler.sample_probabilities_and_indices(scores, mask)
+        tracker = sampler.usage_tracker
+        assert tracker is not None
+        counts = torch.tensor([1.0, 1.0, 0.0, 0.0])
+        torch.testing.assert_close(tracker.last_expert_usage_counts, counts)
+        torch.testing.assert_close(padded[0][1], torch.zeros(2))
+        unpadded, logits = sampler.sample_with_routing_logits(scores[:1])
+        torch.testing.assert_close(logits, scores[:1])
+        torch.testing.assert_close(unpadded[0], padded[0][:1])
+        torch.testing.assert_close(unpadded[1], padded[1][:1])
+        torch.testing.assert_close(tracker.cumulative_expert_usage_counts, 2 * counts)
+
+    def test_dense_centroid_usage_counts_zero_and_negative_assignments(self) -> None:
+        config = sampler_config(
+            top_k=3,
+            num_experts=3,
+            router_config=CentroidRouterConfig(
+                input_dim=2, num_experts=3, noisy_topk_flag=False
+            ),
+        )
+        sampler = config.build().eval()
+        state = sampler.state_dict()
+        state["router.state.centroids"] = torch.tensor(
+            [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]
+        )
+        sampler.load_state_dict(state, strict=True)
+        callback, module = self._monitor_sampler(sampler)
+        inputs = torch.tensor([[1.0, 0.0], [-1.0, 0.0]])
+        sampler.sample_probabilities_and_indices(
+            inputs, torch.tensor([[True], [False]])
+        )
+        tracker = sampler.usage_tracker
+        assert tracker is not None
+        torch.testing.assert_close(tracker.last_expert_usage_counts, torch.ones(3))
+        torch.testing.assert_close(
+            tracker.last_expert_usage_mass, torch.tensor([1.0, 0.0, 1.0])
+        )
+        with patch.object(module, "log") as log:
+            callback.on_train_batch_end(Mock(), module, {}, inputs, 0)
+        logged = dict(call.args for call in log.call_args_list)
+        self.assertEqual(logged["sampler/batch/max_probability_mass"].item(), 0.5)
+        self.assertEqual(logged["sampler/batch/min_probability_mass"].item(), 0.0)
+        sampler.sample_with_routing_logits(inputs)
+        torch.testing.assert_close(
+            tracker.last_expert_usage_counts, torch.full((3,), 2.0)
+        )
 
 
 if __name__ == "__main__":

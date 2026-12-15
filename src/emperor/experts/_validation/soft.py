@@ -47,8 +47,14 @@ class SoftMoEValidator(ValidatorBase):
     @classmethod
     def validate_scoring_template(cls, cfg: SoftMoERouterConfig) -> None:
         from emperor.layers import LayerConfig, LayerStackConfig
-        from emperor.sampler import RouterConfig
+        from emperor.sampler import (
+            BranchRouterConfig,
+            CentroidRouterConfig,
+            RouterConfig,
+        )
 
+        if isinstance(cfg.router_config, (BranchRouterConfig, CentroidRouterConfig)):
+            raise ValueError("Soft MoE requires its own slot scoring projection.")
         if not isinstance(cfg.router_config, RouterConfig):
             raise TypeError("Soft MoE requires router_config=RouterConfig(...).")
         stack = cfg.router_config.model_config
