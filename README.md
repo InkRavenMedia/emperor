@@ -1,6 +1,6 @@
 # Emperor
 
-**A personal research framework for rapid prototyping of machine learning algorithms in PyTorch.**
+**A modular PyTorch research framework for rapid prototyping and evaluation of machine learning algorithms.**
 
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](mise.toml)
 [![PyTorch 2.12](https://img.shields.io/badge/PyTorch-2.12-EE4C2C?logo=pytorch&logoColor=white)](#environment-setup)
@@ -8,35 +8,41 @@
 
 **Current package version:** `0.1.0`
 
-Emperor investigates how architectural choices affect the performance and
-computational cost of small, adaptive neural networks. Its modular design
-lets researchers vary individual mechanisms, such as attention, memory, or
-expert routing, while keeping the dataset and training procedure fixed.
+Emperor lets you build compact, adaptive neural networks from reusable
+components and compare their architectures under controlled conditions.
+For example, you can change how a network routes inputs to experts while
+keeping the dataset and training procedure fixed.
 
 [About the author](#about-the-author) · [Research mission](#research-mission) ·
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
-[Experiments](#running-experiments) · [Emperor model example](#emperor-model-example) ·
+[Experiments](#running-experiments) ·
+[Growing neuron cluster example](#growing-neuron-cluster-example) ·
 [Workbench](#workbench) · [Results and logs](#results-and-logs)
 
 ## About the author
 
-I develop Emperor as part of my machine learning research. I write about my
-work in AI and web development at [InkRaven](https://inkraven.de/).
+I develop Emperor as part of my [AI research](https://inkraven.de/en/blog/).
+I write about my work in AI and web development at [InkRaven](https://inkraven.de/).
 
 ## Research mission
 
-My long-term goal is to develop neural networks that approach the capabilities
-of frontier AI systems and remain practical to run on a single GPU. As models
-grow, so do their memory and compute requirements. Emperor explores how much
-capability a smaller model can gain through changes in architecture.
+We research how compact neural networks can learn and reason with limited
+computing resources. Our long-term goal is to develop a learning algorithm
+that could enable **synthetic superintelligence on a single GPU**.
 
-I use Emperor to study how a model allocates computation, uses its parameters,
-and adapts to new inputs. The research covers latent-space reasoning, adaptive
-computation, memory, test-time training, mixtures of experts, data-dependent
-parameters, and dynamic neuron clusters. I test these mechanisms individually
-and in combination by comparing each variant with a reference model. The aim
-is to identify which changes improve performance, what resources they require,
-and under which conditions the improvements hold.
+We investigate whether adding independently parameterized networks to a
+growing cluster can improve its ability to reason while keeping the
+dimensionality of its internal representations fixed. In the
+[reference experiment](#growing-neuron-cluster-example), each internal vector
+has 32 features. Each additional network increases the total parameter count
+while leaving the vector width unchanged.
+
+We use Emperor to study iterative reasoning in latent space, data-dependent
+parameters, adaptive computation, and learned routing in dynamic neuron
+clusters. Our research also covers memory, test-time training, and mixtures
+of experts. We compare variants with a reference model to assess how these
+mechanisms, individually and in combination, affect predictive performance,
+memory use, and computational cost.
 
 ## Environment setup
 
@@ -235,18 +241,23 @@ mise run experiment -- \
   --config --num-epochs 1
 ```
 
-## Emperor model example
+<a name="emperor-model-example"></a>
 
-Improving neural network performance often comes at the cost of greater memory and
-computation requirements during training and inference. We introduce Emperor, a growing
-Neuron cluster of compact adaptive reasoning models with data-dependent parameters. We
-investigate how effectively these models can use representations limited to 32 features
-per vector and whether a cluster of them can reach state-of-the-art performance at that
-width.
+## Growing neuron cluster example
 
-The cluster starts with a fixed set of Neurons and adds new ones at vacant neighboring
-positions as growth conditions are met during training, up to the grid’s capacity. Each
-Neuron contains a nucleus that processes the sequence and a terminal router that
+This example uses Emperor to build a cluster of compact adaptive reasoning
+models. Each model, called a *Neuron*, combines iterative reasoning in latent
+space with data-dependent parameters. The cluster learns to route each image
+through a subset of its Neurons.
+
+The experiment asks whether a shared representation with 32 features per
+vector can support two tasks with different demands. Classifying a handwritten
+digit may require little information about stroke width. Reconstructing a
+missing part of the same digit may require preserving that detail.
+
+The cluster starts with nine Neurons. During training, it can add Neurons at vacant
+neighboring positions when the growth criteria are met, up to the grid’s capacity.
+Each Neuron contains a nucleus that processes the sequence and a terminal router that
 generates a probability distribution over nearby Neurons. The router sends the sequence
 to the $k$ Neurons with the highest probabilities, allowing each sequence to take its
 own route and revisit earlier Neurons. On each visit, the Neuron compresses the incoming
@@ -295,15 +306,21 @@ from a single backbone pass over each masked image. Validation measures classifi
 on clean images and reconstruction on deterministically masked images in separate
 passes.
 
-Read [**Emperor: Growing Neuron Cluster of Adaptive Reasoning Models**](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/) for the full methods and evaluation details.
+The working paper [**Growing Neuron Cluster of Adaptive Reasoning Models**](https://inkraven.de/en/blog/emperor-adaptive-latent-space-reasoning/)
+describes the architecture and reports preliminary results. The cluster
+remained at nine Neurons throughout the reported run, so the effect of
+cluster growth on performance remains an open question.
 
 ### Run the example
 
 From the repository root of the current checkout, run `mise run setup --profile cpu`.
 The [paper’s reference revision](https://github.com/InkRavenMedia/emperor/tree/17224c301f0bb2766ff719a62c62b276dcd5ba03)
-contains the code used for the reported run. This example trains the VIT-016-C03 cluster
-architecture from fresh weights with a reconstruction-loss weight of 4.0. The six
-labeled datasets are MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100, SVHN, and ImageNet-32.
+contains the code used for the reported VIT-016-C03 run. That run used a
+reconstruction-loss weight of 1.0. The example below trains the same cluster
+architecture from fresh weights with a reconstruction-loss weight of 4.0.
+
+The six labeled datasets are MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100,
+SVHN, and ImageNet-32.
 Place the ImageNet-32 files `train_data_batch_1` through `train_data_batch_10` and
 `val_data` in `data/imagenet32/` before training.
 
