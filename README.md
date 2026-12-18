@@ -14,6 +14,7 @@ For example, you can change how a network routes inputs to experts while
 keeping the dataset and training procedure fixed.
 
 [About the author](#about-the-author) · [Research mission](#research-mission) ·
+[Support our research](#support-our-research) ·
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
 [Experiments](#running-experiments) ·
 [Growing neuron cluster example](#growing-neuron-cluster-example) ·
@@ -43,6 +44,16 @@ clusters. Our research also covers memory, test-time training, and mixtures
 of experts. We compare variants with a reference model to assess how these
 mechanisms, individually and in combination, affect predictive performance,
 memory use, and computational cost.
+
+## Support our research
+
+Additional GPU time would allow us to compare more architectures under
+controlled conditions and assess how consistently each model performs
+across independent training runs.
+
+We welcome contributions of GPU time, cloud credits, or access to research
+computing infrastructure. To discuss how you can support our experiments,
+contact us at [hello@inkraven.de](mailto:hello@inkraven.de).
 
 ## Environment setup
 
