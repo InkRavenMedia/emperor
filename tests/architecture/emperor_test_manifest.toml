@@ -46,6 +46,7 @@ modules = [
   "src/emperor/nn/_module.py",
   "src/emperor/nn/_forward_schedule.py",
   "src/emperor/nn/_soft_slot_routing.py",
+  "src/emperor/nn/_token_axis.py",
   "src/emperor/nn/_validation.py",
   "src/emperor/nn/_parameters.py",
   "src/emperor/nn/_visualization.py",

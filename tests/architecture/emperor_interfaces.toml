@@ -271,8 +271,8 @@ owners = ["emperor.neuron._axons.core", "emperor.neuron._config", "emperor.neuro
 [[interfaces]]
 module = "emperor.nn"
 kind = "runtime"
-exports = ["Module", "SoftSlotRouting", "ForwardSchedule", "ForwardScheduleCounterOptions"]
-owners = ["emperor.nn._module", "emperor.nn._soft_slot_routing", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule"]
+exports = ["Module", "SoftSlotRouting", "ForwardSchedule", "ForwardScheduleCounterOptions", "TokenAxisModel"]
+owners = ["emperor.nn._module", "emperor.nn._soft_slot_routing", "emperor.nn._forward_schedule", "emperor.nn._forward_schedule", "emperor.nn._token_axis"]
 
 [[interfaces]]
 module = "emperor.parametric"
