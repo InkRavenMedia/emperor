@@ -94,6 +94,18 @@ def test_dense_parameter_estimate_for_explicit_small_dimensions() -> None:
     assert estimate == 4 * (3 + 5) + 3 * 6 * 4**2
 
 
+def test_inactive_mixed_image_output_bank_does_not_inflate_encoder_estimate():
+    package = model_package("linears/linear")
+    assert package is not None
+    estimate = preflight_inspection_configuration(
+        package, {"output_weight_mixture_num_experts": 1}, package.default_preset
+    )
+    larger_bank = preflight_inspection_configuration(
+        package, {"output_weight_mixture_num_experts": 24}, package.default_preset
+    )
+    assert larger_bank == estimate
+
+
 def test_disabled_cluster_does_not_change_parameter_estimate() -> None:
     package = model_package("linears/linear")
     assert package is not None
