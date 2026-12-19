@@ -252,6 +252,14 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Builds a Layer block with optional activation, residuals, normalization, gating, halting, and memory hooks.",
         ),
         _semantic_type_policy(
+            "emperor.compression._variants.soft_slot.SoftSlotCompression",
+            "Pools inputs into slots using learned scores and restores the input shape after processing.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.token_mixer.TokenMixerCompression",
+            "Projects the selected axis into slots and restores the input shape after processing.",
+        ),
+        _semantic_type_policy(
             "emperor.layers._stack.core.LayerStack",
             "Runs an ordered stack of Layer blocks, with shared dimensions and optional shared gate, halting, or memory modules.",
         ),

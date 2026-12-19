@@ -16,12 +16,24 @@ const PREVIEW_ONLY_DETAIL_KEYS = new Set([
   "terminalReach",
 ]);
 
-const CONFIG_SUPPLEMENT_DETAIL_KEYS = new Set(["gateOption", "recurrent"]);
+const CONFIG_SUPPLEMENT_DETAIL_KEYS = new Set([
+  "gateOption",
+  "recurrent",
+  "preservedPositions",
+  "generatedPositions",
+  "generatorGate",
+]);
 
 export function nodeBadges(details: GraphNode["details"]) {
   const badges: Array<[string, unknown]> = [];
   if (typeof details.dims === "string") {
     badges.push(["dims", details.dims]);
+  }
+  if (typeof details.compressionMethod === "string") {
+    badges.push(["compress", details.compressionMethod]);
+  }
+  if (typeof details.restorationOption === "string") {
+    badges.push(["restore", details.restorationOption]);
   }
   if (typeof details.activation === "string" && details.activation !== "DISABLED") {
     badges.push(["act", details.activation]);

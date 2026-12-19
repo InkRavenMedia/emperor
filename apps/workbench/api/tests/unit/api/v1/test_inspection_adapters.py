@@ -369,6 +369,27 @@ class InspectionAdapterEquivalenceTests(unittest.TestCase):
                     self.assertFalse(template.hasFlatControls)
                     self.assertIn("generator_model_config", template.description)
 
+    def test_image_compression_graph_exposes_the_preserved_prefix(self) -> None:
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            self.catalog().select("vit/linear"),
+            preset="baseline",
+            dataset="Mnist",
+            overrides={
+                "IMAGE_PATCH_SIZE": "14",
+                "STACK_COMPRESSION_OPTION": "TOKEN_MIXER",
+                "STACK_COMPRESSION_SLOTS": "2",
+                "STACK_COMPRESSION_RESTORATION_OPTION": "PRESERVE_AND_APPEND",
+            },
+        )
+        nodes = {node.path: node for node in inspection_response(result).nodes}
+        details = nodes["transformer.compressor"].details
+        self.assertEqual(details["restorationOption"], "PRESERVE_AND_APPEND")
+        self.assertEqual(details["preservedPositions"], 2)
+        self.assertEqual(details["generatedPositions"], 3)
+        self.assertFalse(details["generatorGate"])
+        self.assertIn("transformer.compressor.generator_model", nodes)
+        self.assertNotIn("transformer.compressor.decompression_model", nodes)
+
     def test_masked_word_mixer_exposes_flat_controls_and_text_dataset(self) -> None:
         selected = self.catalog().select("mlp_mixer/expert_linear_adaptive")
         response = config_schema_response(selected.configuration("baseline"))

@@ -249,9 +249,39 @@ class _CausalAttentionDetailsAdapter:
             context.details["causalAttention"] = causal
 
 
+@dataclass(frozen=True, slots=True)
+class _CompressionDetailsAdapter:
+    def apply(self, context: _SemanticDetailContext) -> None:
+        module = context.module
+        if not hasattr(module, "max_slots"):
+            return
+        from emperor.compression import Compression, RestorationOptions
+
+        if not isinstance(module, Compression):
+            return
+        context.details.update(
+            compressionMethod=module.option.name,
+            compressionAxis=module.axis.name,
+            restorationOption=module.restoration_option.name,
+            maxSlots=module.max_slots,
+            shareParameters=bool(module.cfg.share_parameters_flag),
+        )
+        length = module.cfg.sequence_length
+        if length is None:
+            return
+        context.details["sequenceLength"] = length
+        if module.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
+            context.details.update(
+                preservedPositions=module.max_slots,
+                generatedPositions=length - module.max_slots,
+                generatorGate=module.generator_gate is not None,
+            )
+
+
 _DETAIL_ADAPTERS: tuple[_SemanticDetailsAdapter, ...] = (
     _ParameterShapeDetailsAdapter(),
     _DimensionDetailsAdapter(),
+    _CompressionDetailsAdapter(),
     _AttributeDetailsAdapter(
         (
             ("embedding_dim", "embeddingDim"),

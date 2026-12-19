@@ -127,7 +127,8 @@ def test_reference_neuron_round_trip(outer, inner):
         )
 
 
-def test_inspection_budgets_both_compression_directions():
+def test_inspection_reports_both_directions_and_their_construction_cost():
+    from model_runtime.inspection.model_graph import inspect_model_graph
     from model_runtime.inspection.preflight import preflight_inspection_configuration
 
     package = model_package("linears/linear")
@@ -146,6 +147,14 @@ def test_inspection_budgets_both_compression_directions():
         package, options, preset, effective_configuration=config
     )
     assert compressed >= plain + 2 * config.hidden_dim * 12
+    graph = inspect_model_graph(package.build_model(config))
+    nodes = {node.path: node for node in graph.nodes}
+    owner = nodes["main_model.compressor"]
+    assert owner.details["compression_method"] == "TOKEN_MIXER"
+    assert owner.details["compression_axis"] == "FEATURE"
+    assert owner.details["max_slots"] == 12
+    assert "main_model.compressor.compression_model" in nodes
+    assert "main_model.compressor.decompression_model" in nodes
 
 
 def _cluster_model(**overrides):
