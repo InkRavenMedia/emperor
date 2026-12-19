@@ -67,19 +67,27 @@ class InspectionShapeTraceTests(unittest.TestCase):
         model_forward = next(
             method
             for method in trace.methods
-            if method.parent_id is None and method.qualified_name == "Model.forward"
+            if method.parent_id is None
+            and method.qualified_name == "ThreeStageClassifier.forward"
         )
         self.assertEqual(model_forward.module_path, "model")
-        self.assertEqual(model_forward.source_path, "models/linears/linear/model.py")
+        self.assertEqual(model_forward.source_path, "models/_classifier_stages.py")
+        features_forward = next(
+            method
+            for method in trace.methods
+            if method.qualified_name == "ThreeStageFeatures.forward"
+        )
+        self.assertEqual(features_forward.source_path, "models/_classifier_stages.py")
         self.assertEqual(model_forward.inputs[0].shape, (1, 1, 28, 28))
         model_variables = {
             (tensor.name, tensor.shape)
-            for variable in model_forward.variables
+            for method in (model_forward, features_forward)
+            for variable in method.variables
             for tensor in variable.tensors
         }
-        self.assertIn(("X", (1, 784)), model_variables)
+        self.assertIn(("inputs", (1, 784)), model_variables)
         self.assertIn(("main_state.hidden", (1, 32)), model_variables)
-        self.assertIn(("logits", (1, 10)), model_variables)
+        self.assertIn(("output_state.hidden", (1, 10)), model_variables)
 
         layer_pipeline = next(
             method
