@@ -8,12 +8,13 @@ from typing import cast
 import torch
 from torch import Tensor, nn
 
-from emperor._validation import AdaptiveGroupingTraversal, RecurrentSlotLayout
+from emperor._validation import (
+    AdaptiveGroupingTraversal,
+    RecurrentSequenceLayout,
+    RecurrentSlotLayout,
+)
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.config import RecurrentCompressionConfig
-from emperor.layers._composition.recurrent.runtime.sequence_layout import (
-    RecurrentSequenceLayout,
-)
 from emperor.layers._state import LayerState
 from emperor.linears import LinearLayerConfig
 from emperor.nn import ForwardSchedule, Module, SoftSlotRouting

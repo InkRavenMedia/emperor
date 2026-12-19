@@ -4,9 +4,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
-from emperor.layers._composition.recurrent.runtime.sequence_layout import (
-    RecurrentSequenceLayout,
-)
+from emperor._validation import RecurrentSequenceLayout
 from emperor.layers._composition.recurrent.validation import (
     InnerThinkingRecurrentValidator,
 )
