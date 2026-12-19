@@ -6,6 +6,7 @@ from typing import Final
 
 import models.mlp_mixer.linear_adaptive.config as config
 from model_runtime.packages.runtime_values import validate_runtime_default_values
+from models._cluster_config import pop_optional_cluster_options
 from models._recurrent_compression import (
     bind_sequence_options,
     compression_from_config,
@@ -40,14 +41,14 @@ def runtime_from_config(config_module: ModuleType = config) -> RuntimeOptions:
         **{
             field.name: getattr(config_module, field.name.upper())
             for field in fields(RuntimeOptions)
-            if field.name != "recurrent_compression_config"
+            if field.name not in ("recurrent_compression_config", "cluster_options")
         },
     )
 
 
 @bind_sequence_options(config)
 def runtime_from_flat(
-    flat_kwargs: dict | None = None,
+    flat_kwargs: dict[str, object] | None = None,
     config_module: ModuleType = config,
 ) -> RuntimeOptions:
     values = validate_runtime_default_values(
@@ -55,8 +56,11 @@ def runtime_from_flat(
         package=_PACKAGE,
         config_module=config_module,
     )
+    cluster = pop_optional_cluster_options(values, config_module)
     runtime_updates = _runtime_updates(values)
-    return replace(runtime_from_config(config_module), **runtime_updates)
+    return replace(
+        runtime_from_config(config_module), cluster_options=cluster, **runtime_updates
+    )
 
 
 DEFAULT_RUNTIME: Final[RuntimeOptions] = runtime_from_flat()

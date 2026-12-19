@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from emperor.config import ModelConfig
-from models import _sequence_expansion
 from models._model_config import sequence_model_config
+from models.mlp_mixer._encoder import configure_encoder
 
 from ._building import encoder_config, output_config, patch_config, sequence_length
 from .experiment_config import ExperimentConfig
@@ -19,7 +19,7 @@ class MlpMixerExpertLinearAdaptiveConfigBuilder:
         return self._runtime
 
     @runtime.setter
-    def runtime(self, runtime: RuntimeOptions) -> None:
+    def runtime(self, runtime: object) -> None:
         if not isinstance(runtime, RuntimeOptions):
             raise TypeError("runtime must be a RuntimeOptions value")
         length = sequence_length(runtime)
@@ -40,11 +40,12 @@ class MlpMixerExpertLinearAdaptiveConfigBuilder:
         else:
             patch_embedding_config = patch_config(runtime)
             encoder_stack_config = encoder_config(runtime, self.sequence_length)
-            expanded_encoder_config = (
-                _sequence_expansion.with_expansion_attention_capacity(
-                    self.runtime.configure_stack(encoder_stack_config),
-                    self.sequence_length,
-                )
+            expanded_encoder_config = configure_encoder(
+                runtime.configure_stack(encoder_stack_config),
+                self.hidden_dim,
+                runtime.cluster_options,
+                sequence_length=self.sequence_length,
+                fixed_image=True,
             )
             output_layer_config = output_config(runtime)
             experiment_config = ExperimentConfig(

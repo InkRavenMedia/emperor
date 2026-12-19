@@ -15,7 +15,6 @@ _IDENTITY = ModelIdentity("mlp_mixer", "linear")
 class _ModelPackageAdapter(ModelPackageAdapter):
     package_name = __name__
     identity = _IDENTITY
-    cluster_stage = "encoder_config"
 
 
 MODEL_PACKAGE = ModelPackage(
