@@ -140,6 +140,31 @@ describe("detailText", () => {
 });
 
 describe("nodeDetailEntries", () => {
+  it("shows effective restoration and appended position counts beside the template", () => {
+    const details = {
+      compressionMethod: "SOFT_SLOT",
+      restorationOption: "PRESERVE_AND_APPEND",
+      preservedPositions: 12,
+      generatedPositions: 20,
+      generatorGate: false,
+    };
+    expect(
+      nodeDetailEntries(details, {
+        typeName: "CompressionConfig",
+        fields: [{ key: "max_slots", value: 12 }],
+      }),
+    ).toEqual([
+      { key: "max_slots", value: 12, source: "config" },
+      { key: "preservedPositions", value: 12, source: "details" },
+      { key: "generatedPositions", value: 20, source: "details" },
+      { key: "generatorGate", value: false, source: "details" },
+    ]);
+    expect(nodeBadges(details)).toEqual([
+      ["compress", "SOFT_SLOT"],
+      ["restore", "PRESERVE_AND_APPEND"],
+    ]);
+  });
+
   it("prefers config fields over raw preview metadata", () => {
     expect(
       nodeDetailEntries(

@@ -117,6 +117,39 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
         self.assertEqual(saved.overrides["STACK_COMPRESSION_OPTION"], "TOKEN_MIXER")
         self.assertEqual(saved.overrides["LAYER_COMPRESSION_OPTION"], "SOFT_SLOT")
 
+    def test_append_snapshot_reopens_with_its_custom_generator_and_gate(self) -> None:
+        template = {
+            "type": "CompressionConfig",
+            "max_slots": 2,
+            "generator_model_config": {"type": "LinearLayerConfig", "bias_flag": False},
+        }
+        snapshot = self.service.create_snapshot(
+            model="vit/linear",
+            preset="baseline",
+            name="Generate the remaining image positions",
+            overrides={
+                "STACK_COMPRESSION_CONFIG": json.dumps(template),
+                "STACK_COMPRESSION_RESTORATION_OPTION": "PRESERVE_AND_APPEND",
+                "STACK_COMPRESSION_GENERATOR_GATE_FLAG": "true",
+            },
+        )
+        (reopened,) = self.service.list_snapshots(snapshot.model)
+        settings = self.service.canonical_overrides(reopened)
+        self.assertEqual(json.loads(settings["STACK_COMPRESSION_CONFIG"]), template)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=settings, dataset="Mnist"
+        )
+        nodes = {node.path: node for node in result.nodes}
+        details = nodes["transformer.compressor"].details
+        self.assertEqual(details["compression_method"], "SOFT_SLOT")
+        self.assertEqual(details["restoration_option"], "PRESERVE_AND_APPEND")
+        self.assertTrue(details["generator_gate"])
+        generator = nodes["transformer.compressor.generator_model"]
+        # The MNIST preset has 49 patches and one class position.
+        self.assertEqual(generator.details["weight_shape"], "2 x 48")
+        self.assertNotIn("bias_shape", generator.details)
+
     def test_create_rejects_adaptive_flag_without_matching_option(self) -> None:
         with self.assertRaisesRegex(
             ConfigSnapshotFailure,
