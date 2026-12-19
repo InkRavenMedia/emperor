@@ -1,13 +1,17 @@
 """Mask, layout and causal prefix handling for recurrent token transitions."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
-import torch
-from torch import Tensor, nn
+from emperor._validation.layout import RecurrentSlotLayout
 
-from emperor._validation import RecurrentSlotLayout
-from emperor.layers._state import LayerState
+if TYPE_CHECKING:
+    from torch import Tensor, nn
+
+    from emperor.layers import LayerState
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,8 @@ class RecurrentSequenceLayout:
         blocked = self.__blocked(mask)
         if not blocked.any():
             return implicit_causal
+        import torch
+
         causal = torch.ones_like(blocked, dtype=torch.bool).triu(1)
         if not torch.equal(blocked, causal):
             raise ValueError(
@@ -85,6 +91,8 @@ class RecurrentSequenceLayout:
         self, transition: Callable[[LayerState], LayerState]
     ) -> LayerState:
         state = self.state
+        import torch
+
         endpoints: list[Tensor] = []
         loss = state.loss
         padding = self.token_padding_mask()
@@ -97,7 +105,7 @@ class RecurrentSequenceLayout:
             else:
                 result = transition(self.__prefix_state(end))
                 endpoint = result.hidden[..., -1:, :]
-                loss = LayerState.sum_losses(loss, result.loss)
+                loss = state.sum_losses(loss, result.loss)
             if endpoint_padding is not None:
                 endpoint = endpoint.masked_fill(endpoint_padding, 0)
             endpoints.append(endpoint)
@@ -105,6 +113,8 @@ class RecurrentSequenceLayout:
 
     def __prefix_state(self, end: int) -> LayerState:
         """Take a batch-first target prefix. The source side of cross-attention stays intact."""
+        import torch
+
         state = self.state
         updates = {"hidden": state.hidden[..., :end, :], "loss": None}
         # A padded endpoint excludes its entire example from this prefix transition.
@@ -134,6 +144,8 @@ class RecurrentSequenceLayout:
 
     @staticmethod
     def __blocked(mask: Tensor) -> Tensor:
+        import torch
+
         if mask.dtype == torch.bool:
             return mask
         if mask.is_floating_point() and ((mask == 0) | mask.isneginf()).all():
