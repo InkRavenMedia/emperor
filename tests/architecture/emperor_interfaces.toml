@@ -43,6 +43,7 @@ retired_modules = [
   "emperor.layers.execution",
   "emperor.layers._recurrent",
   "emperor.layers._composition.recurrent.utilities",
+  "emperor.layers._composition.recurrent.runtime.sequence_layout",
   "emperor.layers._stack_delegates",
   "emperor.layers._mirrored",
   "emperor.layers._validation.gate",
