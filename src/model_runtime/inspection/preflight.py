@@ -6,6 +6,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
 from emperor.config import ConfigBase, ModelConfig
+from model_runtime.inspection._compression_estimate import CompressionEstimate
 from model_runtime.inspection.errors import InspectionError
 from model_runtime.inspection.runtime_defaults import (
     RuntimeDefaultsSpec,
@@ -232,6 +233,9 @@ class _InspectionPreflight:
             + self._recurrent_gate_estimate(multiplier),
         )
         estimate += self._feedback_estimate(multiplier)
+        estimate += CompressionEstimate(
+            self._limits, self._configured_adaptive_head_estimate, _nested_config_sizes
+        ).total(self._configuration, multiplier)
         maximum, maximum_source = self._maximum_parameter_estimate()
         if estimate > maximum:
             raise InspectionError(
