@@ -224,23 +224,21 @@ def _package_distributions() -> Mapping[str, tuple[str, ...]]:
 
 
 def _trace_module_names(model: nn.Module) -> frozenset[str]:
-    registered_module_names = {type(module).__module__ for module in model.modules()}
-    model_package_name = (type(model).__module__ or "").partition(".")[0]
-    runtime_package_name = (__package__ or "").partition(".")[0]
+    # A registered subclass can inherit forward from a shared component.
+    model_package = type(model).__module__.partition(".")[0]
+    packages = _FIRST_PARTY_PACKAGE_NAMES | {model_package}
     distributions = _package_distributions()
     owned_distributions = {
-        *distributions.get(model_package_name, ()),
-        *distributions.get(runtime_package_name, ()),
+        *distributions.get(model_package, ()),
+        *distributions.get((__package__ or "").partition(".")[0], ()),
     }
     return frozenset(
-        module_name
-        for module_name in registered_module_names
-        if module_name.partition(".")[0] in _FIRST_PARTY_PACKAGE_NAMES
-        or module_name.partition(".")[0] == model_package_name
-        or bool(
-            owned_distributions
-            & set(distributions.get(module_name.partition(".")[0], ()))
-        )
+        owner.__module__
+        for module in model.modules()
+        for owner in type(module).__mro__
+        if owner is type(module) or "forward" in vars(owner)
+        if (root := owner.__module__.partition(".")[0]) in packages
+        or not owned_distributions.isdisjoint(distributions.get(root, ()))
     )
 
 

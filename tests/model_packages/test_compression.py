@@ -282,6 +282,27 @@ def test_advanced_template_round_trip_and_disabled_selectors():
     assert compressor.decompression_model.bias_params is not None
 
 
+def test_inspection_traces_shared_compression_forward_with_physical_width():
+    from model_runtime.inspection import InspectionRequest, inspect_model_shapes
+
+    _, trace = inspect_model_shapes(
+        model_package("linears/linear"),
+        InspectionRequest(
+            preset="baseline",
+            overrides={
+                "stack_compression_slots": 8,
+                "stack_compression_option": "TOKEN_MIXER",
+            },
+        ),
+        detail="variables",
+    )
+    methods = [m for m in trace.methods if m.module_path == "main_model.compressor"]
+    assert any(m.qualified_name == "Compression.forward" for m in methods)
+    assert any(
+        t.shape == (1, 8) for m in methods for v in m.variables for t in v.tensors
+    )
+
+
 @pytest.mark.parametrize("name", ["vit/linear", "mlp_mixer/linear"])
 def test_explicit_compression_lengths_are_checked_in_execution_order(name):
     from emperor.compression import CompressionConfig, CompressionOptions
