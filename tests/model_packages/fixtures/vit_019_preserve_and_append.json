@@ -1,0 +1,7 @@
+{
+  "cluster_nucleus_compression_option": "SOFT_SLOT",
+  "cluster_nucleus_compression_restoration_option": "DECOMPRESS",
+  "recurrent_compression_option": "SOFT_SLOT",
+  "recurrent_compression_restoration_option": "PRESERVE_AND_APPEND",
+  "recurrent_compression_generator_gate_flag": true
+}

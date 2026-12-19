@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass, replace
 from types import ModuleType
-from typing import Any, cast
+from typing import Any
 
+from emperor.compression import CompressionAxisOptions, CompressionOptions
 from emperor.config import ConfigBase
 from emperor.layers import (
     RecurrentCompositionConfig,
@@ -12,6 +13,15 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
 from models._adaptive_config_types import adaptive_config_types
+from models._compression import (
+    bind_sequence_lengths,
+    compressed_length,
+    declare_restoration_options,
+    resolve_compression,
+    restoration_updates,
+    stack_compression_updates,
+)
+from models._image_patches import ImagePatchStages
 from models._recurrent_variants import (
     RecurrentResidualOptions,
     RecurrentVariantOptions,
@@ -22,17 +32,17 @@ from models._runtime_binding import bind_runtime_options
 
 
 @dataclass(frozen=True, kw_only=True)
-class CompressionOptions:
+class RecurrentCompressionOptions:
     recurrent_compression_config: RecurrentCompressionConfig | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
-class SequenceRecurrentOptions(CompressionOptions, RecurrentVariantOptions):
+class SequenceRecurrentOptions(RecurrentCompressionOptions, RecurrentVariantOptions):
     pass
 
 
 @dataclass(frozen=True, kw_only=True)
-class SequenceResidualOptions(CompressionOptions, RecurrentResidualOptions):
+class SequenceResidualOptions(RecurrentCompressionOptions, RecurrentResidualOptions):
     pass
 
 
@@ -58,6 +68,8 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
     fields = {
         "RECURRENT_COMPRESSION_CONFIG": RecurrentCompressionConfig,
         "RECURRENT_COMPRESSION_SLOTS": int,
+        "RECURRENT_COMPRESSION_OPTION": CompressionOptions,
+        "RECURRENT_COMPRESSION_SHARE_PARAMETERS_FLAG": bool,
         "RECURRENT_COMPRESSION_SCORER_CONFIG": LinearLayerConfig,
     }
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
@@ -68,6 +80,7 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
     for key in ("RECURRENT_COMPRESSION_CONFIG", "RECURRENT_COMPRESSION_SCORER_CONFIG"):
         object_types[key] = adaptive_config_types()
+    declare_restoration_options(namespace, "RECURRENT_COMPRESSION", "RECURRENT_FLAG")
 
 
 def declare_sequence_options(
@@ -83,50 +96,42 @@ def compression_from_config(source: ModuleType) -> RecurrentCompressionConfig | 
 
 
 def _compression_from_values(
-    values: dict[str, Any], source: ModuleType, base: CompressionOptions | None
+    values: dict[str, Any], source: ModuleType, base: RecurrentCompressionOptions | None
 ) -> RecurrentCompressionConfig | None:
     compression = values.pop(
         "recurrent_compression_config",
         getattr(base, "recurrent_compression_config", None)
         or getattr(source, "RECURRENT_COMPRESSION_CONFIG", None),
     )
-    if compression is not None and not isinstance(
-        compression, RecurrentCompressionConfig
-    ):
-        raise TypeError(
-            "recurrent_compression_config must be a RecurrentCompressionConfig."
-        )
     slots = values.pop(
-        "recurrent_compression_slots",
-        getattr(source, "RECURRENT_COMPRESSION_SLOTS", None),
+        "recurrent_compression_slots", source.RECURRENT_COMPRESSION_SLOTS
     )
-    scorer = values.pop(
-        "recurrent_compression_scorer_config",
-        getattr(source, "RECURRENT_COMPRESSION_SCORER_CONFIG", None),
+    if slots is not None and isinstance(compression, RecurrentCompressionConfig):
+        # A recurrent slot override has always taken precedence over its template.
+        compression = replace(compression, max_slots=slots)
+    return resolve_compression(
+        RecurrentCompressionConfig,
+        "recurrent_compression",
+        compression,
+        slots,
+        values.pop("recurrent_compression_option", source.RECURRENT_COMPRESSION_OPTION),
+        scorer=values.pop(
+            "recurrent_compression_scorer_config",
+            source.RECURRENT_COMPRESSION_SCORER_CONFIG,
+        ),
+        share=values.pop(
+            "recurrent_compression_share_parameters_flag",
+            source.RECURRENT_COMPRESSION_SHARE_PARAMETERS_FLAG,
+        ),
+        axis=CompressionAxisOptions.SEQUENCE,
+        **restoration_updates(values, source, "recurrent_compression"),
     )
-    if slots is not None or scorer is not None:
-        compression = compression or RecurrentCompressionConfig()
-        compression = replace(
-            compression,
-            max_slots=compression.max_slots if slots is None else slots,
-            scorer_config=compression.scorer_config if scorer is None else scorer,
-        )
-    if compression is not None:
-        if type(compression.max_slots) is not int or compression.max_slots <= 0:
-            raise ValueError("recurrent_compression_slots must be a positive integer.")
-        if compression.scorer_config is not None and not isinstance(
-            cast(object, compression.scorer_config), LinearLayerConfig
-        ):
-            raise TypeError(
-                "recurrent_compression_scorer_config requires a linear or adaptive linear configuration."
-            )
-    return compression
 
 
 def _compression_updates(
-    values: dict[str, Any], source: ModuleType, base: CompressionOptions | None
+    values: dict[str, Any], source: ModuleType, base: RecurrentCompressionOptions | None
 ) -> dict[str, Any]:
-    return {
+    return stack_compression_updates(values, source, base) | {
         "recurrent_compression_config": _compression_from_values(values, source, base)
     }
 
@@ -140,9 +145,9 @@ def _sequence_updates(
     source: ModuleType,
     base: SequenceRecurrentOptions | SequenceResidualOptions | None,
 ) -> dict[str, Any]:
-    return variant_updates(values, source, base) | _compression_updates(
-        values, source, base
-    )
+    return variant_updates(values, source, base) | {
+        "recurrent_compression_config": _compression_from_values(values, source, base)
+    }
 
 
 def sequence_options_from_config(source: ModuleType) -> dict[str, Any]:
@@ -154,26 +159,45 @@ def bind_sequence_options(config: ModuleType):
 
 
 def configure_sequence_stacks(
-    experiment: ConfigBase, compression: RecurrentCompressionConfig | None
+    experiment: ConfigBase,
+    compression: RecurrentCompressionConfig | None,
+    sequence_length: int | None = None,
 ) -> ConfigBase:
-    if compression is None:
-        return experiment
+    image_length = sequence_length if isinstance(experiment, ImagePatchStages) else None
     changes = {}
+    attached = False
     for name in ("encoder_config", "decoder_config", "neuron_cluster_config"):
-        stack = getattr(experiment, name, None)
-        if isinstance(stack, RecurrentCompositionConfig):
-            changes[name] = replace(stack, compression_config=compression)
-        elif isinstance(stack, NeuronClusterConfig):
-            neuron = stack.neuron_config
+        stage = getattr(experiment, name, None)
+        if not isinstance(stage, ConfigBase):
+            continue
+        block = stage
+        length = image_length
+        if isinstance(stage, NeuronClusterConfig):
+            neuron = stage.neuron_config
+            assert neuron is not None and neuron.nucleus_config is not None
             nucleus = neuron.nucleus_config
-            if isinstance(nucleus.model_config, RecurrentCompositionConfig):
-                encoder = replace(nucleus.model_config, compression_config=compression)
-                nucleus = replace(nucleus, model_config=encoder)
-                changes[name] = replace(
-                    stack, neuron_config=replace(neuron, nucleus_config=nucleus)
-                )
-    if not changes:
+            block = nucleus.model_config
+            length = compressed_length(neuron.sequence_compression_config, length)
+        if block is None:
+            continue
+        resolved = block
+        if compression is not None and isinstance(block, RecurrentCompositionConfig):
+            resolved = replace(block, compression_config=compression)
+            attached = True
+        resolved = bind_sequence_lengths(resolved, length)
+        if resolved is block:
+            continue
+        if isinstance(stage, NeuronClusterConfig):
+            neuron = stage.neuron_config
+            assert neuron is not None and neuron.nucleus_config is not None
+            nucleus = replace(neuron.nucleus_config, model_config=resolved)
+            changes[name] = replace(
+                stage, neuron_config=replace(neuron, nucleus_config=nucleus)
+            )
+        else:
+            changes[name] = resolved
+    if compression is not None and not attached:
         raise ValueError(
             "Recurrent compression requires an enabled recurrent encoder or decoder stack."
         )
-    return replace(experiment, **changes)
+    return replace(experiment, **changes) if changes else experiment

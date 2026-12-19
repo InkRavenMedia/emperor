@@ -4,11 +4,13 @@ from typing import TYPE_CHECKING, Final, Protocol
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase, ModelConfig
-    from models._recurrent_compression import CompressionOptions
+    from models._recurrent_compression import RecurrentCompressionOptions
 
 
 class _SequenceSettings(Protocol):
-    runtime: Final[CompressionOptions]
+    @property
+    def runtime(self) -> RecurrentCompressionOptions: ...
+
     learning_rate: Final[float | None]
     batch_size: Final[int | None]
     input_dim: Final[int | None]
@@ -24,7 +26,9 @@ def sequence_model_config(
     from models._recurrent_compression import configure_sequence_stacks
 
     compression = settings.runtime.recurrent_compression_config
-    experiment_config = configure_sequence_stacks(experiment_config, compression)
+    experiment_config = configure_sequence_stacks(
+        experiment_config, compression, settings.sequence_length
+    )
     return ModelConfig(
         learning_rate=settings.learning_rate,
         batch_size=settings.batch_size,

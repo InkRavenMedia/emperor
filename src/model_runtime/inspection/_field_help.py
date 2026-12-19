@@ -1,6 +1,49 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    **{
+        f"{prefix}_COMPRESSION_OPTION": (
+            "SOFT_SLOT pools inputs using learned scores. TOKEN_MIXER projects the "
+            "selected axis into slots. Sequence mixing requires fixed, unpadded image "
+            "positions. Selecting a method alone leaves compression disabled."
+        )
+        for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    **{
+        f"{prefix}_COMPRESSION_CONFIG": (
+            "Set scorer_config for SOFT_SLOT or compression_model_config for TOKEN_MIXER. "
+            "TOKEN_MIXER uses decompression_model_config for ordinary restoration. "
+            "For fixed images with PRESERVE_AND_APPEND, set generator_model_config "
+            "to customize the model that generates the remaining positions."
+        )
+        for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    **{
+        f"{prefix}_COMPRESSION_RESTORATION_OPTION": (
+            "DECOMPRESS restores all positions by default. PRESERVE_AND_APPEND keeps "
+            "the processed slots first and generates the remaining positions from them. "
+            "Both compression methods support this choice on fixed, unpadded images."
+        )
+        for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    **{
+        f"{prefix}_COMPRESSION_GENERATOR_GATE_FLAG": (
+            "Scale only the appended positions by a learned scalar initialized to 0.01. "
+            "Disabled by default. Equal input and slot counts skip generation and gating."
+        )
+        for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    **{
+        f"{prefix}_COMPRESSION_SHARE_PARAMETERS_FLAG": (
+            "Generate a single set of adaptive weights and biases per image and projection "
+            "across channel rows. Requires an adaptive token projection or append generator."
+        )
+        for prefix in ("RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    "LAYER_COMPRESSION_SLOTS": "Positive feature width or token count inside each processing layer. Leave blank to disable.",
+    "STACK_COMPRESSION_SLOTS": "Positive feature width or token count for one round trip around the whole processing stack.",
+    "RECURRENT_COMPRESSION_SLOTS": "Positive slot count inside each recurrent transition. Requires recurrence.",
+    "CLUSTER_NUCLEUS_COMPRESSION_SLOTS": "Token count inside the Nucleus on each Neuron visit. SoftSlot caps this at the available length.",
     "RECURRENT_HALTING_MODEL_CONFIG": (
         "Supply a LayerStackConfig for the recurrent ACT gate. Its layers can use plain or adaptive linear models. "
         "It predicts one logit per active position. Leave blank to use the existing halting stack."

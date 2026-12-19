@@ -382,6 +382,8 @@ focused_tests = [
   "tests/unit/test_recurrent_compression*.py",
 ]
 integration_tests = [
+  "tests/model_packages/test_compression.py",
+  "tests/model_packages/test_compression_restoration.py",
 ]
 mutation_scope = ["src/emperor/compression/*"]
 environment = ["cpu", "float32"]

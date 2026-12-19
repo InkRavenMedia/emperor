@@ -9,6 +9,12 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     MatrixWeightsMixtureConfig,
 )
+from emperor.compression import (
+    CompressionAxisOptions,
+    CompressionConfig,
+    CompressionOptions,
+    RestorationOptions,
+)
 from emperor.config import ConfigBase
 from emperor.halting import (
     AccelerationConfig,
@@ -27,7 +33,6 @@ from emperor.layers import (
     LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
-    RecurrentCompressionConfig,
     RecurrentLayerConfig,
 )
 from emperor.linears import LinearLayerConfig
@@ -48,7 +53,15 @@ from model_runtime.packages.configuration_metadata import Section
 from model_runtime.packages.runtime_defaults import RuntimeDefaultsSpec
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models import _sequence_expansion
+from models._adaptive_config_types import adaptive_config_types
 from models._attention_settings import strict_float_validation
+from models._compression import (
+    declare_restoration_options,
+    declare_stack_compression,
+    resolve_compression,
+    restoration_updates,
+    sequence_compression,
+)
 from models._local_learning import LocalLearningOptions
 from models._stopping import ClusterStoppingOptions
 
@@ -64,6 +77,9 @@ _CLUSTER_DEFAULTS = {
     "initial_z_axis_total_neurons": None,
     "nucleus_compression_flag": False,
     "nucleus_compression_slots": 32,
+    "nucleus_compression_config": None,
+    "nucleus_compression_option": None,
+    "nucleus_compression_share_parameters_flag": None,
     "attention_residual_flag": False,
     "max_steps": 2,
     "terminal_top_k": 1,
@@ -93,6 +109,21 @@ class ClusterOptions:
     initial_z_axis_total_neurons: int | None
     nucleus_compression_flag: bool = field(default=False, kw_only=True)
     nucleus_compression_slots: int = field(default=32, kw_only=True)
+    nucleus_compression_config: CompressionConfig | None = field(
+        default=None, kw_only=True
+    )
+    nucleus_compression_option: CompressionOptions | None = field(
+        default=None, kw_only=True
+    )
+    nucleus_compression_share_parameters_flag: bool | None = field(
+        default=None, kw_only=True
+    )
+    nucleus_compression_restoration_option: RestorationOptions | None = field(
+        default=None, kw_only=True
+    )
+    nucleus_compression_generator_gate_flag: bool | None = field(
+        default=None, kw_only=True
+    )
     attention_residual_flag: bool
     max_steps: int
     terminal_top_k: int
@@ -195,6 +226,9 @@ _SEQUENCE_ONLY = frozenset(
         "routing_mode",
         "nucleus_compression_flag",
         "nucleus_compression_slots",
+        "nucleus_compression_config",
+        "nucleus_compression_option",
+        "nucleus_compression_share_parameters_flag",
         "attention_residual_flag",
         "adaptive_router_flag",
     }
@@ -228,6 +262,7 @@ def declare_cluster_defaults(
         declare_advanced_cluster_defaults,
     )
 
+    declare_stack_compression(namespace, tensor=tensor)
     section = Section(("Neuron Cluster",))
     annotations = namespace["__annotations__"]
     namespace["CLUSTER_FLAG"] = False
@@ -241,6 +276,20 @@ def declare_cluster_defaults(
         key = f"CLUSTER_{name.upper()}"
         namespace[key] = None if tensor and name == "routing_mode" else value
         annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
+    if not tensor and not causal:
+        namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[
+            "CLUSTER_NUCLEUS_COMPRESSION_CONFIG"
+        ] = adaptive_config_types()
+        for suffix in ("CONFIG", "OPTION", "SHARE_PARAMETERS_FLAG", "SLOTS"):
+            namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[
+                f"CLUSTER_NUCLEUS_COMPRESSION_{suffix}"
+            ] = {"CLUSTER_FLAG": (True,), "CLUSTER_NUCLEUS_COMPRESSION_FLAG": (True,)}
+        declare_restoration_options(
+            namespace,
+            "CLUSTER_NUCLEUS_COMPRESSION",
+            "CLUSTER_FLAG",
+            "CLUSTER_NUCLEUS_COMPRESSION_FLAG",
+        )
     declare_advanced_cluster_defaults(namespace, section, causal=causal, tensor=tensor)
     if not causal:
         LocalLearningOptions.declare(
@@ -315,6 +364,17 @@ def pop_optional_cluster_options(
     for name in _CLUSTER_DEFAULTS:
         key = f"cluster_{name}"
         values[name] = kwargs.pop(key, getattr(config_module, key.upper()))
+    for suffix, value in restoration_updates(
+        kwargs, config_module, "cluster_nucleus_compression"
+    ).items():
+        values[f"nucleus_compression_{suffix}"] = value
+    spec = values["nucleus_compression_config"]
+    if (
+        isinstance(spec, CompressionConfig)
+        and spec.max_slots is not None
+        and "cluster_nucleus_compression_slots" not in supplied
+    ):
+        values["nucleus_compression_slots"] = spec.max_slots
     advanced = {
         key: value
         for key, default in ADVANCED_CLUSTER_DEFAULTS.items()
@@ -508,6 +568,27 @@ def build_cluster_config(
         )
     if not tensor:
         encoder = options.configure_nucleus(encoder)
+    compression = None
+    if options.nucleus_compression_flag:
+        spec = resolve_compression(
+            CompressionConfig,
+            "cluster_nucleus_compression",
+            options.nucleus_compression_config,
+            options.nucleus_compression_slots,
+            options.nucleus_compression_option,
+            axis=CompressionAxisOptions.SEQUENCE,
+            share=options.nucleus_compression_share_parameters_flag,
+            restoration_option=options.nucleus_compression_restoration_option,
+            generator_gate_flag=options.nucleus_compression_generator_gate_flag,
+        )
+        assert spec is not None
+        if spec.input_dim not in (None, width):
+            raise ValueError(
+                "Nucleus compression input_dim must match the model width."
+            )
+        compression = sequence_compression(
+            replace(spec, input_dim=width), encoder, sequence_length
+        )
     nucleus_config = NucleusConfig(model_config=encoder)
     axons_config = AxonsConfig()
     sequence_residual_config = None
@@ -525,13 +606,7 @@ def build_cluster_config(
     neuron_config = NeuronConfig(
         nucleus_config=nucleus_config,
         axons_config=axons_config,
-        sequence_compression_config=(
-            RecurrentCompressionConfig(
-                input_dim=width, max_slots=options.nucleus_compression_slots
-            )
-            if options.nucleus_compression_flag
-            else None
-        ),
+        sequence_compression_config=compression,
         sequence_residual_config=sequence_residual_config,
         terminal_config=terminal_config,
     )
@@ -581,6 +656,32 @@ def build_cluster_config(
             **options.advanced,
         },
     )
+
+
+def build_position_preserving_cluster(
+    stage: ConfigBase,
+    width: int,
+    options: ClusterOptions,
+    *,
+    sequence_length: int | None,
+    fixed_image: bool = False,
+) -> NeuronClusterConfig:
+    """Preserve the positions required by Mixer readouts and padded text."""
+    cluster = build_cluster_config(
+        stage,
+        width,
+        options,
+        router_template=sequence_router_template(stage, options),
+        sequence_length=sequence_length,
+    )
+    assert cluster.neuron_config is not None
+    spec = cluster.neuron_config.sequence_compression_config
+    if not fixed_image and spec is not None and spec.requires_fixed_sequence:
+        raise ValueError(
+            "TOKEN_MIXER and PRESERVE_AND_APPEND require a fixed-length image sequence."
+        )
+    cluster.sequence_preserve_positions = True
+    return cluster
 
 
 def configure_clustered_encoder(

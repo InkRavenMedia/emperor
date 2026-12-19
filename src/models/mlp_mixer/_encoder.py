@@ -20,6 +20,7 @@ from emperor.linears import LinearLayerConfig
 from emperor.memory import (
     DynamicMemoryConfig,
 )
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import (
     FeedForwardConfig,
     SoftMoEStackBuilder,
@@ -27,6 +28,7 @@ from emperor.transformer import (
     TransformerEncoderLayerConfig,
 )
 from models import _sequence_expansion
+from models._cluster_config import ClusterOptions, build_position_preserving_cluster
 from models._image_patches import image_token_counts
 from models.mlp_mixer._component_factory import BuildResidual
 from models.mlp_mixer._settings import ImageReadout
@@ -78,6 +80,31 @@ class _EncoderSettings(Protocol):
 _Settings = TypeVar("_Settings", bound=_EncoderSettings)
 
 
+def configure_encoder(
+    stage: ConfigBase,
+    width: int,
+    options: ClusterOptions | None,
+    *,
+    sequence_length: int,
+    fixed_image: bool,
+) -> LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig:
+    if fixed_image:
+        stage = _sequence_expansion.with_expansion_attention_capacity(
+            stage, sequence_length
+        )
+    if options is not None:
+        return build_position_preserving_cluster(
+            stage,
+            width,
+            options,
+            sequence_length=sequence_length,
+            fixed_image=fixed_image,
+        )
+    if not isinstance(stage, (LayerStackConfig, RecurrentCompositionConfig)):
+        raise TypeError("Mixer requires an encoder stack or recurrent composition.")
+    return stage
+
+
 def patch_sequence_length(runtime: _ImageGrid) -> int:
     _, sequence_length = image_token_counts(
         runtime.image_height,
@@ -100,6 +127,13 @@ def build_token_attention(
         runtime.token_mixer_soft_moe_config,
         tokens,
     ).build(token_mixing_model_config)
+    if not isinstance(
+        token_mixing_config,
+        (LayerStackConfig, MixtureOfExpertsModelConfig, RecurrentCompositionConfig),
+    ):
+        raise TypeError(
+            "Mixer attention requires a stack, expert model or recurrent composition."
+        )
     source_memory_config = None
     if runtime.token_mixer_source_memory_flag:
         source_memory_config = runtime.build_token_mixer_source_memory(
