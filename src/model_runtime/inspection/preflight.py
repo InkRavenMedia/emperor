@@ -470,7 +470,8 @@ class _InspectionPreflight:
                 "num_experts",
                 exclude=(_WEIGHT_BANK_COUNT, _BIAS_BANK_COUNT)
                 if self._separate_matrix_banks
-                else (),
+                # This bank belongs to the mixed-image head estimated below.
+                else ("output_weight_mixture_num_experts",),
             ),
             default=1,
         )
