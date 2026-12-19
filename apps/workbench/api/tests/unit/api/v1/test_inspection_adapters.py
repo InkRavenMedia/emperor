@@ -343,6 +343,32 @@ class InspectionAdapterEquivalenceTests(unittest.TestCase):
                 else:
                     self.assertNotIn("CLUSTER_ROUTING_MODE", controllers)
 
+    def test_image_compression_restoration_controls_keep_generator_json_visible(
+        self,
+    ) -> None:
+        for model in ("vit/linear", "mlp_mixer/expert_linear_adaptive"):
+            selected = self.catalog().select(model)
+            schema = config_schema_response(selected.configuration("baseline"))
+            fields = {field.key: field for field in schema.fields}
+            for owner in ("CLUSTER_NUCLEUS", "RECURRENT", "STACK", "LAYER"):
+                with self.subTest(model=model, owner=owner):
+                    prefix = f"{owner}_COMPRESSION"
+                    selector = fields[f"{prefix}_RESTORATION_OPTION"]
+                    self.assertEqual(selector.type, "enum")
+                    self.assertEqual(
+                        selector.choices, ["DECOMPRESS", "PRESERVE_AND_APPEND"]
+                    )
+                    self.assertIn("PRESERVE_AND_APPEND", selector.description)
+                    gate = fields[f"{prefix}_GENERATOR_GATE_FLAG"]
+                    self.assertEqual(gate.type, "bool")
+                    self.assertIn("0.01", gate.description)
+                    conditions = {c.key: c.values for c in gate.applicableWhen}
+                    self.assertEqual(conditions[selector.key], ["PRESERVE_AND_APPEND"])
+                    template = fields[f"{prefix}_CONFIG"]
+                    self.assertEqual(template.type, "json")
+                    self.assertFalse(template.hasFlatControls)
+                    self.assertIn("generator_model_config", template.description)
+
     def test_masked_word_mixer_exposes_flat_controls_and_text_dataset(self) -> None:
         selected = self.catalog().select("mlp_mixer/expert_linear_adaptive")
         response = config_schema_response(selected.configuration("baseline"))

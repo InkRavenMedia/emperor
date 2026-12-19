@@ -98,6 +98,25 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             snapshot.overrides["HIDDEN_DIM"] = "64"  # type: ignore[index]
 
+    def test_compression_snapshot_keeps_independent_stack_and_layer_choices(
+        self,
+    ) -> None:
+        snapshot = self.service.create_snapshot(
+            model="linears/linear",
+            preset="baseline",
+            name="Compressed hidden layers",
+            overrides={
+                "STACK_COMPRESSION_OPTION": "TOKEN_MIXER",
+                "STACK_COMPRESSION_SLOTS": "16",
+                "LAYER_COMPRESSION_OPTION": "SOFT_SLOT",
+                "LAYER_COMPRESSION_SLOTS": "8",
+            },
+        )
+        (saved,) = self.service.list_snapshots("linears/linear")
+        self.assertEqual(saved, snapshot)
+        self.assertEqual(saved.overrides["STACK_COMPRESSION_OPTION"], "TOKEN_MIXER")
+        self.assertEqual(saved.overrides["LAYER_COMPRESSION_OPTION"], "SOFT_SLOT")
+
     def test_create_rejects_adaptive_flag_without_matching_option(self) -> None:
         with self.assertRaisesRegex(
             ConfigSnapshotFailure,

@@ -10,13 +10,22 @@ from emperor.linears import LinearLayerConfig
 
 @cache
 def adaptive_config_types() -> dict[str, type]:
+    import emperor.compression as compression
     import emperor.experts as experts
     import emperor.halting as halting
     import emperor.layers as layers
     import emperor.memory as memory
     import emperor.sampler as sampler
 
-    modules = (adaptive_parameters, experts, halting, layers, memory, sampler)
+    modules = (
+        adaptive_parameters,
+        compression,
+        experts,
+        halting,
+        layers,
+        memory,
+        sampler,
+    )
     return {
         name: cls
         for module in modules

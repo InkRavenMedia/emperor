@@ -166,25 +166,20 @@ class ModelPackageAdapter:
     ) -> ConfigBase:
         from models._cluster_config import (
             build_cluster_config,
-            sequence_router_template,
+            build_position_preserving_cluster,
         )
 
-        router = (
-            sequence_router_template(stage, options)
-            if self.cluster_kind == "sequence"
-            else None
-        )
-        cluster = build_cluster_config(
+        if self.cluster_kind == "sequence":
+            return build_position_preserving_cluster(
+                stage, width, options, sequence_length=sequence_length
+            )
+        return build_cluster_config(
             stage,
             width,
             options,
-            router_template=router,
             tensor=self.cluster_kind == "tensor",
             sequence_length=sequence_length,
         )
-        if self.cluster_kind == "sequence":
-            cluster.sequence_preserve_positions = True
-        return cluster
 
     def build_model(self, configuration: ModelConfig) -> Module:
         from emperor.experiments.classifier import MaskedImageModelConfig

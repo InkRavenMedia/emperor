@@ -25,6 +25,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from models import _sequence_expansion
+from models._cluster_config import ClusterOptions
 from models._image_patches import ImagePatchEmbedding
 from models._recurrent_compression import SequenceRecurrentOptions
 from models.mlp_mixer._settings import ImageReadout
@@ -38,6 +39,7 @@ class RuntimeOptions(
     SequenceRecurrentOptions,
     TokenMixerSourceMemoryOptions,
 ):
+    cluster_options: ClusterOptions | None = field(default=None, kw_only=True)
     residual_coefficient_activation: ActivationOptions = field(
         default=ActivationOptions.SIGMOID, kw_only=True
     )

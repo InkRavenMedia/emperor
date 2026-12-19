@@ -4,6 +4,7 @@ Byte-local encoding/decoding matches the reference task. Sentence context is
 computed by this package's Mixer backbone, independently of any BERT package.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import torch
@@ -19,6 +20,7 @@ from emperor.embedding.hierarchical.decoder import (
     END_OF_DOCUMENT,
     END_OF_TOKEN,
     OUTPUT_SYMBOLS,
+    HierarchicalByteDecoderOutput,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -38,6 +40,7 @@ from emperor.transformer import (
     TransformerEncoderBlockLayerConfig,
     TransformerEncoderLayerConfig,
 )
+from models.mlp_mixer._encoder import configure_encoder
 
 from ._building import encoder_config
 from .experiment_config import MaskedWordExperimentConfig
@@ -188,12 +191,20 @@ def build_experiment_config(runtime: RuntimeOptions) -> MaskedWordExperimentConf
         embedding_dim=runtime.hidden_dim,
         padding_idx=0,
     )
-    mixer_encoder_config = encoder_config(runtime, runtime.sequence_length)
+    mixer_encoder_config = runtime.configure_compression(
+        encoder_config(runtime, runtime.sequence_length)
+    )
     return MaskedWordExperimentConfig(
         embedding_config=embedding,
         masked_word_decoder_config=masked_word_decoder_config,
         positional_embedding_config=positional_embedding_config,
-        encoder_config=mixer_encoder_config,
+        encoder_config=configure_encoder(
+            mixer_encoder_config,
+            runtime.hidden_dim,
+            runtime.cluster_options,
+            sequence_length=runtime.sequence_length,
+            fixed_image=False,
+        ),
         encoder_output_normalization=runtime.encoder_output_normalization,
         embedding_dropout_probability=runtime.embedding_dropout_probability,
     )
@@ -201,7 +212,10 @@ def build_experiment_config(runtime: RuntimeOptions) -> MaskedWordExperimentConf
 
 @torch.no_grad()
 def greedy_word_matches(
-    decoder, conditioning: Tensor, targets: Tensor, lengths: Tensor
+    decoder: Callable[[Tensor, Tensor, Tensor, Tensor], HierarchicalByteDecoderOutput],
+    conditioning: Tensor,
+    targets: Tensor,
+    lengths: Tensor,
 ):
     """Generate each word from an empty prefix and count exact byte matches."""
     if not conditioning.shape[0]:

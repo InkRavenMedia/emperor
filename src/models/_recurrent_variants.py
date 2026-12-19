@@ -24,6 +24,7 @@ from emperor.linears import LinearLayerConfig
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models._adaptive_config_types import adaptive_config_types
 from models._attention_settings import strict_float_validation
+from models._compression import StackCompressionOptions, stack_compression_updates
 from models._halting import build_weighted_halting
 from models._projection_model import projection_stack_config
 from models._residual_stack import build_residual_config
@@ -32,7 +33,7 @@ _Block = TypeVar("_Block", bound=ConfigBase)
 
 
 @dataclass(frozen=True, kw_only=True)
-class RecurrentHaltingModelOptions:
+class RecurrentHaltingModelOptions(StackCompressionOptions):
     recurrent_halting_model_config: LayerStackConfig | None = None
 
     @staticmethod
@@ -55,6 +56,7 @@ class RecurrentHaltingModelOptions:
         namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[key] = conditions
 
     def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
+        stack = self.configure_compression(stack)
         model = self.recurrent_halting_model_config
         if model is None:
             return stack
@@ -236,7 +238,10 @@ def declare_variant_options(
     hints = get_type_hints(options_type)
     for field in fields(options_type):
         key = field.name.upper()
-        if key not in namespace:
+        if (
+            key not in namespace
+            and field.name not in StackCompressionOptions.__dataclass_fields__
+        ):
             namespace[key] = field.default
             namespace["__annotations__"][key] = hints[field.name]
             aliases[key] = "RECURRENT_FLAG"
@@ -251,10 +256,12 @@ def declare_variant_options(
 def variant_updates(
     values: dict[str, Any], source: ModuleType, base: RecurrentVariantOptions | None
 ) -> dict[str, Any]:
-    updates: dict[str, Any] = {}
+    updates: dict[str, Any] = dict(stack_compression_updates(values, source, base))
     options_type: type[RecurrentVariantOptions] = source._RECURRENT_VARIANT_OPTIONS_TYPE
     for field in fields(options_type):
         key = field.name
+        if key in updates:
+            continue
         default = getattr(base, key, getattr(source, key.upper()))
         updates[key] = values.pop(key, default)
     if updates["recurrent_halting_model_config"] is not None and values.get(

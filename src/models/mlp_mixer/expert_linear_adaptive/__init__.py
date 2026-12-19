@@ -17,7 +17,6 @@ _IDENTITY = ModelIdentity("mlp_mixer", "expert_linear_adaptive")
 class _ModelPackageAdapter(ModelPackageAdapter):
     package_name = __name__
     identity = _IDENTITY
-    cluster_stage = "encoder_config"
 
     def build_model(self, configuration):
         from .experiment_config import MaskedWordExperimentConfig
