@@ -115,7 +115,7 @@ def test_batched_decay_preserves_single_step_rounding(warmup_batches):
             value.fill_(254)
     reference = deepcopy(compressor)
     inputs = torch.randn(6, 5, 2, dtype=torch.bfloat16)
-    scores = compressor._score(inputs).hidden
+    scores = compressor._score(inputs, LayerState).hidden
     expected = torch.stack([reference.scorer(image) for image in inputs])
     torch.testing.assert_close(
         compressor.state_dict(), reference.state_dict(), rtol=0, atol=0
@@ -448,10 +448,15 @@ def test_group_count_scorer_handles_uneven_groups_and_single_token(scope):
     reference.load_state_dict(compressor.state_dict())
     # Five positions divide into contiguous groups of two, two, and one.
     expected_scores = torch.cat(
-        [reference._score(group).hidden for group in features.tensor_split(3, dim=1)],
+        [
+            reference._score(group, LayerState).hidden
+            for group in features.tensor_split(3, dim=1)
+        ],
         dim=1,
     )
-    torch.testing.assert_close(compressor._score(features).hidden, expected_scores)
+    torch.testing.assert_close(
+        compressor._score(features, LayerState).hidden, expected_scores
+    )
     single = compressor(block, LayerState(features[:, :1])).hidden
     torch.testing.assert_close(single, features[:, :1])
 

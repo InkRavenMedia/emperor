@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, cast
 from torch import Tensor
 
 from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
+from emperor.compression import CompressionAxisOptions
 from emperor.experts._config import (
     MixtureOfExpertsConfig,
     MixtureOfExpertsLayerConfig,
@@ -177,7 +178,15 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
             "type[MixtureOfExpertsValidator[MixtureOfExpertsConfig]]",
             leaf_owner.VALIDATOR,
         )
-        for input_dim, output_dim in cls._resolve_layer_dimensions(stack):
+        processing = stack.processing_config()
+        assert processing.layer_config is not None
+        compression = processing.layer_config.compression_config
+        for input_dim, output_dim in cls._resolve_layer_dimensions(processing):
+            if (
+                compression is not None
+                and compression.axis is CompressionAxisOptions.FEATURE
+            ):
+                input_dim = output_dim = cast(int, compression.max_slots)
             validator.validate_config(
                 leaf_config,
                 input_dim=input_dim,

@@ -8,6 +8,7 @@ from emperor.layers._config import MirroredLayerStackConfig
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
+    LayerCompressionValidator,
     LayerControllerValidator,
     LayerHaltingValidator,
 )
@@ -23,11 +24,13 @@ if TYPE_CHECKING:
 
 class LayerStackValidator(ValidatorBase):
     CONTROLLER_VALIDATOR = LayerControllerValidator
+    COMPRESSION_VALIDATOR = LayerCompressionValidator
     HALTING_VALIDATOR = LayerHaltingValidator
 
     GATE_VALIDATOR = LayerGateValidator
 
     OPTIONAL_FIELDS = {
+        "compression_config",
         "layer_type",
         "shared_gate_config",
         "shared_halting_config",
@@ -50,6 +53,7 @@ class LayerStackValidator(ValidatorBase):
             output_dim=cfg.output_dim,
             num_layers=cfg.num_layers,
         )
+        cls.COMPRESSION_VALIDATOR.validate_stack(cfg)
         cls._validate_gate_config(cfg)
         cls._validate_halting_config(cfg)
         cls._validate_memory_config(cfg)

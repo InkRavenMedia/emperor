@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 import torch
 from torch import Tensor
 
@@ -16,6 +18,9 @@ from emperor.augmentations.adaptive_parameters._decay.config import (
     LinearDecayConfig,
     MultiplicativeDecayConfig,
 )
+from emperor.augmentations.adaptive_parameters._grouping.config import (
+    MeanGroupingConfig,
+)
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveLinearValidator,
 )
@@ -24,9 +29,16 @@ from emperor.augmentations.adaptive_parameters._weights.config import (
 )
 from emperor.linears import LinearAbstract, LinearLayerConfig
 
+if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters._augmentation import (
+        AdaptiveParameterAugmentation,
+    )
+
 
 class AdaptiveLinearLayer(LinearAbstract):
     VALIDATOR = AdaptiveLinearValidator
+    weight_params: Tensor
+    bias_params: Tensor | None
 
     def __init__(
         self,
@@ -34,7 +46,10 @@ class AdaptiveLinearLayer(LinearAbstract):
         overrides: AdaptiveLinearLayerConfig | None = None,
     ):
         super().__init__(cfg, overrides)
-        self.adaptive_cfg = self.cfg.adaptive_augmentation_config
+        resolved = cast(AdaptiveLinearLayerConfig, self.cfg)
+        self.adaptive_cfg = cast(
+            AdaptiveParameterAugmentationConfig, resolved.adaptive_augmentation_config
+        )
         self.diagonal_config = self.adaptive_cfg.diagonal_config
         self.weight_config = self.adaptive_cfg.weight_config
         self.bias_config = self.adaptive_cfg.bias_config
@@ -53,7 +68,7 @@ class AdaptiveLinearLayer(LinearAbstract):
             )
         )
 
-    def __build_adaptive_augmentation(self):
+    def __build_adaptive_augmentation(self) -> AdaptiveParameterAugmentation | None:
         if not self.has_adaptive_augmentation:
             return None
 
@@ -61,10 +76,14 @@ class AdaptiveLinearLayer(LinearAbstract):
             input_dim=self.input_dim,
             output_dim=self.output_dim,
         )
-        return self.adaptive_cfg.build(overrides)
+        return cast("AdaptiveParameterAugmentation", self.adaptive_cfg.build(overrides))
 
     @property
     def supports_batched_scoring(self) -> bool:
+        return self.supports_batched_generation(shared=False)
+
+    def supports_batched_generation(self, *, shared: bool) -> bool:
+        """Can independent calls be batched using one decay factor per image?"""
         from emperor.layers import (
             AdditiveResidualConfig,
             LayerConfig,
@@ -94,6 +113,13 @@ class AdaptiveLinearLayer(LinearAbstract):
             self.cfg.adaptive_augmentation_config, "scorer"
         ):
             config = visit.config
+            if (
+                shared
+                and type(config) is MeanGroupingConfig
+                and config is self.adaptive_cfg.grouping_config
+                and config.group_count == 1
+            ):
+                continue
             if type(config) not in row_local:
                 return False
             if isinstance(config, LayerConfig) and config.dropout_probability:
@@ -130,6 +156,7 @@ class AdaptiveLinearLayer(LinearAbstract):
             return self._compute_affine_transformation_callback(
                 self.weight_params, self.bias_params, X
             )
+        assert self.adaptive_behaviour is not None
         return self.adaptive_behaviour(
             self._compute_affine_transformation_callback,
             self.weight_params,

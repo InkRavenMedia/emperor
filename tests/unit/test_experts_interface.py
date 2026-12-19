@@ -79,6 +79,7 @@ LAYER_CONFIG_FIELDS = (
     "memory_config",
     "layer_model_config",
     "normalization",
+    "compression_config",
 )
 
 

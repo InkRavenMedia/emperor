@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, cast
 
-from torch import Tensor
+from torch import Tensor, stack
 
 from emperor.experts._config import (
     DenseMixtureOfExpertsConfig,
@@ -14,7 +14,7 @@ from emperor.experts._options import RoutingInitializationMode
 from emperor.experts._state import MixtureOfExpertsLayerState
 from emperor.experts._validation.model import MixtureOfExpertsModelValidator
 from emperor.layers import Layer, LayerStackConfig, LayerState
-from emperor.nn import Module
+from emperor.nn import ForwardSchedule, Module
 
 if TYPE_CHECKING:
     from emperor.sampler import SamplerModel
@@ -56,6 +56,18 @@ class MixtureOfExpertsModel(Module):
         if self.uses_soft_moe:
             sequence_state = Layer.run_model_from_hidden(self, hidden)
             return LayerState(hidden=sequence_state.hidden, loss=sequence_state.loss)
+        if self.expert_stack.requires_sequence_input:
+            # Flat experts route rows. Keep capacity and adaptive compression
+            # schedules local to the image that owns those rows.
+            Layer.VALIDATOR.validate_sequence_input(hidden)
+            results: list[LayerState] = []
+            for image in hidden:
+                with ForwardSchedule.once_per_recurrent_run():
+                    results.append(Layer.run_model_from_hidden(self, image))
+            return LayerState(
+                hidden=stack([result.hidden for result in results]),
+                loss=LayerState.sum_losses(*(result.loss for result in results)),
+            )
         return Layer.run_model_on_sequence_rows(self, hidden)
 
     def forward(self, state: LayerState) -> MixtureOfExpertsLayerState:

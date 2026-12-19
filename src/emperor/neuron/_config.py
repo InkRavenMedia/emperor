@@ -4,9 +4,10 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from emperor.compression import CompressionConfig
 from emperor.config import ConfigBase, optional_field
 from emperor.halting import ContinuousStabilityConfig, HaltingConfig, PredictionConfig
-from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
+from emperor.layers import AttentionResidualConfig
 from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
@@ -123,7 +124,7 @@ class NeuronConfig(ConfigBase):
     sequence_residual_config: AttentionResidualConfig | None = optional_field(
         "Per-neuron attention residual over completed whole-sequence routing rounds."
     )
-    sequence_compression_config: RecurrentCompressionConfig | None = optional_field(
+    sequence_compression_config: CompressionConfig | None = optional_field(
         "Compress each incoming sequence before the Nucleus and restore its token "
         "positions before the Axons. Independent of compression inside the Nucleus."
     )

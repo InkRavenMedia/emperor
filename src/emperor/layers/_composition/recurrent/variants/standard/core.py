@@ -35,6 +35,7 @@ class RecurrentLayer(RecurrentCompositionAbstract):
         self.block_config: ConfigBase = self.cfg.block_config
 
         self.step = self._build_step()
+        self.requires_sequence_input = self.step.requires_sequence_input
         self.reinject_original_hidden_flag: bool = self.step.reinject_original_hidden
         self.handoff = RecurrentDepthHandoff(
             self.step, self.recurrent_iteration_schedule

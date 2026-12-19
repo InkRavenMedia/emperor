@@ -375,6 +375,32 @@ modules = [
   "src/emperor/sampler/_validation.py",
 ]
 
+[families.compression]
+status = "partial"
+focused_tests = [
+  "tests/unit/test_compression*.py",
+  "tests/unit/test_recurrent_compression*.py",
+]
+integration_tests = [
+]
+mutation_scope = ["src/emperor/compression/*"]
+environment = ["cpu", "float32"]
+coverage_evidence = ""
+mutation_evidence = ""
+review_evidence = ""
+blocked_reason = ""
+modules = [
+  "src/emperor/compression/__init__.py",
+  "src/emperor/compression/_base.py",
+  "src/emperor/compression/_config.py",
+  "src/emperor/compression/_options.py",
+  "src/emperor/compression/_projection.py",
+  "src/emperor/compression/_validation.py",
+  "src/emperor/compression/_variants/__init__.py",
+  "src/emperor/compression/_variants/soft_slot.py",
+  "src/emperor/compression/_variants/token_mixer.py",
+]
+
 [families.layers]
 status = "partial"
 focused_tests = [
@@ -429,7 +455,6 @@ modules = [
   "src/emperor/layers/_composition/recurrent/runtime/handoff/results.py",
   "src/emperor/layers/_composition/recurrent/runtime/iteration_schedule.py",
   "src/emperor/layers/_composition/recurrent/runtime/runtime_state.py",
-  "src/emperor/layers/_composition/recurrent/runtime/compression.py",
   "src/emperor/layers/_composition/recurrent/runtime/step.py",
   "src/emperor/layers/_composition/recurrent/state.py",
   "src/emperor/layers/_composition/recurrent/validation/__init__.py",

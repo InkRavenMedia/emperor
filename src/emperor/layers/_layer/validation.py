@@ -16,6 +16,7 @@ from emperor.layers._pipeline.delegates.validation import (
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
+    LayerCompressionValidator,
     LayerControllerValidator,
     LayerHaltingValidator,
 )
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 class LayerValidator(ValidatorBase):
     CONTROLLER_VALIDATOR = LayerControllerValidator
+    COMPRESSION_VALIDATOR = LayerCompressionValidator
     HALTING_VALIDATOR = LayerHaltingValidator
 
     @staticmethod
@@ -65,6 +67,7 @@ class LayerValidator(ValidatorBase):
     NORMALIZATION_VALIDATOR = LayerNormalizationDelegateValidator
 
     OPTIONAL_FIELDS = {
+        "compression_config",
         "gate_config",
         "halting_config",
         "memory_config",
@@ -90,6 +93,7 @@ class LayerValidator(ValidatorBase):
         )
         cls._validate_gate_config(cfg.gate_config)
         cls._validate_model_config(cfg.layer_model_config)
+        cls.COMPRESSION_VALIDATOR.validate(cfg)
         cls._validate_layer_norm_with_spatial_model(cfg)
         cls._validate_residual_with_strided_model(cfg)
         cls._validate_halting_config(cfg.halting_config)

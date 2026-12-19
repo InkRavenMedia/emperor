@@ -4,7 +4,9 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
-from emperor._validation import RecurrentSequenceLayout
+from emperor._validation import (
+    RecurrentSequenceLayout,
+)
 from emperor.layers._composition.recurrent.validation import (
     InnerThinkingRecurrentValidator,
 )
@@ -89,7 +91,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     def __requires_prefix_selection(
         self, state: LayerState, block_input: Tensor
     ) -> bool:
-        if self.compressor is None:
+        if not self.requires_sequence_input:
             return False
         batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
             self.block_model, block_input
@@ -155,7 +157,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         self, state: LayerState, transition_index: int
     ) -> TokenSamplingResult:
         sampler = self.__get_module(f"samplers.{transition_index - 1}")
-        if self.compressor is not None:
+        if self.requires_sequence_input:
             padding = RecurrentSequenceLayout(state).token_padding_mask()
             return sampler(state.hidden, padding, allow_empty=True)
         padding_mask = getattr(state, "target_key_padding_mask", None)
@@ -172,7 +174,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     ) -> tuple[LayerState, LayerState]:
         attention_heads = self.__attention_heads(state)
         sampled_state = selection.select_state(state, attention_heads=attention_heads)
-        if self.compressor is not None:
+        if self.requires_sequence_input:
             selection.apply_compression_masks(state, sampled_state)
         selected_state = state.select_recurrent_tokens(sampled_state)
         selected_context = replace(selected_state)

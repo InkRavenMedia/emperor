@@ -5,10 +5,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
 
-from emperor.layers._composition.recurrent.config import RecurrentCompressionConfig
-from emperor.layers._composition.recurrent.runtime.compression import (
-    RecurrentTokenCompressor,
-)
+from emperor.compression import CompressionConfig
 from emperor.layers._composition.recurrent.state import RecurrentState
 from emperor.layers._composition.recurrent.validation import (
     HierarchicalReasoningModelRecurrentValidator,
@@ -46,22 +43,24 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         self.stopping_config = cfg.stopping_config
         compression = cfg.resolve_compression_config()
         self.compressor = (
-            RecurrentTokenCompressor(
-                compression,
-                RecurrentCompressionConfig(input_dim=cfg.output_dim),
-            )
+            compression.build(CompressionConfig(input_dim=cfg.output_dim))
             if compression is not None
             else None
         )
+        self.requires_sequence_input = self.compressor is not None
         self.diagnostic_observer: Callable[[Tensor, Tensor], None] | None = None
         self.__diagnostic_suppression_depth = 0
 
     def _build_transition_model(self, block_config: ConfigBase) -> Module:
         if self.compressor is not None:
             block_config = self.compressor.configure_block(block_config)
-        return self._build_from_config(
+        model = self._build_from_config(
             block_config, input_dim=self.cfg.output_dim, output_dim=self.cfg.output_dim
         )
+        assert model is not None
+        if getattr(model, "requires_sequence_input", False):
+            self.requires_sequence_input = True
+        return model
 
     def _call_transition_block(
         self, block: Module, state: LayerState, *, complete_prefix: bool = False

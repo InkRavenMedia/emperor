@@ -34,7 +34,8 @@ class LayerStack(LayerModuleBase):
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
         self.input_dim = cast(int, self.cfg.input_dim)
-        self.hidden_dim = cast(int, self.cfg.hidden_dim)
+        processing = self.cfg.processing_config()
+        self.hidden_dim = cast(int, processing.hidden_dim)
         self.output_dim = cast(int, self.cfg.output_dim)
         self.num_layers = cast(int, self.cfg.num_layers)
         self.apply_output_postprocessing_flag = cast(
@@ -44,14 +45,22 @@ class LayerStack(LayerModuleBase):
             LastLayerBiasOptions, self.cfg.last_layer_bias_option
         )
 
-        self.__initialize_delegates()
+        self.compressor = self._build_compressor(
+            self.cfg.compression_config, self.input_dim
+        )
+        self.__initialize_delegates(processing)
         self.layers = self.__build_layer_stack()
 
-    def __initialize_delegates(self) -> None:
-        self.layer_dimension_resolver = LayerStackTopology(self.cfg)
-        self.shared_controllers = LayerStackSharedControllers(self.cfg)
+    def __initialize_delegates(self, processing: LayerStackConfig) -> None:
+        if self.compressor is not None:
+            processing = cast(
+                LayerStackConfig, self.compressor.configure_block(processing)
+            )
+
+        self.layer_dimension_resolver = LayerStackTopology(processing)
+        self.shared_controllers = LayerStackSharedControllers(processing)
         self.stack_layer_builder = LayerStackBuilder(
-            self.cfg,
+            processing,
             supports_rectangular_gate=self._supports_rectangular_gate,
         )
 
@@ -73,6 +82,9 @@ class LayerStack(LayerModuleBase):
     def __build_layer_stack(self) -> Sequential:
         dimensions = self._layer_dimensions()
         stack_layers = self.stack_layer_builder.build_layer_stack(dimensions)
+        self.requires_sequence_input |= any(
+            layer.requires_sequence_input for layer in stack_layers
+        )
         self.shared_controllers.bind(stack_layers)
 
         self._initialize_parameters(*stack_layers)
@@ -83,4 +95,6 @@ class LayerStack(LayerModuleBase):
 
     def forward(self, state: LayerState) -> LayerState:
         with state.scoped_residual_state(None):
+            if self.compressor is not None:
+                return self._run_compressed_block(self.compressor, self.layers, state)
             return self.layers(state)
