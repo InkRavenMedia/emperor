@@ -127,6 +127,27 @@ def test_reference_neuron_round_trip(outer, inner):
         )
 
 
+def test_inspection_budgets_both_compression_directions():
+    from model_runtime.inspection.preflight import preflight_inspection_configuration
+
+    package = model_package("linears/linear")
+    preset = package.resolve_preset("baseline")
+    options = package.runtime_defaults_spec.parse_overrides(
+        {
+            "stack_compression_slots": 12,
+            "stack_compression_option": "TOKEN_MIXER",
+        }
+    )
+    config = package.build_configuration(config_overrides=options)
+    plain = preflight_inspection_configuration(
+        package, {}, preset, effective_configuration=package.build_configuration()
+    )
+    compressed = preflight_inspection_configuration(
+        package, options, preset, effective_configuration=config
+    )
+    assert compressed >= plain + 2 * config.hidden_dim * 12
+
+
 def _cluster_model(**overrides):
     package = model_package("vit/linear")
     values = package.runtime_defaults_spec.parse_overrides(
