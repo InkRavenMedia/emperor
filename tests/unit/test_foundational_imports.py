@@ -183,6 +183,7 @@ print(json.dumps({
                     "SoftSlotRouting",
                     "ForwardSchedule",
                     "ForwardScheduleCounterOptions",
+                    "TokenAxisModel",
                 ],
                 "ipython_display": False,
                 "matplotlib_pyplot": True,
