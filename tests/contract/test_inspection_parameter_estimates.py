@@ -12,8 +12,21 @@ from emperor.attention import (
     SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
+from emperor.compression import (
+    CompressionConfig,
+    CompressionOptions,
+    RestorationOptions,
+)
 from emperor.config import ModelConfig
 from emperor.experts import SoftMixtureOfExpertsConfig
+from emperor.layers import (
+    ActivationOptions,
+    LastLayerBiasOptions,
+    LayerConfig,
+    LayerNormPositionOptions,
+    MirroredLayerStackConfig,
+)
+from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import InspectionError, InspectionRequest, inspect_model
 from model_runtime.inspection.preflight import preflight_inspection_configuration
 from model_runtime.packages import ModelPackage
@@ -92,6 +105,86 @@ def test_dense_parameter_estimate_for_explicit_small_dimensions() -> None:
     )
     # Input/output projections plus six dense matrices per layer.
     assert estimate == 4 * (3 + 5) + 3 * 6 * 4**2
+
+
+@pytest.mark.parametrize("depth_per_arm", [1, 3])
+def test_inspection_budgets_both_arms_of_a_mirrored_compression_model(
+    depth_per_arm: int,
+) -> None:
+    package = model_package("linears/linear")
+    assert package is not None
+    projection = MirroredLayerStackConfig(
+        hidden_dim=31,
+        num_layers=depth_per_arm,
+        apply_output_postprocessing_flag=False,
+        last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
+        layer_config=LayerConfig(
+            activation=ActivationOptions.GELU,
+            dropout_probability=0.0,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+            layer_model_config=LinearLayerConfig(bias_flag=True),
+        ),
+    )
+    overrides = {
+        "stack_compression_config": CompressionConfig(
+            option=CompressionOptions.TOKEN_MIXER,
+            max_slots=7,
+            compression_model_config=projection,
+        )
+    }
+    preset = package.default_preset
+    configuration = package.build_configuration(preset, config_overrides=overrides)
+    baseline = preflight_inspection_configuration(
+        package, {}, preset, effective_configuration=package.build_configuration(preset)
+    )
+    estimate = preflight_inspection_configuration(
+        package, overrides, preset, effective_configuration=configuration
+    )
+    model = package.build_model(configuration)
+    compressor_parameters = sum(
+        parameter.numel()
+        for name, parameter in model.named_parameters()
+        if name.startswith("main_model.compressor.")
+    )
+    assert estimate - baseline == compressor_parameters
+
+
+@pytest.mark.parametrize("method", CompressionOptions)
+@pytest.mark.parametrize(
+    ("slots", "gate", "custom"), [(2, False, False), (2, True, True), (5, True, False)]
+)
+def test_append_estimate_only_budgets_generated_positions_and_an_active_gate(
+    method: CompressionOptions, slots: int, gate: bool, custom: bool
+) -> None:
+    package = model_package("vit/linear")
+    assert package is not None
+    preset = package.default_preset
+    base = {"image_patch_size": 14}
+    plain = package.build_configuration(preset, config_overrides=base)
+    assert plain.sequence_length == 5 and plain.hidden_dim is not None
+    baseline = preflight_inspection_configuration(
+        package, base, preset, effective_configuration=plain
+    )
+    overrides = {
+        **base,
+        "stack_compression_config": CompressionConfig(
+            max_slots=slots,
+            option=method,
+            restoration_option=RestorationOptions.PRESERVE_AND_APPEND,
+            generator_gate_flag=gate,
+            generator_model_config=LinearLayerConfig(bias_flag=False)
+            if custom
+            else None,
+        ),
+    }
+    configuration = package.build_configuration(preset, config_overrides=overrides)
+    estimate = preflight_inspection_configuration(
+        package, overrides, preset, effective_configuration=configuration
+    )
+    inputs = plain.hidden_dim if method is CompressionOptions.SOFT_SLOT else 5
+    generated = 5 - slots
+    expected = (inputs + 1) * slots + (slots + int(not custom)) * generated
+    assert estimate - baseline == expected + int(gate and generated > 0)
 
 
 def test_inactive_mixed_image_output_bank_does_not_inflate_encoder_estimate():
