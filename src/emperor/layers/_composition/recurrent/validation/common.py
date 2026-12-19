@@ -12,9 +12,13 @@ from emperor._validation import (
     ConfigurationVisit,
     ValidatorBase,
 )
+from emperor.compression import (
+    CompressionConfig,
+)
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._composition.recurrent.config import (
     HierarchicalReasoningModelRecurrentConfig,
+    InnerThinkingRecurrentConfig,
     TinyRecursiveModelRecurrentConfig,
 )
 from emperor.layers._composition.recurrent.validation.iteration_schedule import (
@@ -75,10 +79,6 @@ class RecurrentCompositionValidator(ValidatorBase):
 
         cls.__validate_halting_config(config.halting_config, owner_name)
         if config.stopping_config is not None:
-            from emperor.layers._composition.recurrent.config import (
-                InnerThinkingRecurrentConfig,
-            )
-
             if not all(
                 callable(getattr(config.stopping_config, name, None))
                 for name in ("validate_input", "check_answer")
@@ -156,7 +156,16 @@ class RecurrentCompositionValidator(ValidatorBase):
     def __validate_placement(
         config: RecurrentCompositionConfig, owner_name: str
     ) -> None:
+        variable_length = isinstance(config, InnerThinkingRecurrentConfig)
         for visit in ConfigurationVisit.walk(config, owner_name):
+            if (
+                variable_length
+                and isinstance(visit.config, CompressionConfig)
+                and visit.config.requires_fixed_sequence
+            ):
+                raise ValueError(
+                    f"Inner thinking selects variable lengths and cannot use fixed sequence compression at {visit.path}."
+                )
             validator = visit.validator
             validate_placement = getattr(
                 validator, "validate_recurrent_placement", None

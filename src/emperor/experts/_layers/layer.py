@@ -20,7 +20,7 @@ class MixtureOfExpertsLayer(Layer):
             return state
         model = cast("SoftMixtureOfExperts", self.model)
         model.VALIDATOR.validate_forward_inputs(
-            model,
+            self,
             state.hidden,
             state.probabilities,
             state.indices,

@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor._validation import ValidatorBase
+from emperor.compression import CompressionAxisOptions, CompressionConfig
 from emperor.layers import Layer, LayerState
 from emperor.parametric._config import (
     AdaptiveRouterOptions,
@@ -353,6 +354,13 @@ class ParametricHandlerValidator(ValidatorBase):
 
 
 class ParametricLayerHandlerValidator(ValidatorBase):
+    @staticmethod
+    def validate_compression(
+        config: ParametricLayerHandlerConfig, compression: CompressionConfig
+    ) -> None:
+        if compression.axis is not CompressionAxisOptions.FEATURE:
+            raise ValueError("Parametric layers require FEATURE compression.")
+
     @classmethod
     def validate(cls, model: "ParametricLayerHandler") -> None:
         Layer.VALIDATOR.validate(model)
