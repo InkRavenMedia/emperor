@@ -472,7 +472,9 @@ class TestLinearRuntimeDefaults(unittest.TestCase):
         for key in model_keys:
             with self.subTest(key=key):
                 flat_key = config_key_to_model_param(key)
-                runtime = package.bind_runtime_defaults({flat_key: getattr(config, key)})
+                runtime = package.bind_runtime_defaults(
+                    {flat_key: getattr(config, key)}
+                )
                 LinearConfigBuilder(runtime=runtime).build()
 
     def test_canonical_runtime_fields_bind_to_typed_options(self):
