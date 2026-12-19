@@ -6,10 +6,9 @@ from dataclasses import dataclass, field
 
 TensorShape = tuple[int, ...]
 
-_LAYER_WEIGHT = re.compile(
-    r"main_model\.(?P<recurrent>(?:step\.)?block_model\.)?"
-    r"layers\.(?P<index>\d+)\.model\.weight_params"
-)
+_STACK = r"main_model\.(?P<recurrent>(?:step\.)?block_model\.)?"
+_LAYER_WEIGHT = re.compile(_STACK + r"layers\.(?P<index>\d+)\.model\.weight_params")
+_COMPRESSOR = re.compile(_STACK + r"(?:layers\.\d+\.)?compressor\.")
 
 
 def checkpoint_config_overrides(
@@ -52,12 +51,17 @@ class _StackWeights:
 def _read_stack_weights(tensor_shapes: Mapping[str, TensorShape]) -> _StackWeights:
     direct = _StackWeights()
     recurrent = _StackWeights()
+    # Feature compression gives the inner matrices a private slot width.
+    # Only the external projections then identify the original hidden_dim.
+    compressed = any(_COMPRESSOR.match(name) for name in tensor_shapes)
     for name, shape in tensor_shapes.items():
         match = _LAYER_WEIGHT.fullmatch(name)
         if match is None:
             continue
         stack = recurrent if match["recurrent"] else direct
         stack.index_labels.add(match["index"])
+        if compressed:
+            continue
         matrix = _matrix_shape(shape)
         if matrix is not None:
             stack.matrix_dimensions.update(matrix)

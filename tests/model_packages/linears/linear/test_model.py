@@ -16,6 +16,7 @@ import torch
 import models.linears.linear.config as config
 import models.linears.linear.dataset_options as dataset_options
 import models.linears.linear.search_space as search_space
+from emperor.compression import CompressionOptions
 from emperor.config import BaseOptions
 from emperor.datasets.image.classification import (
     Cifar10,
@@ -1551,6 +1552,37 @@ class TestLinearPresetsAndMetadata(unittest.TestCase):
             package.checkpoint_config_overrides(shapes),
             {"hidden_dim": 6, "stack_num_layers": 1},
         )
+
+    def test_checkpoint_recovers_external_hidden_width_with_compressed_layers(self):
+        package = model_package("linears/linear")
+        for placement, recurrent in (("stack", False), ("layer", True)):
+            for method in CompressionOptions:
+                with self.subTest(placement=placement, method=method):
+                    configuration = package.build_configuration(
+                        config_overrides={
+                            "hidden_dim": 16,
+                            "stack_num_layers": 2,
+                            "recurrent_flag": recurrent,
+                            f"{placement}_compression_slots": 7,
+                            f"{placement}_compression_option": method,
+                        }
+                    )
+                    model = package.build_model(configuration)
+                    shapes = {
+                        key: tuple(value.shape)
+                        for key, value in model.state_dict().items()
+                    }
+                    recovered = package.checkpoint_config_overrides(shapes)
+                    self.assertEqual(recovered["hidden_dim"], 16)
+                    self.assertEqual(recovered["stack_num_layers"], 2)
+                    partial = {
+                        key: shape
+                        for key, shape in shapes.items()
+                        if key.startswith("main_model.")
+                    }
+                    self.assertNotIn(
+                        "hidden_dim", package.checkpoint_config_overrides(partial)
+                    )
 
     def test_checkpoint_omits_conflicting_width_and_gapped_layer_count(self):
         shapes = {
