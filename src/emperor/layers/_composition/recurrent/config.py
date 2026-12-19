@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from copy import deepcopy
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, ClassVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, ClassVar, cast
 
+from emperor.compression import (
+    CompressionAxisOptions,
+    CompressionConfig,
+    CompressionOptions,
+)
 from emperor.config import ConfigBase, optional_field
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
 
@@ -17,46 +21,26 @@ if TYPE_CHECKING:
     )
     from emperor.layers._composition.residual.config import ResidualConfig
     from emperor.layers._config import GateConfig
-    from emperor.linears import LinearLayerConfig
     from emperor.memory import DynamicMemoryConfig
     from emperor.sampler import TokenSamplerConfig
 
 
 @dataclass(kw_only=True)
-class RecurrentCompressionConfig(ConfigBase):
-    input_dim: int | None = optional_field(
-        "Feature width supplied by the recurrent owner."
-    )
-    max_slots: int | None = optional_field(
-        "Maximum slot count for each inner block call."
-    )
-    scorer_config: LinearLayerConfig | None = optional_field(
-        "Overrides the linear scorer inherited from the transition's expert or "
-        "ordinary layer. A block without a linear template uses a linear layer with bias."
-    )
-
-    def _registry_owner(self) -> type:
-        from .runtime.compression import RecurrentTokenCompressor
-
-        return RecurrentTokenCompressor
+class RecurrentCompressionConfig(CompressionConfig):
+    """Infer a SoftSlot scoring template from recurrent transition models."""
 
     def with_processing_scorer(
         self, model_config: ConfigBase, input_dim: int | None
     ) -> RecurrentCompressionConfig:
         from emperor.layers._config import LayerConfig
 
-        if self.scorer_config is not None:
+        if (
+            self.scorer_config is not None
+            or self.option is CompressionOptions.TOKEN_MIXER
+        ):
             return self
         template = LayerConfig.find_processing_linear_template(model_config)
-        if template is None:
-            return self
-        scorer = replace(
-            deepcopy(template),
-            input_dim=input_dim,
-            output_dim=self.max_slots,
-            bias_flag=True if template.bias_flag is None else template.bias_flag,
-        )
-        return replace(self, scorer_config=scorer)
+        return self.with_scorer_template(template, input_dim)
 
 
 @dataclass
@@ -70,7 +54,7 @@ class RecurrentCompositionConfig(ConfigBase):
             "help": "Stop on answer acceleration or decoder token convergence during evaluation."
         },
     )
-    compression_config: RecurrentCompressionConfig | None = field(
+    compression_config: CompressionConfig | None = field(
         default=None,
         kw_only=True,
         metadata={"help": "Optional token compression around the inner block."},
@@ -147,11 +131,24 @@ class RecurrentCompositionConfig(ConfigBase):
             transition_config for _, transition_config in self.transition_config_items()
         )
 
-    def resolve_compression_config(self) -> RecurrentCompressionConfig | None:
+    def resolve_compression_config(self) -> CompressionConfig | None:
+        from emperor.layers._config import LayerConfig
+
         compression = self.compression_config
+        if compression is None:
+            return None
+        if not isinstance(cast(object, compression), CompressionConfig):
+            raise TypeError("compression_config must be a CompressionConfig.")
+        if compression.axis is CompressionAxisOptions.FEATURE:
+            raise ValueError("Recurrent transitions require SEQUENCE compression.")
+        if compression.input_dim not in (None, self.output_dim):
+            raise ValueError(
+                "Recurrent compression input_dim must match the transition width."
+            )
         if isinstance(compression, RecurrentCompressionConfig):
             return compression.with_processing_scorer(self, self.output_dim)
-        return compression
+        template = LayerConfig.find_processing_linear_template(self)
+        return compression.with_scorer_template(template, self.output_dim)
 
     def transition_config_items(self) -> tuple[tuple[str, ConfigBase], ...]:
         return tuple(

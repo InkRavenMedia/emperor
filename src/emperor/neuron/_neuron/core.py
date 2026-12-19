@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, cast
 import torch
 from torch import Tensor
 
-from emperor.layers import LayerState, RecurrentCompressionConfig
+from emperor.compression import Compression, CompressionConfig
+from emperor.layers import LayerConfig, LayerState
 from emperor.neuron._axons import Axons
 from emperor.neuron._config import NeuronConfig
 from emperor.neuron._feedback import NeuronFeedback
@@ -22,7 +23,6 @@ from emperor.nn import Module
 if TYPE_CHECKING:
     from typing import Protocol
 
-    from emperor.config import ConfigBase
     from emperor.layers import LayerStack
     from emperor.linears import LinearAbstract
     from emperor.neuron._config import LocalSequenceLearningConfig, NucleusConfig
@@ -32,11 +32,6 @@ if TYPE_CHECKING:
     )
 
     SequenceState = TransformerEncoderLayerState | TransformerDecoderLayerState
-
-    class _SequenceCompressor(Protocol):
-        def configure_block(self, config: ConfigBase) -> ConfigBase: ...
-
-        def __call__(self, block: Nucleus, state: SequenceState) -> SequenceState: ...
 
     class _ResidualHistory(Protocol):
         next_source_padding: Tensor | None
@@ -124,18 +119,16 @@ class Neuron(Module):
 
     def __build_sequence_compressor(
         self, nucleus_config: NucleusConfig, width: int
-    ) -> _SequenceCompressor | None:
+    ) -> Compression | None:
         compression = self.cfg.sequence_compression_config
         if compression is None:
             return None
         assert nucleus_config.model_config is not None
-        compression = compression.with_processing_scorer(
-            nucleus_config.model_config, width
+        template = LayerConfig.find_processing_linear_template(
+            nucleus_config.model_config
         )
-        return cast(
-            "_SequenceCompressor",
-            compression.build(RecurrentCompressionConfig(input_dim=width)),
-        )
+        compression = compression.with_scorer_template(template, width)
+        return compression.build(CompressionConfig(input_dim=width))
 
     def __initialize_counters(self) -> None:
         self.register_buffer(

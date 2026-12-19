@@ -51,6 +51,7 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
         )
 
         self.step = self.__build_step()
+        self.requires_sequence_input = self.step.requires_sequence_input
         self.latent_updates_per_answer_update = (
             self.step.latent_updates_per_answer_update
         )

@@ -73,14 +73,6 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         if self.stopping_config is not None:
             self.stopping_config.validate_input(state, self.training)
 
-    def forward_sequence(self, hidden: Tensor) -> LayerState:
-        if self.step.compressor is None:
-            return super().forward_sequence(hidden)
-        from emperor.layers._layer import Layer
-
-        Layer.VALIDATOR.validate_sequence_input(hidden)
-        return self(LayerState(hidden))
-
     @abstractmethod
     def forward(self, state: LayerState) -> LayerState:
         pass

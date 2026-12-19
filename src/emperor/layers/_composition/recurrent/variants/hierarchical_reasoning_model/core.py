@@ -50,6 +50,7 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
         self.high_cycles: int = self.cfg.high_cycles
 
         self.step = self.__build_step()
+        self.requires_sequence_input = self.step.requires_sequence_input
         self.low_cycles: int = self.step.low_cycles
         self.handoff = RecurrentDepthHandoff(
             self.step, self.recurrent_iteration_schedule

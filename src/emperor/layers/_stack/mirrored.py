@@ -21,11 +21,11 @@ class MirroredLayerStack(LayerStack):
             self.depth_per_arm - 1
         )
         expansion = (
-            (self.input_dim, self.hidden_dim),
+            (self.layer_dimension_resolver.input_dim, self.hidden_dim),
             *interior_arm_dimensions,
         )
         contraction = (
             *interior_arm_dimensions,
-            (self.hidden_dim, self.output_dim),
+            (self.hidden_dim, self.layer_dimension_resolver.output_dim),
         )
         return (*expansion, *contraction)

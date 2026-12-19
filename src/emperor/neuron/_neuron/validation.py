@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor._validation import ValidatorBase
-from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
+from emperor.compression import CompressionAxisOptions, CompressionConfig
+from emperor.layers import AttentionResidualConfig
 from emperor.neuron._axons.validation import AxonsValidator
 from emperor.neuron._nucleus.validation import NucleusValidator
 from emperor.neuron._terminal.validation import Validator
@@ -49,9 +50,11 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     ) -> None:
         if compression is None:
             return
-        if not isinstance(compression, RecurrentCompressionConfig):
-            raise TypeError(
-                "sequence_compression_config requires RecurrentCompressionConfig."
+        if not isinstance(compression, CompressionConfig):
+            raise TypeError("sequence_compression_config requires CompressionConfig.")
+        if compression.axis is CompressionAxisOptions.FEATURE:
+            raise ValueError(
+                "Neuron sequence_compression_config requires SEQUENCE compression."
             )
         if compression.input_dim not in (None, width):
             raise ValueError(

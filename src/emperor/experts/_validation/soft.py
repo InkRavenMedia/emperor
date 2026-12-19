@@ -14,6 +14,7 @@ from emperor.experts._config import SoftMixtureOfExpertsConfig, SoftMoERouterCon
 from emperor.experts._validation.mixture import MixtureOfExpertsValidator
 
 if TYPE_CHECKING:
+    from emperor.experts._layers.layer import MixtureOfExpertsLayer
     from emperor.experts._routing.soft import SoftMoERouter
     from emperor.experts._variants.soft import SoftMixtureOfExperts
     from emperor.layers import LayerConfig, LayerStackConfig
@@ -246,7 +247,7 @@ class SoftMixtureOfExpertsValidator(
     @classmethod
     def validate_forward_inputs(
         cls,
-        model: "SoftMixtureOfExperts",
+        model: "SoftMixtureOfExperts | MixtureOfExpertsLayer",
         input_batch: Tensor,
         probabilities: Tensor | None,
         indices: Tensor | None,

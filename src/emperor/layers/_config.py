@@ -1,7 +1,8 @@
 from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Self
 
+from emperor.compression import CompressionAxisOptions, CompressionConfig
 from emperor.config import ConfigBase, optional_field
 from emperor.layers._options import (
     ActivationOptions,
@@ -96,6 +97,16 @@ class LayerConfig(ConfigBase):
         "DYISRU starts with beta=4, learned through softplus with a 1e-5 floor. "
         "Disable with layer_norm_position=DISABLED."
     )
+    # The original layer repr participates in the BATCH checkpoint identity.
+    compression_config: CompressionConfig | None = field(
+        default=None,
+        repr=False,
+        kw_only=True,
+        metadata={
+            "help": "Compress around this layer's model. Its pipeline sees the "
+            "restored dimensions. Each repeated layer owns a separate compressor."
+        },
+    )
 
     @classmethod
     def find_processing_linear_template(
@@ -171,6 +182,32 @@ class LayerStackConfig(ConfigBase):
     layer_config: LayerConfig | None = optional_field(
         "Base layer config used to build each stack layer."
     )
+    # The original layer repr participates in the BATCH checkpoint identity.
+    compression_config: CompressionConfig | None = field(
+        default=None,
+        repr=False,
+        kw_only=True,
+        metadata={
+            "help": "Compress once around the entire stack. FEATURE changes the "
+            "processing width. A matching hidden_dim follows the compressed width."
+        },
+    )
+
+    def processing_config(self) -> Self:
+        """Resolve the actual widths inside this stack's compression boundary."""
+        compression = self.compression_config
+        if compression is None:
+            return self
+        if compression.axis is not CompressionAxisOptions.FEATURE:
+            return replace(self, compression_config=None)
+        width = compression.max_slots
+        return replace(
+            self,
+            input_dim=width,
+            output_dim=width,
+            hidden_dim=width if self.hidden_dim == self.input_dim else self.hidden_dim,
+            compression_config=None,
+        )
 
     def _registry_owner(self) -> type:
         from emperor.layers._stack import LayerStack

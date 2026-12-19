@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from numbers import Integral
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 from emperor._validation import AdaptiveGroupingTraversal
+from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
 from emperor.config import ConfigBase
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingInterface, HaltingStateBase
+    from emperor.layers._config import LayerConfig, LayerStackConfig
     from emperor.memory import MemoryInterface
 
 _HALTING_CONFIG_FIELDS = (
@@ -25,6 +28,84 @@ _MEMORY_CONFIG_FIELDS = (
     "test_time_training_num_inner_steps",
     "model_config",
 )
+
+
+class LayerCompressionValidator:
+    """Validate the boundary owned by a layer or stack before building children."""
+
+    @classmethod
+    def validate_stack(cls, stack: LayerStackConfig) -> None:
+        cls.validate(stack)
+        layer = stack.layer_config
+        if layer is None or layer.compression_config is None:
+            return
+        from emperor.layers._config import MirroredLayerStackConfig
+
+        processing = stack.processing_config()
+        uses_hidden = processing.num_layers != 1 or isinstance(
+            stack, MirroredLayerStackConfig
+        )
+        if uses_hidden and processing.input_dim != processing.hidden_dim:
+            raise ValueError(
+                "Per-layer compression requires a constant processing width."
+            )
+        cls.validate(
+            replace(
+                layer, input_dim=processing.input_dim, output_dim=processing.output_dim
+            )
+        )
+        outer = stack.compression_config
+        length = layer.compression_config.sequence_length
+        if (
+            outer is None
+            or outer.axis is CompressionAxisOptions.FEATURE
+            or length is None
+        ):
+            return
+        # SoftSlot can receive fewer tokens than its cap. A fixed outer map
+        # always supplies exactly max_slots positions to the inner layers.
+        assert outer.max_slots is not None
+        if length > outer.max_slots or (
+            outer.sequence_length is not None and length != outer.max_slots
+        ):
+            raise ValueError(
+                "Layer sequence_length is incompatible with stack compression."
+            )
+
+    @classmethod
+    def validate(cls, owner: LayerConfig | LayerStackConfig) -> None:
+        compression = cast(object, owner.compression_config)
+        if compression is None:
+            return
+        from emperor.layers._config import LayerStackConfig
+
+        if not isinstance(compression, CompressionConfig):
+            raise TypeError("compression_config must be a CompressionConfig.")
+        if owner.input_dim != owner.output_dim:
+            raise ValueError("Compression requires equal input_dim and output_dim.")
+        if compression.input_dim not in (None, owner.input_dim):
+            raise ValueError(
+                "Compression input_dim must match the layer or stack width."
+            )
+        Compression.VALIDATOR.validate(replace(compression, input_dim=owner.input_dim))
+        layer = owner.layer_config if isinstance(owner, LayerStackConfig) else owner
+        assert layer is not None
+        if getattr(layer, "sequence_expansion_config", None) is not None:
+            raise ValueError("Compression does not support sequence expansion.")
+        model = layer.layer_model_config
+        if hasattr(model, "kernel_size"):
+            raise ValueError("Compression requires feature-last inputs.")
+        if compression.axis is CompressionAxisOptions.FEATURE and not (
+            hasattr(model, "input_dim") and hasattr(model, "output_dim")
+        ):
+            raise ValueError(
+                "Feature compression requires a model with configurable "
+                "input_dim and output_dim."
+            )
+        validator = getattr(layer.registry_owner(), "VALIDATOR", None)
+        validate = getattr(validator, "validate_compression", None)
+        if callable(validate):
+            validate(layer, compression)
 
 
 class LayerControllerValidator:

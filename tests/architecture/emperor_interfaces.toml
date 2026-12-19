@@ -43,6 +43,7 @@ retired_modules = [
   "emperor.layers.execution",
   "emperor.layers._recurrent",
   "emperor.layers._composition.recurrent.utilities",
+  "emperor.layers._composition.recurrent.runtime.compression",
   "emperor.layers._composition.recurrent.runtime.sequence_layout",
   "emperor.layers._stack_delegates",
   "emperor.layers._mirrored",
@@ -238,6 +239,12 @@ module = "emperor.halting"
 kind = "runtime"
 exports = ["HaltingConfig", "SoftHaltingConfig", "StickBreakingConfig", "HaltingHiddenStateModeOptions", "HaltingInterface", "HaltingBase", "HaltingStateBase", "SoftHalting", "SoftHaltingState", "StickBreaking", "StickBreakingState", "HaltingMonitorCallback", "HaltingUsageTracker", "HaltingUsageTrackerManager", "ConfidenceStabilityConfig", "PredictionConfig", "TaskReadout", "StoppingSession", "AccelerationConfig", "AccelerationState", "AdaptiveComputationTimeConfig", "AdaptiveComputationTime", "AdaptiveComputationTimeState", "PixelEntropyConfig", "RavenConfig", "TokenConvergenceConfig", "TokenConvergenceState", "CATEConfig", "DynamicConfidenceConfig", "ExitIdentity", "ReferenceRun", "SpikeCPConfig", "SpikeCalibration", "SpikeRun", "RetrievalExitConfig", "RetrievalIndex", "RetrievalRun", "AnswerConvergenceConfig", "ContinuousStabilityConfig", "JustOnTimeConfig", "TokenCommitment"]
 owners = ["emperor.halting._config", "emperor.halting._config", "emperor.halting._config", "emperor.halting._config", "emperor.halting._interface", "emperor.halting._base", "emperor.halting._base", "emperor.halting._variants.soft", "emperor.halting._variants.soft", "emperor.halting._variants.stick_breaking", "emperor.halting._variants.stick_breaking", "emperor.halting._monitoring.callback", "emperor.halting._monitoring.tracking", "emperor.halting._monitoring.tracking", "emperor.halting._stopping.prediction", "emperor.halting._stopping.prediction", "emperor.halting._stopping.session", "emperor.halting._stopping.session", "emperor.halting._stopping.convergence", "emperor.halting._stopping.convergence", "emperor.halting._config", "emperor.halting._variants.adaptive_computation_time", "emperor.halting._variants.adaptive_computation_time", "emperor.halting._stopping.position", "emperor.halting._stopping.prediction", "emperor.halting._stopping.position", "emperor.halting._stopping.position", "emperor.halting._stopping.prediction", "emperor.halting._stopping.prediction", "emperor.halting._stopping.reference", "emperor.halting._stopping.reference", "emperor.halting._stopping.calibration", "emperor.halting._stopping.calibration", "emperor.halting._stopping.calibration", "emperor.halting._stopping.retrieval", "emperor.halting._stopping.retrieval", "emperor.halting._stopping.retrieval", "emperor.halting._stopping.prediction", "emperor.halting._stopping.convergence", "emperor.halting._stopping.position", "emperor.halting._stopping.position"]
+
+[[interfaces]]
+module = "emperor.compression"
+kind = "runtime"
+exports = ["Compression", "CompressionConfig", "CompressionAxisOptions", "CompressionOptions", "RestorationOptions"]
+owners = ["emperor.compression._base", "emperor.compression._config", "emperor.compression._options", "emperor.compression._options", "emperor.compression._options"]
 
 [[interfaces]]
 module = "emperor.layers"

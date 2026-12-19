@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from torch import Tensor
 
+from emperor.compression import CompressionAxisOptions
 from emperor.layers._config import LayerConfig
 from emperor.layers._layer.validation import LayerValidator
 from emperor.layers._pipeline import LayerProcessingPipeline
@@ -35,15 +37,25 @@ class Layer(LayerModuleBase):
         self.input_dim: int = self.cfg.input_dim
         self.output_dim: int = self.cfg.output_dim
         self.layer_model_config = self.cfg.layer_model_config
+        self.compressor = self._build_compressor(
+            self.cfg.compression_config, self.input_dim
+        )
 
         self.pipeline = LayerProcessingPipeline(self.cfg)
         self.model = self.__build_model()
 
     def __build_model(self) -> Module:
+        config = self.layer_model_config
+        input_dim, output_dim = self.input_dim, self.output_dim
+        if self.compressor is not None:
+            assert config is not None
+            config = self.compressor.configure_block(config)
+            if self.compressor.axis is CompressionAxisOptions.FEATURE:
+                input_dim = output_dim = self.compressor.max_slots
         model = self._build_from_config(
-            self.layer_model_config,
-            input_dim=self.input_dim,
-            output_dim=self.output_dim,
+            config,
+            input_dim=input_dim,
+            output_dim=output_dim,
         )
         return self.VALIDATOR.validate_layer_model(model)
 
@@ -88,8 +100,11 @@ class Layer(LayerModuleBase):
         return state
 
     def _handle_layer_processing(self, state: LayerState) -> LayerState:
+        run_model = self._handle_model_processing
+        if self.compressor is not None:
+            run_model = partial(self._run_compressed_block, self.compressor, run_model)
         return self.pipeline.process_normal_layer(
-            state, run_model=self._handle_model_processing, halting_already_checked=True
+            state, run_model=run_model, halting_already_checked=True
         )
 
     def _handle_model_processing(
