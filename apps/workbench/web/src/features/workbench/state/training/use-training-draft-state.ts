@@ -213,6 +213,7 @@ export function useTrainingDraftState({
         selectedPreset: selectedPrimaryPreset,
       }),
     [
+      activeExperimentTask,
       configSnapshots,
       datasets,
       presets,

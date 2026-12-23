@@ -47,6 +47,7 @@ function createApplicabilityEvaluator(
   const visiting = new Set<string>();
 
   function isApplicable(field: ConfigField): boolean {
+    if (field.inactiveForTask) return false;
     const token = configKeyToken(field.key);
     const existing = results.get(token);
     if (existing !== undefined) {
