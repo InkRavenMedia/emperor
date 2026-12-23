@@ -273,6 +273,49 @@ assert semantic_module not in sys.modules
             "to disable recurrent residuals.",
         )
 
+    def test_graph_descriptions_preserve_config_and_module_precedence(self) -> None:
+        from emperor.layers import (
+            InnerThinkingRecurrentConfig,
+            LayerStackConfig,
+            MirroredLayerStackConfig,
+        )
+        from emperor.layers._pipeline.delegates.normalization_variants import (
+            DynamicTanh,
+        )
+        from emperor.layers._stack.shared_controllers import LayerStackSharedControllers
+
+        ordinary = LayerStackSharedControllers(
+            LayerStackConfig(input_dim=4, output_dim=4)
+        )
+        mirrored = LayerStackSharedControllers(
+            MirroredLayerStackConfig(input_dim=4, output_dim=4)
+        )
+        configured = nn.Module()
+        configured.cfg = InnerThinkingRecurrentConfig()
+        for module, description in (
+            (
+                ordinary,
+                "Builds an ordered stack of Layer blocks, with shared dimensions and "
+                "optional shared gate, halting, or memory modules.",
+            ),
+            (
+                mirrored,
+                "Own stack-wide controller construction, validation, and binding.",
+            ),
+            (
+                DynamicTanh(4),
+                "DyT: weight * tanh(alpha * x) + bias, with scalar alpha initially 0.5.",
+            ),
+            (
+                configured,
+                "Token-selective recurrence with a full first pass and masked updates.",
+            ),
+        ):
+            with self.subTest(module=type(module), description=description):
+                self.assertEqual(
+                    inspect_model_graph(module).nodes[0].description, description
+                )
+
     def test_capture_limit_values_must_be_positive_plain_integers(self) -> None:
         for invalid in (True, 0, -1, 1.5):
             with self.subTest(invalid=invalid):

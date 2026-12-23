@@ -174,6 +174,9 @@ def module_configuration(
 
 
 def _explicit_docstring_description(class_type: type[Any]) -> str | None:
+    policy = SEMANTIC_TYPE_CATALOG.policy_for(class_type)
+    if policy is not None and policy.fallback_description is not None:
+        return policy.fallback_description
     raw_docstring = class_type.__dict__.get("__doc__")
     if not isinstance(raw_docstring, str):
         return None
