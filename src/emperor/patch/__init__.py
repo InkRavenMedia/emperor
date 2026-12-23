@@ -1,5 +1,6 @@
 from emperor.patch._base import PatchBase
 from emperor.patch._config import (
+    Conv2dLayerConfig,
     ConvPatchEmbeddingConfig,
     LinearPatchEmbeddingConfig,
     PatchConfig,
@@ -11,6 +12,7 @@ __all__ = (
     "PatchConfig",
     "LinearPatchEmbeddingConfig",
     "ConvPatchEmbeddingConfig",
+    "Conv2dLayerConfig",
     "PatchBase",
     "PatchEmbeddingLinear",
     "PatchEmbeddingConv",

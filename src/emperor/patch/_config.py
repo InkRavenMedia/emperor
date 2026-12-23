@@ -58,6 +58,28 @@ class LinearPatchEmbeddingConfig(PatchConfig):
 
 
 @dataclass
+class Conv2dLayerConfig(ConfigBase):
+    input_dim: int | None = optional_field("Input channel count (Conv2d in_channels).")
+    output_dim: int | None = optional_field(
+        "Output channel count (Conv2d out_channels)."
+    )
+    kernel_size: int | None = optional_field("Conv2d kernel size.")
+    stride: int | None = optional_field("Conv2d stride.")
+    padding: int | None = optional_field("Conv2d padding.")
+    bias_flag: bool | None = optional_field("Add a learnable bias to the output.")
+
+    def kernel_parameters(self) -> tuple[int, int, int]:
+        from emperor.patch._conv2d import Conv2dLayer
+
+        return Conv2dLayer.VALIDATOR.kernel_parameters(self)
+
+    def _registry_owner(self) -> type:
+        from emperor.patch._conv2d import Conv2dLayer
+
+        return Conv2dLayer
+
+
+@dataclass
 class ConvPatchEmbeddingConfig(PatchConfig):
     conv_stack_config: "LayerStackConfig | None" = optional_field(
         "LayerStack config used to build the Conv2d patch-extraction stack. "
@@ -66,7 +88,6 @@ class ConvPatchEmbeddingConfig(PatchConfig):
     )
 
     def geometry(self) -> PatchGeometry:
-        from emperor.convs import Conv2dLayerConfig
         from emperor.layers import (
             LayerConfig,
             LayerStackConfig,

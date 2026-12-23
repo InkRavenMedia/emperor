@@ -6,7 +6,6 @@ from typing import cast
 import torch
 
 from emperor.config import ConfigBase, optional_field
-from emperor.convs import Conv2dLayerConfig
 from emperor.halting import (
     HaltingBase,
     HaltingConfig,
@@ -39,6 +38,7 @@ from emperor.memory import (
     MemoryPositionOptions,
     WeightedDynamicMemoryConfig,
 )
+from emperor.patch import Conv2dLayerConfig
 
 
 def _layer_config(

@@ -14,6 +14,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.patch._config import (
+    Conv2dLayerConfig,
     ConvPatchEmbeddingConfig,
     LinearPatchEmbeddingConfig,
     PatchConfig,
@@ -22,6 +23,7 @@ from emperor.patch._config import (
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import GroupingConfig
     from emperor.patch._base import PatchBase
+    from emperor.patch._conv2d import Conv2dLayer
 
 
 class PatchValidator(ValidatorBase):
@@ -79,8 +81,6 @@ class PatchValidator(ValidatorBase):
         input_dim: int,
         output_dim: int,
     ) -> None:
-        from emperor.convs import Conv2dLayerConfig
-
         if not isinstance(stack, LayerStackConfig):
             raise TypeError(
                 f"{field} must be an instance of LayerStackConfig for "
@@ -204,4 +204,59 @@ class PatchValidator(ValidatorBase):
                 f"'num_input_channels', received "
                 f"num_input_channels={model.num_input_channels} and input shape "
                 f"{tuple(X.shape)}."
+            )
+
+
+class Conv2dLayerValidator(ValidatorBase):
+    @classmethod
+    def validate(cls, model: "Conv2dLayer") -> None:
+        config = model.cfg
+        cls.validate_required_fields(config)
+        cls.validate_field_types(config)
+        assert config.input_dim is not None
+        assert config.output_dim is not None
+        cls.validate_dimensions(
+            input_dim=config.input_dim, output_dim=config.output_dim
+        )
+        cls.kernel_parameters(config)
+
+    @classmethod
+    def kernel_parameters(cls, config: Conv2dLayerConfig) -> tuple[int, int, int]:
+        return (
+            cls._kernel_value("kernel_size", config.kernel_size, minimum=1),
+            cls._kernel_value("stride", config.stride, minimum=1),
+            cls._kernel_value("padding", config.padding, minimum=0),
+        )
+
+    @staticmethod
+    def _kernel_value(name: str, value: object, *, minimum: int) -> int:
+        if value is None:
+            raise ValueError(f"{name} is required for Conv2dLayerConfig, received None")
+        if type(value) is not int:
+            raise TypeError(
+                f"{name} must be int for Conv2dLayerConfig, got {type(value).__name__}"
+            )
+        if value < minimum:
+            raise ValueError(f"{name} must be >= {minimum}, received {value}")
+        return value
+
+    @staticmethod
+    def validate_forward_inputs(X: object, expected_input_channels: int) -> None:
+        if not isinstance(X, Tensor):
+            raise TypeError(
+                f"Input Error: forward input must be a Tensor, "
+                f"received {type(X).__name__}."
+            )
+        if X.dim() != 4:
+            raise ValueError(
+                f"Input Error: Conv2dLayer expects a 4D input tensor "
+                f"(batch, channels, height, width), received a "
+                f"{X.dim()}D tensor with shape {tuple(X.shape)}."
+            )
+        actual_input_channels = X.size(1)
+        if actual_input_channels != expected_input_channels:
+            raise ValueError(
+                "Input Error: Conv2dLayer input channel dimension is invalid, "
+                f"expected {expected_input_channels}, received "
+                f"{actual_input_channels} for input shape {tuple(X.shape)}."
             )
