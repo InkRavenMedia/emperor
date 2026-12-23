@@ -5,7 +5,10 @@ import {
 } from "@/features/workbench/state/model-package/model-package-selection";
 import type { ConfigField, Dataset, Preset } from "@/lib/api/models";
 import { configSectionsFields } from "@/lib/config";
-import { runtimeDefaultsEditor } from "@/features/workbench/state/runtime-defaults/runtime-defaults";
+import {
+  applicableConfigFields,
+  runtimeDefaultsEditor,
+} from "@/features/workbench/state/runtime-defaults/runtime-defaults";
 import { type ConfigSnapshot } from "@/lib/config-snapshots";
 
 function field(overrides: Partial<ConfigField> & Pick<ConfigField, "key">): ConfigField {
@@ -59,6 +62,73 @@ function snapshot(overrides: Partial<ConfigSnapshot> & Pick<ConfigSnapshot, "id"
 }
 
 describe("target selection", () => {
+  it("scopes ViT readouts to the image task and active objective", () => {
+    const reconstruct = [{ key: "OBJECTIVE", values: ["RECONSTRUCTION", "BOTH"] }];
+    const schemaFields = [
+      field({ key: "OBJECTIVE", type: "enum", default: "BOTH" }),
+      field({ key: "CLASSIFIER_HEAD_OPTION", applicableWhen: [
+        { key: "OBJECTIVE", values: ["CLASSIFICATION", "BOTH"] },
+      ] }),
+      field({ key: "RECONSTRUCTION_LOSS_WEIGHT", applicableWhen: [
+        { key: "OBJECTIVE", values: ["BOTH"] },
+      ] }),
+      field({ key: "MASK_RATIO", applicableWhen: reconstruct }),
+      field({ key: "RECONSTRUCTION_HEAD_OPTION", applicableWhen: reconstruct }),
+      field({ key: "RECONSTRUCTION_HEAD_BANK_SIZE", applicableWhen: [
+        { key: "RECONSTRUCTION_HEAD_OPTION", values: ["ADAPTIVE_LINEAR"] },
+      ] }),
+    ];
+    function visible(experimentTask: string, overrides: Record<string, string> = {}) {
+      const { configFields } = deriveModelPackageSelection({
+        schemaFields, configSnapshots: [], experimentTask,
+        selectedModelType: "vit", selectedModel: "linear", selectedPreset: "baseline",
+      });
+      return applicableConfigFields(configFields, overrides).map((entry) => entry.key).sort();
+    }
+    const joint = "image-classification-reconstruction";
+    const adaptive = { RECONSTRUCTION_HEAD_OPTION: "ADAPTIVE_LINEAR" };
+    expect(visible(joint, { OBJECTIVE: "CLASSIFICATION" })).toEqual([
+      "CLASSIFIER_HEAD_OPTION", "OBJECTIVE",
+    ]);
+    expect(visible(joint, { OBJECTIVE: "RECONSTRUCTION" })).toEqual([
+      "MASK_RATIO", "OBJECTIVE", "RECONSTRUCTION_HEAD_OPTION",
+    ]);
+    expect(visible(joint, adaptive)).toEqual(schemaFields.map((f) => f.key).sort());
+    expect(visible("masked-image-pretraining", adaptive)).toEqual([
+      "MASK_RATIO", "RECONSTRUCTION_HEAD_BANK_SIZE", "RECONSTRUCTION_HEAD_OPTION",
+    ]);
+    expect(visible("image-classification")).toEqual([]);
+  });
+
+  it("removes stale ViT task settings from inspection and training overrides", () => {
+    const saved = {
+      HIDDEN_DIM: "32",
+      OBJECTIVE: "BOTH",
+      MASK_RATIO: "0.25",
+      MIXED_IMAGE_SOURCES: "mnist,cifar10",
+      MIXED_IMAGE_HEAD_OPTION: "ADAPTIVE_LINEAR",
+      OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: "3",
+    };
+    const overridesFor = (experimentTask: string) => {
+      const { configFields } = deriveModelPackageSelection({
+        schemaFields: Object.keys(saved).map((key) => field({ key })),
+        configSnapshots: [],
+        experimentTask,
+        selectedModelType: "vit",
+        selectedModel: "linear_adaptive",
+        selectedPreset: "baseline",
+      });
+      return runtimeDefaultsEditor.normalize(configFields, saved);
+    };
+    expect(overridesFor("image-classification")).toEqual({ HIDDEN_DIM: "32" });
+    expect(overridesFor("mixed-image-classification")).toEqual({
+      HIDDEN_DIM: "32",
+      MIXED_IMAGE_SOURCES: "mnist,cifar10",
+      MIXED_IMAGE_HEAD_OPTION: "ADAPTIVE_LINEAR",
+      OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: "3",
+    });
+  });
+
   it("restricts stopping choices to the selected task and clears stale fields", () => {
     const selector = "CLUSTER_STOPPING_OPTION";
     const threshold = "CLUSTER_STOPPING_DISTANCE_THRESHOLD";

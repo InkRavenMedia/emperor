@@ -111,7 +111,11 @@ export type ConfigFieldCondition = z.infer<typeof configFieldConditionSchema>;
 export type ConfigField = Omit<
   z.infer<typeof configFieldSchema>,
   "description"
-> & { description?: string };
+> & {
+  description?: string;
+  /** Derived locally when the user selects an experiment task. */
+  inactiveForTask?: boolean;
+};
 export type SearchAxis = z.infer<typeof searchAxisSchema>;
 export type SearchSpace = z.infer<typeof searchSpaceSchema>;
 

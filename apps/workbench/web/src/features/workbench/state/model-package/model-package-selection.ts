@@ -47,6 +47,44 @@ export function stoppingChoicesForTask<T>(choices: T[], task?: string): T[] {
   return [];
 }
 
+function vitImageFieldsForTask(fields: ConfigField[], task: string): ConfigField[] {
+  const joint = task === "image-classification-reconstruction";
+  const masked = task === "masked-image-pretraining";
+  const mixed = task === "mixed-image-classification";
+  // Keep inactive controls in the schema so normalization also drops stale
+  // overrides and search axes when the user changes tasks.
+  return fields.map((field) => {
+    const key = field.configKey;
+    if (
+      key === "OBJECTIVE" ||
+      key.startsWith("CLASSIFIER_HEAD_") ||
+      key === "RECONSTRUCTION_LOSS_WEIGHT"
+    ) {
+      return joint ? field : { ...field, inactiveForTask: true };
+    }
+    if (key === "MIXED_IMAGE_SOURCES") {
+      return joint || masked || mixed ? field : { ...field, inactiveForTask: true };
+    }
+    if (key.startsWith("MIXED_IMAGE_HEAD_") || key.startsWith("OUTPUT_WEIGHT_MIXTURE_")) {
+      return mixed ? field : { ...field, inactiveForTask: true };
+    }
+    if (
+      key === "MASK_RATIO" ||
+      key === "MASK_BLOCK_SIZE" ||
+      key.startsWith("RECONSTRUCTION_HEAD_")
+    ) {
+      if (joint) return field;
+      if (!masked) return { ...field, inactiveForTask: true };
+      // Standalone pretraining always reconstructs and has no objective selector.
+      return {
+        ...field,
+        applicableWhen: field.applicableWhen.filter(({ key }) => key !== "OBJECTIVE"),
+      };
+    }
+    return field;
+  });
+}
+
 export function deriveModelPackageSelection(
   input: ModelPackageSelectionInput,
 ): ModelPackageSelection {
@@ -55,7 +93,11 @@ export function deriveModelPackageSelection(
   const selectedPresetMeta = (input.presets ?? []).find(
     (preset) => preset.name === input.selectedPreset,
   );
-  const fields = (input.schemaFields ?? []).flatMap((field) => {
+  const schema = input.schemaFields ?? [];
+  const taskFields = input.selectedModelType === "vit" && input.experimentTask
+    ? vitImageFieldsForTask(schema, input.experimentTask)
+    : schema;
+  const fields = taskFields.flatMap((field) => {
     if (field.key !== "CLUSTER_STOPPING_OPTION") return [field];
     const choices = stoppingChoicesForTask(field.choices, input.experimentTask);
     return choices.length > 0 ? [{ ...field, choices }] : [];
