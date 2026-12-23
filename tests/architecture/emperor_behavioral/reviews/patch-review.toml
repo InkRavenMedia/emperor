@@ -1,14 +1,15 @@
 family = "patch"
 status = "approved"
 implementer = "codex"
-reviewer = "ownership_review"
+reviewer = "patch_review"
 verdict = "approved"
-review_date = "2026-12-13"
-requested_scope = "Independent review of typed construction, image isolation, effective geometry, native ViT and Mixer reconstruction, checkpoint identity and test discovery."
+review_date = "2026-12-23"
+requested_scope = "Review patch ownership, configuration and validator dispatch, public imports, numerical behavior, checkpoint identity, and test coverage after moving the convolution layer."
 reviewed_modules = [
   "src/emperor/patch/__init__.py",
   "src/emperor/patch/_base.py",
   "src/emperor/patch/_config.py",
+  "src/emperor/patch/_conv2d.py",
   "src/emperor/patch/_geometry.py",
   "src/emperor/patch/_validation.py",
   "src/emperor/patch/_variants/__init__.py",
@@ -17,6 +18,7 @@ reviewed_modules = [
 ]
 focused_tests = [
   "tests/unit/test_patch_behavior.py",
+  "tests/unit/test_patch_conv2d.py",
   "tests/unit/test_patch_geometry.py",
   "tests/unit/test_patch_grouping.py",
   "tests/unit/test_patch_validator.py",
@@ -29,8 +31,25 @@ integration_tests = [
   "tests/model_packages/vit/expert_linear_adaptive/test_classification_reconstruction_model.py",
   "tests/model_packages/vit/expert_linear_adaptive/test_masked_image.py",
   "tests/model_packages/vit/linear/test_model.py",
+  "tests/unit/test_layer.py",
 ]
 pytest_mark = "not training"
+commands = [
+  "torchenv/bin/python -B tools/emperor_test_family.py tests patch",
+  "torchenv/bin/python -B -m pytest -m 'not training' tests/contract/test_emperor_public_interfaces.py::EmperorPublicInterfaceContractTests::test_retired_owner_modules_cannot_be_imported tests/contract/test_emperor_public_interfaces.py::EmperorPublicInterfaceContractTests::test_all_interfaces_are_owner_identical_in_a_fresh_interpreter tests/architecture/test_validator_conventions.py tests/architecture/test_emperor_class_ownership.py",
+]
+review_summary = "Approved. The independent family run passed 437 tests, skipped one expert-only case and deselected four training cases. All 14 additional import, validator and class ownership checks passed."
+independent_checks = [
+  "Twelve strict checkpoint loads covered ordinary, two-layer and mirrored projections with both bias choices and both prefix choices.",
+  "Twenty-four train and evaluation comparisons matched the original outputs, gradients, hooks and random state exactly on noncontiguous rectangular float64 inputs with seeded dropout.",
+  "Twenty-three invalid configurations preserved error types, exact messages and random state.",
+  "The retired package failed to resolve. Explicit zero padding and disabled bias preserved the template. Subclass registry overrides preserved geometry validation.",
+]
+limitations = "Offline synthetic CPU inputs. No GPU tests, training, optimizer steps or dataset downloads. Strict state dictionaries were checked. Full Python pickles naming the retired package require their original definitions."
+
+[[previous_reviews]]
+reviewer = "ownership_review"
+review_date = "2026-12-13"
 commands = [
   "torchenv/bin/python -B tools/emperor_test_family.py tests patch",
   "torchenv/bin/python -B -m pytest -p no:cacheprovider --tb=short -rfs -q --disable-warnings -m 'not training' tests/unit/test_image_classification_reconstruction_experiment.py::test_task_checkpoint_restores_head_configs_across_processes tests/unit/test_image_classification_reconstruction_experiment.py::test_exact_resume_binds_geometry_even_with_equal_token_counts tests/unit/test_image_classification_reconstruction_experiment.py::test_incomplete_resume_cannot_replace_valid_restored_totals tests/model_packages/test_masked_image_transfer.py",
@@ -65,7 +84,7 @@ independent_checks = [
 
 limitations = "Offline synthetic CPU inputs. No training, optimizer steps, dataset downloads or GPU checks."
 
-[previous_review]
+[[previous_reviews]]
 reviewer = "patch_reviewer"
 review_summary = "Approved after independent retesting of all three findings. The family run passed 333 tests and 224 subtests, skipped one expert-only control and deselected three training tests. All 19 additional checkpoint and transfer cases passed."
 independent_checks = [

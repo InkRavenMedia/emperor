@@ -10,7 +10,6 @@ import pytest
 import torch
 
 from emperor.config import ConfigBase, ModelConfig
-from emperor.convs import Conv2dLayerConfig
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -22,6 +21,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.patch import (
+    Conv2dLayerConfig,
     ConvPatchEmbeddingConfig,
     LinearPatchEmbeddingConfig,
     PatchBase,
@@ -975,6 +975,7 @@ print(json.dumps({
                     "PatchConfig",
                     "LinearPatchEmbeddingConfig",
                     "ConvPatchEmbeddingConfig",
+                    "Conv2dLayerConfig",
                     "PatchBase",
                     "PatchEmbeddingLinear",
                     "PatchEmbeddingConv",

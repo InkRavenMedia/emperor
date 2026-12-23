@@ -4,8 +4,6 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
-from emperor.convs import Conv2dLayerConfig
-from emperor.convs._layer import Conv2dLayer
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -16,12 +14,14 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayer, LinearLayerConfig
 from emperor.patch import (
+    Conv2dLayerConfig,
     ConvPatchEmbeddingConfig,
     LinearPatchEmbeddingConfig,
     PatchConfig,
     PatchEmbeddingConv,
     PatchEmbeddingLinear,
 )
+from emperor.patch._conv2d import Conv2dLayer
 
 
 def expected_patch_count(

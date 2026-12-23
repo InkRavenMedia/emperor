@@ -1,25 +1,25 @@
 family = "patch"
 result = "pass"
-scope = "Class ownership migration. All eight Patch modules and eleven selected test files matched the isolated run."
-command = "python tools/emperor_test_family.py coverage patch"
+scope = "All nine patch modules. Integration tests exercise ViT and MLP-Mixer through the shared image patch builder."
+command = "python -B tools/emperor_test_family.py coverage patch"
 environment = "CPU, Python 3.13.12, PyTorch 2.12.0+cpu, pytest 9.0.3, coverage 7.15.1"
 pytest_mark = "not training"
-focused_tests = 129
-integration_tests = 205
-family_tests = 334
-passed_tests = 333
-passed_subtests = 224
+focused_tests = 143
+integration_tests = 295
+family_tests = 438
+passed_tests = 437
 skipped_tests = 1
 skip_classification = "Expert-only controls do not apply to the linear MLP-Mixer package."
-deselected_training_tests = 3
+deselected_training_tests = 4
 statements = 100
 branches = 100
-statement_count = 334
-branch_count = 86
+statement_count = 405
+branch_count = 98
 modules = [
   "src/emperor/patch/__init__.py",
   "src/emperor/patch/_base.py",
   "src/emperor/patch/_config.py",
+  "src/emperor/patch/_conv2d.py",
   "src/emperor/patch/_geometry.py",
   "src/emperor/patch/_validation.py",
   "src/emperor/patch/_variants/__init__.py",
