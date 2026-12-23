@@ -5019,6 +5019,86 @@ class TestRecurrentLayer(unittest.TestCase):
         fresh_output = restored(LayerState(hidden=next_input)).hidden
         torch.testing.assert_close(reused_output, fresh_output, rtol=0, atol=0)
 
+    def test_shared_recurrent_queries_recompute_and_sum_enabled_step_gradients(self):
+        for block_size, gradient_steps in ((1, 4), (2, 2)):
+            with self.subTest(block_size=block_size, gradient_steps=gradient_steps):
+                self.check_shared_query_gradients(block_size, gradient_steps)
+
+    def check_shared_query_gradients(self, block_size, gradient_steps):
+        config = self.recurrent_config(
+            dim=2,
+            max_steps=4,
+            gradient_transition_count=gradient_steps,
+            block_config=self.layer_block_config(increment=1.0),
+        )
+        residual = AttentionResidualConfig(
+            block_size=block_size,
+            rms_norm_epsilon=1e-6,
+            model_config=LinearLayerConfig(bias_flag=True),
+            share_model_flag=True,
+        )
+        shared = replace(config, residual_config=residual).build().double()
+        independent = (
+            replace(config, residual_config=replace(residual, share_model_flag=False))
+            .build()
+            .double()
+        )
+        connection = shared.pipeline.residual.connection
+        generator = connection.query_model
+        with torch.no_grad():
+            generator.weight_params.copy_(torch.tensor([[0.3, -0.2], [0.1, 0.4]]))
+            generator.bias_params.copy_(torch.tensor([0.1, -0.15]))
+            connection.key_norm.weight.copy_(torch.tensor([0.9, 1.1]))
+        steps = [
+            independent.pipeline.residual_schedule.connection_for_transition(
+                independent.pipeline.residual.connection, index
+            )
+            for index in range(config.max_steps)
+        ]
+        for step in steps:
+            step.load_state_dict(connection.state_dict(), strict=True)
+
+        initial = torch.tensor([[[0.1, -0.2], [-0.3, 0.5]]], dtype=torch.float64)
+        with patch.object(
+            generator, "forward_hidden", wraps=generator.forward_hidden
+        ) as project:
+            actual = shared(LayerState(hidden=initial.clone())).hidden
+        self.assertEqual(project.call_count, config.max_steps)
+        with torch.no_grad():
+            expected = initial
+            blocks = []
+            for index, call in enumerate(project.call_args_list):
+                current = expected + 1.0
+                torch.testing.assert_close(call.args[0], current)
+                query = current @ generator.weight_params + generator.bias_params
+                if index % block_size == 0:
+                    blocks.append(current)
+                else:
+                    blocks[-1] = blocks[-1] + current
+                sources = torch.stack([initial, *blocks])
+                keys = (
+                    sources * (sources.square().mean(-1, keepdim=True) + 1e-6).rsqrt()
+                )
+                weights = (keys * connection.key_norm.weight * query).sum(-1).softmax(0)
+                expected = (sources * weights.unsqueeze(-1)).sum(0)
+            torch.testing.assert_close(actual, expected, rtol=1e-10, atol=1e-11)
+            repeated = shared(LayerState(hidden=initial.clone())).hidden
+            torch.testing.assert_close(repeated, expected, rtol=1e-10, atol=1e-11)
+
+        separate = independent(LayerState(hidden=initial.clone())).hidden
+        torch.testing.assert_close(separate, actual, rtol=0, atol=0)
+        separate.square().sum().backward()
+        actual.square().sum().backward()
+        for name, parameter in connection.named_parameters():
+            gradients = [step.get_parameter(name).grad for step in steps]
+            self.assertTrue(all(grad is None for grad in gradients[:-gradient_steps]))
+            active = gradients[-gradient_steps:]
+            for grad in active:
+                self.assertGreater(torch.count_nonzero(grad).item(), 0)
+            torch.testing.assert_close(
+                parameter.grad, torch.stack(active).sum(0), rtol=1e-10, atol=1e-11
+            )
+
     def test_pairwise_recurrent_residual_checkpoint_paths_use_the_pipeline(self):
         config = self.recurrent_config(
             dim=2,
@@ -5559,32 +5639,40 @@ class TestRecurrentLayer(unittest.TestCase):
 
     def test_recurrent_attention_residual_preserves_individually_halted_rows(self):
         dim = 2
-        model = RecurrentLayer(
-            self.recurrent_config(
+        config = self.recurrent_config(
+            dim=dim,
+            max_steps=4,
+            block_config=self.layer_block_config(increment=1.0),
+            residual_connection_option=AttentionResidualConfig,
+            halting_config=self.halting_config(
                 dim=dim,
-                max_steps=4,
-                block_config=self.layer_block_config(increment=1.0),
-                residual_connection_option=AttentionResidualConfig,
-                halting_config=self.halting_config(
-                    dim=dim,
-                    gate_threshold=2.0,
-                    high_logit=20.0,
-                    low_logit=-20.0,
-                ),
-            )
+                gate_threshold=2.0,
+                high_logit=20.0,
+                low_logit=-20.0,
+            ),
         )
-        model.eval()
-        hidden = torch.tensor([[0.0, 0.0], [10.0, 10.0]])
-
-        result = model(LayerState(hidden=hidden))
-
-        self.assertEqual(model.block_model.model.call_count, model.max_steps)
-        torch.testing.assert_close(
-            result.hidden[1],
-            torch.tensor([10.5, 10.5]),
+        shared = replace(
+            config.residual_config,
+            model_config=LinearLayerConfig(bias_flag=False),
+            share_model_flag=True,
         )
-        self.assertTrue(torch.isfinite(result.hidden).all())
-        self.assertGreater(result.hidden[0, 0].item(), hidden[0, 0].item())
+        for residual in (config.residual_config, shared):
+            with self.subTest(shared=residual.share_model_flag):
+                model = replace(config, residual_config=residual).build().eval()
+                if residual.share_model_flag:
+                    torch.nn.init.zeros_(
+                        model.pipeline.residual.connection.query_model.weight_params
+                    )
+                hidden = torch.tensor([[0.0, 0.0], [10.0, 10.0]])
+                result = model(LayerState(hidden=hidden))
+
+                self.assertEqual(model.block_model.model.call_count, model.max_steps)
+                torch.testing.assert_close(
+                    result.hidden[1],
+                    torch.tensor([10.5, 10.5]),
+                )
+                self.assertTrue(torch.isfinite(result.hidden).all())
+                self.assertGreater(result.hidden[0, 0].item(), hidden[0, 0].item())
 
     def test_recurrent_halting_preserves_3d_halted_positions_with_controllers(self):
         dim = 2

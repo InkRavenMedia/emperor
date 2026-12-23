@@ -7,6 +7,16 @@ from unittest.mock import patch
 import torch
 import torch.nn.functional as F
 
+from emperor._validation import RecurrentSlotLayout
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdaptiveParameterAugmentationConfig,
+    AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterInputOrderOptions,
+    LinearDecayConfig,
+    MatrixWeightsMixtureConfig,
+    MeanGroupingConfig,
+)
 from emperor.layers import (
     ActivationOptions,
     AttentionResidualConfig,
@@ -41,6 +51,20 @@ def query_stack_config() -> LayerStackConfig:
     )
 
 
+def adaptive_query_config(grouping=None) -> AdaptiveLinearLayerConfig:
+    return AdaptiveLinearLayerConfig(
+        bias_flag=True,
+        adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+            grouping_config=grouping,
+            weight_config=MatrixWeightsMixtureConfig(
+                num_experts=4,
+                model_config=query_stack_config(),
+                decay_config=LinearDecayConfig(decay_rate=0.1, decay_warmup_batches=0),
+            ),
+        ),
+    )
+
+
 def mix_reference(initial, raw_outputs, block_size, query, norm_weight, epsilon):
     sources = [initial]
     for start in range(0, len(raw_outputs), block_size):
@@ -55,6 +79,159 @@ def mix_reference(initial, raw_outputs, block_size, query, norm_weight, epsilon)
 
 
 class TestAttentionResidualQueryModel(unittest.TestCase):
+    def test_batched_projections_match_individual_images_and_gradients(self):
+        grouping = MeanGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+            sequence_length=5,
+            input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
+            chunk_size=2,
+        )
+        adaptive_stack = query_stack_config()
+        adaptive_stack.layer_config.layer_model_config = adaptive_query_config(grouping)
+        for name, config in (
+            ("linear", LinearLayerConfig(bias_flag=True)),
+            ("linear_stack", query_stack_config()),
+            ("adaptive", adaptive_query_config()),
+            ("grouped_adaptive_stack", adaptive_stack),
+        ):
+            with self.subTest(model=name), torch.random.fork_rng():
+                torch.manual_seed(71)
+                residual = (
+                    AttentionResidualConfig(
+                        block_size=1,
+                        rms_norm_epsilon=1e-6,
+                        residual_dim=2,
+                        model_config=config,
+                    )
+                    .build()
+                    .double()
+                    .eval()
+                )
+                initial = torch.randn(3, 5, 2, dtype=torch.float64)
+                current = torch.randn(5, 3, 2, dtype=torch.float64).transpose(0, 1)
+                current.requires_grad_()
+                model = residual.query_model
+                reference_query = torch.stack(
+                    [model.forward_hidden(image) for image in current]
+                )
+                expected = mix_reference(
+                    initial,
+                    [current],
+                    1,
+                    reference_query,
+                    residual.key_norm.weight,
+                    residual.rms_norm_epsilon,
+                )
+                with patch.object(model, "forward", wraps=model.forward) as projection:
+                    actual = residual(current, initial, residual.new_state(initial))
+                    projection.assert_called_once()
+                torch.testing.assert_close(actual, expected, rtol=1e-10, atol=1e-11)
+                inputs = (current, *model.parameters())
+                actual_grads = torch.autograd.grad(actual.square().sum(), inputs)
+                expected_grads = torch.autograd.grad(expected.square().sum(), inputs)
+                for gradient, reference in zip(
+                    actual_grads, expected_grads, strict=True
+                ):
+                    torch.testing.assert_close(
+                        gradient, reference, rtol=1e-9, atol=1e-10
+                    )
+                    self.assertGreater(torch.count_nonzero(gradient).item(), 0)
+
+                changed = current.detach().clone()
+                changed[1] += 3
+                perturbed = residual(changed, initial, residual.new_state(initial))
+                torch.testing.assert_close(perturbed[[0, 2]], actual[[0, 2]])
+                self.assertFalse(torch.allclose(perturbed[1], actual[1]))
+
+    def test_adaptive_query_decay_advances_once_per_batched_step(self):
+        residual = AttentionResidualConfig(
+            block_size=1,
+            rms_norm_epsilon=1e-6,
+            residual_dim=2,
+            model_config=adaptive_query_config(),
+        ).build()
+        current = torch.randn(3, 5, 2)
+        history = residual.new_state(torch.zeros_like(current))
+        weight_model = residual.query_model.adaptive_behaviour.weight_model
+        for step in (1, 2):
+            residual(current, current, history)
+            self.assertEqual(weight_model._decay_policy.decay_step.item(), step)
+
+    def test_grouped_query_uses_restored_tokens_and_preserves_enclosing_layout(self):
+        grouping = MeanGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+            sequence_length=5,
+            input_order=AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
+            group_count=1,
+        )
+        residual = (
+            AttentionResidualConfig(
+                block_size=1,
+                rms_norm_epsilon=1e-6,
+                residual_dim=2,
+                model_config=adaptive_query_config(grouping),
+            )
+            .build()
+            .eval()
+        )
+        current = torch.randn(5, 3, 2)
+        initial = torch.randn_like(current)
+        query = torch.stack(
+            [residual.query_model.forward_hidden(image) for image in current.unbind(1)],
+            dim=1,
+        )
+        expected = mix_reference(
+            initial,
+            [current],
+            1,
+            query,
+            residual.key_norm.weight,
+            residual.rms_norm_epsilon,
+        )
+        with RecurrentSlotLayout.bind(2, batch_first=False):
+            actual = residual(current, initial, residual.new_state(initial))
+            self.assertEqual(RecurrentSlotLayout.current_length(), 2)
+            self.assertIs(RecurrentSlotLayout.current_batch_first(), False)
+        torch.testing.assert_close(actual, expected)
+
+    def test_grouped_query_rejects_incompatible_layout_before_history_mutation(self):
+        grouping = MeanGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+            sequence_length=5,
+            input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
+            group_count=1,
+        )
+        rows = MeanGroupingConfig(
+            scope=AdaptiveParameterGroupingScopeOptions.ROWS,
+            group_count=1,
+        )
+        for invalid, message in (
+            (replace(grouping, sequence_length=3), "sequence_length=3"),
+            (
+                replace(
+                    grouping,
+                    input_order=AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
+                ),
+                "input_order",
+            ),
+            (rows, "SEQUENCE grouping"),
+        ):
+            with self.subTest(layout=invalid):
+                residual = AttentionResidualConfig(
+                    block_size=1,
+                    rms_norm_epsilon=1e-6,
+                    residual_dim=2,
+                    model_config=adaptive_query_config(invalid),
+                ).build()
+                current = torch.randn(3, 5, 2)
+                history = residual.new_state(torch.zeros_like(current))
+                with self.assertRaisesRegex(ValueError, message):
+                    residual(current, current, history)
+                self.assertIsNone(RecurrentSlotLayout.current_length())
+                self.assertEqual(len(history.sources), 1)
+                weight_model = residual.query_model.adaptive_behaviour.weight_model
+                self.assertEqual(weight_model._decay_policy.decay_step.item(), 0)
+
     def test_query_model_preserves_initialization_and_overrides_feature_dimensions(
         self,
     ):

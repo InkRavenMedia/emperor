@@ -246,12 +246,19 @@ class TestLayer(unittest.TestCase):
 
         self.assertEqual(
             tuple(config_field.name for config_field in fields(type(config))),
-            ("residual_dim", "block_size", "rms_norm_epsilon", "model_config"),
+            (
+                "residual_dim",
+                "block_size",
+                "rms_norm_epsilon",
+                "model_config",
+                "share_model_flag",
+            ),
         )
         self.assertEqual(config.residual_dim, 7)
         self.assertEqual(config.block_size, 3)
         self.assertEqual(config.rms_norm_epsilon, 1e-5)
         self.assertIsNone(config.model_config)
+        self.assertIsNone(config.share_model_flag)
         built_residual = config.build()
         self.assertEqual(built_residual.residual_dim, 7)
         self.assertEqual(built_residual.block_size, 3)
