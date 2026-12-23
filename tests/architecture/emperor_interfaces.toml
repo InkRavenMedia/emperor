@@ -16,6 +16,10 @@ external_interface_scopes = [
 documentation_scopes = ["README.md", "docs", "apps/workbench/README.md"]
 
 retired_modules = [
+  "emperor.convs",
+  "emperor.convs._config",
+  "emperor.convs._layer",
+  "emperor.convs._validation",
   "emperor.datasets._loading",
   "emperor.experiments.translation._metrics",
   "emperor.halting._variants._initialization",
@@ -160,12 +164,6 @@ exports = ["BaseOptions", "ConfigBase", "ModelConfig", "optional_field"]
 owners = ["emperor.config._options", "emperor.config._base", "emperor.config._model", "emperor.config._base"]
 
 [[interfaces]]
-module = "emperor.convs"
-kind = "configuration"
-exports = ["Conv2dLayerConfig"]
-owners = ["emperor.convs._config"]
-
-[[interfaces]]
 module = "emperor.embedding"
 kind = "configuration"
 exports = ["absolute", "contextual", "hierarchical", "relative"]
@@ -291,8 +289,8 @@ owners = ["emperor.parametric._config", "emperor.parametric._config", "emperor.p
 [[interfaces]]
 module = "emperor.patch"
 kind = "runtime"
-exports = ["PatchConfig", "LinearPatchEmbeddingConfig", "ConvPatchEmbeddingConfig", "PatchBase", "PatchEmbeddingLinear", "PatchEmbeddingConv"]
-owners = ["emperor.patch._config", "emperor.patch._config", "emperor.patch._config", "emperor.patch._base", "emperor.patch._variants.linear", "emperor.patch._variants.convolutional"]
+exports = ["PatchConfig", "LinearPatchEmbeddingConfig", "ConvPatchEmbeddingConfig", "Conv2dLayerConfig", "PatchBase", "PatchEmbeddingLinear", "PatchEmbeddingConv"]
+owners = ["emperor.patch._config", "emperor.patch._config", "emperor.patch._config", "emperor.patch._config", "emperor.patch._base", "emperor.patch._variants.linear", "emperor.patch._variants.convolutional"]
 
 [[interfaces]]
 module = "emperor.sampler"

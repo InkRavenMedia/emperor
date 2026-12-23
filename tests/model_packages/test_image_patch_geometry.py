@@ -8,11 +8,14 @@ import torch
 from torch.nn import functional as F
 
 from emperor.config import ModelConfig
-from emperor.convs import Conv2dLayerConfig
 from emperor.datasets.image.classification import Cifar10, Mnist
 from emperor.experiments import ExperimentTask
 from emperor.layers import MirroredLayerStackConfig
-from emperor.patch import ConvPatchEmbeddingConfig, LinearPatchEmbeddingConfig
+from emperor.patch import (
+    Conv2dLayerConfig,
+    ConvPatchEmbeddingConfig,
+    LinearPatchEmbeddingConfig,
+)
 from model_runtime.packages import ModelPackage
 from models.catalog import model_package
 from models.mlp_mixer.linear.experiment_config import ExperimentConfig as MixerStages

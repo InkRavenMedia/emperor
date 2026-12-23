@@ -2,7 +2,6 @@ import unittest
 
 import torch
 
-from emperor.convs import Conv2dLayerConfig
 from emperor.halting import SoftHaltingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -15,6 +14,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.patch import (
+    Conv2dLayerConfig,
     ConvPatchEmbeddingConfig,
     LinearPatchEmbeddingConfig,
     PatchBase,

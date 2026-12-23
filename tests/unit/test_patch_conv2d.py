@@ -9,9 +9,9 @@ from dataclasses import fields
 import pytest
 import torch
 
-from emperor.convs import Conv2dLayerConfig
-from emperor.convs._layer import Conv2dLayer
-from emperor.convs._validation import Conv2dLayerValidator
+from emperor.patch import Conv2dLayerConfig
+from emperor.patch._conv2d import Conv2dLayer
+from emperor.patch._validation import Conv2dLayerValidator
 
 
 def make_config(**overrides: object) -> Conv2dLayerConfig:
@@ -168,6 +168,21 @@ class Conv2dConfigurationTests(unittest.TestCase):
                     "Conv2dLayerConfig, "
                     f"got {type(invalid_value).__name__}",
                 )
+
+    def test_geometry_validates_kernel_fields_without_requiring_channels(self) -> None:
+        config = Conv2dLayerConfig(kernel_size=3, stride=2, padding=0)
+        self.assertEqual(config.kernel_parameters(), (3, 2, 0))
+
+        for field in ("kernel_size", "stride", "padding"):
+            for value, error, message in (
+                (None, ValueError, "is required for Conv2dLayerConfig, received None"),
+                (False, TypeError, "must be int for Conv2dLayerConfig, got bool"),
+            ):
+                with self.subTest(field=field, value=value):
+                    invalid = make_config(**{field: value})
+                    with self.assertRaises(error) as failure:
+                        invalid.kernel_parameters()
+                    self.assertEqual(str(failure.exception), f"{field} {message}")
 
     def test_numeric_boundaries_and_invalid_values(self) -> None:
         valid = Conv2dLayer(
@@ -334,6 +349,7 @@ class Conv2dBehaviorTests(unittest.TestCase):
         source.eval()
         evaluation_output = source(inputs)
         repeated_output = source(inputs)
+        self.assertEqual(tuple(source.state_dict()), ("model.weight", "model.bias"))
         incompatible = target.load_state_dict(source.state_dict(), strict=True)
         restored_output = target(inputs)
 
@@ -455,33 +471,24 @@ class Conv2dBehaviorTests(unittest.TestCase):
 
 
 class Conv2dInterfaceTests(unittest.TestCase):
-    def test_interface_exports_only_config_without_dynamic_shortcuts(self) -> None:
-        import emperor.convs as convs
+    def test_patch_exposes_only_the_convolution_config(self) -> None:
+        import emperor.patch as patch
 
-        self.assertEqual(convs.__all__, ("Conv2dLayerConfig",))
-        self.assertIs(convs.Conv2dLayerConfig, Conv2dLayerConfig)
-        self.assertFalse(hasattr(convs, "Conv2dLayer"))
-        self.assertFalse(hasattr(convs, "__getattr__"))
-        self.assertFalse(hasattr(convs, "_LAZY_EXPORTS"))
+        self.assertIn("Conv2dLayerConfig", patch.__all__)
+        self.assertIs(patch.Conv2dLayerConfig, Conv2dLayerConfig)
+        self.assertFalse(hasattr(patch, "Conv2dLayer"))
+        self.assertFalse(hasattr(patch, "Conv2dLayerValidator"))
+        self.assertFalse(hasattr(patch, "__getattr__"))
+        self.assertFalse(hasattr(patch, "_LAZY_EXPORTS"))
 
-    def test_explicit_interface_is_lightweight_and_build_loads_implementation(
-        self,
-    ) -> None:
-        script = """\
+    def test_build_loads_the_private_convolution_implementation(self) -> None:
+        script = """
 import json
 import sys
 
-import emperor.convs as convs
+from emperor.patch import Conv2dLayerConfig
 
-after_interface_import = sorted(
-    name for name in sys.modules if name.startswith("emperor.convs.")
-)
-runtime_before_build = {
-    "layer": "emperor.convs._layer" in sys.modules,
-    "validation": "emperor.convs._validation" in sys.modules,
-    "torch": "torch" in sys.modules,
-}
-config = convs.Conv2dLayerConfig(
+config = Conv2dLayerConfig(
     input_dim=2,
     output_dim=3,
     kernel_size=1,
@@ -489,71 +496,34 @@ config = convs.Conv2dLayerConfig(
     padding=0,
     bias_flag=True,
 )
+loaded_before_build = "emperor.patch._conv2d" in sys.modules
 model = config.build()
 print(json.dumps({
-    "all": convs.__all__,
-    "after_interface_import": after_interface_import,
-    "runtime_before_build": runtime_before_build,
-    "runtime_after_build": {
-        "layer": "emperor.convs._layer" in sys.modules,
-        "validation": "emperor.convs._validation" in sys.modules,
-        "torch": "torch" in sys.modules,
-    },
-    "config_module": convs.Conv2dLayerConfig.__module__,
+    "loaded_before_build": loaded_before_build,
+    "config_module": type(config).__module__,
     "model_module": type(model).__module__,
-    "shortcut_attributes": {
-        "__getattr__": hasattr(convs, "__getattr__"),
-        "_LAZY_EXPORTS": hasattr(convs, "_LAZY_EXPORTS"),
-    },
+    "validator_module": model.VALIDATOR.__module__,
 }))
 """
-
         completed = subprocess.run(
             [sys.executable, "-c", script],
             check=True,
             capture_output=True,
             text=True,
         )
-        result = json.loads(completed.stdout)
-
         self.assertEqual(
-            result,
+            json.loads(completed.stdout),
             {
-                "all": ["Conv2dLayerConfig"],
-                "after_interface_import": ["emperor.convs._config"],
-                "runtime_before_build": {
-                    "layer": False,
-                    "validation": False,
-                    "torch": False,
-                },
-                "runtime_after_build": {
-                    "layer": True,
-                    "validation": True,
-                    "torch": True,
-                },
-                "config_module": "emperor.convs._config",
-                "model_module": "emperor.convs._layer",
-                "shortcut_attributes": {
-                    "__getattr__": False,
-                    "_LAZY_EXPORTS": False,
-                },
+                "loaded_before_build": False,
+                "config_module": "emperor.patch._config",
+                "model_module": "emperor.patch._conv2d",
+                "validator_module": "emperor.patch._validation",
             },
         )
 
-    def test_removed_implementation_import_fails(self) -> None:
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "from emperor.convs import Conv2dLayer",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("ImportError", completed.stderr)
+    def test_public_runtime_import_fails(self) -> None:
+        with self.assertRaises(ImportError):
+            from emperor.patch import Conv2dLayer  # noqa: F401
 
 
 if __name__ == "__main__":

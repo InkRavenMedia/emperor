@@ -7,7 +7,6 @@ from itertools import product
 import torch
 import torch.nn as nn
 
-from emperor.convs import Conv2dLayerConfig
 from emperor.halting import (
     HaltingHiddenStateModeOptions,
     SoftHaltingConfig,
@@ -35,6 +34,7 @@ from emperor.layers import (
 from emperor.layers._composition.gate import LayerGate
 from emperor.linears import LinearLayerConfig
 from emperor.nn import Module
+from emperor.patch import Conv2dLayerConfig
 
 DEFAULT_LAYER_MODEL_CONFIG = object()
 

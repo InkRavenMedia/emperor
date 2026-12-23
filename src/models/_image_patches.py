@@ -1,7 +1,6 @@
 from enum import StrEnum
 
 from emperor.config import ConfigBase
-from emperor.convs import Conv2dLayerConfig
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -12,7 +11,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.neuron import NeuronClusterConfig
-from emperor.patch import ConvPatchEmbeddingConfig, PatchConfig
+from emperor.patch import Conv2dLayerConfig, ConvPatchEmbeddingConfig, PatchConfig
 from models._sequence_expansion import expansion_schedule
 
 
