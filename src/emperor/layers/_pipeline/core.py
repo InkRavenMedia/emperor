@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.layers._composition.recurrent.config import (
     HierarchicalReasoningModelRecurrentConfig,
@@ -9,6 +9,7 @@ from emperor.layers._composition.recurrent.config import (
     RecurrentLayerConfig,
     TinyRecursiveModelRecurrentConfig,
 )
+from emperor.layers._composition.residual.config import AttentionResidualConfig
 from emperor.layers._composition.residual.variants.attention import AttentionResidual
 from emperor.layers._config import LayerConfig
 from emperor.layers._options import ActivationOptions
@@ -53,6 +54,10 @@ class LayerProcessingPipeline(Module):
         cfg: LayerConfig | RecurrentCompositionConfig,
     ) -> LayerConfig:
         if isinstance(cfg, LayerConfig):
+            if isinstance(cfg.residual_config, AttentionResidualConfig):
+                AttentionResidual.VALIDATOR.validate_ordinary_layer_config(
+                    cfg.residual_config
+                )
             return cfg
         return LayerConfig(
             input_dim=cfg.output_dim,
@@ -79,11 +84,14 @@ class LayerProcessingPipeline(Module):
             step_count = self.config.high_cycles
         else:
             return None
+        transition_count = cast(int, step_count)
         if isinstance(connection, AttentionResidual):
-            return DepthwiseRecurrentResidualSchedule.from_connection(
-                connection, step_count
-            )
-        return SharedRecurrentResidualSchedule(step_count)
+            residual = cast(AttentionResidualConfig, connection.cfg)
+            if not residual.share_model_flag:
+                return DepthwiseRecurrentResidualSchedule.from_connection(
+                    connection, transition_count
+                )
+        return SharedRecurrentResidualSchedule(transition_count)
 
     def process_normal_layer(
         self,

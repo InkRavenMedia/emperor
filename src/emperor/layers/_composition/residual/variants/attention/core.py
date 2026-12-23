@@ -6,6 +6,7 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.layers._composition.residual.base import (
     ResidualConnectionAbstract,
     ResidualState,
@@ -31,36 +32,49 @@ class AttentionResidual(ResidualConnectionAbstract):
         overrides: AttentionResidualConfig | None = None,
     ) -> None:
         super().__init__(cfg, overrides)
+        assert isinstance(self.cfg, AttentionResidualConfig)
         self.model_config: LayerStackConfig | LinearLayerConfig | None = (
             self.cfg.model_config
         )
-        self.block_size: int = self.cfg.block_size
-        self.rms_norm_epsilon: float = self.cfg.rms_norm_epsilon
+        self.block_size = cast(int, self.cfg.block_size)
+        self.rms_norm_epsilon = cast(float, self.cfg.rms_norm_epsilon)
 
         self.query: nn.Parameter | None = None
         self.query_model: LayerStack | LinearAbstract | None = None
+        self.__query_grouping: AdaptiveGroupingTraversal | None = None
         self.__initialize_learned_query_or_query_model()
         self.key_norm = self.__build_key_norm()
 
     def __initialize_learned_query_or_query_model(self) -> None:
         if self.model_config is None:
-            self.query = nn.Parameter(torch.zeros(self.residual_dim))
+            self.query = nn.Parameter(torch.zeros(cast(int, self.residual_dim)))
             return
-        self.query_model = self._build_from_config(
+        from emperor.layers import LayerConfig
+
+        model = self._build_from_config(
             self.model_config,
             input_dim=self.residual_dim,
             output_dim=self.residual_dim,
         )
+        self.query_model = cast("LayerStack | LinearAbstract", model)
+        projection = LayerConfig.find_processing_linear_template(self.query_model.cfg)
+        augmentation = getattr(projection, "adaptive_augmentation_config", None)
+        if augmentation is not None:
+            self.__query_grouping = AdaptiveGroupingTraversal(
+                augmentation, root="AttentionResidualConfig.model_config"
+            )
 
     def __build_key_norm(self) -> nn.RMSNorm:
         return nn.RMSNorm(
-            self.residual_dim,
+            cast(int, self.residual_dim),
             eps=self.rms_norm_epsilon,
             elementwise_affine=True,
         )
 
     def new_state(self, initial_source: Tensor) -> AttentionResidualState:
-        self.VALIDATOR.validate_source(initial_source, residual_dim=self.residual_dim)
+        self.VALIDATOR.validate_source(
+            initial_source, residual_dim=cast(int, self.residual_dim)
+        )
         return AttentionResidualState(
             initial_source=initial_source,
             block_size=self.block_size,
@@ -105,11 +119,14 @@ class AttentionResidual(ResidualConnectionAbstract):
         if self.query is not None:
             return self.query
 
-        is_single_feature_vector = current.ndim == 1
-        query_model_input = current
-        if is_single_feature_vector:
-            query_model_input = current.unsqueeze(0)
-        generated_query = self.query_model.forward_hidden(query_model_input)
+        assert self.query_model is not None
+        query_model_input = current.unsqueeze(0) if current.ndim == 1 else current
+        if current.ndim > 2 and self.__query_grouping is not None:
+            # Use the restored token layout, even if the transformation ran on slots.
+            with self.__query_grouping.bind_sequence_input(current):
+                generated_query = self.query_model.forward_hidden(current)
+        else:
+            generated_query = self.query_model.forward_hidden(query_model_input)
         self.VALIDATOR.validate_query_model_output(generated_query, query_model_input)
         return generated_query.reshape(current.shape)
 
