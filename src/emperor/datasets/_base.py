@@ -13,8 +13,6 @@ _Sample = TypeVar("_Sample")
 
 
 class DataModule(LightningDataModule):
-    """Dispatch supported stages and check loader readiness for one dataset."""
-
     batch_size: int
 
     _SETUP_HOOKS = {
@@ -158,7 +156,6 @@ class DataModule(LightningDataModule):
         seed: int | None = None,
         drop_last: bool | None = None,
     ) -> DataLoader[_Sample]:
-        """Shuffle training rows and retain all evaluation rows by default."""
         generator = (
             torch.Generator().manual_seed(seed) if train and seed is not None else None
         )

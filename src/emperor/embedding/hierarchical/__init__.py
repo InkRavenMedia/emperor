@@ -1,5 +1,3 @@
-"""Reusable hierarchical byte encoding and decoding configurations."""
-
 from ._symbols import (
     BYTE_VALUES,
     END_OF_DOCUMENT,

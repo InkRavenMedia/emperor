@@ -1,5 +1,3 @@
-"""Private independent-attention processing implementation."""
-
 from typing import TYPE_CHECKING
 
 import torch.nn.functional as F

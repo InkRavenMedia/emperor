@@ -31,8 +31,6 @@ class _TransferOptions(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class BertMaskedWordBatch:
-    """Corrupted words and packed decoder targets in supervised position order."""
-
     input_words: tuple[tuple[str, ...], ...]
     attention_mask: Tensor
     token_type_ids: Tensor
@@ -72,7 +70,7 @@ class BertMaskedWordBatch:
                 "Masked-word batches require sentence pairs and at least five positions."
             )
         if torch.utils.data.get_worker_info() is not None:
-            generator = None  # DataLoader seeds each worker's torch RNG.
+            generator = None
         shape = (len(pairs), sequence_length)
         attention_mask = torch.zeros(shape, dtype=torch.bool)
         token_type_ids = torch.zeros(shape, dtype=torch.long)
@@ -136,7 +134,6 @@ class BertMaskedWordBatch:
     def __pack_targets(
         targets: Sequence[bytes], max_token_bytes: int
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Pack prefixes and end markers in the same order as the prediction mask."""
         byte_prefix_ids = torch.zeros(
             (len(targets), 1, max_token_bytes), dtype=torch.long
         )

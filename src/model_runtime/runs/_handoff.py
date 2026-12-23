@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class TrainingRunRequest:
-    """Validated immutable input for Experiment-side Run materialization."""
-
     run_id: str
     run_index: int
     run_total: int
@@ -43,8 +41,6 @@ class TrainingRunRequest:
 
 @dataclass
 class TrainingRun:
-    """Experiment-ready Run produced from one validated handoff request."""
-
     experiment_task: ExperimentTask
     preset: BaseOptions
     dataset_type: type[Any]
@@ -59,8 +55,6 @@ class TrainingRun:
 
 @dataclass(frozen=True, slots=True)
 class TrainingExecutionRequest:
-    """Complete typed request for one Experiment training lifecycle."""
-
     training_run: TrainingRun
     callbacks: Sequence[Callback]
     progress: RunProgress | None
@@ -81,8 +75,6 @@ class TrainingExecutionRequest:
 
 
 class RunExperiment(Protocol):
-    """Runs-owned capability implemented by package-local Experiments."""
-
     def materialize_training_runs(
         self,
         requests: Sequence[TrainingRunRequest],

@@ -1,5 +1,3 @@
-"""Sparse capacity and distinct per-sample assignment contracts."""
-
 import math
 from typing import TYPE_CHECKING, cast
 

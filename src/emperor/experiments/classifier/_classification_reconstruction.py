@@ -1,5 +1,3 @@
-"""Objectives over the existing mixed image pretraining batches."""
-
 from __future__ import annotations
 
 import re
@@ -99,8 +97,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             "class_vocabulary": self.cfg.class_vocabulary,
             "source_names": tuple(self.cfg.source_names),
             "patch_geometry": self._patch_geometry_identity(),
-            # The resolved native projection configs include geometry, bank
-            # cardinality, and scorer settings. Keep the payload weights-only safe.
             "classifier_head": self._stable_head_repr(
                 repr(self.cfg.classifier_head_config)
             ),
@@ -127,7 +123,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
                 )
             self._checkpoint_identity["local_learning"] = encoder.learning_identity()
         self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
-        # Rank-local totals must stay outside DDP's buffer broadcasts.
         self._totals: dict[_Stage, Tensor] = {}
         self._training_interval_loss_totals: Tensor | None = None
         self._training_interval_source_totals: Tensor | None = None
@@ -137,11 +132,9 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
     @staticmethod
     def _stable_head_repr(representation: str) -> str:
-        # Callable-backed activations include a process-local address in their repr.
         return re.sub(r"(<function \S+) at 0x[0-9a-fA-F]+>", r"\1>", representation)
 
     def _patch_geometry_identity(self) -> dict[str, object]:
-        """Bind exact resume to pixel positions even when token and weight shapes agree."""
         patch = self.cfg.image_patch
         if patch is None:
             raise ValueError("The joint image task requires a patch projection.")
@@ -171,7 +164,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
     @staticmethod
     def _nonempty_inputs(images: Tensor) -> Tensor:
-        # A rank with no observations still visits every active parameter.
         return images if images.size(0) else images.new_zeros((1, *images.shape[1:]))
 
     def _auxiliary_sum(self, value: Tensor | None, images: Tensor) -> Tensor:
@@ -243,7 +235,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             hits = scores.detach().argmax(1) == class_labels
             class_hits = hits.sum()
             class_count = class_labels.numel()
-            # Each source row accumulates count, hits, and cross-entropy sum.
             observations = torch.stack(
                 (torch.ones_like(class_labels), hits, class_losses.detach()), dim=1
             )
@@ -263,7 +254,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         losses = torch.stack((class_loss, reconstruction_loss, auxiliary_sum))
         counts = targets.new_tensor((class_count, masked_count, auxiliary_count))
         with torch.no_grad():
-            # Rows hold sums and denominators. The last column stores class hits.
             totals = self._stage_totals(stage)
             totals[0, :3] += losses.detach()
             totals[1, :3] += counts
@@ -282,7 +272,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
     ) -> Tensor:
         if distributed and dist.is_initialized():
             _collectives.all_reduce(counts)
-            # DDP averages gradients. Recover the gradient of each global mean.
             loss_sums = loss_sums * dist.get_world_size()
         classification, reconstruction, auxiliary = loss_sums / counts.clamp_min(1)
         return classification + self._reconstruction_weight * reconstruction + auxiliary
@@ -386,8 +375,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
                 )
             )
         if self.trainer.is_global_zero and metrics:
-            # A source missing from this interval must leave a gap in its series.
-            # The Lightning step cache would replay its previous observation.
             scalars = {key: value.item() for key, value in metrics.items()}
             for logger in self.loggers:
                 logger.log_metrics(scalars, step=step)
@@ -403,7 +390,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         self._training_interval_loss_totals = None
         self._training_interval_source_totals = None
         self._reset_epoch_totals("train")
-        # Restore the global sums on one rank to avoid counting them again per rank.
         if self._restored_train_totals is not None and self.trainer.is_global_zero:
             self._stage_totals("train").copy_(self._restored_train_totals)
         if (
@@ -454,12 +440,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         *,
         source_patch_geometry: dict[str, object],
     ) -> dict[str, Any]:
-        """Upgrade only the identity using geometry recorded by the original run.
-
-        Equal tensor shapes do not establish which pixels were sampled. Require
-        independent source metadata here and keep normal checkpoint loading strict.
-        The returned mapping shares the original tensors and optimizer state.
-        """
         expected = self._checkpoint_identity.copy()
         if expected["version"] != 2:
             raise ValueError("This migration targets only version 2 image identities.")
@@ -473,7 +453,6 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
     @staticmethod
     def _matches_metadata(recorded: object, expected: dict[str, object]) -> bool:
-        # Python treats True, 1 and 1.0 as equal. Identity fields retain their types.
         if not isinstance(recorded, dict) or recorded != expected:
             return False
         fields = cast(dict[str, object], recorded)

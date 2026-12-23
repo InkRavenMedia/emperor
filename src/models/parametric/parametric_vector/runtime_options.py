@@ -89,8 +89,6 @@ class ParametricRouterOptions:
 
 @dataclass(frozen=True, slots=True)
 class RuntimeOptions(ResolvedRuntimeOptions, ParametricRecurrentOptions):
-    """Validated flat values with one deep package-construction projection."""
-
     def __post_init__(self) -> None:
         ResolvedRuntimeOptions.__post_init__(self)
         flat_values = {

@@ -22,8 +22,6 @@ _ORIGINAL_HEAD_SIZES = tuple(
 
 @dataclass
 class JointImageClassifierConfig(ModelConfig):
-    """The selected ViT configuration with fixed, dataset-local output heads."""
-
     head_sizes: tuple[tuple[str, int], ...] = _ORIGINAL_HEAD_SIZES
 
     @classmethod
@@ -56,8 +54,6 @@ class JointImageClassifier(ClusterExperiment):
                 for name, num_classes in head_sizes
             }
         )
-        # Each package's normal forward now returns its pooled CLS features
-        # and optional encoder loss, including for expert and adaptive presets.
         self.encoder.output = nn.Identity()
         self.loss_fn = nn.CrossEntropyLoss()
         self._auxiliary_loss = AuxiliaryLoss("Joint image classification")
@@ -77,7 +73,6 @@ class JointImageClassifier(ClusterExperiment):
 
     def _step(self, batch: JointImageBatch) -> tuple[Tensor, Tensor]:
         images, labels, dataset_id = batch
-        # Run the same head on every distributed peer even for a short tail.
         if labels.numel() == 0:
             images = images.new_zeros(1, *images.shape[1:])
         output = self(images, dataset_id)
@@ -108,7 +103,6 @@ class JointImageClassifier(ClusterExperiment):
         return torch.optim.Adam(self._outer_parameters(), lr=self.encoder.learning_rate)
 
     def _reset_evaluation(self) -> None:
-        # Keep local sums off the DDP broadcast-buffer path until epoch end.
         dtype = torch.float32 if self.device.type == "mps" else torch.float64
         self._evaluation_totals = torch.zeros(
             len(self.heads), 3, device=self.device, dtype=dtype

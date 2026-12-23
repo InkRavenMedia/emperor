@@ -41,7 +41,6 @@ class ImageHeadOptions(BaseOptions):
         bias_option: ImageHeadBiasOptions | None = None,
         reconstruction_rows_per_image: int | None = None,
     ) -> LinearLayerConfig:
-        """Use native linear configs and bind their geometry to the task readout."""
         if self is ImageHeadOptions.LINEAR:
             return linear
         if adaptive is None:

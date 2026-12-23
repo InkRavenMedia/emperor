@@ -1,5 +1,3 @@
-"""Operations used from the partially typed tokenizers Python bindings."""
-
 from __future__ import annotations
 
 from importlib import import_module

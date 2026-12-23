@@ -1,5 +1,3 @@
-"""Resolve build-only geometry and causal backbone policies before allocating children."""
-
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, fields
 from typing import Protocol, runtime_checkable
@@ -36,8 +34,6 @@ class _SequentialBackbone(Protocol):
 
 @dataclass(frozen=True)
 class ResolvedHierarchy:
-    """Builder inputs after binding dimensions on the model's private config."""
-
     sequence_length: int
     max_batch: int
     max_token_bytes: int

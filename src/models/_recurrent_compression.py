@@ -1,5 +1,3 @@
-"""Package controls for the recurrent sequence stacks that own token positions."""
-
 from dataclasses import dataclass, replace
 from types import ModuleType
 from typing import Any
@@ -107,7 +105,6 @@ def _compression_from_values(
         "recurrent_compression_slots", source.RECURRENT_COMPRESSION_SLOTS
     )
     if slots is not None and isinstance(compression, RecurrentCompressionConfig):
-        # A recurrent slot override has always taken precedence over its template.
         compression = replace(compression, max_slots=slots)
     return resolve_compression(
         RecurrentCompressionConfig,

@@ -548,7 +548,6 @@ class ControlFields:
     recurrent_halting_hidden_state_mode: RuntimeField[HaltingHiddenStateModeOptions]
 
 
-# The parameter factories combine each optional decay selector with its rate and warmup.
 @dataclass(frozen=True, slots=True)
 class WeightValues:
     enabled: bool

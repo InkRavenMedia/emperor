@@ -1,12 +1,8 @@
-"""Spatial dimensions shared by image projection, token sizing and pixel decoding."""
-
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
 class PatchGeometry:
-    """Effective square windows in input pixels, independent of the batch size."""
-
     patch_size: int
     stride: int
     padding: int
@@ -40,7 +36,6 @@ class PatchGeometry:
             field += (kernel_size - 1) * step
             border += padding * step
             step *= stride
-            # Every intermediate feature map needs at least one window per axis.
             minimum_extent = max(minimum_extent, field - 2 * border)
         return cls(
             field, step, border, int(class_token_flag is not False), minimum_extent
@@ -64,7 +59,6 @@ class PatchGeometry:
         return self.patch_count(height, width) + self.prefix_tokens
 
     def validate_coverage(self, height: int, width: int) -> None:
-        """A decoder must predict every source pixel, including both trailing edges."""
         rows, columns = self.grid(height, width)
         covered_height = self._covered_extent(height, rows)
         covered_width = self._covered_extent(width, columns)
@@ -77,7 +71,6 @@ class PatchGeometry:
             )
 
     def _covered_extent(self, size: int, windows: int) -> int:
-        """Count the union of clipped intervals without double-counting overlap."""
         covered = 0
         previous_end = 0
         for index in range(windows):

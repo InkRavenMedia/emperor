@@ -75,7 +75,6 @@ class CompressionValidator:
 
     @staticmethod
     def validate_restoration(config: CompressionConfig) -> None:
-        """Check restoration controls before package builders bind physical lengths."""
         if config.restoration_option is not None and not isinstance(
             cast(object, config.restoration_option), RestorationOptions
         ):
@@ -97,7 +96,6 @@ class CompressionValidator:
 
     @staticmethod
     def grouping_child_boundaries(config: CompressionConfig) -> dict[str, str]:
-        # Each projection and scorer operates on its own physical row layout.
         return {
             "scorer_config": "branch",
             "compression_model_config": "branch",
@@ -130,8 +128,6 @@ class CompressionValidator:
         state: LayerState, input_dim: int, axis: CompressionAxisOptions
     ) -> None:
         if axis is CompressionAxisOptions.SEQUENCE:
-            # Prefix selection and restored slots rebuild dataclass states.
-            # Ad-hoc attributes are absent from those constructors.
             for name in (
                 "input_mask",
                 "skip_mask",

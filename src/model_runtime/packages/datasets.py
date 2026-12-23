@@ -4,7 +4,6 @@ import re
 
 
 def masked_image_datasets() -> list[type]:
-    """Image loaders that supply pixel targets for masked reconstruction."""
     from emperor.datasets.image.classification import (
         Cifar10,
         Cifar100,

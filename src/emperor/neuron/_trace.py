@@ -25,7 +25,6 @@ class NeuronClusterTraceStep:
         halt_mask: Tensor,
         active_mask: Tensor,
     ) -> "NeuronClusterTraceStep":
-        """Own a detached copy of each field, including masks saved for backward."""
         return cls(
             probabilities.detach().clone(),
             selected_coordinates.detach().clone(),

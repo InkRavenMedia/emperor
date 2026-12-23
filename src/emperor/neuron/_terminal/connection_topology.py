@@ -12,8 +12,6 @@ if TYPE_CHECKING:
 
 
 class TargetCoordinateBuilder:
-    """Build the ordered absolute target coordinates for one Terminal."""
-
     def __init__(self, cfg: "TerminalConfig") -> None:
         assert cfg.connection_shape is not None
         assert cfg.x_axis_position is not None and cfg.y_axis_position is not None
@@ -41,7 +39,6 @@ class TargetCoordinateBuilder:
         return terminal_position + deduplicated_connection_offset_matrix
 
     def get_total_neuron_connections(self) -> int:
-        """Return the topology size without building target coordinates."""
         if self.connection_shape is TerminalConnectionShapeOptions.BOX:
             xy_axis_width = 2 * self.xy_axis_range + 1
             z_axis_width = 2 * self.z_axis_range + 1

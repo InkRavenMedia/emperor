@@ -115,7 +115,6 @@ class PatchValidator(ValidatorBase):
 
     @staticmethod
     def _validate_bias(value: object, stack: LayerStackConfig, field: str) -> None:
-        # A forced output bias supplies the only bias in a single physical layer.
         if (
             stack.num_layers == 1
             and not isinstance(stack, MirroredLayerStackConfig)
@@ -133,7 +132,6 @@ class PatchValidator(ValidatorBase):
     def validated_patch_groups(
         config: LinearPatchEmbeddingConfig,
     ) -> tuple[tuple[str, "GroupingConfig"], ...]:
-        """Resolve direct row layouts once, excluding routed expert inputs."""
         stack = config.embedding_stack_config
         groups: list[tuple[str, GroupingConfig]] = []
         root = "embedding_stack_config"

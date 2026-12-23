@@ -1,5 +1,3 @@
-"""Word IDs for adapters that use the pinned torchtext vocabulary ordering."""
-
 from abc import abstractmethod
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -20,12 +18,10 @@ class _VocabFactory(Protocol):
     def __call__(
         self, counts: Counter[str], *, max_size: int | None, specials: list[str]
     ) -> _WordIndex:
-        """Order the counted words after the reserved tokens."""
+        pass
 
 
 class Vocabulary:
-    """Keep unknown lookup independent of torchtext's hardcoded <unk> spelling."""
-
     def __init__(self, tokens: Sequence[str], unknown_token: str) -> None:
         self._tokens = tuple(tokens)
         self._indices = {token: index for index, token in enumerate(tokens)}
@@ -44,7 +40,6 @@ class Vocabulary:
         max_tokens: int | None = None,
         unknown_token: str = "<unk>",
     ) -> "Vocabulary":
-        """Count once. The public cap includes specials, torchtext's max_size excludes them."""
         if unknown_token not in specials or len(set(specials)) != len(specials):
             raise ValueError(
                 "Special tokens must be unique and include the unknown token."

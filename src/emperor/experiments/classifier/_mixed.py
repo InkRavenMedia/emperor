@@ -1,5 +1,3 @@
-"""Image-only predictions of the source dataset and its local class."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
@@ -52,8 +50,6 @@ MIXED_IMAGE_HEAD_FIELDS = (
 
 @dataclass
 class MixedImageClassifierConfig(ModelConfig):
-    """An image backbone with a single dataset-and-class output projection."""
-
     DEFAULT_NUM_EXPERTS: ClassVar[int] = 12
     DEFAULT_SCORER_NUM_LAYERS: ClassVar[int] = 1
 
@@ -121,8 +117,6 @@ class MixedImageClassifierConfig(ModelConfig):
             raise ValueError(
                 "Mixed image classification requires classifier stages and a hidden dimension."
             )
-        # Patch-based backbones name their readout output_config. Flattened
-        # backbones name the same boundary output_model_config.
         field_name = (
             "output_config"
             if hasattr(stages, "output_config")
@@ -201,8 +195,6 @@ class MixedImageClassifierConfig(ModelConfig):
             adaptive,
             bias_option=bias_option,
         )
-        # Expert ViTs consume tensors directly. The remaining packages use
-        # LayerState for their readout, preserving auxiliary losses in the backbone.
         return (
             projection
             if isinstance(head, LinearLayerConfig)
@@ -269,8 +261,6 @@ _MixedBatch = tuple[Tensor, Tensor, Tensor]
 
 
 class MixedImageClassifier(ClusterExperiment):
-    """Predict the source dataset and local class from one shared image projection."""
-
     dataset_logit_count = len(_DEFAULT_SOURCE_CLASSES)
     local_class_logit_count = MixedImageClassification.num_classes - dataset_logit_count
     validation_macro_metrics = frozenset(
@@ -295,7 +285,6 @@ class MixedImageClassifier(ClusterExperiment):
             torch.tensor([count for _, count in source_classes]),
             persistent=False,
         )
-        # Local accumulators stay outside DDP's buffer broadcast between batches.
         self._train_totals: Tensor | None = None
         self._restored_train_metrics: dict[str, Tensor] = {}
         self.validation_has_partial_coverage = False
@@ -313,7 +302,6 @@ class MixedImageClassifier(ClusterExperiment):
     def _step(self, batch: _MixedBatch, totals: Tensor) -> Tensor:
         images, dataset_ids, labels = batch
         count = labels.numel()
-        # An empty distributed tail still visits every parameter for backward.
         inputs = images if count else images.new_zeros((1, *images.shape[1:]))
         output = self(inputs)
         logits, auxiliary = output if isinstance(output, tuple) else (output, None)
@@ -350,7 +338,6 @@ class MixedImageClassifier(ClusterExperiment):
     def _metrics(self, totals: Tensor, stage: str) -> dict[str, float]:
         if torch.distributed.is_initialized():
             torch.distributed.all_reduce(totals)
-        # Transfer once per logging interval, after combining all ranks.
         totals = totals.cpu()
         metrics = {}
         macro = dict.fromkeys(_ACCURACIES, 0.0)
@@ -412,8 +399,6 @@ class MixedImageClassifier(ClusterExperiment):
         self._train_epoch_totals += self._train_totals
         metrics = self._metrics(self._train_totals, "train")
         self._train_totals = None
-        # Log sparse source series at their actual optimizer step. Lightning's
-        # step cache would otherwise replay an absent source's previous value.
         if self.trainer.is_global_zero:
             for logger in self.loggers:
                 logger.log_metrics(metrics, step=step)
@@ -446,8 +431,6 @@ class MixedImageClassifier(ClusterExperiment):
 
     def on_train_start(self) -> None:
         super().on_train_start()
-        # A mid-epoch restart skips on_train_epoch_start. Give the saved global
-        # sums to rank zero only so the next reduction counts them once.
         self._train_epoch_totals = self._new_totals()
         self._train_totals = None
         if "epoch" in self._restored_train_metrics and self.trainer.is_global_zero:
@@ -464,8 +447,6 @@ class MixedImageClassifier(ClusterExperiment):
 
     def on_train_epoch_end(self) -> None:
         self._publish_training_interval(self.global_step)
-        # Expose full-epoch summaries to result receipts and callbacks. Only
-        # the interval measurements above belong on the training curves.
         self.log_dict(
             self._metrics(self._train_epoch_totals.clone(), "train"),
             logger=False,
@@ -486,7 +467,6 @@ class MixedImageClassifier(ClusterExperiment):
 
     def on_validation_epoch_end(self) -> None:
         metrics = self._metrics(self._evaluation_totals, "validation")
-        # _metrics has combined the observation counts across all devices.
         self.validation_has_partial_coverage = bool(
             (self._evaluation_totals[:, 0] == 0).any()
         )

@@ -1,5 +1,3 @@
-"""Private mixer-attention validation implementation."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch

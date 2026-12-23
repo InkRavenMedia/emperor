@@ -1,5 +1,3 @@
-"""Configuration occurrences and their adaptive grouping constraints."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator, Iterator, Mapping
@@ -32,8 +30,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class ConfigurationVisit:
-    """One path through a configuration graph, including its row boundaries."""
-
     path: str
     config: ConfigBase
     expert_path: str | None
@@ -58,7 +54,6 @@ class ConfigurationVisit:
         row_scope: str = "",
         restored_template: bool = False,
     ) -> Iterator[ConfigurationVisit]:
-        """Cut cycles on this path only. Shared templates have several owners."""
         identity = id(value)
         if identity in ancestors:
             return
@@ -107,8 +102,6 @@ class ConfigurationVisit:
 
 @dataclass(frozen=True, slots=True)
 class AdaptiveGroupingTraversal:
-    """Discover grouping lazily and enforce constraints in the owner's row scope."""
-
     config: object
     root: str
 
@@ -119,7 +112,6 @@ class AdaptiveGroupingTraversal:
                 continue
             validate = getattr(visit.validator, "validate_grouping_configuration", None)
             if callable(validate):
-                # Local errors precede restrictions imposed by an enclosing owner.
                 validate(candidate)
                 if cast("_GroupedConfig", candidate).grouping_config is not None:
                     yield visit

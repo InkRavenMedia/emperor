@@ -1,5 +1,3 @@
-"""Validate Transformer inputs, grouped consumers and attention masks before execution."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
@@ -64,8 +62,6 @@ class TransformerInputValidator:
         if not grouping.enabled:
             return
 
-        # Malformed masks must fail at the attention that owns them, before
-        # grouping checks report an otherwise valid but ineligible mask.
         attention = cast("_AttentionInputs", model.self_attention_model)
         if padding_mask is not None or attention_mask is not None:
             attention.validate_attention_masks(

@@ -1,5 +1,3 @@
-"""Masked-pixel reconstruction using the selected classifier's native features."""
-
 import hashlib
 import math
 from typing import TYPE_CHECKING, Any, cast
@@ -20,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class MaskedImageReadout:
-    """Mask images and decode native features with the original patch geometry."""
-
     decoder: nn.Module | None
 
     def _build_image_decoder(
@@ -49,7 +45,6 @@ class MaskedImageReadout:
             )
 
     def spatial_mask(self, images: Tensor, *, deterministic: bool) -> Tensor:
-        """Return one boolean mask per image, shared across channels and overlapping patches."""
         batch, _, height, width = images.shape
         block = self.mask_block_size
         rows, columns = math.ceil(height / block), math.ceil(width / block)
@@ -60,7 +55,6 @@ class MaskedImageReadout:
             block_count - 1, max(1, round(block_count * self.mask_ratio))
         )
         if deterministic:
-            # Identical input gets the same held-out mask across batches, ranks and restarts.
             originals = (
                 images.detach().to(device="cpu", dtype=torch.float32).contiguous()
             )
@@ -168,7 +162,6 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
         return self._decode_image(hidden, shape).flatten(2).transpose(1, 2)
 
     def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
-        """Decode masked native features into an image with the source channel count."""
         with TaskReadout.bind(self._predict_pixels, mask.flatten(1)):
             encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
         hidden = encoded.hidden.detach() if self._local_learning else encoded.hidden
@@ -181,7 +174,6 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
 
     def _step(self, batch, stage: str) -> Tensor:
         images = batch if isinstance(batch, Tensor) else batch[0]
-        # A global mixed-image tail can have an empty local rank.
         inputs = images if images.size(0) else images.new_zeros((1, *images.shape[1:]))
         mask = self.spatial_mask(inputs, deterministic=stage != "train")
         prediction, auxiliary = self.reconstruct(inputs, mask)

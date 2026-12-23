@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 class InspectionError(Exception):
-    """A selected Model Package cannot satisfy an Inspection request."""
+    pass
 
 
 def model_package_failure(model_id: str, exc: Exception) -> InspectionError:

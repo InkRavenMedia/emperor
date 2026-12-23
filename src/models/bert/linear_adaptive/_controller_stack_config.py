@@ -13,8 +13,6 @@ def build_controller_stack_config(
     hidden_dim: int | None = None,
     output_dim: int | None = None,
 ) -> LayerStackConfig:
-    """Build the package-local stack used by controller models."""
-
     return _controller_stack.build_controller_stack_config(
         options, hidden_dim=hidden_dim, output_dim=output_dim
     )

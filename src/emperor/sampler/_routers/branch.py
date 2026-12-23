@@ -69,7 +69,6 @@ class BranchRouter(RouterModel):
             RoutingBatch.record(
                 self.anchors, torch.cat(observations, dim=1).unsqueeze(0)
             )
-        # Padded leaves are never destinations. Condition on the real leaves.
         paths = paths[:, : self.num_experts]
         return LayerState(
             hidden=paths.log_softmax(dim=1).to(state.hidden.dtype), loss=state.loss

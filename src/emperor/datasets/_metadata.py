@@ -3,8 +3,6 @@ from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
 class ResolvedDatasetMetadata:
-    """Schema dimensions resolved by one dataset adapter instance."""
-
     vocab_size: int | None = None
     num_classes: int | None = None
     flattened_input_dim: int | None = None

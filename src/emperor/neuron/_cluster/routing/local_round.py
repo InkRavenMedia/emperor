@@ -62,8 +62,6 @@ class ReceiverVersion(nn.Module):
         history: list[SequenceTokens],
         rows: Tensor,
     ) -> tuple[SequenceTokens, Tensor | None]:
-        # CloneBackward sends exit derivatives to the live leaves. Saved values
-        # belong to this visit even after the optimizer mutates those leaves.
         version = {
             name: parameter.clone() if self.neuron.training else parameter.detach()
             for name, parameter in self.named_parameters()

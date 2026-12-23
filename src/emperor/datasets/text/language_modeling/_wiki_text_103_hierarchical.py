@@ -1,5 +1,3 @@
-"""Raw WikiText article windows cached as memory-mapped Arrow records."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
@@ -21,8 +19,6 @@ from emperor.transformer.hierarchical import (
 
 
 class WikiText103Hierarchical(DataModule):
-    """No vocabulary binding; labels are 256 byte values including reserved EOW and EOS."""
-
     flattened_input_dim = 256
     num_classes = 256
     sequence_length = 35

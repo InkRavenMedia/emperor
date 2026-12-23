@@ -1,5 +1,3 @@
-"""Run the repository test Interface from the project-owned CLI."""
-
 from __future__ import annotations
 
 import os
@@ -36,7 +34,7 @@ def run_tests(argv: Sequence[str], *, repository_root: Path | None = None) -> in
     if not any(argument == "-m" or argument.startswith("-m") for argument in arguments):
         arguments[:0] = ["-m", "not training"]
     command = [sys.executable, "-P", "-m", "pytest", *arguments]
-    return subprocess.run(  # noqa: S603 - fixed interpreter and pytest module
+    return subprocess.run(  # noqa: S603
         command,
         cwd=root,
         env=environment,

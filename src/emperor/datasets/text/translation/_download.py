@@ -35,8 +35,6 @@ class DownloadSupport:
 
     @staticmethod
     def download_file(url: str, destination: Path) -> None:
-        """Download *url* to *destination* without importing TorchText."""
-
         request = urllib.request.Request(url, headers={"User-Agent": "emperor/0.1"})
         with (
             urllib.request.urlopen(request) as response,

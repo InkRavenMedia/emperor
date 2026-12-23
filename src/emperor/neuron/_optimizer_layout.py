@@ -1,5 +1,3 @@
-"""Name-aware optimizer layout metadata for Neuron checkpoints."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -17,8 +15,6 @@ _ROLE_SYNC_POLICY = "role"
 
 @dataclass(frozen=True)
 class _SavedGroup:
-    """Bind the serialized optimizer IDs to canonical names before reordering."""
-
     payload: StateRecord
     names: list[str]
     parameter_ids: list[object]
@@ -35,8 +31,6 @@ class _SavedGroup:
             or len(names) != len(parameter_ids)
         ):
             raise RuntimeError("Invalid named Neuron optimizer group metadata.")
-        # PyTorch reconstructs its state mapping by ID across *all* groups of
-        # an optimizer, including slots which do not have a state entry yet.
         for parameter_id in parameter_ids:
             if type(parameter_id) is not int or parameter_id < 0:
                 raise RuntimeError("Invalid named Neuron optimizer parameter ID.")
@@ -83,8 +77,6 @@ class _NamedOptimizerMigration:
 
 
 class NeuronOptimizerNamedLayout:
-    """Reconstruct saved optimizer groups from stable parameter names."""
-
     def __init__(self) -> None:
         self._migrations: list[_NamedOptimizerMigration] = []
 
@@ -195,7 +187,6 @@ class NeuronOptimizerNamedLayout:
 
         parameters = dict(module.named_parameters())
         names_by_id = {id(parameter): name for name, parameter in parameters.items()}
-        # Finish validation for every optimizer before editing even one payload.
         self._migrations = [
             self.__build_migration(
                 optimizer, saved_state, metadata, parameters, names_by_id
@@ -215,7 +206,6 @@ class NeuronOptimizerNamedLayout:
     def validate_checkpoint(
         cls, saved_optimizer_states: Sequence[StateRecord], layout: object
     ) -> None:
-        """Validate version and serialized optimizer count without live optimizers."""
         cls.__validated_optimizer_layouts(saved_optimizer_states, layout)
 
     @staticmethod
@@ -329,8 +319,6 @@ class NeuronOptimizerNamedLayout:
 
 @dataclass(frozen=True)
 class OptimizerCheckpoint:
-    """Validated checkpoint inputs retained until Lightning binds fit optimizers."""
-
     optimizer_states: list[StateRecord]
     scheduler_states: list[StateRecord]
     layout: StateRecord | None

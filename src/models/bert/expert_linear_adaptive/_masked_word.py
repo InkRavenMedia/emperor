@@ -64,7 +64,6 @@ def _decoder_projection(input_dim: int, output_dim: int) -> LayerStackConfig:
 def build_masked_word_decoder(
     encoder: HierarchicalByteEmbeddingConfig,
 ) -> HierarchicalByteDecoderConfig:
-    """Use the byte encoder's dimensions with causal, token-local attention."""
     transformer = cast(TransformerConfig, encoder.encoder_config)
     stack = cast(LayerStackConfig, transformer.encoder_stack_config)
     block = cast(TransformerEncoderBlockLayerConfig, stack.layer_config)
@@ -116,7 +115,6 @@ def build_masked_word_decoder(
 def greedy_word_matches(
     decoder, conditioning: Tensor, targets: Tensor, lengths: Tensor
 ):
-    """Batch empty-prefix generation, with exactly one outcome per masked word."""
     if not conditioning.shape[0]:
         return lengths.flatten().bool()
     generated = torch.zeros_like(targets)

@@ -284,7 +284,6 @@ def _attention(
     source_memory_config = _source_memory.build_source_memory_config(
         attention_options, experts_config
     )
-    # Expert K/V reuse query routes, which only align with self-attention.
     use_kv_expert_models = (
         self_attention and experts.use_kv_expert_models_flag is not False
     )

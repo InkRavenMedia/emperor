@@ -5,12 +5,6 @@ from emperor.config import ConfigBase, optional_field
 
 @dataclass
 class HierarchicalByteDecoderConfig(ConfigBase):
-    """Explicit child composition for the HAT v2 adaptation, not a paper preset.
-
-    Required fields must be supplied before build. See
-    docs/hierarchical-language-model.md for shapes, loss and generation contracts.
-    """
-
     conditioning_dim: int | None = optional_field(
         "Width of predictive context features."
     )

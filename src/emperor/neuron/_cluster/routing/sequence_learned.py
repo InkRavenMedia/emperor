@@ -1,5 +1,3 @@
-"""Weighted single-route continuation for whole encoder sequences."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -23,8 +21,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class LearnedSequence:
-    """Track one winning continuation and its weighted branch output per sequence."""
-
     tokens: SequenceTokens
     raw: SequenceTokens
     active: Tensor
@@ -102,7 +98,6 @@ class LearnedSequence:
         continuation = halting.update(
             self.raw, branches.valid.any(dim=1), final_step=final_step
         )
-        # A winning escape leaves with this round's mixed output.
         self.tokens = replace(
             self.raw,
             hidden=torch.where(
@@ -120,7 +115,6 @@ class LearnedSequence:
     ) -> SequenceTokens:
         width = branches.output_length(self.tokens)
         source = self.tokens.pad_to(width)
-        # Escaping branches relay their input. Finished sequences keep their last result.
         relay = (probabilities * branches.escapes).sum(dim=1)
         relay = torch.where(self.active, relay, torch.ones_like(relay))
         hidden = source.hidden * relay[:, None, None]
@@ -132,7 +126,6 @@ class LearnedSequence:
             )
             dtype = torch.promote_types(hidden.dtype, weighted.dtype)
             hidden = hidden.to(dtype).index_add(0, branch.rows, weighted.to(dtype))
-            # A slot is valid if the source or any evaluated branch supplied a token.
             indices = branch.rows[:, None].expand_as(output.padding)
             padding = padding.scatter_reduce(0, indices, output.padding, reduce="amin")
         return replace(source, hidden=hidden, padding=padding)

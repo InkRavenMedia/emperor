@@ -288,8 +288,6 @@ class ExperimentPresets(ImageClassifierPresetsBase):
 
 
 class Experiment(ExperimentBase):
-    """Package-local Run Experiment Adapter."""
-
     def __init__(
         self,
         preset: ExperimentPreset | None = None,

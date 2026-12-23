@@ -63,7 +63,6 @@ class SoftSlotRouting:
         )
 
     def compute_dispatch_weights(self, slot_logits: Tensor) -> Tensor:
-        """Normalize each slot across its sources when only pooling is needed."""
         self.VALIDATOR.validate_token_slot_layout(slot_logits, self.active_token_mask)
         scores = self.prepare_scoring_features(slot_logits.flatten(2))
         dispatch = self.__compute_dispatch_weights(scores)
@@ -79,8 +78,6 @@ class SoftSlotRouting:
         return scores.softmax(dim=1)
 
     def __compute_prefix_update_weights(self, scores: Tensor) -> Tensor:
-        # Normalize relative to each prefix maximum. Adding the log normalizer
-        # back to a large logit would erase the contribution of equal scores.
         if self.active_token_mask is not None:
             scores = scores.masked_fill(
                 ~self.active_token_mask, torch.finfo(scores.dtype).min
@@ -90,14 +87,12 @@ class SoftSlotRouting:
         if self.active_token_mask is not None:
             contributions = self.mask_inactive_tokens(contributions)
 
-        # A new maximum changes the scale of all preceding contributions.
         scales = (maxima[:, :-1] - maxima[:, 1:]).exp()
         first, *remaining = contributions.unbind(dim=1)
         totals = [first]
         for contribution, scale in zip(remaining, scales.unbind(dim=1), strict=True):
             totals.append(torch.addcmul(contribution, totals[-1], scale))
         normalizers = torch.stack(totals, dim=1)
-        # Entirely padded prefixes contain no contributors.
         return contributions / normalizers.masked_fill(normalizers == 0, 1)
 
     def prepare_scoring_features(self, features: Tensor) -> Tensor:
@@ -114,7 +109,6 @@ class SoftSlotRouting:
     def pool_tokens_with_dispatch_weights(
         self, tokens: Tensor, dispatch_weights: Tensor
     ) -> Tensor:
-        """Pool batched tokens or a shared [sources, features] bank for each route."""
         self.VALIDATOR.validate_pooling_inputs(
             tokens, dispatch_weights, self.active_token_mask
         )

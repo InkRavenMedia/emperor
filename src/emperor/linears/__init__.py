@@ -1,5 +1,3 @@
-"""Public Interface for generic linear layers."""
-
 from emperor.linears._config import LinearLayerConfig
 from emperor.linears._layer import LinearAbstract, LinearLayer
 from emperor.linears._monitoring import LinearMonitorCallback

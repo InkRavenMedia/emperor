@@ -213,7 +213,6 @@ class VisitOptimizer(nn.Module):
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
-        # PyTorch appends missing-key and sibling diagnostics after child hooks run.
         self._load_errors = error_msgs
         self._failed = True
         counts = state_dict.get(prefix + "counts")

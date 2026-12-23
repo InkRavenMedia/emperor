@@ -1,5 +1,3 @@
-"""Mask, layout and causal prefix handling for recurrent token transitions."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -16,13 +14,10 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RecurrentSequenceLayout:
-    """Resolve masks and causal prefix transitions for one batch-first token state."""
-
     state: LayerState
 
     @staticmethod
     def block_layout(block: nn.Module, hidden: Tensor) -> tuple[bool, bool]:
-        """Respect the transition's attention layout, including implicit causal masks."""
         layouts: set[bool] = set()
         implicit_causal = False
         for module in block.modules():
@@ -112,12 +107,10 @@ class RecurrentSequenceLayout:
         return replace(state, hidden=torch.cat(endpoints, dim=-2), loss=loss)
 
     def __prefix_state(self, end: int) -> LayerState:
-        """Take a batch-first target prefix. The source side of cross-attention stays intact."""
         import torch
 
         state = self.state
         updates = {"hidden": state.hidden[..., :end, :], "loss": None}
-        # A padded endpoint excludes its entire example from this prefix transition.
         for name in ("key_padding_mask", "target_key_padding_mask"):
             mask = getattr(state, name, None)
             if mask is not None:

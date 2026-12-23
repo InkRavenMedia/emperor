@@ -95,7 +95,6 @@ class PlanningBudget:
 
     @classmethod
     def unlimited(cls) -> PlanningBudget:
-        """Create an explicit opt-in budget with no planning ceilings."""
         return cls(
             max_axes=None,
             max_values_per_axis=None,
@@ -198,12 +197,6 @@ class RunResult:
 
 @dataclass(frozen=True, slots=True)
 class RunPlanRetry:
-    """Explicit retry of one exact filesystem receipt prefix.
-
-    Best-summary projection is replayed idempotently. Completion progress is
-    not replayed because its destination has no acknowledgement Interface.
-    """
-
     execution_id: str
     completed_results: Sequence[RunResult]
 

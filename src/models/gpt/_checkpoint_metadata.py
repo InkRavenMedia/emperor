@@ -1,5 +1,3 @@
-"""Recover only dimensions that are unambiguous in hierarchical checkpoints."""
-
 import re
 from collections.abc import Mapping
 

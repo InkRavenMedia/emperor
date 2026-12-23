@@ -13,8 +13,6 @@ from models.experts.linear_adaptive.runtime_options import RuntimeOptions
 
 
 class LinearAdaptiveConfigBuilder:
-    """Build adaptive-expert configs from one immutable runtime value."""
-
     def __init__(
         self,
         *,

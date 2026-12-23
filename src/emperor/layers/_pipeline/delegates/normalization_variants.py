@@ -1,5 +1,3 @@
-"""Learned elementwise replacements for last-dimension normalization."""
-
 from math import expm1, log, sqrt
 
 import torch
@@ -12,8 +10,6 @@ from emperor.layers._pipeline.delegates.validation import (
 
 
 class ElementwiseNormalization(nn.Module):
-    """Share feature validation, affine parameters, and precision handling."""
-
     VALIDATOR = ElementwiseNormalizationValidator
 
     def __init__(self, dimension: int) -> None:
@@ -37,11 +33,6 @@ class ElementwiseNormalization(nn.Module):
 
 
 class DynamicTanh(ElementwiseNormalization):
-    """DyT: weight * tanh(alpha * x) + bias, with scalar alpha initially 0.5.
-
-    Reference: https://arxiv.org/abs/2503.10622
-    """
-
     def __init__(self, dimension: int) -> None:
         super().__init__(dimension)
         self.alpha = nn.Parameter(torch.tensor(0.5))
@@ -51,12 +42,6 @@ class DynamicTanh(ElementwiseNormalization):
 
 
 class DynamicErf(ElementwiseNormalization):
-    """Derf: weight * erf(alpha * x + shift) + bias.
-
-    Scalar alpha starts at 0.5 and scalar shift at zero, following
-    https://arxiv.org/abs/2512.10938, Section 5.
-    """
-
     def __init__(self, dimension: int) -> None:
         super().__init__(dimension)
         self.alpha = nn.Parameter(torch.tensor(0.5))
@@ -68,15 +53,6 @@ class DynamicErf(ElementwiseNormalization):
 
 
 class DynamicISRU(ElementwiseNormalization):
-    """Experimental DyISRU: sqrt(C) * x / sqrt(beta + x**2), then affine.
-
-    Uses Equation 16 and Appendix D of
-    https://aclanthology.org/2026.eacl-short.48/. The positive scalar beta
-    starts at 4 and is learned through softplus, with a numerical floor of
-    1e-5. Per-feature weight and bias adapt the paper's transformation to
-    this layer interface. No activation statistics are computed.
-    """
-
     def __init__(self, dimension: int) -> None:
         super().__init__(dimension)
         self.raw_beta = nn.Parameter(torch.tensor(log(expm1(4.0))))

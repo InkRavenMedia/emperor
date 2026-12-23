@@ -130,8 +130,6 @@ def _project_metadata_value(value: Any) -> Any:
 
 
 class _MetadataSnapshot(Mapping[str, Mapping[str, Any]]):
-    """Own immutable metadata while projecting fresh read-only entries."""
-
     __slots__ = ("_entries",)
 
     def __init__(self, metadata: Mapping[str, Mapping[str, Any]]) -> None:
@@ -299,8 +297,6 @@ def _coerce_search_space_items(source: ModuleType) -> dict[str, tuple[Any, ...]]
 
 @dataclass(frozen=True, init=False)
 class ModelMetadata:
-    """Descriptive metadata supplied by one package-local adapter."""
-
     identity: ModelIdentity
     _runtime_defaults_source: ModuleType = field(repr=False)
     _dataset_options_source: ModuleType = field(repr=False)

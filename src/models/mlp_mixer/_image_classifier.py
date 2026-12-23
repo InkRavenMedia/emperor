@@ -72,7 +72,6 @@ class MixerImageFeatures(nn.Module):
             and not encoder_loss.requires_grad
             and encoder_loss.item() == 0.0
         ):
-            # The encoder returns a detached scalar zero for a penalty-free block.
             encoder_loss = None
         return replace(
             encoder_state,

@@ -56,8 +56,6 @@ class _NeuronTrackingContext:
 
 
 class _ForwardReplacement:
-    """Capture one cluster's observations and restore its original forward binding."""
-
     def __init__(
         self,
         *,
@@ -83,7 +81,6 @@ class _ForwardReplacement:
         input: Tensor | SequenceState,
         return_trace: bool = False,
     ) -> ClusterOutput:
-        # Invalidate the previous capture even if this forward fails.
         self.__observations.pop(self.__module_name, None)
         self.__observation_steps.pop(self.__module_name, None)
         if not self.__is_capture_step(self.__pl_module):
@@ -126,8 +123,6 @@ class _ForwardReplacement:
 
 
 class NeuronClusterMonitorCallback(Callback):
-    """Log structural, routing, and plasticity diagnostics for neuron clusters."""
-
     _OWNER_ATTRIBUTE = "_emperor_neuron_monitor_callback_owner"
 
     def __init__(
@@ -188,8 +183,6 @@ class NeuronClusterMonitorCallback(Callback):
             raise
 
     def on_train_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        # Lightning restores the fit-loop progress after on_fit_start. Rebase
-        # emission cadence here so a resumed run starts from its restored step.
         self._last_emitted_step = int(pl_module.global_step)
 
     def __wrap_cluster_forward(

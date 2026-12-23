@@ -1,5 +1,3 @@
-"""Validate the containers exchanged with PyTorch and Lightning."""
-
 from collections.abc import Mapping
 from typing import TypeAlias, TypeGuard, cast
 
@@ -7,8 +5,6 @@ StateRecord: TypeAlias = dict[str, object]
 
 
 class OptimizerStateSchema:
-    """Narrow optimizer and scheduler checkpoint values before mutation."""
-
     @staticmethod
     def is_state_record(value: object) -> TypeGuard[StateRecord]:
         return isinstance(value, dict) and all(

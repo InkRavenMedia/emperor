@@ -1,5 +1,3 @@
-"""Router, sampler, halting, and growth options shared by model clusters."""
-
 from collections.abc import Mapping
 from dataclasses import fields, replace
 from enum import Enum
@@ -524,7 +522,6 @@ def _terminal_sampler(
     router = sampler.router_config
     custom = options.get("CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG")
     if custom is not None:
-        # A full model configuration takes priority over the cluster's default scorer.
         model_config = custom
     else:
         model_config = router.model_config
@@ -730,7 +727,6 @@ def _halting_config(config: HaltingConfig, options: Mapping[str, Any]) -> Haltin
 def apply_advanced_cluster_controls(
     cluster: NeuronClusterConfig, width: int, options: Mapping[str, Any]
 ) -> NeuronClusterConfig:
-    """Apply explicit advanced overrides, keeping the model supplied by the caller."""
     updates = {
         key.removeprefix("CLUSTER_").lower(): options[key]
         for key in _CAPACITY_OPTIONS

@@ -108,8 +108,6 @@ class _TorchTextBertPretraining(DataModule):
         self._randomness.load_state_dict(state_dict)
         if previous_seed == self._randomness.seed:
             return
-        # Lightning can restore after setup. Rebuild sentence pair choices for
-        # a restored unseeded run and retain datasets held by active loaders.
         for data, split, stream in (
             (getattr(self, "train", None), self.train_split, self._randomness.train),
             (getattr(self, "val", None), self.validation_split, self._randomness.valid),
@@ -189,7 +187,6 @@ class _TorchTextBertPretraining(DataModule):
     ) -> DataLoader[object]:
         if self.special_token_ids is None:
             raise RuntimeError("Tokenizer must be built before creating loaders.")
-        # Each split advances its own masking stream across loader requests.
         if stream not in self._collators:
             self._collators[stream] = BertPretrainingCollator(
                 special_token_ids=self.special_token_ids,

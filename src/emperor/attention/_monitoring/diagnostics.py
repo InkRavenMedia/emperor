@@ -1,5 +1,3 @@
-"""Private attention diagnostic capture and calculation."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,7 +15,6 @@ if TYPE_CHECKING:
     from torch import Tensor
     from torch.nn import Module
 
-    # PyTorch binds this operator dynamically. Only its whole-tensor form is used.
     vector_norm: Callable[[Tensor], Tensor]
 else:
     from torch.linalg import vector_norm
@@ -54,8 +51,6 @@ class AttentionDiagnosticMetrics:
 
 
 class AttentionMonitorAdapter:
-    """Capture and canonicalize standard attention weights."""
-
     @staticmethod
     def for_module(
         attention_module: Module,
@@ -109,8 +104,6 @@ class AttentionMonitorAdapter:
 
 
 class ExactAttentionMonitorAdapter(AttentionMonitorAdapter):
-    """Observe the three score stages exposed by masked attention processors."""
-
     @property
     def raw_attention_logit_method_name(self) -> str:
         return "_compute_raw_masked_attention_logits"
@@ -129,8 +122,6 @@ _EXACT_ATTENTION_MONITOR_ADAPTER = ExactAttentionMonitorAdapter()
 
 
 class AttentionDiagnostics:
-    """Calculate attention diagnostics without Lightning or emission concerns."""
-
     DEAD_HEAD_ENTROPY_FLOOR = 1e-6
 
     def __init__(

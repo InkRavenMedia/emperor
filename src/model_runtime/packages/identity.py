@@ -8,8 +8,6 @@ MODEL_ID_SEGMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 @dataclass(frozen=True)
 class ModelIdentity:
-    """Stable Model Package identity, independent from its Python module path."""
-
     model_type: str
     model: str
 

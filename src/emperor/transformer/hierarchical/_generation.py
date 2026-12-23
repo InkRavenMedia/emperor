@@ -1,5 +1,3 @@
-"""Generate bounded text from a new prompt or recorded token boundaries."""
-
 from typing import TYPE_CHECKING, Protocol
 
 import torch
@@ -29,8 +27,6 @@ if TYPE_CHECKING:
 
 
 class TextGeneration:
-    """Own a single invocation's prompt, token boundaries and random stream."""
-
     def __init__(
         self,
         prompt: str | HierarchicalTextGenerationOutput,

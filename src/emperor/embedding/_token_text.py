@@ -1,5 +1,3 @@
-"""Vocabulary-bound token spellings for text-based embedding boundaries."""
-
 from collections.abc import Sequence
 
 from torch import Tensor, nn

@@ -1,5 +1,3 @@
-"""One vocabulary per fitted caption task, with random training captions."""
-
 import random
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
@@ -22,11 +20,11 @@ from emperor.datasets.image._transforms import (
 class CaptionSource(Protocol):
     @abstractmethod
     def __len__(self) -> int:
-        """Return the number of images."""
+        pass
 
     @abstractmethod
     def __getitem__(self, index: int) -> tuple[Tensor, Sequence[str]]:
-        """Return one transformed image with all reference captions."""
+        pass
 
 
 class _CaptionDataset(Dataset[tuple[Tensor, Tensor]]):
@@ -83,11 +81,11 @@ class CaptionAdapter(DataModule, ABC):
         self._validation_vocab = False
 
     def prepare_data(self) -> None:
-        """Images and annotations are supplied locally."""
+        pass
 
     @abstractmethod
     def _source(self, train: bool, transform: ImageTransform) -> CaptionSource:
-        """Open this provider's split and annotation file."""
+        pass
 
     def _setup_fit(self) -> None:
         transform = ImageNetNormalization.resized(self.resize)

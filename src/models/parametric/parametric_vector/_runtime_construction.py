@@ -26,8 +26,6 @@ _ValueT = TypeVar("_ValueT")
 
 @dataclass(frozen=True, slots=True)
 class ParametricVectorConstructionOptions:
-    """Cohesive, fully resolved inputs to vector model construction."""
-
     batch_size: int
     learning_rate: float
     input_dim: int
@@ -166,8 +164,6 @@ def _validate(options: ParametricVectorConstructionOptions) -> None:
 def resolve_runtime_construction(
     runtime: RuntimeOptions,
 ) -> ParametricVectorConstructionOptions:
-    """Translate flat Runtime Defaults once into package-owned role objects."""
-
     values = runtime._as_construction_kwargs()
     supplied_stack = _pop(values, "stack_options", None)
     supplied_residual_stack = _pop(values, "residual_stack_options", None)

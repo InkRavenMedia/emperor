@@ -1,5 +1,3 @@
-"""Private attention monitoring callback implementation."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -37,8 +35,6 @@ class _AttentionTrackingContext:
 
 
 class AttentionMonitorCallback(Callback):
-    """Own attention-monitor lifecycle, cadence, history, and metric emission."""
-
     DEAD_HEAD_ENTROPY_FLOOR = AttentionDiagnostics.DEAD_HEAD_ENTROPY_FLOOR
 
     def __init__(

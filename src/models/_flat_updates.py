@@ -11,8 +11,6 @@ def pop_updates(
     values: dict[str, Any],
     field_map: Mapping[str, str],
 ) -> dict[str, Any]:
-    """Remove mapped flat values and return their structured field names."""
-
     return {
         structured_field: values.pop(flat_field)
         for flat_field, structured_field in field_map.items()
@@ -26,8 +24,6 @@ def replace_prefixed_fields(
     prefix: str,
     fields: tuple[str, ...],
 ) -> _StructuredT:
-    """Apply one prefixed family of flat values to a structured source."""
-
     updates = pop_updates(
         values,
         {f"{prefix}_{field}": field for field in fields},

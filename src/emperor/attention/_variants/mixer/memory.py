@@ -1,5 +1,3 @@
-"""Append memory-generated tokens to the Mixer's token-axis vectors."""
-
 from typing import TYPE_CHECKING, cast
 
 import torch

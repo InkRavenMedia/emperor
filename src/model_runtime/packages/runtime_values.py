@@ -29,8 +29,6 @@ from model_runtime.packages.configuration import (
 
 @dataclass(frozen=True, slots=True)
 class RuntimeValueConstraints:
-    """Package-declared semantic constraints for external Runtime Defaults."""
-
     positive: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
@@ -42,8 +40,6 @@ class RuntimeValueConstraints:
 
 
 def positive_runtime_fields(*config_keys: str) -> RuntimeValueConstraints:
-    """Declare package-owned Runtime Defaults that must be strictly positive."""
-
     return RuntimeValueConstraints(positive=frozenset(config_keys))
 
 
@@ -51,7 +47,6 @@ _EMPTY_RUNTIME_VALUE_CONSTRAINTS = RuntimeValueConstraints()
 
 
 def runtime_default_mapping(values: object, *, package: str) -> dict[str, object]:
-    """Take a caller-independent, string-keyed snapshot of Runtime Defaults."""
     if values is None:
         return {}
     if not isinstance(values, Mapping):
@@ -603,7 +598,6 @@ def _validate_runtime_value_constraints(
 def validate_annotated_runtime_value(
     annotation: Any, value: object, *, package: str, key: str
 ) -> None:
-    """Check a single supplied value against its owner's resolved annotation."""
     if annotation is None:
         return
     unsupported = _unsupported_runtime_annotation(annotation)
@@ -625,11 +619,6 @@ def validate_runtime_default_value_types(
     package: str,
     config_module: ModuleType,
 ) -> None:
-    """Validate known overrides against their package-owned declared types.
-
-    The package adapter reports unknown parameters before type validation.
-    """
-
     accepted = _config_keys_by_parameter(config_module)
     if any(key not in accepted for key in values):
         return
@@ -673,8 +662,6 @@ def validate_runtime_default_values(
 
 @dataclass(frozen=True, slots=True)
 class ResolvedRuntimeOptions:
-    """Immutable package-local construction values produced from flat defaults."""
-
     _values: Mapping[str, object]
 
     def __post_init__(self) -> None:

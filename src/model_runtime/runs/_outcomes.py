@@ -25,8 +25,6 @@ def _empty_artifact_ids() -> set[str]:
 
 
 def new_execution_id() -> str:
-    """Return an opaque identity for one fresh Run Plan execution."""
-
     return uuid4().hex
 
 
@@ -203,8 +201,6 @@ def run_result(
 
 @dataclass(slots=True)
 class TrainingOutcomeObserver:
-    """Internal state shared by one Experiment and its Runs executor."""
-
     execution_id: str | None = None
     artifact_id: str = field(default_factory=_new_artifact_id)
     phase: RunExecutionPhase = "training"

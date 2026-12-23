@@ -20,6 +20,5 @@ SEARCH_SPACE_DECODER_NORMALIZATION: list[NormalizationOptions] = list(
     NormalizationOptions
 )
 
-# Embedding and output normalization
 SEARCH_SPACE_ENCODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_DECODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)

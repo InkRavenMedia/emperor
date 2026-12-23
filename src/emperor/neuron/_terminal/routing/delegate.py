@@ -16,8 +16,6 @@ if TYPE_CHECKING:
 
 
 class RoutingTreeDelegate(Module):
-    """Own and execute an independently parameterized spatial routing tree."""
-
     VALIDATOR = RoutingTreeDelegateValidator
 
     def __init__(
@@ -58,7 +56,6 @@ class RoutingTreeDelegate(Module):
 
     @classmethod
     def validate_composition(cls, cfg: TerminalConfig, coordinates: Tensor) -> None:
-        """Check each derived sampler before a parent builds any children."""
         tree = cfg.routing_tree_config
         leaf = cfg.sampler_config
         cls.VALIDATOR.validate_routing_tree_config(tree)

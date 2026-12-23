@@ -1,5 +1,3 @@
-"""Public Interface for routing and expert selection."""
-
 from emperor.sampler._balancing.base import RoutingBatch
 from emperor.sampler._balancing.variants.decay import DecayBalanceConfig
 from emperor.sampler._balancing.variants.exact import ExactBalanceConfig

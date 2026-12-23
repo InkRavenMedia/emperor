@@ -1,5 +1,3 @@
-"""Trainer and runtime setup records and Lightning option translation."""
-
 from __future__ import annotations
 
 from typing import Any, Literal, NotRequired, TypedDict
@@ -79,7 +77,6 @@ def extend_fit_callbacks(
     *,
     resuming: bool,
 ) -> None:
-    """Add callbacks that depend on the built model or resumed task."""
     if (
         isinstance(model, nn.Module)
         and not any(

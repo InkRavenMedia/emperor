@@ -1,5 +1,3 @@
-"""Register flat controls for optional components declared by a package."""
-
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 

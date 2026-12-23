@@ -73,8 +73,6 @@ _DatasetValidator = Callable[[object, type[Any], Mapping[str, Any]], None]
 
 
 def is_run_owned_config_key(key: str) -> bool:
-    """Return whether an override belongs to Run execution, not construction."""
-
     return key in _RUN_OWNED_CONFIG_KEYS or key.startswith(_RUN_OWNED_CONFIG_PREFIXES)
 
 
@@ -395,8 +393,6 @@ class BuilderBackedExperimentPresetsBase(ExperimentPresetsBase):
 
 
 class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
-    """Apply the shared mixed-image readout to an image package's native backbone."""
-
     _supports_mixed_output_scorer_depth = False
 
     @staticmethod
@@ -427,7 +423,6 @@ class ImageClassifierPresetsBase(BuilderBackedExperimentPresetsBase):
             MixedImageClassifierConfig,
         )
 
-        # The same saved settings can be replayed for another task on this package.
         bank_size = values.pop(
             "output_weight_mixture_num_experts",
             MixedImageClassifierConfig.DEFAULT_NUM_EXPERTS,

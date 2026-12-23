@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 
 class LayerMemoryDelegate(Module):
-    """Own dynamic-memory construction and position-aware application."""
-
     VALIDATOR = LayerMemoryDelegateValidator
 
     def __init__(

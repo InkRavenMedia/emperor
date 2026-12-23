@@ -39,7 +39,6 @@ def declare_mixed_image_head_defaults(
 
 
 def declare_vit_image_task_defaults(namespace: dict[str, Any]) -> None:
-    """Keep the joint readouts independent of the selected ViT encoder."""
     masked = Section(("Masked Image Pretraining",))
     joint = Section(("Image Classification and Reconstruction",))
     objective = ImageClassificationReconstructionObjective

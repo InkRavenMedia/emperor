@@ -1,5 +1,3 @@
-"""Reduce each sequence chunk to one context for the memory generator."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast
 

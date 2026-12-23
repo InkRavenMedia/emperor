@@ -5,6 +5,6 @@ from emperor.datasets.text.question_answering._adapter import (
 
 
 class SQuADv1(QuestionAnsweringAdapter):
-    vocab_size: int = 87599  # approximate SQuAD v1 vocab size
+    vocab_size: int = 87599
     _source_name = "squad"
     _item_dataset_type = SQuADv1Dataset

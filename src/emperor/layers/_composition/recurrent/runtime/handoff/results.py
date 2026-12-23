@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RecurrentBranchBlend:
-    """Combine the two depth results with one weight and one shared loss prefix."""
-
     transition_weight: float
 
     def combine(
@@ -26,7 +24,6 @@ class RecurrentBranchBlend:
     ) -> LayerState:
         context = source if self.transition_weight == 0 else target
         hidden = self.__hidden(source, target)
-        # In a nested handoff the entire source branch is the target's prefix.
         common_loss = (
             source.loss if common_prefix is None else common_prefix.branch_loss
         )

@@ -1,5 +1,3 @@
-"""Public neural-network foundation Interface."""
-
 from emperor.nn._forward_schedule import (
     ForwardSchedule,
     ForwardScheduleCounterOptions,

@@ -1,5 +1,3 @@
-"""Token layouts, fixed mixing capacity, and output restoration for Mixer."""
-
 from typing import TYPE_CHECKING, cast
 
 from torch import Tensor

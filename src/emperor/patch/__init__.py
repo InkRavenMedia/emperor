@@ -1,5 +1,3 @@
-"""Public Interface for image patch embeddings."""
-
 from emperor.patch._base import PatchBase
 from emperor.patch._config import (
     ConvPatchEmbeddingConfig,

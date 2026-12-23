@@ -165,7 +165,6 @@ def _attention(
         runtime.model_dim,
         experts,
     )
-    # Expert K/V reuse query routes, which only align with self-attention.
     use_kv_expert_models = (
         self_attention and experts.use_kv_expert_models_flag is not False
     )

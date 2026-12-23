@@ -1,5 +1,3 @@
-"""Shared Sequence Expansion options for transformer model packages."""
-
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from types import ModuleType
@@ -61,7 +59,6 @@ def sequence_expansion_defaults(
 
 
 def scoped_sequence_expansion_updates(updates: dict[str, object]) -> dict[str, object]:
-    """Inherit omitted path settings; prefer fields in an explicit path config."""
     resolved = {
         name: value
         for name, value in updates.items()
@@ -138,7 +135,6 @@ def with_expansion_attention_capacity(
     *,
     passes: int = 1,
 ) -> ConfigBase:
-    """Size existing attention bounds for every configured expansion invocation."""
     growth, _ = expansion_schedule(config)
     if growth == 0 and source_capacity is None:
         return config

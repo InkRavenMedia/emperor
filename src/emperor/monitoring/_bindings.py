@@ -1,5 +1,3 @@
-"""Reversible method instrumentation for an individual monitored object."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,8 +5,6 @@ from functools import partial, update_wrapper
 
 
 class _ObservedMethod:
-    """Keep the original binding until the last independent observer leaves."""
-
     def __init__(self, owner: object, name: str) -> None:
         self.owner = owner
         self.name = name
@@ -28,7 +24,6 @@ class _ObservedMethod:
 
     def detach(self, registration: MonitorMethodBindings) -> None:
         del self._observers[registration]
-        # Rebuild from the original so no surviving callback retains a removed one.
         self._dispatch = self._original
         for observer in self._observers.values():
             self._dispatch = partial(observer, self._dispatch)
@@ -44,8 +39,6 @@ class _ObservedMethod:
 
 
 class MonitorMethodBindings:
-    """Own one monitor's subscriptions on a single object."""
-
     def __init__(self, owner: object) -> None:
         self._owner = owner
         self._methods: dict[str, _ObservedMethod] = {}
@@ -55,7 +48,6 @@ class MonitorMethodBindings:
         return tuple(self._methods)
 
     def observe(self, name: str, observer: Callable[..., object]) -> None:
-        """Pass the previously bound method to the observer before call arguments."""
         if name in self._methods:
             raise ValueError(f"{name} already has an observer in this registration.")
         method = vars(self._owner).get(name)

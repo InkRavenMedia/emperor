@@ -1,5 +1,3 @@
-"""Private independent-attention validation implementation."""
-
 from typing import TYPE_CHECKING
 
 from emperor.attention._validation import MultiHeadAttentionValidator

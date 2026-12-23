@@ -1,5 +1,3 @@
-"""Sparse capacity policy on flattened assignment positions."""
-
 import math
 from typing import cast
 
@@ -22,7 +20,6 @@ class ExpertCapacityHandler:
     def split(
         self, positions: Tensor, batch_size: int, *, training: bool
     ) -> tuple[Tensor, Tensor]:
-        """Partition one expert's assignments, keeping selection local to this call."""
         if self.capacity_factor == 0:
             return positions, positions[:0]
 
@@ -38,7 +35,6 @@ class ExpertCapacityHandler:
 
     def __capacity(self, batch_size: int, count: int) -> int:
         total_assignments = batch_size * self.top_k
-        # Compare before scaling to avoid overflow for very large finite factors.
         if self.capacity_factor >= count * self.num_experts / max(1, total_assignments):
             return count
         mean_assignments = total_assignments / self.num_experts

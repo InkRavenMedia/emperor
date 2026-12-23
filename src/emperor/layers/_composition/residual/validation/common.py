@@ -56,7 +56,7 @@ class ResidualConnectionValidator(
 
     @staticmethod
     def validate_stack_config(config: LayerStackConfig) -> None:
-        """Pairwise residuals impose no additional stack configuration checks."""
+        pass
 
     @staticmethod
     def validate_stateless_execution(
@@ -64,7 +64,7 @@ class ResidualConnectionValidator(
         *,
         owner_name: str,
     ) -> None:
-        """Pairwise residuals support execution without residual history."""
+        pass
 
     @classmethod
     def validate_residual_config(

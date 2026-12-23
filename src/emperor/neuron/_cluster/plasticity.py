@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 
 
 class ClusterPlasticityDelegate:
-    """Apply growth and pruning while keeping counters on the owner."""
-
     def __init__(
         self,
         owner: NeuronCluster,
@@ -175,7 +173,6 @@ class ClusterPlasticityDelegate:
         if highest_escape_position is not None:
             return highest_escape_position
 
-        # Keep the first candidate in Terminal order when distances tie.
         closest = None
         shortest_distance = None
         for position in empty_connection_positions:

@@ -10,8 +10,6 @@ from emperor.transformer._validation import TransformerValidator
 
 
 class SwiGLUFeedForward(Module):
-    """Three native dense, bias-free projections implementing SwiGLU."""
-
     VALIDATOR = SwiGLUFeedForwardValidator
     CONFIG_VALIDATOR = TransformerValidator
 

@@ -1,5 +1,3 @@
-"""Attention over indexed expert assignments or learned query slots."""
-
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
@@ -14,8 +12,6 @@ if TYPE_CHECKING:
 
 
 class MixtureAttentionConfig(MultiHeadAttentionConfig):
-    """Geometry shared by attention over several expert branches."""
-
     @property
     def expert_branch_count(self) -> int:
         raise NotImplementedError
@@ -48,7 +44,6 @@ class SparseTopKAttentionConfig(MixtureAttentionConfig):
     def projection_experts_config(
         template: "SparseTopKMixtureOfExpertsConfig",
     ) -> "SparseTopKMixtureOfExpertsConfig":
-        """Attention samples once and applies the weights only in the output reduction."""
         from emperor.experts import RoutingInitializationMode
 
         return replace(
@@ -63,7 +58,6 @@ class SparseTopKAttentionConfig(MixtureAttentionConfig):
     def reduction_experts_config(
         template: "SparseTopKMixtureOfExpertsConfig",
     ) -> "SparseTopKMixtureOfExpertsConfig":
-        """Combine the same assignments in token order after output projection."""
         from emperor.experts import (
             ExpertWeightingPositionOptions,
             RoutingInitializationMode,

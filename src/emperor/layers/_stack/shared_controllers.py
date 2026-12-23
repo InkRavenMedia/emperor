@@ -25,8 +25,6 @@ class _SharedControllerLayer(Protocol):
 
 
 class LayerStackSharedControllers(Module):
-    """Own stack-wide controller construction, validation, and binding."""
-
     VALIDATOR = LayerStackValidator
 
     def __init__(

@@ -323,8 +323,6 @@ class ExperimentPresets(BuilderBackedExperimentPresetsBase):
 
 
 class Experiment(ExperimentBase):
-    """Package-local Run Experiment Adapter."""
-
     def __init__(
         self,
         preset: ExperimentPreset | None = None,

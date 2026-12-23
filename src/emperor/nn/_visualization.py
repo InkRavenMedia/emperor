@@ -9,10 +9,7 @@ class Point(NamedTuple):
 
 
 class HyperParameters:
-    """The base class of hyperparameters."""
-
     def save_hyperparameters(self, ignore=None):
-        """Save function arguments into class attribuites."""
         ignored_parameter_names = ignore or []
         instance_method_frame = inspect.currentframe()
         while instance_method_frame is not None:
@@ -43,8 +40,6 @@ class HyperParameters:
 
 
 class ProgressBoard(HyperParameters):
-    """The board that plots data points in animation."""
-
     def __init__(
         self,
         xlabel=None,

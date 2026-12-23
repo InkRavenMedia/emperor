@@ -1,5 +1,3 @@
-"""Read the original torchtext classification archives before numericalization."""
-
 import csv
 import tarfile
 from collections.abc import Iterator, Mapping

@@ -1,5 +1,3 @@
-"""Apply the final image geometry to a discrete segmentation mask."""
-
 import numpy as np
 import torch
 from PIL import Image

@@ -1,5 +1,3 @@
-"""Bind declared flat and structured options to package-owned defaults."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Set
@@ -58,8 +56,6 @@ def read_optional_stack(
     *,
     config_constants: bool = False,
 ) -> _Result:
-    """Bind an explicitly named controller or generator scope to its package-owned type."""
-
     def read(suffix: str) -> Any:
         key = f"{prefix}_{suffix}"
         return getattr(settings, key.upper() if config_constants else key)
@@ -109,7 +105,6 @@ def apply_runtime_default_fields(
     config_module: ModuleType,
     delegated: Set[str],
 ) -> _Record:
-    """Validate all supplied values before applying the fields owned by this record."""
     if not values:
         return defaults
     annotations = _initialization_annotations(type(defaults))

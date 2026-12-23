@@ -14,7 +14,6 @@ _RuntimeDefaultsResult = TypeVar("_RuntimeDefaultsResult")
 
 
 def raise_runtime_defaults_inspection_error(exc: RuntimeDefaultsError) -> Never:
-    """Translate a package Runtime Defaults failure at the Inspection edge."""
     raise InspectionError(str(exc)) from (exc.__cause__ or exc)
 
 
@@ -31,7 +30,6 @@ def apply_runtime_defaults(
     package: ModelPackage,
     operation: Callable[[RuntimeDefaultsSpec], _RuntimeDefaultsResult],
 ) -> _RuntimeDefaultsResult:
-    """Apply one eager Inspection operation through selected Runtime Defaults."""
     spec = runtime_defaults_spec(package)
     try:
         return operation(spec)

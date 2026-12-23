@@ -1,5 +1,3 @@
-"""Private halting monitoring callback implementation."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -38,8 +36,6 @@ class _HaltingTrackingContext:
 
 
 class HaltingMonitorCallback(Callback):
-    """Log adaptive-compute diagnostics for every halting module in a fit."""
-
     def __init__(
         self,
         log_every_n_steps: int = 100,

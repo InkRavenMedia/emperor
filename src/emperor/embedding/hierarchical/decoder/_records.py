@@ -9,8 +9,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class HierarchicalByteDecoderOutput:
-    """Packed predictions in batch/token/byte order; loss is auxiliary only."""
-
     logits: Tensor
     token_offsets: Tensor
     loss: Tensor
@@ -18,8 +16,6 @@ class HierarchicalByteDecoderOutput:
 
 @dataclass(frozen=True)
 class ByteGenerationOptions:
-    """Sampling, when enabled, always uses the fixed byte/control alphabet."""
-
     do_sample: bool = False
     temperature: float = 1.0
     top_k: int | None = None

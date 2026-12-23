@@ -1,5 +1,3 @@
-"""Whole-sequence beam search with independently retained parent state."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -23,8 +21,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class SequenceBeams:
-    """Keep each beam’s parent state, path weight and sequence layout together."""
-
     tokens: SequenceTokens
     raw: SequenceTokens
     coordinates: Tensor

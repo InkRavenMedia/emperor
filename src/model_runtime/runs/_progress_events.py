@@ -383,7 +383,6 @@ def project_run_progress_event(
     *,
     context: _RunProgressContext | None = None,
 ) -> dict[str, Any]:
-    """Serialize one domain event and its Run context for a progress destination."""
     payload = _typed_event_payload(event)
     if context is not None:
         payload.update(project_run_progress_context(context))

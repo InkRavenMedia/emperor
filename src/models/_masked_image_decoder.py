@@ -1,5 +1,3 @@
-"""Resolve the native adaptive projection for masked-pixel reconstruction."""
-
 from dataclasses import replace
 
 from emperor.attention import MultiHeadAttentionConfig

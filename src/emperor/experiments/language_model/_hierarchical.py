@@ -13,8 +13,6 @@ from ._records import HierarchicalLanguageModelStepOutput
 
 
 class _AccumulatedRatio(Metric):
-    """Sum both sides before division, including control-only document batches."""
-
     full_state_update = False
 
     def __init__(self):
@@ -147,7 +145,6 @@ class HierarchicalLanguageModelHandler(nn.Module):
                 nll if self.cfg.reduction == "sum" else nll / batch.labels.numel()
             )
         else:
-            # Retain a differentiable zero for an entirely masked training batch.
             nll = next(model.parameters()).sum() * 0
             cross_entropy = nll
             byte_nll = control_nll = nll

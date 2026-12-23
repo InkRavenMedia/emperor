@@ -1,5 +1,3 @@
-"""Train-owned vocabularies and next-token windows shared by token corpora."""
-
 from abc import ABC, abstractmethod
 from array import array
 from collections.abc import Iterable, Mapping, Sequence
@@ -15,8 +13,6 @@ from emperor.datasets.text._rows import RowProvider
 
 
 class CausalLanguageModeling(DataModule, ABC):
-    """Build token windows. Omitted drop_last drops only the training remainder."""
-
     sequence_length = 35
     _vocabulary_limit: int | None = None
 
@@ -43,7 +39,7 @@ class CausalLanguageModeling(DataModule, ABC):
 
     @abstractmethod
     def _dataset(self, split: str) -> Iterable[str]:
-        """Read a fresh iterator over one split, preserving provider boundaries."""
+        pass
 
     def prepare_data(self) -> None:
         for split in ("train", "valid", "test"):
@@ -79,8 +75,6 @@ class CausalLanguageModeling(DataModule, ABC):
         vocabulary = self.vocab
         if vocabulary is None:
             raise RuntimeError("Vocabulary must be built before the dataset.")
-        # Keep one contiguous ID buffer. Inputs and targets share all but the
-        # first and last token, including the boundary between adjacent windows.
         ids = array(
             "q",
             (vocabulary[token] for text in data_iter for token in self.tokenizer(text)),
@@ -129,8 +123,6 @@ class CausalLanguageModeling(DataModule, ABC):
 
 
 class WikiTextLanguageModeling(CausalLanguageModeling):
-    """Read the pre-tokenized WikiText subsets using the same split names."""
-
     _subset: str
 
     def _dataset(self, split: str) -> Iterable[str]:

@@ -1,5 +1,3 @@
-"""Public Interface for supported BERT pretraining datasets."""
-
 from emperor.datasets.text.bert_pretraining._datasets import (
     PennTreebankBertPretraining,
     WikiText2BertPretraining,

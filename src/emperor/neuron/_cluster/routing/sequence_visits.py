@@ -1,5 +1,3 @@
-"""Entry, departure and grouped processing shared by learned sequence routes."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -49,8 +47,6 @@ class SequenceBranches:
 
 
 class SequenceVisits:
-    """Evaluate every selected branch before the traversal decides which to retain."""
-
     def __init__(
         self,
         owner: NeuronCluster,

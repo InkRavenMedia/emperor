@@ -41,8 +41,6 @@ if TYPE_CHECKING:
 
 
 class NeuronGrid(ModuleDict):
-    """Registered neurons in checkpoint order. Only Neurons are added to the grid."""
-
     def __getitem__(self, key: str) -> Neuron:
         return cast(Neuron, super().__getitem__(key))
 
@@ -54,23 +52,6 @@ class NeuronGrid(ModuleDict):
 
 
 class NeuronCluster(Module):
-    """A conditionally routed cluster with bounded recurrent execution.
-
-    Set ``NeuronClusterConfig.routing_balance_loss_weight`` to a positive weight
-    to encourage flat learned routers to visit the whole live grid. The cluster
-    adds one Switch loss per forward, pooling real entry and terminal visits
-    across the batch and routing rounds. Its default weight is zero. The
-    ``neuron_cluster`` monitor shows relative visits in the utilization heatmap.
-
-    Direct ``DistributedDataParallel`` users must enable
-    ``find_unused_parameters=True`` and leave ``static_graph`` and
-    ``skip_all_reduce_unused_params`` disabled because routes intentionally
-    evaluate a changing subset of the cluster.
-    ``NeuronClusterOptimizerSyncCallback`` configures and validates these options
-    automatically for Lightning DDP training and synchronizes optimizer
-    membership when configured growth or pruning changes the topology.
-    """
-
     VALIDATOR = NeuronClusterValidator
 
     entry_coordinates: Tensor
@@ -536,7 +517,6 @@ class NeuronCluster(Module):
         growth_baseline: GrowthCounterBaseline | None,
         context: NeuronClusterForwardContext,
     ) -> None:
-        # A newborn must keep its full countdown until its first routable forward.
         self.__plasticity.advance_grown_neuron_warmup()
         self.__plasticity.check_neuron_growth(growth_baseline, context)
         self.__plasticity.check_neuron_atrophy(context)

@@ -94,8 +94,6 @@ def _best_results_lock_path(root: Path, summary_path: Path) -> Path:
 
 @runtime_checkable
 class RunArtifacts(Protocol):
-    """Portable Run Artifact lifecycle consumed by generic execution."""
-
     @property
     def root(self) -> Path: ...
 
@@ -116,9 +114,7 @@ class RunArtifacts(Protocol):
         self,
         log_dir: str | Path,
         result: Mapping[str, Any],
-    ) -> Path:
-        """Commit the terminal receipt for one completed artifact attempt."""
-        ...
+    ) -> Path: ...
 
     def read_best_results(
         self,
@@ -135,8 +131,6 @@ class RunArtifacts(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class RunArtifactReservation:
-    """One exclusively claimed filesystem Run Artifact directory."""
-
     name: str
     version: int
     log_dir: Path
@@ -144,16 +138,6 @@ class RunArtifactReservation:
 
 @dataclass(frozen=True, slots=True)
 class FilesystemRunArtifacts:
-    """Atomic filesystem Implementation of the Run Artifact Interface.
-
-    Final ``version_N`` directory allocation is exclusive across processes.
-    Other Run Artifact Adapters retain responsibility for their own namespace
-    allocation policy.
-
-    Resolved-path checks contain existing symlinks. They assume an actor cannot
-    concurrently replace checked path components between validation and I/O.
-    """
-
     root: Path = Path("logs")
     namespace: str | None = None
     clock: Callable[[], datetime] = datetime.now
@@ -214,12 +198,6 @@ class FilesystemRunArtifacts:
         dataset: str,
         parameters: Mapping[str, Any],
     ) -> RunArtifactReservation:
-        """Atomically claim a final ``version_N`` directory for one Run.
-
-        Creating the directory is the reservation. A process failure may leave
-        an empty failed-attempt directory, which is intentionally never reused.
-        """
-
         name = self.run_name(identity, preset_key, dataset, parameters)
         root = self.root
         run_dir = _resolved_contained_path(root, root / name)
@@ -262,15 +240,11 @@ class FilesystemRunArtifacts:
         log_dir: str | Path,
         result: Mapping[str, Any],
     ) -> Path:
-        """Atomically commit the authoritative completed-Run receipt."""
-
         result_path = _result_path(self.root, log_dir)
         self._write_json_atomic(result_path, result, trailing_newline=False)
         return result_path
 
     def read_result(self, log_dir: str | Path) -> dict[str, Any]:
-        """Read one contained terminal receipt for explicit retry admission."""
-
         result_path = _result_path(self.root, log_dir)
         if not result_path.is_file():
             raise ValueError(f"Run Artifact '{result_path}' has no result receipt.")
@@ -299,8 +273,6 @@ class FilesystemRunArtifacts:
         with self._best_results_lock(summary_path):
             merged = self._read_json_object(summary_path)
             dataset = str(result["dataset"])
-            # Existing supervised rankings keep their dataset keys. Pretraining on
-            # the same images has a separate objective and its own top five.
             ranking_key = (
                 f"{experiment_task.command_name}/{dataset}"
                 if experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING

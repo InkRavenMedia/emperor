@@ -1,5 +1,3 @@
-"""Context-conditioned byte prediction and bounded token generation."""
-
 from emperor.embedding.hierarchical import (
     BYTE_VALUES,
     END_OF_DOCUMENT,

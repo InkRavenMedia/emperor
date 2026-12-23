@@ -107,8 +107,6 @@ class BertPretrainingExample:
         tokens_b: list[_Token],
         max_content_length: int,
     ) -> None:
-        # Both segments are non-empty and max_content_length is at least two, so an
-        # entered loop always has a longer-or-tied segment with more than one token.
         while len(tokens_a) + len(tokens_b) > max_content_length:
             if len(tokens_a) >= len(tokens_b):
                 tokens_a.pop()

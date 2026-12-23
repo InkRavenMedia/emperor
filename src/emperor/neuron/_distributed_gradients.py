@@ -10,17 +10,8 @@ from torch.optim import Optimizer
 
 
 class ConditionalDDPStrategyAdapter:
-    """Own Lightning DDP capability detection, validation, and configuration.
-
-    Neuron supports a Lightning ``DDPStrategy`` when it exposes the effective
-    PyTorch DDP options as a mutable mapping. Unknown layouts fail closed before
-    any option is changed.
-    """
-
     @classmethod
     def configure(cls, strategy: object) -> None:
-        """Require unused-parameter discovery for conditional routes."""
-
         from lightning.pytorch.strategies import DDPStrategy
 
         if not isinstance(strategy, DDPStrategy):
@@ -69,8 +60,6 @@ class ConditionalDDPStrategyAdapter:
 
 
 class _GradientCollectives(Protocol):
-    """Synchronous subset of the untyped torch.distributed collectives."""
-
     all_gather_object: Callable[[list[object], object], None]
 
     all_reduce: Callable[[torch.Tensor], None]
@@ -81,8 +70,6 @@ _collectives = cast(_GradientCollectives, torch.distributed)
 
 @dataclass(frozen=True)
 class PostWrapGradientReducer:
-    """Reduce newly registered parameters in the same order on every rank."""
-
     world_size: int
 
     @classmethod
@@ -92,8 +79,6 @@ class PostWrapGradientReducer:
         optimizer: Optimizer,
         parameter_ids: set[int],
     ) -> None:
-        """Average gradients for parameters registered after DDP wrapped the model."""
-
         if (
             not torch.distributed.is_available()
             or not torch.distributed.is_initialized()
@@ -132,8 +117,6 @@ class PostWrapGradientReducer:
             for name, parameter in named_parameters
         ]
         rank_manifests: list[object] = [None] * self.world_size
-        # Every rank participates even if its selected set is empty. Detect divergent
-        # roles/layouts before differently shaped parameter collectives can hang.
         _collectives.all_gather_object(rank_manifests, manifest)
         if any(rank_manifest != manifest for rank_manifest in rank_manifests):
             raise RuntimeError(
@@ -161,8 +144,6 @@ class PostWrapGradientReducer:
         _collectives.all_reduce(gradient_rank_count)
         if int(gradient_rank_count.item()) == 0:
             return
-        # Collectives combine storage in physical order. The same logical elements
-        # must occupy the same offsets even when local gradients have different strides.
         averaged_gradient = (
             torch.zeros_like(parameter, memory_format=torch.contiguous_format)
             if gradient is None

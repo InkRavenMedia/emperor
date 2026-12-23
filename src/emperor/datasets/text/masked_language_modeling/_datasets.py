@@ -1,5 +1,3 @@
-"""Masked token windows over the training vocabulary of a pinned corpus."""
-
 from collections.abc import Iterable
 from functools import cached_property
 
@@ -110,8 +108,6 @@ class _TorchTextMaskedLanguageModeling(DataModule):
         return self._dataloader(self.test, self._randomness.test, train=False)
 
     def _tokens(self, split: str) -> Iterable[str]:
-        # Field inserts <eos> at line breaks. Masked windows supply their own
-        # sentence markers and consume only the original words.
         return (word for word in self._corpus.tokens(split) if word != "<eos>")
 
     def _build_vocab(self) -> None:

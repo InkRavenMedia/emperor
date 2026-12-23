@@ -116,9 +116,7 @@ RUN_TEST_AFTER_FIT: Annotated[bool, _trainer] = True
 SEED: Annotated[int | None, _trainer] = None
 CALLBACK_EARLY_STOPPING_PATIENCE: Annotated[int, _trainer] = 5
 CALLBACK_EARLY_STOPPING_METRIC: Annotated[str, _trainer] = "validation/loss"
-CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _trainer] = (
-    None  # Optional min/max direction for the monitored metric.
-)
+CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _trainer] = None
 CALLBACK_EARLY_STOPPING_MIN_DELTA: Annotated[float, _trainer] = 0.0
 CALLBACK_EARLY_STOPPING_STRICT: Annotated[bool, _trainer] = True
 CALLBACK_EARLY_STOPPING_CHECK_FINITE: Annotated[bool, _trainer] = True
@@ -132,7 +130,6 @@ POSITIONAL_EMBEDDING_PADDING_IDX: Annotated[int, _positional_embedding] = 0
 POSITIONAL_EMBEDDING_AUTO_EXPAND_FLAG: Annotated[bool, _positional_embedding] = False
 
 _layer_stack = Section(("Layer Stack Options",))
-# - hidden_dim comes from the global HIDDEN_DIM field above.
 STACK_NUM_LAYERS: Annotated[int, _layer_stack] = 5
 STACK_ACTIVATION: Annotated[ActivationOptions, _layer_stack] = ActivationOptions.GELU
 STACK_DROPOUT_PROBABILITY: Annotated[float, _layer_stack] = 0.0
@@ -216,24 +213,17 @@ SUBMODULE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _submodule_sta
 SUBMODULE_STACK_BIAS_FLAG: Annotated[bool, _submodule_stack] = STACK_BIAS_FLAG
 
 _residual = Section(("Residual Options",))
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[
@@ -627,7 +617,6 @@ ATTN_HALTING_STACK_BIAS_FLAG: Annotated[
 _attention_source_memory_section = _attention_projection_stack.child(
     "Attention Source Memory Options"
 )
-# Temporary memory tokens appended to attention keys and values.
 ATTN_SOURCE_MEMORY_FLAG: Annotated[bool, _attention_source_memory_section] = False
 ATTN_SOURCE_MEMORY_CONFIG: Annotated[
     _attention_source_memory.AttentionSourceMemoryConfig | None,

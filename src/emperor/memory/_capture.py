@@ -1,5 +1,3 @@
-"""Forward-local gate observations for a monitored memory component."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -22,8 +20,6 @@ class _MemoryForward:
 
 
 class MemoryForwardCapture:
-    """Pair a memory output with its own gate, including on nested calls."""
-
     def __init__(
         self,
         memory: Module,
@@ -44,8 +40,6 @@ class MemoryForwardCapture:
         *args: object,
         **kwargs: object,
     ) -> object:
-        # A pre-hook or post-hook can itself call this memory. Isolate the
-        # whole invocation, including a rejection before our pre-hook runs.
         token = self._active.set(None)
         try:
             return original(*args, **kwargs)

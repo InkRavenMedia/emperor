@@ -1,5 +1,3 @@
-"""Joint image objectives using each ViT package's native encoder."""
-
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -207,8 +205,6 @@ def _reconstruction_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
-    """Share normalized ViT features between class and masked RGB readouts."""
-
     def __init__(self, config: ImageClassificationReconstructionModelConfig) -> None:
         super().__init__()
         self.cfg = config
@@ -262,8 +258,6 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
 
 
 class VitImageObjectivePresetsBase(ImageClassifierPresetsBase):
-    """Apply task settings before passing the remaining options to the native builder."""
-
     _image_objective_defaults: ModuleType
 
     def _validate_dataset(

@@ -1,5 +1,3 @@
-"""Shared CLI defaults and binding for package-declared Soft MoE components."""
-
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, fields
 from math import isfinite
@@ -24,8 +22,6 @@ from emperor.linears import LinearLayerConfig
 from emperor.sampler import RouterConfig
 
 
-# Dimension and layer-model fields are supplied by the mixture owner. Routers
-# must emit raw logits; noisy top-k and context controllers are not Soft MoE options.
 @dataclass(frozen=True, slots=True)
 class _ScoringSettings:
     num_experts: int | None = None
@@ -73,7 +69,6 @@ _POSITIVE_FIELDS = (
 
 
 def soft_moe_scoring_supports_residual(key: str | None, candidate: type) -> bool:
-    """Scoring stacks emit raw logits, which cannot run depth attention."""
     is_scoring_selector = key is not None and key.endswith(
         "SOFT_MOE_SCORING_RESIDUAL_CONNECTION_OPTION"
     )
@@ -95,12 +90,6 @@ def _selector_key(prefix: str) -> str:
 
 
 def declare_soft_moe_runtime_defaults(namespace: MutableMapping[str, Any]) -> None:
-    """Expose typed component choices and role-specific scoring parameters.
-
-    Packages with token mixtures already own the main EXPERT_OPTION. Other
-    components can opt into a slot mixture by selecting its configuration type.
-    Scoring settings inherit from the shared controls. Selection is local.
-    """
     prefixes = _component_prefixes(namespace)
     if not prefixes:
         return
@@ -141,7 +130,6 @@ def declare_soft_moe_runtime_defaults(namespace: MutableMapping[str, Any]) -> No
 def validate_soft_moe_runtime_values(
     values: Mapping[str, Any], config_module: ModuleType
 ) -> None:
-    """Reject invalid scalar controls even when the corresponding branch is off."""
     prefixes = _component_prefixes(vars(config_module))
     if not prefixes:
         return
@@ -160,7 +148,6 @@ def validate_soft_moe_runtime_values(
 def _setting(
     values: Mapping[str, Any], config_module: ModuleType, prefix: str, suffix: str
 ) -> Any:
-    """Apply an explicit role setting, then the shared Soft MoE setting."""
     keys = tuple(dict.fromkeys((f"{prefix}_{suffix}", f"soft_moe_{suffix}")))
     for key in keys:
         if key in values and values[key] is not None:
@@ -279,7 +266,6 @@ def _scoring_residual(
 def _residual_stack_setting(
     values: Mapping[str, Any], config_module: ModuleType, field: str
 ) -> Any:
-    """Apply residual-stack overrides to the shared submodule-stack settings."""
     independent = values.get(
         "residual_stack_independent_flag", config_module.RESIDUAL_STACK_INDEPENDENT_FLAG
     )
@@ -301,7 +287,6 @@ def _residual_stack_setting(
 def _build_coefficient_stack(
     values: Mapping[str, Any], config_module: ModuleType
 ) -> LayerStackConfig:
-    """Build the scoring residual's coefficient model from Residual Stack Options."""
     if values.get(
         "residual_stack_residual_model_flag",
         config_module.RESIDUAL_STACK_RESIDUAL_MODEL_FLAG,
@@ -356,7 +341,6 @@ def _bind_attention_router(
     config_module: ModuleType,
     resolved: dict[str, Any],
 ) -> None:
-    """A custom router config supplies settings for the selected attention algorithm."""
     options = values.get("attention_options")
     selection = values.get(
         "attention_option",
@@ -396,7 +380,6 @@ def _bind_attention_router(
 def resolve_soft_moe_runtime_defaults(
     values: Mapping[str, Any], config_module: ModuleType
 ) -> dict[str, Any]:
-    """Bind scalar controls to the typed fields consumed by every model builder."""
     resolved = dict(values)
     prefixes = _component_prefixes(vars(config_module))
     if not prefixes:
@@ -415,13 +398,10 @@ def resolve_soft_moe_runtime_defaults(
                     f"{selector} conflicts with {prefix}_config. Select "
                     "SoftMixtureOfExpertsConfig or omit the template."
                 )
-            # A typed template is itself an explicit choice for this role.
             if default is not None:
                 resolved[selector] = SoftMixtureOfExpertsConfig
         elif selected is SoftMixtureOfExpertsConfig:
             resolved[f"{prefix}_config"] = _build_config(values, config_module, prefix)
-        # Optional choices exist solely to materialize their component template.
-        # Token packages consume the required selector as part of mixture_options.
         if default is None:
             resolved.pop(selector, None)
     for prefix in dict.fromkeys(("soft_moe", *prefixes)):

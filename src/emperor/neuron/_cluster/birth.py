@@ -19,15 +19,12 @@ if TYPE_CHECKING:
 
 
 class NeuronBirth:
-    """Initialize a fresh child using the parent's runtime and optional parameter policy."""
-
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
 
     @staticmethod
     @contextmanager
     def isolated_initialization(seed: int | None = None) -> Generator[None, None, None]:
-        """Keep transient initialization and synchronized births off the caller's RNG stream."""
         devices = (
             list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
         )

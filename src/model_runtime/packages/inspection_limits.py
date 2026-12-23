@@ -159,14 +159,6 @@ def _validated_product_limits(
 
 @dataclass(frozen=True, slots=True)
 class InspectionFieldProductLimit:
-    """Bound a package-owned product of effective Runtime Defaults fields.
-
-    Each factor lists keys in preference order. This supports fields such as an
-    initial cluster dimension which falls back to its capacity dimension when
-    omitted. An optional boolean Runtime Default enables a product limit for
-    an opt-in structure.
-    """
-
     label: str
     factors: tuple[tuple[str, ...], ...]
     maximum: int
@@ -195,15 +187,6 @@ class InspectionFieldProductLimit:
 
 @dataclass(frozen=True)
 class InspectionConstructionLimits:
-    """Pre-construction limits exposed by a selected Model Package.
-
-    The defaults cover the shared Runtime Defaults vocabulary. A package with
-    different safe operating bounds can supply ``field_maximums`` without
-    teaching an Adapter about that package's identity.
-    A field and matching value select the architecture whose adaptive banks
-    are budgeted separately from expert copies.
-    """
-
     maximum_hidden_dimension: int = 16_384
     maximum_io_dimension: int = 1_000_000
     maximum_sequence_length: int = 1_000_000
@@ -249,8 +232,6 @@ class InspectionConstructionLimits:
             object.__setattr__(self, "matrix_bank_estimate_when", (normalized, value))
 
     def maximum_for(self, config_key: str) -> int | float | None:
-        """Return the explicit construction bound for one Runtime Defaults field."""
-
         key = config_key.upper()
         explicit = self.field_maximums.get(key)
         if explicit is not None:

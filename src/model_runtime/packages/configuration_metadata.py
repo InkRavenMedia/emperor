@@ -39,7 +39,6 @@ def declares_sections(config: ModuleType) -> bool:
     try:
         annotations = inspect.get_annotations(config, eval_str=True)
     except (NameError, AttributeError, TypeError):
-        # Older configurations only need source scanning and may have type-only imports.
         return False
     return any(_field_section(key, hint) for key, hint in annotations.items())
 
@@ -122,8 +121,6 @@ def _snapshot_metadata_fields(fields: object) -> tuple[_RuntimeDefaultsField, ..
 
 @dataclass(frozen=True, slots=True, init=False)
 class RuntimeDefaultsSection:
-    """Immutable package-owned declaration of ordered Inspection metadata."""
-
     path: tuple[str, ...]
     fields: tuple[_RuntimeDefaultsField, ...]
 

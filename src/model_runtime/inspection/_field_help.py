@@ -1,5 +1,3 @@
-"""Descriptions and section names displayed by configuration Inspection."""
-
 EXPLICIT_FIELD_DESCRIPTIONS = {
     "RECURRENT_RESIDUAL_SHARE_MODEL_FLAG": (
         "Reuse one query generator and key RMSNorm across recurrent steps. "

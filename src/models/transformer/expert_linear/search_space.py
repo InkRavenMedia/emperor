@@ -9,6 +9,5 @@ SEARCH_SPACE_FF_STACK_HIDDEN_DIM: list[int] = [256, 512, 1024]
 SEARCH_SPACE_NUM_EXPERTS: list[int] = [4, 8]
 SEARCH_SPACE_TOP_K: list[int] = [1, 2]
 
-# Embedding and output normalization
 SEARCH_SPACE_ENCODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_DECODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)

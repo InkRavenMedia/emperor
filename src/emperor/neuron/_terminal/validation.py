@@ -21,7 +21,6 @@ class RoutingTreeDelegateValidator(ValidatorBase):
     def validate_routing_tree_config(
         routing_tree_config: "TerminalRoutingTreeConfig | None",
     ) -> None:
-        """Validate the configuration required to construct a routing tree."""
         if routing_tree_config is None:
             raise ValueError("RoutingTreeDelegate requires routing_tree_config.")
 
@@ -154,7 +153,6 @@ class RoutingTreeDelegateValidator(ValidatorBase):
         input_matrix: object,
         skip_mask: Tensor | None,
     ) -> None:
-        """Validate one routing-tree sampling request."""
         if not isinstance(input_matrix, Tensor):
             raise TypeError(
                 "input_matrix must be a Tensor, "
@@ -368,7 +366,6 @@ class Validator(ValidatorBase, NeuronValidationMixin):
 
     @classmethod
     def validate_config_composition(cls, cfg: "TerminalConfig") -> None:
-        """Check sampler dimensions without allocating any trainable children."""
         from emperor.neuron._terminal.connection_topology import TargetCoordinateBuilder
         from emperor.neuron._terminal.routing import RoutingTreeDelegate
 

@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 
 
 class ClusterRoutingDelegate:
-    """Route signals through the owner's live neurons and entry sampler."""
-
     def __init__(
         self,
         owner: NeuronCluster,
@@ -465,7 +463,6 @@ class ClusterRoutingDelegate:
         called_neuron_mask = torch.zeros_like(route_mask)
         probabilities = None
         selected_coords = None
-        # Include the prior loss to retain the original floating addition order.
         accumulated_loss = route_state.loss
         for neuron_name, batch_indices in self.__state.group_indices_by_position(
             route_state.positions,
@@ -512,8 +509,6 @@ class ClusterRoutingDelegate:
             accumulated_loss,
         )
 
-    # Process on arrival and route on departure; a full Neuron forward
-    # here would duplicate work and change routing RNG and lifecycle counters.
     def route_neuron(
         self,
         neuron: Neuron,

@@ -1,5 +1,3 @@
-"""Configuration for sampling positions within variable-length sequences."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace

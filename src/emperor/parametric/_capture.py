@@ -1,5 +1,3 @@
-"""Reversible per-layer observations for the parametric monitor."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
@@ -40,8 +38,6 @@ class RouterSample:
 
 @dataclass
 class ParametricObservation:
-    """Only detached facts from the current forward call."""
-
     generated_weights: Tensor | None = None
     generated_bias: Tensor | None = None
     skip_mask: Tensor | None = None
@@ -83,8 +79,6 @@ class ParametricObservation:
 
 
 class ParametricLayerCapture:
-    """Bind the layer's generation, affine and router calls to its active forward."""
-
     def __init__(
         self,
         layer: Module,
@@ -124,7 +118,6 @@ class ParametricLayerCapture:
 
     @contextmanager
     def observe(self) -> Generator[ParametricObservation | None, None, None]:
-        # A skipped nested call must not contribute facts to the outer call.
         observation = ParametricObservation() if self._should_sample() else None
         token = self._active.set(observation)
         try:

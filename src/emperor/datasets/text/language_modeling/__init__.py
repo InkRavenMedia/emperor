@@ -1,5 +1,3 @@
-"""Public Interface for supported causal language-modeling datasets."""
-
 from emperor.datasets.text.language_modeling._open_web_text import OpenWebText
 from emperor.datasets.text.language_modeling._penn_treebank import PennTreebank
 from emperor.datasets.text.language_modeling._wiki_text_2 import WikiText2

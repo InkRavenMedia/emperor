@@ -1,5 +1,3 @@
-"""Validate the count predictor, its inputs, and expansion placement."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -61,7 +59,6 @@ class SequenceExpansionValidator:
 
     @classmethod
     def validate_template(cls, cfg: object) -> None:
-        """Check settings known before the enclosing block binds its width."""
         from emperor.transformer.sequence_expansion._config import (
             SequenceExpansionConfig,
         )

@@ -1,5 +1,3 @@
-"""Private self-attention layer implementation."""
-
 from emperor.attention._base import MultiHeadAttentionAbstract
 from emperor.attention._ops.masking import Mask
 from emperor.attention._ops.reshaping import AttentionReshaper

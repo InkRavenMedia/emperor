@@ -122,7 +122,6 @@ class AttentionResidual(ResidualConnectionAbstract):
         assert self.query_model is not None
         query_model_input = current.unsqueeze(0) if current.ndim == 1 else current
         if current.ndim > 2 and self.__query_grouping is not None:
-            # Use the restored token layout, even if the transformation ran on slots.
             with self.__query_grouping.bind_sequence_input(current):
                 generated_query = self.query_model.forward_hidden(current)
         else:

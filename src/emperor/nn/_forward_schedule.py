@@ -1,5 +1,3 @@
-"""Coordinate forward counters through bound access and shared execution scopes."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
@@ -12,8 +10,6 @@ from torch import Tensor, nn
 
 
 class ForwardScheduleCounterOptions(Enum):
-    """Registered counters coordinated during forward execution."""
-
     WARMUP_STEP = "warmup_step"
     DECAY_STEP = "decay_step"
     FORWARD_CALL_PROGRESS = "forward_call_progress"
@@ -77,13 +73,6 @@ class _ScheduleGroup:
 
 
 class ForwardSchedule:
-    """Access one owner's registered counters within shared execution scopes.
-
-    The owner retains its buffers and checkpoint names. This plain Python helper
-    holds the owner, so counter reads follow buffer replacement and device moves
-    without registering another neural-network child.
-    """
-
     def __init__(self, module: nn.Module) -> None:
         self._module = module
 
@@ -100,7 +89,6 @@ class ForwardSchedule:
             if group is None
             else group.read((self._module, counter))
         )
-        # Schedule buffers can advance before backward; autograd needs a snapshot.
         return value.detach().clone()
 
     def set_value(
@@ -118,7 +106,6 @@ class ForwardSchedule:
             group.values[(self._module, counter)] = value.detach().clone()
 
     def run_value(self, counter: ForwardScheduleCounterOptions) -> Tensor:
-        """Read the initial value for an adaptive schedule in this recurrent run."""
         self.__validate_counter(counter)
         run = _active_run.get()
         if run is None:
@@ -143,7 +130,6 @@ class ForwardSchedule:
     def set_run_value(
         self, counter: ForwardScheduleCounterOptions, value: Tensor | int
     ) -> None:
-        """Defer an adaptive schedule update until the outer recurrent run succeeds."""
         self.__validate_counter(counter)
         if _frozen.get():
             return
@@ -163,11 +149,6 @@ class ForwardSchedule:
     def grouped_calls() -> Generator[
         Callable[[], AbstractContextManager[None]], None, None
     ]:
-        """Replay each independent group's counters and commit their greatest progress.
-
-        Unused schedules do not advance. A failed grouped execution discards pending
-        updates; successful execution never sums progress across independent groups.
-        """
         groups = _ScheduleGroups()
         yield groups.group
         groups.commit()
@@ -175,7 +156,6 @@ class ForwardSchedule:
     @staticmethod
     @contextmanager
     def freeze() -> Generator[None, None, None]:
-        """Use current schedule values without advancing them during generation."""
         token = _frozen.set(True)
         try:
             yield
@@ -185,12 +165,6 @@ class ForwardSchedule:
     @staticmethod
     @contextmanager
     def once_per_recurrent_run() -> Generator[None, None, None]:
-        """Share one adaptive decay step across nested recurrent invocations.
-
-        Only run_value/set_run_value participate; depth-growth counters retain
-        their separate lifecycle. Warmup and decay advance only for schedules
-        actually executed, once after the outermost successful recurrent call.
-        """
         if _active_run.get() is not None:
             yield
             return
@@ -205,7 +179,6 @@ class ForwardSchedule:
     @staticmethod
     @contextmanager
     def preserve_updates() -> Generator[None, None, None]:
-        """Restore deferred schedule updates after a provisional recurrent branch."""
         run, group = _active_run.get(), _active_group.get()
         pending_run = run.completed.copy() if run is not None else {}
         pending_group = group.values.copy() if group is not None else {}

@@ -1,5 +1,3 @@
-"""Common checks on resolved Emperor configuration fields."""
-
 import types
 from typing import Union, get_args, get_origin
 

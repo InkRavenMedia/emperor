@@ -1,5 +1,3 @@
-"""Private mixture-of-attention-heads validation implementation."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
@@ -307,11 +305,9 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
 
     @staticmethod
     def validate_masked_capacity(mask: Tensor | None, *, coupled: bool = False) -> None:
-        """Check the canonical token mask after any memory columns were split off."""
         if mask is None or mask.size(-1) < 2 or mask.size(-2) != mask.size(-1):
             return
         visible = ~mask.isneginf()
-        # A fully blocked head has no token dependencies.
         has_visible_tokens = visible.any(dim=(-2, -1))
         has_future_tokens = visible.triu(diagonal=1).any(dim=(-2, -1))
         if (has_visible_tokens & ~has_future_tokens).any():

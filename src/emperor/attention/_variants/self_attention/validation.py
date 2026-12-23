@@ -1,5 +1,3 @@
-"""Private self-attention validation implementation."""
-
 import math
 from typing import TYPE_CHECKING, cast
 

@@ -107,27 +107,3 @@ class VectorWeightsMixture(VectorMixtureBase):
 
     def _handle_mixture_output(self, weighted_parameters: Tensor):
         return torch.transpose(weighted_parameters, -1, -2)
-
-
-# TODO: Maybe in the future come up with a better idea to add biases
-# for this type of model
-# class VectorBiasMixture(VectorMixtureBase):
-#     def __init__(
-#         self,
-#         cfg: "AdaptiveMixtureConfig | ModelConfig",
-#         overrides: "AdaptiveMixtureConfig | None" = None,
-#     ) -> None:
-#         super().__init__(cfg, overrides)
-#         self.range_dim = self.output_dim
-#         self.parameter_mixture_dim = -1
-#         self.parameter_bank_shape = (self.output_dim, self.depth_dim)
-#         self.parameter_bank = self._init_parameter_bank(self.parameter_bank_shape)
-#         self.register_buffer("select_range", self._init_parameter_select_range())
-#
-#     def _compute_weighted_parameters(
-#         self,
-#         selected_parameters: Tensor,
-#         probs: Tensor,
-#     ):
-#         probs = probs.transpose(1, 0)
-#         return selected_parameters * probs

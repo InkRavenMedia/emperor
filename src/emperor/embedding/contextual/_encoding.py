@@ -7,8 +7,6 @@ from torch import Tensor, nn
 
 
 class Utf8BitEncoder(nn.Module):
-    """Parameter-free, uncached UTF-8 byte-to-bit conversion."""
-
     def __init__(self, max_token_bytes: int) -> None:
         super().__init__()
         if type(max_token_bytes) is not int:

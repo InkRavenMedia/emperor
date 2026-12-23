@@ -1,5 +1,3 @@
-"""Shared, reversible probes for attention stage methods."""
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -9,16 +7,12 @@ from emperor.monitoring import MonitorMethodBindings
 
 @dataclass(frozen=True)
 class AttentionMethodObserver:
-    """Observe one method call without changing its arguments or result."""
-
     before_call: Callable[[tuple[object, ...], dict[str, object]], object]
     after_call: Callable[[object, object], None] | None = None
     on_exit: Callable[[object], None] | None = None
 
 
 class _AttentionMethodProbe:
-    """Own one installed method wrapper and all of its observers."""
-
     def __init__(self, owner: object, method_name: str) -> None:
         original_method = getattr(owner, method_name, None)
         if not callable(original_method):
@@ -71,8 +65,6 @@ class _AttentionMethodProbe:
 
 
 class AttentionMethodInstrumentation:
-    """Share method probes and restore them after their final subscription."""
-
     def __init__(self) -> None:
         self._probes: dict[tuple[int, str], _AttentionMethodProbe] = {}
 
@@ -91,7 +83,6 @@ class AttentionMethodInstrumentation:
         if probe is None:
             probe = _AttentionMethodProbe(owner, method_name)
             self._probes[probe_key] = probe
-        # The bindings retain the owner until the last observer unsubscribes.
 
         observer_id = probe.add_observer(observer)
         return partial(self.__unsubscribe, probe_key, probe, observer_id)

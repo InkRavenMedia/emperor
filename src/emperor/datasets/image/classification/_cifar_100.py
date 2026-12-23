@@ -49,7 +49,6 @@ class Cifar100(PartitionedClassification):
         )
 
     def _validation_view(self, training: ImageDataset) -> ImageDataset:
-        # Keep the training-only flip out of the validation view.
         return self._source(
             root=self.root, train=True, transform=self._evaluation_transform()
         )

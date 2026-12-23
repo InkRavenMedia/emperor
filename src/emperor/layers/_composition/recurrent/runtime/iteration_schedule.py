@@ -308,7 +308,6 @@ class RecurrentIterationSchedule(nn.Module):
         return isinstance(self.__current_runtime(), _RecurrentSmoothHandoffRuntime)
 
     def record_successful_forward(self, count: int = 1) -> None:
-        """Advance by successful forwards, including visits received from other ranks."""
         runtime = self.__current_runtime()
         if runtime.complete:
             return

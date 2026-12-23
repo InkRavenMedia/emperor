@@ -20,8 +20,6 @@ _VALIDATION_BATCH = "val_data"
 
 
 class ImageNet32(DataModule):
-    """The published downsampled ImageNet training and validation splits."""
-
     num_channels, default_height, default_width = _IMAGE_SHAPE
     num_classes: int = _NUM_CLASSES
     flattened_input_dim: int = _FLATTENED_INPUT_DIM
@@ -86,7 +84,6 @@ class _ImageNet32Batch(Dataset[tuple[torch.Tensor, int]]):
         image_transform: Callable[[torch.Tensor], torch.Tensor] | None,
     ) -> None:
         with path.open("rb") as file:
-            # The published batch files are pickles from a trusted local extraction.
             raw: object = pickle.load(file, encoding="latin1")
         if not isinstance(raw, dict) or "data" not in raw or "labels" not in raw:
             raise ValueError(f"{path} must contain ImageNet-32 data and labels.")
@@ -120,7 +117,6 @@ class _ImageNet32Batch(Dataset[tuple[torch.Tensor, int]]):
         return len(self.labels)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
-        # Keep the corpus in uint8 and convert only the requested image.
         image = torch.as_tensor(self.pixels[index]).to(dtype=torch.float32).div_(255)
         if self.image_transform is not None:
             image = self.image_transform(image)

@@ -1,5 +1,3 @@
-# PyTorch's public buffer iteration omits registered None buffers and persistence
-# metadata. Exact identity-preserving rollback therefore uses Module registries.
 # pyright: reportPrivateUsage=false
 
 from __future__ import annotations
@@ -23,7 +21,6 @@ class _BufferSnapshot:
     value: Tensor
 
     def restore(self) -> None:
-        # A redundant copy invalidates tensors saved for backward.
         if self.__matches_saved_bytes():
             return
         with torch.no_grad():
@@ -37,8 +34,6 @@ class _BufferSnapshot:
             or self.buffer.shape != self.value.shape
         ):
             return False
-        # Native updates such as BatchNorm can bypass the version counter.
-        # Compare bytes to preserve NaNs and signed zero exactly.
         current_value = self.buffer.detach().resolve_conj().resolve_neg()
         current_bytes = current_value.reshape(-1).contiguous().view(torch.uint8)
         saved_bytes = self.value.reshape(-1).contiguous().view(torch.uint8)
@@ -124,7 +119,6 @@ class RecurrentRuntimeStateGuard:
     def isolate_reference_forward(
         self, module: nn.Module
     ) -> Generator[None, None, None]:
-        """Run with private copies of buffers that earlier forwards may have saved."""
         registries = tuple(
             (child, child._buffers, child._non_persistent_buffers_set)
             for child in module.modules()

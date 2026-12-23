@@ -26,8 +26,6 @@ DEFAULT_PROGRESS_STRING_VALUE_LIMIT = 20_000
 
 @runtime_checkable
 class RunProgress(Protocol):
-    """Destination for the portable records produced by a contextual Run."""
-
     def write_record(self, record: Mapping[str, Any]) -> None: ...
 
 

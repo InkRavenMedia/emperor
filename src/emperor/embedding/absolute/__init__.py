@@ -1,5 +1,3 @@
-"""Public Interface for absolute positional embedding configuration."""
-
 from emperor.embedding.absolute._config import (
     AbsolutePositionalEmbeddingConfig,
     ImageLearnedPositionalEmbeddingConfig,

@@ -68,7 +68,6 @@ class LayerState:
         *,
         forward: Callable[[Tensor], Tensor] | None = None,
     ) -> LayerState:
-        """Capture a nested loss without changing the tensor contract for overrides or hooks."""
         if forward is None:
             forward = module
         losses: list[Tensor | None] = []
@@ -94,7 +93,6 @@ class LayerState:
         return self.hidden
 
     def validate_recurrent_shape(self, previous_hidden: Tensor) -> None:
-        """Owners with sequence-layout metadata may explicitly allow resizing."""
         if self.hidden.shape != previous_hidden.shape:
             raise ValueError(
                 "recurrent block must preserve hidden shape, got candidate "
@@ -118,7 +116,7 @@ class LayerState:
         return self
 
     def commit_recurrent_context(self, context: LayerState) -> None:
-        """Commit owner-specific context after a successful recurrent execution."""
+        pass
 
     def detach_recurrent_context(self) -> LayerState:
         return self
@@ -145,6 +143,4 @@ class LayerState:
 
 @dataclass(kw_only=True)
 class _MaskedInputLayerState(LayerState):
-    """Zero inactive inputs before each model, including after normalization."""
-
     input_mask: Tensor

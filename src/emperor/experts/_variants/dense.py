@@ -1,5 +1,3 @@
-"""Execute every expert for each input token."""
-
 import torch
 from torch import Tensor
 
@@ -14,7 +12,6 @@ class DenseExperts(TokenExperts):
         probabilities: Tensor,
         indices: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
-        # Broadcast the token view without materializing one copy per expert.
         assignments = input_batch.unsqueeze(1).expand(-1, self.num_experts, -1)
         return self.__evaluate_assignments(assignments, probabilities)
 

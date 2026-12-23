@@ -76,12 +76,6 @@ class Transformer(Module):
         target_key_padding_mask: Tensor | None = None,
         encoder_key_padding_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
-        """Run the configured stacks and return final features and summed losses.
-
-        After source expansion, encoder_attention_mask columns address the final
-        encoder memory, including generated tokens. Encoder key padding accepts
-        original or expanded width. Equal widths denote original key padding.
-        """
         self.VALIDATOR.validate_transformer_forward_inputs(
             self, source_token_embeddings, target_token_embeddings
         )

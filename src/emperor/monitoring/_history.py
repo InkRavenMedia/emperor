@@ -9,8 +9,6 @@ HistoryNormalization = Literal["maximum", "unit_interval"]
 
 
 class MonitorTensorHistory:
-    """Store bounded diagnostic vectors and render them as a CHW heatmap."""
-
     def __init__(
         self,
         max_entries: int,

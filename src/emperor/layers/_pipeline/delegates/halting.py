@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
 
 class LayerHaltingDelegate(Module):
-    """Own the configured halting model, completion check and loss finalization."""
-
     VALIDATOR = LayerHaltingDelegateValidator
 
     def __init__(

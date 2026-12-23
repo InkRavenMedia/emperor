@@ -1,5 +1,3 @@
-"""Public Interface for attention configuration and state."""
-
 from emperor.attention._config import MultiHeadAttentionConfig
 from emperor.attention._memory.config import AttentionSourceMemoryConfig
 from emperor.attention._monitoring.callback import AttentionMonitorCallback

@@ -1,5 +1,3 @@
-"""Validation shared by the attention model packages' typed construction options."""
-
 from collections.abc import Mapping
 from copy import copy
 from dataclasses import Field, replace
@@ -102,8 +100,6 @@ _Record = TypeVar("_Record", bound=_OptionsRecord)
 
 
 class RuntimeBuilder(Generic[_Settings]):
-    """Refresh the builder's derived fields together after validating replacement settings."""
-
     _runtime: _Settings
 
     @property
@@ -227,7 +223,6 @@ def require_stages(experiment: object, *fields: str) -> None:
 def replace_option_paths(
     options: _Record, updates: Mapping[tuple[str, ...], Any]
 ) -> _Record:
-    """Apply sibling updates together so coupled gate options validate as one choice."""
     direct: dict[str, Any] = {}
     nested: dict[str, dict[tuple[str, ...], Any]] = {}
     for (field, *tail), value in updates.items():

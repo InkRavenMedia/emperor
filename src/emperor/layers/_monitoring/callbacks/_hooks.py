@@ -1,5 +1,3 @@
-"""Registration, cleanup and sampling shared by layer monitors."""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -19,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class LayerMonitorCallback(Callback, ABC):
-    """Own the hooks and method replacements installed during one fit."""
-
     def __init__(self, log_every_n_steps: int) -> None:
         super().__init__()
         self._validate_positive_option("log_every_n_steps", log_every_n_steps)
@@ -59,7 +55,7 @@ class LayerMonitorCallback(Callback, ABC):
 
     @abstractmethod
     def _attach(self, pl_module: LightningModule) -> None:
-        """Register observations on the supported components of this model."""
+        pass
 
     def _replace_method(
         self,

@@ -1,5 +1,3 @@
-"""Estimate owned compression projections before constructing a model."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -56,7 +54,6 @@ class CompressionEstimate:
         from emperor.layers import RecurrentCompositionConfig
 
         if isinstance(block, RecurrentCompositionConfig):
-            # Each clock owns its transition. The step owns just one compressor.
             return self._boundary(block.compression_config, width, block) + sum(
                 self._block(child, width) for child in block.transition_configs()
             )
