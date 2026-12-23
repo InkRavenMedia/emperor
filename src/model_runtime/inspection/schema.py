@@ -236,6 +236,9 @@ class _ChoiceResolver:
         if kind == "bool":
             return [True, False]
         if kind == "enum":
+            allowed = self._spec.current_value_or("_CONFIG_ENUM_CHOICES", {}).get(key)
+            if allowed is not None:
+                return [serialize_config_value(member) for member in allowed]
             return _enum_choices(value, annotation)
         if kind == "class":
             return self._class_choices(annotation, value, key)

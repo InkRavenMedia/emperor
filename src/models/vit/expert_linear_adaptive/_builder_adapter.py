@@ -19,6 +19,7 @@ from models._cluster_config import pop_optional_cluster_options
 from models._flat_updates import (
     pop_updates as _pop_updates,
 )
+from models._projection_model import ProjectionModelOptions
 from models._residual_stack import residual_source_from_overrides
 from models.vit._control_overrides import ControlOverrides
 from models.vit.expert_linear_adaptive import _config_defaults as config_defaults
@@ -58,6 +59,7 @@ from models.vit.expert_linear_adaptive._linears_builder_adapter import (
     _hidden_adaptive_diagonal_options_from_kwargs,
     _hidden_adaptive_mask_options_from_kwargs,
     _hidden_adaptive_weight_options_from_kwargs,
+    residual_query_adaptive_options,
 )
 from models.vit.expert_linear_adaptive._residual import (
     ResidualStackSource,
@@ -153,10 +155,22 @@ def expert_linear_adaptive_builder_kwargs_from_flat(
 ) -> dict[str, Any]:
     generation_values = dict(flat_kwargs)
     generation_fields = generation_keys(config_module) | grouping_keys(config_module)
-    flat_kwargs = {
-        key: value for key, value in flat_kwargs.items() if key not in generation_fields
+    kwargs = {
+        key: value
+        for key, value in flat_kwargs.items()
+        if key not in generation_fields and not key.startswith("residual_query_")
     }
-    kwargs = dict(flat_kwargs)
+    if config_module.RECURRENT_RESIDUAL_SHARE_MODEL_FLAG:
+        kwargs.setdefault("recurrent_residual_share_model_flag", True)
+    query_option = flat_kwargs.get(
+        "residual_query_model_option", config_module.RESIDUAL_QUERY_MODEL_OPTION
+    )
+    if query_option is not None:
+        kwargs["residual_query_model_option"] = query_option
+        if query_option is ProjectionModelOptions.ADAPTIVE_LINEAR:
+            kwargs["residual_query_adaptive_options"] = residual_query_adaptive_options(
+                flat_kwargs, config_module
+            )
     consumed: set[str] = set()
     cluster_options = pop_optional_cluster_options(kwargs, config_module)
     builder_kwargs = _top_level_kwargs(kwargs, consumed)
@@ -1469,6 +1483,13 @@ def _dynamic_memory_options_from_kwargs(
     return replace(options, **updates)
 
 
+_QUERY_FIELDS = {
+    "residual_query_model_option": "residual_query_model_option",
+    "residual_query_adaptive_options": "residual_query_adaptive_options",
+    "recurrent_residual_share_model_flag": "recurrent_residual_share_model_flag",
+}
+
+
 def _recurrent_controller_options_from_kwargs(
     options: RecurrentControllerOptions,
     kwargs: dict[str, Any],
@@ -1487,6 +1508,7 @@ def _recurrent_controller_options_from_kwargs(
             f"{prefix}ponder_cost_weight": "recurrent_ponder_cost_weight",
             f"{prefix}residual_connection_option": "recurrent_residual_connection_option",
             f"{prefix}residual_model_flag": "recurrent_residual_model_flag",
+            **(_QUERY_FIELDS if flat_prefix == "recurrent" else {}),
             f"{prefix}residual_block_size": "recurrent_residual_block_size",
             f"{prefix}residual_rms_norm_epsilon": "recurrent_residual_rms_norm_epsilon",
             f"{prefix}initial_iterations": "recurrent_initial_iterations",
@@ -1954,6 +1976,7 @@ def _recurrent_controller_relevant_keys(
             f"{flat_prefix}_ponder_cost_weight",
             f"{flat_prefix}_residual_connection_option",
             f"{flat_prefix}_residual_model_flag",
+            *(_QUERY_FIELDS if flat_prefix == "recurrent" else ()),
             f"{flat_prefix}_residual_block_size",
             f"{flat_prefix}_residual_rms_norm_epsilon",
             f"{flat_prefix}_initial_iterations",
