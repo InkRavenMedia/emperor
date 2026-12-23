@@ -67,7 +67,7 @@ from models import _attention_source_memory, _component_defaults, _recurrent_com
 from models._cluster_config import declare_cluster_defaults
 from models._image_head_defaults import (
     declare_mixed_image_head_defaults,
-    declare_reconstruction_head_defaults,
+    declare_vit_image_task_defaults,
 )
 from models._image_patches import ImagePatchEmbedding
 
@@ -96,6 +96,7 @@ MONITOR_LOG_EVERY_N_STEPS: Annotated[int, _trainer] = 100
 
 _run = Section(("Run",))
 DATA_NUM_WORKERS: Annotated[int, _run] = 4
+MIXED_IMAGE_SOURCES: Annotated[str | None, _run] = None
 RUN_TEST_AFTER_FIT: Annotated[bool, _run] = True
 SEED: Annotated[int | None, _run] = None
 
@@ -114,7 +115,12 @@ _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
 HIDDEN_DIM: Annotated[int, _general] = 32
 RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _general] = (
-    positive_runtime_fields("HIDDEN_DIM", "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS")
+    positive_runtime_fields(
+        "HIDDEN_DIM",
+        "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS",
+        "CLASSIFIER_HEAD_BANK_SIZE",
+        "RECONSTRUCTION_LOSS_WEIGHT",
+    )
 )
 OUTPUT_DIM: Annotated[int, _general] = 10
 BATCH_SIZE: Annotated[int, _general] = 64
@@ -1146,6 +1152,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "BATCH_SIZE",
     "LEARNING_RATE",
     "NUM_EPOCHS",
+    "MIXED_IMAGE_SOURCES",
 }
 _PUBLIC_CONFIG_PREFIXES: Annotated[
     tuple[str, ...], _workbench_config_schema_boundary
@@ -1206,7 +1213,4 @@ _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 declare_mixed_image_head_defaults(globals(), _mixed_output)
 
-_masked_image = Section(("Masked Image Pretraining",))
-MASK_RATIO: Annotated[float, _masked_image] = 0.5
-MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
-declare_reconstruction_head_defaults(globals(), _masked_image)
+declare_vit_image_task_defaults(globals())

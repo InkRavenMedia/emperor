@@ -6,12 +6,12 @@ from model_runtime.packages import (
     ModelPackage,
 )
 from models._cluster_inspection import cluster_field_product_limits
-from models._package_adapter import ModelPackageAdapter
+from models.vit._image_objective_adapter import VitImageObjectivePackageAdapter
 
 _IDENTITY = ModelIdentity("vit", "linear")
 
 
-class _ModelPackageAdapter(ModelPackageAdapter):
+class _ModelPackageAdapter(VitImageObjectivePackageAdapter):
     package_name = __name__
     identity = _IDENTITY
 
