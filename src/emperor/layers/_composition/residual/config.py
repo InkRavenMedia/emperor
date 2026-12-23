@@ -94,6 +94,11 @@ class AttentionResidualConfig(ResidualConfig):
         "a zero-initialized learned query vector is used. The query model retains "
         "its own parameter initialization."
     )
+    share_model_flag: bool | None = optional_field(
+        "Reuse one query model and key RMSNorm across the steps of this recurrent "
+        "block. Requires model_config. False or None keeps independent parameters "
+        "at each step."
+    )
 
     def _registry_owner(self) -> type:
         from emperor.layers._composition.residual.variants import AttentionResidual

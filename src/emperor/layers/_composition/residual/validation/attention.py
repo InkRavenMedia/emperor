@@ -15,7 +15,10 @@ if TYPE_CHECKING:
     from emperor.layers._composition.residual.base import (
         ResidualState,
     )
-    from emperor.layers._composition.residual.config import ResidualConfig
+    from emperor.layers._composition.residual.config import (
+        AttentionResidualConfig,
+        ResidualConfig,
+    )
     from emperor.layers._composition.residual.variants.attention import (
         AttentionResidual,
         AttentionResidualState,
@@ -24,7 +27,7 @@ if TYPE_CHECKING:
 
 
 class AttentionResidualValidator(ResidualConnectionValidator):
-    OPTIONAL_FIELDS = {"model_config"}
+    OPTIONAL_FIELDS = {"model_config", "share_model_flag"}
 
     @staticmethod
     def validate_stateless_execution(
@@ -40,6 +43,7 @@ class AttentionResidualValidator(ResidualConnectionValidator):
 
     @classmethod
     def validate_config(cls, config: object) -> None:
+        config = cast("AttentionResidualConfig", config)
         cls.validate_required_fields(config)
         cls.validate_field_types(config)
         cls.validate_positive_integer(config.residual_dim, name="residual_dim")
@@ -48,12 +52,21 @@ class AttentionResidualValidator(ResidualConnectionValidator):
             config.rms_norm_epsilon,
             name="rms_norm_epsilon",
         )
-        cls.__validate_query_model_config(config)
+        cls.__validate_query_model_config(config.model_config, config.share_model_flag)
 
     @classmethod
-    def __validate_query_model_config(cls, config: object) -> None:
-        model_config = config.model_config
+    def __validate_query_model_config(
+        cls, model_config: object, share_model: object
+    ) -> None:
+        if share_model is not None and not isinstance(share_model, bool):
+            raise TypeError(
+                "AttentionResidualConfig.share_model_flag must be bool or None."
+            )
         if model_config is None:
+            if share_model:
+                raise ValueError(
+                    "AttentionResidualConfig.share_model_flag requires model_config."
+                )
             return
         from emperor.layers import LayerStackConfig
         from emperor.linears import LinearLayerConfig
@@ -88,8 +101,20 @@ class AttentionResidualValidator(ResidualConnectionValidator):
             )
 
     @staticmethod
+    def validate_ordinary_layer_config(config: AttentionResidualConfig) -> None:
+        if config.share_model_flag is True:
+            raise ValueError(
+                "AttentionResidualConfig.share_model_flag requires a recurrent block."
+            )
+
+    @staticmethod
     def validate_stack_config(config: LayerStackConfig) -> None:
-        config_name = type(config.layer_config.residual_config).__name__
+        layer = config.layer_config
+        assert layer is not None
+        residual = cast("AttentionResidualConfig", layer.residual_config)
+        owner = cast("type[AttentionResidual]", residual.registry_owner())
+        owner.VALIDATOR.validate_ordinary_layer_config(residual)
+        config_name = type(residual).__name__
         if (
             config.input_dim != config.hidden_dim
             or config.hidden_dim != config.output_dim
@@ -106,10 +131,7 @@ class AttentionResidualValidator(ResidualConnectionValidator):
                 f"{config_name} is enabled so the final layer performs the "
                 "required final aggregation."
             )
-        if (
-            config.shared_halting_config is not None
-            or config.layer_config.halting_config is not None
-        ):
+        if config.shared_halting_config is not None or layer.halting_config is not None:
             raise ValueError(
                 f"halting cannot be combined with {config_name} until residual "
                 "history masking and finalization semantics are defined."
@@ -165,7 +187,7 @@ class AttentionResidualValidator(ResidualConnectionValidator):
         cls.validate_compatible_sources(
             cast("AttentionResidualState", state),
             current,
-            residual_dim=connection.residual_dim,
+            residual_dim=cast(int, connection.residual_dim),
         )
 
     @staticmethod

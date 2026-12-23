@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Protocol, cast
 
+from emperor._validation.layout import RecurrentSlotLayout
 from emperor.config import ConfigBase
 
 if TYPE_CHECKING:
+    from torch import Tensor
 
     class _SequenceGrouping(Protocol):
         def validate_grouping_sequence_input(
@@ -164,6 +167,17 @@ class AdaptiveGroupingTraversal:
                 input_order=input_order,
                 path=path,
             )
+
+    @contextmanager
+    def bind_sequence_input(self, hidden: Tensor) -> Generator[None, None, None]:
+        batch_first = RecurrentSlotLayout.current_batch_first() is not False
+        sequence_length = hidden.size(-2 if batch_first else -3)
+        with RecurrentSlotLayout.bind(sequence_length, batch_first=batch_first):
+            self.validate_sequence_input(
+                sequence_length=sequence_length,
+                input_order="BATCH_FIRST" if batch_first else "SEQUENCE_FIRST",
+            )
+            yield
 
     def validate_row_preservation(self) -> None:
         scopes = {visit.row_scope for visit in self.visits()}
