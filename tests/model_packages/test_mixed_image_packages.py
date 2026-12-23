@@ -121,7 +121,7 @@ def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name, clus
         if group["experiment_task"] == _MIXED_TASK
     )
     datasets = group["datasets"]
-    if name == "vit/expert_linear_adaptive":
+    if package.identity.model_type == "vit":
         assert [entry["name"] for entry in datasets] == [
             "MixedImageClassification",
             "MixedImageClassificationExtended",

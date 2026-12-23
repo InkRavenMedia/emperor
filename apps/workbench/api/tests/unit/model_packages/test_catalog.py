@@ -210,6 +210,56 @@ class InspectorDiscoveryTests(unittest.TestCase):
         ]
         self.assertEqual(projection["details"]["outputDim"], 105)
 
+    def test_vit_inspects_joint_objectives_with_independent_head_banks(self) -> None:
+        task = "image-classification-reconstruction"
+        dataset = "MixedImagePretrainingExtended"
+        for variant in (
+            "linear",
+            "linear_adaptive",
+            "expert_linear",
+            "expert_linear_adaptive",
+        ):
+            package = f"vit/{variant}"
+            with self.subTest(package=package):
+                group = next(
+                    item
+                    for item in list_model_datasets(package)["datasetGroups"]
+                    if item["experimentTask"] == task
+                )
+                self.assertFalse(group.get("historical", False))
+                self.assertEqual(
+                    [item["name"] for item in group["datasets"]], [dataset]
+                )
+                result = inspect_model(
+                    package,
+                    "baseline",
+                    experiment_task=task,
+                    dataset=dataset,
+                    overrides={
+                        "hidden_dim": 8,
+                        "stack_num_layers": 1,
+                        "image_patch_size": 5,
+                        "image_patch_stride": 3,
+                        "objective": "BOTH",
+                        "classifier_head_option": "ADAPTIVE_LINEAR",
+                        "classifier_head_bank_size": 12,
+                        "reconstruction_head_option": "ADAPTIVE_LINEAR",
+                        "reconstruction_head_bank_size": 64,
+                    },
+                )
+                banks = {
+                    node["path"].split(".")[1]: (
+                        node["details"]["outputDim"],
+                        node["details"]["numExperts"],
+                    )
+                    for node in result["nodes"]
+                    if node["typeName"] == "MatrixWeightsMixture"
+                    and node["path"].startswith(
+                        ("network.classifier.", "network.decoder.")
+                    )
+                }
+                self.assertEqual(banks, {"classifier": (1140, 12), "decoder": (75, 64)})
+
     def test_transformer_discovery_exposes_translation_directions_and_dims(
         self,
     ) -> None:

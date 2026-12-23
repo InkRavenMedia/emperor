@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from emperor.attention import SelfAttentionConfig
 from emperor.experiments import ExperimentTask
 from model_runtime.packages import (
@@ -10,35 +8,14 @@ from model_runtime.packages import (
     ModelPackage,
 )
 from models._cluster_inspection import cluster_field_product_limits
-from models._package_adapter import ModelPackageAdapter
-
-if TYPE_CHECKING:
-    from torch.nn import Module
-
-    from emperor.config import ModelConfig
+from models.vit._image_objective_adapter import VitImageObjectivePackageAdapter
 
 _IDENTITY = ModelIdentity("vit", "expert_linear_adaptive")
 
 
-class _ModelPackageAdapter(ModelPackageAdapter):
+class _ModelPackageAdapter(VitImageObjectivePackageAdapter):
     package_name = __name__
     identity = _IDENTITY
-
-    def build_model(self, configuration: ModelConfig) -> Module:
-        from .experiment_config import ImageClassificationReconstructionModelConfig
-
-        if isinstance(configuration, ImageClassificationReconstructionModelConfig):
-            from emperor.experiments.classifier import (
-                ImageClassificationReconstructionExperiment,
-            )
-
-            from .model import ImageClassificationReconstruction
-
-            return ImageClassificationReconstructionExperiment(
-                ImageClassificationReconstruction(configuration),
-                package_key=self.identity.catalog_key,
-            )
-        return super().build_model(configuration)
 
 
 _INSPECTION_LIMITS = InspectionConstructionLimits(

@@ -1,36 +1,17 @@
-from collections.abc import Callable, Mapping
 from typing import Any, Unpack
 
 import models.vit.expert_linear_adaptive.config as config
-from emperor.config import BaseOptions, ModelConfig
-from emperor.datasets.image.classification import (
-    MIXED_IMAGE_CLASS_COUNT,
-    MIXED_IMAGE_CLASS_SOURCE_NAMES,
-    MixedImagePretrainingExtended,
-)
+from emperor.config import BaseOptions
 from emperor.embedding.absolute import (
     ImageSinusoidalPositionalEmbeddingConfig,
 )
-from emperor.experiments import (
-    IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
-    ExperimentTask,
-)
-from emperor.experiments.classifier import (
-    MIXED_IMAGE_HEAD_FIELDS,
-    RECONSTRUCTION_HEAD_FIELDS,
-)
 from emperor.layers import LayerNormPositionOptions
 from emperor.neuron import NeuronSequenceRoutingOptions
-from model_runtime.packages import (
-    ImageClassifierPresetsBase,
-    PresetDefinition,
-)
+from model_runtime.packages import PresetDefinition
 from model_runtime.runs import ExperimentBase
+from models.vit._classification_reconstruction import VitImageObjectivePresetsBase
 from models.vit.expert_linear_adaptive.config_builder import (
     VitExpertLinearAdaptiveConfigBuilder,
-)
-from models.vit.expert_linear_adaptive.experiment_config import (
-    ImageClassificationReconstructionModelConfig,
 )
 from models.vit.expert_linear_adaptive.runtime_defaults import runtime_from_flat
 from models.vit.expert_linear_adaptive.runtime_options import PresetValues
@@ -113,7 +94,8 @@ _PRESET_DEFINITIONS[ExperimentPreset.LOW_RANK_EXPERT_WEIGHT] = _define_preset(
 )
 
 
-class ExperimentPresets(ImageClassifierPresetsBase):
+class ExperimentPresets(VitImageObjectivePresetsBase):
+    _image_objective_defaults = config
     _supports_mixed_output_scorer_depth = True
 
     def __init__(self) -> None:
@@ -125,11 +107,6 @@ class ExperimentPresets(ImageClassifierPresetsBase):
         )
         self.dataset_validator = self._validate_dataset
 
-    def _validate_dataset(
-        self, _preset: object, dataset: type, overrides: Mapping[str, object]
-    ) -> None:
-        self._mixed_source_names(dataset, overrides.get("mixed_image_sources"))
-
     def _dataset_config(self, dataset: type) -> dict[str, Any]:
         return {
             **super()._dataset_config(dataset),
@@ -138,61 +115,6 @@ class ExperimentPresets(ImageClassifierPresetsBase):
             "image_height": dataset.default_height,
             "output_dim": dataset.num_classes,
         }
-
-    def _build_for_dataset(
-        self,
-        dataset: type,
-        values: dict[str, Any],
-        build: Callable[..., ModelConfig],
-        *,
-        experiment_task: ExperimentTask | None = None,
-    ) -> ModelConfig:
-        task_values = {
-            key: values.pop(key, getattr(config, key.upper()))
-            for key in IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS
-        }
-        if experiment_task is not ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
-            return super()._build_for_dataset(
-                dataset, values, build, experiment_task=experiment_task
-            )
-
-        if dataset is not MixedImagePretrainingExtended:
-            raise ValueError(
-                "The image objective task uses MixedImagePretrainingExtended."
-            )
-        source_names = self._mixed_source_names(
-            dataset, values.pop("mixed_image_sources", None)
-        )
-        if tuple(dataset.sources) != MIXED_IMAGE_CLASS_SOURCE_NAMES:
-            raise ValueError(
-                "The image objective task requires the canonical source order."
-            )
-        dataset_values = self._dataset_config(dataset)
-        for key in ("input_dim", "image_height", "input_channels"):
-            fixed_value = dataset_values[key]
-            if values[key] != fixed_value:
-                raise ValueError(f"{dataset.__name__} fixes {key}={fixed_value}.")
-        for key in (
-            "output_weight_mixture_num_experts",
-            "output_weight_mixture_scorer_num_layers",
-            *MIXED_IMAGE_HEAD_FIELDS,
-        ):
-            values.pop(key, None)
-        reconstruction_settings = {
-            key: values.pop(key, getattr(config, key.upper()))
-            for key in RECONSTRUCTION_HEAD_FIELDS
-        }
-        mask_ratio = values.pop("mask_ratio", config.MASK_RATIO)
-        mask_block_size = values.pop("mask_block_size", config.MASK_BLOCK_SIZE)
-        values["output_dim"] = MIXED_IMAGE_CLASS_COUNT
-        return ImageClassificationReconstructionModelConfig.for_objective(
-            build(**values),
-            mask_ratio=mask_ratio,
-            mask_block_size=mask_block_size,
-            reconstruction_settings=reconstruction_settings,
-            requested_source_names=source_names,
-            **task_values,
-        )
 
 
 class Experiment(ExperimentBase):
