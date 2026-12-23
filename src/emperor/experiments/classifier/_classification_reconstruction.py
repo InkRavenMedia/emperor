@@ -448,6 +448,50 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
                     self._stage_source_totals("train")
                 ).cpu()
 
+    def migrate_v1_checkpoint(
+        self,
+        checkpoint: dict[str, Any],
+        *,
+        source_patch_geometry: dict[str, object],
+    ) -> dict[str, Any]:
+        """Upgrade only the identity using geometry recorded by the original run.
+
+        Equal tensor shapes do not establish which pixels were sampled. Require
+        independent source metadata here and keep normal checkpoint loading strict.
+        The returned mapping shares the original tensors and optimizer state.
+        """
+        expected = self._checkpoint_identity.copy()
+        if expected["version"] != 2:
+            raise ValueError("This migration targets only version 2 image identities.")
+        geometry = expected.pop("patch_geometry")
+        expected["version"] = 1
+        if not self._matches_metadata(checkpoint.get(_CHECKPOINT_IDENTITY), expected):
+            raise ValueError("Expected a matching version 1 image task identity.")
+        if not self._matches_metadata(source_patch_geometry, geometry):
+            raise ValueError("Source patch geometry must exactly match the model.")
+        return {**checkpoint, _CHECKPOINT_IDENTITY: deepcopy(self._checkpoint_identity)}
+
+    @staticmethod
+    def _matches_metadata(recorded: object, expected: dict[str, object]) -> bool:
+        # Python treats True, 1 and 1.0 as equal. Identity fields retain their types.
+        if not isinstance(recorded, dict) or recorded != expected:
+            return False
+        fields = cast(dict[str, object], recorded)
+        for key, value in expected.items():
+            saved = fields[key]
+            if type(saved) is not type(value):
+                return False
+            if isinstance(value, tuple) and any(
+                type(item) is not type(reference)
+                for item, reference in zip(
+                    cast(tuple[object, ...], saved),
+                    cast(tuple[object, ...], value),
+                    strict=True,
+                )
+            ):
+                return False
+        return True
+
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         identity = checkpoint.get(_CHECKPOINT_IDENTITY)
         if identity != self._checkpoint_identity:

@@ -63,8 +63,6 @@ from emperor.embedding.absolute import (  # noqa: F401
     TextLearnedPositionalEmbeddingConfig,
     TextSinusoidalPositionalEmbeddingConfig,
 )
-from emperor.experiments import ImageClassificationReconstructionObjective
-from emperor.experiments.classifier import ImageHeadOptions
 from emperor.experts import (
     DenseMixtureOfExpertsConfig,  # noqa: F401
     DroppedTokenOptions,
@@ -115,7 +113,7 @@ from models._adaptive_parameters import BiasOption
 from models._cluster_config import declare_cluster_defaults
 from models._image_head_defaults import (
     declare_mixed_image_head_defaults,
-    declare_reconstruction_head_defaults,
+    declare_vit_image_task_defaults,
 )
 from models._image_patches import ImagePatchEmbedding
 
@@ -2855,36 +2853,7 @@ OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 OUTPUT_WEIGHT_MIXTURE_SCORER_NUM_LAYERS: Annotated[int, _mixed_output] = 1
 declare_mixed_image_head_defaults(globals(), _mixed_output)
 
-_masked_image = Section(("Masked Image Pretraining",))
-MASK_RATIO: Annotated[float, _masked_image] = 0.5
-MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
-declare_reconstruction_head_defaults(globals(), _masked_image)
-
-_image_objectives = Section(("Image Classification and Reconstruction",))
-OBJECTIVE: Annotated[ImageClassificationReconstructionObjective, _image_objectives] = (
-    ImageClassificationReconstructionObjective.BOTH
-)
-CLASSIFIER_HEAD_OPTION: Annotated[ImageHeadOptions, _image_objectives] = (
-    ImageHeadOptions.LINEAR
-)
-CLASSIFIER_HEAD_BANK_SIZE: Annotated[int, _image_objectives] = 12
-RECONSTRUCTION_LOSS_WEIGHT: Annotated[float, _image_objectives] = 1.0
-globals()["CONFIG_FIELD_APPLICABILITY"].update(
-    {
-        "CLASSIFIER_HEAD_OPTION": {
-            "OBJECTIVE": (
-                ImageClassificationReconstructionObjective.CLASSIFICATION,
-                ImageClassificationReconstructionObjective.BOTH,
-            )
-        },
-        "CLASSIFIER_HEAD_BANK_SIZE": {
-            "CLASSIFIER_HEAD_OPTION": (ImageHeadOptions.ADAPTIVE_LINEAR,),
-        },
-        "RECONSTRUCTION_LOSS_WEIGHT": {
-            "OBJECTIVE": (ImageClassificationReconstructionObjective.BOTH,),
-        },
-    }
-)
+declare_vit_image_task_defaults(globals())
 
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))

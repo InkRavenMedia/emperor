@@ -34,11 +34,9 @@ from emperor.layers import (
     AdditiveResidualConfig,
     LayerNormPositionOptions,
 )
-from model_runtime.packages import (
-    ImageClassifierPresetsBase,
-    PresetDefinition,
-)
+from model_runtime.packages import PresetDefinition
 from model_runtime.runs import ExperimentBase
+from models.vit._classification_reconstruction import VitImageObjectivePresetsBase
 from models.vit.linear_adaptive.config_builder import VitLinearAdaptiveConfigBuilder
 from models.vit.linear_adaptive.runtime_defaults import runtime_from_flat
 from models.vit.linear_adaptive.runtime_options import PresetValues
@@ -754,7 +752,9 @@ _PRESET_DEFINITIONS = {
 }
 
 
-class ExperimentPresets(ImageClassifierPresetsBase):
+class ExperimentPresets(VitImageObjectivePresetsBase):
+    _image_objective_defaults = config
+
     def __init__(self) -> None:
         super().__init__(
             _PRESET_DEFINITIONS,
@@ -762,6 +762,7 @@ class ExperimentPresets(ImageClassifierPresetsBase):
             default_preset=ExperimentPreset.BASELINE,
             runtime_factory=runtime_from_flat,
         )
+        self.dataset_validator = self._validate_dataset
 
     def _dataset_config(self, dataset: type) -> dict:
         return {

@@ -554,6 +554,53 @@ def test_exact_resume_binds_geometry_even_with_equal_token_counts(
         other_grid.on_load_checkpoint(saved)
 
 
+def test_v1_migration_requires_matching_source_geometry_and_preserves_state() -> None:
+    experiment = _experiment()
+    experiment.training_step(_batch_by_source(), 0)
+    key = "emperor_image_classification_reconstruction"
+    saved = {"state_dict": experiment.state_dict(), "global_step": 141555}
+    experiment.on_save_checkpoint(saved)
+    original_identity = saved[key]
+    legacy = dict(original_identity, version=1)
+    geometry = legacy.pop("patch_geometry")
+    source = {**saved, key: legacy}
+
+    with pytest.raises(ValueError, match="patch geometry"):
+        experiment.on_load_checkpoint(source)
+    migrated = experiment.migrate_v1_checkpoint(source, source_patch_geometry=geometry)
+    assert migrated[key] == original_identity
+    assert source[key] is legacy and legacy["version"] == 1
+    assert "patch_geometry" not in legacy
+    for field in source.keys() - {key}:
+        assert migrated[field] is source[field]
+    restored = _experiment()
+    restored.on_load_checkpoint(migrated)
+    restored.load_state_dict(migrated["state_dict"], strict=True)
+    for invalid in (
+        {},
+        dict(geometry, stride=2),
+        dict(geometry, image_size=(2, 3)),
+        dict(geometry, image_size=(2.0, 2)),
+        dict(geometry, prefix_tokens=True),
+        dict(geometry, projection="ConvPatchEmbeddingConfig"),
+    ):
+        with pytest.raises(ValueError, match="patch geometry"):
+            experiment.migrate_v1_checkpoint(source, source_patch_geometry=invalid)
+    for identity in (
+        original_identity,
+        dict(legacy, version=True),
+        dict(legacy, patch_geometry=geometry),
+        dict(legacy, package="other"),
+        dict(legacy, classifier_head=None),
+        dict(legacy, mask_ratio=0.1),
+        dict(legacy, reconstruction_loss_weight=0.75),
+    ):
+        with pytest.raises(ValueError, match="version 1"):
+            experiment.migrate_v1_checkpoint(
+                {**source, key: identity}, source_patch_geometry=geometry
+            )
+
+
 def test_incomplete_resume_cannot_replace_valid_restored_totals() -> None:
     original = _experiment()
     original.training_step(_batch_by_source(), 0)
