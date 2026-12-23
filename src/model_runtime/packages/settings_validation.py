@@ -99,7 +99,6 @@ class BuildSettingsValidation:
         )
 
     def flat_stack_controls(self, settings: object) -> None:
-        """Check stack and controller fields in a package's flat settings dataclass."""
         for key, validator, optional in _stack_control_fields(type(settings)):
             value = getattr(settings, key)
             if value is None and optional:
@@ -202,8 +201,6 @@ class BuildSettingsValidation:
 _FieldValidator = Callable[[BuildSettingsValidation, str, object], None]
 
 
-# Flat package settings expose the same stack and controller roles at named scopes.
-# Precompute the relevant fields once per settings type.
 @cache
 def _stack_control_fields(
     settings_type: type[object],

@@ -1,5 +1,3 @@
-"""Select sequence-aware Soft MoE while retaining configured feed-forward experts."""
-
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
@@ -21,8 +19,6 @@ from emperor.transformer._feed_forward.validation import FeedForwardValidator
 
 @dataclass(frozen=True)
 class SoftMoEStackBuilder:
-    """Bind a slot scorer to a direct feed-forward stack or an existing expert body."""
-
     VALIDATOR = FeedForwardValidator
 
     soft_moe_config: SoftMixtureOfExpertsConfig | None
@@ -54,7 +50,6 @@ class SoftMoEStackBuilder:
     def __bind_expert_body(
         stack_config: MixtureOfExpertsModelConfig, template: SoftMixtureOfExpertsConfig
     ) -> MixtureOfExpertsModelConfig:
-        """Keep the original experts independent of the slot scorer."""
         model = deepcopy(stack_config)
         stack = model.stack_config
         if stack is None or stack.layer_config is None:

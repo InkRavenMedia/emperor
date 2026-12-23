@@ -1,5 +1,3 @@
-"""Exclude padding tokens from Mixer inputs and outputs."""
-
 from typing import TYPE_CHECKING
 
 import torch

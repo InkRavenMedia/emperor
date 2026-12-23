@@ -9,7 +9,7 @@ class VOCSegmentation(SpatialDataModule[Segmentation]):
     default_height: int = 256
     num_channels: int = 3
     flattened_input_dim: int = default_width * default_height * num_channels
-    num_classes: int = 21  # 20 object classes + background
+    num_classes: int = 21
 
     labels = VOC_LABELS
 

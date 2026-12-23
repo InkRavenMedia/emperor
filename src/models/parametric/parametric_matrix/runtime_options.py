@@ -71,8 +71,6 @@ class ParametricRouterOptions:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _ParametricMatrixConfigBuilderImplementation:
-    """Bind the legacy builder arguments under their original Python error name."""
-
     batch_size: int = config.BATCH_SIZE
     learning_rate: float = config.LEARNING_RATE
     input_dim: int = config.INPUT_DIM

@@ -23,8 +23,6 @@ _Rows = TypeVar("_Rows")
 
 
 class IndexRows(Protocol[_Rows]):
-    """The rank of a routing index tensor determines the nesting returned by tolist."""
-
     tolist: Callable[[], _Rows]
 
 
@@ -53,8 +51,6 @@ class CollectedRoutes:
 
 @dataclass
 class NeuronClusterForwardContext:
-    """Own transient collaboration state for one cluster forward."""
-
     called_neuron_names: set[str] = field(default_factory=set[str])
     processing_loss: Tensor | None = None
     routing_balance: NeuronRoutingBalance | None = None
@@ -73,8 +69,6 @@ class NeuronClusterForwardContext:
 
 
 class RouteStateDelegate:
-    """Manage forward-local routing state without owning model tensors."""
-
     def __init__(
         self,
         owner: NeuronCluster,

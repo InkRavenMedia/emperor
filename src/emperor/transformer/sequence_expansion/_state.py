@@ -11,8 +11,6 @@ from emperor.transformer.sequence_expansion._layout import ExpandedTokenLayout
 
 @dataclass(frozen=True)
 class SequenceExpansionRecord:
-    """One event, with per-sample locations after reusing padding positions."""
-
     input_padding_mask: Tensor
     selected_counts: Tensor
     count_logits: Tensor
@@ -21,12 +19,10 @@ class SequenceExpansionRecord:
 
     @property
     def generated_mask(self) -> Tensor:
-        """Valid generated positions; ignore other positions in prediction losses."""
         return self.position_ids >= 0
 
     @property
     def token_indices(self) -> Tensor:
-        """Physical positions of new tokens; -1 denotes an unused event slot."""
         input_counts = (~self.input_padding_mask).sum(1)
         offsets = torch.arange(self.position_ids.size(1), device=input_counts.device)
         indices = input_counts.unsqueeze(1) + offsets.unsqueeze(0)
@@ -38,7 +34,6 @@ class SequenceExpansionRecord:
         return int(output_counts.max().item())
 
     def gather_generated(self, hidden: Tensor) -> Tensor:
-        """Gather this event's tokens from its output or a later expanded state."""
         indices = self.token_indices.clamp_min(0).unsqueeze(-1)
         generated = hidden.gather(1, indices.expand(-1, -1, hidden.size(2)))
         return generated.masked_fill(~self.generated_mask.unsqueeze(-1), 0)
@@ -46,8 +41,6 @@ class SequenceExpansionRecord:
 
 @dataclass(frozen=True)
 class SequenceExpansionResult:
-    """One model call's tokens, padding, event metadata, and predictor loss."""
-
     hidden: Tensor
     key_padding_mask: Tensor
     expansion: SequenceExpansionRecord
@@ -56,8 +49,6 @@ class SequenceExpansionResult:
 
 @dataclass
 class SequenceExpansionState(LayerState, ABC):
-    """Own expansion bookkeeping and its transitions through recurrent execution."""
-
     sequence_expansions: tuple["SequenceExpansionRecord", ...] = field(
         default=(), kw_only=True
     )
@@ -68,27 +59,24 @@ class SequenceExpansionState(LayerState, ABC):
     @property
     @abstractmethod
     def expansion_padding_mask(self) -> Tensor | None:
-        """Padding for the sequence owned by this state."""
+        pass
 
     @expansion_padding_mask.setter
     @abstractmethod
     def expansion_padding_mask(self, value: Tensor | None) -> None:
-        """Replace the padding associated with the new token layout."""
+        pass
 
     @property
     def expansion_context(self) -> dict[str, tuple[SequenceExpansionRecord, ...]]:
-        """Only provide expansion records to a block when tokens were generated."""
         if self.sequence_expansions:
             return {"sequence_expansions": self.sequence_expansions}
         return {}
 
     @property
     def expansion_position_offset(self) -> Tensor | None:
-        """Full-sequence offsets for selected tokens; None uses valid input lengths."""
         return self._expansion_position_offset
 
     def apply_expansion(self, result: SequenceExpansionResult) -> None:
-        """Adopt expanded tokens and context; the owning layer accumulates the loss."""
         if self._expansion_position_offset is not None:
             self._expansion_position_offset = (
                 self._expansion_position_offset + result.expansion.selected_counts
@@ -99,12 +87,6 @@ class SequenceExpansionState(LayerState, ABC):
         self.sequence_expansions = (*self.sequence_expansions, result.expansion)
 
     def gather_input_tokens(self, hidden: Tensor) -> Tensor:
-        """Restore original token positions for tasks whose labels cover the input.
-
-        Expansion preserves the order of valid input tokens and appends new tokens.
-        Original padding positions receive zero vectors; generated positions remain
-        available in the full state for callers supplying their own supervision.
-        """
         if not self.sequence_expansions:
             return hidden
         original_padding = self.sequence_expansions[0].input_padding_mask
@@ -258,4 +240,4 @@ class SequenceExpansionState(LayerState, ABC):
         return tuple(rebased_records)
 
     def resize_expansion_masks(self, sequence_length: int) -> None:
-        """Encoder states have no pairwise masks to resize during expansion."""
+        pass

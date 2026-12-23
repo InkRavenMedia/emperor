@@ -15,8 +15,6 @@ _ConfigT = TypeVar("_ConfigT", bound=ConfigBase)
 
 
 class Module(LightningModule):
-    """The base class of models."""
-
     def __init__(
         self, plot_train_per_epoch=2, plot_valid_per_epoch=1, plotProgress=True
     ):
@@ -33,11 +31,9 @@ class Module(LightningModule):
         assert hasattr(self, "net"), "Neural network is defined"
         return self.net(X)
 
-    # As in torch.nn.Module, concrete modules declare their own forward signatures.
     forward: Callable[..., object] = __forward_net
 
     def plot(self, key, value, train):
-        """Plot a point in animation."""
         if not isinstance(train, bool):
             raise TypeError(f"train must be bool, got {type(train).__name__}")
         if self.plotProgress:
@@ -175,8 +171,6 @@ class Module(LightningModule):
     ) -> Parameter:
         from emperor.nn._parameters import ParameterBank
 
-        # TODO: Ensure you have the option to initialize the biases with
-        # as a zero zensor.
         resolved_initializer = (
             initializer if initializer is not None else self._initialize_parameters
         )

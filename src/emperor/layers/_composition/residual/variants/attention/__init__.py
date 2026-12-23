@@ -1,5 +1,3 @@
-"""Attention residual connection and forward-local state."""
-
 from emperor.layers._composition.residual.variants.attention.core import (
     AttentionResidual,
 )

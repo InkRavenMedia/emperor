@@ -66,7 +66,6 @@ class HierarchicalByteDecoder(Module):
     def validate_prefixes(
         self, byte_prefix_ids: Tensor, byte_lengths: Tensor, attention_mask: Tensor
     ) -> None:
-        """Check the target byte groups without requiring backbone outputs."""
         _, lengths, valid = self.VALIDATOR.validate_prefixes(
             self.cfg,
             byte_prefix_ids,

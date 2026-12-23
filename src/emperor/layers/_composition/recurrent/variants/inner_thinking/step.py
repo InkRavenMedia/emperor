@@ -118,7 +118,6 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     def __select_prefix(
         self, recurrent_state: StandardRecurrentState, prefix: LayerState
     ) -> LayerState:
-        # Top-k selection itself must only see the prefix of the output token.
         prefix_length = prefix.hidden.size(-2)
         prior = replace(
             recurrent_state, hidden=recurrent_state.hidden[..., :prefix_length, :]
@@ -219,7 +218,5 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
     def __weight_generated_tokens(
         self, output_state: LayerState, step_weight: Tensor
     ) -> LayerState:
-        # Newly generated tokens receive only the thinking-step weight; their
-        # owner merges them into the full sequence, reusing its padding slots.
         generated_hidden = output_state.hidden * step_weight * self.thinking_step_scale
         return replace(output_state, hidden=generated_hidden)

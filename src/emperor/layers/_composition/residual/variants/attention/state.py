@@ -11,8 +11,6 @@ from emperor.layers._composition.residual.validation import AttentionResidualVal
 
 @dataclass(slots=True)
 class AttentionResidualState(ResidualState):
-    """Forward-local sources mixed once per physical residual-depth execution."""
-
     VALIDATOR: ClassVar[type[AttentionResidualValidator]] = AttentionResidualValidator
 
     initial_source: Tensor
@@ -43,13 +41,11 @@ class AttentionResidualState(ResidualState):
 
     @property
     def next_source_padding(self) -> Tensor | None:
-        """Padding for the next depth read, including its current output."""
         return getattr(self, "_next_source_padding", None)
 
     @next_source_padding.setter
     def next_source_padding(self, padding: Tensor | None) -> None:
         if padding is not None:
-            # Include the initial source and the block receiving the next output.
             depth = len(self._completed_blocks) + 2
             self.VALIDATOR.validate_source_padding(padding, self.initial_source, depth)
         self._next_source_padding = padding

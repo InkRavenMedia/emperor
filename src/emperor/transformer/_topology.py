@@ -1,5 +1,3 @@
-"""Follow the configured stack transitions, stopping at each Transformer layer."""
-
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
@@ -41,8 +39,6 @@ _StackLayers = tuple[TransformerLayerConfig, ...]
 
 @dataclass(frozen=True)
 class TransformerStackView:
-    """Follow transition paths up to the Transformer layer, excluding expert bodies."""
-
     stack: object
     path: str = ""
 
@@ -121,7 +117,6 @@ class TransformerLayout:
 
     @staticmethod
     def __required_context_axis(axes: set[bool | None]) -> bool | None:
-        """Only mixed explicit and deferred layouts constrain a recurrent context."""
         if True in axes and False in axes:
             raise ValueError(
                 "Connected Transformer attention layers must agree on batch_first_flag."
@@ -160,7 +155,6 @@ class TransformerTopologyValidator(ValidatorBase):
         encoder: _StackLayers, decoder: _StackLayers
     ) -> TransformerLayout:
         cross_attention = TransformerLayout.cross_attention_enabled(decoder)
-        # A generic stack may define its own use for the supplied masks.
         ignores_cross_masks = not cross_attention and any(
             isinstance(layer, TransformerDecoderLayerConfig) for layer in decoder
         )
@@ -191,7 +185,6 @@ class TransformerTopologyValidator(ValidatorBase):
 
     @staticmethod
     def validate_attention_geometry(attention: MultiHeadAttentionConfig) -> None:
-        """Ask the selected attention owner before allocating earlier layers."""
         validator = cast("_AttentionOwner", attention.registry_owner()).VALIDATOR
         validator.validate_head_divisibility(attention)
         if isinstance(attention, SelfAttentionConfig):

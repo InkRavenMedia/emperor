@@ -1,5 +1,3 @@
-"""Sample-level mixing for image-only source and local-class prediction."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -63,7 +61,6 @@ class _MixedImages(Dataset[_MixedSample | _MixedBatch]):
         if isinstance(indices, int):
             return self._images[indices]
         if not indices:
-            # A global tail can give this rank zero samples.
             return (
                 torch.empty(0, 3, 32, 32),
                 torch.empty(0, dtype=torch.long),
@@ -101,8 +98,6 @@ class _MixedImages(Dataset[_MixedSample | _MixedBatch]):
 
 
 class MixedImageClassification(JointImageClassificationWithSVHN):
-    """Five shared source scores followed by 100 shared local-class scores."""
-
     _checkpoint_fields = JointImageClassificationWithSVHN._checkpoint_fields | {
         "source_names"
     }
@@ -170,7 +165,6 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
 
     @staticmethod
     def preprocess_image(image: Image.Image | Tensor) -> Tensor:
-        """Convert a raw image to 3×32×32 using the same fixed scale for all sources."""
         if isinstance(image, Image.Image):
             image = image.convert("RGB")
             if image.size == (28, 28):
@@ -191,8 +185,6 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
 
 
 class MixedImageClassificationExtended(MixedImageClassification):
-    """Seven labeled image sources with the original five source IDs preserved."""
-
     sources = {
         **MixedImageClassification.sources,
         "image-net32": ImageNet32,
@@ -203,8 +195,6 @@ class MixedImageClassificationExtended(MixedImageClassification):
 
 
 class MixedImagePretrainingExtended(MixedImageClassificationExtended):
-    """The extended image mix with STL-10's official unlabeled split."""
-
     sources = {**MixedImageClassificationExtended.sources, "stl10": STL10Unlabeled}
     test_sources = ()
     _checkpoint_fields = MixedImageClassificationExtended._checkpoint_fields | {
@@ -226,7 +216,6 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
 
     @staticmethod
     def class_targets(source_ids: Tensor, local_class_ids: Tensor) -> Tensor:
-        """Map native dense source IDs to disjoint class ranges, with -1 for STL-10."""
         if (
             source_ids.ndim != 1
             or source_ids.shape != local_class_ids.shape
@@ -262,7 +251,6 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
         self, splits: Mapping[str, ImageSplit], *, train: bool
     ) -> _MixedImages:
         if train and self.labeled_only:
-            # Keep the native validation splits and canonical dense source IDs.
             splits = {name: rows for name, rows in splits.items() if name != "stl10"}
         return super()._batches(splits, train=train)
 

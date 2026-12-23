@@ -1,7 +1,5 @@
 from typing import Annotated
 
-# The Workbench inspects this module namespace to discover concrete configuration
-# choices, so these imports are intentional metadata exports.
 # ruff: noqa: F401
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveParameterGroupingScopeOptions,
@@ -99,7 +97,6 @@ from models._image_head_defaults import (
     declare_reconstruction_head_defaults,
 )
 
-# Package-local defaults keep each model package independently loadable.
 _trainer = Section(("Trainer",))
 TRAINER_ACCELERATOR: Annotated[str, _trainer] = "cpu"
 TRAINER_DEVICES: Annotated[int, _trainer] = 1
@@ -132,9 +129,7 @@ SEED: Annotated[int | None, _run] = None
 _callback = Section(("Callback",))
 CALLBACK_EARLY_STOPPING_PATIENCE: Annotated[int, _callback] = 10
 CALLBACK_EARLY_STOPPING_METRIC: Annotated[str, _callback] = "validation/accuracy"
-CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = (
-    None  # Optional min/max direction for the monitored metric.
-)
+CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = None
 CALLBACK_EARLY_STOPPING_MIN_DELTA: Annotated[float, _callback] = 0.0
 CALLBACK_EARLY_STOPPING_STRICT: Annotated[bool, _callback] = True
 CALLBACK_EARLY_STOPPING_CHECK_FINITE: Annotated[bool, _callback] = True
@@ -154,7 +149,6 @@ RUNTIME_VALUE_CONSTRAINTS: Annotated[RuntimeValueConstraints, _model] = (
 OUTPUT_DIM: Annotated[int, _model] = 10
 
 _layer_stack = Section(("Layer Stack Options",))
-# - hidden_dim comes from the global HIDDEN_DIM field above.
 LAYER_NORM_POSITION: Annotated[LayerNormPositionOptions, _layer_stack] = (
     LayerNormPositionOptions.BEFORE
 )
@@ -239,24 +233,17 @@ ADAPTIVE_GENERATOR_STACK_BIAS_FLAG: Annotated[bool, _adaptive_generator_stack] =
 )
 
 _residual = Section(("Residual Options",))
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[
@@ -286,12 +273,10 @@ RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 
 
 _gate = Section(("Gate Options",))
-# If `STACK_GATE_FLAG` is False, the gate-specific parameters below are ignored.
 STACK_GATE_FLAG: Annotated[bool, _gate] = False
 GATE_OPTION: Annotated[LayerGateOptions | None, _gate] = LayerGateOptions.MULTIPLIER
 GATE_ACTIVATION: Annotated[ActivationOptions | None, _gate] = ActivationOptions.SIGMOID
 _gate_stack = _gate.child("Gate Stack Options")
-# If False, gate model stack options inherit the layer stack submodule options.
 GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _gate_stack] = False
 GATE_STACK_HIDDEN_DIM: Annotated[int | None, _gate_stack] = None
 GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -316,7 +301,6 @@ GATE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool | None, _gate_stack]
 GATE_STACK_BIAS_FLAG: Annotated[bool | None, _gate_stack] = True
 
 _halting = Section(("Halting Options",))
-# If `STACK_HALTING_FLAG` is False, the halting-specific parameters below are ignored.
 STACK_HALTING_FLAG: Annotated[bool, _halting] = False
 HALTING_OPTION: Annotated[type[HaltingConfig], _halting] = StickBreakingConfig
 HALTING_THRESHOLD: Annotated[float, _halting] = 0.999
@@ -326,7 +310,6 @@ HALTING_HIDDEN_STATE_MODE: Annotated[HaltingHiddenStateModeOptions, _halting] = 
 )
 HALTING_OUTPUT_DIM: Annotated[int, _halting] = 2
 _halting_stack = _halting.child("Halting Stack Options")
-# If False, halting model stack options inherit the layer stack submodule options.
 HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _halting_stack] = False
 HALTING_STACK_HIDDEN_DIM: Annotated[int | None, _halting_stack] = None
 HALTING_STACK_LAYER_NORM_POSITION: Annotated[
@@ -353,7 +336,6 @@ HALTING_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _halting_stack] = None
 
 _memory = Section(("Memory Options",))
-# If `MEMORY_FLAG` is False, the memory-specific parameters below are ignored.
 MEMORY_FLAG: Annotated[bool, _memory] = False
 MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _memory] = (
     GatedResidualDynamicMemoryConfig
@@ -364,7 +346,6 @@ MEMORY_POSITION_OPTION: Annotated[MemoryPositionOptions, _memory] = (
 MEMORY_TEST_TIME_TRAINING_LEARNING_RATE: Annotated[float | None, _memory] = None
 MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[int | None, _memory] = None
 _memory_stack = _memory.child("Memory Stack Options")
-# If False, memory model stack options inherit the layer stack submodule options.
 MEMORY_STACK_INDEPENDENT_FLAG: Annotated[bool, _memory_stack] = False
 MEMORY_STACK_HIDDEN_DIM: Annotated[int | None, _memory_stack] = None
 MEMORY_STACK_LAYER_NORM_POSITION: Annotated[
@@ -389,7 +370,6 @@ MEMORY_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool | None, _memory_st
 MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _memory_stack] = None
 
 _recurrent_layer = Section(("Recurrent Layer Options",))
-# If `RECURRENT_FLAG` is False, the recurrent-specific parameters below are ignored.
 RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 RECURRENT_MAX_STEPS: Annotated[int, _recurrent_layer] = 4
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _recurrent_layer] = 2
@@ -414,7 +394,6 @@ RECURRENT_GATE_ACTIVATION: Annotated[ActivationOptions | None, _recurrent_gate] 
     ActivationOptions.SIGMOID
 )
 _recurrent_gate_stack = _recurrent_gate.child("Recurrent Gate Stack Options")
-# If False, recurrent gate stack options inherit gate/submodule stack options.
 RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _recurrent_gate_stack] = False
 RECURRENT_GATE_STACK_HIDDEN_DIM: Annotated[int | None, _recurrent_gate_stack] = None
 RECURRENT_GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -459,7 +438,6 @@ RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
     HaltingHiddenStateModeOptions, _recurrent_halting
 ] = HALTING_HIDDEN_STATE_MODE
 _recurrent_halting_stack = _recurrent_halting.child("Recurrent Halting Stack Options")
-# If False, recurrent halting stack options inherit halting/submodule stack options.
 RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _recurrent_halting_stack] = (
     False
 )
@@ -551,14 +529,12 @@ EXPERT_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _expert_stack] = 
 EXPERT_BIAS_FLAG: Annotated[bool, _expert_stack] = SUBMODULE_STACK_BIAS_FLAG
 
 _expert_gate = _mixture_of_experts_model.child("Expert Gate Options")
-# If `EXPERT_STACK_GATE_FLAG` is False, the expert gate parameters below are ignored.
 EXPERT_STACK_GATE_FLAG: Annotated[bool, _expert_gate] = False
 EXPERT_GATE_OPTION: Annotated[LayerGateOptions | None, _expert_gate] = GATE_OPTION
 EXPERT_GATE_ACTIVATION: Annotated[ActivationOptions | None, _expert_gate] = (
     GATE_ACTIVATION
 )
 _expert_gate_stack = _expert_gate.child("Expert Gate Stack Options")
-# If False, expert gate stack options inherit the expert stack options.
 EXPERT_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_gate_stack] = False
 EXPERT_GATE_STACK_HIDDEN_DIM: Annotated[int | None, _expert_gate_stack] = None
 EXPERT_GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -593,7 +569,6 @@ EXPERT_GATE_STACK_BIAS_FLAG: Annotated[bool | None, _expert_gate_stack] = (
 )
 
 _expert_halting = _mixture_of_experts_model.child("Expert Halting Options")
-# If `EXPERT_STACK_HALTING_FLAG` is False, the expert halting parameters are ignored.
 EXPERT_STACK_HALTING_FLAG: Annotated[bool, _expert_halting] = False
 EXPERT_HALTING_OPTION: Annotated[type[HaltingConfig], _expert_halting] = (
     StickBreakingConfig
@@ -605,7 +580,6 @@ EXPERT_HALTING_HIDDEN_STATE_MODE: Annotated[
 ] = HALTING_HIDDEN_STATE_MODE
 EXPERT_HALTING_OUTPUT_DIM: Annotated[int, _expert_halting] = HALTING_OUTPUT_DIM
 _expert_halting_stack = _expert_halting.child("Expert Halting Stack Options")
-# If False, expert halting stack options inherit the expert stack options.
 EXPERT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_halting_stack] = False
 EXPERT_HALTING_STACK_HIDDEN_DIM: Annotated[int | None, _expert_halting_stack] = None
 EXPERT_HALTING_STACK_LAYER_NORM_POSITION: Annotated[
@@ -640,7 +614,6 @@ EXPERT_HALTING_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 EXPERT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _expert_halting_stack] = None
 
 _expert_memory = _mixture_of_experts_model.child("Expert Memory Options")
-# If `EXPERT_MEMORY_FLAG` is False, the expert memory parameters are ignored.
 EXPERT_MEMORY_FLAG: Annotated[bool, _expert_memory] = False
 EXPERT_MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _expert_memory] = (
     MEMORY_OPTION
@@ -655,7 +628,6 @@ EXPERT_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[
     int | None, _expert_memory
 ] = MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS
 _expert_memory_stack = _expert_memory.child("Expert Memory Stack Options")
-# If False, expert memory stack options inherit the expert stack options.
 EXPERT_MEMORY_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_memory_stack] = False
 EXPERT_MEMORY_STACK_HIDDEN_DIM: Annotated[int | None, _expert_memory_stack] = None
 EXPERT_MEMORY_STACK_LAYER_NORM_POSITION: Annotated[
@@ -692,7 +664,6 @@ EXPERT_MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _expert_memory_stack] = No
 _expert_recurrent_layer = _mixture_of_experts_model.child(
     "Expert Recurrent Layer Options"
 )
-# If `EXPERT_RECURRENT_FLAG` is False, expert recurrence is disabled.
 EXPERT_RECURRENT_FLAG: Annotated[bool, _expert_recurrent_layer] = False
 EXPERT_RECURRENT_MAX_STEPS: Annotated[int, _expert_recurrent_layer] = (
     RECURRENT_MAX_STEPS
@@ -715,7 +686,6 @@ EXPERT_RECURRENT_GATE_ACTIVATION: Annotated[
 _expert_recurrent_gate_stack = _expert_recurrent_gate.child(
     "Expert Recurrent Gate Stack Options"
 )
-# If False, expert recurrent gate stack options inherit the expert stack options.
 EXPERT_RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _expert_recurrent_gate_stack
 ] = False
@@ -778,7 +748,6 @@ EXPERT_RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
 _expert_recurrent_halting_stack = _expert_recurrent_halting.child(
     "Expert Recurrent Halting Stack Options"
 )
-# If False, expert recurrent halting stack options inherit the expert stack options.
 EXPERT_RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _expert_recurrent_halting_stack
 ] = False
@@ -862,7 +831,6 @@ ROUTER_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _router_stack] = 
 ROUTER_BIAS_FLAG: Annotated[bool, _router_stack] = STACK_BIAS_FLAG
 
 _router_gate = _router.child("Router Gate Options")
-# If `ROUTER_STACK_GATE_FLAG` is False, the router gate parameters are ignored.
 ROUTER_STACK_GATE_FLAG: Annotated[bool, _router_gate] = False
 ROUTER_GATE_OPTION: Annotated[LayerGateOptions | None, _router_gate] = (
     EXPERT_GATE_OPTION
@@ -871,7 +839,6 @@ ROUTER_GATE_ACTIVATION: Annotated[ActivationOptions | None, _router_gate] = (
     EXPERT_GATE_ACTIVATION
 )
 _router_gate_stack = _router_gate.child("Router Gate Stack Options")
-# If False, router gate stack options inherit layer stack submodule options.
 ROUTER_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _router_gate_stack] = False
 ROUTER_GATE_STACK_HIDDEN_DIM: Annotated[int | None, _router_gate_stack] = None
 ROUTER_GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -906,7 +873,6 @@ ROUTER_GATE_STACK_BIAS_FLAG: Annotated[bool | None, _router_gate_stack] = (
 )
 
 _router_halting = _router.child("Router Halting Options")
-# If `ROUTER_STACK_HALTING_FLAG` is False, the router halting parameters are ignored.
 ROUTER_STACK_HALTING_FLAG: Annotated[bool, _router_halting] = False
 ROUTER_HALTING_OPTION: Annotated[type[HaltingConfig], _router_halting] = (
     StickBreakingConfig
@@ -918,7 +884,6 @@ ROUTER_HALTING_HIDDEN_STATE_MODE: Annotated[
 ] = EXPERT_HALTING_HIDDEN_STATE_MODE
 ROUTER_HALTING_OUTPUT_DIM: Annotated[int, _router_halting] = EXPERT_HALTING_OUTPUT_DIM
 _router_halting_stack = _router_halting.child("Router Halting Stack Options")
-# If False, router halting stack options inherit layer stack submodule options.
 ROUTER_HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _router_halting_stack] = False
 ROUTER_HALTING_STACK_HIDDEN_DIM: Annotated[int | None, _router_halting_stack] = None
 ROUTER_HALTING_STACK_LAYER_NORM_POSITION: Annotated[
@@ -953,7 +918,6 @@ ROUTER_HALTING_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 ROUTER_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _router_halting_stack] = None
 
 _router_memory = _router.child("Router Memory Options")
-# If `ROUTER_MEMORY_FLAG` is False, the router memory parameters are ignored.
 ROUTER_MEMORY_FLAG: Annotated[bool, _router_memory] = False
 ROUTER_MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _router_memory] = (
     EXPERT_MEMORY_OPTION
@@ -968,7 +932,6 @@ ROUTER_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[
     int | None, _router_memory
 ] = EXPERT_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS
 _router_memory_stack = _router_memory.child("Router Memory Stack Options")
-# If False, router memory stack options inherit layer stack submodule options.
 ROUTER_MEMORY_STACK_INDEPENDENT_FLAG: Annotated[bool, _router_memory_stack] = False
 ROUTER_MEMORY_STACK_HIDDEN_DIM: Annotated[int | None, _router_memory_stack] = None
 ROUTER_MEMORY_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1003,7 +966,6 @@ ROUTER_MEMORY_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 ROUTER_MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _router_memory_stack] = None
 
 _router_recurrent_layer = _router.child("Router Recurrent Layer Options")
-# If `ROUTER_RECURRENT_FLAG` is False, router recurrence is disabled.
 ROUTER_RECURRENT_FLAG: Annotated[bool, _router_recurrent_layer] = False
 ROUTER_RECURRENT_MAX_STEPS: Annotated[int, _router_recurrent_layer] = (
     EXPERT_RECURRENT_MAX_STEPS
@@ -1026,7 +988,6 @@ ROUTER_RECURRENT_GATE_ACTIVATION: Annotated[
 _router_recurrent_gate_stack = _router_recurrent_gate.child(
     "Router Recurrent Gate Stack Options"
 )
-# If False, router recurrent gate stack options inherit layer stack submodule options.
 ROUTER_RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_recurrent_gate_stack
 ] = False
@@ -1089,7 +1050,6 @@ ROUTER_RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
 _router_recurrent_halting_stack = _router_recurrent_halting.child(
     "Router Recurrent Halting Stack Options"
 )
-# If False, router recurrent halting stack options inherit layer stack submodule options.
 ROUTER_RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_recurrent_halting_stack
 ] = False
@@ -1134,7 +1094,6 @@ ROUTER_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _weight_generator = Section(("Weight Generator Options",))
-# If `WEIGHT_OPTION_FLAG` is False, the expert weight parameters below are ignored.
 WEIGHT_OPTION_FLAG: Annotated[bool, _weight_generator] = False
 WEIGHT_OPTION: Annotated[type[DynamicWeightConfig] | None, _weight_generator] = None
 GENERATOR_DEPTH: Annotated[int, _weight_generator] = 3
@@ -1153,7 +1112,6 @@ WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _weight_generator
 ] = BankExpansionFactorOptions.FACTOR_OF_THREE
 _weight_generator_stack = _weight_generator.child("Weight Generator Stack Options")
-# If False, weight generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 WEIGHT_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[bool, _weight_generator_stack] = (
     False
 )
@@ -1192,7 +1150,6 @@ WEIGHT_GENERATOR_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _weight_generator_stack] = None
 
 _bias_generator = Section(("Bias Generator Options",))
-# If `BIAS_OPTION_FLAG` is False, the expert bias parameters below are ignored.
 BIAS_OPTION_FLAG: Annotated[bool, _bias_generator] = False
 BIAS_OPTION: Annotated[BiasOption | None, _bias_generator] = None
 BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _bias_generator] = None
@@ -1202,7 +1159,6 @@ BIAS_BANK_EXPANSION_FACTOR: Annotated[BankExpansionFactorOptions, _bias_generato
     BankExpansionFactorOptions.FACTOR_OF_TWO
 )
 _bias_generator_stack = _bias_generator.child("Bias Generator Stack Options")
-# If False, bias generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 BIAS_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[bool, _bias_generator_stack] = False
 BIAS_GENERATOR_STACK_HIDDEN_DIM: Annotated[int | None, _bias_generator_stack] = None
 BIAS_GENERATOR_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1237,8 +1193,6 @@ BIAS_GENERATOR_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 BIAS_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _bias_generator_stack] = None
 
 _diagonal_generator = Section(("Diagonal Generator Options",))
-# If `DIAGONAL_OPTION_FLAG` is False, the expert diagonal parameters below are
-# ignored.
 DIAGONAL_OPTION_FLAG: Annotated[bool, _diagonal_generator] = False
 DIAGONAL_OPTION: Annotated[type[DynamicDiagonalConfig] | None, _diagonal_generator] = (
     None
@@ -1249,7 +1203,6 @@ DIAGONAL_OUTPUT_ACTIVATION: Annotated[ActivationOptions, _diagonal_generator] = 
 _diagonal_generator_stack = _diagonal_generator.child(
     "Diagonal Generator Stack Options"
 )
-# If False, diagonal generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 DIAGONAL_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _diagonal_generator_stack
 ] = False
@@ -1294,7 +1247,6 @@ DIAGONAL_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _mask = Section(("Mask Options",))
-# If `MASK_OPTION_FLAG` is False, the expert mask parameters below are ignored.
 MASK_OPTION_FLAG: Annotated[bool, _mask] = False
 ROW_MASK_OPTION: Annotated[type[AxisMaskConfig] | None, _mask] = None
 MASK_THRESHOLD: Annotated[float, _mask] = 0.5
@@ -1305,7 +1257,6 @@ MASK_DIMENSION_OPTION: Annotated[MaskDimensionOptions, _mask] = (
     MaskDimensionOptions.COLUMN
 )
 _mask_stack = _mask.child("Mask Stack Options")
-# If False, mask generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 MASK_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[bool, _mask_stack] = False
 MASK_GENERATOR_STACK_HIDDEN_DIM: Annotated[int | None, _mask_stack] = None
 MASK_GENERATOR_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1334,7 +1285,6 @@ MASK_GENERATOR_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 MASK_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _mask_stack] = None
 
 _input_boundary_model = Section(("Input Boundary Model Options",))
-# Input boundary dynamic weight options.
 INPUT_LAYER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _input_boundary_model
 ] = None
@@ -1363,7 +1313,6 @@ INPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
 INPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _input_boundary_model
 ] = WEIGHT_BANK_EXPANSION_FACTOR
-# Input boundary dynamic bias options.
 INPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _input_boundary_model] = None
 INPUT_LAYER_BIAS_DECAY_OPTION: Annotated[
     type[DecayConfig] | None, _input_boundary_model
@@ -1375,14 +1324,12 @@ INPUT_LAYER_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _input_boundary_model] = (
 INPUT_LAYER_BIAS_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _input_boundary_model
 ] = BIAS_BANK_EXPANSION_FACTOR
-# Input boundary dynamic diagonal options.
 INPUT_LAYER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _input_boundary_model
 ] = None
 INPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
     ActivationOptions, _input_boundary_model
 ] = ActivationOptions.DISABLED
-# Input boundary dynamic mask options.
 INPUT_LAYER_ROW_MASK_OPTION: Annotated[
     type[AxisMaskConfig] | None, _input_boundary_model
 ] = None
@@ -1399,7 +1346,6 @@ INPUT_LAYER_MASK_DIMENSION_OPTION: Annotated[
 ] = MASK_DIMENSION_OPTION
 
 _output_boundary_model = Section(("Output Boundary Model Options",))
-# Output boundary dynamic weight options.
 OUTPUT_LAYER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _output_boundary_model
 ] = None
@@ -1428,7 +1374,6 @@ OUTPUT_LAYER_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
 OUTPUT_LAYER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _output_boundary_model
 ] = WEIGHT_BANK_EXPANSION_FACTOR
-# Output boundary dynamic bias options.
 OUTPUT_LAYER_BIAS_OPTION: Annotated[BiasOption | None, _output_boundary_model] = None
 OUTPUT_LAYER_BIAS_DECAY_OPTION: Annotated[
     type[DecayConfig] | None, _output_boundary_model
@@ -1440,14 +1385,12 @@ OUTPUT_LAYER_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _output_boundary_model] =
 OUTPUT_LAYER_BIAS_BANK_EXPANSION_FACTOR: Annotated[
     BankExpansionFactorOptions, _output_boundary_model
 ] = BIAS_BANK_EXPANSION_FACTOR
-# Output boundary dynamic diagonal options.
 OUTPUT_LAYER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _output_boundary_model
 ] = None
 OUTPUT_LAYER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
     ActivationOptions, _output_boundary_model
 ] = ActivationOptions.DISABLED
-# Output boundary dynamic mask options.
 OUTPUT_LAYER_ROW_MASK_OPTION: Annotated[
     type[AxisMaskConfig] | None, _output_boundary_model
 ] = None
@@ -1463,11 +1406,7 @@ OUTPUT_LAYER_MASK_DIMENSION_OPTION: Annotated[
     MaskDimensionOptions, _output_boundary_model
 ] = MASK_DIMENSION_OPTION
 
-#########################################################################
-# Sampler Model Options
-## Router Options
 _router_weight_generator = _router.child("Router Weight Generator Options")
-# If `ROUTER_WEIGHT_OPTION_FLAG` is False, router weight parameters are ignored.
 ROUTER_WEIGHT_OPTION_FLAG: Annotated[bool, _router_weight_generator] = False
 ROUTER_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _router_weight_generator
@@ -1498,7 +1437,6 @@ ROUTER_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
 _router_weight_generator_stack = _router_weight_generator.child(
     "Router Weight Generator Stack Options"
 )
-# If False, router weight generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 ROUTER_WEIGHT_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_weight_generator_stack
 ] = False
@@ -1543,7 +1481,6 @@ ROUTER_WEIGHT_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _router_bias_generator = _router.child("Router Bias Generator Options")
-# If `ROUTER_BIAS_OPTION_FLAG` is False, router bias parameters are ignored.
 ROUTER_BIAS_OPTION_FLAG: Annotated[bool, _router_bias_generator] = False
 ROUTER_BIAS_OPTION: Annotated[BiasOption | None, _router_bias_generator] = None
 ROUTER_BIAS_DECAY_OPTION: Annotated[
@@ -1559,7 +1496,6 @@ ROUTER_BIAS_BANK_EXPANSION_FACTOR: Annotated[
 _router_bias_generator_stack = _router_bias_generator.child(
     "Router Bias Generator Stack Options"
 )
-# If False, router bias generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 ROUTER_BIAS_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_bias_generator_stack
 ] = False
@@ -1604,7 +1540,6 @@ ROUTER_BIAS_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _router_diagonal_generator = _router.child("Router Diagonal Generator Options")
-# If `ROUTER_DIAGONAL_OPTION_FLAG` is False, router diagonal parameters are ignored.
 ROUTER_DIAGONAL_OPTION_FLAG: Annotated[bool, _router_diagonal_generator] = False
 ROUTER_DIAGONAL_OPTION: Annotated[
     type[DynamicDiagonalConfig] | None, _router_diagonal_generator
@@ -1615,7 +1550,6 @@ ROUTER_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
 _router_diagonal_generator_stack = _router_diagonal_generator.child(
     "Router Diagonal Generator Stack Options"
 )
-# If False, router diagonal generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 ROUTER_DIAGONAL_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _router_diagonal_generator_stack
 ] = False
@@ -1660,7 +1594,6 @@ ROUTER_DIAGONAL_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _router_mask = _router.child("Router Mask Options")
-# If `ROUTER_MASK_OPTION_FLAG` is False, router mask parameters are ignored.
 ROUTER_MASK_OPTION_FLAG: Annotated[bool, _router_mask] = False
 ROUTER_ROW_MASK_OPTION: Annotated[type[AxisMaskConfig] | None, _router_mask] = None
 ROUTER_MASK_THRESHOLD: Annotated[float, _router_mask] = MASK_THRESHOLD
@@ -1671,7 +1604,6 @@ ROUTER_MASK_DIMENSION_OPTION: Annotated[MaskDimensionOptions, _router_mask] = (
     MASK_DIMENSION_OPTION
 )
 _router_mask_stack = _router_mask.child("Router Mask Stack Options")
-# If False, router mask generator stack options inherit ADAPTIVE_GENERATOR_STACK_*.
 ROUTER_MASK_GENERATOR_STACK_INDEPENDENT_FLAG: Annotated[bool, _router_mask_stack] = (
     False
 )
@@ -1711,7 +1643,6 @@ ROUTER_MASK_GENERATOR_STACK_BIAS_FLAG: Annotated[bool | None, _router_mask_stack
 
 
 _main_adaptive_parameter_grouping = Section(("Main Adaptive Parameter Grouping",))
-# Choose group_count or chunk_size; internal padding never changes real row counts.
 GROUPING_SCOPE: Annotated[
     AdaptiveParameterGroupingScopeOptions | None, _main_adaptive_parameter_grouping
 ] = None
@@ -1741,7 +1672,6 @@ GROUPING_RMS_NORM_EPSILON: Annotated[
 
 
 _router_adaptive_parameter_grouping = Section(("Router Adaptive Parameter Grouping",))
-# Choose group_count or chunk_size; internal padding never changes real row counts.
 ROUTER_GROUPING_SCOPE: Annotated[
     AdaptiveParameterGroupingScopeOptions | None, _router_adaptive_parameter_grouping
 ] = None
@@ -1773,7 +1703,6 @@ ROUTER_GROUPING_RMS_NORM_EPSILON: Annotated[
 _input_layer_adaptive_parameter_grouping = Section(
     ("Input Layer Adaptive Parameter Grouping",)
 )
-# Choose group_count or chunk_size; internal padding never changes real row counts.
 INPUT_LAYER_GROUPING_SCOPE: Annotated[
     AdaptiveParameterGroupingScopeOptions | None,
     _input_layer_adaptive_parameter_grouping,
@@ -1810,7 +1739,6 @@ INPUT_LAYER_GROUPING_RMS_NORM_EPSILON: Annotated[
 _output_layer_adaptive_parameter_grouping = Section(
     ("Output Layer Adaptive Parameter Grouping",)
 )
-# Choose group_count or chunk_size; internal padding never changes real row counts.
 OUTPUT_LAYER_GROUPING_SCOPE: Annotated[
     AdaptiveParameterGroupingScopeOptions | None,
     _output_layer_adaptive_parameter_grouping,
@@ -1844,9 +1772,7 @@ OUTPUT_LAYER_GROUPING_RMS_NORM_EPSILON: Annotated[
 ] = None
 
 
-# ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
-# ==============================================================================
 WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
@@ -2064,9 +1990,7 @@ BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 
-# ==============================================================================
 _router_adaptive_generation = Section(("Router Adaptive Generation",))
-# ==============================================================================
 ROUTER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _router_adaptive_generation
 ] = None
@@ -2288,9 +2212,7 @@ ROUTER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 
-# ==============================================================================
 _input_layer_adaptive_generation = Section(("Input Layer Adaptive Generation",))
-# ==============================================================================
 INPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _input_layer_adaptive_generation
 ] = None
@@ -2512,9 +2434,7 @@ INPUT_LAYER_BIAS_MIXTURE_ROUTER_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 
-# ==============================================================================
 _output_layer_adaptive_generation = Section(("Output Layer Adaptive Generation",))
-# ==============================================================================
 OUTPUT_LAYER_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _output_layer_adaptive_generation
 ] = None

@@ -1,5 +1,3 @@
-"""Coordinate a compression round trip without owning the wrapped block."""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -39,8 +37,6 @@ if TYPE_CHECKING:
 
 
 class Compression(Module, ABC):
-    """Call the wrapped model in a shorter space and restore the caller's state."""
-
     VALIDATOR = CompressionValidator
 
     def __init__(
@@ -69,7 +65,6 @@ class Compression(Module, ABC):
         self.__grouped_inputs: tuple[ConfigBase, ...] | None = None
 
     def _prepare_generator(self) -> ConfigBase | None:
-        """Bind the suffix width before either direction allocates parameters."""
         assert self.cfg.sequence_length is not None
         self.__suffix_length = self.cfg.sequence_length - self.max_slots
         if self.__suffix_length == 0:
@@ -108,13 +103,13 @@ class Compression(Module, ABC):
     def _compress(
         self, hidden: Tensor, state_type: type[LayerState]
     ) -> tuple[Tensor, Tensor | None, object]:
-        """Return the compressed tensor, optional loss and call-local routing context."""
+        pass
 
     @abstractmethod
     def _decompress(
         self, hidden: Tensor, context: object, state_type: type[LayerState]
     ) -> tuple[Tensor, Tensor | None]:
-        """Restore the compressed axis after running the block."""
+        pass
 
     def configure_block(
         self, config: ConfigBase, *, include_row_groups: bool = False
@@ -126,8 +121,6 @@ class Compression(Module, ABC):
 
         resolved = deepcopy(config)
         if not include_row_groups:
-            # One compressor can serve several transitions, including both
-            # clocks of a hierarchical recurrent model.
             direct = self.VALIDATOR.direct_groupings(resolved)
             self.__grouped_inputs = (self.__grouped_inputs or ()) + direct
             if self.axis is CompressionAxisOptions.FEATURE:
@@ -148,7 +141,6 @@ class Compression(Module, ABC):
     ) -> None:
         direct = self.__grouped_inputs
         if direct is None:
-            # A public compressor can also wrap a previously built model.
             direct = self.VALIDATOR.direct_groupings(getattr(block, "cfg", None))
         if direct:
             AdaptiveGroupingTraversal(
@@ -165,8 +157,6 @@ class Compression(Module, ABC):
         if self.axis is CompressionAxisOptions.FEATURE:
             return self.__process_features(block, state)
 
-        # A Layer passes its model-processing method. Stacks and transitions
-        # pass their registered child module directly.
         owner = (
             block if isinstance(block, nn.Module) else getattr(block, "__self__", None)
         )
@@ -209,8 +199,6 @@ class Compression(Module, ABC):
         batch_first: bool,
         implicit_causal: bool,
     ) -> None:
-        # Check the caller layout before SoftSlot can consume masks, create
-        # prefixes or gather padding buckets around an inner fixed-length map.
         length = self.__fixed_length
         error = self.VALIDATOR.fixed_sequence_error(state, batch_first, implicit_causal)
         if error is not None and (
@@ -231,8 +219,6 @@ class Compression(Module, ABC):
         if state.hidden.numel() == 0:
             return state
         slots, compression_loss, context = self._compress(state.hidden, type(state))
-        # FEATURE preserves each row. Shallow copies retain a sampler's
-        # skip_mask, including one attached dynamically to a LayerState.
         inner = copy(state)
         inner.hidden = slots
         inner.loss = inner.residual_state = inner.halting_state = None
@@ -321,7 +307,6 @@ class Compression(Module, ABC):
         valid_tokens: Tensor,
         sequence_first: bool,
     ) -> tuple[Tensor, Tensor | None]:
-        # A single block call per valid length keeps padding out of both models.
         loss = state.loss
         sequence_lengths = valid_tokens.sum(-1)
         output = tokens.masked_fill(~valid_tokens[..., None], 0)
@@ -442,7 +427,6 @@ class Compression(Module, ABC):
                 "Recurrent compression requires shared cross-attention source restrictions across target positions."
             )
         if shared_mask.ndim == 3 and shared_mask.size(0) != 1:
-            # Multi-head masks pack batch and head into one axis.
             per_head = shared_mask.reshape(batch_size, -1, 1, shared_mask.size(-1))
             shared_mask = per_head.index_select(0, batch_indices).flatten(0, 1)
         return shared_mask.expand(

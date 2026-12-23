@@ -48,7 +48,6 @@ class RouterConfig(ConfigBase):
         return RouterModel
 
     def model_dimension_overrides(self, input_dim: int | None = None) -> ConfigBase:
-        """Resolve the same effective network dimensions for preflight and build."""
         from emperor.layers import LayerStackConfig
 
         output_dim = self.output_dim
@@ -164,13 +163,10 @@ class SamplerConfig(ConfigBase):
         )
 
     def validate_for_router_input_dim(self, input_dim: int | None = None) -> None:
-        """Validate this config for an optional effective router input dimension."""
-
         sampler_owner = self._registry_owner()
         sampler_owner.VALIDATOR.validate_config(self, router_input_dim=input_dim)
 
     def required_logit_width(self) -> int:
-        """Return the expert-logit width, including configured noise scales."""
         return self.num_experts * (2 if self.noisy_topk_flag else 1)
 
     def __override_router_config(

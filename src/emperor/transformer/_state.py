@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class TransformerEncoderLayerState(SequenceExpansionState, AttentionLayerState):
-    """Encoder state with forward-local records of optional expansion events."""
-
     sequence_expansions: tuple["SequenceExpansionRecord", ...] = ()
 
     @property
@@ -34,8 +32,6 @@ class TransformerEncoderLayerState(SequenceExpansionState, AttentionLayerState):
 
 @dataclass
 class TransformerDecoderLayerState(SequenceExpansionState):
-    """Context preserved while decoder blocks pass through Emperor controllers."""
-
     hidden: Tensor
     loss: Tensor | None = None
     halting_state: "HaltingStateBase | None" = None
@@ -62,14 +58,10 @@ class TransformerDecoderLayerState(SequenceExpansionState):
     def select_recurrent_tokens(self, selected: "LayerState") -> Self:
         selected = super().select_recurrent_tokens(selected)
         if self.sequence_expansions:
-            # Sampling pads shorter selections with duplicate indices. Regenerate
-            # the validated causal mask; sampled padding remains excluded by keys.
             selected.resize_expansion_masks(selected.hidden.size(1))
         return selected
 
     def resize_expansion_masks(self, sequence_length: int) -> None:
-        # Explicit target masks are validated as standard causal masks; cross
-        # masks must have the same source restrictions for every target query.
         target_mask = self.target_attention_mask
         if target_mask is not None:
             blocked = torch.ones(
@@ -87,8 +79,6 @@ class TransformerDecoderLayerState(SequenceExpansionState):
             previous_length = target_mask.size(-1)
             common_length = min(sequence_length, previous_length)
             prefix = target_mask[..., :common_length, :common_length]
-            # Selected-token masks may contain duplicate padded indices. Keep
-            # their gradient connections only where they match causal order.
             expanded_prefix = expanded[..., :common_length, :common_length]
             expanded[..., :common_length, :common_length] = torch.where(
                 prefix == expanded_prefix, prefix, expanded_prefix

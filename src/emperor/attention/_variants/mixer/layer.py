@@ -1,5 +1,3 @@
-"""Coordinate Mixer masking, source memory, and token-axis mixing."""
-
 from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
@@ -17,8 +15,6 @@ if TYPE_CHECKING:
 
 
 class MixerAttention(Module):
-    """Apply one shared configured model across every token-axis vector."""
-
     VALIDATOR = MixerAttentionValidator
 
     def __init__(
@@ -55,7 +51,6 @@ class MixerAttention(Module):
         key_padding_mask: Tensor | None,
         attention_mask: Tensor | None,
     ) -> None:
-        """Check mixer mask constraints without running the token mixer."""
         self.VALIDATOR.validate_forward_inputs(
             self, query, source, source, key_padding_mask, attention_mask, None, None
         )

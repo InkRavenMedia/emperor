@@ -1,5 +1,3 @@
-"""Lifecycle for adapters with two text fields and one shared word vocabulary."""
-
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from typing import Generic, TypeVar
@@ -19,8 +17,6 @@ TextItem = tuple[torch.Tensor, ...]
 
 
 class PairedTextAdapter(DataModule, Generic[_Row], ABC):
-    """Validation can run independently. The first fit always owns its schema."""
-
     _validation_split = "validation"
     _specials: tuple[str, ...] = ("<unk>", "<pad>")
     _max_tokens: int | None = None
@@ -76,13 +72,13 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
     @staticmethod
     @abstractmethod
     def _texts(row: _Row) -> tuple[str, str]:
-        """Select the two source fields in encoding order."""
+        pass
 
     @abstractmethod
     def _build_dataset(
         self, rows: Sequence[_Row], vocab: Vocabulary
     ) -> Dataset[TextItem]:
-        """Bind a split to its shared vocabulary and task-specific labels."""
+        pass
 
     def get_dataloader(self, train: bool) -> DataLoader[TextItem]:
         return self.standard_loader(
@@ -97,8 +93,6 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
 
 
 class SentencePairDataset(Dataset[TextItem], Generic[_Row]):
-    """Encode two sentences of equal maximum length and their scalar target."""
-
     def __init__(
         self,
         rows: Sequence[_Row],

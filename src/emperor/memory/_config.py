@@ -37,7 +37,6 @@ class DynamicMemoryConfig(ConfigBase):
     )
 
     def source_memory_length(self, sequence_length: int) -> int:
-        """Generate one memory token for each source token."""
         return sequence_length
 
     def build_source_memory(self, embedding_dim: int) -> "SourceMemoryInterface":

@@ -1,5 +1,3 @@
-"""Private shared attention validation."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -75,7 +73,6 @@ class MultiHeadAttentionValidator(
     def validate_projection_stack(
         template: object, input_dim: int, output_dim: int
     ) -> None:
-        """Check stack settings with resolved dimensions before allocating any children."""
         from emperor.layers import LayerStack, LayerStackConfig
 
         if isinstance(template, LayerStackConfig):

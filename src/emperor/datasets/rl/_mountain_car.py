@@ -2,14 +2,6 @@ from emperor.datasets.rl._base import GymEnvironment
 
 
 class MountainCar(GymEnvironment):
-    """MountainCar-v0: drive an underpowered car up a steep hill.
-
-    Observation: [position, velocity] — 2 floats
-    Actions:     0 = push left, 1 = no push, 2 = push right
-    Reward:      -1 per step (sparse; +0 on reaching the goal)
-    Episode end: car reaches the flag or 200 steps elapsed
-    """
-
     env_id: str = "MountainCar-v0"
     observation_dim: int = 2
     num_actions: int = 3

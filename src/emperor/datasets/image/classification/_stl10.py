@@ -65,8 +65,6 @@ class _STL10DataModule(SingleSourceClassification):
 
 
 class STL10(_STL10DataModule):
-    """Labeled STL-10 with validation held out of training and an official test split."""
-
     _fit_split = "train"
 
     def _setup_test(self) -> None:
@@ -74,6 +72,4 @@ class STL10(_STL10DataModule):
 
 
 class STL10Unlabeled(_STL10DataModule):
-    """The official STL-10 unlabeled split for masked pixel reconstruction."""
-
     _fit_split = "unlabeled"

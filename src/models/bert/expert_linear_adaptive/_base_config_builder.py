@@ -226,8 +226,6 @@ class BertBackendConfigBuilder(ABC):
             shared_gate_config=self.layer_controller_options.shared_gate_config,
             shared_halting_config=halting_config,
             shared_memory_config=shared_memory_config,
-            # The wrapped TransformerEncoderLayer owns its own norm, residual, and
-            # dropout, so the generic Layer pipeline is neutralized to a pass-through.
             layer_config=layer_config,
         )
         recurrent_factory = BertRecurrentConfigFactory(

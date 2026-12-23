@@ -1,5 +1,3 @@
-"""Stack restrictions shared by coefficient and attention query models."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -9,8 +7,6 @@ if TYPE_CHECKING:
 
 
 class ResidualModelValidator:
-    """Check that the stack computes coefficients or queries without external controllers."""
-
     @classmethod
     def validate_stack(
         cls, model_config: LayerStackConfig, *, owner_name: str, model_role: str

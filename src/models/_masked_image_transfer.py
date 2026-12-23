@@ -26,7 +26,6 @@ _FRESH_COUNTERS = {
 
 
 def transfer_pretrained_backbone(checkpoint_path: Path, model: object) -> None:
-    """Copy the matching native image backbone into an independently initialized classifier."""
     classifier = (
         model.encoder
         if isinstance(model, (JointImageClassifier, MixedImageClassifier))
@@ -60,8 +59,6 @@ def transfer_pretrained_backbone(checkpoint_path: Path, model: object) -> None:
             f"Pretrained checkpoint package {source_package!r} does not match target {package_key!r}."
         )
 
-    # Optional monitoring attaches usage buffers during a fit. These observations
-    # are independent of the model's architecture and of the new classifier.
     target = {
         f"encoder.{key}": value
         for key, value in classifier.state_dict().items()
@@ -95,8 +92,6 @@ def transfer_pretrained_backbone(checkpoint_path: Path, model: object) -> None:
                 f"Pretrained backbone tensor storage or dtype mismatch for {key!r}."
             )
 
-    # Validate the complete mapping before writing. Copy existing model tensors
-    # in place so the fresh classifier keeps its parameter identities.
     with torch.no_grad():
         for key, destination in target.items():
             if key.rsplit(".", 1)[-1] not in _FRESH_COUNTERS:

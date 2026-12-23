@@ -1,5 +1,3 @@
-"""Configuration and input contracts shared by independent mixture algorithms."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic, TypeVar, cast
 
@@ -41,7 +39,6 @@ class MixtureOfExpertsValidator(ValidatorBase, Generic[_Config]):
 
     @classmethod
     def validate_config(cls, cfg: _Config, *, input_dim: int, output_dim: int) -> None:
-        """Preflight a layer template using the dimensions supplied by the stack."""
         cls.validate_config_type(cfg)
         cls._validate_configuration(
             replace(cfg, input_dim=input_dim, output_dim=output_dim)

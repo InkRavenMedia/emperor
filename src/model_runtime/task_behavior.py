@@ -38,7 +38,7 @@ class _HierarchicalBatchCollator(Protocol):
 
 
 class SyntheticInputError(ValueError):
-    """An Experiment Task cannot create a safe synthetic input."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,7 +344,6 @@ def bert_dataset_uses_masked_words(dataset_type: type[object]) -> bool:
 
 
 def bert_validation_metric(dataset_type: type) -> str:
-    """Choose the measured unit for this dataset when writing its Run result."""
     if bert_dataset_uses_masked_words(dataset_type):
         return _BERT_EXACT_WORD_ACCURACY.key
     return _BERT_MASKED_TOKEN_ACCURACY.key

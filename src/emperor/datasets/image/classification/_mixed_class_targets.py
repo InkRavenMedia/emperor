@@ -1,10 +1,7 @@
-"""Class targets for the canonical seven-source image mix."""
-
 from itertools import accumulate
 
 MIXED_IMAGE_CLASS_VOCABULARY = "mixed-image-classes-v1"
 
-# Freeze the source order and local label ranges with the vocabulary version.
 _SOURCE_CLASSES = (
     ("mnist", 10),
     ("fashion-mnist", 10),

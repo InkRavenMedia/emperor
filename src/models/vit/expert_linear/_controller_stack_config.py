@@ -18,8 +18,6 @@ def build_controller_stack_config(
     output_dim: int | None = None,
     layer_model_config: ConfigBase | None = None,
 ) -> LayerStackConfig:
-    """Build a regular or expert controller stack for this Model Package."""
-
     return _controller_stack.build_controller_stack_config(
         options,
         hidden_dim=hidden_dim,

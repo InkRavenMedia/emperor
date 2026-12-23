@@ -1,5 +1,3 @@
-"""Public Runtime Defaults Interface for the GPT expert-adaptive Model Package."""
-
 from typing import Final
 
 from models._recurrent_compression import bind_sequence_options

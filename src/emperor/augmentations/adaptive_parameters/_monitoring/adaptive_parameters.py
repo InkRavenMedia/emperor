@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class _AugmentationObserver:
-    """One fit registration shares the host and prefix across its option hooks."""
-
     path: str
     host: LightningModule
     monitor: AdaptiveParameterMonitorCallback
@@ -50,10 +48,8 @@ class _AugmentationObserver:
             return
 
         real_rows = output.size(0)
-        # Only fixed-size groups register this hook.
         grouping = cast("GroupingConfig", augmentation.grouping_config)
         size = cast(int, grouping.chunk_size)
-        # A recurrent scorer can group all rows even inside a slot layout.
         length = (
             grouping.effective_sequence_length()
             if grouping.scope is AdaptiveParameterGroupingScopeOptions.SEQUENCE

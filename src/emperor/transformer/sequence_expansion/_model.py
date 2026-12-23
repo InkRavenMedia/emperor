@@ -19,8 +19,6 @@ from emperor.transformer.sequence_expansion._validation import (
 
 
 class SequenceExpansion(Module):
-    """Predict per-sample growth and place generated positions after valid tokens."""
-
     VALIDATOR = SequenceExpansionValidator
 
     def __init__(

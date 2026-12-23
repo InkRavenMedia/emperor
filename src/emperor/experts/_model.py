@@ -57,8 +57,6 @@ class MixtureOfExpertsModel(Module):
             sequence_state = Layer.run_model_from_hidden(self, hidden)
             return LayerState(hidden=sequence_state.hidden, loss=sequence_state.loss)
         if self.expert_stack.requires_sequence_input:
-            # Flat experts route rows. Keep capacity and adaptive compression
-            # schedules local to the image that owns those rows.
             Layer.VALIDATOR.validate_sequence_input(hidden)
             results: list[LayerState] = []
             for image in hidden:
@@ -106,7 +104,6 @@ class MixtureOfExpertsModel(Module):
             sampler.sample_probabilities_and_indices(state.hidden, state.skip_mask)
         )
         self.VALIDATOR.validate_grouping_forward_inputs(self, state.hidden, skip_mask)
-        # A singleton sampler emits an ID even though dense layers need only weights.
         if isinstance(self.expert_config, DenseMixtureOfExpertsConfig):
             indices = None
         state.probabilities = probabilities

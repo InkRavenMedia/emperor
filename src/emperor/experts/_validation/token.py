@@ -1,5 +1,3 @@
-"""Shared routing, row and probability checks for token mixtures."""
-
 from typing import TYPE_CHECKING, TypeVar
 
 import torch
@@ -200,7 +198,7 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
         *,
         flattened: bool = False,
     ) -> None:
-        """Only indexed variants have per-row expert IDs to inspect."""
+        pass
 
     @staticmethod
     def validate_skip_mask(

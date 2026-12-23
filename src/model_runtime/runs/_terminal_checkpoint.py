@@ -16,8 +16,6 @@ from model_runtime.runs.errors import InvalidCheckpointContinuation
 
 
 class MixedImageBundleCheckpointCheck(Callback):
-    """Detect bundle changes that Lightning's class-specific state lookup would miss."""
-
     def on_load_checkpoint(
         self, trainer: Trainer, pl_module: LightningModule, checkpoint: dict[str, Any]
     ) -> None:
@@ -36,24 +34,18 @@ class MixedImageBundleCheckpointCheck(Callback):
 
 
 class _CheckpointWriter(ModelCheckpoint):
-    """Typed access to Lightning's pinned checkpoint-writing operation."""
-
     @staticmethod
     def save(callback: ModelCheckpoint, trainer: Trainer, target: str) -> None:
         cast(_CheckpointWriter, callback)._save_checkpoint(trainer, target)
 
 
 class TrainEndModelCheckpoint(ModelCheckpoint):
-    """Write the final optimizer and model state in the process that owns the fit."""
-
     def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         super().on_train_end(trainer, pl_module)
         save_terminal_last_checkpoint(trainer, self)
 
 
 class MixedMacroCheckpoint(TrainEndModelCheckpoint):
-    """Keep the latest state even when validation covered only some sources."""
-
     def on_validation_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         if (
             isinstance(pl_module, MixedImageClassifier)
@@ -79,8 +71,6 @@ def save_terminal_last_checkpoint(
     trainer: Trainer,
     checkpoint_callback: ModelCheckpoint | None,
 ) -> str | None:
-    """Force one full-state, exact-path last checkpoint after successful fit."""
-
     if checkpoint_callback is None:
         return None
     if checkpoint_callback.save_last is not True:

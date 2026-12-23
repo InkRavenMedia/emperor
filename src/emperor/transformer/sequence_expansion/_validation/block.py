@@ -1,5 +1,3 @@
-"""Check whether a Transformer block supports sequence expansion."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -59,7 +57,6 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
                 "sequence_expansion_config must be SequenceExpansionConfig or None."
             )
 
-        # The block supplies the effective width even when the child is a template.
         effective_expansion = replace(
             expansion_config, embedding_dim=block_config.input_dim
         )
@@ -189,8 +186,6 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
 
     @classmethod
     def _validate_token_stream(cls, block_config: LayerConfig) -> None:
-        # These constraints protect the expanding token stream. The predictor
-        # consumes one pooled vector per sample and owns its own model validation.
         token_block_config = replace(block_config, sequence_expansion_config=None)
         grouping_path = AdaptiveGroupingTraversal(
             token_block_config, root=type(block_config).__name__

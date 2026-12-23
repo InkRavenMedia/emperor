@@ -1,5 +1,3 @@
-"""Private base attention layer implementation."""
-
 from copy import deepcopy
 from typing import TYPE_CHECKING, cast
 
@@ -40,7 +38,6 @@ class MultiHeadAttentionAbstract(Module):
         config = getattr(cfg, "multi_head_attention_model_config", cfg)
         self.VALIDATOR.validate_overrides(config, overrides)
         effective_config = self._override_config(config, overrides)
-        # Validators and installed children must see the same construction settings.
         self.cfg = cast(MultiHeadAttentionConfig, deepcopy(effective_config))
 
         self.num_heads = cast(int, self.cfg.num_heads)
@@ -104,7 +101,6 @@ class MultiHeadAttentionAbstract(Module):
         key_padding_mask: Tensor | None,
         attention_mask: Tensor | None,
     ) -> None:
-        """Check the installed attention's mask rules without projecting tokens."""
         inputs = MultiHeadAttentionInputs(
             query=query,
             key=source,
@@ -132,8 +128,6 @@ class MultiHeadAttentionAbstract(Module):
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
         attention_inputs = self.__resolve_input_layout(attention_inputs)
         prepared_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
-        # Grouping needs the original padding values, even when a finite bias
-        # overflows to negative infinity in the projection dtype.
         self.VALIDATOR.validate_projection_inputs(
             self, attention_inputs, token_mask=prepared_inputs.attention_mask
         )

@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
 
 class _TransitionDataset(Dataset[_Transition]):
-    """Dataset of (state, action, reward, next_state, done) transitions."""
-
     def __init__(
         self,
         states: torch.Tensor,
@@ -55,20 +53,11 @@ class _TransitionDataset(Dataset[_Transition]):
 
 
 class GymEnvironment(DataModule):
-    """Base class for Gymnasium environments wrapped as a DataModule.
-
-    Each item in the dataset is a transition tuple:
-        (state, action, reward, next_state, done)
-
-    The environment is also exposed as `self.env` for online interaction
-    during training (e.g. for DQN or policy gradient loops).
-    """
-
     env_id: str = ""
     observation_dim: int = 0
     num_actions: int = 0
-    num_classes: int = 0  # = num_actions for discrete, 0 for continuous
-    flattened_input_dim: int = 0  # = observation_dim
+    num_classes: int = 0
+    flattened_input_dim: int = 0
     _action_dtype: torch.dtype = torch.long
 
     def __init__(
@@ -84,7 +73,7 @@ class GymEnvironment(DataModule):
         self.env: _Environment | None = None
 
     def prepare_data(self) -> None:
-        """Gymnasium creates environments during setup."""
+        pass
 
     def _setup_fit(self) -> None:
         self._replace_environment()

@@ -1,5 +1,3 @@
-"""Token routing and combination for independent dense and sparse expert banks."""
-
 from abc import ABC, abstractmethod
 from typing import cast
 
@@ -14,8 +12,6 @@ from emperor.experts._validation.token import TokenMixtureOfExpertsValidator
 
 
 class TokenExperts(Experts, ABC):
-    """Return one sample-major row per assignment and the summed expert loss."""
-
     def __init__(self, cfg: TokenMixtureOfExpertsConfig) -> None:
         super().__init__(cfg)
         self.top_k = cast(int, cfg.routing_width)
@@ -28,7 +24,7 @@ class TokenExperts(Experts, ABC):
         probabilities: Tensor,
         indices: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
-        """Route one input row per token to its experts."""
+        pass
 
     @abstractmethod
     def forward_assignments(
@@ -37,7 +33,7 @@ class TokenExperts(Experts, ABC):
         probabilities: Tensor,
         indices: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
-        """Execute one input row per assignment without selecting routes again."""
+        pass
 
 
 class TokenMixtureOfExperts(MixtureOfExperts):
@@ -102,7 +98,6 @@ class TokenMixtureOfExperts(MixtureOfExperts):
         indices: Tensor | None = None,
         skip_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor]:
-        """Process expanded token rows, e.g. after attention over individual routes."""
         self.VALIDATOR.validate_reduce_forward_inputs(
             self, input_batch, probabilities, indices, skip_mask
         )

@@ -9,7 +9,7 @@ _MAX_JSON_NESTING_DEPTH = 64
 
 
 class WireCodecError(ValueError):
-    """A value does not conform to the version 1 CLI wire protocol."""
+    pass
 
 
 def require_sequence_limit(
@@ -161,8 +161,6 @@ def _require_json_container_depth(path: str, container_depth: int) -> None:
 
 
 def json_value_to_wire(value: Any, *, path: str = "$") -> Any:
-    """Project a JSON value with at most 64 nested container levels."""
-
     return _json_value_to_wire(
         value,
         path=path,
@@ -246,8 +244,6 @@ def _json_mapping_payload_to_wire(
 
 
 def json_value_from_wire(value: object, *, path: str = "$") -> Any:
-    """Decode a JSON value with at most 64 nested container levels."""
-
     return _json_value_from_wire(
         value,
         path=path,

@@ -14,8 +14,6 @@ _COMPRESSOR = re.compile(_STACK + r"(?:layers\.\d+\.)?compressor\.")
 def checkpoint_config_overrides(
     tensor_shapes: Mapping[str, TensorShape],
 ) -> dict[str, int]:
-    """Recover the stable Linear package dimensions from its state-dict layout."""
-
     overrides, projection_widths = _read_projection_dimensions(tensor_shapes)
     stack = _read_stack_weights(tensor_shapes)
     _add_hidden_dimension(overrides, projection_widths, stack.matrix_dimensions)
@@ -51,8 +49,6 @@ class _StackWeights:
 def _read_stack_weights(tensor_shapes: Mapping[str, TensorShape]) -> _StackWeights:
     direct = _StackWeights()
     recurrent = _StackWeights()
-    # Feature compression gives the inner matrices a private slot width.
-    # Only the external projections then identify the original hidden_dim.
     compressed = any(_COMPRESSOR.match(name) for name in tensor_shapes)
     for name, shape in tensor_shapes.items():
         match = _LAYER_WEIGHT.fullmatch(name)

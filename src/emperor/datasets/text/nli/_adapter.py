@@ -41,7 +41,6 @@ class NLIAdapter(PairedTextAdapter[_NLIRow]):
     def _build_dataset(
         self, rows: Sequence[_NLIRow], vocab: Vocabulary
     ) -> SentencePairDataset[_NLIRow]:
-        # Unlabelled pairs contribute vocabulary but never supervised targets.
         labelled = [row for row in rows if row["label"] != -1]
         return SentencePairDataset(
             labelled,

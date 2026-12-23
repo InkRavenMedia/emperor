@@ -110,7 +110,6 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         token_type_ids: Tensor | None = None,
         align_to_input: bool = False,
     ) -> tuple[Tensor | HierarchicalByteDecoderOutput, Tensor, Tensor]:
-        """Return vocabulary logits or packed masked-word byte predictions."""
         if isinstance(input_ids, BertMaskedWordBatch):
             predictions, nsp_logits, auxiliary_loss, _ = self.__masked_word_outputs(
                 input_ids
@@ -211,7 +210,6 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         if matches.numel():
             metric.update(matches, torch.ones_like(matches))
         else:
-            # An ignored observation records zero denominator for this batch.
             metric.update(matches.new_zeros(1), matches.new_full((1,), -1))
         self.log(f"{stage}/mlm/exact_word_accuracy", metric, on_epoch=True)
 

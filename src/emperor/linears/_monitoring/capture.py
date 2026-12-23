@@ -49,8 +49,6 @@ class _PendingOptimizerStep:
 
 
 class _LinearCaptureLifecycle:
-    """Own transient Linear instrumentation from installation through teardown."""
-
     def __init__(
         self,
         log_every_n_steps: int,

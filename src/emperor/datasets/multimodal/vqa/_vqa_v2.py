@@ -19,8 +19,8 @@ class _Annotation(TypedDict):
 
 
 class VQAv2(QuestionAdapter):
-    num_classes: int = 3129  # standard top-3129 VQA answer classes
-    vocab_size: int = 19901  # approximate VQA v2 question vocab size
+    num_classes: int = 3129
+    vocab_size: int = 19901
 
     def __init__(
         self,
@@ -72,13 +72,13 @@ class VQAv2(QuestionAdapter):
     def _load_json(
         self, path: str, collection: Literal["questions"]
     ) -> dict[int, _Question]:
-        """Read image IDs and question text by question ID."""
+        pass
 
     @overload
     def _load_json(
         self, path: str, collection: Literal["annotations"]
     ) -> dict[int, _Annotation]:
-        """Read the multiple-choice answers by question ID."""
+        pass
 
     def _load_json(
         self, path: str, collection: str

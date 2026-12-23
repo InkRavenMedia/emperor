@@ -29,8 +29,6 @@ BERT_PRETRAINING_TARGET_VOCAB_SIZE = 30522
 
 @dataclass(frozen=True)
 class BertWordPieceTrainer:
-    """Count and encode with the same BERT normalization and word boundaries."""
-
     vocab_size: int = BERT_PRETRAINING_TARGET_VOCAB_SIZE
 
     def train(self, text_units: Iterable[str]) -> WordPieceTokenizer:
@@ -67,8 +65,6 @@ class BertWordPieceTrainer:
         return counts
 
     def __train_vocabulary(self, counts: Counter[str]) -> dict[str, int]:
-        # The trainer otherwise assigns continuation IDs in hash-map order, changing
-        # merge tie-breaks. Reserve base IDs up front on a training-only tokenizer.
         alphabet = sorted({char for word in counts for char in word})
         continuations = sorted({f"##{char}" for word in counts for char in word[1:]})
         trainer = WordPieceTrainer(

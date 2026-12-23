@@ -61,8 +61,6 @@ class _TranslationDataset(torch.utils.data.Dataset[tuple[torch.Tensor, torch.Ten
 
 
 class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
-    """Pinned, shared-vocabulary Multi30k translation data module."""
-
     _SUPPORTED_STAGES = frozenset({"fit", "validate", "test"})
 
     source_language = "de"

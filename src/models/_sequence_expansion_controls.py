@@ -1,5 +1,3 @@
-"""Flat Runtime Defaults for native Sequence Expansion components."""
-
 from dataclasses import dataclass, fields, replace
 from enum import Enum, auto
 from typing import Any
@@ -62,7 +60,6 @@ _FLAT_FIELDS = fields(SequenceExpansionFlatOptions)
 
 
 def declare_sequence_expansion_defaults(namespace: dict[str, Any]) -> None:
-    """Add common and scoped flags beside the corresponding structured fields."""
     annotations = namespace.setdefault("__annotations__", {})
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
     for owner in tuple(namespace):
@@ -82,7 +79,6 @@ def declare_sequence_expansion_defaults(namespace: dict[str, Any]) -> None:
 def prefer_scoped_sequence_controls(
     updates: dict[str, object], *, has_model_config: bool, has_position_config: bool
 ) -> None:
-    """Let a scoped object or variant change clear incompatible inherited flags."""
     model_option = updates.get("sequence_expansion_model_option")
     position_option = updates.get(f"{_POSITION_PREFIX}option")
     for field in _FLAT_FIELDS:

@@ -173,9 +173,6 @@ class SamplerBase(Module):
                 torch.sigmoid(raw_noise_standard_deviation) + self.noise_epsilon
             )
             standard_normal_noise = torch.randn_like(expert_logit_scores)
-            # TODO: In the future maybe scale the noise by
-            # `raw_noise_standard_deviation` or scale `standard_normal_noise`
-            # by some `decaying_noise_amplifier` scalar
             scaled_noise = standard_normal_noise * noise_standard_deviation
             noise_adjusted_logits = expert_logit_scores + scaled_noise
 

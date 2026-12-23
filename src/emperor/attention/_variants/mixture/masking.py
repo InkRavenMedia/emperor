@@ -1,5 +1,3 @@
-"""Private mixture-of-attention-heads masking implementation."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -113,7 +111,6 @@ class MixtureOfAttentionHeadsMask(Mask):
         if attention_mask.size(0) == expert_branches:
             return attention_mask
 
-        # Every selected branch of a sample uses the same per-head mask.
         per_head = attention_mask.reshape(
             batch_size, self.num_heads, *expected_sequence_shape
         )

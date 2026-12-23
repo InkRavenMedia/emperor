@@ -5,7 +5,6 @@ from typing import Any
 
 from models import _learned_grouping
 
-# Weight option, grouping option, and the corresponding flat configuration prefix.
 _WEIGHT_ROLES = (
     ("hidden_adaptive_weight_options", "grouping_config", ""),
     ("attention_hidden_adaptive_weight_options", "attention_grouping_config", "attn_"),

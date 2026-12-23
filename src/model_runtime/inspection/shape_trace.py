@@ -224,7 +224,6 @@ def _package_distributions() -> Mapping[str, tuple[str, ...]]:
 
 
 def _trace_module_names(model: nn.Module) -> frozenset[str]:
-    # A registered subclass can inherit forward from a shared component.
     model_package = type(model).__module__.partition(".")[0]
     packages = _FIRST_PARTY_PACKAGE_NAMES | {model_package}
     distributions = _package_distributions()

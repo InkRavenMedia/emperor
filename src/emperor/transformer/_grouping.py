@@ -1,5 +1,3 @@
-"""Grouping decisions that must survive changes to the caller's template."""
-
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
@@ -31,8 +29,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class GroupedConsumers:
-    """Direct consumers depend on token order. Routed consumers see expert rows."""
-
     enabled: bool
     direct: tuple[tuple[str, "AdaptiveParameterAugmentationConfig"], ...]
 
@@ -43,8 +39,6 @@ class GroupedConsumers:
         for visit in AdaptiveGroupingTraversal(config, root=root).visits():
             enabled = True
             if visit.expert_path is None:
-                # Copy the mutable layout and its recurrent-slot binding without
-                # duplicating unrelated weight, bias or mask generators.
                 augmentation = copy(
                     cast("AdaptiveParameterAugmentationConfig", visit.config)
                 )
@@ -68,7 +62,6 @@ class GroupedConsumers:
 
     @property
     def default_batch_first(self) -> bool:
-        """A standalone feed-forward inherits the order of its direct token groups."""
         if not self.direct:
             return True
         grouping = cast("GroupingConfig", self.direct[0][1].grouping_config)
@@ -96,5 +89,4 @@ class GroupedConsumers:
 
     @staticmethod
     def excluded_tokens(padding: Tensor) -> Tensor:
-        """Finite additive values bias attention and leave the token present."""
         return padding if padding.dtype == torch.bool else padding.isneginf()

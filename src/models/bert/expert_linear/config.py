@@ -119,9 +119,7 @@ SEED: Annotated[int | None, _run] = None
 _callback = Section(("Callback",))
 CALLBACK_EARLY_STOPPING_PATIENCE: Annotated[int, _callback] = 0
 CALLBACK_EARLY_STOPPING_METRIC: Annotated[str, _callback] = "validation/accuracy"
-CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = (
-    None  # Optional min/max direction for the monitored metric.
-)
+CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = None
 CALLBACK_EARLY_STOPPING_MIN_DELTA: Annotated[float, _callback] = 0.0
 CALLBACK_EARLY_STOPPING_STRICT: Annotated[bool, _callback] = True
 CALLBACK_EARLY_STOPPING_CHECK_FINITE: Annotated[bool, _callback] = True
@@ -153,7 +151,6 @@ POSITIONAL_EMBEDDING_PADDING_IDX: Annotated[int, _positional_embedding] = 0
 POSITIONAL_EMBEDDING_AUTO_EXPAND_FLAG: Annotated[bool, _positional_embedding] = False
 
 _layer_stack = Section(("Layer Stack Options",))
-# - hidden_dim comes from the global HIDDEN_DIM field above.
 STACK_NUM_LAYERS: Annotated[int, _layer_stack] = 2
 STACK_ACTIVATION: Annotated[ActivationOptions, _layer_stack] = ActivationOptions.GELU
 STACK_DROPOUT_PROBABILITY: Annotated[float, _layer_stack] = 0.0
@@ -239,24 +236,17 @@ SUBMODULE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _submodule_sta
 SUBMODULE_STACK_BIAS_FLAG: Annotated[bool, _submodule_stack] = STACK_BIAS_FLAG
 
 _residual = Section(("Residual Options",))
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[
@@ -656,7 +646,6 @@ ATTN_HALTING_STACK_BIAS_FLAG: Annotated[
 _attention_source_memory_section = _attention_projection_stack.child(
     "Attention Source Memory Options"
 )
-# Temporary memory tokens appended to attention keys and values.
 ATTN_SOURCE_MEMORY_FLAG: Annotated[bool, _attention_source_memory_section] = False
 ATTN_SOURCE_MEMORY_CONFIG: Annotated[
     _attention_source_memory.AttentionSourceMemoryConfig | None,
@@ -1238,14 +1227,12 @@ EXPERT_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _expert_stack] = 
 EXPERT_BIAS_FLAG: Annotated[bool, _expert_stack] = SUBMODULE_STACK_BIAS_FLAG
 
 _expert_gate = _mixture_of_experts_model.child("Expert Gate Options")
-# If `EXPERT_STACK_GATE_FLAG` is False, the expert gate parameters below are ignored.
 EXPERT_STACK_GATE_FLAG: Annotated[bool, _expert_gate] = False
 EXPERT_GATE_OPTION: Annotated[LayerGateOptions | None, _expert_gate] = GATE_OPTION
 EXPERT_GATE_ACTIVATION: Annotated[ActivationOptions | None, _expert_gate] = (
     GATE_ACTIVATION
 )
 _expert_gate_stack = _expert_gate.child("Expert Gate Stack Options")
-# If False, expert gate stack options inherit the expert stack options.
 EXPERT_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_gate_stack] = False
 EXPERT_GATE_STACK_HIDDEN_DIM: Annotated[int | None, _expert_gate_stack] = None
 EXPERT_GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1280,7 +1267,6 @@ EXPERT_GATE_STACK_BIAS_FLAG: Annotated[bool | None, _expert_gate_stack] = (
 )
 
 _expert_halting = _mixture_of_experts_model.child("Expert Halting Options")
-# If `EXPERT_STACK_HALTING_FLAG` is False, the expert halting parameters are ignored.
 EXPERT_STACK_HALTING_FLAG: Annotated[bool, _expert_halting] = False
 EXPERT_HALTING_OPTION: Annotated[type[HaltingConfig], _expert_halting] = (
     StickBreakingConfig
@@ -1292,7 +1278,6 @@ EXPERT_HALTING_HIDDEN_STATE_MODE: Annotated[
 ] = HALTING_HIDDEN_STATE_MODE
 EXPERT_HALTING_OUTPUT_DIM: Annotated[int, _expert_halting] = HALTING_OUTPUT_DIM
 _expert_halting_stack = _expert_halting.child("Expert Halting Stack Options")
-# If False, expert halting stack options inherit the expert stack options.
 EXPERT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_halting_stack] = False
 EXPERT_HALTING_STACK_HIDDEN_DIM: Annotated[int | None, _expert_halting_stack] = None
 EXPERT_HALTING_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1327,7 +1312,6 @@ EXPERT_HALTING_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 EXPERT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _expert_halting_stack] = None
 
 _expert_memory = _mixture_of_experts_model.child("Expert Memory Options")
-# If `EXPERT_MEMORY_FLAG` is False, the expert memory parameters are ignored.
 EXPERT_MEMORY_FLAG: Annotated[bool, _expert_memory] = False
 EXPERT_MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _expert_memory] = (
     MEMORY_OPTION
@@ -1343,7 +1327,6 @@ EXPERT_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[
     int | None, _expert_memory
 ] = MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS
 _expert_memory_stack = _expert_memory.child("Expert Memory Stack Options")
-# If False, expert memory stack options inherit the expert stack options.
 EXPERT_MEMORY_STACK_INDEPENDENT_FLAG: Annotated[bool, _expert_memory_stack] = False
 EXPERT_MEMORY_STACK_HIDDEN_DIM: Annotated[int | None, _expert_memory_stack] = None
 EXPERT_MEMORY_STACK_LAYER_NORM_POSITION: Annotated[
@@ -1380,7 +1363,6 @@ EXPERT_MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _expert_memory_stack] = No
 _expert_recurrent_layer = _mixture_of_experts_model.child(
     "Expert Recurrent Layer Options"
 )
-# If `EXPERT_RECURRENT_FLAG` is False, expert recurrence is disabled.
 EXPERT_RECURRENT_FLAG: Annotated[bool, _expert_recurrent_layer] = False
 EXPERT_RECURRENT_MAX_STEPS: Annotated[int, _expert_recurrent_layer] = (
     RECURRENT_MAX_STEPS
@@ -1403,7 +1385,6 @@ EXPERT_RECURRENT_GATE_ACTIVATION: Annotated[
 _expert_recurrent_gate_stack = _expert_recurrent_gate.child(
     "Expert Recurrent Gate Stack Options"
 )
-# If False, expert recurrent gate stack options inherit the expert stack options.
 EXPERT_RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _expert_recurrent_gate_stack
 ] = False
@@ -1466,7 +1447,6 @@ EXPERT_RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
 _expert_recurrent_halting_stack = _expert_recurrent_halting.child(
     "Expert Recurrent Halting Stack Options"
 )
-# If False, expert recurrent halting stack options inherit the expert stack options.
 EXPERT_RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _expert_recurrent_halting_stack
 ] = False
@@ -1550,8 +1530,6 @@ ROUTER_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _router_stack] = 
 ROUTER_BIAS_FLAG: Annotated[bool, _router_stack] = True
 
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
-# Construction defaults remain available to flat CLI adapters and presets. The
-# grouped builder interface also exposes its supported residual settings.
 _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
     "ATTENTION_OPTION",

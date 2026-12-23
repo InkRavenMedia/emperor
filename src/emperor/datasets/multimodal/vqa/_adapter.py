@@ -1,5 +1,3 @@
-"""Visual question answering with labels resolved from the training split."""
-
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Iterable
@@ -23,8 +21,6 @@ from emperor.datasets.image._transforms import (
 
 @dataclass(frozen=True)
 class QuestionSplit:
-    """Keep the original question and answer counts separate from matched rows."""
-
     image_root: str
     questions: Iterable[str]
     answers: Iterable[str]
@@ -81,11 +77,11 @@ class QuestionAdapter(DataModule, ABC):
         self._validation_vocab = False
 
     def prepare_data(self) -> None:
-        """Both questions and images are supplied locally."""
+        pass
 
     @abstractmethod
     def _read_split(self, train: bool) -> QuestionSplit:
-        """Match questions to the provider's images and answers."""
+        pass
 
     def _setup_fit(self) -> None:
         training = self._read_split(True)

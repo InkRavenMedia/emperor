@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class RecurrentCompressionConfig(CompressionConfig):
-    """Infer a SoftSlot scoring template from recurrent transition models."""
-
     def with_processing_scorer(
         self, model_config: ConfigBase, input_dim: int | None
     ) -> RecurrentCompressionConfig:
@@ -200,8 +198,6 @@ class RecurrentLayerConfig(RecurrentCompositionConfig):
 
 @dataclass
 class InnerThinkingRecurrentConfig(RecurrentLayerConfig):
-    """Token-selective recurrence with a full first pass and masked updates."""
-
     sampler_config: TokenSamplerConfig | None = optional_field(
         "Token sampler selecting and weighting positions for each pass after the "
         "first. Each extra step builds an independent sampler from this config. "

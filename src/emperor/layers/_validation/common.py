@@ -31,8 +31,6 @@ _MEMORY_CONFIG_FIELDS = (
 
 
 class LayerCompressionValidator:
-    """Validate the boundary owned by a layer or stack before building children."""
-
     @classmethod
     def validate_stack(cls, stack: LayerStackConfig) -> None:
         cls.validate(stack)
@@ -62,8 +60,6 @@ class LayerCompressionValidator:
             or length is None
         ):
             return
-        # SoftSlot can receive fewer tokens than its cap. A fixed outer map
-        # always supplies exactly max_slots positions to the inner layers.
         assert outer.max_slots is not None
         if length > outer.max_slots or (
             outer.sequence_length is not None and length != outer.max_slots
@@ -109,8 +105,6 @@ class LayerCompressionValidator:
 
 
 class LayerControllerValidator:
-    """Check configuration fields, grouping constraints and built controller interfaces."""
-
     @staticmethod
     def matches_config_contract(
         config: object, field_names: tuple[str, ...]
@@ -156,13 +150,10 @@ class LayerControllerValidator:
 
 
 class LayerHaltingValidator:
-    """Check whether a concrete halting strategy fits its owner's update limits."""
-
     @classmethod
     def validate_layer_owner(
         cls, halting_config: ConfigBase, *, field_name: str, owner_name: str
     ) -> None:
-        """Ordinary layers and stacks do not expose a recurrent step limit."""
         cls.validate_lifecycle_owner(
             halting_config, field_name=field_name, owner_name=owner_name
         )

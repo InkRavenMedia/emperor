@@ -1,5 +1,3 @@
-"""Contracts for sequence-local Soft MoE and adaptive token/slot grouping."""
-
 from typing import TYPE_CHECKING, cast
 
 import torch

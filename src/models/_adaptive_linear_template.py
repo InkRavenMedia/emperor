@@ -12,8 +12,6 @@ if TYPE_CHECKING:
 
 
 class AdaptiveLinearLayerTemplateConfig(AdaptiveLinearLayerConfig):
-    """Construct a concrete configuration when the owning layer supplies dimensions."""
-
     def build(self, overrides: ConfigBase | None = None) -> Module:
         concrete = self.__resolve_for_layer(overrides)
         adaptive_layer = concrete.build()

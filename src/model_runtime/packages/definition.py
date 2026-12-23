@@ -34,8 +34,6 @@ def _runtime_default_values(
 
 
 class _PackageAdapter(Protocol):
-    """Package-local lazy operations consumed by :class:`ModelPackage`."""
-
     def load_metadata(self) -> ModelMetadata: ...
 
     def load_runtime_options_type(self) -> type[Any]: ...
@@ -77,14 +75,6 @@ _CheckpointConfigInterpreter = Callable[
 
 @dataclass(frozen=True)
 class ModelPackage:
-    """Canonical Interface for one isolated Model Package.
-
-    Identity is data, while core operations and optional package-local
-    capabilities belong to explicit lightweight adapters. Importing the catalog
-    therefore never imports a concrete model, Runtime Defaults module, or
-    training stack.
-    """
-
     identity: ModelIdentity
     _adapter: _PackageAdapter = field(repr=False, compare=False)
     inspection_construction_limits: InspectionConstructionLimits = (
@@ -213,7 +203,6 @@ class ModelPackage:
 
             self.runtime_defaults_spec.validate_typed_values(runtime_values)
             self._validate_halting_overrides(runtime_values)
-            # Task-specific readout and masking settings are separate from the backbone.
             task_keys = {
                 key
                 for key in (
@@ -272,8 +261,6 @@ class ModelPackage:
         self,
         tensor_shapes: Mapping[str, tuple[int, ...]],
     ) -> dict[str, Any]:
-        """Interpret package-owned checkpoint shapes when supported."""
-
         interpreter = self._checkpoint_config_interpreter
         if interpreter is None:
             return {}
@@ -383,7 +370,6 @@ class ModelPackage:
         *,
         experiment_task: str | None = None,
     ) -> None:
-        """Check the package's input representation before admitting a Run."""
         validate = self.presets.dataset_validator
         defaults = self.runtime_defaults_spec
         local = any(map(defaults.is_feedback_key, overrides))

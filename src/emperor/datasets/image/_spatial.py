@@ -1,5 +1,3 @@
-"""Common source contracts and stage ownership for detection and segmentation."""
-
 from abc import abstractmethod
 from collections.abc import Iterable
 from importlib import import_module
@@ -20,11 +18,11 @@ _Target = TypeVar("_Target", covariant=True)
 class PairedImages(Protocol[_Target]):
     @abstractmethod
     def __len__(self) -> int:
-        """Return the number of images in the split."""
+        pass
 
     @abstractmethod
     def __getitem__(self, index: int) -> tuple[Image.Image, _Target]:
-        """Read one image and its matching annotations."""
+        pass
 
 
 class CocoAnnotation(TypedDict):
@@ -36,11 +34,11 @@ class CocoAnnotation(TypedDict):
 class _CocoAPI(Protocol):
     @abstractmethod
     def getCatIds(self) -> list[int]:
-        """Return category IDs from the COCO catalog."""
+        pass
 
     @abstractmethod
     def annToMask(self, annotation: CocoAnnotation) -> NDArray[np.uint8]:
-        """Decode one annotation in the original image geometry."""
+        pass
 
 
 class CocoSource(PairedImages[list[CocoAnnotation]], Protocol):
@@ -73,7 +71,7 @@ class _Cityscapes(Protocol):
     def __call__(
         self, *, root: str, split: str, mode: str, target_type: str
     ) -> PairedImages[Image.Image]:
-        """Open the requested training or evaluation source."""
+        pass
 
 
 class _SpatialSources(Protocol):
@@ -81,33 +79,30 @@ class _SpatialSources(Protocol):
 
     @abstractmethod
     def CocoDetection(self, *, root: str, annFile: str) -> CocoSource:
-        """Open raw COCO image and annotation pairs."""
+        pass
 
     @abstractmethod
     def VOCDetection(
         self, *, root: str, year: str, image_set: str, download: bool = False
     ) -> PairedImages[VOCRecord]:
-        """Open raw VOC image and box pairs."""
+        pass
 
     @abstractmethod
     def VOCSegmentation(
         self, *, root: str, year: str, image_set: str, download: bool = False
     ) -> PairedImages[Image.Image]:
-        """Open raw VOC image and mask pairs."""
+        pass
 
 
 datasets = cast(_SpatialSources, import_module("torchvision.datasets"))
 
 
 class SpatialDataModule(DataModule, Generic[_Sample]):
-    """Open the requested paired views and preserve the full evaluation split."""
-
     labels: tuple[str, ...]
     resize: tuple[int, int]
 
     @staticmethod
     def coco_label_ids(source: CocoSource) -> dict[int, int]:
-        """Assign contiguous IDs after the background class."""
         return {
             category: index
             for index, category in enumerate(sorted(source.coco.getCatIds()), start=1)
@@ -115,7 +110,7 @@ class SpatialDataModule(DataModule, Generic[_Sample]):
 
     @abstractmethod
     def _dataset(self, train: bool) -> Dataset[_Sample]:
-        """Open the training or validation view."""
+        pass
 
     def _setup_fit(self) -> None:
         self.train = self._dataset(train=True)

@@ -1,5 +1,3 @@
-"""Package-owned options for adaptive parameter generation."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping

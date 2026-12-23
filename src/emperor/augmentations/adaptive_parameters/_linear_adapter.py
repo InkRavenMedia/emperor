@@ -83,7 +83,6 @@ class AdaptiveLinearLayer(LinearAbstract):
         return self.supports_batched_generation(shared=False)
 
     def supports_batched_generation(self, *, shared: bool) -> bool:
-        """Can independent calls be batched using one decay factor per image?"""
         from emperor.layers import (
             AdditiveResidualConfig,
             LayerConfig,

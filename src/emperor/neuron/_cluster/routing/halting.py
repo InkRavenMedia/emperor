@@ -1,5 +1,3 @@
-"""Mask-aware adapter for Neuron's finished halting lifecycle."""
-
 import copy
 from typing import TYPE_CHECKING, Protocol, cast, get_args
 
@@ -17,16 +15,12 @@ if TYPE_CHECKING:
 
 
 class _RouteFields(Protocol):
-    """Row-aligned fields recorded by the cluster for subsequent sparse updates."""
-
     raw_hidden: Tensor
     step_count: Tensor
     accumulated_ponder_cost: Tensor
 
 
 class NeuronHaltingLifecycle:
-    """Advance only computed route rows through a shared halting strategy."""
-
     @staticmethod
     def stop_tensor_routes(
         session: "StoppingSession | None",
@@ -368,7 +362,6 @@ class NeuronHaltingLifecycle:
                     attribute_value.index_select(0, row_indices),
                 )
         if usable_mask is not None:
-            # Every advanced route owns both masks, populated by the lifecycle.
             gathered_state.valid_mask = gathered_state.valid_mask & usable_mask
             gathered_state.advanced_mask = gathered_state.advanced_mask & usable_mask
         return gathered_state

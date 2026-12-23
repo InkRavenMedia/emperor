@@ -30,8 +30,6 @@ class GrowthCounterBaseline:
 
 
 class GrowthCounters:
-    """Track a single forward's contributions without counting shared history twice."""
-
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
 
@@ -89,7 +87,6 @@ class GrowthCounters:
                 "Distributed Neuron maturity requires a matching forward baseline."
             )
         local_counters = self.__stack_maturity_counters(names)
-        # Ranks start the forward from the same maturity and warmup progress.
         global_deltas = local_counters - baseline.maturity_counters
         _collectives.all_reduce(global_deltas, op=torch.distributed.ReduceOp.SUM)
         global_calls = baseline.maturity_counters[:, 0] + global_deltas[:, 0]

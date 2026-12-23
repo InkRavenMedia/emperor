@@ -1,5 +1,3 @@
-"""Sparse token dispatch, capacity limiting and assignment reconstruction."""
-
 from dataclasses import dataclass
 
 import torch
@@ -26,7 +24,6 @@ class SparseTopKExperts(TokenExperts):
     def forward(
         self, input_batch: Tensor, probabilities: Tensor, indices: Tensor | None = None
     ) -> tuple[Tensor, Tensor]:
-        # Resolve all capacity draws before a stochastic expert can consume RNG.
         assignments = self.__positions_by_expert(indices)
         retained: list[_ExpertBatch] = []
         dropped: list[_ExpertBatch] = []
@@ -34,7 +31,6 @@ class SparseTopKExperts(TokenExperts):
             active, overflow = self.capacity.split(
                 positions, input_batch.size(0), training=self.training
             )
-            # One token owns consecutive positions in the flattened [tokens, k] layout.
             samples = input_batch[active // self.top_k]
             retained.append(_ExpertBatch(expert_index, active, samples))
             if overflow.numel():
@@ -48,7 +44,6 @@ class SparseTopKExperts(TokenExperts):
     def forward_assignments(
         self, input_batch: Tensor, probabilities: Tensor, indices: Tensor | None = None
     ) -> tuple[Tensor, Tensor]:
-        """Reduce already-expanded rows. Capacity was resolved at token dispatch."""
         batches = [
             _ExpertBatch(expert_index, positions, input_batch[positions])
             for expert_index, positions in self.__positions_by_expert(indices)
@@ -58,7 +53,6 @@ class SparseTopKExperts(TokenExperts):
     def __positions_by_expert(self, indices: Tensor | None) -> list[tuple[int, Tensor]]:
         if indices is None:
             raise ValueError("Sparse routing requires expert indices.")
-        # Scalar comparisons wrap for narrow IDs when the bank exceeds their range.
         expert_ids = indices.flatten().long()
         assignments: list[tuple[int, Tensor]] = []
         for expert_index in range(self.num_experts):
@@ -83,7 +77,6 @@ class SparseTopKExperts(TokenExperts):
             total_loss = total_loss + expert_loss
         outputs.extend(self.__weighted_inputs(batch, weights) for batch in dropped)
 
-        # Each position occurs exactly once, including assignments handled by fallback.
         positions = torch.cat([batch.positions for batch in retained + dropped])
         expert_rows = torch.cat(outputs, dim=0)
         sample_rows = torch.empty_like(expert_rows)

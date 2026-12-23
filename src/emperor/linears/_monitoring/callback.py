@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 
 class LinearMonitorCallback(Callback):
-    """Log activations, parameters, gradients, and matrix health for linear layers."""
-
     DEAD_FEATURE_RELATIVE_FLOOR = _LinearMetricEmitter.DEAD_FEATURE_RELATIVE_FLOOR
 
     def __init__(

@@ -1,5 +1,3 @@
-"""Standard BERT byte embedding pipelines composed from scalar Runtime Defaults."""
-
 from types import ModuleType
 from typing import Any
 
@@ -75,7 +73,6 @@ def declare_runtime_defaults(namespace: dict[str, Any]) -> None:
             hidden_keys.discard(key)
             if type(default) is int:
                 positive_keys.append(key)
-    # Both byte pipelines require an untied MLM decoder.
     hidden_keys.discard("MLM_DECODER_WEIGHT_TYING_FLAG")
     previous = namespace["RUNTIME_VALUE_CONSTRAINTS"].positive
     namespace["RUNTIME_VALUE_CONSTRAINTS"] = positive_runtime_fields(
@@ -290,7 +287,6 @@ def _build_contextual_embedding_config(
 def _contextual_moe_config(
     input_dim: int, hidden_dim: int
 ) -> SparseTopKMixtureOfExpertsConfig:
-    # Each contextual MoE owns a token-local router and two-layer adaptive experts.
     num_experts, top_k = 3, 2
     experts = _linear_stack(hidden_dim=hidden_dim, num_layers=2)
     bias_generator_config = _linear_stack(hidden_dim=hidden_dim)

@@ -22,8 +22,6 @@ class CheckpointPlan:
 
 
 class CheckpointPlanner:
-    """Check all coordinates and growth state before changing live membership."""
-
     def __init__(self, owner: NeuronCluster, topology: ClusterTopologyDelegate) -> None:
         self.__owner = owner
         self.__topology = topology
@@ -143,7 +141,6 @@ class CheckpointPlanner:
         parents.add(name)
         if duration is not None:
             self.__counter(state, warmup)
-            # Local maturity is measured in routed calls, even when the target duration changes.
             countdowns[name] = age.new_full((), remaining)
         elif warmup in state:
             raise RuntimeError(f"Unexpected warmup countdown for {name}.")

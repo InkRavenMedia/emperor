@@ -18,8 +18,6 @@ from models.parametric.parametric_vector.runtime_options import RuntimeOptions
 
 
 class ParametricVectorConfigBuilder:
-    """Build a vector ModelConfig from one resolved package Parameter Object."""
-
     def __init__(self, *, runtime: RuntimeOptions = DEFAULT_RUNTIME) -> None:
         self.runtime = runtime
 

@@ -51,7 +51,6 @@ class RoutingBatch:
 
     @classmethod
     def recomputing(cls) -> bool:
-        # Non-reentrant checkpoint replay must see the original routing state.
         if torch._C._current_graph_task_id() == -1:
             return False
         if cls._active.get() is None:

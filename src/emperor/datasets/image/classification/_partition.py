@@ -1,5 +1,3 @@
-"""Partition a classification source once, separately from its image transforms."""
-
 from abc import abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,13 +18,13 @@ ImageSample = tuple[Tensor, int]
 class _IndexVector(Protocol):
     @abstractmethod
     def tolist(self) -> list[int]:
-        """Return the indices as Python integers."""
+        pass
 
 
 class ImageDataset(Dataset[ImageSample]):
     @abstractmethod
     def __len__(self) -> int:
-        """Return the number of images in the split."""
+        pass
 
 
 class ClassificationSource(Protocol):
@@ -39,7 +37,7 @@ class ClassificationSource(Protocol):
         transform: ImageTransform | None = None,
         download: bool = False,
     ) -> ImageDataset:
-        """Open the requested training or evaluation source."""
+        pass
 
 
 class SplitSource(Protocol):
@@ -52,7 +50,7 @@ class SplitSource(Protocol):
         transform: ImageTransform | None = None,
         download: bool = False,
     ) -> ImageDataset:
-        """Open the requested training or evaluation source."""
+        pass
 
 
 class _ImageSources(Protocol):
@@ -79,13 +77,10 @@ class ClassificationPartition:
 
     @staticmethod
     def random_indices(size: int, generator: torch.Generator | None) -> list[int]:
-        # randperm always returns a one-dimensional int64 tensor.
         return cast(_IndexVector, torch.randperm(size, generator=generator)).tolist()
 
 
 class SingleSourceClassification(DataModule):
-    """Build ordinary image loaders and keep a holdout stable across setup stages."""
-
     _partition: ClassificationPartition | None = None
     seed: int | None = None
     val: Subset[ImageSample] | ImageDataset
@@ -106,7 +101,6 @@ class SingleSourceClassification(DataModule):
         ):
             return previous
 
-        # Match random_split's single permutation and its integer split lengths.
         generator = torch.Generator().manual_seed(seed) if seed is not None else None
         order = ClassificationPartition.random_indices(size, generator)
         train_size = size - max(min_validation, int(size * val_split))
@@ -142,8 +136,6 @@ class SingleSourceClassification(DataModule):
 
 
 class PartitionedClassification(SingleSourceClassification):
-    """Hold validation rows out of one training source for the lifetime of a split."""
-
     default_height: int
     default_width: int
     flattened_input_dim: int
@@ -183,7 +175,7 @@ class PartitionedClassification(SingleSourceClassification):
     @property
     @abstractmethod
     def _source(self) -> ClassificationSource:
-        """Resolve the source factory when the split is opened."""
+        pass
 
     def prepare_data(self) -> None:
         for train in (True, False):

@@ -15,8 +15,6 @@ from emperor.layers._options import (
 
 
 class LayerStackBuilder:
-    """Build configured Layers from an ordered dimension plan."""
-
     def __init__(
         self,
         cfg: LayerStackConfig,

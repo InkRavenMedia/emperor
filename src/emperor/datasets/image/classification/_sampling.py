@@ -1,5 +1,3 @@
-"""Global single-source and mixed batch schedules, sharded after each draw."""
-
 import math
 import random
 from collections.abc import Iterator, Sequence
@@ -16,8 +14,6 @@ _Draw = TypeVar("_Draw")
 
 
 class _GlobalBatchSampler(DistributedSampler[_Draw]):
-    """Lightning sets epochs on distributed samplers, including single-rank runs."""
-
     global_batch_size: int
 
     @classmethod
@@ -37,8 +33,6 @@ class _GlobalBatchSampler(DistributedSampler[_Draw]):
 
 
 class JointBatchSampler(_GlobalBatchSampler[JointDraw]):
-    """Draw uniformly among sources with remaining rows."""
-
     sizes: dict[str, int]
 
     @classmethod
@@ -81,8 +75,6 @@ class JointBatchSampler(_GlobalBatchSampler[JointDraw]):
 
 
 class MixedBatchSampler(_GlobalBatchSampler[Sequence[int]]):
-    """Shuffle all training rows together or cycle through evaluation sources."""
-
     cumulative_sizes: Sequence[int]
 
     @classmethod

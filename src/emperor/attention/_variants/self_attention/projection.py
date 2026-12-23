@@ -1,5 +1,3 @@
-"""Private self-attention projection implementation."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING
 

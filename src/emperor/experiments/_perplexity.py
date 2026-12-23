@@ -3,8 +3,6 @@ from torch import Tensor
 
 
 class Perplexity:
-    """Derive bounded perplexity from one scalar token objective."""
-
     __MAXIMUM_TOKEN_LOSS = 20.0
 
     def from_token_loss(self, token_loss: Tensor) -> Tensor:

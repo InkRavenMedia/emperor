@@ -1,5 +1,3 @@
-"""Lift an image-level halting decision onto its entire token sequence."""
-
 from dataclasses import replace
 
 import torch
@@ -93,7 +91,6 @@ class SequenceHalting:
     def _update_soft(
         self, tokens: SequenceTokens, state: SoftHaltingState, active: Tensor
     ) -> SequenceTokens:
-        # Soft halting scores the previous visit before advancing to the next one.
         if self._soft_raw is None:
             self._soft_raw = self._soft_output = tokens.hidden
             self.accumulated = torch.zeros_like(tokens.hidden)

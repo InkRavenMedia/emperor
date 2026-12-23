@@ -1,5 +1,3 @@
-"""Private residual-validation implementations."""
-
 from emperor.layers._composition.residual.validation.attention import (
     AttentionResidualValidator,
 )

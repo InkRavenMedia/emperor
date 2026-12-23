@@ -40,8 +40,6 @@ if TYPE_CHECKING:
 
 
 class NeuronClusterOptimizerSyncCallback(Callback):
-    """Keep dynamic parameters synchronized and configure conditional DDP."""
-
     def __init__(self) -> None:
         super().__init__()
         self._clusters: list[NeuronCluster] = []
@@ -76,8 +74,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         pl_module: LightningModule,
         optimizers: list[Optimizer] | None = None,
     ) -> None:
-        # Direct synchronization/layout clients can use ordinary nn.Module hosts.
-        # This qualification boundary applies to Lightning-managed training only.
         if not hasattr(pl_module, "automatic_optimization"):
             return
         clusters = self.__find_neuron_clusters(pl_module)
@@ -177,7 +173,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
     def __find_neuron_clusters(self, module: nn.Module) -> list[NeuronCluster]:
         from emperor.neuron._cluster.model import NeuronCluster
 
-        # modules() visits each shared cluster exactly once.
         return [child for child in module.modules() if isinstance(child, NeuronCluster)]
 
     def __prepare_optimizer_checkpoint_load(
@@ -208,8 +203,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
             if saved.optimizer_states:
                 self.__register_optimizer_load_hooks(optimizers)
             else:
-                # No serialized optimizer load is expected, but sync mutations
-                # still need rollback protection until the fit can start.
                 for optimizer in optimizers:
                     self._optimizer_load_transaction.mark_optimizer_loaded(optimizer)
                     self._scheduler_reconciler.mark_optimizer_loaded(optimizer)
@@ -320,7 +313,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         self._pending_checkpoint = None
 
     def on_train_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        # Checkpoint loading can replace the constructor's optimizer group options.
         self.__validate_dynamic_fit(trainer, pl_module, list(trainer.optimizers))
         self.__commit_optimizer_checkpoint_load()
 
@@ -352,7 +344,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
             or cluster.pruning_threshold is not None
             for cluster in self._clusters
         ):
-            # A later train-start hook can install communication on the live wrapper.
             self.__validate_ddp_communication(getattr(trainer, "strategy", None))
         self.__sync_if_membership_changed(trainer, pl_module)
 
@@ -380,8 +371,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         trainer: Trainer,
         pl_module: LightningModule,
     ) -> None:
-        # Lightning unscales after backward and before on_before_optimizer_step.
-        # Reduce each microbatch while scaled so overflow decisions agree on all ranks.
         reduced_parameter_ids: set[int] = set()
         for optimizer in list(trainer.optimizers):
             PostWrapGradientReducer.average(
@@ -454,7 +443,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
     def __apply_group_changes(
         changes: list[OptimizerGroupChange], schedulers: list[object]
     ) -> None:
-        # Preflight every affected scheduler before mutating any optimizer.
         removals = [
             SchedulerGroupRemoval.plan(
                 scheduler,

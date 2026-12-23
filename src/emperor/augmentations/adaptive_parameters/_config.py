@@ -65,7 +65,6 @@ class AdaptiveLinearLayerConfig(LinearLayerConfig):
     )
 
     def share_across_channels(self, channels: int) -> None:
-        """Bind one generation context to each image in a batch-first channel layout."""
         augmentation = self.adaptive_augmentation_config
         if augmentation is None or not any(
             (

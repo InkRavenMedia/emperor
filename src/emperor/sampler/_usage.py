@@ -81,8 +81,6 @@ class SamplerUsageTracker(Module):
         self.cumulative_expert_usage_mass.zero_()
 
     def reset_last(self) -> None:
-        """Clear only the observation associated with the most recent forward."""
-
         self.last_expert_usage_counts.zero_()
         self.last_expert_usage_mass.zero_()
 

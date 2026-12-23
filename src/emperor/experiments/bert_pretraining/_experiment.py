@@ -88,7 +88,6 @@ class BertPretrainingExperiment(ClusterExperiment):
         return token_embeddings + position_embeddings
 
     def set_token_vocabulary(self, token_texts: Sequence[str]) -> None:
-        """Bind exact token spellings, including BERT special tokens, in ID order."""
         token_embedding = getattr(self, "token_embedding", None)
         if not isinstance(token_embedding, BertTextTokenEmbedding):
             raise ValueError(
@@ -157,7 +156,6 @@ class BertPretrainingExperiment(ClusterExperiment):
                 next_sentence_labels,
             )
         )
-        # A retained tail can contain only special or unknown tokens.
         masked_count = mlm_labels.ne(self.mlm_loss_fn.ignore_index).sum()
         mlm_loss = self.mlm_loss_fn(
             mlm_logits.transpose(1, 2), mlm_labels
@@ -181,7 +179,6 @@ class BertPretrainingExperiment(ClusterExperiment):
     def forward_for_input_tokens(
         self, input_ids: Tensor, attention_mask: Tensor, token_type_ids: Tensor
     ) -> tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor | None]:
-        """Return masked-token predictions in the original input positions."""
         return self(
             input_ids, attention_mask=attention_mask, token_type_ids=token_type_ids
         )
@@ -230,8 +227,6 @@ class BertPretrainingExperiment(ClusterExperiment):
         *,
         token_type_vocab_size: int,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Validate BERT model inputs before any stochastic model operation."""
-
         if not isinstance(input_ids, Tensor) or input_ids.ndim != 2:
             raise ValueError("input_ids must be a rank-2 tensor.")
         expected_shape = tuple(input_ids.shape)

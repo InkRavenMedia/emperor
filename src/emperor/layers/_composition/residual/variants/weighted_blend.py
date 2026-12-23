@@ -1,5 +1,3 @@
-"""Weighted-blend residual connection."""
-
 from __future__ import annotations
 
 import math

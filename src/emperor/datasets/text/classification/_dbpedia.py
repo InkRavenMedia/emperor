@@ -2,9 +2,7 @@ from emperor.datasets.text.classification._csv import CsvClassification
 
 
 class DBpedia(CsvClassification):
-    vocab_size: int = (
-        193397  # approximate DBpedia vocab size with basic_english tokenizer
-    )
+    vocab_size: int = 193397
     num_classes: int = 14
     flattened_input_dim: int = vocab_size
     sequence_length: int = 128

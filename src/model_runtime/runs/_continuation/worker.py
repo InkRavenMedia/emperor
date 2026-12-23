@@ -29,7 +29,7 @@ class _ResourceModule(Protocol):
 def _resource_module() -> _ResourceModule | None:
     try:
         module = import_module("resource")
-    except ModuleNotFoundError:  # pragma: no cover - unsupported platform
+    except ModuleNotFoundError:  # pragma: no cover
         return None
     return cast(_ResourceModule, cast(object, module))
 
@@ -38,7 +38,7 @@ _RESOURCE = _resource_module()
 
 
 def _effective_limit(resource_id: int, requested: int) -> int:
-    if _RESOURCE is None:  # pragma: no cover - guarded by caller
+    if _RESOURCE is None:  # pragma: no cover
         raise RuntimeError("hard checkpoint decoder controls are unavailable")
     current_soft, current_hard = _RESOURCE.getrlimit(resource_id)
     candidates = [requested]

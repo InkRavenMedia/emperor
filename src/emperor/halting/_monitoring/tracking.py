@@ -1,5 +1,3 @@
-"""Capture halting usage without monitoring-framework concerns."""
-
 from collections.abc import Callable
 from itertools import chain
 from typing import TYPE_CHECKING, Any
@@ -259,8 +257,6 @@ class HaltingUsageTracker(Module):
 
 
 class _HaltingAttachment:
-    """Observe one strategy and restore its original instance or class bindings."""
-
     def __init__(self, halting_model: "HaltingBase[Any]", tracker: HaltingUsageTracker):
         self.halting_model = halting_model
         self.tracker = tracker

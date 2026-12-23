@@ -63,12 +63,6 @@ class Terminal(Module):
         candidates: Tensor,
         observe_routes: RouteObserver | None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Report each decision in the sampler's own order, including escape coordinates.
-
-        The observer receives dense logits [batch, candidates], the candidate table
-        [candidates, 3], and the actual selected coordinates [batch, top_k, 3].
-        Candidates are a snapshot. Logits and selections are live and read-only.
-        """
         logits: Tensor | None = None
         if observe_routes is None:
             selection = sampler.sample_probabilities_and_indices(input)

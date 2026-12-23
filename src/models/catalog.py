@@ -64,8 +64,6 @@ from models.vit.linear_adaptive import MODEL_PACKAGE as VIT_LINEAR_ADAPTIVE
 
 @dataclass(frozen=True, slots=True)
 class ModelRegistration:
-    """One validated Model Package registration and its family display order."""
-
     package: ModelPackage
     display_order: int
 
@@ -77,8 +75,6 @@ class ModelRegistration:
 
 
 class ModelCatalog(Mapping[str, ModelPackage]):
-    """Immutable, validated registry of selectable Model Packages."""
-
     def __init__(self, registrations: Iterable[ModelRegistration]) -> None:
         resolved_registrations = tuple(registrations)
         packages: dict[str, ModelPackage] = {}

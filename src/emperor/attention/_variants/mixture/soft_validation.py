@@ -1,5 +1,3 @@
-"""Supported self-attention and padding semantics for Soft MoE query slots."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch

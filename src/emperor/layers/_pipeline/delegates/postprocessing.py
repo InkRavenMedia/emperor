@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class LayerPostprocessingDelegate(Module):
-    """Own activation, gate, and dropout construction and ordering."""
-
     VALIDATOR = LayerPostprocessingDelegateValidator
 
     def __init__(

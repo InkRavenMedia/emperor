@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 
 class RecurrentCycleValidator(RecurrentCompositionValidator):
-    """Shared constraints for answer and high-state cycles."""
-
     OWNER_NAME: ClassVar[str]
     TRANSITION_NAME: ClassVar[str]
 
@@ -68,8 +66,6 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
         if config.gradient_transition_count is None or config.halting_config is None:
             return
 
-        # Only the last transition of each cycle can update halting. A partial
-        # cycle at the beginning of the gradient suffix still includes that update.
         required_update_count = (
             config.gradient_transition_count + transitions_per_iteration - 1
         ) // transitions_per_iteration

@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 
 
 class ClusterCheckpointDelegate:
-    """Apply validated membership in checkpoint order, retaining existing neurons."""
-
     def __init__(self, owner: NeuronCluster, topology: ClusterTopologyDelegate) -> None:
         self.__owner = owner
         self.__topology = topology
@@ -64,7 +62,6 @@ class ClusterCheckpointDelegate:
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
-        # PyTorch shares these lists among siblings. Count only this subtree's errors.
         self.__prior_diagnostics = (
             len(missing_keys),
             len(unexpected_keys),

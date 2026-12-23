@@ -1,5 +1,3 @@
-"""Dense token probabilities always follow the bank's expert order."""
-
 from torch import Tensor
 
 from emperor.experts._config import DenseMixtureOfExpertsConfig

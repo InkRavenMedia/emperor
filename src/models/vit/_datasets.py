@@ -17,7 +17,6 @@ from model_runtime.packages.datasets import masked_image_datasets
 
 
 def image_datasets_by_task() -> dict[ExperimentTask, list[type]]:
-    """Build fresh dataset lists for each ViT package."""
     return {
         ExperimentTask.IMAGE_CLASSIFICATION: [
             Mnist,

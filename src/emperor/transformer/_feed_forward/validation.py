@@ -1,5 +1,3 @@
-"""Validation for the two feed-forward implementations."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -46,7 +44,6 @@ class SwiGLUFeedForwardValidator:
 class FeedForwardValidator(ValidatorBase):
     @staticmethod
     def validate_layer_template(config: object, *, embedding_dim: int) -> bool:
-        """Check the bound layer widths and report whether Soft MoE owns grouping."""
         from emperor.transformer._feed_forward.variants.standard import FeedForward
         from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
 
@@ -55,8 +52,6 @@ class FeedForwardValidator(ValidatorBase):
                 "feed_forward_config must be FeedForwardConfig or SwiGLUFeedForwardConfig."
             )
 
-        # Layer supplies both widths. Check that binding before attention allocates
-        # parameters without writing the inferred dimensions back to the template.
         bound = replace(config, input_dim=embedding_dim, output_dim=embedding_dim)
         if isinstance(bound, SwiGLUFeedForwardConfig):
             SwiGLUFeedForward.VALIDATOR.validate_config(bound)

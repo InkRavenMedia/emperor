@@ -1,5 +1,3 @@
-"""Output contracts for the expert execution container."""
-
 from typing import TYPE_CHECKING
 
 from torch import Tensor

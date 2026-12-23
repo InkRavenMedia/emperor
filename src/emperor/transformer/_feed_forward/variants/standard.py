@@ -47,7 +47,6 @@ class FeedForward(Module):
         self.model = mirrored_config.build()
 
     def __mirror_stack(self, stack: ConfigBase, *, input_dim: int) -> ConfigBase:
-        """Bind widths without writing to the caller's feed-forward template."""
         from emperor.experts import MixtureOfExpertsModelConfig
 
         if isinstance(stack, LayerStackConfig):
@@ -64,7 +63,6 @@ class FeedForward(Module):
         recurrent = deepcopy(cast(RecurrentCompositionConfig, stack))
         recurrent.input_dim = input_dim
         recurrent.output_dim = self.output_dim
-        # A recurrent transition reads and writes the output width.
         recurrent.map_transition_configs(
             partial(self.__mirror_stack, input_dim=self.output_dim)
         )
@@ -93,7 +91,6 @@ class FeedForward(Module):
         batch_first: bool | EllipsisType = ...,
         causal_prefix_flag: bool = False,
     ) -> tuple[Tensor, Tensor]:
-        """Omitted layout follows direct sequence grouping, otherwise batch-first."""
         self.VALIDATOR.validate_forward_inputs(self, input_batch)
         if batch_first is ...:
             batch_first = self.grouping.default_batch_first

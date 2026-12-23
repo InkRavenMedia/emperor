@@ -1,5 +1,3 @@
-"""Flat CLI controls shared by source memory and sequence expansion."""
-
 from copy import deepcopy
 from dataclasses import replace
 from enum import Enum, auto
@@ -35,7 +33,6 @@ class ProjectionModelOptions(Enum):
 
 
 def declare_projection_model_defaults(namespace: dict[str, Any]) -> None:
-    """Place model controls beside each component's existing model config."""
     annotations = namespace.setdefault("__annotations__", {})
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
@@ -132,7 +129,6 @@ def _adaptive_memory_projection(
     if isinstance(template, AdaptiveLinearLayerConfig):
         augmentation = template.adaptive_augmentation_config
         if augmentation is not None:
-            # Each memory row is already a chunk summary.
             augmentation = replace(deepcopy(augmentation), grouping_config=None)
             return replace(
                 template,
@@ -204,7 +200,6 @@ def resolve_projection_model(
 def prefer_scoped_projection_model(
     updates: dict[str, Any], prefix: str, *, has_scoped_model: bool
 ) -> None:
-    """Use the scoped component configuration for this projection."""
     if has_scoped_model:
         updates.setdefault(f"{prefix}_model_option", None)
         updates.setdefault(f"{prefix}_model_bias_flag", None)

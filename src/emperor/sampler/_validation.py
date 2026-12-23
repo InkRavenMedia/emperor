@@ -150,8 +150,6 @@ class RouterModelValidator(ValidatorBase):
         from emperor.layers import LayerStackConfig, MirroredLayerStackConfig
 
         model_config = router_config.model_config
-        # Custom builders may have different override semantics; never run them
-        # speculatively or claim recursive preflight for those configurations.
         if type(model_config) not in (LayerStackConfig, MirroredLayerStackConfig):
             return
         resolved_config = copy.deepcopy(model_config)

@@ -141,8 +141,6 @@ class _LayerResidualTrackingContext:
 
 @dataclass(frozen=True)
 class LayerSignal:
-    """Statistics of a detached layer or gate signal."""
-
     values: Tensor
 
     def signed_saturation_fraction(self) -> Tensor:

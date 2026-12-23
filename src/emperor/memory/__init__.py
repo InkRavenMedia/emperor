@@ -1,5 +1,3 @@
-"""Public Interface for dynamic-memory configuration."""
-
 from emperor.memory._config import (
     AttentionDynamicMemoryConfig,
     DynamicMemoryConfig,

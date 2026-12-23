@@ -1,5 +1,3 @@
-"""Private attention runtime value objects."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
@@ -13,8 +11,6 @@ if TYPE_CHECKING:
 
 @dataclass(eq=False)
 class SparseAttentionRouting:
-    """Token assignments shared by all expert projections within one call."""
-
     probabilities: Tensor
     indices: Tensor
     skip_mask: Tensor | None
@@ -22,8 +18,6 @@ class SparseAttentionRouting:
 
 @dataclass(eq=False)
 class AttentionProjectionState:
-    """Forward-local contributions, in the order each projection produced them."""
-
     routing: SparseAttentionRouting | SoftSlotRouting | None = None
     auxiliary_loss: Tensor | None = None
 

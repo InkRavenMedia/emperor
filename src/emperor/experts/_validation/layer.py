@@ -1,5 +1,3 @@
-"""Private mixture-of-experts layer validation."""
-
 from typing import TYPE_CHECKING
 
 from emperor.compression import CompressionAxisOptions, CompressionConfig
@@ -18,8 +16,6 @@ if TYPE_CHECKING:
 
 
 class MixtureOfExpertsLayerValidator(Layer.VALIDATOR):
-    """Validate the row count promised by the configured routing mode."""
-
     @staticmethod
     def validate_compression(
         config: MixtureOfExpertsLayerConfig, compression: CompressionConfig

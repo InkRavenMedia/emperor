@@ -35,8 +35,6 @@ from emperor.datasets.text.translation._manifest import (
 
 @dataclass(frozen=True)
 class _WordPieceRank:
-    """Prefer more frequent, then longer pieces, breaking ties lexically."""
-
     counts: Mapping[str, int]
 
     def __call__(self, token: str) -> tuple[int, int, str]:
@@ -75,7 +73,6 @@ class TokenizerSupport:
         try:
             tokenizer = Tokenizer.from_file(str(self.tokenizer_path))
         except Exception:
-            # The tokenizers binding raises a bare Exception for malformed JSON.
             return False
         return (
             manifest == expected_manifest
@@ -115,8 +112,6 @@ class TokenizerSupport:
         return FILES
 
     def _training_text(self) -> Iterator[str]:
-        # The iterator deliberately contains only the two training files. Keeping the
-        # paired order stable makes tokenizer training reproducible.
         paths = (
             self.corpus_dir / "train.de",
             self.corpus_dir / "train.en",

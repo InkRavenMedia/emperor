@@ -17,8 +17,6 @@ from models.experiment_cli_parser import preset_name_to_cli
 
 @dataclass(frozen=True)
 class CliSelection:
-    """Validated state parsed from one Model Package CLI invocation."""
-
     experiment_task: ExperimentTask = field(
         metadata={"help": "Experiment Task selected by the CLI."}
     )

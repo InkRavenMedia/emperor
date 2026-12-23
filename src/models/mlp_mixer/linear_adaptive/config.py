@@ -142,17 +142,13 @@ SEED: Annotated[int | None, _run] = None
 _callback = Section(("Callback",))
 CALLBACK_EARLY_STOPPING_PATIENCE: Annotated[int, _callback] = 0
 CALLBACK_EARLY_STOPPING_METRIC: Annotated[str, _callback] = "validation/accuracy"
-CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = (
-    None  # Optional min/max direction for the monitored metric.
-)
+CALLBACK_EARLY_STOPPING_MODE: Annotated[MetricDirection | None, _callback] = None
 CALLBACK_EARLY_STOPPING_MIN_DELTA: Annotated[float, _callback] = 0.0
 CALLBACK_EARLY_STOPPING_STRICT: Annotated[bool, _callback] = True
 CALLBACK_EARLY_STOPPING_CHECK_FINITE: Annotated[bool, _callback] = True
 CALLBACK_CHECKPOINT_FLAG: Annotated[bool, _callback] = False
 
 _layer_stack = Section(("Layer Stack Options",))
-# - hidden_dim comes from the global HIDDEN_DIM field above.
-# - Token and channel mixer stacks inherit applicable activation/bias defaults.
 LAYER_NORM_POSITION: Annotated[LayerNormPositionOptions, _layer_stack] = (
     LayerNormPositionOptions.BEFORE
 )
@@ -209,24 +205,17 @@ SUBMODULE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _submodule_sta
 SUBMODULE_STACK_BIAS_FLAG: Annotated[bool, _submodule_stack] = STACK_BIAS_FLAG
 
 _residual = Section(("Residual Options",))
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[
@@ -256,12 +245,10 @@ RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 
 
 _gate = Section(("Gate Options",))
-# - If `STACK_GATE_FLAG` is False, the gate-specific parameters below are ignored.
 STACK_GATE_FLAG: Annotated[bool, _gate] = False
 GATE_OPTION: Annotated[LayerGateOptions | None, _gate] = LayerGateOptions.MULTIPLIER
 GATE_ACTIVATION: Annotated[ActivationOptions | None, _gate] = ActivationOptions.SIGMOID
 _gate_stack = _gate.child("Gate Stack Options")
-# - If False, gate model stack options inherit the layer stack submodule options.
 GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _gate_stack] = False
 GATE_STACK_HIDDEN_DIM: Annotated[int | None, _gate_stack] = None
 GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -286,7 +273,6 @@ GATE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool | None, _gate_stack]
 GATE_STACK_BIAS_FLAG: Annotated[bool | None, _gate_stack] = True
 
 _halting = Section(("Halting Options",))
-# - If `STACK_HALTING_FLAG` is False, the halting-specific parameters below are ignored.
 STACK_HALTING_FLAG: Annotated[bool, _halting] = False
 HALTING_OPTION: Annotated[type[HaltingConfig], _halting] = StickBreakingConfig
 HALTING_THRESHOLD: Annotated[float, _halting] = 0.999
@@ -295,7 +281,6 @@ HALTING_HIDDEN_STATE_MODE: Annotated[HaltingHiddenStateModeOptions, _halting] = 
     HaltingHiddenStateModeOptions.RAW
 )
 _halting_stack = _halting.child("Halting Stack Options")
-# - If False, halting model stack options inherit the layer stack submodule options.
 HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _halting_stack] = False
 HALTING_STACK_HIDDEN_DIM: Annotated[int | None, _halting_stack] = None
 HALTING_STACK_LAYER_NORM_POSITION: Annotated[
@@ -322,7 +307,6 @@ HALTING_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _halting_stack] = None
 
 _memory = Section(("Memory Options",))
-# - If `MEMORY_FLAG` is False, the memory-specific parameters below are ignored.
 MEMORY_FLAG: Annotated[bool, _memory] = False
 MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _memory] = (
     GatedResidualDynamicMemoryConfig
@@ -334,7 +318,6 @@ MEMORY_TEST_TIME_TRAINING_LEARNING_RATE: Annotated[float | None, _memory] = None
 MEMORY_NUM_MEMORY_SLOTS: Annotated[int, _memory] = 4
 MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[int | None, _memory] = None
 _memory_stack = _memory.child("Memory Stack Options")
-# - If False, memory model stack options inherit the layer stack submodule options.
 MEMORY_STACK_INDEPENDENT_FLAG: Annotated[bool, _memory_stack] = False
 MEMORY_STACK_HIDDEN_DIM: Annotated[int | None, _memory_stack] = None
 MEMORY_STACK_LAYER_NORM_POSITION: Annotated[
@@ -359,7 +342,6 @@ MEMORY_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool | None, _memory_st
 MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _memory_stack] = None
 
 _recurrent_layer = Section(("Recurrent Layer Options",))
-# - If `RECURRENT_FLAG` is False, the recurrent-specific parameters below are ignored.
 RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 RECURRENT_MAX_STEPS: Annotated[int, _recurrent_layer] = 2
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _recurrent_layer] = 2
@@ -389,7 +371,6 @@ RECURRENT_GATE_ACTIVATION: Annotated[ActivationOptions | None, _recurrent_gate] 
     ActivationOptions.SIGMOID
 )
 _recurrent_gate_stack = _recurrent_gate.child("Recurrent Gate Stack Options")
-# - If False, recurrent gate stack options inherit gate/submodule stack options.
 RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _recurrent_gate_stack] = False
 RECURRENT_GATE_STACK_HIDDEN_DIM: Annotated[int | None, _recurrent_gate_stack] = None
 RECURRENT_GATE_STACK_LAYER_NORM_POSITION: Annotated[
@@ -433,7 +414,6 @@ RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
     HaltingHiddenStateModeOptions, _recurrent_halting
 ] = HaltingHiddenStateModeOptions.RAW
 _recurrent_halting_stack = _recurrent_halting.child("Recurrent Halting Stack Options")
-# - If False, recurrent halting stack options inherit halting/submodule stack options.
 RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[bool, _recurrent_halting_stack] = (
     False
 )
@@ -482,7 +462,6 @@ RECURRENT_MEMORY_FLAG: Annotated[bool, _recurrent_memory] = False
 _mlp_mixer = Section(("Mlp Mixer Options",))
 _output_layer = _mlp_mixer.child("Output Layer Options")
 OUTPUT_BIAS_FLAG: Annotated[bool, _output_layer] = True
-# Use mean to average valid patch states, or cls to prepend and read a learned class token.
 IMAGE_READOUT: Annotated[ImageReadout, _output_layer] = ImageReadout.MEAN
 
 _image_patch = _mlp_mixer.child("Image Patch Options")
@@ -497,8 +476,6 @@ PATCH_DROPOUT_PROBABILITY: Annotated[float, _image_patch] = 0.0
 PATCH_BIAS_FLAG: Annotated[bool, _image_patch] = True
 
 _token_mixer_stack = _mlp_mixer.child("Token Mixer Stack Options")
-# - STACK_ACTIVATION and STACK_BIAS_FLAG supply inherited branch defaults.
-# Temporary memory tokens mixed alongside the original token positions.
 TOKEN_MIXER_SOFT_MOE_CONFIG: Annotated[
     SoftMixtureOfExpertsConfig | None, _token_mixer_stack
 ] = None
@@ -543,7 +520,6 @@ TOKEN_MIXER_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 TOKEN_MIXER_BIAS_FLAG: Annotated[bool, _token_mixer_stack] = STACK_BIAS_FLAG
 
 _channel_mixer_stack = _mlp_mixer.child("Channel Mixer Stack Options")
-# - STACK_ACTIVATION and STACK_BIAS_FLAG supply inherited branch defaults.
 SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _channel_mixer_stack] = (
     None
 )
@@ -578,7 +554,6 @@ CHANNEL_MIXER_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 CHANNEL_MIXER_BIAS_FLAG: Annotated[bool, _channel_mixer_stack] = STACK_BIAS_FLAG
 
 _token_mixer_gate = Section(("Token Mixer Gate Options",))
-# - If `TOKEN_MIXER_STACK_GATE_FLAG` is False, the gate-specific parameters below are ignored.
 TOKEN_MIXER_STACK_GATE_FLAG: Annotated[bool, _token_mixer_gate] = False
 TOKEN_MIXER_GATE_OPTION: Annotated[LayerGateOptions | None, _token_mixer_gate] = (
     LayerGateOptions.MULTIPLIER
@@ -587,7 +562,6 @@ TOKEN_MIXER_GATE_ACTIVATION: Annotated[ActivationOptions | None, _token_mixer_ga
     ActivationOptions.SIGMOID
 )
 _token_mixer_gate_stack = _token_mixer_gate.child("Token Mixer Gate Stack Options")
-# - If False, gate stack options inherit the token mixer stack options.
 TOKEN_MIXER_GATE_STACK_INDEPENDENT_FLAG: Annotated[bool, _token_mixer_gate_stack] = (
     False
 )
@@ -626,7 +600,6 @@ TOKEN_MIXER_GATE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 TOKEN_MIXER_GATE_STACK_BIAS_FLAG: Annotated[bool | None, _token_mixer_gate_stack] = True
 
 _token_mixer_halting = Section(("Token Mixer Halting Options",))
-# - If `TOKEN_MIXER_STACK_HALTING_FLAG` is False, the halting-specific parameters below are ignored.
 TOKEN_MIXER_STACK_HALTING_FLAG: Annotated[bool, _token_mixer_halting] = False
 TOKEN_MIXER_HALTING_OPTION: Annotated[type[HaltingConfig], _token_mixer_halting] = (
     StickBreakingConfig
@@ -639,7 +612,6 @@ TOKEN_MIXER_HALTING_HIDDEN_STATE_MODE: Annotated[
 _token_mixer_halting_stack = _token_mixer_halting.child(
     "Token Mixer Halting Stack Options"
 )
-# - If False, halting stack options inherit the token mixer stack options.
 TOKEN_MIXER_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _token_mixer_halting_stack
 ] = False
@@ -684,7 +656,6 @@ TOKEN_MIXER_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _token_mixer_memory = Section(("Token Mixer Memory Options",))
-# - If `TOKEN_MIXER_MEMORY_FLAG` is False, the memory-specific parameters below are ignored.
 TOKEN_MIXER_MEMORY_FLAG: Annotated[bool, _token_mixer_memory] = False
 TOKEN_MIXER_MEMORY_OPTION: Annotated[type[DynamicMemoryConfig], _token_mixer_memory] = (
     GatedResidualDynamicMemoryConfig
@@ -702,7 +673,6 @@ TOKEN_MIXER_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[
 _token_mixer_memory_stack = _token_mixer_memory.child(
     "Token Mixer Memory Stack Options"
 )
-# - If False, memory stack options inherit the token mixer stack options.
 TOKEN_MIXER_MEMORY_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _token_mixer_memory_stack
 ] = False
@@ -747,7 +717,6 @@ TOKEN_MIXER_MEMORY_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _token_mixer_recurrent_layer = Section(("Token Mixer Recurrent Layer Options",))
-# - If `TOKEN_MIXER_RECURRENT_FLAG` is False, the recurrent-specific parameters below are ignored.
 TOKEN_MIXER_RECURRENT_FLAG: Annotated[bool, _token_mixer_recurrent_layer] = False
 TOKEN_MIXER_RECURRENT_MAX_STEPS: Annotated[int, _token_mixer_recurrent_layer] = 2
 TOKEN_MIXER_RECURRENT_LAYER_NORM_POSITION: Annotated[
@@ -783,7 +752,6 @@ TOKEN_MIXER_RECURRENT_GATE_ACTIVATION: Annotated[
 _token_mixer_recurrent_gate_stack = _token_mixer_recurrent_gate.child(
     "Token Mixer Recurrent Gate Stack Options"
 )
-# - If False, recurrent gate stack options inherit the token mixer stack options.
 TOKEN_MIXER_RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _token_mixer_recurrent_gate_stack
 ] = False
@@ -847,7 +815,6 @@ TOKEN_MIXER_RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
 _token_mixer_recurrent_halting_stack = _token_mixer_recurrent_halting.child(
     "Token Mixer Recurrent Halting Stack Options"
 )
-# - If False, recurrent halting stack options inherit the token mixer stack options.
 TOKEN_MIXER_RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _token_mixer_recurrent_halting_stack
 ] = False
@@ -892,7 +859,6 @@ TOKEN_MIXER_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _channel_mixer_gate = Section(("Channel Mixer Gate Options",))
-# - If `CHANNEL_MIXER_STACK_GATE_FLAG` is False, the gate-specific parameters below are ignored.
 CHANNEL_MIXER_STACK_GATE_FLAG: Annotated[bool, _channel_mixer_gate] = False
 CHANNEL_MIXER_GATE_OPTION: Annotated[LayerGateOptions | None, _channel_mixer_gate] = (
     LayerGateOptions.MULTIPLIER
@@ -903,7 +869,6 @@ CHANNEL_MIXER_GATE_ACTIVATION: Annotated[
 _channel_mixer_gate_stack = _channel_mixer_gate.child(
     "Channel Mixer Gate Stack Options"
 )
-# - If False, gate stack options inherit the channel mixer stack options.
 CHANNEL_MIXER_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _channel_mixer_gate_stack
 ] = False
@@ -948,7 +913,6 @@ CHANNEL_MIXER_GATE_STACK_BIAS_FLAG: Annotated[
 ] = True
 
 _channel_mixer_halting = Section(("Channel Mixer Halting Options",))
-# - If `CHANNEL_MIXER_STACK_HALTING_FLAG` is False, the halting-specific parameters below are ignored.
 CHANNEL_MIXER_STACK_HALTING_FLAG: Annotated[bool, _channel_mixer_halting] = False
 CHANNEL_MIXER_HALTING_OPTION: Annotated[type[HaltingConfig], _channel_mixer_halting] = (
     StickBreakingConfig
@@ -961,7 +925,6 @@ CHANNEL_MIXER_HALTING_HIDDEN_STATE_MODE: Annotated[
 _channel_mixer_halting_stack = _channel_mixer_halting.child(
     "Channel Mixer Halting Stack Options"
 )
-# - If False, halting stack options inherit the channel mixer stack options.
 CHANNEL_MIXER_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _channel_mixer_halting_stack
 ] = False
@@ -1006,7 +969,6 @@ CHANNEL_MIXER_HALTING_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _channel_mixer_memory = Section(("Channel Mixer Memory Options",))
-# - If `CHANNEL_MIXER_MEMORY_FLAG` is False, the memory-specific parameters below are ignored.
 CHANNEL_MIXER_MEMORY_FLAG: Annotated[bool, _channel_mixer_memory] = False
 CHANNEL_MIXER_MEMORY_OPTION: Annotated[
     type[DynamicMemoryConfig], _channel_mixer_memory
@@ -1024,7 +986,6 @@ CHANNEL_MIXER_MEMORY_TEST_TIME_TRAINING_NUM_INNER_STEPS: Annotated[
 _channel_mixer_memory_stack = _channel_mixer_memory.child(
     "Channel Mixer Memory Stack Options"
 )
-# - If False, memory stack options inherit the channel mixer stack options.
 CHANNEL_MIXER_MEMORY_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _channel_mixer_memory_stack
 ] = False
@@ -1069,7 +1030,6 @@ CHANNEL_MIXER_MEMORY_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 _channel_mixer_recurrent_layer = Section(("Channel Mixer Recurrent Layer Options",))
-# - If `CHANNEL_MIXER_RECURRENT_FLAG` is False, the recurrent-specific parameters below are ignored.
 CHANNEL_MIXER_RECURRENT_FLAG: Annotated[bool, _channel_mixer_recurrent_layer] = False
 CHANNEL_MIXER_RECURRENT_MAX_STEPS: Annotated[int, _channel_mixer_recurrent_layer] = 2
 CHANNEL_MIXER_RECURRENT_LAYER_NORM_POSITION: Annotated[
@@ -1105,7 +1065,6 @@ CHANNEL_MIXER_RECURRENT_GATE_ACTIVATION: Annotated[
 _channel_mixer_recurrent_gate_stack = _channel_mixer_recurrent_gate.child(
     "Channel Mixer Recurrent Gate Stack Options"
 )
-# - If False, recurrent gate stack options inherit the channel mixer stack options.
 CHANNEL_MIXER_RECURRENT_GATE_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _channel_mixer_recurrent_gate_stack
 ] = False
@@ -1169,7 +1128,6 @@ CHANNEL_MIXER_RECURRENT_HALTING_HIDDEN_STATE_MODE: Annotated[
 _channel_mixer_recurrent_halting_stack = _channel_mixer_recurrent_halting.child(
     "Channel Mixer Recurrent Halting Stack Options"
 )
-# - If False, recurrent halting stack options inherit the channel mixer stack options.
 CHANNEL_MIXER_RECURRENT_HALTING_STACK_INDEPENDENT_FLAG: Annotated[
     bool, _channel_mixer_recurrent_halting_stack
 ] = False
@@ -1218,7 +1176,6 @@ _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both
         "Adaptive Mixer Parameters. These Options Apply To Adaptive Affine Layers In Both",
     )
 )
-# token and channel mixers; patch projection and classification remain ordinary.
 ADAPTIVE_GENERATOR_STACK_HIDDEN_DIM: Annotated[
     int,
     _adaptive_mixer_parameters_these_options_apply_to_adaptive_affine_layers_in_both,
@@ -1609,9 +1566,7 @@ MASK_GENERATOR_STACK_BIAS_FLAG: Annotated[
 ] = None
 
 
-# ==============================================================================
 _main_adaptive_generation = Section(("Main Adaptive Generation",))
-# ==============================================================================
 WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _main_adaptive_generation
 ] = None
@@ -1897,7 +1852,6 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 ] = None
 
 _token_mixer_source_memory = Section(("Token Mixer Source Memory Options",))
-# Optional chunk-compressed source memory (None retains per-token memory).
 TOKEN_MIXER_SOURCE_MEMORY_CHUNK_SIZE: Annotated[
     int | None, _token_mixer_source_memory
 ] = None

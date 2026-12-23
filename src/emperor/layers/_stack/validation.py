@@ -44,7 +44,6 @@ class LayerStackValidator(ValidatorBase):
 
     @classmethod
     def validate_config(cls, cfg: LayerStackConfig) -> None:
-        """Validate built-in stack configuration without constructing modules."""
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         cls.validate_dimensions(

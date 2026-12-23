@@ -55,7 +55,7 @@ class PatchBase(Module, Generic[_ConfigT]):
             )
 
     def _validate_projection(self) -> None:
-        """Check layout-specific requirements before parameters are initialized."""
+        pass
 
     def forward(self, X: Tensor) -> Tensor:
         self.VALIDATOR.validate_forward_inputs(self, X)

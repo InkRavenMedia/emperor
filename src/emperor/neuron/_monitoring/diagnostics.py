@@ -13,8 +13,6 @@ if TYPE_CHECKING:
     from emperor.neuron._trace import NeuronClusterTrace
 
     class _CoordinateRows(Protocol):
-        """Tensor.unique returns inverse indices only when requested."""
-
         @overload
         def unique(
             self, *, dim: int, return_inverse: Literal[True]
@@ -40,13 +38,11 @@ class NeuronObservation:
         *,
         shared_trace: bool,
     ) -> "NeuronObservation":
-        """Keep only the cluster's contribution without modifying the returned graph."""
         contribution = total_loss.detach()
         if incoming_loss is not None:
             contribution = contribution - incoming_loss
         else:
             contribution = contribution.clone()
-        # A caller requesting a trace can mutate it before the end of the batch.
         return cls(deepcopy(trace) if shared_trace else trace, contribution)
 
 
@@ -133,11 +129,6 @@ class NeuronDiagnostics:
         cls,
         trace: "NeuronClusterTrace",
     ) -> RouteDiagnosticMetrics | None:
-        """Depth counts stages survived after entry and each recurrent hop.
-
-        A visit that halts contributes to utilization and active neuron count,
-        but it does not add another surviving stage to the sample's depth.
-        """
         if trace.entry_active_mask.numel() == 0:
             return None
         route_depth = trace.entry_active_mask.detach().float()

@@ -1,5 +1,3 @@
-"""Field-by-field traversal of hierarchical byte submodels."""
-
 from collections.abc import Iterator
 from dataclasses import dataclass, fields
 
@@ -8,8 +6,6 @@ from emperor.config import ConfigBase
 
 @dataclass(frozen=True, slots=True)
 class ByteConfigTree:
-    """A subtree rooted at a named configuration or optional child."""
-
     config: object
     path: str
 

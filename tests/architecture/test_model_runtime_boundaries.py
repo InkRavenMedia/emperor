@@ -468,9 +468,16 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef)
             and node.name == "materialize_training_runs"
         )
-        materialize_contract = " ".join(
-            (ast.get_docstring(materialize_operation) or "").split()
-        )
+        contract = RUNS_ROOT / "MATERIALIZATION.md"
+        if contract.exists():
+            documentation = contract.read_text(encoding="utf-8")
+            self.assertEqual(
+                documentation.splitlines()[0],
+                f"# `{experiment_port.name}.{materialize_operation.name}`",
+            )
+        else:
+            documentation = ast.get_docstring(materialize_operation) or ""
+        materialize_contract = " ".join(documentation.split())
         self.assertIn("same order", materialize_contract)
         for identity_field in (
             "run id",

@@ -1,5 +1,3 @@
-"""Private self-attention processing implementation."""
-
 from typing import TYPE_CHECKING
 
 import torch

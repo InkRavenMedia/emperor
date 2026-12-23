@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 
 
 class SequenceExpansionBlockLayer(Layer):
-    """Expand before residual capture, committing state only after the block succeeds."""
-
     VALIDATOR = TransformerExpansionBlockValidator
 
     def __init__(self, cfg: LayerConfig, overrides: LayerConfig | None = None) -> None:
@@ -41,8 +39,6 @@ class SequenceExpansionBlockLayer(Layer):
             return super().forward(state)
 
         self.VALIDATOR.validate_expansion_state(state)
-        # Replacing fields keeps autograd links but protects the caller from a
-        # downstream rejection, including limits that depend on predicted counts.
         expanded = super().forward(replace(state))
         state.commit_recurrent_context(expanded)
         state.hidden = expanded.hidden

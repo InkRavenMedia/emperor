@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class RuntimeDefaultsError(Exception):
-    """A selected Model Package has invalid Runtime Defaults semantics."""
+    pass
 
 
 def _package_error(package: ModelPackage, exc: Exception) -> RuntimeDefaultsError:
@@ -48,8 +48,6 @@ def _snapshot_preset_lock(lock: object) -> PresetLock:
 
 @dataclass(frozen=True, slots=True)
 class RuntimeDefaultsSpec:
-    """Immutable interpretation of one selected package's Runtime Defaults."""
-
     package: ModelPackage
     _config_module: ModuleType = dataclass_field(repr=False)
     _search_space_module: ModuleType = dataclass_field(repr=False)
@@ -125,8 +123,6 @@ class RuntimeDefaultsSpec:
         return getattr(self._config_module, "CONFIG_FIELD_APPLICABILITY", {})
 
     def ordered_configuration_keys(self) -> tuple[str, ...]:
-        """Return planning keys in stable source order, then schema-hidden keys."""
-
         visible_keys = [
             key for key in self.supported_keys if key not in self.skipped_schema_keys
         ]
@@ -143,8 +139,6 @@ class RuntimeDefaultsSpec:
     def ordered_search_items(
         self, *, include_explicit: bool = False
     ) -> tuple[tuple[str, tuple[Any, ...]], ...]:
-        """Return declared search axes in stable source order."""
-
         def order(key: str) -> tuple[int, ...]:
             entry = self.search_metadata.get(key, {})
             if "line" in entry:
@@ -176,8 +170,6 @@ class RuntimeDefaultsSpec:
         return annotation_is_nullable(self.annotations.get(config_key))
 
     def validate_typed_values(self, values: Mapping[str, object]) -> None:
-        """Enforce declared package types before construction is dispatched."""
-
         validate_runtime_default_value_types(
             values,
             package="models." + self.package.catalog_key.replace("/", "."),
@@ -336,7 +328,6 @@ class RuntimeDefaultsSpec:
             output_source = sources.get("output_factor_source")
             default_source = None
             if key == "WEIGHT_FACTOR_SOURCE":
-                # Scoped legacy inputs may inherit a source from another override.
                 default_source = self.parse_value(key, "GENERATED")
             input_source = default_source if input_source is None else input_source
             output_source = default_source if output_source is None else output_source

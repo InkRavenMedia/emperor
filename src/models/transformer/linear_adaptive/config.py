@@ -864,24 +864,17 @@ RECURRENT_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _controller] = None
 RECURRENT_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _controller] = None
 
 _residual = _controller.child("Residual Options")
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[
@@ -913,27 +906,21 @@ RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 _adaptive_parameter = Section(("Adaptive Parameter Options",))
 _CONFIG_FIELD_METADATA_ALIASES: Annotated[dict[str, str], _adaptive_parameter] = {}
 
-# Grouping accepts all-valid fixed sequences. None leaves generation per row.
 GROUPING_SCOPE: Annotated[
     AdaptiveParameterGroupingScopeOptions | None, _adaptive_parameter
 ] = None
 GROUP_COUNT: Annotated[int | None, _adaptive_parameter] = None
-# Tokens per chunk; final incomplete chunks are padded internally.
 CHUNK_SIZE: Annotated[int | None, _adaptive_parameter] = None
 GROUPING_SEQUENCE_LENGTH: Annotated[int | None, _adaptive_parameter] = None
 GROUPING_INPUT_ORDER: Annotated[
     AdaptiveParameterInputOrderOptions | None, _adaptive_parameter
 ] = None
-# Chunk reducer: SUM, MEAN, MEAN_STD, ATTENTION, or RMS. None uses SUM.
 GROUPING_METHOD: Annotated[type[GroupingConfig] | None, _adaptive_parameter] = None
-# Summary normalization: DISABLED or RMS_NORM. None uses DISABLED.
 GROUPING_SUMMARY_NORMALIZATION: Annotated[
     SummaryNormalizationOptions | None, _adaptive_parameter
 ] = None
-# ATTENTION scorer width. None preserves the supplied attention model width.
 GROUPING_MODEL_CONFIG: Annotated[ConfigBase | None, _adaptive_parameter] = None
 GROUPING_ATTENTION_HIDDEN_DIM: Annotated[int | None, _adaptive_parameter] = None
-# RMS_NORM epsilon. None uses 1e-6 when summary normalization is selected.
 GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _adaptive_parameter] = None
 WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _adaptive_parameter
@@ -982,8 +969,6 @@ MASK_DIMENSION_OPTION: Annotated[MaskDimensionOptions, _adaptive_parameter] = (
 )
 MASK_TRANSITION_WIDTH: Annotated[float, _adaptive_parameter] = 0.1
 
-# Shared adaptive generator stack. Component-specific stacks inherit this unless
-# their INDEPENDENT_FLAG is enabled.
 ADAPTIVE_GENERATOR_STACK_HIDDEN_DIM: Annotated[int, _adaptive_parameter] = 64
 ADAPTIVE_GENERATOR_STACK_NUM_LAYERS: Annotated[int, _adaptive_parameter] = 1
 ADAPTIVE_GENERATOR_STACK_ACTIVATION: Annotated[

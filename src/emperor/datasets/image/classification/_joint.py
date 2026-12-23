@@ -1,5 +1,3 @@
-"""Full-pass, single-source batches for joint ViT image classification."""
-
 from __future__ import annotations
 
 import random
@@ -40,11 +38,11 @@ SourceTransform = Callable[[Image.Image | Tensor], Tensor]
 class ImageSplit(Protocol):
     @abstractmethod
     def __len__(self) -> int:
-        """Return the number of images in the split."""
+        pass
 
     @abstractmethod
     def __getitem__(self, index: int, /) -> ImageSample:
-        """Read one image and its matching annotations."""
+        pass
 
 
 class ImageBatches(Protocol):
@@ -57,7 +55,7 @@ class ImageBatches(Protocol):
         num_workers: int,
         generator: torch.Generator | None,
     ) -> DataLoader[object]:
-        """Create the sampler and loader for this source layout."""
+        pass
 
 
 class JointImageBatch(NamedTuple):
@@ -67,8 +65,6 @@ class JointImageBatch(NamedTuple):
 
 
 class _SourceBatches(Dataset[JointImageBatch]):
-    """Each sampler key asks a single worker to load one homogeneous batch."""
-
     def __init__(self, splits: Mapping[str, ImageSplit]) -> None:
         self.splits = splits
         self.sizes = {name: len(split) for name, split in splits.items()}
@@ -79,7 +75,6 @@ class _SourceBatches(Dataset[JointImageBatch]):
     def __getitem__(self, key: JointDraw) -> JointImageBatch:
         name, indices = key
         if not indices:
-            # A distributed peer can have no examples in the global tail.
             return JointImageBatch(
                 torch.empty(0, 3, 32, 32), torch.empty(0, dtype=torch.long), name
             )
@@ -111,8 +106,6 @@ class _SourceBatches(Dataset[JointImageBatch]):
 
 
 class JointImageClassification(DataModule):
-    """Four-source classification with one source per global batch."""
-
     sources: dict[str, type[ImageSource]] = {
         "mnist": Mnist,
         "fashion-mnist": FashionMNIST,
@@ -122,7 +115,6 @@ class JointImageClassification(DataModule):
     default_height = default_width = 32
     num_channels = 3
     flattened_input_dim = num_channels * default_height * default_width
-    # Upper bound for the package's scalar output-dimension metadata.
     num_classes = max(source.num_classes for source in sources.values())
     test_sources: tuple[str, ...] = tuple(sources)
     _checkpoint_fields = frozenset({"run_seed"})
@@ -191,7 +183,6 @@ class JointImageClassification(DataModule):
         if seed == self._run_seed:
             return
         self._run_seed = seed
-        # Lightning sets up the splits before restoring data-module state.
         if hasattr(self, "train"):
             self._setup_fit()
         elif hasattr(self, "val"):
@@ -223,7 +214,6 @@ class JointImageClassification(DataModule):
         self.val = self._batches(splits, train=False)
 
     def _setup_test(self) -> None:
-        # Only sources with an official test split are opened for this stage.
         splits = {
             name: source.test
             for name, source in self._sources_for("test")
@@ -247,7 +237,5 @@ class JointImageClassification(DataModule):
 
 
 class JointImageClassificationWithSVHN(JointImageClassification):
-    """Five-source joint classification with extra SVHN training images."""
-
     sources = {**JointImageClassification.sources, "svhn": JointSVHN}
     test_sources = tuple(sources)

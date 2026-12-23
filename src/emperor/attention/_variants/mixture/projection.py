@@ -1,5 +1,3 @@
-"""Sparse attention projects selected query branches and reduces them once."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 

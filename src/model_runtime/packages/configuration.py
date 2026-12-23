@@ -47,7 +47,7 @@ _OUTER_PRODUCT_CONFIG_NAME = "OuterProductDynamicWeightConfig"
 
 
 class ConfigValueError(ValueError):
-    """A Runtime Defaults value cannot be interpreted through its public type."""
+    pass
 
 
 def require_finite_learning_rate(config_key: str, value: object) -> None:
@@ -269,7 +269,6 @@ def parse_config_value(
 
 
 def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> object:
-    """Decode only package-exposed config constructors and qualified enum members."""
     if isinstance(value, dict):
         name = value.get("type")
         if not isinstance(name, str):
@@ -397,12 +396,10 @@ def serialize_config_value(value: Any) -> bool | int | float | str | None:
                     config_name == _ADDITIVE_BIAS_CONFIG_NAME
                     and activation_name == "DISABLED"
                 ):
-                    # Keep the original selector for raw additive presets and saved values.
                     return config_name
                 return f"{config_name}.{activation_name}"
             return json.dumps(payload, separators=(",", ":"))
         except TypeError:
-            # Preserve the display form for configs containing non-JSON values.
             return str(value)
     if isinstance(value, Enum) and value.name.lower() in {"none", "null"}:
         return f"{type(value).__name__}.{value.name}"

@@ -1,5 +1,3 @@
-"""Lossless byte generation with learned boundaries and explicit truncation."""
-
 import codecs
 
 import torch
@@ -66,8 +64,6 @@ class HierarchicalByteGenerator:
             next_symbol_logits = self.__next_symbol_logits(conditioning, token_bytes)
             current_byte_count = len(token_bytes)
             remaining_bytes = byte_limit - current_byte_count
-            # At the cap, permit every syntactically valid next byte to compete
-            # with controls. UTF-8 needs at most four bytes; a cap must not force EOW.
             utf8_budget = remaining_bytes or 4
             allowed_symbols = (
                 self.__allowed_symbols(token_bytes, utf8_budget)
@@ -93,8 +89,6 @@ class HierarchicalByteGenerator:
                 )
                 break
             if current_byte_count == byte_limit:
-                # A non-control prediction cannot turn this partial word into a
-                # completed word. Preserve its draw for a resumed byte budget.
                 if generator_state is not None:
                     sampling_generator.set_state(generator_state)
                 break

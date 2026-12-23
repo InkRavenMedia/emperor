@@ -32,8 +32,6 @@ def non_finite_json_values(
     *,
     path: str = "$",
 ) -> tuple[NonFiniteJsonValue, ...]:
-    """Return every non-finite float leaf with a stable JSON-style path."""
-
     invalid: list[NonFiniteJsonValue] = []
 
     def visit(current: Any, current_path: str) -> None:
@@ -56,8 +54,6 @@ def non_finite_json_values(
 
 
 def require_finite_json(value: Any, *, path: str = "$") -> None:
-    """Reject the first non-finite float in a JSON-shaped value."""
-
     invalid = non_finite_json_values(value, path=path)
     if invalid:
         raise NonFiniteJsonValueError(invalid[0])
@@ -69,8 +65,6 @@ def replace_non_finite_json(
     path: str = "$",
     on_replace: Callable[[NonFiniteJsonValue], None] | None = None,
 ) -> Any:
-    """Copy a JSON-shaped value while replacing non-finite floats with ``None``."""
-
     if isinstance(value, float):
         if math.isfinite(value):
             return value

@@ -45,8 +45,6 @@ class MaskedTokenPolicy:
         labels = token_ids.clone()
         attention_mask = (token_ids != self.special_token_ids.pad).long()
 
-        # DataLoader seeds each worker. A copied stage generator would replay
-        # the same masks independently in every worker.
         generator = self.generator if get_worker_info() is None else None
         masked_indices = self._sample_masked_indices(token_ids, generator)
         labels[~masked_indices] = self.ignore_index

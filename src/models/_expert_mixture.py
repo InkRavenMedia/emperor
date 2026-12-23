@@ -219,7 +219,6 @@ def build_expert_mixture(
 def _dense_sampler(
     sampler: SamplerConfig | None, num_experts: int
 ) -> SamplerConfig | None:
-    """Full routing has no sampled assignments or sparse load-balancing terms."""
     if sampler is None:
         return None
     return replace(
@@ -235,7 +234,6 @@ def _dense_sampler(
 
 
 def _slot_scorer(num_slots: int) -> RouterConfig:
-    """The Soft variant binds its own expert layer template and scoring dimensions."""
     return RouterConfig(
         noisy_topk_flag=False,
         model_config=LayerStackConfig(
@@ -461,7 +459,6 @@ class ExpertStackFactory(ABC):
         | type[SoftMixtureAttentionConfig],
         template: SoftMixtureOfExpertsConfig | None,
     ) -> SparseTopKMixtureOfExpertsConfig | SoftMixtureOfExpertsConfig:
-        """Resolve the selected attention projection independently of the feed-forward mixture."""
         options = self._expert_settings.mixture_options
         expert_model = self.expert_recurrent_config_factory.build_config(
             self._build_expert_stack()

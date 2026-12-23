@@ -1,1 +1,0 @@
-"""Private halting variant implementations."""

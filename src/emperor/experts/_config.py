@@ -1,5 +1,3 @@
-"""Configuration for independent token and slot mixtures."""
-
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
@@ -55,11 +53,9 @@ class TokenMixtureOfExpertsConfig(MixtureOfExpertsConfig):
 
     @property
     def routing_width(self) -> int | None:
-        """Number of assignments per token, once the template has been resolved."""
         raise NotImplementedError("A token mixture must define its routing width.")
 
     def resolve_sampler_config(self) -> "SamplerConfig":
-        """Supply a missing sampler width without mutating a reusable template."""
         sampler = cast("SamplerConfig", self.sampler_config)
         if sampler.top_k is None:
             return replace(sampler, top_k=self.routing_width)
@@ -73,8 +69,6 @@ class TokenMixtureOfExpertsConfig(MixtureOfExpertsConfig):
 
 @dataclass
 class DenseMixtureOfExpertsConfig(TokenMixtureOfExpertsConfig):
-    """Send every token to every expert."""
-
     @property
     def routing_width(self) -> int | None:
         return self.num_experts
@@ -126,8 +120,6 @@ class SoftMoERouterConfig(ConfigBase):
 
 @dataclass
 class SoftMixtureOfExpertsConfig(MixtureOfExpertsConfig):
-    """Pool tokens into slots and reconstruct each sequence from expert outputs."""
-
     slots_per_expert: int | None = optional_field(
         "Positive number of slots each expert processes per sequence or causal prefix."
     )
@@ -142,13 +134,11 @@ class SoftMixtureOfExpertsConfig(MixtureOfExpertsConfig):
         return SoftMixtureOfExperts
 
     def build_experts(self) -> "SoftExperts":
-        """Build a slot bank for projections that share routing across operations."""
         from ._variants.soft import SoftExperts
 
         return SoftExperts(self)
 
     def resolve_router_config(self) -> SoftMoERouterConfig:
-        """Bind the expert layer template without modifying either caller-owned stack."""
         slot_router = SoftMoERouterConfig(
             input_dim=self.input_dim,
             num_experts=self.num_experts,

@@ -1,5 +1,3 @@
-"""Construction settings for stack-based and gated feed-forward modules."""
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 

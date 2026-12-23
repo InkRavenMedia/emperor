@@ -1,5 +1,3 @@
-"""Adaptive projection grouping constraints at construction and during forward."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -82,7 +80,6 @@ class AttentionGroupingValidator:
     def resolve_grouped_projection_roots(
         cls, model: "MultiHeadAttentionAbstract"
     ) -> tuple[tuple[str, object], ...]:
-        """Only grouped projections need sequence checks during a forward."""
         return tuple(
             (root, config)
             for root, config in cls.grouping_configuration_roots(model)

@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 
 class LayerResidualDelegate(Module):
-    """Apply the configured residual to a layer or a recurrent branch."""
-
     VALIDATOR = LayerResidualDelegateValidator
 
     def __init__(

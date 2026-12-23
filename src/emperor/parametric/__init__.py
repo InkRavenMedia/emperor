@@ -1,5 +1,3 @@
-"""Public Interface for input-dependent parametric modules."""
-
 from emperor.parametric._config import (
     AdaptiveRouterOptions,
     ParametricLayerConfig,

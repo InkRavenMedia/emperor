@@ -1,5 +1,3 @@
-"""Generate one attention memory embedding from each reduced sequence chunk."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -74,7 +72,6 @@ class AttentionSourceMemory(Module):
         excluded_token_mask: Tensor | None = None,
         batch_first_flag: bool = True,
     ) -> tuple[Tensor, Tensor | None]:
-        """Generate chunk memory and return tokens in the source sequence layout."""
         memory_inputs = source
         valid_row_mask = None
         if excluded_token_mask is not None:

@@ -52,15 +52,12 @@ if TYPE_CHECKING:
 
 
 class Neuron(Module):
-    """Compose signal processing, memory, and spatial routing for one neuron."""
-
     COORDINATE_EMBEDDING_FREQUENCY_BASE = 10000.0
     VALIDATOR = NeuronValidator
 
     batch_counter: Tensor
     atrophy_counter: Tensor
     coordinate_embedding: Tensor | None
-    # The cluster registers these only for the corresponding growth policy.
     warmup_remaining_steps: Tensor
     routed_training_calls: Tensor
     growth_parent_coordinate: Tensor
@@ -234,7 +231,6 @@ class Neuron(Module):
         return self.__inject_coordinate_embedding(input)
 
     def process_sequence(self, state: SequenceState) -> SequenceState:
-        """Process one sequence visit. The cluster owns routing and history."""
         self.VALIDATOR.validate_sequence_state("Neuron input", state)
         self.VALIDATOR.validate_sequence_input(self, state.hidden)
         if self.training:

@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
 
 class _LinearMetricEmitter:
-    """Own the Linear monitor's metric names, conditions, and emission order."""
-
     DEAD_FEATURE_RELATIVE_FLOOR = 1e-3
 
     def __init__(self, dead_feature_relative_floor: float) -> None:

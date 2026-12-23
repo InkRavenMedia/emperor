@@ -479,7 +479,6 @@ ATTN_RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[
 
 _feed_forward_stack = Section(("Feed-Forward Stack Options",))
 FF_NUM_LAYERS: Annotated[int, _feed_forward_stack] = 1
-# Expert feed-forward leaves use bias when the selected FF path and EXPERT_BIAS_FLAG both enable it.
 FF_BIAS_FLAG: Annotated[bool, _feed_forward_stack] = True
 FF_STACK_HIDDEN_DIM: Annotated[int, _feed_forward_stack] = 512
 FF_STACK_ACTIVATION: Annotated[ActivationOptions, _feed_forward_stack] = (
@@ -811,7 +810,6 @@ ENCODER_FEED_FORWARD_NUM_LAYERS: Annotated[int, _transformer] = FF_NUM_LAYERS
 DECODER_FEED_FORWARD_NUM_LAYERS: Annotated[int, _transformer] = FF_NUM_LAYERS
 
 _mixture_of_experts = Section(("Mixture Of Experts Options",))
-# Applies to self-attention. Decoder cross-attention projects the encoder context separately.
 EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG: Annotated[
     bool | None, _mixture_of_experts
 ] = None
@@ -872,24 +870,17 @@ RECURRENT_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _controller] = None
 RECURRENT_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _controller] = None
 
 _residual = _controller.child("Residual Options")
-# - False uses the residual variant's learned query or coefficient parameters.
-# - True uses the residual stack for input-dependent queries or coefficients.
-# - For every attention residual selector, supply its RESIDUAL_BLOCK_SIZE and
-#   RESIDUAL_RMS_NORM_EPSILON explicitly (suggested: 1 for full attention, 1e-6).
 STACK_RESIDUAL_CONNECTION_OPTION: Annotated[type[ResidualConfig] | None, _residual] = (
     None
 )
 STACK_RESIDUAL_MODEL_FLAG: Annotated[bool, _residual] = False
 STACK_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _residual] = None
 STACK_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _residual] = None
-# - Applies to scalar and model-generated weighted residual coefficients.
-#   SIGMOID is recommended; DISABLED leaves the raw coefficient unchanged.
 RESIDUAL_COEFFICIENT_ACTIVATION: Annotated[ActivationOptions, _residual] = (
     ActivationOptions.SIGMOID
 )
 
 _residual_stack = _residual.child("Residual Stack Options")
-# - If False, residual stack options inherit layer stack submodule options.
 RESIDUAL_STACK_INDEPENDENT_FLAG: Annotated[bool, _residual_stack] = False
 RESIDUAL_STACK_HIDDEN_DIM: Annotated[int | None, _residual_stack] = None
 RESIDUAL_STACK_LAYER_NORM_POSITION: Annotated[

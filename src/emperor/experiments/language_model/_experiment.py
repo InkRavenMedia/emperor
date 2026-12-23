@@ -118,7 +118,6 @@ class LanguageModelExperiment(LightningModule):
     def forward_for_input_tokens(
         self, tokens: Tensor
     ) -> Tensor | tuple[Tensor, Tensor | None]:
-        """Return predictions aligned with the task's input-token labels."""
         return self(tokens)
 
     @staticmethod

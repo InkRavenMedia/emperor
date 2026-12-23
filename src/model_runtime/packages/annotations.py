@@ -1,5 +1,3 @@
-"""Resolve Runtime Defaults annotations shared by validation, parsing and Inspection."""
-
 from __future__ import annotations
 
 import inspect
@@ -45,8 +43,6 @@ def resolved_annotations(module: ModuleType) -> Mapping[str, Any]:
 
 
 class ModuleAnnotations(Mapping[str, Any]):
-    """Read annotations on demand so unknown keys retain validation precedence."""
-
     def __init__(self, module: ModuleType) -> None:
         self._module = module
 
