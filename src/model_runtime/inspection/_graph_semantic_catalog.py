@@ -31,6 +31,7 @@ class SemanticTypePolicy:
     graph_role: GraphRole = "architecture"
     residual_field_descriptions: tuple[str, str] | None = None
     shares_layer_configuration: bool = False
+    fallback_description: str | None = None
 
 
 class SemanticTypeCatalog:
@@ -80,6 +81,7 @@ def _semantic_type_policy(
     graph_role: GraphRole = "architecture",
     residual_field_descriptions: tuple[str, str] | None = None,
     shares_layer_configuration: bool = False,
+    fallback_description: str | None = None,
 ) -> SemanticTypePolicy:
     return SemanticTypePolicy(
         type_reference=_LazyTypeReference.parse(type_reference),
@@ -87,6 +89,7 @@ def _semantic_type_policy(
         graph_role=graph_role,
         residual_field_descriptions=residual_field_descriptions,
         shares_layer_configuration=shares_layer_configuration,
+        fallback_description=fallback_description,
     )
 
 
@@ -440,6 +443,152 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
         _semantic_type_policy(
             "emperor.transformer._config.TransformerDecoderLayerConfig",
             residual_field_descriptions=_TRANSFORMER_DECODER_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.attention._ops.processing.MaskedAttentionProcessor",
+            fallback_description="Attention with explicit score, normalization and dropout stages.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.mixer.layer.MixerAttention",
+            fallback_description="Apply one shared configured model across every token-axis vector.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.mixture.config.MixtureAttentionConfig",
+            fallback_description="Geometry shared by attention over several expert branches.",
+        ),
+        _semantic_type_policy(
+            "emperor.embedding.contextual._encoding.Utf8BitEncoder",
+            fallback_description="Parameter-free, uncached UTF-8 byte-to-bit conversion.",
+        ),
+        _semantic_type_policy(
+            "emperor.embedding.hierarchical.decoder._config.HierarchicalByteDecoderConfig",
+            fallback_description="Explicit child composition for the HAT v2 adaptation, not a paper preset.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.classifier._joint.JointImageClassifierConfig",
+            fallback_description="The selected ViT configuration with fixed, dataset-local output heads.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.classifier._masked_image_config.MaskedImageModelConfig",
+            fallback_description="Image geometry and native encoder stages for masked pixel reconstruction.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.classifier._mixed.MixedImageClassifier",
+            fallback_description="Predict the source dataset and local class from one shared image projection.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.classifier._mixed.MixedImageClassifierConfig",
+            fallback_description="An image backbone with a single dataset-and-class output projection.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.language_model._config.HierarchicalObjectiveConfig",
+            fallback_description="Equation 5 by default; normalization and native auxiliaries are explicit.",
+        ),
+        SemanticTypePolicy(
+            type_reference=_LazyTypeReference(
+                "emperor.experiments.language_model._hierarchical", "_AccumulatedRatio"
+            ),
+            fallback_description="Sum both sides before division, including control-only document batches.",
+        ),
+        _semantic_type_policy(
+            "emperor.experiments.translation._experiment.TranslationExperiment",
+            fallback_description="Shared teacher-forced training and corpus evaluation for translation models.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._layers.experts.Experts",
+            fallback_description="Own only the expert networks so iteration and state keys follow expert order.",
+        ),
+        _semantic_type_policy(
+            "emperor.experts._variants.soft.SoftExperts",
+            fallback_description="Slot networks shared by Soft MoE and attention projections.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.config.InnerThinkingRecurrentConfig",
+            fallback_description="Token-selective recurrence with a full first pass and masked updates.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.config.RecurrentCompressionConfig",
+            fallback_description="Infer a SoftSlot scoring template from recurrent transition models.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._pipeline.delegates.normalization_variants.DynamicErf",
+            fallback_description="Derf: weight * erf(alpha * x + shift) + bias.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._pipeline.delegates.normalization_variants.DynamicISRU",
+            fallback_description="Experimental DyISRU: sqrt(C) * x / sqrt(beta + x**2), then affine.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._pipeline.delegates.normalization_variants.DynamicTanh",
+            fallback_description="DyT: weight * tanh(alpha * x) + bias, with scalar alpha initially 0.5.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._pipeline.delegates.normalization_variants.ElementwiseNormalization",
+            fallback_description="Share feature validation, affine parameters, and precision handling.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._stack.shared_controllers.LayerStackSharedControllers",
+            fallback_description="Own stack-wide controller construction, validation, and binding.",
+        ),
+        _semantic_type_policy(
+            "emperor.neuron._cluster.model.NeuronGrid",
+            fallback_description="Registered neurons in checkpoint order. Only Neurons are added to the grid.",
+        ),
+        _semantic_type_policy(
+            "emperor.neuron._neuron.core.Neuron",
+            fallback_description="Compose signal processing, memory, and spatial routing for one neuron.",
+        ),
+        _semantic_type_policy(
+            "emperor.neuron._terminal.routing.delegate.RoutingTreeDelegate",
+            fallback_description="Own and execute an independently parameterized spatial routing tree.",
+        ),
+        _semantic_type_policy(
+            "emperor.neuron._terminal.routing.node.RoutingTreeNode",
+            fallback_description="Own one direction or leaf sampler and route its selected input rows.",
+        ),
+        _semantic_type_policy(
+            "emperor.nn._module.Module",
+            fallback_description="The base class of models.",
+        ),
+        _semantic_type_policy(
+            "emperor.transformer._feed_forward.variants.swiglu.SwiGLUFeedForward",
+            fallback_description="Three native dense, bias-free projections implementing SwiGLU.",
+        ),
+        _semantic_type_policy(
+            "emperor.transformer.hierarchical._config.HierarchicalLanguageModelConfig",
+            fallback_description="Supplied encoder, causal backbone and byte head; no word vocabulary.",
+        ),
+        _semantic_type_policy(
+            "emperor.transformer.hierarchical._language_model.HierarchicalLanguageModel",
+            fallback_description="Compose independent token encoding, causal context, and byte prediction.",
+        ),
+        _semantic_type_policy(
+            "emperor.transformer.sequence_expansion._block.SequenceExpansionBlockLayer",
+            fallback_description="Expand before residual capture, committing state only after the block succeeds.",
+        ),
+        _semantic_type_policy(
+            "emperor.transformer.sequence_expansion._model.SequenceExpansion",
+            fallback_description="Predict per-sample growth and place generated positions after valid tokens.",
+        ),
+        _semantic_type_policy(
+            "models._adaptive_linear_template.AdaptiveLinearLayerTemplateConfig",
+            fallback_description="Construct a concrete configuration when the owning layer supplies dimensions.",
+        ),
+        _semantic_type_policy(
+            "models._image_patches.ImagePatchStages",
+            fallback_description="Expose the native encoder schedule to both reconstruction and head selection.",
+        ),
+        _semantic_type_policy(
+            "models.mlp_mixer.expert_linear_adaptive._text_model.MaskedWordModel",
+            fallback_description="Reuse the shared pretraining task, never a sibling Model Package.",
+        ),
+        _semantic_type_policy(
+            "models.mlp_mixer.expert_linear_adaptive.experiment_config.MaskedWordExperimentConfig",
+            fallback_description="Package-owned text boundary; independent of the image classifier.",
+        ),
+        _semantic_type_policy(
+            "models.vit._classification_reconstruction.ImageClassificationReconstruction",
+            fallback_description="Share normalized ViT features between class and masked RGB readouts.",
         ),
     )
 )
