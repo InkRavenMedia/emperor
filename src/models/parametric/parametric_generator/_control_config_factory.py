@@ -174,7 +174,6 @@ def build_generator_config(
         sampler_config=None,
         expert_model_config=expert_model_config,
     )
-    # The outer parametric sampler owns the assignment width and ID contract.
     if mixture_options.generator_expert_option is DenseMixtureOfExpertsConfig:
         return DenseMixtureOfExpertsConfig(**common)
     return SparseTopKMixtureOfExpertsConfig(

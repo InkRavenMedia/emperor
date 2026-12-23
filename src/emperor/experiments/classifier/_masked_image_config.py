@@ -42,8 +42,6 @@ class _PatchStages(Protocol):
 
 @dataclass
 class MaskedImageModelConfig(ModelConfig):
-    """Image geometry and native encoder stages for masked pixel reconstruction."""
-
     DEFAULT_RECONSTRUCTION_HEAD_BANK_SIZE: ClassVar[int] = 4
 
     mask_ratio: float = 0.5
@@ -93,7 +91,6 @@ class MaskedImageModelConfig(ModelConfig):
         return patch
 
     def validate_patch_reconstruction(self, *, output_dim: int | None) -> None:
-        """Check the resolved encoder and grid before allocating either model."""
         patch = self.image_patch
         if patch is None:
             return

@@ -19,8 +19,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class BeamSelection:
-    """Identify retained parent and branch rows for one beam-routing step."""
-
     parent_rows: Tensor
     branch_indices: Tensor
     expansion_mask: Tensor
@@ -166,8 +164,6 @@ class BeamSelection:
 
 
 class BeamRoutingDelegate:
-    """Expand and retain beam routes using the shared routing lifecycle."""
-
     def __init__(
         self,
         owner: NeuronCluster,

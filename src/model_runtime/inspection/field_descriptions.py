@@ -202,8 +202,6 @@ def config_field_description(
     nullable: bool,
     default: Any,
 ) -> str:
-    """Return practical help text for a public config field."""
-
     description_key = key
     for prefix in ("ENCODER_", "DECODER_", "DECODER_SELF_", "DECODER_CROSS_"):
         unscoped_key = key.removeprefix(prefix)

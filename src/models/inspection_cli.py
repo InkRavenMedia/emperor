@@ -30,8 +30,6 @@ from models.config_overrides import (
     extract_config_overrides,
 )
 
-# The 64/12 expert-adaptive ViT baseline has 57,657 registered modules. Its full Python trace
-# examines millions of local values for tensor shapes.
 _MIXED_IMAGE_PRINT_LIMITS = InspectionCaptureLimits(
     maximum_graph_modules=65_536,
     maximum_graph_relationships=65_536,

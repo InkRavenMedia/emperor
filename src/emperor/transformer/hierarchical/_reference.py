@@ -1,5 +1,3 @@
-"""Explicit HAT v2 reference composition from reusable Emperor primitives."""
-
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
@@ -28,13 +26,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class HatV2Reference:
-    """Build the Llama-family reference at an explicit experiment scale.
-
-    RoPE base 10000, RMS epsilon 1e-5 and FFN rounding follow original Llama.
-    HAT v2 does not separately specify these numerical defaults. Context and
-    byte limits are execution bounds, not implicit word-boundary rules.
-    """
-
     byte_dim: int
     backbone_dim: int
     byte_heads: int

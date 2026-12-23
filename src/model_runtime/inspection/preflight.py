@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 _DENSE_PARAMETER_ALLOWANCE = 6
 _PARAMETER_MEMORY_SHARE_DIVISOR = 2
-_CONTEXTUAL_BYTE_FEATURE_WIDTH = 9  # Eight bits and a byte-presence mask.
+_CONTEXTUAL_BYTE_FEATURE_WIDTH = 9
 _WEIGHT_BANK_COUNT = "weight_mixture_num_experts"
 _BIAS_BANK_COUNT = "bias_mixture_num_experts"
 _BACKBONE_LAYER_FIELDS = (
@@ -425,10 +425,8 @@ class _InspectionPreflight:
             ),
             default=1,
         )
-        # Budget the two feed-forward arms and an additional adaptive router
-        # projection per expert layer at each backbone layer.
         expert_projections = 3 * backbone_depth * expert_count * expert_depth
-        attention_projections = 4 * backbone_depth  # Separate Q, K, V, and output.
+        attention_projections = 4 * backbone_depth
         return (
             layer_count + expert_projections + attention_projections
         ) * bank_parameters
@@ -474,7 +472,6 @@ class _InspectionPreflight:
                 "num_experts",
                 exclude=(_WEIGHT_BANK_COUNT, _BIAS_BANK_COUNT)
                 if self._separate_matrix_banks
-                # This bank belongs to the mixed-image head estimated below.
                 else ("output_weight_mixture_num_experts",),
             ),
             default=1,
@@ -699,8 +696,6 @@ def preflight_inspection_configuration(
     memory_limit_bytes: int | None = None,
     effective_configuration: ModelConfig | None = None,
 ) -> int:
-    """Validate construction bounds and return a structural parameter estimate."""
-
     untrusted_configuration = cast(object, effective_configuration)
     if untrusted_configuration is None:
         validated_configuration = None

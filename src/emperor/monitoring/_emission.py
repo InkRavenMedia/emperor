@@ -15,8 +15,6 @@ DEFAULT_IMAGE_MAX_SIDE = 1_024
 
 @dataclass(frozen=True)
 class _ImageLayout:
-    """Restore the axes removed or moved for NCHW interpolation."""
-
     rank: int
     channels_last: bool = False
 

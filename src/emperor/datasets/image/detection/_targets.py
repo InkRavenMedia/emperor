@@ -1,5 +1,3 @@
-"""Detection batches keep one target per image, including images with no boxes."""
-
 from collections.abc import Sequence
 
 import torch

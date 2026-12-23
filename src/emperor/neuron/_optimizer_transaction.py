@@ -1,5 +1,3 @@
-"""Atomic optimizer mutations used by current Neuron checkpoints."""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -74,8 +72,6 @@ class _OptimizerLoadSnapshot:
 
 
 class NeuronOptimizerLoadTransaction:
-    """Retain the complete pre-load optimizer state until fit can start."""
-
     def __init__(self) -> None:
         self._snapshots: list[_OptimizerLoadSnapshot] = []
 
@@ -103,8 +99,6 @@ class NeuronOptimizerLoadTransaction:
         self._snapshots.clear()
 
     def commit(self) -> None:
-        """Keep current optimizer mutations and discard rollback snapshots."""
-
         self._snapshots.clear()
 
     def clear(self) -> None:

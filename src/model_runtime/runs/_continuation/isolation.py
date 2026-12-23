@@ -118,7 +118,7 @@ def _worker_request(
 
 def _start_worker() -> subprocess.Popen[bytes]:
     try:
-        return subprocess.Popen(  # noqa: S603 - fixed interpreter/module command
+        return subprocess.Popen(  # noqa: S603
             _WORKER_COMMAND,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,

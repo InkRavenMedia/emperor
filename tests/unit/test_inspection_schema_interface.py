@@ -6,7 +6,8 @@ import unittest
 from copy import copy, deepcopy
 from dataclasses import asdict, astuple, fields, replace
 from enum import Enum
-from inspect import signature
+from inspect import getfile, signature
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
@@ -127,7 +128,14 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
     def test_parsed_overrides_documents_transient_non_authoritative_provenance(
         self,
     ) -> None:
-        documentation = ParsedOverrides.__doc__ or ""
+        contract = Path(getfile(ParsedOverrides)).with_name("PARSED_OVERRIDES.md")
+        if contract.exists():
+            documentation = contract.read_text(encoding="utf-8")
+            self.assertEqual(
+                documentation.splitlines()[0], f"# `{ParsedOverrides.__name__}`"
+            )
+        else:
+            documentation = ParsedOverrides.__doc__ or ""
 
         for phrase in (
             "process-local diagnostic",

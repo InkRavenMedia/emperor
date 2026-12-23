@@ -1,5 +1,3 @@
-"""Read the pinned torchtext language-modeling sources once per adapter."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
@@ -21,8 +19,6 @@ class CorpusSource(Protocol):
     splits: Callable[[object, str], Iterable[_Split]]
 
 
-# The pinned torchtext package is untyped. Only its split reader and field
-# constructor are needed, including its insertion of <eos> at line boundaries.
 _datasets = import_module("torchtext.datasets")
 PennTreebankSource: CorpusSource = _datasets.PennTreebank
 WikiText2Source: CorpusSource = _datasets.WikiText2
@@ -51,7 +47,6 @@ class TextCorpus:
             yield from example.text
 
     def lines(self, split: str) -> Iterator[str]:
-        """Restore nonempty text units before training a WordPiece tokenizer."""
         for example in self._splits[split].examples:
             words: list[str] = []
             for token in example.text:

@@ -84,10 +84,8 @@ def _nested_configs(config_node: object) -> Iterator[ConfigBase]:
 
 
 def _isolate_token_rows(stack_config: _StackConfig) -> _StackConfig:
-    """Copy a stack so each byte-encoded token stays independent of the batch."""
     isolated = copy.deepcopy(stack_config)
     for child in _nested_configs(isolated):
-        # Grouping mixes rows; schedules are coordinated by the byte component.
         if isinstance(child, AdaptiveParameterAugmentationConfig):
             child.grouping_config = None
     return isolated
@@ -117,7 +115,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
 
     def _build_hierarchical_embedding_config(self) -> HierarchicalByteEmbeddingConfig:
         options = self.embedding_options
-        # Each token's bytes follow the leading [W] pooling symbol.
         byte_sequence_length = options.hierarchical_max_token_bytes + 1
         byte_position_config = TextLearnedPositionalEmbeddingConfig(
             num_embeddings=byte_sequence_length,
@@ -139,7 +136,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
             num_layers=options.hierarchical_encoder_num_layers,
             last_layer_bias_option=LastLayerBiasOptions.DEFAULT,
             apply_output_postprocessing_flag=True,
-            # The wrapped encoder layer owns its norm, residual, and dropout.
             layer_config=layer_config,
         )
         encoder_config = TransformerConfig(encoder_stack_config=encoder_stack_config)
@@ -167,8 +163,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
     ) -> TransformerEncoderLayerConfig:
         decoder_options = self.decoder_options
         attention_options = self.attention_options
-        # The transformer's adaptive projection and feed-forward stacks, without
-        # attention heads or feed-forward experts.
         attention_projection_base_stack_config = (
             self._build_attention_projection_base_stack_config()
         )
@@ -181,7 +175,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
         )
         residual_config = AdditiveResidualConfig()
         attention_config = SelfAttentionConfig(
-            # Bounds the largest equal-length token group in one batch.
             batch_size=self.batch_size * self.sequence_length,
             num_heads=attention_options.num_heads,
             embedding_dim=self.hidden_dim,
@@ -242,7 +235,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
         )
 
     def _build_embedding_moe_config(self, input_dim: int) -> MixtureOfExpertsConfig:
-        # Copy the transformer's expert and router architecture, not their weights.
         stack_options = self._attention_experts_stack_options()
         model_config = self._build_expert_model_config(
             stack_options, self.grouping_config
@@ -252,7 +244,6 @@ class GptExpertLinearAdaptiveConfigBuilder(
         )
         mixture.input_dim = input_dim
         mixture.output_dim = self.hidden_dim
-        # These are the contextual component's causal/batch-isolation constraints.
         mixture.capacity_factor = 0.0
         mixture.routing_initialization_mode = RoutingInitializationMode.LAYER
         mixture.compute_expert_mixture_flag = True

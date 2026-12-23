@@ -1,5 +1,3 @@
-"""Compose independent byte components with a supplied causal Transformer backbone."""
-
 from ._batch import HierarchicalLanguageModelBatch
 from ._config import HierarchicalLanguageModelConfig
 from ._records import HierarchicalTextGenerationOutput

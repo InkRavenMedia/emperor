@@ -384,7 +384,6 @@ class AdaptiveParameterAugmentationValidator(
             ):
                 continue
             if variant.model_config is None:
-                # A shallow copy keeps undeclared fields visible for rejection.
                 variant = copy(variant)
                 variant.model_config = config.model_config
             variant_owner = variant.registry_owner()

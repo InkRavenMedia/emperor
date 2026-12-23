@@ -16,8 +16,6 @@ _COPY_CHUNK_BYTES = 1024 * 1024
 
 @dataclass(slots=True)
 class CheckpointSnapshot:
-    """Private immutable bytes admitted from one opened source descriptor."""
-
     source_path: Path
     path: Path
     sha256: str

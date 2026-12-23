@@ -1,5 +1,3 @@
-"""Matrix banks consumed by the parametric layer's routing pipeline."""
-
 from dataclasses import replace
 
 from torch import Tensor

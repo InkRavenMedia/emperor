@@ -125,8 +125,6 @@ class _ParametricDiagnostics:
 
 
 class ParametricLayerMonitorCallback(Callback):
-    """Log generated-parameter and mixture-router diagnostics."""
-
     def __init__(
         self,
         log_every_n_steps: int = 100,

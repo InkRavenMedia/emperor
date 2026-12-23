@@ -1,1 +1,0 @@
-"""Private neuron-cluster implementation."""

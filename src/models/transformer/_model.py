@@ -128,7 +128,6 @@ class TranslationModel(TranslationExperiment):
         target_input_ids: Tensor,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor]:
-        """Return all token logits, or restore input positions with align_to_input."""
         self._validate_ids(source_ids, self.source_sequence_length, "source")
         self._validate_ids(
             target_input_ids,

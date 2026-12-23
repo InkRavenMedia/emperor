@@ -10,7 +10,6 @@ from emperor.datasets.text.ner._schema import NERSample, NERSchema
 _SOURCE = RowProvider[NERSample]("conll2003")
 _NERItem = tuple[torch.Tensor, torch.Tensor]
 
-# CoNLL-2003 NER tag set (BIO scheme)
 _NER_TAGS = [
     "O",
     "B-PER",
@@ -49,8 +48,8 @@ class _NERDataset(Dataset[_NERItem]):
 
 
 class CoNLL2003(DataModule):
-    vocab_size: int = 23624  # approximate CoNLL-2003 token vocab size
-    num_classes: int = 9  # O + 4 entity types x B/I
+    vocab_size: int = 23624
+    num_classes: int = 9
     sequence_length: int = 128
 
     def __init__(

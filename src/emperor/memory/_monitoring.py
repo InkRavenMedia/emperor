@@ -118,8 +118,6 @@ class _MemoryDiagnostics:
 
 
 class MemoryMonitorCallback(Callback):
-    """Log output, contribution, and gate diagnostics for dynamic memory."""
-
     _GATE_SUBMODULE_NAMES = ("memory_gate_model", "memory_weight_model")
 
     def __init__(self, log_every_n_steps: int = 100) -> None:
@@ -165,7 +163,6 @@ class MemoryMonitorCallback(Callback):
             partial(self.__log_memory_output, module_name, trainer, pl_module),
         )
         self._captures[module_name] = capture
-        # PyTorch runs both sets of hooks inside _call_impl, outside forward.
         capture.bindings.observe("_call_impl", capture.run)
         self._hooks.append(memory_module.register_forward_pre_hook(capture.begin))
         self._hooks.append(memory_module.register_forward_hook(capture.finish))

@@ -1,5 +1,3 @@
-"""Private attention bias operations."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 

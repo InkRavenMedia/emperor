@@ -102,7 +102,6 @@ class InnerThinkingTokenSelection:
             -1, -1, mask.shape[-1]
         )
         selected_mask = expanded_mask.gather(1, query_indices)
-        # Cross-attention keeps the complete source sequence.
         if select_keys:
             key_indices = attention_branch_indices.unsqueeze(1).expand(
                 -1, selected_token_count, -1

@@ -79,7 +79,6 @@ class AttentionSourceMemoryValidator:
 
     @staticmethod
     def validate_context_model(config: "ConfigBase | None") -> None:
-        """Scorers and generators must keep context rows independent."""
         from emperor.attention import MixerAttentionConfig, MultiHeadAttentionConfig
         from emperor.experts import MixtureOfExpertsConfig
         from emperor.layers import (

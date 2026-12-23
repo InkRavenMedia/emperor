@@ -66,14 +66,6 @@ if TYPE_CHECKING:
 
 
 class HierarchicalLanguageModel(Module):
-    """Compose independent token encoding, causal context, and byte prediction.
-
-    Context/target shifting belongs to the batch codec; the backbone output at
-    slot i predicts that slot's next-token target. BOS is a learned vector added
-    by this integration. See docs/hierarchical-implementation-review.md for the
-    v2 mapping and the differences from the released TFree-HAT models.
-    """
-
     VALIDATOR = HierarchicalLanguageModelValidator
 
     def __init__(
@@ -92,7 +84,6 @@ class HierarchicalLanguageModel(Module):
         self.encoder = cast("_ByteEncoder", resolved.embedding.build())
         self.backbone = resolved.backbone.build()
         self.decoder = cast("_ByteDecoder", resolved.decoding.build())
-        # One C in HAT equations 1 and 4; standalone components still own a table.
         self.decoder.byte_embedding = self.encoder.byte_embedding
         self.register_buffer(
             "_hat_protocol_version", torch.tensor(HAT_PROTOCOL_VERSION)
@@ -177,7 +168,6 @@ class HierarchicalLanguageModel(Module):
         )
 
     def __sequence_groups(self, valid_tokens: Tensor) -> list[tuple[int, Tensor]]:
-        """Validate all group capacities before the first stochastic layer runs."""
         lengths = valid_tokens.sum(-1)
         groups: list[tuple[int, Tensor]] = []
         group_lengths = lengths.cpu().bincount().nonzero().flatten()

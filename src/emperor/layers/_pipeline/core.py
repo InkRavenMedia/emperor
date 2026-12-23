@@ -122,7 +122,6 @@ class LayerProcessingPipeline(Module):
     ) -> LayerState:
         state = self.__prepare_model_input(state)
         model_output = run_model(state)
-        # Preserve the model's layout for alignment while delegates mutate the copy.
         state = self.__postprocess_model_output(replace(model_output))
         pre_residual_hidden = state.hidden
 

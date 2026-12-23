@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class RoutingTreeNode(Module):
-    """Own one direction or leaf sampler and route its selected input rows."""
-
     global_connection_indices: Tensor
     output_width: int
 
@@ -56,7 +54,6 @@ class RoutingTreeNode(Module):
                 self.plan.direction_top_k[self.node_plan.level]
                 * self.__child_output_width()
             )
-        # Child samplers are initialized before their parent, preserving RNG order.
         self.sampler = cast(SamplerModel, sampler_config.build())
 
     @classmethod
@@ -68,7 +65,6 @@ class RoutingTreeNode(Module):
         leaf_sampler: SamplerConfig,
         direction_sampler: SamplerConfig,
     ) -> SamplerConfig:
-        """Resolve the same local widths and templates for preflight and build."""
         if node.is_leaf:
             template = leaf_sampler
             num_experts = len(node.connection_indices)
@@ -89,8 +85,6 @@ class RoutingTreeNode(Module):
         num_experts: int,
         top_k: int,
     ) -> SamplerConfig:
-        """Derive an independent node config without constructing a sampler."""
-
         derived_config = copy.deepcopy(template)
         derived_config.num_experts = num_experts
         derived_config.top_k = top_k

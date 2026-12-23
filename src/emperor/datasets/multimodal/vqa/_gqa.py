@@ -11,8 +11,8 @@ class _Question(TypedDict):
 
 
 class GQA(QuestionAdapter):
-    num_classes: int = 1852  # approximate number of unique GQA answers
-    vocab_size: int = 3097  # approximate GQA question vocab size
+    num_classes: int = 1852
+    vocab_size: int = 3097
 
     def __init__(
         self,

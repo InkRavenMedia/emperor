@@ -1,5 +1,3 @@
-"""Private mixture-of-attention-heads processing implementation."""
-
 from typing import TYPE_CHECKING
 
 import torch
@@ -71,7 +69,6 @@ class MixtureOfAttentionHeadsProcessor(MaskedAttentionProcessor):
         )
         if relative_logits is not None:
             logits = logits + relative_logits
-        # Merge batch, expert and head axes to match the canonical mask.
         branch_logits = logits.flatten(0, 2)
         return self._add_attention_mask(
             branch_logits, attention_inputs.merged_attention_mask

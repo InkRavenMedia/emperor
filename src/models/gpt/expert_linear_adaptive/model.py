@@ -140,7 +140,6 @@ class Model(GptBackbone[ExperimentConfig, GptBoundaryConfig]):
             )
 
     def set_token_vocabulary(self, token_texts: Sequence[str]) -> None:
-        """Bind exact vocabulary spellings in token-ID order for standalone inference."""
         if getattr(self, "token_text_adapter", None) is None:
             raise ValueError(
                 "Token text vocabulary is only used with contextual or hierarchical "
@@ -198,7 +197,6 @@ class Model(GptBackbone[ExperimentConfig, GptBoundaryConfig]):
         attention_mask: Tensor | None = None,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor] | HierarchicalByteDecoderOutput:
-        """Return all token logits, or restore input positions with align_to_input."""
         if hasattr(self, "hierarchical_model"):
             if attention_mask is not None:
                 raise ValueError("hierarchical batches carry their own attention_mask")
@@ -230,7 +228,6 @@ class Model(GptBackbone[ExperimentConfig, GptBoundaryConfig]):
             )
             hidden, loss = state.hidden, state.loss
             if self.boundary_config.embedding_options.hierarchical_flag:
-                # Byte positions are token-local; add sentence positions here.
                 hidden = hidden + self.positional_embedding(input_ids)
         else:
             hidden = self.token_embedding(input_ids) + self.positional_embedding(

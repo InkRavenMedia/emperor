@@ -1,5 +1,3 @@
-"""Atomic scheduler synchronization for dynamic Neuron optimizers."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -46,8 +44,6 @@ class SchedulerGroupLoadBinding:
 
 @dataclass(frozen=True)
 class _SchedulerNode:
-    """Pair a scheduler with its own checkpoint state during tree traversal."""
-
     scheduler: object
     saved_state: StateRecord | None = None
 
@@ -92,8 +88,6 @@ class _SchedulerNode:
 
 @dataclass(frozen=True)
 class SchedulerGroupRemoval:
-    """Plan a consistent edit to every group-indexed list of a scheduler tree."""
-
     scheduler: object
     removed_group_indices: tuple[int, ...]
     previous_group_count: int
@@ -143,7 +137,6 @@ class SchedulerGroupRemoval:
     def apply(self) -> None:
         if not self.removed_group_indices:
             return
-        # The optimizer edits between planning and application may have resized lists.
         self.__validate()
         indices = sorted(self.removed_group_indices, reverse=True)
         for node in _SchedulerNode(self.scheduler).walk():
@@ -194,8 +187,6 @@ class _NamespaceSnapshot:
 
 
 class _SchedulerSnapshots:
-    """Capture each mutable namespace once, retaining original list identities."""
-
     def __init__(self) -> None:
         self.__namespaces: dict[int, _NamespaceSnapshot] = {}
 
@@ -259,8 +250,6 @@ class _SchedulerMigration:
 
 
 class NeuronSchedulerMutationTransaction:
-    """Make a set of live scheduler mutations atomic."""
-
     def __init__(self) -> None:
         self._snapshots = _SchedulerSnapshots()
 
@@ -277,8 +266,6 @@ class NeuronSchedulerMutationTransaction:
 
 
 class NeuronSchedulerCheckpointReconciler:
-    """Own temporary scheduler edits until checkpoint restoration succeeds."""
-
     def __init__(self) -> None:
         self._migrations: list[_SchedulerMigration] = []
 

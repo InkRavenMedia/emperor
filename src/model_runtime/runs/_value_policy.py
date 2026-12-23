@@ -6,7 +6,6 @@ from typing import Any, cast
 
 
 def deep_freeze(value: Any) -> Any:
-    """Copy nested Runs values into recursively immutable containers."""
     if isinstance(value, Mapping):
         mapping = cast(Mapping[object, Any], value)
         return MappingProxyType(
@@ -22,7 +21,6 @@ def deep_freeze(value: Any) -> Any:
 
 
 def deep_thaw(value: Any) -> Any:
-    """Project frozen Runs values into fresh ordinary wire containers."""
     if isinstance(value, Mapping):
         mapping = cast(Mapping[str, Any], value)
         return {key: deep_thaw(item) for key, item in mapping.items()}

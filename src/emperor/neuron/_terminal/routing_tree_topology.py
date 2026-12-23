@@ -24,8 +24,6 @@ AxisSubdivision = tuple[int, int, int]
 
 @dataclass(frozen=True)
 class RoutingTreeNodePlan:
-    """Immutable spatial assignment for one routing-tree node."""
-
     path: tuple[int, ...]
     level: int
     bounds: AxisBounds
@@ -45,8 +43,6 @@ class RoutingTreeNodePlan:
 
 @dataclass(frozen=True)
 class RoutingTreePlan:
-    """Compiled, translation-invariant partition of terminal connections."""
-
     depth: int
     direction_top_k: tuple[int, ...]
     leaf_top_k: int
@@ -64,8 +60,6 @@ class RoutingTreePlan:
 
 
 class RoutingTreeCompiler:
-    """Compile Terminal coordinates into a deterministic spatial routing plan."""
-
     def __init__(
         self,
         neuron_connections: Tensor,

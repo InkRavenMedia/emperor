@@ -1,5 +1,3 @@
-"""Public Interface for neuron-cluster modules."""
-
 from emperor.neuron._axons import Axons
 from emperor.neuron._cluster.model import NeuronCluster
 from emperor.neuron._config import (

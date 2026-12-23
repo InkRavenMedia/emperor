@@ -1,5 +1,3 @@
-"""Private owner package for LayerStack construction and execution."""
-
 from emperor.layers._stack.core import LayerStack
 from emperor.layers._stack.mirrored import MirroredLayerStack
 

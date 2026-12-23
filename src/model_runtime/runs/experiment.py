@@ -143,7 +143,6 @@ class ExperimentBase:
         runtime_defaults = self.model_package.runtime_defaults_spec
         config_overrides = config_overrides or {}
         if self.experiment_task.uses_image_bundle:
-            # Bundle fits and masked pretraining save full checkpoints by default.
             checkpoint_enabled = config_overrides.get(
                 "trainer_enable_checkpointing",
                 config_overrides.get("callback_checkpoint_flag", True),
@@ -352,8 +351,6 @@ class ExperimentBase:
         self,
         training_run: TrainingRun,
     ) -> dict[str, Any]:
-        """Return Experiment Task arguments for a data module."""
-
         return experiment_task_behavior(
             training_run.experiment_task
         ).dataset_constructor_kwargs(training_run.config)
@@ -377,7 +374,6 @@ class ExperimentBase:
         self,
         materialized_runs: Sequence[TrainingRunRequest],
     ) -> list[TrainingRun]:
-        """Materialize an accepted semantic Run Plan for execution."""
         untrusted_runs = cast(Sequence[object], materialized_runs)
         if any(not isinstance(run, TrainingRunRequest) for run in untrusted_runs):
             raise TypeError(
@@ -429,8 +425,6 @@ class ExperimentBase:
         model_validator: Callable[[object], None] | None = None,
         resumed_from: Mapping[str, object] | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """Execute one materialized Run through the public runtime Interface."""
-
         request = TrainingExecutionRequest(
             training_run=training_run,
             callbacks=callbacks,
@@ -562,7 +556,6 @@ class ExperimentBase:
             and isinstance(trainer_args.get("devices"), int)
             and trainer_args["devices"] != 1
         ):
-            # Spawn inside fit/test so each worker operates on the same reserved run.
             trainer_args["strategy"] = "ddp_spawn_find_unused_parameters_true"
         callbacks = [
             *runtime.trainer_config["callbacks"],
@@ -598,7 +591,6 @@ class ExperimentBase:
             runtime.dataset, "supports_test", True
         ):
             if state.training_run.experiment_task.uses_image_bundle:
-                # Lightning clears validation scores when it starts the test loop.
                 state.fit_metrics = dict(trainer.callback_metrics)
             trainer.test(runtime.model, datamodule=runtime.dataset)
 

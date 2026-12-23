@@ -7,14 +7,11 @@ from typing import Any, cast
 
 from model_runtime.inspection.errors import InspectionError
 
-# The default expert ViT presets contain over 17,000 registered modules.
 _DEFAULT_GRAPH_ITEM_LIMIT = 20_000
 
 
 @dataclass(frozen=True, slots=True)
 class InspectionCaptureLimits:
-    """Finite limits for graph and executed shape-trace capture."""
-
     maximum_graph_modules: int = _DEFAULT_GRAPH_ITEM_LIMIT
     maximum_graph_relationships: int = _DEFAULT_GRAPH_ITEM_LIMIT
     maximum_graph_depth: int = 512
@@ -133,8 +130,6 @@ def _estimated_output_bytes(
 
 
 def estimated_output_bytes(value: object, cutoff: int) -> int:
-    """Conservatively estimate encoded output size up to a caller-owned cutoff."""
-
     return _estimated_output_bytes(value, cutoff)
 
 
@@ -169,8 +164,6 @@ class InspectionCapture:
         self.output_bytes += estimated
 
     def ensure_total_output(self, value: object) -> None:
-        """Validate a complete record independently of fragment reservations."""
-
         maximum = self.limits.maximum_output_bytes
         if estimated_output_bytes(value, maximum) > maximum:
             raise InspectionError(

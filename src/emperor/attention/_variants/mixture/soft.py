@@ -1,5 +1,3 @@
-"""Soft query slots with shared token keys/values and delayed token reconstruction."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -98,7 +96,6 @@ class SoftMixtureAttentionProjector(ProjectorBase):
     def __active_token_mask(padding_mask: Tensor | None) -> Tensor | None:
         if padding_mask is None:
             return None
-        # The shared mask handler has canonicalized Boolean masks to 0/-inf.
         return (~padding_mask.isneginf()).unsqueeze(-1)
 
     def __compute_query_slots(
@@ -169,5 +166,4 @@ class SoftMixtureAttentionProcessor(MixtureOfAttentionHeadsProcessor):
         state: AttentionProjectionState,
         runtime_layout: AttentionRuntimeLayout | None = None,
     ) -> Tensor:
-        # The projector returns tokens. The attention layout still describes the slots.
         return self.projector.compute_output_projection(weighted_values, state)

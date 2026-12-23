@@ -2,8 +2,6 @@ from torch import Tensor
 
 
 class AuxiliaryLoss:
-    """Resolve optional model loss into one graph-preserving scalar tensor."""
-
     def __init__(self, owner: str) -> None:
         self.__owner = owner
 

@@ -1,5 +1,3 @@
-"""Private mixture-of-attention-heads bias implementation."""
-
 from typing import TYPE_CHECKING
 
 from torch import Tensor

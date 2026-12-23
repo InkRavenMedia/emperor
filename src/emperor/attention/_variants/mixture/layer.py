@@ -1,5 +1,3 @@
-"""Shared head geometry with separately constructed token and slot projections."""
-
 from typing import cast
 
 from emperor.attention._base import MultiHeadAttentionAbstract

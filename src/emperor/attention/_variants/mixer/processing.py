@@ -1,5 +1,3 @@
-"""Configure and execute token-axis models through their sequence interface."""
-
 from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor

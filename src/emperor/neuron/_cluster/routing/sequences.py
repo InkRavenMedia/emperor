@@ -1,5 +1,3 @@
-"""Dispatch whole-sequence traversal and run fixed coordinate-order visits."""
-
 from __future__ import annotations
 
 from dataclasses import replace

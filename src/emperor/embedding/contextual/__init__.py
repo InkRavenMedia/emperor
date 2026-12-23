@@ -1,5 +1,3 @@
-"""Public Interface for contextual text embedding configuration and state."""
-
 from emperor.embedding.contextual._config import (
     ByteContextualEmbeddingConfig,
     CausalPrefixKernelConfig,

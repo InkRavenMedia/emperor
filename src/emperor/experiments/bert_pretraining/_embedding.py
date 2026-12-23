@@ -1,5 +1,3 @@
-"""Keep BERT's masked token IDs bound to exact text-based input spellings."""
-
 from torch import Tensor, nn
 
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig

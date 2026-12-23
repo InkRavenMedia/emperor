@@ -1,5 +1,3 @@
-"""Disk-backed WikiText sentence pairs for hierarchical masked-word BERT."""
-
 from __future__ import annotations
 
 import random
@@ -54,8 +52,6 @@ class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
     def rows(
         cls, source: Iterable[Mapping[str, str]], max_words: int
     ) -> Iterator[_Sentence]:
-        # Keep case, combining marks and internal apostrophes/hyphens. Other
-        # punctuation becomes context-only, and whitespace separates positions.
         pre_tokenizer = cls.__word_splitter()
         document = 0
         for row in source:
@@ -92,8 +88,6 @@ class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
 
 
 class _WikiTextBertHierarchical(DataModule):
-    """Raw word strings and masked byte targets, without a fixed word vocabulary."""
-
     flattened_input_dim = OUTPUT_SYMBOLS
     num_classes = OUTPUT_SYMBOLS
     sequence_length = 35
@@ -198,12 +192,8 @@ class _WikiTextBertHierarchical(DataModule):
 
 
 class WikiText103BertHierarchical(_WikiTextBertHierarchical):
-    """Raw WikiText-103 for hierarchical masked-word pretraining."""
-
     _subset = "wikitext-103-raw-v1"
 
 
 class WikiText2BertHierarchical(_WikiTextBertHierarchical):
-    """Raw WikiText-2 for hierarchical masked-word pretraining."""
-
     _subset = "wikitext-2-raw-v1"

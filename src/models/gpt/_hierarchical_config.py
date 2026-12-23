@@ -1,5 +1,3 @@
-"""HAT v2 byte components around the selected GPT backbone."""
-
 import copy
 from typing import Protocol, cast
 
@@ -217,7 +215,6 @@ def build_hierarchical_config(
         sequence_length=model_config.sequence_length,
         embedding_config=embedding_config,
         decoding_config=decoding_config,
-        # Preserve this package's selected attention, experts and adaptive layers.
         backbone_config=backbone_config,
         position_config=position_config,
         embedding_normalization_config=embedding_normalization_config,

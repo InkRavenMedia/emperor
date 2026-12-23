@@ -97,7 +97,6 @@ class LayerConfig(ConfigBase):
         "DYISRU starts with beta=4, learned through softplus with a 1e-5 floor. "
         "Disable with layer_norm_position=DISABLED."
     )
-    # The original layer repr participates in the BATCH checkpoint identity.
     compression_config: CompressionConfig | None = field(
         default=None,
         repr=False,
@@ -112,7 +111,6 @@ class LayerConfig(ConfigBase):
     def find_processing_linear_template(
         cls, config: ConfigBase
     ) -> "LinearLayerConfig | None":
-        """Prefer the first expert template, falling back to the first processing linear."""
         fallback_template = None
         for template, inside_expert in cls.__processing_templates(config):
             if inside_expert:
@@ -182,7 +180,6 @@ class LayerStackConfig(ConfigBase):
     layer_config: LayerConfig | None = optional_field(
         "Base layer config used to build each stack layer."
     )
-    # The original layer repr participates in the BATCH checkpoint identity.
     compression_config: CompressionConfig | None = field(
         default=None,
         repr=False,
@@ -194,7 +191,6 @@ class LayerStackConfig(ConfigBase):
     )
 
     def processing_config(self) -> Self:
-        """Resolve the actual widths inside this stack's compression boundary."""
         compression = self.compression_config
         if compression is None:
             return self

@@ -31,7 +31,6 @@ class ExperimentTask(BaseOptions):
 
     @property
     def uses_image_bundle(self) -> bool:
-        """These tasks default to a bundled loader when no dataset is specified."""
         return self in (
             self.JOINT_IMAGE_CLASSIFICATION,
             self.MIXED_IMAGE_CLASSIFICATION,

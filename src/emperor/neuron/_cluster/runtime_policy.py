@@ -41,20 +41,11 @@ class _BufferPolicy:
 
 @dataclass(frozen=True, eq=False)
 class NeuronRuntimePolicy:
-    """Inherit a template's runtime settings by role when building a new neuron."""
-
     template: Module
     cluster_device: torch.device
     cluster_dtype: torch.dtype | None
 
     def apply(self, module: Module) -> None:
-        """Apply the template's role-complete runtime policy to a fresh module.
-
-        All tied-role conflicts are detected before the fresh module is mutated.
-        Tensor contexts and trainability are applied before module modes so custom
-        ``train()`` implementations observe their final parameter and buffer policy.
-        """
-
         module_policies = self.__module_policies(module)
         parameter_policies = self.__parameter_policies(module)
         buffer_policies = self.__buffer_policies(module)

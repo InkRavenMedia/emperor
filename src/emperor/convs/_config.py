@@ -15,7 +15,6 @@ class Conv2dLayerConfig(ConfigBase):
     bias_flag: bool | None = optional_field("Add a learnable bias to the output.")
 
     def kernel_parameters(self) -> tuple[int, int, int]:
-        """Validate kernel size, stride and padding before channels are bound."""
         from emperor.convs._layer import Conv2dLayer
 
         return Conv2dLayer.VALIDATOR.kernel_parameters(self)

@@ -16,19 +16,14 @@ if TYPE_CHECKING:
 
 
 class ResidualState(ABC):
-    """Private marker for residual state scoped to one forward execution."""
-
     @abstractmethod
     def fork(self) -> ResidualState:
-        """Return branch-local state for an independently executed branch."""
         raise NotImplementedError(
             f"{type(self).__name__} does not implement branch-local state forking."
         )
 
 
 class ResidualConnectionAbstract(Module, ABC):
-    """Stable runtime Interface implemented by every residual variant."""
-
     VALIDATOR = ResidualConnectionValidator
 
     def __init__(
@@ -42,7 +37,6 @@ class ResidualConnectionAbstract(Module, ABC):
         self.residual_dim: int | None = self.cfg.residual_dim
 
     def new_state(self, initial_source: Tensor) -> ResidualState | None:
-        """Return no history by default; stateful variants create their own."""
         return None
 
     def apply_to_layer_state(
@@ -50,7 +44,6 @@ class ResidualConnectionAbstract(Module, ABC):
         state: LayerState,
         previous: Tensor,
     ) -> LayerState:
-        """Apply this connection using residual context carried by a LayerState."""
         applied_residual = self(
             state.hidden,
             previous,
@@ -66,4 +59,4 @@ class ResidualConnectionAbstract(Module, ABC):
         previous: Tensor,
         residual_state: ResidualState | None = None,
     ) -> Tensor:
-        """Compose current and previous sources."""
+        pass

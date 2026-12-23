@@ -37,8 +37,6 @@ class ExperimentConfig(ImagePatchStages):
 
 @dataclass(kw_only=True)
 class MaskedWordExperimentConfig(ConfigBase):
-    """Package-owned text boundary; independent of the image classifier."""
-
     embedding_config: HierarchicalByteEmbeddingConfig
     masked_word_decoder_config: HierarchicalByteDecoderConfig
     positional_embedding_config: TextLearnedPositionalEmbeddingConfig

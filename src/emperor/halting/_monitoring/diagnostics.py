@@ -1,5 +1,3 @@
-"""Calculate halting diagnostics without Lightning or emission concerns."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

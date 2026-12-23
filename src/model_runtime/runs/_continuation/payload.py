@@ -568,8 +568,6 @@ def validate_checkpoint_payload(
     policy: CheckpointAdmissionPolicy,
     archive: CheckpointArchiveReceipt | None = None,
 ) -> ValidatedCheckpointPayload:
-    """Validate Lightning schema and account every reachable payload value."""
-
     if not isinstance(payload, Mapping):
         raise InvalidCheckpointContinuation(
             f"Checkpoint '{path}' must contain a mapping payload."

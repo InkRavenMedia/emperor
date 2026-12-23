@@ -211,7 +211,6 @@ class ClusterOptions:
 
     @property
     def max_visits(self) -> int:
-        """Maximum number of consecutive encoders that can expand the same image."""
         if self.routing_mode is NeuronSequenceRoutingOptions.LEARNED:
             return self.max_steps + 1
         return (
@@ -346,7 +345,6 @@ def pop_optional_cluster_options(
         if key.startswith("cluster_") or RuntimeDefaultsSpec.is_feedback_key(key)
     }
     if supplied:
-        # Validate before dropping defaults. False and True compare equal to 0 and 1.
         allowed = {key.lower() for key in iter_supported_config_keys(config_module)}
         unknown = sorted(supplied.keys() - allowed)
         if unknown:
@@ -480,7 +478,6 @@ def _adaptive_projection(template: LayerStackConfig, outputs: int) -> LayerStack
         if augmentation is not None and isinstance(
             augmentation.weight_config, MatrixWeightsMixtureConfig
         ):
-            # Cluster routers receive one pooled vector per image.
             augmentation = replace(
                 augmentation, output_dim=outputs, grouping_config=None
             )
@@ -666,7 +663,6 @@ def build_position_preserving_cluster(
     sequence_length: int | None,
     fixed_image: bool = False,
 ) -> NeuronClusterConfig:
-    """Preserve the positions required by Mixer readouts and padded text."""
     cluster = build_cluster_config(
         stage,
         width,

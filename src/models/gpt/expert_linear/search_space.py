@@ -30,6 +30,5 @@ SEARCH_SPACE_STACK_ACTIVATION: list = [
     ActivationOptions.TANH,
 ]
 
-# Embedding and output normalization
 SEARCH_SPACE_DECODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_EMBEDDING_NORMALIZATION: list = list(NormalizationOptions)

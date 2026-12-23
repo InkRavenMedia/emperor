@@ -16,28 +16,22 @@ _POST_COMMIT_PHASES = {"best_results_projection", "progress_projection"}
 
 
 class RunsError(Exception):
-    """A selected Model Package cannot satisfy a Runs operation."""
+    pass
 
 
 class InvalidRunRequest(RunsError):
-    """A Run request is invalid for the selected Model Package."""
+    pass
 
 
 class InvalidRunPlan(RunsError):
-    """A submitted or reloaded Run Plan is invalid."""
+    pass
 
 
 class InvalidCheckpointContinuation(RunsError):
-    """A checkpoint cannot continue the selected Run."""
+    pass
 
 
 class RunPlanExecutionError(RunsError):
-    """A Run Plan stopped after at least one Run receipt was committed.
-
-    Pre-commit phases exclude the affected Run from ``completed_results``;
-    post-commit projection phases include it.
-    """
-
     def __init__(
         self,
         *,
@@ -80,7 +74,7 @@ class RunPlanExecutionError(RunsError):
 
 
 class PlanTooLarge(InvalidRunRequest):
-    """A caller-supplied planning budget would be exceeded."""
+    pass
 
 
 __all__ = [

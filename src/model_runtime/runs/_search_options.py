@@ -1,5 +1,3 @@
-"""Admission rules shared by search requests and materialized Run Plans."""
-
 from typing import Literal
 
 from model_runtime.runs.errors import InvalidRunRequest

@@ -119,7 +119,6 @@ class SwitchLoss(AuxiliaryLossBase):
         self.accumulate_totals(probabilities.sum(dim=0), (gates > 0).float().sum(dim=0))
 
     def accumulate_totals(self, probability_mass: Tensor, visits: Tensor) -> None:
-        """Accumulate statistics already indexed by their common destinations."""
         self._accumulate("probability_accumulation", probability_mass)
         self._accumulate("frequency_accumulation", visits)
 

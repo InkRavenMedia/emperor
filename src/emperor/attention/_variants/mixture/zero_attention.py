@@ -1,5 +1,3 @@
-"""Private mixture-of-attention-heads zero-attention implementation."""
-
 from typing import TYPE_CHECKING
 
 from emperor.attention._ops.zero_attention import ZeroAttention

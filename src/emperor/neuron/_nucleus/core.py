@@ -34,7 +34,6 @@ class Nucleus(Module):
 
     @property
     def processing_iteration_schedule(self) -> RecurrentIterationSchedule | None:
-        """Return the configured processor's own recurrent depth schedule."""
         schedule = getattr(self.model, "recurrent_iteration_schedule", None)
         if isinstance(schedule, RecurrentIterationSchedule):
             return schedule

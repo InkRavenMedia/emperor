@@ -29,13 +29,6 @@ _DEFAULT_ALLOWED_DTYPES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class CheckpointAdmissionPolicy:
-    """Deployment-owned limits for checkpoint continuation admission.
-
-    Requiring isolated decode fails closed unless every hard worker control is
-    available. The portable fallback is intended only for trusted local files;
-    services still need deployment-owned whole-job containment.
-    """
-
     max_file_bytes: int = 4 * 1024**3
     max_payload_nodes: int = 2_000_000
     max_container_depth: int = 128
@@ -93,8 +86,6 @@ _INTEGER_FIELDS = (
 
 
 def _runtime_value(value: object) -> object:
-    """Hide a typed field behind its runtime admission Interface."""
-
     return value
 
 

@@ -1,5 +1,3 @@
-"""Configuration for temporary chunk-generated attention sources."""
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -23,7 +21,6 @@ class AttentionSourceMemoryConfig(ConfigBase):
     )
 
     def source_memory_length(self, sequence_length: int) -> int:
-        """Generate one memory token for each complete or partial source chunk."""
         grouping = cast("GroupingConfig", self.grouping_config)
         chunk_size = cast(int, grouping.chunk_size)
         return (sequence_length + chunk_size - 1) // chunk_size

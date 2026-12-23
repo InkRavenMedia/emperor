@@ -1,5 +1,3 @@
-"""Install attention probes and delimit their lifetime with forward hooks."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -30,16 +28,12 @@ _SHARED_INSTRUMENTATION = AttentionMethodInstrumentation()
 
 @dataclass
 class _Capture:
-    """One forward, including skipped calls nested inside a sampled call."""
-
     token: Token[_Capture | None] = field(init=False)
     tracker: AttentionDiagnosticsTracker | None = None
     in_forward: bool = False
 
 
 class _ForwardScope:
-    """Pair one attachment's hooks and stage observers across nested forwards."""
-
     def __init__(
         self,
         module_name: str,
@@ -63,8 +57,6 @@ class _ForwardScope:
         self, module: Module, _inputs: tuple[object, ...], output: object
     ) -> None:
         capture = self._current.get()
-        # An earlier pre-hook can reject a nested call before begin_forward.
-        # Its always-call hook then sees the still-executing outer capture.
         if capture is None or capture.in_forward:
             return
         self._current.reset(capture.token)
@@ -77,7 +69,6 @@ class _ForwardScope:
     def enter(
         self, _args: tuple[object, ...], _kwargs: dict[str, object]
     ) -> _Capture | None:
-        # A pre-hook can replace every argument, so identity cannot pair hooks.
         capture = self._current.get()
         if capture is None or capture.in_forward:
             return None
@@ -113,8 +104,6 @@ class _ForwardScope:
 
 
 class AttentionDiagnosticsTrackerManager:
-    """Attach all stage observers and both forward hooks as one operation."""
-
     def __init__(
         self,
         method_instrumentation: AttentionMethodInstrumentation = _SHARED_INSTRUMENTATION,
@@ -135,7 +124,6 @@ class AttentionDiagnosticsTrackerManager:
 
     @property
     def subscription_count(self) -> int:
-        """Number of observed projection and scoring stages."""
         return self._subscription_count
 
     def attach(
@@ -160,7 +148,6 @@ class AttentionDiagnosticsTrackerManager:
                 scope.begin_forward, prepend=True
             )
             attachment.callback(before.remove)
-            # Even a failed projection or processor must restore its caller's capture.
             after = attention_module.register_forward_hook(
                 scope.end_forward, always_call=True
             )

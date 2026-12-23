@@ -5,9 +5,7 @@ from emperor.datasets.image.captioning._adapter import CaptionAdapter, CaptionSo
 
 
 class Flickr8k(CaptionAdapter):
-    """Use the Flickr8k HTML caption tables expected by torchvision."""
-
-    vocab_size: int = 8918  # approximate Flickr8k vocab size
+    vocab_size: int = 8918
     num_classes: int = vocab_size
 
     def __init__(

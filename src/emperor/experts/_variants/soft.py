@@ -1,5 +1,3 @@
-"""Route sequences through fixed expert slots and restore the token layout."""
-
 from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
@@ -24,14 +22,11 @@ if TYPE_CHECKING:
 
 
 class SoftExperts(Experts):
-    """Slot networks shared by Soft MoE and attention projections."""
-
     VALIDATOR = SoftExpertsValidator
 
     def _resolve_expert_model_config(self) -> LayerStackConfig:
         config = cast(SoftMixtureOfExpertsConfig, self.cfg)
         expert_stack = deepcopy(cast(LayerStackConfig, config.expert_model_config))
-        # A slot group spans one expert's slots in a single sequence.
         for _, child in AdaptiveGroupingTraversal(
             expert_stack, root="SoftMoE.expert_slots"
         ).configs():
@@ -45,12 +40,10 @@ class SoftExperts(Experts):
     def forward_slots(
         self, input_slots: Tensor, *, causal_prefix_flag: bool = False
     ) -> tuple[Tensor, Tensor]:
-        """Run each expert on its own slots, preserving batch and prefix order."""
         if causal_prefix_flag:
             self.VALIDATOR.validate_causal_slot_grouping(self)
         self.VALIDATOR.validate_slot_inputs(self, input_slots)
         batch_size, _, slot_count, _ = input_slots.shape
-        # Flatten the batch and slot axes together once for all expert networks.
         rows_by_expert = input_slots.transpose(0, 1).flatten(1, 2)
         outputs: list[Tensor] = []
         total_loss = input_slots.new_zeros(())

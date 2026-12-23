@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class LayerModuleBase(Module):
-    # Keep the batch and sequence axes distinct when forward_sequence is used.
-    # FEATURE projections count images for schedules even though they map rows.
     requires_sequence_input = False
 
     def _build_compressor(
@@ -41,20 +39,17 @@ class LayerModuleBase(Module):
                 "Layer sequence compression requires separate batch and token axes."
             )
         restored = compressor(block, state)
-        # Preserve state identity across layers and the stack's scoped residual history.
         state.hidden, state.loss = restored.hidden, restored.loss
         if hasattr(restored, "skip_mask"):
             cast("_RoutedState", state).skip_mask = restored.skip_mask
         return state
 
     def forward_hidden(self, hidden: Tensor) -> Tensor:
-        """Run with fresh execution state and return only the hidden tensor."""
         input_state = LayerState(hidden=hidden)
         output_state = self(input_state)
         return output_state.hidden
 
     def forward_sequence(self, hidden: Tensor) -> LayerState:
-        """Transform sequence rows with fresh execution state and return hidden/loss."""
         from emperor.layers._layer import Layer
 
         if self.requires_sequence_input:
@@ -63,7 +58,6 @@ class LayerModuleBase(Module):
         return Layer.run_model_on_sequence_rows(self, hidden)
 
     def _reduce_auxiliary_loss(self, loss: Tensor) -> Tensor:
-        """Allow layer variants to override the default per-module reduction."""
         return LayerState.reduce_auxiliary_loss(loss)
 
     def _accumulate_auxiliary_loss(

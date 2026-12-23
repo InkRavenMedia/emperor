@@ -1,5 +1,3 @@
-"""Public interface for expert mixture configurations and state."""
-
 from emperor.experts._config import (
     DenseMixtureOfExpertsConfig,
     MixtureOfExpertsConfig,

@@ -1,5 +1,3 @@
-"""Attention projections with one routing and loss accumulator per invocation."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -110,7 +108,6 @@ class ProjectorBase(Module):
     ) -> MultiHeadAttentionInputs:
         if self.source_memory is not None:
             self.VALIDATOR.validate_inputs(attention_inputs)
-        # Repeated projection of the same inputs must start independent calls.
         inputs = replace(attention_inputs, projection_state=AttentionProjectionState())
         projections = self._compute_qkv_projections(inputs)
         if self.source_memory is None:

@@ -35,8 +35,6 @@ class SemanticTypePolicy:
 
 
 class SemanticTypeCatalog:
-    """Resolve Inspection semantics by exact registered type without importing it."""
-
     def __init__(self, policies: tuple[SemanticTypePolicy, ...]) -> None:
         policies_by_reference: dict[tuple[str, str], SemanticTypePolicy] = {}
         for policy in policies:

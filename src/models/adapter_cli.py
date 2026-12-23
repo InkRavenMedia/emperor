@@ -58,7 +58,7 @@ MAX_ADAPTER_REQUEST_BYTES = 64 * 1024 * 1024
 
 
 class AdapterProtocolError(ValueError):
-    """A request does not conform to the versioned Adapter protocol."""
+    pass
 
 
 def _object(value: object, label: str) -> Mapping[str, Any]:
@@ -194,8 +194,6 @@ def _handle_package_metadata(package: ModelPackage, payload: Mapping[str, Any]) 
 
 
 def _handle_resolve(package: ModelPackage, payload: Mapping[str, Any]) -> Any:
-    # Keep resolution behind its existing private Seam, including its package
-    # lookup, so callers patching that Seam observe the same behavior.
     return _resolve(payload)
 
 
@@ -475,7 +473,7 @@ def _response(raw_request: bytes) -> dict[str, Any]:
     try:
         request = json_value_from_wire(json.loads(raw_request))
         return process_request(_object(request, "request"))
-    except Exception as exc:  # The process boundary always returns one envelope.
+    except Exception as exc:
         failure_kind = (
             "unavailable"
             if isinstance(exc, RunPlanExecutionError)

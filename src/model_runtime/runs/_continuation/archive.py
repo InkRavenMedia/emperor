@@ -18,8 +18,6 @@ def checkpoint_archive_receipt(
     display_path: Path,
     policy: CheckpointAdmissionPolicy,
 ) -> CheckpointArchiveReceipt:
-    """Bound a Torch archive's declared expansion before deserialization."""
-
     try:
         source.seek(0)
         if not zipfile.is_zipfile(source):

@@ -22,8 +22,6 @@ class ImagePatchEmbedding(StrEnum):
 
 
 class ImagePatchStages(ConfigBase):
-    """Expose the native encoder schedule to both reconstruction and head selection."""
-
     encoder_config: (
         LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
     ) = None
@@ -61,7 +59,6 @@ def image_patch_stride(
 def image_token_counts(
     image_height: int, patch_size: int, stride: int | None, *, class_token_flag: bool
 ) -> tuple[int, int]:
-    """Return spatial and total token counts for the square image presets."""
     geometry = PatchConfig.window_geometry(
         patch_size,
         image_patch_stride(image_height, patch_size, stride),

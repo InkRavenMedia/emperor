@@ -1,5 +1,3 @@
-"""Token layouts used at whole-sequence routing boundaries."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -26,7 +24,6 @@ class SequenceTokens:
     def validate_masks(
         cls, hidden: Tensor, padding_mask: Tensor | None, attention_mask: Tensor | None
     ) -> None:
-        """Check layouts before packing, row selection or empty-batch shortcuts."""
         batch, length = hidden.shape[:2]
         cls.__validate_mask_values("key_padding_mask", padding_mask)
         cls.__validate_mask_values("attention_mask", attention_mask)
@@ -42,7 +39,6 @@ class SequenceTokens:
                 "attention_mask must be square over the sequence, with rank 2 or 3."
             )
         if attention_mask.ndim == 3:
-            # The attention owner additionally checks its configured number of heads.
             leading = attention_mask.size(0)
             if leading != 1 and not (
                 (batch == 0 and leading == 0)
@@ -89,7 +85,6 @@ class SequenceTokens:
                 ):
                     bias = finite_bias
             if not preserve_positions:
-                # The expansion layout packs valid tokens before padding.
                 order = padding.long().argsort(dim=1, stable=True)
                 hidden = hidden.gather(1, order.unsqueeze(-1).expand_as(hidden))
                 padding = padding.gather(1, order)
@@ -115,7 +110,6 @@ class SequenceTokens:
     def rows(self, indices: Tensor) -> SequenceTokens:
         mask = self.attention_mask
         if mask is not None and mask.ndim == 3 and mask.size(0) > 1:
-            # Attention uses a flattened batch × heads leading dimension.
             by_head = mask.reshape(self.hidden.size(0), -1, *mask.shape[1:])
             mask = by_head.index_select(0, indices.to(mask.device)).flatten(0, 1)
         return SequenceTokens(
@@ -148,7 +142,6 @@ class SequenceTokens:
     def restore_expanded_positions(
         self, result: TransformerEncoderLayerState
     ) -> TransformerEncoderLayerState:
-        """Undo expansion's compaction, then append generated tokens after old slots."""
         if not self.preserve_positions or not result.sequence_expansions:
             return result
         if self.attention_mask is not None:
@@ -163,7 +156,6 @@ class SequenceTokens:
         padding = torch.cat(
             (self.padding, generated_slots >= generated_counts[:, None]), dim=1
         )
-        # Expansion packs the original valid tokens and the generated suffix in order.
         indices = (~padding).long().cumsum(1).sub(1).clamp_min(0)
         hidden = result.hidden.gather(
             1, indices.unsqueeze(-1).expand(-1, -1, result.hidden.size(2))
@@ -172,7 +164,6 @@ class SequenceTokens:
         return replace(result, hidden=hidden, key_padding_mask=padding)
 
     def summary(self) -> Tensor:
-        """Average only valid tokens, promoting the reduction before summing."""
         count = (~self.padding).sum(dim=1, keepdim=True).clamp_min(1)
         values = self.hidden.masked_fill(self.padding.unsqueeze(-1), 0)
         dtype = self.hidden.dtype

@@ -34,8 +34,6 @@ def _coordinate_from_neuron_name(name: str) -> list[int] | None:
 
 
 class _LightningRunProgressAdapter(Callback):
-    """Translate Lightning lifecycle hooks to portable Run events."""
-
     def __init__(
         self,
         progress: ContextualRunProgress,

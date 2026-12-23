@@ -1,5 +1,3 @@
-"""Independent query, key and value projections."""
-
 from dataclasses import replace
 from typing import TYPE_CHECKING
 

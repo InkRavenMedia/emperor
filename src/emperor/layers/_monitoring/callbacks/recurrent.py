@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class _RecurrentCapture:
-    """Keep the current invocation's deltas and pending gate logits together."""
-
     observations: dict[int, _RecurrentObservation] = field(
         default_factory=dict[int, _RecurrentObservation]
     )
@@ -44,8 +42,6 @@ class _RecurrentCapture:
 
 
 class _RecurrentStepObservers:
-    """Share a step's single diagnostic slot without displacing its observer."""
-
     def __init__(self, original: Callable[[Tensor, Tensor], None] | None) -> None:
         self.original = original
         self._callbacks: dict[
@@ -60,7 +56,6 @@ class _RecurrentStepObservers:
         self._callbacks[monitor] = observer
 
     def unsubscribe(self, monitor: RecurrentLayerMonitorCallback) -> bool:
-        """Return whether the original slot can now be restored."""
         self._callbacks.pop(monitor, None)
         return not self._callbacks
 
@@ -72,8 +67,6 @@ class _RecurrentStepObservers:
 
 
 class RecurrentLayerMonitorCallback(LayerMonitorCallback):
-    """Log recurrent-layer step dynamics without changing recurrent outputs."""
-
     def __init__(
         self,
         log_every_n_steps: int = 100,
@@ -92,7 +85,6 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
 
     @property
     def _observations(self) -> dict[int, _RecurrentObservation]:
-        """Most recent successful observations across all monitored layers."""
         return self.__completed.observations
 
     @property
@@ -195,7 +187,6 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
 
             observation = _RecurrentObservation()
             capture.observations[layer_id] = observation
-            # A successful forward can advance the schedule before emission.
             snapshot = recurrent_layer.recurrent_iteration_schedule.snapshot()
             output = original_forward(*args, **kwargs)
             self.__emit_observation(

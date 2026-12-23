@@ -1,5 +1,3 @@
-"""Mixing coefficients shared by the two weighted residual formulas."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
@@ -20,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class ResidualMixCoefficient:
-    """Choose one coefficient source and leave its parameters on the residual."""
-
     @staticmethod
     def build(
         model_config: LayerStackConfig | LinearLayerConfig | None,

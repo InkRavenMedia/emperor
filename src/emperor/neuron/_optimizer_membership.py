@@ -1,5 +1,3 @@
-"""Resolve Neuron optimizer ownership from registered roles and identities."""
-
 from __future__ import annotations
 
 import warnings
@@ -28,8 +26,6 @@ _ClusterSignature: TypeAlias = tuple[tuple[str, int, bool], ...]
 
 @dataclass(frozen=True)
 class OptimizerMembership:
-    """Last successful synchronization. No tensor or retired module is retained."""
-
     neuron_names: dict[int, set[str]]
     parameter_ids: dict[int, set[int]]
     signatures: dict[int, _ClusterSignature]
@@ -58,8 +54,6 @@ class OptimizerMembership:
 
 @dataclass(frozen=True)
 class MembershipSnapshot:
-    """Preserve both the previous assignment and pending checkpoint removals."""
-
     previous: OptimizerMembership
     removed_ids: tuple[tuple[NeuronCluster, set[int]], ...]
 
@@ -88,8 +82,6 @@ class _RetainedGroup:
 
 @dataclass(frozen=True)
 class OptimizerGroupChange:
-    """Group edits that can be inspected before any scheduler or optimizer changes."""
-
     optimizer: Optimizer
     groups: tuple[_RetainedGroup, ...]
     stale_ids: set[int]
@@ -112,8 +104,6 @@ class OptimizerGroupChange:
 
 
 class OptimizerMembershipChange:
-    """Plan removals and replacements, then assign new roles to surviving groups."""
-
     def __init__(
         self,
         previous: OptimizerMembership,
@@ -164,7 +154,6 @@ class OptimizerMembershipChange:
         if not (removed_ids or topology_pruned or self.replacements):
             return []
 
-        # A pruned parameter may still be shared with another live module.
         stale_ids = removed_ids.difference(self.names_by_id)
         changes: list[OptimizerGroupChange] = []
         for optimizer in self.optimizers:
@@ -213,8 +202,6 @@ class OptimizerMembershipChange:
 
     @staticmethod
     def __groups(optimizer: Optimizer) -> list[_ParameterGroup]:
-        # Optimizer owns the parameter lists. Optional labels require validation
-        # because applications may supply their own names instead of module paths.
         return cast(list[_ParameterGroup], optimizer.param_groups)
 
     def __parameter_locations(self) -> _ParameterLocations:
@@ -267,12 +254,10 @@ class OptimizerMembershipChange:
             old_id = min(
                 aliases.intersection(locations), key=optimizer_order.__getitem__
             )
-            # A split can leave one of the original shared roles in use.
             if old_id in live_parameters:
                 replacement_owners[old_id] = old_id
             replacement_owners[parameter_id] = old_id
 
-        # Walk live roles once so each split keeps module registration order.
         replacements: dict[int, list[nn.Parameter]] = {}
         for parameter_id, parameter in live_parameters.items():
             owner = replacement_owners.get(parameter_id)

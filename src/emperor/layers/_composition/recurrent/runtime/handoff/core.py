@@ -56,7 +56,6 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 blended = self.__run_depth_plan(
                     recurrent_state, execution_plan, runtime_modules
                 )
-                # The two branches share one caller. Add its loss only after blending.
                 result = replace(
                     blended, loss=LayerState.sum_losses(state.loss, blended.loss)
                 )

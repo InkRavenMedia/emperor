@@ -67,8 +67,6 @@ class ExpertFlatOptions:
         flat_kwargs: dict[str, Any],
         config_module: ModuleType,
     ) -> dict[str, Any]:
-        """Atomically translate flat CLI/search values into local option groups."""
-
         kwargs = dict(flat_kwargs)
         result = {key: kwargs.pop(key) for key in self._TOP_LEVEL_KEYS if key in kwargs}
         stack = self._stack_options(

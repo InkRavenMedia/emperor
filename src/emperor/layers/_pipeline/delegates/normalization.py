@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 
 class LayerNormalizationDelegate(Module):
-    """Own configured normalization construction and position dispatch."""
-
     VALIDATOR = LayerNormalizationDelegateValidator
 
     def __init__(

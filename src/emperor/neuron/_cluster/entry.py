@@ -1,5 +1,3 @@
-"""Prepare the effective sampler for the initial entry plane before allocating neurons."""
-
 from __future__ import annotations
 
 from copy import deepcopy

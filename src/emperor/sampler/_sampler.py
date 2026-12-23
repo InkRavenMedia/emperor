@@ -74,7 +74,6 @@ class SamplerModel(Module):
     def sample_with_routing_logits(
         self, input_matrix: Tensor
     ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
-        """Return the sampled routes and their full, noise-adjusted logits."""
         self.VALIDATOR.validate_forward_inputs(input_matrix)
         if self.sampler_config.has_routing_policy:
             return self.__route(input_matrix, None)
@@ -126,8 +125,6 @@ class SamplerModel(Module):
         return self.sampler_model.auxiliary_loss
 
     def reset_runtime_observation(self) -> None:
-        """Mark this sampler as unvisited without clearing cumulative usage."""
-
         self.sampler_model.set_updated_skip_mask(None)
         self.sampler_model.set_auxiliary_loss(self.sampler_model.default_loss)
         usage_tracker = self.usage_tracker

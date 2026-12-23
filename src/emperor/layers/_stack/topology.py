@@ -2,8 +2,6 @@ from emperor.layers._config import LayerStackConfig
 
 
 class LayerStackTopology:
-    """Resolve the ordered layer dimensions for an ordinary LayerStack."""
-
     def __init__(self, cfg: LayerStackConfig) -> None:
         self.cfg = cfg
         self.input_dim: int = self.cfg.input_dim

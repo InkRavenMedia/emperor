@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class TranslationExperiment(ClusterExperiment):
-    """Shared teacher-forced training and corpus evaluation for translation models."""
-
     VALIDATOR = _TranslationConfigValidator
 
     def __init__(self, cfg: ModelConfig) -> None:
@@ -112,7 +110,6 @@ class TranslationExperiment(ClusterExperiment):
     def forward_for_input_tokens(
         self, source_ids: Tensor, target_input_ids: Tensor
     ) -> tuple[Tensor, Tensor | None]:
-        """Return predictions aligned with the teacher-forced target inputs."""
         return self(source_ids, target_input_ids)
 
     def _unpack_batch(self, batch: TranslationBatch) -> TranslationBatch:
@@ -243,8 +240,6 @@ class TranslationExperiment(ClusterExperiment):
             eps=1e-9,
         )
 
-        # LambdaLR stores an empty method dictionary per group. No experiment
-        # state enters the checkpoint, and restored schedules use live settings.
         scheduler = torch.optim.lr_scheduler.LambdaLR(
             optimizer,
             lr_lambda=self._inverse_square_root_schedule,

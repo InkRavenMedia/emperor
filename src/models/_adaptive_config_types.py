@@ -1,5 +1,3 @@
-"""Shared constructor registry for typed adaptive projection controls."""
-
 from enum import Enum
 from functools import cache
 

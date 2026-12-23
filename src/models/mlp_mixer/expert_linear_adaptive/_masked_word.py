@@ -1,9 +1,3 @@
-"""Mixer-owned byte boundary for hierarchical masked-word pretraining.
-
-Byte-local encoding/decoding matches the reference task. Sentence context is
-computed by this package's Mixer backbone, independently of any BERT package.
-"""
-
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -217,7 +211,6 @@ def greedy_word_matches(
     targets: Tensor,
     lengths: Tensor,
 ):
-    """Generate each word from an empty prefix and count exact byte matches."""
     if not conditioning.shape[0]:
         return lengths.flatten().bool()
     generated = torch.zeros_like(targets)

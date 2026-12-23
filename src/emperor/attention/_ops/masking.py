@@ -1,5 +1,3 @@
-"""Private attention masking operations."""
-
 from __future__ import annotations
 
 from dataclasses import replace

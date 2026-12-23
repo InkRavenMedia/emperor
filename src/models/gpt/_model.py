@@ -383,7 +383,6 @@ class GptModel(GptBackbone[_Experiment, _Boundary]):
         attention_mask: Tensor | None = None,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor] | HierarchicalByteDecoderOutput:
-        """Return all token logits, or restore input positions with align_to_input."""
         if hasattr(self, "hierarchical_model"):
             if attention_mask is not None:
                 raise ValueError("hierarchical batches carry their own attention_mask")

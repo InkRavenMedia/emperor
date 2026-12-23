@@ -378,7 +378,6 @@ SEARCH_SPACE_FF_MASK_GENERATOR_STACK_LAYER_NORM_POSITION: list = (
 )
 SEARCH_SPACE_FF_MASK_GENERATOR_STACK_NORMALIZATION: list = list(NormalizationOptions)
 
-# Embedding and output normalization
 SEARCH_SPACE_ENCODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_EMBEDDING_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_MLM_NORMALIZATION: list = list(NormalizationOptions)

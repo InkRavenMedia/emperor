@@ -150,6 +150,5 @@ SEARCH_SPACE_FEED_FORWARD_ADAPTIVE_ROW_MASK_OPTION: list[
     type[AxisMaskConfig] | None
 ] = SEARCH_SPACE_ATTENTION_PROJECTION_ADAPTIVE_ROW_MASK_OPTION
 
-# Embedding and output normalization
 SEARCH_SPACE_ENCODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_DECODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)

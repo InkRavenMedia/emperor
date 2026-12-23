@@ -1,5 +1,3 @@
-"""Package-owned scalar grouping resolution."""
-
 from dataclasses import dataclass
 
 from emperor.augmentations.adaptive_parameters import (

@@ -66,7 +66,6 @@ class MaskedLanguageModelExperiment(LightningModule):
             labels,
         )
 
-        # Keep a differentiable zero when the entire batch is ignored.
         masked_count = labels.ne(self.loss_fn.ignore_index).sum()
         task_loss = self.loss_fn(
             logits.transpose(1, 2), labels

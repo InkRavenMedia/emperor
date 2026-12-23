@@ -54,7 +54,6 @@ class HierarchicalByteEmbedding(Module):
         token_texts: Sequence[Sequence[str | bytes]],
         attention_mask: Tensor | None = None,
     ) -> tuple[int, int, list[int], dict[int, list[tuple[int, bytes]]]]:
-        """Check all token inputs and group valid rows before any learned operation."""
         batch_size, token_count = self.VALIDATOR.validate_forward_inputs(
             token_texts, attention_mask
         )

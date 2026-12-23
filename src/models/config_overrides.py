@@ -222,7 +222,7 @@ def dataset_option_names(catalog_key: str) -> list[str]:
     names: list[str] = []
     for task, datasets in package.dataset_metadata.items():
         if task.uses_image_bundle:
-            continue  # Bundles are selected through their experiment task.
+            continue
         for dataset in datasets:
             name = _dataset_cli_name(dataset)
             if name not in seen:

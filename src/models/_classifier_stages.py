@@ -66,7 +66,6 @@ class ThreeStageFeatures(nn.Module):
     def forward(self, X: Tensor) -> LayerState:
         inputs = torch.flatten(X, start_dim=1)
         input_state = Layer.run_model_from_hidden(self.input_model, inputs)
-        # Each flat classifier example is its own sequence. Never pool across the batch.
         features = (
             input_state.hidden.unsqueeze(1)
             if self.single_token_sequence

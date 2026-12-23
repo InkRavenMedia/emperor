@@ -346,7 +346,6 @@ class BertModel(BertBackbone[_Experiment, _Boundary]):
         token_type_ids: Tensor | None = None,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Return all token logits, or restore input positions with align_to_input."""
         input_ids, attention_mask, token_type_ids = self._prepare_model_inputs(
             input_ids,
             attention_mask,

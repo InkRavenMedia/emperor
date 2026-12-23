@@ -1,5 +1,3 @@
-"""Bind and run rectangular projections for compression and restoration."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -27,7 +25,6 @@ if TYPE_CHECKING:
 class TokenProjectionValidator:
     @classmethod
     def validate_projection(cls, config: ConfigBase, *, rows: int) -> None:
-        # A directional model receives a fresh state with no caller routing.
         for visit in ConfigurationVisit.walk(config, "TOKEN_MIXER or suffix generator"):
             child = visit.config
             if getattr(child, "compression_config", None) is not None:
@@ -91,12 +88,6 @@ class TokenProjectionValidator:
 
 @dataclass(frozen=True)
 class TokenProjection:
-    """Prepare a fresh model and preserve example boundaries during execution.
-
-    The compressor registers the resulting module directly so checkpoint keys
-    stay independent of this shared execution policy.
-    """
-
     channels: int
     sequence: bool
     shared: bool
@@ -192,8 +183,6 @@ class TokenProjection:
         state_type: type[LayerState],
         batch_calls: bool,
     ) -> tuple[Tensor, Tensor | None]:
-        # A feature-only input has one position per row. It never uses the
-        # batch as a sequence, even for sequence-aware models such as Soft MoE.
         vectors = (
             hidden.transpose(1, 2)
             if self.sequence
@@ -201,8 +190,6 @@ class TokenProjection:
         )
         with RecurrentSlotLayout.bind(vectors.size(1), batch_first=True):
             if batch_calls:
-                # The schedule advances once per image, regardless of how
-                # many channel rows each projection sees.
                 rows = (
                     vectors.size(1)
                     if self.sequence
@@ -214,9 +201,6 @@ class TokenProjection:
                     result = self.__run_model(model, vectors, state_type)
                 output, loss = result.hidden, result.loss
             else:
-                # A router's capacity and auxiliary losses belong to one
-                # example. Grouping and arbitrary generators can also change
-                # the number of rows covered by a single adaptive update.
                 results = [
                     self.__run_model(model, image, state_type)
                     for image in vectors.chunk(hidden.size(0))
@@ -224,8 +208,6 @@ class TokenProjection:
                 output = torch.cat([result.hidden for result in results])
                 loss = state_type.sum_losses(*(result.loss for result in results))
         self.VALIDATOR.validate_output(output, vectors, width)
-        # Autocast can lower a projection's precision. Restore the caller's
-        # storage dtype before combining the output with other positions.
         output = output.to(vectors.dtype)
         restored = (
             output.transpose(1, 2).contiguous()

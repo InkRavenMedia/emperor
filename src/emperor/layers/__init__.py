@@ -1,5 +1,3 @@
-"""Public Interface for generic layer composition and execution."""
-
 from emperor.layers._composition.recurrent.config import (
     HierarchicalReasoningModelRecurrentConfig,
     InnerThinkingRecurrentConfig,

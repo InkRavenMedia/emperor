@@ -1,5 +1,3 @@
-"""Raw, case-preserving WikiText splits and their disk-backed Arrow caches."""
-
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +19,7 @@ if TYPE_CHECKING:
     RawText = Iterable[Mapping[str, str]]
 
     class CachedRows(Dataset[_Record], Sized):
-        """Map-style Arrow rows accepted by DataLoader."""
+        pass
 
     class _RawLoader(Protocol):
         def __call__(
@@ -31,8 +29,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class WikiTextSplit:
-    """Attach generated Arrow rows to the identity of their original split."""
-
     source: RawText
 
     @staticmethod
@@ -44,7 +40,6 @@ class WikiTextSplit:
 
     @property
     def fingerprint(self) -> str:
-        """Hugging Face stores the cache identity in Dataset._fingerprint."""
         fingerprint: object = getattr(self.source, "_fingerprint", None)
         if not isinstance(fingerprint, str):
             raise ValueError("A raw WikiText split must have an Arrow fingerprint.")
@@ -71,8 +66,6 @@ class WikiTextSplit:
                 keep_in_memory=False,
             )
         except ValueError:
-            # Arrow's split reader rejects a generated split with no records.
-            # Confirm emptiness before handling it, without scanning cached inputs.
             if next(generate(source=self.source, **options), None) is not None:
                 raise
             return arrow.Dataset.from_dict(
@@ -81,5 +74,4 @@ class WikiTextSplit:
 
     @staticmethod
     def is_article_heading(text: str) -> bool:
-        # A level-one heading starts a document. Subsections use repeated equals.
         return re.fullmatch(r"=\s+[^=\s].*?\s+=", text.strip()) is not None

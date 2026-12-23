@@ -57,14 +57,12 @@ class BertNextSentencePair:
         random_next_probability: float,
         rng: random.Random,
     ) -> tuple[int, int]:
-        """Sample an NSP pair with adjacent anchor/successor excluded from negatives."""
         excluded_count = 1 + int(has_successor)
         negative_count = sentence_count - excluded_count
         if has_successor and (
             negative_count == 0 or rng.random() >= random_next_probability
         ):
             return anchor + 1, 0
-        # Sampling the ordered complement keeps seeded choices stable.
         negative = rng.randrange(negative_count)
         if negative >= anchor:
             negative += excluded_count

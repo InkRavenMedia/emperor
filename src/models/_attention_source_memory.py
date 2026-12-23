@@ -1,5 +1,3 @@
-"""Shared source-memory options resolved by each attention model package."""
-
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from types import ModuleType
@@ -63,7 +61,6 @@ def build_source_memory_config(
     options: Any,
     template_source: ConfigBase | None = None,
 ) -> AttentionSourceMemoryConfig | None:
-    # Each package's attention options own the existing enable flag.
     if not options.source_memory_flag:
         return None
     memory_config = _copy_memory_config(options.source_memory_config)

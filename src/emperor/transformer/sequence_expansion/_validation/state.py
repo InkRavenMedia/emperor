@@ -1,5 +1,3 @@
-"""Check token state and masks before sequence expansion changes their length."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

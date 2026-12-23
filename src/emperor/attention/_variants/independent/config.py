@@ -1,5 +1,3 @@
-"""Private independent-attention configuration implementation."""
-
 from dataclasses import dataclass
 
 from emperor.attention._config import MultiHeadAttentionConfig

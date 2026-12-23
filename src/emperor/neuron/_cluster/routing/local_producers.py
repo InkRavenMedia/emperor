@@ -56,8 +56,6 @@ class LocalProducers:
             self.outputs, counts, labeled_counts, strict=True
         ):
             if count:
-                # An unlabeled-only producer must not receive even a zero
-                # gradient, which would advance its momentum and decay.
                 retained.append(output if labeled else output.detach())
                 self.counts.append(count)
         if len(retained) != len(self.outputs):

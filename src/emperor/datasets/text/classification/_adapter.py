@@ -1,5 +1,3 @@
-"""Train-owned classification vocabulary and fixed-width review or news batches."""
-
 from abc import ABC, abstractmethod
 from array import array
 from collections.abc import Iterable, Iterator
@@ -33,11 +31,11 @@ class ClassificationAdapter(DataModule, ABC):
 
     @abstractmethod
     def _acquire(self) -> Path:
-        """Locate the raw files for both splits."""
+        pass
 
     @abstractmethod
     def _rows(self, source: Path, split: str) -> Iterator[tuple[int, str]]:
-        """Yield zero-based labels and unencoded text."""
+        pass
 
     def _setup_fit(self) -> None:
         vocab = self._build_vocab()
@@ -67,7 +65,6 @@ class ClassificationAdapter(DataModule, ABC):
         return self.vocab
 
     def _build_dataset(self, split: str, vocab: Vocabulary) -> TensorDataset:
-        # Keep a single contiguous buffer even for the full Yelp corpus.
         inputs = array("q")
         labels: list[int] = []
         for label, text in self._split(split):

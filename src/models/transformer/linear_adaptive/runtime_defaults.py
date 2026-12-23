@@ -508,7 +508,6 @@ _CONTROLLER_STACK_FIELDS = ("independent_flag", *_STACK_OPTION_FIELDS)
 
 
 def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
-    # Preserve the override order when both a short and a stack-prefixed alias are supplied.
     mapping: dict[str, tuple[str, ...]] = {
         "num_layers": ("stack_options", "num_layers"),
         "bias_flag": ("stack_options", "bias_flag"),

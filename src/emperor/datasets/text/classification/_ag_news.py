@@ -2,9 +2,7 @@ from emperor.datasets.text.classification._csv import CsvClassification
 
 
 class AgNews(CsvClassification):
-    vocab_size: int = (
-        95812  # approximate AG_NEWS vocab size with basic_english tokenizer
-    )
+    vocab_size: int = 95812
     num_classes: int = 4
     flattened_input_dim: int = vocab_size
     sequence_length: int = 128

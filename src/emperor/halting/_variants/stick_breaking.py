@@ -189,8 +189,6 @@ class StickBreaking(HaltingBase[StickBreakingState]):
         )
         if not bool(eligible_mask.any().item()):
             return dormant_state
-        # A dormant row has zero spent mass and accumulated state, so its first
-        # eligible update is the same equation as initial stick construction.
         updated_state = self.__update_state(
             previous_state,
             self.__compute_gate_logits(model_hidden_state),

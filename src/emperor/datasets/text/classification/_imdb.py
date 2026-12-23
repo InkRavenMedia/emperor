@@ -14,7 +14,7 @@ class _Review(Protocol):
 
 
 class IMDB(ClassificationAdapter):
-    vocab_size: int = 101521  # approximate IMDB vocab size with basic_english tokenizer
+    vocab_size: int = 101521
     num_classes: int = 2
     flattened_input_dim: int = vocab_size
     sequence_length: int = 256

@@ -1,5 +1,3 @@
-"""Configuration resolution shared by all mixture implementations."""
-
 from typing import cast
 
 from emperor.experts._config import MixtureOfExpertsConfig

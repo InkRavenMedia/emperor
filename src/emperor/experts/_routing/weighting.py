@@ -1,5 +1,3 @@
-"""Apply route probabilities to token features or expert outputs."""
-
 from torch import Tensor
 
 from emperor.experts._config import TokenMixtureOfExpertsConfig

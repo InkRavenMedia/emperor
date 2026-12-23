@@ -1,5 +1,3 @@
-"""Generic token scoring and per-sequence Top-K sampling, independent of layers."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -51,10 +49,8 @@ class TokenSamplerModel(Module):
         self.VALIDATOR.validate_logits(logits, flattened)
         scores = logits.reshape(hidden.shape[:-1])
         count = max(1, floor(self.cfg.selection_ratio * hidden.shape[-2]))
-        # Rank logits to avoid sigmoid saturation changing the Top-K ordering.
         indices = scores.masked_fill(padding, -torch.inf).topk(count, dim=-1).indices
         valid = ~padding.gather(-1, indices)
-        # Fill unused capacity with a valid query; consumers mask its key/update.
         first_valid = (~padding).to(torch.int64).argmax(dim=-1, keepdim=True)
         indices = torch.where(valid, indices, first_valid)
         order = (indices * 2 + (~valid).to(torch.int64)).argsort(dim=-1, stable=True)

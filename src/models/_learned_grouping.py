@@ -1,5 +1,3 @@
-"""Resolve native and structured models for learned grouping methods."""
-
 from collections.abc import Mapping
 from dataclasses import fields, replace
 from enum import Enum, auto

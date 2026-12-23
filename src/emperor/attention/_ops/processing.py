@@ -1,5 +1,3 @@
-"""Private attention processing operations."""
-
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -144,7 +142,6 @@ class ProcessorBase(Module):
     ) -> Tensor:
         if restore_shape is not None:
             logits = logits.contiguous().view(restore_shape)
-        # Chunk memories have no individual token position; their relative bias is zero.
         synthetic_position_count = source_sequence_length - logits.size(-1)
         synthetic_position_padding = (0, synthetic_position_count)
         return F.pad(logits, synthetic_position_padding)
@@ -175,8 +172,6 @@ class ProcessorBase(Module):
 
 
 class MaskedAttentionProcessor(ProcessorBase):
-    """Attention with explicit score, normalization and dropout stages."""
-
     def _compute_masked_attention_weights(
         self, attention_inputs: "MultiHeadAttentionInputs"
     ) -> Tensor:

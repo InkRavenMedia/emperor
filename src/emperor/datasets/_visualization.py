@@ -12,25 +12,25 @@ from torch import Tensor
 class _Visible(Protocol):
     @abstractmethod
     def set_visible(self, visible: bool) -> None:
-        """Show or hide an axis."""
+        pass
 
 
 class _ImageAxes(_Visible, Protocol):
     @abstractmethod
     def imshow(self, image: NDArray[np.generic]) -> object:
-        """Draw the array on these axes."""
+        pass
 
     @abstractmethod
     def get_xaxis(self) -> _Visible:
-        """Return the horizontal axis."""
+        pass
 
     @abstractmethod
     def get_yaxis(self) -> _Visible:
-        """Return the vertical axis."""
+        pass
 
     @abstractmethod
     def set_title(self, title: str) -> object:
-        """Label this subplot."""
+        pass
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,6 @@ class ImageGrid:
 
     @staticmethod
     def display_images(images: Tensor) -> Tensor:
-        """Convert channel-first batches to grayscale planes or channel-last images."""
         if images.size(1) == 1:
             return images[:, 0]
         return images.permute(0, 2, 3, 1)

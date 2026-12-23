@@ -1,5 +1,3 @@
-"""Validation at the Transformer and individual layer entry points."""
-
 from typing import TYPE_CHECKING, cast
 
 from emperor.attention import (
@@ -30,8 +28,6 @@ if TYPE_CHECKING:
 
 
 class TransformerValidator(TransformerTopologyValidator, TransformerInputValidator):
-    """Check all layer templates before constructing either stack."""
-
     FEED_FORWARD_VALIDATOR = FeedForwardValidator
     OPTIONAL_FIELDS = {
         "cross_attention_config",
@@ -51,7 +47,6 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
     @classmethod
     def validate_transformer(cls, model: "Transformer") -> TransformerLayout:
         encoder_layers, decoder_layers = cls._validate_stacks(model)
-        # A bad decoder must not consume the encoder's initialization draws.
         for layer in (*encoder_layers, *decoder_layers):
             cls._validate_layer_template(layer)
         return cls._resolve_layout(encoder_layers, decoder_layers)
@@ -192,7 +187,6 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 raise ValueError(
                     "Soft MoE requires explicit batch_first_flag on attention."
                 )
-            # Slot routing owns its padding and expert grouping.
             feed_forward = None
 
         cls._validate_residual_history_bridge(cfg.residual_config, owner_name=owner)

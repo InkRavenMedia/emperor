@@ -1,5 +1,3 @@
-"""Dispatch sources to slots and compute combination weights for full restoration."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -61,7 +59,6 @@ class SoftSlotCompression(Compression):
     def _compress(
         self, hidden: Tensor, state_type: type[LayerState]
     ) -> tuple[Tensor, Tensor | None, SoftSlotRouting | None]:
-        # For feature compression each row is its own sequence of F scalars.
         by_feature = self.axis is CompressionAxisOptions.FEATURE
         features = hidden.reshape(-1, self.input_dim, 1) if by_feature else hidden
         scored = self._score(features, state_type, image_count=hidden.size(0))
@@ -110,8 +107,6 @@ class SoftSlotCompression(Compression):
                         for example in features
                     ]
                 else:
-                    # Each token's scalar features have their own grouping, but
-                    # all rows of one image share a single adaptive schedule step.
                     example_scores = []
                     for image in features.chunk(image_count):
                         with ForwardSchedule.once_per_recurrent_run():

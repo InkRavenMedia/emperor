@@ -133,8 +133,6 @@ class RecurrenceOptions:
 
 @dataclass(frozen=True, slots=True)
 class GeneratorStackOptions:
-    """A resolved generator stack plus whether it replaces the shared stack."""
-
     independent: bool
     stack: StackOptions
 

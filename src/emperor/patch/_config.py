@@ -31,7 +31,6 @@ class PatchConfig(ConfigBase):
     def window_geometry(
         patch_size: int, stride: int, *, class_token_flag: bool
     ) -> PatchGeometry:
-        """Size an unpadded single-layer projection before building its stack."""
         return PatchGeometry.from_windows(patch_size, stride, 0, class_token_flag)
 
     def geometry(self) -> PatchGeometry:

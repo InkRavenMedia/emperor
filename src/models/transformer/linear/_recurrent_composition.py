@@ -40,8 +40,6 @@ def build_recurrent_composition(
     forward_calls_before_iteration_increment: int = 1,
     smooth_iteration_growth_flag: bool = False,
 ) -> RecurrentCompositionConfig:
-    """Build the selected recurrent config leaf from package-local options."""
-
     stack = RecurrentLayerConfig(
         input_dim=input_dim,
         output_dim=output_dim,

@@ -5,6 +5,7 @@ import inspect
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 PUBLIC_EXPORTS = (
     ("ConfigurationField", "model_runtime.inspection.records"),
@@ -59,9 +60,12 @@ class InspectionPublicInterfaceTests(unittest.TestCase):
             "detail: 'ShapeTraceDetail' = 'outputs') -> "
             "'tuple[InspectionResult, ModelShapeTrace]'",
         )
-        documentation = inspect.getdoc(operation)
-        self.assertIsNotNone(documentation)
-        assert documentation is not None
+        contract = Path(inspect.getfile(operation)).with_name("SHAPE_TRACE.md")
+        if contract.exists():
+            documentation = contract.read_text(encoding="utf-8")
+            self.assertEqual(documentation.splitlines()[0], f"# `{operation.__name__}`")
+        else:
+            documentation = inspect.getdoc(operation) or ""
         normalized_documentation = " ".join(documentation.split())
         self.assertIn("trusted local Model Packages", normalized_documentation)
         self.assertIn("synchronously in the caller process", normalized_documentation)

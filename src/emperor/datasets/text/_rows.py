@@ -1,5 +1,3 @@
-"""Typed boundary for Hugging Face's single, non-streaming split loader."""
-
 from collections.abc import Sequence
 from importlib import import_module
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
@@ -22,8 +20,6 @@ if TYPE_CHECKING:
 
 
 class RowProvider(Generic[_Row]):
-    """Keep the provider lazy and its expected row schema with the adapter."""
-
     def __init__(self, name: str, *subsets: str) -> None:
         self._name = name
         self._subsets = subsets

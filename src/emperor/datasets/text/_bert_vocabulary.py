@@ -60,11 +60,11 @@ class BertSpecialTokenIds:
 class _IndexedVocabulary(Protocol):
     @abstractmethod
     def get_stoi(self) -> Mapping[str, int]:
-        """Map dataset tokens to their IDs."""
+        pass
 
 
 @runtime_checkable
 class _WordPieceVocabulary(Protocol):
     @abstractmethod
     def get_vocab(self) -> Mapping[str, int]:
-        """Map WordPiece strings to their IDs."""
+        pass

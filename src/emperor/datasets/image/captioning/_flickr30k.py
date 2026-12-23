@@ -5,7 +5,7 @@ from emperor.datasets.image.captioning._adapter import CaptionAdapter, CaptionSo
 
 
 class Flickr30k(CaptionAdapter):
-    vocab_size: int = 18857  # approximate Flickr30k vocab size
+    vocab_size: int = 18857
     num_classes: int = vocab_size
 
     def __init__(

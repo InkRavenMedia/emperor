@@ -1,9 +1,3 @@
-"""Shared token placement and alignment for sequence expansion.
-
-These tensor operations consume boolean padding masks, where True marks padding.
-They leave their inputs intact so earlier expansion passes remain usable in backward.
-"""
-
 from dataclasses import dataclass
 
 import torch
@@ -12,8 +6,6 @@ from torch import Tensor
 
 @dataclass(frozen=True)
 class ExpandedTokenLayout:
-    """Place and align tokens starting from one batch-first sequence layout."""
-
     hidden: Tensor
     padding_mask: Tensor
 
@@ -22,7 +14,6 @@ class ExpandedTokenLayout:
         generated_hidden: Tensor,
         generated_padding_mask: Tensor,
     ) -> tuple[Tensor, Tensor]:
-        """Pack existing then generated tokens per sample, followed by batch padding."""
         hidden = self.hidden
         input_valid_mask = ~self.padding_mask
         generated_valid_mask = ~generated_padding_mask
@@ -70,7 +61,6 @@ class ExpandedTokenLayout:
         *,
         initial: Tensor | None = None,
     ) -> Tensor:
-        """Match valid-token order across layouts and initialize missing target tokens."""
         hidden = self.hidden
         source_padding_mask = self.padding_mask
         source_position_ids = ((~source_padding_mask).cumsum(1) - 1).masked_fill(
@@ -88,7 +78,6 @@ class ExpandedTokenLayout:
         source_token_indices = torch.arange(
             hidden.size(1), device=hidden.device
         ).expand_as(source_position_ids)
-        # Reserve lookup column zero for padding positions, whose logical ID is -1.
         source_index_by_position.scatter_(
             1, source_position_ids + 1, source_token_indices
         )

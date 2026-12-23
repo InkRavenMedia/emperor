@@ -78,7 +78,7 @@ class CocoDetection(DetectionDataModule):
     default_height: int = 640
     num_channels: int = 3
     flattened_input_dim: int = default_width * default_height * num_channels
-    num_classes: int = 81  # 80 object classes + background
+    num_classes: int = 81
 
     labels = COCO_LABELS
 

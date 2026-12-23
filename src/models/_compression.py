@@ -1,5 +1,3 @@
-"""Model Package controls for the main processing stack and its layer template."""
-
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from types import ModuleType
@@ -257,7 +255,6 @@ def compressed_length(
 def sequence_compression(
     spec: _Compression, model: ConfigBase, length: int | None
 ) -> _Compression:
-    """Bind the physical input length and the package's adaptive projection template."""
     if not spec.requires_fixed_sequence:
         return spec
     if length is None:
@@ -313,7 +310,6 @@ def sequence_compression(
 
 
 def bind_sequence_lengths(block: _Block, length: int | None) -> _Block:
-    """Follow only processing boundaries, never generators, routers or projections."""
     if not isinstance(
         block, (RecurrentCompositionConfig, LayerStackConfig, LayerConfig)
     ):

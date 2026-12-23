@@ -1,5 +1,3 @@
-"""Hierarchical masked-word Mixer with byte reconstruction and NSP heads."""
-
 import torch
 from torch import Tensor, nn
 from torchmetrics.classification import BinaryAccuracy
@@ -26,8 +24,6 @@ from .experiment_config import MaskedWordExperimentConfig
 
 
 class MaskedWordModel(BertPretrainingExperiment):
-    """Reuse the shared pretraining task, never a sibling Model Package."""
-
     def __init__(self, config: ModelConfig):
         experiment = config.experiment_config
         if experiment is None:

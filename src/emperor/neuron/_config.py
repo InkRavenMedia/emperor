@@ -139,7 +139,6 @@ class NeuronConfig(ConfigBase):
 class LocalSequenceLearningConfig:
     feedback: NeuronFeedbackConfig
     exit: ExitConfig
-    # The original repr is part of the BATCH checkpoint identity.
     update_option: NeuronUpdateOptions = field(
         default=NeuronUpdateOptions.BATCH, repr=False
     )
@@ -337,7 +336,6 @@ class NeuronClusterConfig(ConfigBase):
         return hashlib.sha256(stable.encode()).hexdigest()
 
     def sequential_backbone_config(self) -> ConfigBase:
-        """Expose the stack executed in order, without routing between tokens."""
         if self.sequence_routing_mode is not NeuronSequenceRoutingOptions.SEQUENTIAL:
             raise ValueError(
                 "A hierarchical decoder cluster requires sequential routing"

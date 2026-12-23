@@ -6,12 +6,6 @@ from ._validation import HierarchicalTextCodecValidator
 
 
 class HierarchicalTextCodec:
-    """HAT v2 whitespace spans; optional chunking is an explicit adaptation.
-
-    Trailing whitespace stays with its preceding span; leading whitespace forms
-    its own span. This is not the later hat-splitter's Unicode word-boundary rule.
-    """
-
     VALIDATOR = HierarchicalTextCodecValidator
 
     def __init__(

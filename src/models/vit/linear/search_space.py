@@ -13,5 +13,4 @@ SEARCH_SPACE_NORMALIZATION: list = list(NormalizationOptions)
 SEARCH_SPACE_IMAGE_PATCH_SIZE: list = [4, 2, 1]
 SEARCH_SPACE_ATTN_NUM_HEADS: list = [1, 2, 4]
 
-# Embedding and output normalization
 SEARCH_SPACE_ENCODER_OUTPUT_NORMALIZATION: list = list(NormalizationOptions)

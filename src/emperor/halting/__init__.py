@@ -1,5 +1,3 @@
-"""Public Interface for adaptive-computation halting."""
-
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import (
     AdaptiveComputationTimeConfig,

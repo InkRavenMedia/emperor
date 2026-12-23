@@ -1,5 +1,3 @@
-"""Create portable log archives from the project-owned CLI."""
-
 from __future__ import annotations
 
 import re
@@ -51,7 +49,7 @@ def _error(message: str) -> int:
 
 
 class _ArchivePlanningError(ValueError):
-    """The requested archive cannot be planned safely."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)

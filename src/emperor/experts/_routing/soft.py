@@ -1,5 +1,3 @@
-"""Shared Soft MoE scoring with separate token and slot distributions."""
-
 from typing import NamedTuple, cast
 
 import torch
@@ -14,8 +12,6 @@ from emperor.sampler import RouterConfig, RouterModel
 
 
 class SoftRoutingResult(NamedTuple):
-    """Dispatch and combine weights with the loss from the same scoring pass."""
-
     weights: tuple[Tensor, Tensor]
     loss: Tensor | None
 
@@ -126,14 +122,12 @@ class SoftMoERouter(Module):
         if skip_mask is None:
             return rows, None, None
         if self.grouping_flag:
-            # Compacting would mix independent sequences in an adaptive group.
             return rows, skip_mask.reshape(-1, 1), None
 
         active_indices = skip_mask.reshape(-1).nonzero(as_tuple=True)[0]
         return rows.index_select(0, active_indices), None, active_indices
 
     def __score_rows(self, rows: Tensor, input_mask: Tensor | None) -> LayerState:
-        # Keep the live module call when routing already uses the scoring dtype.
         parameters = dict(self.router.named_parameters())
         buffers = dict(self.router.named_buffers())
         for parameter in parameters.values():

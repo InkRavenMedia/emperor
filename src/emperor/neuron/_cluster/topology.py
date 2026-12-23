@@ -8,8 +8,6 @@ if TYPE_CHECKING:
 
 
 class ClusterTopologyDelegate:
-    """Resolve coordinates against the owner's live neuron grid."""
-
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
 

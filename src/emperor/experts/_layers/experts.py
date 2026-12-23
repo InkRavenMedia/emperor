@@ -1,5 +1,3 @@
-"""Construction and execution of independent, numerically registered experts."""
-
 from typing import TYPE_CHECKING, cast
 
 from torch import Tensor, nn
@@ -14,8 +12,6 @@ if TYPE_CHECKING:
 
 
 class Experts(nn.ModuleList):
-    """Own only the expert networks so iteration and state keys follow expert order."""
-
     VALIDATOR = ExpertsValidator
 
     def __init__(self, cfg: MixtureOfExpertsConfig) -> None:
@@ -48,7 +44,6 @@ class Experts(nn.ModuleList):
         def __getitem__(self, idx: int) -> Module: ...
 
     def __getitem__(self, idx: int | slice) -> nn.Module:
-        # ModuleList slicing normally calls the subclass constructor, rebuilding experts.
         if isinstance(idx, slice):
             return nn.ModuleList(list(self)[idx])
         return super().__getitem__(idx)

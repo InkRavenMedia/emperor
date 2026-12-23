@@ -1,13 +1,9 @@
-"""Per-split random streams for token masking and worker initialization."""
-
 from typing import Self
 
 import torch
 
 
 class SplitRandomness:
-    """Keep the sampler and zero-worker mask draws independent."""
-
     def __init__(self, seed: int) -> None:
         self.seed = seed
         self.loader = torch.Generator().manual_seed(seed)
@@ -15,8 +11,6 @@ class SplitRandomness:
 
 
 class MaskingRandomness:
-    """Persist streams across loader recreation and restore them in place."""
-
     def __init__(self, seed: int | None) -> None:
         if seed is None:
             seed = int(torch.empty((), dtype=torch.int64).random_())
@@ -37,7 +31,6 @@ class MaskingRandomness:
         seed = state["seed"]
         if type(seed) is not int:
             raise ValueError("Masking checkpoint requires an integer seed.")
-        # Validate all six states before altering a running loader.
         restored = cls(seed)
         for name, split in restored._splits():
             for kind, stream in (("loader", split.loader), ("masking", split.masking)):

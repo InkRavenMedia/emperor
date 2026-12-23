@@ -73,8 +73,6 @@ class _SamplerDiagnostics:
 
 
 class SamplerMonitorCallback(Callback):
-    """Log capacity and expert-usage diagnostics for sampler modules."""
-
     def __init__(
         self,
         log_every_n_steps: int = 100,

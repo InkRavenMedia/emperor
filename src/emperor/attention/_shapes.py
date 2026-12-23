@@ -1,5 +1,3 @@
-"""Tensor, mask and static projection contracts shared by attention operations."""
-
 from typing import TYPE_CHECKING
 
 import torch

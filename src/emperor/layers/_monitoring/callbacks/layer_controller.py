@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
 
 class LayerControllerMonitorCallback(LayerMonitorCallback):
-    """Log activation, gate, dropout, normalization, and residual diagnostics."""
-
     def __init__(self, log_every_n_steps: int = 100) -> None:
         super().__init__(log_every_n_steps)
         self._hooked_gate_model_ids: set[int] = set()

@@ -1,5 +1,3 @@
-"""Track the batches actually delivered to Lightning, independent of prefetch."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
@@ -18,8 +16,6 @@ _IteratorMethod = TypeVar(
 
 @dataclass(frozen=True)
 class _IteratorContract(Generic[_IteratorMethod]):
-    """Keep PyTorch's concrete return annotation on the public Python iterator."""
-
     base_method: _IteratorMethod
 
     def __call__(
@@ -75,8 +71,6 @@ class MixedTrainLoader(DataLoader[object]):
 
     @_IteratorContract(DataLoader[object].__iter__)
     def __iter__(self) -> Iterator[object]:
-        # Lightning restores the sampler epoch after constructing its first iterator.
-        # Delay worker creation until the first request sees the restored state.
         epoch = self._schedule.epoch
         if not self._restoring or self._epoch != epoch:
             self._delivered = 0
