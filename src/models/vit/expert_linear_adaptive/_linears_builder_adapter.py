@@ -9,14 +9,20 @@ from typing import Any
 from models._flat_updates import (
     pop_updates as _pop_updates,
 )
+from models._learned_grouping import grouping_from_overrides
 from models.vit.expert_linear_adaptive import _config_defaults as config_defaults
-from models.vit.expert_linear_adaptive._generation import AdaptiveGeneratorStackSource
+from models.vit.expert_linear_adaptive._generation import (
+    AdaptiveGeneratorStackSource,
+    BiasGenerationOptions,
+    WeightGenerationOptions,
+)
 from models.vit.expert_linear_adaptive.runtime_options import (
     AdaptiveGeneratorStackOptions,
     HiddenAdaptiveBiasOptions,
     HiddenAdaptiveDiagonalOptions,
     HiddenAdaptiveMaskOptions,
     HiddenAdaptiveWeightOptions,
+    ResidualQueryAdaptiveOptions,
 )
 
 _ADAPTIVE_GENERATOR_SOURCE_FIELDS = (
@@ -246,3 +252,61 @@ def _prefixed_field_map(mapping: dict[str, str], prefix: str) -> dict[str, str]:
     if not prefix:
         return mapping
     return {f"{prefix}{flat_key}": field for flat_key, field in mapping.items()}
+
+
+def residual_query_adaptive_options(
+    overrides: dict[str, Any], config_module: ModuleType
+) -> ResidualQueryAdaptiveOptions:
+    prefix = "residual_query_"
+    values = {
+        key.lower().removeprefix(prefix): overrides.get(key.lower(), value)
+        for key, value in vars(config_module).items()
+        if key.startswith("RESIDUAL_QUERY_")
+    }
+    generator = AdaptiveGeneratorStackOptions(
+        residual_connection_option=None,
+        **{
+            key.removeprefix("adaptive_generator_stack_"): value
+            for key, value in values.items()
+            if key.startswith("adaptive_generator_stack_")
+        },
+    )
+    source = AdaptiveGeneratorStackSource(
+        independent_flag=False,
+        hidden_dim=None,
+        layer_norm_position=None,
+        num_layers=None,
+        activation=None,
+        residual_connection_option=None,
+        dropout_probability=None,
+        last_layer_bias_option=None,
+        apply_output_postprocessing_flag=None,
+        bias_flag=None,
+    )
+    return ResidualQueryAdaptiveOptions(
+        generator=generator,
+        grouping=grouping_from_overrides(overrides, config_module, prefix),
+        weight=HiddenAdaptiveWeightOptions(
+            generator_stack_source=source,
+            generation=WeightGenerationOptions(
+                factor_source=values["weight_factor_source"],
+                mixture_num_experts=values["weight_mixture_num_experts"],
+            ),
+            **_pop_updates(values, _HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP),
+        ),
+        bias=HiddenAdaptiveBiasOptions(
+            generator_stack_source=source,
+            generation=BiasGenerationOptions(
+                mixture_num_experts=values["bias_mixture_num_experts"],
+            ),
+            **_pop_updates(values, _HIDDEN_ADAPTIVE_BIAS_FIELD_MAP),
+        ),
+        diagonal=HiddenAdaptiveDiagonalOptions(
+            generator_stack_source=source,
+            **_pop_updates(values, _HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP),
+        ),
+        mask=HiddenAdaptiveMaskOptions(
+            generator_stack_source=source,
+            **_pop_updates(values, _HIDDEN_ADAPTIVE_MASK_FIELD_MAP),
+        ),
+    )
