@@ -315,6 +315,16 @@ class _HaltingRecurrentFactory(Generic[_ResidualOptions, _Gate, _Halting]):
 class ProjectedResidualRecurrentFactory(
     _HaltingRecurrentFactory[_ResidualOptions, _ProjectedGate, _Halting]
 ):
+    def _build_residual_config(self) -> ResidualConfig | None:
+        controller = self.recurrent_controller_options
+        return build_residual_config(
+            controller.recurrent_residual_connection_option,
+            controller.recurrent_residual_model_flag,
+            self.gate_config_factory.submodule_stack_options.residual_stack_options,
+            residual_block_size=controller.recurrent_residual_block_size,
+            residual_rms_norm_epsilon=controller.recurrent_residual_rms_norm_epsilon,
+        )
+
     def build_config(
         self,
         block_config: _BlockT,
@@ -327,13 +337,7 @@ class ProjectedResidualRecurrentFactory(
             return block_config
         gate_config = self.gate_config_factory.build_recurrent_gate_config()
         halting_config = self.halting_config_factory.build_recurrent_halting_config()
-        residual_config = build_residual_config(
-            self.recurrent_controller_options.recurrent_residual_connection_option,
-            self.recurrent_controller_options.recurrent_residual_model_flag,
-            self.gate_config_factory.submodule_stack_options.residual_stack_options,
-            residual_block_size=self.recurrent_controller_options.recurrent_residual_block_size,
-            residual_rms_norm_epsilon=self.recurrent_controller_options.recurrent_residual_rms_norm_epsilon,
-        )
+        residual_config = self._build_residual_config()
         controller = self.recurrent_controller_options
         schedule = RecurrentSchedule.from_controller(controller)
         return build_recurrent_block(

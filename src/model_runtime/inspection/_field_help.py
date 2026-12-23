@@ -1,6 +1,14 @@
 """Descriptions and section names displayed by configuration Inspection."""
 
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "RECURRENT_RESIDUAL_SHARE_MODEL_FLAG": (
+        "Reuse one query generator and key RMSNorm across recurrent steps. "
+        "Each step computes a fresh query from its restored output."
+    ),
+    "RESIDUAL_QUERY_MODEL_OPTION": (
+        "Choose the projection that generates Attention Residual queries. "
+        "Leave unset to use the existing residual linear stack."
+    ),
     **{
         f"{prefix}_COMPRESSION_OPTION": (
             "SOFT_SLOT pools inputs using learned scores. TOKEN_MIXER projects the "
