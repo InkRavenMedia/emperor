@@ -87,6 +87,10 @@ class HaltingMonitorCallback(Callback):
             for module_name, module in named_modules:
                 if not isinstance(module, HaltingBase):
                     continue
+                # Externally orchestrated predictors have no independent
+                # update/finalize pair. Their owner reports the trajectory.
+                if not getattr(module, "tracks_own_trajectory", True):
+                    continue
                 strategy = cast("HaltingBase[Any]", module)
                 if self._tracker_manager.supports(strategy):
                     self._tracker_manager.attach(strategy)

@@ -78,6 +78,7 @@ class TestNeuronClusterMonitorCallback(NeuronTestCase):
                 "__track_escape_fraction",
                 "__track_valid_fraction",
                 "__track_halted_fraction",
+                "__track_winner_act",
                 "__track_active_neuron_count",
                 "__track_entry_routing_entropy",
                 "__track_marginal_entry_routing_entropy",
