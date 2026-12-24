@@ -201,7 +201,19 @@ class NeuronDetails:
                 details["updateOption"] = update.name
             halting_model = getattr(module, "halting_model", _MISSING_ATTRIBUTE)
             if halting_model is not _MISSING_ATTRIBUTE:
-                details["halting"] = halting_model is not None
+                owner = getattr(module, "halting_owner", None)
+                details["halting"] = (
+                    halting_model is not None
+                    or getattr(module, "halting_config", None) is not None
+                )
+                if details["halting"] and isinstance(owner, Enum):
+                    details["haltingOwner"] = owner.name
+            history = getattr(neuron, "sequence_residual_config", None)
+            if history is not None:
+                query = getattr(history, "model_config", None)
+                details["routeQuery"] = (
+                    "LEARNED_VECTOR" if query is None else type(query).__name__
+                )
             details["cluster"] = cluster
 
         terminal_reach = self._terminal_reach_details(

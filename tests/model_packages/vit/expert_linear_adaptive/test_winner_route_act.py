@@ -21,6 +21,7 @@ from model_runtime.inspection import (
     configuration_schema,
 )
 from model_runtime.inspection.materialization import materialize_configuration
+from model_runtime.inspection.model_graph import module_details
 from model_runtime.packages.runtime_defaults import RuntimeDefaultsError
 from models.catalog import model_package
 from models.config_overrides import (
@@ -424,6 +425,11 @@ def test_full_synthetic_c10_c03():
         cluster = model.network.encoder.transformer
         assert cluster.max_steps == 7 and len(cluster.cluster) == 9
         assert cluster.halting_model is None
+        details = module_details(cluster)
+        assert (
+            details["halting"] is True and details["haltingOwner"] == "WINNING_NEURON"
+        )
+        assert details["routeQuery"] == "LayerStackConfig"
         gates, readers, seen = [], [], set()
 
         def watch(name, module, length):
