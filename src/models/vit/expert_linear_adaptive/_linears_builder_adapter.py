@@ -10,6 +10,12 @@ from models._flat_updates import (
     pop_updates as _pop_updates,
 )
 from models._learned_grouping import grouping_from_overrides
+from models.vit._adaptive_options import (
+    HIDDEN_ADAPTIVE_BIAS_FIELD_MAP,
+    HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP,
+    HIDDEN_ADAPTIVE_MASK_FIELD_MAP,
+    HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP,
+)
 from models.vit.expert_linear_adaptive import _config_defaults as config_defaults
 from models.vit.expert_linear_adaptive._generation import (
     AdaptiveGeneratorStackSource,
@@ -41,41 +47,6 @@ _ADAPTIVE_GENERATOR_SOURCE_FIELDS = (
     "apply_output_postprocessing_flag",
     "bias_flag",
 )
-_HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP = {
-    "generator_depth": "generator_depth",
-    "weight_option_flag": "option_flag",
-    "weight_option": "option",
-    "weight_normalization_option": "normalization_option",
-    "weight_normalization_learnable_scale_flag": "normalization_learnable_scale_flag",
-    "weight_share_generator_flag": "share_generator_flag",
-    "weight_normalization_position_option": "normalization_position_option",
-    "weight_decay_option": "decay_option",
-    "weight_decay_rate": "decay_rate",
-    "weight_decay_warmup_batches": "decay_warmup_batches",
-    "weight_bank_expansion_factor": "bank_expansion_factor",
-}
-_HIDDEN_ADAPTIVE_BIAS_FIELD_MAP = {
-    "bias_option_flag": "option_flag",
-    "bias_option": "option",
-    "bias_decay_option": "decay_option",
-    "bias_decay_rate": "decay_rate",
-    "bias_decay_warmup_batches": "decay_warmup_batches",
-    "bias_bank_expansion_factor": "bank_expansion_factor",
-}
-_HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP = {
-    "diagonal_option_flag": "option_flag",
-    "diagonal_option": "option",
-    "diagonal_output_activation": "output_activation",
-}
-_HIDDEN_ADAPTIVE_MASK_FIELD_MAP = {
-    "mask_option_flag": "option_flag",
-    "row_mask_option": "row_mask_option",
-    "mask_dimension_option": "mask_dimension_option",
-    "mask_threshold": "mask_threshold",
-    "mask_surrogate_scale": "mask_surrogate_scale",
-    "mask_floor": "mask_floor",
-    "mask_transition_width": "mask_transition_width",
-}
 
 
 def _adaptive_generator_stack_options_from_kwargs(
@@ -147,7 +118,7 @@ def _hidden_adaptive_weight_options_from_kwargs(
         config_module, role
     )
     updates = _pop_updates(
-        kwargs, _prefixed_field_map(_HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP, flat_prefix)
+        kwargs, _prefixed_field_map(HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP, flat_prefix)
     )
     updates["generator_stack_source"] = _adaptive_generator_stack_source_from_kwargs(
         kwargs,
@@ -176,7 +147,7 @@ def _hidden_adaptive_bias_options_from_kwargs(
         config_module, role
     )
     updates = _pop_updates(
-        kwargs, _prefixed_field_map(_HIDDEN_ADAPTIVE_BIAS_FIELD_MAP, flat_prefix)
+        kwargs, _prefixed_field_map(HIDDEN_ADAPTIVE_BIAS_FIELD_MAP, flat_prefix)
     )
     updates["generator_stack_source"] = _adaptive_generator_stack_source_from_kwargs(
         kwargs,
@@ -204,7 +175,7 @@ def _hidden_adaptive_diagonal_options_from_kwargs(
         config_module, role
     )
     updates = _pop_updates(
-        kwargs, _prefixed_field_map(_HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP, flat_prefix)
+        kwargs, _prefixed_field_map(HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP, flat_prefix)
     )
     updates["generator_stack_source"] = _adaptive_generator_stack_source_from_kwargs(
         kwargs,
@@ -233,7 +204,7 @@ def _hidden_adaptive_mask_options_from_kwargs(
         config_module, role
     )
     updates = _pop_updates(
-        kwargs, _prefixed_field_map(_HIDDEN_ADAPTIVE_MASK_FIELD_MAP, flat_prefix)
+        kwargs, _prefixed_field_map(HIDDEN_ADAPTIVE_MASK_FIELD_MAP, flat_prefix)
     )
     updates["generator_stack_source"] = _adaptive_generator_stack_source_from_kwargs(
         kwargs,
@@ -292,21 +263,21 @@ def residual_query_adaptive_options(
                 factor_source=values["weight_factor_source"],
                 mixture_num_experts=values["weight_mixture_num_experts"],
             ),
-            **_pop_updates(values, _HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP),
+            **_pop_updates(values, HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP),
         ),
         bias=HiddenAdaptiveBiasOptions(
             generator_stack_source=source,
             generation=BiasGenerationOptions(
                 mixture_num_experts=values["bias_mixture_num_experts"],
             ),
-            **_pop_updates(values, _HIDDEN_ADAPTIVE_BIAS_FIELD_MAP),
+            **_pop_updates(values, HIDDEN_ADAPTIVE_BIAS_FIELD_MAP),
         ),
         diagonal=HiddenAdaptiveDiagonalOptions(
             generator_stack_source=source,
-            **_pop_updates(values, _HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP),
+            **_pop_updates(values, HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP),
         ),
         mask=HiddenAdaptiveMaskOptions(
             generator_stack_source=source,
-            **_pop_updates(values, _HIDDEN_ADAPTIVE_MASK_FIELD_MAP),
+            **_pop_updates(values, HIDDEN_ADAPTIVE_MASK_FIELD_MAP),
         ),
     )
