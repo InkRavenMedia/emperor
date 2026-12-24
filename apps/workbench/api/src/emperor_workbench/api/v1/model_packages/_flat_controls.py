@@ -5,6 +5,9 @@ from collections.abc import Mapping
 from model_runtime.inspection import ConfigurationField
 
 _FLAT_CONTROL_SUFFIXES = {
+    "RECURRENT_HALTING_MODEL_CONFIG": ("OPTION",),
+    "RESIDUAL_QUERY_MODEL_CONFIG": ("OPTION",),
+    "CLUSTER_RESIDUAL_QUERY_MODEL_CONFIG": ("OPTION",),
     "CLUSTER_HALTING_MODEL_CONFIG": ("OPTION", "GENERATOR_WIDTH", "GENERATOR_DEPTH"),
     "ATTN_SOURCE_MEMORY_CONFIG": (
         "FLAG",

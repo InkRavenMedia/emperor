@@ -148,6 +148,9 @@ _CONFIG_LABELS = {
     "CLUSTER_TERMINAL_TRANSPORT_PROBABILITY": "Transport probability",
     "CLUSTER_TERMINAL_TRANSPORT_TEMPERATURE": "Transport temperature",
     "CLUSTER_TERMINAL_TRANSPORT_SOFTMAX": "Transport softmax",
+    "CLUSTER_HALTING_OWNER": "Route ACT owner",
+    "RECURRENT_HALTING_MODEL_OPTION": "Nucleus ACT predictor",
+    "CLUSTER_RESIDUAL_QUERY_MODEL_OPTION": "Route history query",
     "FEEDBACK_OPTION": "Neuron feedback",
     "UPDATE_OPTION": "Neuron update",
 }
