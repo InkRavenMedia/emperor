@@ -60,7 +60,7 @@ class LayerStackBuilder:
         )
         layer = resolved_layer_config.build()
         if is_last_layer:
-            layer._mark_as_last_layer()  # pyright: ignore[reportPrivateUsage]
+            layer._mark_as_last_layer()
         return layer
 
     def __resolve_layer_config(
