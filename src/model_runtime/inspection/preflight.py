@@ -230,7 +230,8 @@ class _InspectionPreflight:
         estimate = max(
             minimum_estimate,
             self._parameter_estimate(multiplier)
-            + self._recurrent_gate_estimate(multiplier),
+            + self._recurrent_gate_estimate(multiplier)
+            + self._role_estimate(multiplier),
         )
         estimate += self._feedback_estimate(multiplier)
         estimate += CompressionEstimate(
@@ -281,6 +282,71 @@ class _InspectionPreflight:
                     augmentation, width, width
                 )
         return initial_sites * per_site
+
+    def _role_estimate(self, initial_sites: int) -> int:
+        """Count resolved projections before allocating the cluster or query banks."""
+        config = self._configuration
+        if (
+            config is None
+            or "CLUSTER_RESIDUAL_QUERY_MODEL_CONFIG" not in self._supported_keys
+        ):
+            return 0
+        from emperor.layers import AttentionResidualConfig
+        from emperor.neuron import NeuronHaltingOwnerOptions
+
+        encoder = getattr(config.experiment_config, "encoder_config", None)
+        neuron = getattr(encoder, "neuron_config", None)
+        width = config.hidden_dim or 1
+        total = 0
+        if neuron is not None and encoder is not None:
+            gate = getattr(encoder.halting_config, "halting_gate_config", None)
+            if gate is not None:
+                per_site = (
+                    encoder.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+                )
+                total += self._gate_estimate(gate, width) * (
+                    initial_sites if per_site else 1
+                )
+            reader = neuron.sequence_residual_config
+            if reader is not None and reader.model_config is not None:
+                total += initial_sites * self._projection_estimate(
+                    reader.model_config, width
+                )
+            encoder = neuron.nucleus_config.model_config
+        # The structured recurrent gate is already included by _recurrent_gate_estimate.
+        if self._overrides.get("recurrent_halting_model_option") is not None:
+            gate = getattr(
+                getattr(encoder, "halting_config", None), "halting_gate_config", None
+            )
+            if gate is not None:
+                total += initial_sites * self._gate_estimate(gate, width)
+        history = getattr(encoder, "residual_config", None)
+        if (
+            isinstance(history, AttentionResidualConfig)
+            and history.model_config is not None
+        ):
+            copies = (
+                1
+                if history.share_model_flag
+                else (getattr(encoder, "max_steps", 1) or 1)
+            )
+            total += (
+                initial_sites
+                * copies
+                * self._projection_estimate(history.model_config, width)
+            )
+        return total
+
+    def _projection_estimate(self, model: ConfigBase, width: int) -> int:
+        from emperor.layers import LayerStackConfig
+
+        if isinstance(model, LayerStackConfig):
+            return self._gate_estimate(model, width)
+        augmentation = getattr(model, "adaptive_augmentation_config", None)
+        cost = width * (width + 1)
+        if augmentation is not None:
+            cost += self._configured_adaptive_head_estimate(augmentation, width, width)
+        return cost
 
     def _recurrent_gate_estimate(self, initial_sites: int) -> int:
         key = "RECURRENT_HALTING_MODEL_CONFIG"
