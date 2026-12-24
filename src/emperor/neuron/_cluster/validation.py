@@ -7,7 +7,10 @@ from torch import Tensor
 
 from emperor._validation import ValidatorBase
 from emperor.neuron._neuron.validation import NeuronValidator
-from emperor.neuron._options import NeuronSequenceRoutingOptions
+from emperor.neuron._options import (
+    NeuronHaltingOwnerOptions,
+    NeuronSequenceRoutingOptions,
+)
 from emperor.neuron._validation.common import NeuronValidationMixin
 
 if TYPE_CHECKING:
@@ -34,6 +37,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         "growth_warmup_steps",
         "max_total_growths",
         "halting_config",
+        "halting_owner",
         "initial_x_axis_total_neurons",
         "initial_y_axis_total_neurons",
         "initial_z_axis_total_neurons",
@@ -72,6 +76,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_growth_placement_options(model.cfg)
         cls.validate_growth_budget_options(model.cfg)
         cls.validate_growth_warmup_steps(model.cfg)
+        cls.validate_halting_owner(model.cfg)
         cls.validate_halting_config(model.cfg)
         cls.validate_sequence_routing(model.cfg)
         cfg = model.cfg
@@ -182,8 +187,17 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         from emperor.sampler import CentroidRouterConfig, SamplerConfig
 
         terminal = cfg.neuron_config.terminal_config
+        winner_act = cfg.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        if winner_act and terminal.routing_tree_config is not None:
+            raise ValueError("WINNING_NEURON requires a flat Terminal sampler.")
         for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
             if isinstance(sampler, SamplerConfig) and sampler.has_routing_policy:
+                if winner_act and isinstance(
+                    sampler.router_config, CentroidRouterConfig
+                ):
+                    raise ValueError(
+                        "WINNING_NEURON requires probabilities, not signed centroid gates."
+                    )
                 if isinstance(sampler.router_config, CentroidRouterConfig) and (
                     cfg.beam_width not in (None, 1)
                     or (
@@ -250,7 +264,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 (StickBreakingConfig, SoftHaltingConfig, AdaptiveComputationTimeConfig),
             ):
                 raise ValueError(
-                    "Whole-sequence outer halting requires stick-breaking or soft halting."
+                    "Whole-sequence outer halting requires stick-breaking, soft halting or ACT."
                 )
 
     @staticmethod
@@ -393,6 +407,40 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 "NeuronClusterConfig; growth options have no effect when "
                 "growth is disabled."
             )
+
+    @staticmethod
+    def validate_halting_owner(cfg: "NeuronClusterConfig") -> None:
+        owner = cfg.halting_owner
+        if owner is None or owner is NeuronHaltingOwnerOptions.CLUSTER:
+            return
+        if owner is not NeuronHaltingOwnerOptions.WINNING_NEURON:
+            raise TypeError("halting_owner requires a NeuronHaltingOwnerOptions value.")
+        from emperor.halting import (
+            AdaptiveComputationTime,
+            AdaptiveComputationTimeConfig,
+            HaltingHiddenStateModeOptions,
+        )
+
+        if cfg.sequence_routing_mode is not NeuronSequenceRoutingOptions.LEARNED:
+            raise ValueError(
+                "WINNING_NEURON requires LEARNED encoder sequence routing."
+            )
+        if cfg.beam_width not in (None, 1):
+            raise ValueError("WINNING_NEURON requires beam_width=1.")
+        halting = cfg.halting_config
+        if not isinstance(halting, AdaptiveComputationTimeConfig) or (
+            halting.registry_owner() is not AdaptiveComputationTime
+        ):
+            raise ValueError("WINNING_NEURON requires AdaptiveComputationTimeConfig.")
+        if halting.hidden_state_mode is not HaltingHiddenStateModeOptions.RAW:
+            raise ValueError("WINNING_NEURON requires RAW route continuation.")
+        assert (
+            cfg.neuron_config is not None
+            and cfg.neuron_config.terminal_config is not None
+        )
+        AdaptiveComputationTime.VALIDATOR.validate_gate_template(
+            halting.halting_gate_config, cfg.neuron_config.terminal_config.input_dim
+        )
 
     @classmethod
     def validate_halting_config(cls, cfg: "NeuronClusterConfig") -> None:

@@ -31,8 +31,13 @@ class SequenceBranch:
 
 
 @dataclass(frozen=True)
+class OccupiedBranch(SequenceBranch):
+    neuron: Neuron
+
+
+@dataclass(frozen=True)
 class SequenceBranches:
-    outputs: list[SequenceBranch]
+    outputs: list[OccupiedBranch]
     valid: Tensor
     escapes: Tensor
     loss: Tensor | None
@@ -59,19 +64,50 @@ class SequenceVisits:
         self.history_enabled = owner.neuron_config.sequence_residual_config is not None
 
     def enter(
-        self, state: TransformerEncoderLayerState
+        self, state: TransformerEncoderLayerState, *, skip_empty: bool = False
     ) -> tuple[SequenceTokens, Tensor, Tensor, Tensor]:
         tokens = SequenceTokens.from_state(
             state, preserve_positions=self.owner.sequence_preserve_positions
         )
-        probabilities, coordinates, loss = self.routing.route_entry_input(
-            tokens.summary(), observe_routes=self.context.observe_routes
-        )
+        summary = tokens.summary()
+        if skip_empty and (not summary.size(0) or tokens.padding.all(dim=1).any()):
+            probabilities, coordinates, loss = self._enter_valid_rows(
+                summary, (~tokens.padding).any(dim=1)
+            )
+        else:
+            probabilities, coordinates, loss = self.routing.route_entry_input(
+                summary, observe_routes=self.context.observe_routes
+            )
         return (
             tokens,
             probabilities,
             coordinates,
             LayerState.sum_losses(loss, state.loss),
+        )
+
+    def _enter_valid_rows(
+        self, summary: Tensor, valid: Tensor
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        # Exclude padding-only images from the sampler's losses and route counts.
+        rows = valid.nonzero(as_tuple=True)[0]
+        batch = summary.size(0)
+        if not rows.numel():
+            width = self.owner.entry_sampler_config.top_k
+            assert width is not None
+            return (
+                summary.new_zeros((batch, width)),
+                summary.new_zeros((batch, width, 3), dtype=torch.long),
+                summary.new_zeros(()),
+            )
+        weights, coordinates, loss = self.routing.route_entry_input(
+            summary.index_select(0, rows), observe_routes=self.context.observe_routes
+        )
+        return (
+            weights.new_zeros((batch, weights.size(1))).index_copy(0, rows, weights),
+            coordinates.new_zeros((batch, *coordinates.shape[1:])).index_copy(
+                0, rows, coordinates
+            ),
+            loss,
         )
 
     def depart(
@@ -110,7 +146,7 @@ class SequenceVisits:
         groups, valid, escapes = self.routing.group_valid_process_calls(
             coordinates, active
         )
-        outputs: list[SequenceBranch] = []
+        outputs: list[OccupiedBranch] = []
         loss = None
         for name, selections in groups.items():
             rows, slots = torch.tensor(selections, device=coordinates.device).unbind(
@@ -123,7 +159,7 @@ class SequenceVisits:
             output = SequenceTokens.from_state(
                 result, preserve_positions=tokens.preserve_positions
             )
-            outputs.append(SequenceBranch(rows, slots, output))
+            outputs.append(OccupiedBranch(rows, slots, output, neuron))
             loss = LayerState.sum_losses(loss, result.loss)
             self.routing.record_routed_training_call(neuron)
             self.context.called_neuron_names.add(name)

@@ -22,6 +22,7 @@ from emperor.neuron import (
     NeuronClusterTrace,
     NeuronClusterTraceStep,
     NeuronConfig,
+    NeuronHaltingOwnerOptions,
     NucleusConfig,
     TerminalConfig,
     TerminalConnectionShapeOptions,
@@ -56,6 +57,7 @@ EXPECTED_EXPORTS = (
     "NeuronConfig",
     "NeuronFeedbackConfig",
     "NeuronFeedbackOptions",
+    "NeuronHaltingOwnerOptions",
     "NeuronOptimizerOptions",
     "NeuronSequenceRoutingOptions",
     "NeuronUpdateOptions",
@@ -92,6 +94,7 @@ EXPECTED_OWNERS = {
     "NeuronConfig": "emperor.neuron._config",
     "NeuronFeedbackConfig": "emperor.neuron._feedback.config",
     "NeuronFeedbackOptions": "emperor.neuron._options",
+    "NeuronHaltingOwnerOptions": "emperor.neuron._options",
     "NeuronOptimizerOptions": "emperor.neuron._update.config",
     "NeuronSequenceRoutingOptions": "emperor.neuron._options",
     "NeuronUpdateOptions": "emperor.neuron._options",
@@ -204,6 +207,7 @@ CLUSTER_CONFIG_FIELDS = (
     "growth_local_maturity_flag",
     "stopping_config",
     "learning_config",
+    "halting_owner",
 )
 TRACE_STEP_FIELDS = (
     "probabilities",
@@ -214,6 +218,9 @@ TRACE_STEP_FIELDS = (
     "halt_mask",
     "active_mask",
     "exit_branch_indices",
+    "gate_scored_mask",
+    "threshold_halt_mask",
+    "forced_halt_mask",
 )
 TRACE_FIELDS = (
     "input_shape",
@@ -228,6 +235,9 @@ TRACE_FIELDS = (
     "steps",
     "exit_coordinates",
     "exit_rounds",
+    "entry_gate_scored_mask",
+    "entry_threshold_halt_mask",
+    "entry_forced_halt_mask",
 )
 
 NEURON_TOPOLOGY = (
@@ -605,6 +615,10 @@ print(json.dumps({{
                     all(getattr(config, field.name) is None for field in fields(config))
                 )
 
+        self.assertEqual(
+            tuple((option.name, option.value) for option in NeuronHaltingOwnerOptions),
+            (("CLUSTER", "cluster"), ("WINNING_NEURON", "winning_neuron")),
+        )
         self.assertEqual(
             tuple((option.name, option.value) for option in TerminalRangeOptions),
             (

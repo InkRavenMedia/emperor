@@ -11,6 +11,7 @@ from emperor.layers import AttentionResidualConfig
 from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
+    NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
     NeuronUpdateOptions,
     TerminalConnectionShapeOptions,
@@ -266,8 +267,8 @@ class NeuronClusterConfig(ConfigBase):
         "initialization. Requires growth_threshold. Defaults to False."
     )
     halting_config: HaltingConfig | None = optional_field(
-        "Optional learned cluster-level adaptive halting module. "
-        "Use StickBreakingConfig or SoftHaltingConfig for learned sequences. "
+        "Optional route halting template. Learned sequences support stick "
+        "breaking, soft halting and adaptive computation time (ACT). "
         "Sequential routing requires this field to be omitted."
     )
     neuron_config: NeuronConfig | None = optional_field(
@@ -299,6 +300,11 @@ class NeuronClusterConfig(ConfigBase):
     )
     learning_config: LocalSequenceLearningConfig | None = optional_field(
         "Local feedback and single-producer exit for learned encoder routes."
+    )
+    halting_owner: NeuronHaltingOwnerOptions | None = optional_field(
+        "CLUSTER (default) shares one route gate. WINNING_NEURON gives each "
+        "Neuron a separate ACT gate for learned encoder sequences with RAW "
+        "continuation and beam width one. The image retains its route state."
     )
 
     def learning_identity(self) -> str:
