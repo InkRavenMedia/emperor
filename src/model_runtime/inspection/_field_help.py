@@ -7,6 +7,11 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Choose the projection that generates Attention Residual queries. "
         "Leave unset to use the existing residual linear stack."
     ),
+    "RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_WEIGHTED_RESIDUAL_FLAG": (
+        "Learn one sigmoid-weighted residual per width-preserving layer of the "
+        "adaptive query generator. The final layer also requires output "
+        "postprocessing. Disabled by default."
+    ),
     **{
         f"{prefix}_COMPRESSION_OPTION": (
             "SOFT_SLOT pools inputs using learned scores. TOKEN_MIXER projects the "

@@ -13,6 +13,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
     ResidualConfig,
+    WeightedResidualConfig,
 )
 from emperor.linears import LinearLayerConfig
 from models._adaptive_augmentation import AdaptiveAugmentationFactory
@@ -146,8 +147,9 @@ def residual_query_adaptive_options(
         for key, value in vars(config_module).items()
         if key.startswith("RESIDUAL_QUERY_")
     }
+    weighted = values.pop("adaptive_generator_stack_weighted_residual_flag")
     generator = AdaptiveGeneratorStackOptions(
-        residual_connection_option=None,
+        residual_connection_option=WeightedResidualConfig if weighted else None,
         **{
             key.removeprefix("adaptive_generator_stack_"): value
             for key, value in values.items()
@@ -210,6 +212,13 @@ def query_overrides(values: dict[str, Any], source: ModuleType) -> dict[str, Any
     if projection is ProjectionModelOptions.ADAPTIVE_LINEAR:
         result["residual_query_adaptive_options"] = residual_query_adaptive_options(
             values, source
+        )
+    elif values.get(
+        "residual_query_adaptive_generator_stack_weighted_residual_flag",
+        source.RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_WEIGHTED_RESIDUAL_FLAG,
+    ):
+        raise ValueError(
+            "The weighted query scorer requires residual_query_model_option=ADAPTIVE_LINEAR."
         )
     return result
 
