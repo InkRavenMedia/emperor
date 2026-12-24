@@ -52,6 +52,11 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
 
         self.step = self.__build_step()
         self.requires_sequence_input = self.step.requires_sequence_input
+        self.VALIDATOR.HALTING_VALIDATOR.warn_if_predictor_inactive(
+            self.step.pipeline.halting.model,
+            reachable_updates=self.recurrent_iteration_schedule.maximum_tracked_updates,
+            owner_name=type(self.cfg).__name__,
+        )
         self.latent_updates_per_answer_update = (
             self.step.latent_updates_per_answer_update
         )

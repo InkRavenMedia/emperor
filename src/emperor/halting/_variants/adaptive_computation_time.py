@@ -27,6 +27,7 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
     VALIDATOR = AdaptiveComputationTimeValidator
     supports_minimum_step_delay = True
     supports_forced_remainder = True
+    requires_nonterminal_proposal = True
 
     def __init__(
         self,

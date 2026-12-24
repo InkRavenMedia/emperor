@@ -36,6 +36,11 @@ class RecurrentLayer(RecurrentCompositionAbstract):
 
         self.step = self._build_step()
         self.requires_sequence_input = self.step.requires_sequence_input
+        self.VALIDATOR.HALTING_VALIDATOR.warn_if_predictor_inactive(
+            self.step.pipeline.halting.model,
+            reachable_updates=self.recurrent_iteration_schedule.maximum_tracked_updates,
+            owner_name=type(self.cfg).__name__,
+        )
         self.reinject_original_hidden_flag: bool = self.step.reinject_original_hidden
         self.handoff = RecurrentDepthHandoff(
             self.step, self.recurrent_iteration_schedule

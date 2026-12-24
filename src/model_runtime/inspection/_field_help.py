@@ -385,12 +385,15 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "generators, normalization, decay, grouping, diagonals, and masks here."
     ),
     "RECURRENT_GRADIENT_TRANSITION_COUNT": (
-        "Sets how many final active recurrent transitions track gradients. Earlier "
-        "transitions run without gradients. A positive value with smooth growth "
+        "Reserves an exact gradient suffix for valid inputs. "
+        "This prevents ACT predictions. To enable them, leave this unset "
+        "and choose a no-gradient prefix. A positive value with smooth growth "
         "selects the source/target branch handoff."
     ),
     "RECURRENT_NO_GRADIENT_TRANSITION_COUNT": (
         "Sets how many initial recurrent transitions run without gradients. "
+        "ACT needs more tracked answers than its minimum. TRM and HRM default "
+        "to tracking only the last answer. "
         "Explicit zero keeps every executed transition in one autograd chain and, "
         "with smooth growth and no gradient suffix, selects the nested handoff."
     ),
