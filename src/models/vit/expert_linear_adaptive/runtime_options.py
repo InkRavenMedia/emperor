@@ -10,7 +10,6 @@ from emperor.attention import (
 )
 from emperor.augmentations.adaptive_parameters import (
     DynamicWeightConfig,
-    GroupingConfig,
 )
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.experts import (
@@ -27,7 +26,6 @@ from emperor.halting import (
 )
 from emperor.layers import (
     ActivationOptions,
-    AttentionResidualConfig,
     GateConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
@@ -44,7 +42,6 @@ from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
 from models._image_patches import ImagePatchEmbedding
-from models._projection_model import ProjectionModelOptions
 from models._recurrent_compression import SequenceRecurrentOptions
 from models._stack_options import (
     resolve_controller_options,
@@ -65,6 +62,10 @@ from models.vit._adaptive_options import (
 )
 from models.vit._adaptive_options import (
     HiddenAdaptiveWeightOptions as HiddenAdaptiveWeightOptions,
+)
+from models.vit._residual_query import QueryOptions
+from models.vit._residual_query import (
+    ResidualQueryAdaptiveOptions as ResidualQueryAdaptiveOptions,
 )
 from models.vit.expert_linear_adaptive._residual import (
     ResidualStackOptions,
@@ -189,37 +190,10 @@ class DynamicMemoryOptions:
 
 
 @dataclass(frozen=True)
-class ResidualQueryAdaptiveOptions:
-    generator: AdaptiveGeneratorStackOptions
-    weight: HiddenAdaptiveWeightOptions
-    bias: HiddenAdaptiveBiasOptions
-    diagonal: HiddenAdaptiveDiagonalOptions
-    mask: HiddenAdaptiveMaskOptions
-    grouping: GroupingConfig | None
-
-    def __post_init__(self) -> None:
-        if not any(
-            option.option_flag
-            for option in (self.weight, self.bias, self.diagonal, self.mask)
-        ):
-            raise ValueError(
-                "ADAPTIVE_LINEAR requires at least one adaptive parameter."
-            )
-
-
-@dataclass(frozen=True)
-class RecurrentControllerOptions:
+class RecurrentControllerOptions(QueryOptions):
     recurrent_min_steps: int = field(default=1, kw_only=True)
     recurrent_ponder_cost_weight: float = field(default=1.0, kw_only=True)
     recurrent_residual_connection_option: type[ResidualConfig] | None = field(
-        default=None, kw_only=True
-    )
-    recurrent_residual_model_flag: bool = field(default=False, kw_only=True)
-    recurrent_residual_share_model_flag: bool = field(default=False, kw_only=True)
-    residual_query_model_option: ProjectionModelOptions | None = field(
-        default=None, kw_only=True
-    )
-    residual_query_adaptive_options: ResidualQueryAdaptiveOptions | None = field(
         default=None, kw_only=True
     )
     recurrent_residual_block_size: int | None = field(default=None, kw_only=True)
@@ -265,25 +239,9 @@ class RecurrentControllerOptions:
             "recurrent_residual_connection_option",
             self.recurrent_residual_connection_option,
         )
-        generated_attention = (
-            self.recurrent_flag
-            and self.recurrent_residual_connection_option is AttentionResidualConfig
-            and self.recurrent_residual_model_flag
+        self.validate_query(
+            self.recurrent_flag, self.recurrent_residual_connection_option
         )
-        if self.recurrent_residual_share_model_flag and not generated_attention:
-            raise ValueError(
-                "recurrent_residual_share_model_flag requires recurrent_flag=True, "
-                "AttentionResidualConfig and recurrent_residual_model_flag=True."
-            )
-        if self.residual_query_model_option is not None and not generated_attention:
-            raise ValueError(
-                "residual_query_model_option requires recurrent_flag=True, "
-                "AttentionResidualConfig and recurrent_residual_model_flag=True."
-            )
-        if self.residual_query_model_option is ProjectionModelOptions.RECURRENT_LINEAR:
-            raise ValueError(
-                "residual_query_model_option does not support RECURRENT_LINEAR."
-            )
 
 
 @dataclass(frozen=True)

@@ -40,17 +40,25 @@ class ModelPackageSearchCompatibilityContractTests(unittest.TestCase):
                     for field in configuration_schema(package).fields
                     if "OuterProductMaskConfig" in field.choices
                 }
-                self.assertIn("ROW_MASK_OPTION", choices)
+                mask_keys = {
+                    key
+                    for key in spec.supported_keys
+                    if key.endswith("ROW_MASK_OPTION")
+                }
+                self.assertTrue(mask_keys)
+                self.assertTrue(mask_keys <= choices.keys())
                 for key, available in choices.items():
                     self.assertIn("BroadcastSumMaskConfig", available)
                     self.assertIs(
                         spec.parse_value(key, "BroadcastSumMaskConfig"),
                         BroadcastSumMaskConfig,
                     )
-                self.assertEqual(
-                    parse_search_set(package, "row_mask_option=BroadcastSumMaskConfig"),
-                    ("row_mask_option", [BroadcastSumMaskConfig]),
-                )
+                    self.assertEqual(
+                        parse_search_set(
+                            package, f"{key.lower()}=BroadcastSumMaskConfig"
+                        ),
+                        (key.lower(), [BroadcastSumMaskConfig]),
+                    )
 
     def test_weight_normalization_has_nullable_method_and_retains_placement(
         self,
