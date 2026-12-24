@@ -80,6 +80,17 @@ def parse_search_set(
     ]
 
 
+def _is_route_model_control(key: str) -> bool:
+    return _normalize_key(key).startswith(
+        (
+            "recurrent_halting_",
+            "cluster_halting_",
+            "residual_query_",
+            "cluster_residual_query_",
+        )
+    )
+
+
 class _SingleOverride(argparse.Action):
     def __call__(
         self,
@@ -108,23 +119,28 @@ def add_config_override_arguments(
         is_decay_control = key.endswith(
             ("_DECAY_OPTION", "_DECAY_RATE", "_DECAY_WARMUP_BATCHES")
         )
+        role = _is_route_model_control(key)
         parser.add_argument(
             _config_key_to_flag(key),
-            action=_SingleOverride if defaults.is_feedback_key(key) else "store",
+            action=_SingleOverride
+            if role or defaults.is_feedback_key(key)
+            else "store",
             dest=dest,
             default=None,
             metavar="VALUE",
             help=(
                 config_field_description(
                     key,
-                    section="Adaptive Decay"
+                    section="Routing and recurrence"
+                    if role
+                    else "Adaptive Decay"
                     if is_decay_control
                     else "Sequence Expansion",
                     kind="unknown",
                     nullable=package.runtime_defaults_spec.current_value(key) is None,
                     default=package.runtime_defaults_spec.current_value(key),
                 )
-                if is_decay_control or "SEQUENCE_EXPANSION_" in key
+                if role or is_decay_control or "SEQUENCE_EXPANSION_" in key
                 else argparse.SUPPRESS
             ),
         )
@@ -161,7 +177,9 @@ def extract_config_overrides(
     search_overrides: dict[str, list[Any]] = {}
     for raw_search_set in getattr(args, "search_set", []) or []:
         key, values = parse_search_set(package, raw_search_set)
-        if key in search_overrides and runtime_defaults.is_feedback_key(key):
+        if key in search_overrides and (
+            runtime_defaults.is_feedback_key(key) or _is_route_model_control(key)
+        ):
             raise ValueError(f"Duplicate search axis '{key}'.")
         search_overrides[key] = values
 

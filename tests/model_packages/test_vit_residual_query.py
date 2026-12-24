@@ -261,8 +261,11 @@ def test_query_cli_and_workbench_build_independent_adaptive_projections(package)
         "LINEAR_STACK",
         "ADAPTIVE_LINEAR",
     }
+    assert schema["RESIDUAL_QUERY_MODEL_CONFIG"].value_type == "json"
     for key in package.runtime_defaults_spec.supported_keys:
-        if key.startswith("RESIDUAL_QUERY_") and key != "RESIDUAL_QUERY_MODEL_OPTION":
+        if key.startswith("RESIDUAL_QUERY_") and not key.startswith(
+            ("RESIDUAL_QUERY_MODEL_", "RESIDUAL_QUERY_STACK_")
+        ):
             assert any(
                 condition.key == "RESIDUAL_QUERY_MODEL_OPTION"
                 and condition.values == ("ADAPTIVE_LINEAR",)

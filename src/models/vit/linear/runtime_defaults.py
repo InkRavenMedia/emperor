@@ -6,8 +6,8 @@ from typing import Any, Final
 
 import models.vit.linear.config as config
 from model_runtime.packages.runtime_values import validate_runtime_default_values
-from models._recurrent_compression import bind_sequence_options
 from models.vit._residual_query import resolve_encoder_options
+from models.vit._role_models import bind_role_options
 from models.vit.linear._builder_adapter import linear_builder_kwargs_from_flat
 from models.vit.linear.runtime_options import RuntimeOptions
 
@@ -56,7 +56,7 @@ def _runtime_with_fields(
     return replace(runtime, **builder_options)
 
 
-@bind_sequence_options(config)
+@bind_role_options(config)
 def runtime_from_flat(
     flat_kwargs: dict[str, Any] | None = None,
     config_module: ModuleType = config,

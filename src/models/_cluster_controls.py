@@ -58,7 +58,7 @@ from model_runtime.packages.configuration_metadata import Section
 from models._projection_model import projection_stack_config
 from models._residual_stack import ResidualStackSettings, build_residual_config
 
-_STACK_OPTIONS = {
+PROJECTION_STACK_OPTIONS = {
     "HIDDEN_DIM": int | None,
     "NUM_LAYERS": int | None,
     "ACTIVATION": ActivationOptions | None,
@@ -95,7 +95,7 @@ _ROUTER_OPTIONS = {
     "CLUSTER_TERMINAL_ROUTER_MODEL_CONFIG": (ConfigBase | None, None),
     **{
         f"CLUSTER_TERMINAL_ROUTER_{name}": (kind, None)
-        for name, kind in _STACK_OPTIONS.items()
+        for name, kind in PROJECTION_STACK_OPTIONS.items()
     },
 }
 
@@ -103,6 +103,7 @@ _ROUTER_OPTIONS = {
 class HaltingProjectionOptions(Enum):
     LINEAR = "linear"
     ADAPTIVE_LINEAR = "adaptive_linear"
+    LINEAR_STACK = "linear_stack"
 
 
 class TerminalRouterOptions(Enum):
@@ -181,7 +182,7 @@ _HALTING_OPTIONS = {
     "CLUSTER_HALTING_OUTPUT_DIM": (int, 2),
     **{
         f"CLUSTER_HALTING_STACK_{name}": (kind, None)
-        for name, kind in _STACK_OPTIONS.items()
+        for name, kind in PROJECTION_STACK_OPTIONS.items()
     },
 }
 _OPTIONS_BY_SECTION = (
@@ -396,12 +397,12 @@ def _residual_stack(
     )
 
 
-def _configure_stack(
-    config: ConfigBase, prefix: str, options: Mapping[str, Any]
-) -> ConfigBase:
+def configure_projection_stack(
+    config: ConfigBase | None, prefix: str, options: Mapping[str, Any]
+) -> ConfigBase | None:
     overrides = {
         key.lower(): options[f"{prefix}{key}"]
-        for key in _STACK_OPTIONS
+        for key in PROJECTION_STACK_OPTIONS
         if options.get(f"{prefix}{key}") is not None
     }
     if not overrides:
@@ -525,7 +526,9 @@ def _terminal_sampler(
         model_config = custom
     else:
         model_config = router.model_config
-    model_config = _configure_stack(model_config, "CLUSTER_TERMINAL_ROUTER_", options)
+    model_config = configure_projection_stack(
+        model_config, "CLUSTER_TERMINAL_ROUTER_", options
+    )
     router = replace(
         router,
         model_config=model_config,
@@ -695,6 +698,14 @@ def _halting_config(config: HaltingConfig, options: Mapping[str, Any]) -> Haltin
         )
     if act and projection is not None:
         gate = replace(gate, last_layer_bias_option=LastLayerBiasOptions.DEFAULT)
+    if act and isinstance(projection, (LayerConfig, LinearLayerConfig)):
+        if projection.input_dim not in (
+            None,
+            config.input_dim,
+        ) or projection.output_dim not in (None, 1):
+            raise ValueError(
+                "An ACT projection requires input_dim matching the model width and output_dim=1."
+            )
     if isinstance(projection, LayerStackConfig):
         gate = projection
     elif isinstance(projection, LayerConfig):
@@ -707,8 +718,12 @@ def _halting_config(config: HaltingConfig, options: Mapping[str, Any]) -> Haltin
         raise ValueError(
             "Cluster halting requires a linear projection, layer or layer stack."
         )
-    gate = replace(gate, input_dim=config.input_dim, output_dim=outputs)
-    gate = _configure_stack(gate, "CLUSTER_HALTING_STACK_", options)
+    gate = configure_projection_stack(gate, "CLUSTER_HALTING_STACK_", options)
+    assert isinstance(gate, LayerStackConfig)
+    if act and isinstance(projection, LayerStackConfig):
+        gate = HaltingConfig.scalar_gate_stack(gate, config.input_dim)
+    else:
+        gate = replace(gate, input_dim=config.input_dim, output_dim=outputs)
     return option(
         input_dim=config.input_dim,
         threshold=config.threshold,

@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from types import ModuleType
 from typing import Any, TypeVar
 
-from emperor.augmentations.adaptive_parameters import GroupingConfig
 from emperor.config import ConfigBase
 from emperor.layers import (
     AttentionResidualConfig,
@@ -13,52 +12,18 @@ from emperor.layers import (
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
     ResidualConfig,
-    WeightedResidualConfig,
 )
 from emperor.linears import LinearLayerConfig
-from models._adaptive_augmentation import AdaptiveAugmentationFactory
-from models._adaptive_linear_template import AdaptiveLinearLayerTemplateConfig
-from models._flat_updates import pop_updates as _pop_updates
-from models._learned_grouping import grouping_from_overrides
 from models._projection_model import ProjectionModelOptions
 from models._recurrent_compression import SequenceResidualOptions
 from models._residual_stack import ResidualStackSettings, build_residual_config
-from models.vit._adaptive_options import (
-    HIDDEN_ADAPTIVE_BIAS_FIELD_MAP,
-    HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP,
-    HIDDEN_ADAPTIVE_MASK_FIELD_MAP,
-    HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP,
-    AdaptiveGeneratorStackConfigFactory,
-    AdaptiveGeneratorStackOptions,
-    AdaptiveGeneratorStackSource,
-    BiasGenerationOptions,
-    HiddenAdaptiveBiasOptions,
-    HiddenAdaptiveDiagonalOptions,
-    HiddenAdaptiveMaskOptions,
-    HiddenAdaptiveWeightOptions,
-    WeightGenerationOptions,
+from models.vit._role_adaptive import (
+    ResidualQueryAdaptiveOptions,
+    adaptive_options,
+    pop_role_adaptive,
 )
 
 _Block = TypeVar("_Block", bound=ConfigBase)
-
-
-@dataclass(frozen=True)
-class ResidualQueryAdaptiveOptions:
-    generator: AdaptiveGeneratorStackOptions
-    weight: HiddenAdaptiveWeightOptions
-    bias: HiddenAdaptiveBiasOptions
-    diagonal: HiddenAdaptiveDiagonalOptions
-    mask: HiddenAdaptiveMaskOptions
-    grouping: GroupingConfig | None
-
-    def __post_init__(self) -> None:
-        if not any(
-            option.option_flag
-            for option in (self.weight, self.bias, self.diagonal, self.mask)
-        ):
-            raise ValueError(
-                "ADAPTIVE_LINEAR requires at least one adaptive parameter."
-            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,6 +31,7 @@ class QueryOptions:
     recurrent_residual_model_flag: bool = False
     recurrent_residual_share_model_flag: bool = False
     residual_query_model_option: ProjectionModelOptions | None = None
+    residual_query_model_config: LayerStackConfig | LinearLayerConfig | None = None
     residual_query_adaptive_options: ResidualQueryAdaptiveOptions | None = None
 
     def validate_query(
@@ -81,6 +47,16 @@ class QueryOptions:
                 "recurrent_residual_share_model_flag requires recurrent_flag=True, "
                 "AttentionResidualConfig and recurrent_residual_model_flag=True."
             )
+        if self.residual_query_model_config is not None:
+            if not generated_attention:
+                raise ValueError(
+                    "residual_query_model_config requires recurrent_flag=True, "
+                    "AttentionResidualConfig and recurrent_residual_model_flag=True."
+                )
+            if self.residual_query_model_option is not None:
+                raise ValueError(
+                    "Choose either residual_query_model_config or residual_query_model_option."
+                )
         if self.residual_query_model_option is not None and not generated_attention:
             raise ValueError(
                 "residual_query_model_option requires recurrent_flag=True, "
@@ -94,8 +70,12 @@ class QueryOptions:
     def configure_query(self, residual: ResidualConfig | None) -> ResidualConfig | None:
         if not isinstance(residual, AttentionResidualConfig):
             return residual
-        query = residual.model_config
-        if isinstance(query, LayerStackConfig):
+        query = self.residual_query_model_config
+        if query is None:
+            query = residual.model_config
+        if self.residual_query_model_config is None and isinstance(
+            query, LayerStackConfig
+        ):
             query = self.__query_projection(query)
         return replace(
             residual,
@@ -120,81 +100,10 @@ class QueryOptions:
         adaptive = self.residual_query_adaptive_options
         if adaptive is None:
             raise ValueError("ADAPTIVE_LINEAR requires adaptive query options.")
-        factory = AdaptiveAugmentationFactory(
-            AdaptiveGeneratorStackConfigFactory(adaptive.generator)
-        )
-        augmentation = factory.build(
-            weight=adaptive.weight,
-            bias=adaptive.bias,
-            diagonal=adaptive.diagonal,
-            mask=adaptive.mask,
-            grouping=adaptive.grouping,
-        )
-        projection = AdaptiveLinearLayerTemplateConfig(
-            bias_flag=linear.bias_flag, adaptive_augmentation_config=augmentation
-        )
+        projection = adaptive.projection(bias_flag=linear.bias_flag)
         return replace(
             stack, layer_config=replace(layer, layer_model_config=projection)
         )
-
-
-def residual_query_adaptive_options(
-    overrides: dict[str, Any], config_module: ModuleType
-) -> ResidualQueryAdaptiveOptions:
-    prefix = "residual_query_"
-    values = {
-        key.lower().removeprefix(prefix): overrides.get(key.lower(), value)
-        for key, value in vars(config_module).items()
-        if key.startswith("RESIDUAL_QUERY_")
-    }
-    weighted = values.pop("adaptive_generator_stack_weighted_residual_flag")
-    generator = AdaptiveGeneratorStackOptions(
-        residual_connection_option=WeightedResidualConfig if weighted else None,
-        **{
-            key.removeprefix("adaptive_generator_stack_"): value
-            for key, value in values.items()
-            if key.startswith("adaptive_generator_stack_")
-        },
-    )
-    source = AdaptiveGeneratorStackSource(
-        independent_flag=False,
-        hidden_dim=None,
-        layer_norm_position=None,
-        num_layers=None,
-        activation=None,
-        residual_connection_option=None,
-        dropout_probability=None,
-        last_layer_bias_option=None,
-        apply_output_postprocessing_flag=None,
-        bias_flag=None,
-    )
-    return ResidualQueryAdaptiveOptions(
-        generator=generator,
-        grouping=grouping_from_overrides(overrides, config_module, prefix),
-        weight=HiddenAdaptiveWeightOptions(
-            generator_stack_source=source,
-            generation=WeightGenerationOptions(
-                factor_source=values["weight_factor_source"],
-                mixture_num_experts=values["weight_mixture_num_experts"],
-            ),
-            **_pop_updates(values, HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP),
-        ),
-        bias=HiddenAdaptiveBiasOptions(
-            generator_stack_source=source,
-            generation=BiasGenerationOptions(
-                mixture_num_experts=values["bias_mixture_num_experts"],
-            ),
-            **_pop_updates(values, HIDDEN_ADAPTIVE_BIAS_FIELD_MAP),
-        ),
-        diagonal=HiddenAdaptiveDiagonalOptions(
-            generator_stack_source=source,
-            **_pop_updates(values, HIDDEN_ADAPTIVE_DIAGONAL_FIELD_MAP),
-        ),
-        mask=HiddenAdaptiveMaskOptions(
-            generator_stack_source=source,
-            **_pop_updates(values, HIDDEN_ADAPTIVE_MASK_FIELD_MAP),
-        ),
-    )
 
 
 def query_overrides(values: dict[str, Any], source: ModuleType) -> dict[str, Any]:
@@ -207,11 +116,16 @@ def query_overrides(values: dict[str, Any], source: ModuleType) -> dict[str, Any
     projection = values.get(
         "residual_query_model_option", source.RESIDUAL_QUERY_MODEL_OPTION
     )
+    template = values.get(
+        "residual_query_model_config", source.RESIDUAL_QUERY_MODEL_CONFIG
+    )
+    if template is not None:
+        result["residual_query_model_config"] = template
     if projection is not None:
         result["residual_query_model_option"] = projection
     if projection is ProjectionModelOptions.ADAPTIVE_LINEAR:
-        result["residual_query_adaptive_options"] = residual_query_adaptive_options(
-            values, source
+        result["residual_query_adaptive_options"] = adaptive_options(
+            "residual_query_", values, source
         )
     elif values.get(
         "residual_query_adaptive_generator_stack_weighted_residual_flag",
@@ -220,6 +134,13 @@ def query_overrides(values: dict[str, Any], source: ModuleType) -> dict[str, Any
         raise ValueError(
             "The weighted query scorer requires residual_query_model_option=ADAPTIVE_LINEAR."
         )
+    else:
+        supplied = pop_role_adaptive("residual_query_", dict(values), source)
+        for key, value in supplied.items():
+            if value is not None and value is not False:
+                raise ValueError(
+                    f"{key} requires residual_query_model_option=ADAPTIVE_LINEAR."
+                )
     return result
 
 
