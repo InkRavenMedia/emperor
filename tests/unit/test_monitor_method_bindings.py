@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 from inspect import signature
 from unittest import TestCase
 
@@ -18,6 +19,27 @@ class MonitorMethodBindingsTests(TestCase):
         result = original(value=value)
         self.observed.append(result)
         return result
+
+    def test_deferred_publication_is_local_to_the_owner_and_registration(self):
+        first, second = _Layer(), _Layer()
+        outer = MonitorMethodBindings(first)
+        inner = MonitorMethodBindings(second)
+        outer.observe("forward", self.observe)
+        inner.observe("forward", self.observe)
+        published = []
+        with MonitorMethodBindings.defer_observations(first):
+            pending = outer.pending_observation(lambda: partial(published.append, 1))
+            self.assertIsNone(inner.pending_observation(lambda: self.fail))
+            with MonitorMethodBindings.defer_observations(second):
+                inner.pending_observation(lambda: partial(published.append, 2))
+                self.assertEqual(published, [])
+            self.assertEqual(published, [2])
+            self.assertIs(outer.pending_observation(lambda: self.fail), pending)
+        self.assertEqual(published, [2, 1])
+        with MonitorMethodBindings.defer_observations(first):
+            outer.pending_observation(lambda: self.fail)
+            outer.restore()
+        inner.restore()
 
     def test_a_delegated_forward_keeps_its_own_subscriptions(self) -> None:
         inner = _Layer()

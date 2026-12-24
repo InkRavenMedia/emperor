@@ -19,6 +19,7 @@ from emperor.layers._composition.recurrent.runtime.step import (
     RecurrentStep,
 )
 from emperor.layers._state import LayerState
+from emperor.monitoring import MonitorMethodBindings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -50,16 +51,21 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
             with self.__runtime_state_guard.rollback_handoff_on_failure(
                 runtime_modules()
             ):
-                recurrent_state = self.step.initialize_recurrent_state(
-                    state, include_caller_loss=False
-                )
-                blended = self.__run_depth_plan(
-                    recurrent_state, execution_plan, runtime_modules
-                )
-                result = replace(
-                    blended, loss=LayerState.sum_losses(state.loss, blended.loss)
-                )
-                state.commit_recurrent_output(result)
+                with MonitorMethodBindings.defer_observations(
+                    self.step.pipeline.halting.model
+                ):
+                    recurrent_state = self.step.initialize_recurrent_state(
+                        state, include_caller_loss=False
+                    )
+                    blended = self.__run_depth_plan(
+                        recurrent_state, execution_plan, runtime_modules
+                    )
+                    result = replace(
+                        blended, loss=LayerState.sum_losses(state.loss, blended.loss)
+                    )
+                    state.commit_recurrent_output(result)
+                # Publish before advancing. A pending grouped counter is not
+                # a module buffer and cannot be restored by the rollback guard.
                 self.schedule.record_successful_forward()
                 return state
         except BaseException:

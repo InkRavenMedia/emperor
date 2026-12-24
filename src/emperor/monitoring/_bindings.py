@@ -1,7 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import partial, update_wrapper
+from typing import TypeVar, cast
+
+_Observation = TypeVar("_Observation", bound=Callable[[], None])
+
+
+@dataclass
+class _ObservationScope:
+    owner: object
+    pending: dict[MonitorMethodBindings, Callable[[], None]] = field(
+        default_factory=dict
+    )
+
+
+_active_scope: ContextVar[_ObservationScope | None] = ContextVar(
+    "emperor_monitor_observations", default=None
+)
 
 
 class _ObservedMethod:
@@ -46,6 +65,35 @@ class MonitorMethodBindings:
     @property
     def names(self) -> tuple[str, ...]:
         return tuple(self._methods)
+
+    @staticmethod
+    @contextmanager
+    def defer_observations(owner: object) -> Iterator[None]:
+        if owner is None:
+            yield
+            return
+        scope = _ObservationScope(owner)
+        token = _active_scope.set(scope)
+        try:
+            yield
+            for binding, publish in scope.pending.items():
+                if binding.names:
+                    publish()
+        finally:
+            scope.pending.clear()
+            _active_scope.reset(token)
+
+    def pending_observation(
+        self, create: Callable[[], _Observation]
+    ) -> _Observation | None:
+        # All observed methods on one registration share a single pending
+        # observation. Unrelated owners keep their normal publication timing.
+        scope = _active_scope.get()
+        if scope is None or scope.owner is not self._owner:
+            return None
+        if self not in scope.pending:
+            scope.pending[self] = create()
+        return cast(_Observation, scope.pending[self])
 
     def observe(self, name: str, observer: Callable[..., object]) -> None:
         if name in self._methods:
