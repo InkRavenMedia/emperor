@@ -4,6 +4,11 @@ from dataclasses import dataclass
 
 from torch import Tensor, nn
 
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdaptiveParameterAugmentationConfig,
+    GeneratorDynamicBiasConfig,
+)
 from emperor.config import ConfigBase
 from emperor.layers import (
     ActivationOptions,
@@ -98,6 +103,15 @@ def make_stack_config(
             layer_model_config=layer_model_config
             if layer_model_config is not None
             else LinearLayerConfig(bias_flag=bias_flag),
+        ),
+    )
+
+
+def make_dynamic_bias_config(*, bias_flag: bool) -> AdaptiveLinearLayerConfig:
+    return AdaptiveLinearLayerConfig(
+        bias_flag=bias_flag,
+        adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+            bias_config=GeneratorDynamicBiasConfig(model_config=make_stack_config())
         ),
     )
 
@@ -220,6 +234,38 @@ class TestLayerStackBuilder(unittest.TestCase):
                     expected_final_bias_flag,
                 )
                 self.assertEqual(stack_config, original_stack_config)
+
+    def test_dynamic_bias_follows_only_the_final_projection_bias_override(self):
+        template = make_dynamic_bias_config(bias_flag=True)
+        for option in LastLayerBiasOptions:
+            for postprocess in (True, False):
+                with self.subTest(option=option, postprocess=postprocess):
+                    cfg = make_stack_config(
+                        layer_model_config=template,
+                        last_layer_bias=option,
+                        apply_output_postprocessing=postprocess,
+                    )
+                    original = deepcopy(cfg)
+                    first, final = cfg.build().layers
+                    self.assertIsNotNone(first.model.adaptive_behaviour.bias_model)
+                    self.assertIsNotNone(first.model.bias_params)
+                    if option is LastLayerBiasOptions.DISABLED:
+                        self.assertIsNone(final.model.bias_params)
+                        self.assertIsNone(final.model.bias_config)
+                        self.assertIsNone(final.model.adaptive_behaviour)
+                    else:
+                        self.assertIsNotNone(final.model.bias_params)
+                        self.assertIsNotNone(final.model.adaptive_behaviour.bias_model)
+                    self.assertEqual(cfg, original)
+
+    def test_disabled_override_does_not_hide_an_invalid_bias_template(self):
+        cfg = make_stack_config(
+            last_layer_bias=LastLayerBiasOptions.DISABLED,
+            layer_model_config=make_dynamic_bias_config(bias_flag=False),
+        )
+        cfg.num_layers = 1
+        with self.assertRaisesRegex(ValueError, "bias_flag is False"):
+            cfg.build()
 
     def test_ignores_last_layer_bias_policy_for_biasless_model_config(self):
         builder = LayerStackBuilder(

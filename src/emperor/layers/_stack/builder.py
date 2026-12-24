@@ -101,6 +101,7 @@ class LayerStackBuilder:
         last_layer_model_config = deepcopy(self.layer_config.layer_model_config)
         match self.last_layer_bias_option:
             case LastLayerBiasOptions.DISABLED:
+                self.__clear_inherited_dynamic_bias(last_layer_model_config)
                 last_layer_model_config.bias_flag = False
             case LastLayerBiasOptions.ENABLED:
                 last_layer_model_config.bias_flag = True
@@ -112,6 +113,14 @@ class LayerStackBuilder:
         return LayerConfig(
             layer_model_config=cast(ConfigBase, last_layer_model_config),
         )
+
+    @staticmethod
+    def __clear_inherited_dynamic_bias(model_config: ConfigBase) -> None:
+        if model_config.get("bias_flag") is not True:
+            return
+        augmentation = model_config.get("adaptive_augmentation_config")
+        if augmentation is not None:
+            augmentation.bias_config = None
 
     def __apply_compatibility_overrides(
         self,
