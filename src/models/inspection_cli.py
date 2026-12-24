@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -41,6 +41,16 @@ _MIXED_IMAGE_PRINT_LIMITS = InspectionCaptureLimits(
     maximum_variable_events=131_072,
     maximum_tensor_observations=12_582_912,
     maximum_output_bytes=256 * 1024**2,
+)
+
+# A joint classifier/reconstructor can repeat its entire encoder per Neuron.
+# Keep the larger inventory scoped to local inspection of clustered images.
+_CLUSTER_IMAGE_PRINT_LIMITS = replace(
+    _MIXED_IMAGE_PRINT_LIMITS,
+    maximum_graph_modules=131_072,
+    maximum_graph_relationships=131_072,
+    maximum_graph_nodes=131_072,
+    maximum_graph_edges=131_072,
 )
 
 
@@ -433,19 +443,22 @@ def _resolve_inspection_request(argv: Sequence[str]) -> _ResolvedInspection:
         )
     except (ValueError, TypeError) as exc:
         raise InspectionError(str(exc)) from exc
+    limits = InspectionCaptureLimits()
+    if experiment_task in (
+        ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
+        ExperimentTask.MASKED_IMAGE_PRETRAINING,
+    ):
+        limits = _MIXED_IMAGE_PRINT_LIMITS
+    elif (
+        experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION
+        and overrides.get("cluster_flag")
+    ):
+        limits = _CLUSTER_IMAGE_PRINT_LIMITS
     request = InspectionRequest(
         preset=package.preset_name(preset),
         dataset=dataset.__name__,
         experiment_task=package.task_name(experiment_task),
-        capture_limits=(
-            _MIXED_IMAGE_PRINT_LIMITS
-            if experiment_task
-            in (
-                ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
-                ExperimentTask.MASKED_IMAGE_PRETRAINING,
-            )
-            else InspectionCaptureLimits()
-        ),
+        capture_limits=limits,
         overrides=validate_typed_overrides(
             package,
             overrides,
