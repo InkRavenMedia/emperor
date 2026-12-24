@@ -284,6 +284,13 @@ class RecurrentIterationSchedule(nn.Module):
         )
 
     @property
+    def maximum_tracked_updates(self) -> int:
+        # A partial prefix cycle still ends in a tracked answer. Earlier
+        # caps cannot expose more answers with a fixed prefix or suffix.
+        prefix = self.__no_gradient_transition_count(self.maximum_transition_count)
+        return self.maximum_iterations - prefix // self.transitions_per_iteration
+
+    @property
     def active_iterations(self) -> int:
         return self.__current_runtime().active_iterations
 

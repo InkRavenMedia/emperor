@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 from numbers import Integral
 from typing import TYPE_CHECKING, TypeGuard, cast
@@ -195,6 +196,28 @@ class LayerHaltingValidator:
             and bool(supports_interface())
         )
 
+    @staticmethod
+    def warn_if_predictor_inactive(
+        model: HaltingInterface[HaltingStateBase] | None,
+        *,
+        reachable_updates: int,
+        owner_name: str,
+    ) -> None:
+        if getattr(model, "requires_nonterminal_proposal", False) is not True:
+            return
+        minimum = getattr(model, "min_steps", None)
+        if minimum is not None and reachable_updates <= minimum:
+            warnings.warn(
+                f"{owner_name}: ACT predictor never runs. At maximum depth "
+                f"reachable_updates={reachable_updates}, min_steps={minimum}. "
+                "The final answer spends the remainder without a prediction. "
+                f"To enable ACT, allow at least {minimum + 1} tracked answers. "
+                "Omit gradient_transition_count and choose a prefix within "
+                "your memory budget (no_gradient_transition_count=0 tracks "
+                "all executed transitions). Increase maximum depth if needed.",
+                stacklevel=3,
+            )
+
     @classmethod
     def validate_required_update_count(
         cls,
@@ -205,10 +228,19 @@ class LayerHaltingValidator:
     ) -> None:
         minimum = cls.__minimum_steps(halting_config, owner_name)
         if minimum < required_update_count:
+            guidance = ""
+            strategy = halting_config.registry_owner()
+            if getattr(strategy, "requires_nonterminal_proposal", False) is True:
+                guidance = (
+                    " ACT can stop before the exact gradient suffix completes. "
+                    "To allow early exit, omit gradient_transition_count and set "
+                    "no_gradient_transition_count to leave more than min_steps "
+                    "answer updates within your gradient budget."
+                )
             raise ValueError(
                 "halting_config.min_steps must be greater than or equal to the required "
                 f"update count for {owner_name}, received min_steps={minimum} and "
-                f"required_update_count={required_update_count}."
+                f"required_update_count={required_update_count}.{guidance}"
             )
 
     @classmethod
