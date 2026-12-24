@@ -719,6 +719,97 @@ def test_disallowed_role_combinations():
         resolve(settings() | {"cluster_residual_query_weight_option": "None"})
 
 
+def test_documented_inspection_arguments():
+    import re
+    import shlex
+    from pathlib import Path
+
+    from models.inspection_cli import _resolve_inspection_request
+
+    doc = Path(__file__).resolve().parents[4] / "src/models/vit/ROUTE_MODELS.md"
+    if doc.is_file():
+        arrays = {
+            key: shlex.split(body)
+            for key, body in re.findall(
+                r"^(\w+)=\(\n(.*?)^\)", doc.read_text(), re.M | re.S
+            )
+        }
+    else:
+
+        def flags(overrides):
+            return [
+                token
+                for name, value in overrides.items()
+                for token in ("--" + name.replace("_", "-"), str(value))
+            ]
+
+        arrays = {
+            "inspect_vit": [
+                "--model-type",
+                "vit",
+                "--model",
+                "expert_linear_adaptive",
+                "--preset",
+                "baseline",
+                "--datasets",
+                "MixedImagePretrainingExtended",
+                "--experiment-task",
+                "image-classification-reconstruction",
+                "--config",
+            ],
+            "image": flags(BASE),
+            **{name: flags(role_options(name)) for name in ROLES},
+            "mixed": flags(
+                {
+                    "recurrent_halting_model_option": "LINEAR",
+                    "cluster_halting_model_option": "ADAPTIVE_LINEAR",
+                    "cluster_halting_stack_num_layers": "4",
+                    "cluster_halting_stack_hidden_dim": "24",
+                    "cluster_halting_stack_activation": "GELU",
+                    "cluster_halting_weight_option": "OuterProductDynamicWeightConfig",
+                    "cluster_halting_generator_depth": "1",
+                    "cluster_halting_adaptive_generator_stack_num_layers": "4",
+                    "residual_query_model_option": "ADAPTIVE_LINEAR",
+                    "residual_query_stack_num_layers": "4",
+                    "residual_query_stack_activation": "GELU",
+                    "residual_query_weight_option": "MatrixWeightsMixtureConfig",
+                    "residual_query_weight_mixture_num_experts": "24",
+                    "residual_query_weight_generator_stack_num_layers": "4",
+                    "residual_query_bias_option_flag": "True",
+                    "residual_query_bias_option": "GeneratorDynamicBiasConfig",
+                    "residual_query_bias_generator_stack_num_layers": "3",
+                    "cluster_residual_query_model_option": "ADAPTIVE_LINEAR",
+                    "cluster_residual_query_stack_num_layers": "1",
+                    "cluster_residual_query_weight_option": "LowRankDynamicWeightConfig",
+                    "cluster_residual_query_generator_depth": "2",
+                }
+            ),
+        }
+
+    def documented(*names):
+        args = [
+            token for name in ("inspect_vit", "image", *names) for token in arrays[name]
+        ]
+        resolved = _resolve_inspection_request(args)
+        if names == ROLES:
+            from model_runtime.inspection import inspect_model
+
+            assert (
+                inspect_model(resolved.package, resolved.request).parameter_count
+                == 45204471
+            )
+        return materialize_configuration(
+            resolved.package, resolved.request
+        ).configuration
+
+    cfg = documented(*ROLES)
+    assert cfg.experiment_config == reference().experiment_config
+    mixed = documented("mixed")
+    for role in ROLES:
+        assert roles(mixed)[role] != roles(cfg)[role]
+        run_role(mixed, role)
+
+
 def test_route_generator_override_cannot_silently_change_the_shortcut_family():
     args = settings(cluster_halting={"cluster_halting_model_option": "ADAPTIVE_LINEAR"})
     weight = roles(resolve(args))["cluster_halting"].layer_config.layer_model_config
