@@ -800,6 +800,8 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                 True,
                 None,
                 "Sets how many initial recurrent transitions run without gradients. "
+                "ACT needs more tracked answers than its minimum. TRM and HRM default "
+                "to tracking only the last answer. "
                 "Explicit zero keeps every executed transition in one autograd "
                 "chain and, with smooth growth and no gradient suffix, selects the "
                 "nested handoff.",
