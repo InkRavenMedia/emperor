@@ -343,6 +343,42 @@ class InspectionAdapterEquivalenceTests(unittest.TestCase):
                 else:
                     self.assertNotIn("CLUSTER_ROUTING_MODE", controllers)
 
+    def test_vit_predictor_and_reader_controls_are_independent(self) -> None:
+        selected = self.catalog().select("vit/expert_linear_adaptive")
+        fields = {
+            f.key: f
+            for f in config_schema_response(selected.configuration("baseline")).fields
+        }
+        owner = fields["CLUSTER_HALTING_OWNER"]
+        self.assertEqual(owner.default, "CLUSTER")
+        self.assertIn("WINNING_NEURON", owner.choices)
+        for role in (
+            "RECURRENT_HALTING",
+            "CLUSTER_HALTING",
+            "RESIDUAL_QUERY",
+            "CLUSTER_RESIDUAL_QUERY",
+        ):
+            selector = fields[f"{role}_MODEL_OPTION"]
+            self.assertIn("ADAPTIVE_LINEAR", selector.choices)
+            self.assertIn("LINEAR_STACK", selector.choices)
+            custom = fields[f"{role}_MODEL_CONFIG"]
+            self.assertEqual(custom.type, "json")
+            self.assertTrue(custom.hasFlatControls)
+            for key in (
+                "STACK_NUM_LAYERS",
+                "ADAPTIVE_GENERATOR_STACK_NUM_LAYERS",
+                "WEIGHT_MIXTURE_NUM_EXPERTS",
+            ):
+                field = fields[f"{role}_{key}"]
+                self.assertEqual(field.type, "int")
+                self.assertEqual(field.flag, "--" + field.key.lower().replace("_", "-"))
+            matrix = fields[f"{role}_WEIGHT_MIXTURE_NUM_EXPERTS"]
+            conditions = {rule.key: rule.values for rule in matrix.applicableWhen}
+            self.assertEqual(conditions[selector.key], ["ADAPTIVE_LINEAR"])
+            self.assertEqual(
+                conditions[f"{role}_WEIGHT_OPTION"], ["MatrixWeightsMixtureConfig"]
+            )
+
     def test_image_compression_restoration_controls_keep_generator_json_visible(
         self,
     ) -> None:
