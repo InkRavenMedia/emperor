@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -256,6 +257,27 @@ class HaltingUsageTracker(Module):
         self._survival_stage = []
 
 
+@dataclass
+class _HandoffObservation:
+    tracker: HaltingUsageTracker
+    steps: list["HaltingStateBase"] = field(default_factory=list)
+    final: tuple[Tensor, "HaltingStateBase"] | None = None
+
+    def __call__(self) -> None:
+        if self.final is None:
+            return
+        self.tracker.begin_forward()
+        try:
+            for state in self.steps:
+                self.tracker.record_step(state)
+            self.tracker.record_final(*self.final)
+        except BaseException:
+            # A callback may interrupt publication before record_final can
+            # clear its Python staging list. The runtime guard restores buffers.
+            self.tracker.begin_forward()
+            raise
+
+
 class _HaltingAttachment:
     def __init__(self, halting_model: "HaltingBase[Any]", tracker: HaltingUsageTracker):
         self.halting_model = halting_model
@@ -266,6 +288,9 @@ class _HaltingAttachment:
         self.bindings.observe("update_halting_state", self.__update)
         self.bindings.observe("finalize_weighted_accumulation", self.__finalize)
 
+    def __new_observation(self) -> _HandoffObservation:
+        return _HandoffObservation(self.tracker)
+
     def __update(
         self,
         original: Callable[..., tuple["HaltingStateBase", Tensor]],
@@ -274,10 +299,19 @@ class _HaltingAttachment:
         *args: object,
         **kwargs: object,
     ) -> tuple["HaltingStateBase", Tensor]:
-        if previous_state is None:
+        observation = self.bindings.pending_observation(self.__new_observation)
+        if observation is None and previous_state is None:
             self.tracker.begin_forward()
         state, hidden = original(previous_state, *args, **kwargs)
-        self.tracker.record_step(state)
+        if observation is None:
+            self.tracker.record_step(state)
+        else:
+            # A separate target starts a fresh chain. A nested target extends
+            # the source chain, including the state at its provisional readout.
+            if previous_state is None:
+                observation.steps.clear()
+            observation.final = None
+            observation.steps.append(state)
         return state, hidden
 
     def __finalize(
@@ -289,7 +323,11 @@ class _HaltingAttachment:
         **kwargs: object,
     ) -> tuple[Tensor, Tensor]:
         hidden, ponder_loss = original(state, *args, **kwargs)
-        self.tracker.record_final(ponder_loss, state)
+        observation = self.bindings.pending_observation(self.__new_observation)
+        if observation is None:
+            self.tracker.record_final(ponder_loss, state)
+        else:
+            observation.final = ponder_loss, state
         return hidden, ponder_loss
 
 
