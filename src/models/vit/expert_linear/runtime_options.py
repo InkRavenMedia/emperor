@@ -34,12 +34,12 @@ from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
 from models._image_patches import ImagePatchEmbedding
-from models._recurrent_compression import SequenceResidualOptions
 from models._stack_options import (
     resolve_controller_options,
     resolve_expert_controller,
     resolve_expert_options,
 )
+from models.vit._residual_query import VitSequenceResidualOptions
 from models.vit.expert_linear._residual import ResidualStackOptions
 from models.vit.expert_linear._residual import inherit_if_unset as inherit_if_unset
 
@@ -529,7 +529,7 @@ class ExpertsAdaptiveGeneratorStackOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeOptions(ResolvedRuntimeOptions, SequenceResidualOptions):
+class RuntimeOptions(ResolvedRuntimeOptions, VitSequenceResidualOptions):
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         ResolvedRuntimeOptions.__post_init__(self)

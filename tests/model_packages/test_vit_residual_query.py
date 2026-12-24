@@ -1,3 +1,5 @@
+from importlib import import_module
+
 import pytest
 import torch
 
@@ -24,16 +26,25 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import configuration_schema
 from models._projection_model import ProjectionModelOptions
-from models.catalog import model_package
-from models.vit.expert_linear_adaptive import config
-from models.vit.expert_linear_adaptive.config_builder import (
-    VitExpertLinearAdaptiveConfigBuilder,
-)
-from models.vit.expert_linear_adaptive.runtime_defaults import runtime_from_flat
+from models.catalog import discover_model_packages
 from tests.model_packages.test_attention_residual_options import walk
+from tests.model_packages.test_recurrent_runtime_control_scope import (
+    _config_builder_type,
+)
 from tests.model_packages.test_soft_moe_cli import cli_values
 
-PACKAGE = model_package("vit/expert_linear_adaptive")
+VIT_PACKAGES = tuple(
+    package
+    for package in discover_model_packages()
+    if package.identity.model_type == "vit"
+)
+
+
+@pytest.fixture(params=VIT_PACKAGES, ids=lambda package: package.catalog_key)
+def package(request):
+    return request.param
+
+
 RECURRENT = dict(
     recurrent_flag=True,
     recurrent_residual_connection_option=AttentionResidualConfig,
@@ -43,8 +54,8 @@ RECURRENT = dict(
 )
 
 
-def build_encoder(**updates):
-    cfg = PACKAGE.build_configuration(config_overrides=RECURRENT | updates)
+def build_encoder(package, **updates):
+    cfg = package.build_configuration(config_overrides=RECURRENT | updates)
     return next(
         item
         for item in walk(cfg.experiment_config)
@@ -55,15 +66,16 @@ def build_encoder(**updates):
 @pytest.mark.parametrize(
     "modeled,shared", [(False, False), (True, False), (True, True)]
 )
-def test_vit_residual_sharing_is_opt_in(modeled, shared):
+def test_vit_residual_sharing_is_opt_in(package, modeled, shared):
     cfg = build_encoder(
+        package,
         recurrent_residual_model_flag=modeled,
         recurrent_residual_share_model_flag=shared,
     )
     residual = cfg.residual_config
     assert isinstance(residual.model_config, LayerStackConfig) is modeled
     assert bool(residual.share_model_flag) is shared
-    assert not build_encoder().residual_config.share_model_flag
+    assert not build_encoder(package).residual_config.share_model_flag
     pipeline = cfg.build().pipeline
     primary = pipeline.residual.connection
     second = pipeline.residual_schedule.connection_for_transition(primary, 1)
@@ -79,15 +91,30 @@ def test_vit_residual_sharing_is_opt_in(modeled, shared):
         {"recurrent_residual_connection_option": None},
     ],
 )
-def test_sharing_requires_a_recurrent_attention_query_model(updates):
+def test_sharing_requires_a_recurrent_attention_query_model(package, updates):
     with pytest.raises(
         ValueError, match="recurrent_residual_share_model_flag requires"
     ):
-        build_encoder(recurrent_residual_share_model_flag=True, **updates)
+        build_encoder(package, recurrent_residual_share_model_flag=True, **updates)
 
 
-def test_share_flag_in_cli_and_workbench():
-    schema = {field.key: field for field in configuration_schema(PACKAGE).fields}
+def test_vit_query_controls_match_across_packages():
+    def fields(package):
+        return {
+            field.key: field
+            for field in configuration_schema(package).fields
+            if field.key.startswith(("RESIDUAL_QUERY_", "RECURRENT_RESIDUAL_"))
+        }
+
+    reference = fields(
+        next(p for p in VIT_PACKAGES if p.catalog_key == "vit/expert_linear_adaptive")
+    )
+    for package in VIT_PACKAGES:
+        assert fields(package) == reference, package.catalog_key
+
+
+def test_share_flag_in_cli_and_workbench(package):
+    schema = {field.key: field for field in configuration_schema(package).fields}
     field = schema["RECURRENT_RESIDUAL_SHARE_MODEL_FLAG"]
     assert field.value_type == "bool"
     assert field.default is False
@@ -97,11 +124,11 @@ def test_share_flag_in_cli_and_workbench():
         "RECURRENT_RESIDUAL_CONNECTION_OPTION",
         "RECURRENT_RESIDUAL_MODEL_FLAG",
     }
-    values = cli_values(PACKAGE, ["--recurrent-residual-share-model-flag", "true"])
-    assert build_encoder(**values).residual_config.share_model_flag is True
+    values = cli_values(package, ["--recurrent-residual-share-model-flag", "true"])
+    assert build_encoder(package, **values).residual_config.share_model_flag is True
 
 
-def test_linear_projection_preserves_the_existing_stack_when_omitted():
+def test_linear_projection_preserves_the_existing_stack_when_omitted(package):
     options = dict(
         residual_stack_independent_flag=True,
         residual_stack_bias_flag=False,
@@ -110,33 +137,37 @@ def test_linear_projection_preserves_the_existing_stack_when_omitted():
         residual_stack_activation=ActivationOptions.TANH,
     )
     plain = build_encoder(
-        **options, residual_query_model_option=ProjectionModelOptions.LINEAR
+        package, **options, residual_query_model_option=ProjectionModelOptions.LINEAR
     ).residual_config.model_config
     assert type(plain) is LinearLayerConfig
     assert plain.bias_flag is False
     stack = build_encoder(
-        **options, residual_query_model_option=ProjectionModelOptions.LINEAR_STACK
+        package,
+        **options,
+        residual_query_model_option=ProjectionModelOptions.LINEAR_STACK,
     ).residual_config.model_config
-    assert stack == build_encoder(**options).residual_config.model_config
+    assert stack == build_encoder(package, **options).residual_config.model_config
     assert (stack.num_layers, stack.hidden_dim) == (3, 19)
     assert stack.layer_config.activation is ActivationOptions.TANH
 
 
-def test_projection_requires_a_supported_generated_query():
+def test_projection_requires_a_supported_generated_query(package):
     with pytest.raises(ValueError, match="residual_query_model_option requires"):
         build_encoder(
+            package,
             recurrent_residual_model_flag=False,
             residual_query_model_option=ProjectionModelOptions.LINEAR,
         )
     with pytest.raises(ValueError, match="RECURRENT_LINEAR"):
         build_encoder(
-            residual_query_model_option=ProjectionModelOptions.RECURRENT_LINEAR
+            package, residual_query_model_option=ProjectionModelOptions.RECURRENT_LINEAR
         )
 
 
 @pytest.mark.parametrize("depth", [1, 2])
-def test_adaptive_query_and_generator_depths_are_independent(depth):
+def test_adaptive_query_and_generator_depths_are_independent(package, depth):
     encoder = build_encoder(
+        package,
         residual_stack_independent_flag=True,
         residual_stack_num_layers=depth,
         residual_stack_hidden_dim=24,
@@ -163,14 +194,14 @@ def test_adaptive_query_and_generator_depths_are_independent(depth):
         assert layer.model.adaptive_behaviour is not None
 
 
-def test_query_cli_and_workbench_build_independent_adaptive_projections():
-    schema = {field.key: field for field in configuration_schema(PACKAGE).fields}
+def test_query_cli_and_workbench_build_independent_adaptive_projections(package):
+    schema = {field.key: field for field in configuration_schema(package).fields}
     assert set(schema["RESIDUAL_QUERY_MODEL_OPTION"].choices) == {
         "LINEAR",
         "LINEAR_STACK",
         "ADAPTIVE_LINEAR",
     }
-    for key in PACKAGE.runtime_defaults_spec.supported_keys:
+    for key in package.runtime_defaults_spec.supported_keys:
         if key.startswith("RESIDUAL_QUERY_") and key != "RESIDUAL_QUERY_MODEL_OPTION":
             assert any(
                 condition.key == "RESIDUAL_QUERY_MODEL_OPTION"
@@ -182,7 +213,7 @@ def test_query_cli_and_workbench_build_independent_adaptive_projections():
     )
     assert "MeanGroupingConfig" in schema["RESIDUAL_QUERY_GROUPING_METHOD"].choices
     values = cli_values(
-        PACKAGE,
+        package,
         [
             "--residual-query-model-option",
             "ADAPTIVE_LINEAR",
@@ -210,8 +241,10 @@ def test_query_cli_and_workbench_build_independent_adaptive_projections():
         weight_mixture_num_experts=3,
         adaptive_generator_stack_hidden_dim=17,
     )
-    cfg = build_encoder(**settings, **values)
-    assert cfg.block_config == build_encoder(**settings).block_config
+    if "WEIGHT_OPTION_FLAG" not in package.runtime_defaults_spec.supported_keys:
+        settings = {}
+    cfg = build_encoder(package, **settings, **values)
+    assert cfg.block_config == build_encoder(package, **settings).block_config
     query = cfg.residual_config.model_config.layer_config.layer_model_config
     augmentation = query.adaptive_augmentation_config
     assert augmentation.weight_config.num_experts == 7
@@ -220,8 +253,9 @@ def test_query_cli_and_workbench_build_independent_adaptive_projections():
     assert augmentation.grouping_config.sequence_length == 101
 
 
-def test_adaptive_settings_reach_the_query_layers_and_backward_pass():
+def test_adaptive_settings_reach_the_query_layers_and_backward_pass(package):
     encoder = build_encoder(
+        package,
         recurrent_residual_share_model_flag=True,
         residual_query_model_option=ProjectionModelOptions.ADAPTIVE_LINEAR,
         residual_query_weight_option=LowRankDynamicWeightConfig,
@@ -261,16 +295,23 @@ def test_adaptive_settings_reach_the_query_layers_and_backward_pass():
     assert current.grad.abs().sum() > 0
 
 
-def test_adaptive_query_requires_an_active_adaptive_parameter():
+def test_adaptive_query_requires_an_active_adaptive_parameter(package):
     with pytest.raises(ValueError, match="at least one adaptive"):
         build_encoder(
+            package,
             residual_query_model_option=ProjectionModelOptions.ADAPTIVE_LINEAR,
             residual_query_weight_option_flag=False,
         )
 
 
 @pytest.mark.parametrize("projection", [None, ProjectionModelOptions.ADAPTIVE_LINEAR])
-def test_query_package_defaults_work_without_flat_overrides(monkeypatch, projection):
+def test_query_package_defaults_work_without_flat_overrides(
+    package, monkeypatch, projection
+):
+    module = f"models.vit.{package.identity.model}"
+    config = import_module(module + ".config")
+    runtime_from_flat = import_module(module + ".runtime_defaults").runtime_from_flat
+    builder = _config_builder_type(package.catalog_key)
     settings = RECURRENT | dict(
         recurrent_residual_share_model_flag=True,
         residual_query_model_option=projection,
@@ -278,7 +319,7 @@ def test_query_package_defaults_work_without_flat_overrides(monkeypatch, project
     )
     for key, value in settings.items():
         monkeypatch.setattr(config, key.upper(), value)
-    cfg = VitExpertLinearAdaptiveConfigBuilder(runtime=runtime_from_flat()).build()
+    cfg = builder(runtime=runtime_from_flat()).build()
     encoder = next(
         item
         for item in walk(cfg.experiment_config)
@@ -292,25 +333,24 @@ def test_query_package_defaults_work_without_flat_overrides(monkeypatch, project
         assert linear.adaptive_augmentation_config.weight_config.num_experts == 6
 
 
-def test_compressed_vit_reuses_one_generator_after_each_token_restoration():
+def test_compressed_vit_reuses_one_generator_after_each_token_restoration(package):
     settings = RECURRENT | dict(
-        batch_size=64,
+        batch_size=4,
         hidden_dim=32,
         image_patch_size=5,
         image_patch_stride=3,
         stack_num_layers=1,
-        attention_option="SelfAttentionConfig",
-        num_experts=4,
-        top_k=2,
         recurrent_initial_iterations=4,
         recurrent_max_steps=4,
         recurrent_no_gradient_transition_count=0,
         recurrent_compression_slots=12,
         recurrent_residual_share_model_flag=True,
         residual_stack_independent_flag=True,
-        residual_stack_num_layers=2,
         residual_stack_hidden_dim=32,
         residual_query_model_option="ADAPTIVE_LINEAR",
+    )
+    settings.update(
+        residual_stack_num_layers=2,
         residual_query_adaptive_generator_stack_hidden_dim=16,
         residual_query_grouping_method="MeanGroupingConfig",
         residual_query_grouping_scope="SEQUENCE",
@@ -318,11 +358,15 @@ def test_compressed_vit_reuses_one_generator_after_each_token_restoration():
         residual_query_grouping_input_order="BATCH_FIRST",
         residual_query_group_count=1,
     )
-    cfg = PACKAGE.build_configuration(
+    if package.identity.model.startswith("expert_"):
+        settings.update(num_experts=4, top_k=2)
+    if package.identity.model == "expert_linear_adaptive":
+        settings["attention_option"] = "SelfAttentionConfig"
+    cfg = package.build_configuration(
         dataset=Cifar10,
-        config_overrides=PACKAGE.runtime_defaults_spec.parse_overrides(settings),
+        config_overrides=package.runtime_defaults_spec.parse_overrides(settings),
     )
-    model = PACKAGE.build_model(cfg).eval()
+    model = package.build_model(cfg).eval()
     residual = model.transformer.pipeline.residual.connection
     restored = []
     queries = []
@@ -334,7 +378,7 @@ def test_compressed_vit_reuses_one_generator_after_each_token_restoration():
         torch.testing.assert_close(inputs[0].hidden, restored[-1], rtol=0, atol=0)
 
     def capture_query(module, inputs, output):
-        assert output.hidden.shape == (64, 101, 32)
+        assert output.hidden.shape == (4, 101, 32)
         output.hidden.retain_grad()
         queries.append(output.hidden)
 
@@ -343,9 +387,9 @@ def test_compressed_vit_reuses_one_generator_after_each_token_restoration():
         residual.query_model.register_forward_pre_hook(check_restored_tokens),
         residual.query_model.register_forward_hook(capture_query),
     ):
-        result = model(torch.randn(64, 3, 32, 32))
+        result = model(torch.randn(4, 3, 32, 32))
     logits = result[0] if isinstance(result, tuple) else result
-    assert logits.shape == (64, 10)
+    assert logits.shape == (4, 10)
     assert torch.isfinite(logits).all()
     assert len(queries) == len(restored) == 4
     logits.square().mean().backward()

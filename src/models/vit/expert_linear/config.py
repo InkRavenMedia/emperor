@@ -82,6 +82,7 @@ from models._image_head_defaults import (
     declare_vit_image_task_defaults,
 )
 from models._image_patches import ImagePatchEmbedding
+from models.vit import _residual_query_defaults
 
 _trainer = Section(("Trainer",))
 TRAINER_ACCELERATOR: Annotated[str, _trainer] = "cpu"
@@ -243,6 +244,8 @@ RESIDUAL_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 ] = None
 RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 
+_residual_query_defaults.declare_query_defaults(globals())
+
 
 _gate = Section(("Gate Options",))
 STACK_GATE_FLAG: Annotated[bool, _gate] = False
@@ -345,6 +348,9 @@ MEMORY_STACK_BIAS_FLAG: Annotated[bool | None, _memory_stack] = None
 _recurrent_layer = Section(("Recurrent Layer Options",))
 RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 RECURRENT_MAX_STEPS: Annotated[int, _recurrent_layer] = 4
+_residual_query_defaults.declare_recurrent_residual_defaults(
+    globals(), _recurrent_layer
+)
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _recurrent_layer] = 2
 RECURRENT_GRADIENT_TRANSITION_COUNT: Annotated[int | None, _recurrent_layer] = None
 RECURRENT_NO_GRADIENT_TRANSITION_COUNT: Annotated[int | None, _recurrent_layer] = None
@@ -1503,6 +1509,7 @@ ROUTER_BIAS_FLAG: Annotated[bool, _router_stack] = STACK_BIAS_FLAG
 _workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
 _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
+    "RECURRENT_RESIDUAL_SHARE_MODEL_FLAG",
     "SOFT_MOE_CONFIG",
     "ATTENTION_OPTION",
     "ATTENTION_SOFT_MOE_CONFIG",
@@ -1523,6 +1530,7 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "RUN_",
     "MONITOR_",
     "RESIDUAL_STACK_",
+    "RESIDUAL_QUERY_",
 )
 _PUBLIC_CONFIG_SUFFIXES: Annotated[
     tuple[str, ...], _workbench_config_schema_boundary
@@ -1567,6 +1575,7 @@ _component_defaults.declare_component_defaults(globals())
 declare_cluster_defaults(globals())
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
+_residual_query_defaults.declare_query_controls(globals())
 
 _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

@@ -5,6 +5,7 @@ from typing import Final
 
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models._recurrent_compression import bind_sequence_options
+from models.vit._residual_query import resolve_encoder_options
 
 from . import config
 from ._builder_adapter import expert_linear_builder_kwargs_from_flat
@@ -13,16 +14,15 @@ from .runtime_options import RuntimeOptions
 
 @bind_sequence_options(config)
 def runtime_from_flat(values: Mapping[str, object] | None = None) -> RuntimeOptions:
-    return RuntimeOptions(
-        expert_linear_builder_kwargs_from_flat(
-            validate_runtime_default_values(
-                values,
-                package="models.vit.expert_linear",
-                config_module=config,
-            ),
-            config,
-        )
+    validated = validate_runtime_default_values(
+        values,
+        package="models.vit.expert_linear",
+        config_module=config,
     )
+    builder_options, query = resolve_encoder_options(
+        validated, config, expert_linear_builder_kwargs_from_flat
+    )
+    return RuntimeOptions(builder_options, **query)
 
 
 DEFAULT_RUNTIME: Final = runtime_from_flat()
