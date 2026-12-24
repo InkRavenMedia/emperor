@@ -98,6 +98,14 @@ def test_sharing_requires_a_recurrent_attention_query_model(package, updates):
         build_encoder(package, recurrent_residual_share_model_flag=True, **updates)
 
 
+def test_weighted_scorer_requires_adaptive_query(package):
+    with pytest.raises(ValueError, match="ADAPTIVE_LINEAR"):
+        build_encoder(
+            package,
+            residual_query_adaptive_generator_stack_weighted_residual_flag=True,
+        )
+
+
 def test_vit_query_controls_match_across_packages():
     def fields(package):
         return {
@@ -187,11 +195,63 @@ def test_adaptive_query_and_generator_depths_are_independent(package, depth):
     generator = augmentation.model_config
     assert (generator.num_layers, generator.hidden_dim) == (3, 13)
     assert generator.layer_config.activation is ActivationOptions.TANH
+    assert generator.layer_config.residual_config is None
     model = encoder.build()
     query = model.pipeline.residual.connection.query_model
     assert len(query) == depth
     for layer in query:
         assert layer.model.adaptive_behaviour is not None
+
+
+def test_query_scorer_weighted_residuals_are_opt_in_and_skip_the_readout(package):
+    key = "RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_WEIGHTED_RESIDUAL_FLAG"
+    field = next(f for f in configuration_schema(package).fields if f.key == key)
+    assert field.default is False
+    assert field.value_type == "bool"
+    assert "sigmoid" in field.description
+    values = cli_values(
+        package,
+        [
+            "--residual-query-model-option",
+            "ADAPTIVE_LINEAR",
+            "--residual-query-adaptive-generator-stack-weighted-residual-flag",
+            "true",
+            "--residual-query-adaptive-generator-stack-num-layers",
+            "5",
+            "--residual-query-adaptive-generator-stack-layer-norm-position",
+            "BEFORE",
+            "--residual-query-adaptive-generator-stack-last-layer-bias-option",
+            "DISABLED",
+            "--residual-query-weight-mixture-num-experts",
+            "12",
+        ],
+    )
+    encoder = build_encoder(
+        package,
+        hidden_dim=32,
+        recurrent_residual_share_model_flag=True,
+        residual_stack_independent_flag=True,
+        residual_stack_num_layers=1,
+        **values,
+    )
+    query = encoder.build().pipeline.residual.connection.query_model
+    bank = query[0].model.adaptive_behaviour.weight_model
+    assert bank.parameter_bank.shape == (12, 32, 32)
+    scorer = bank.model
+    assert len(scorer) == 5
+    residual = scorer.cfg.layer_config.residual_config
+    assert isinstance(residual, WeightedResidualConfig)
+    assert residual.model_config is None
+    assert residual.coefficient_activation is ActivationOptions.SIGMOID
+    weights = [layer.pipeline.residual.connection.raw_weight for layer in scorer[:4]]
+    assert len({id(weight) for weight in weights}) == 4
+    assert all(weight.numel() == 1 for weight in weights)
+    assert scorer[-1].cfg.residual_config is None
+    assert scorer[-1].model.bias_params is None
+    scores = scorer.forward_hidden(torch.randn(2, 5, 32))
+    assert scores.shape == (2, 5, 12)
+    scores.square().mean().backward()
+    assert all(torch.isfinite(weight.grad).all() for weight in weights)
 
 
 def test_query_cli_and_workbench_build_independent_adaptive_projections(package):
@@ -333,7 +393,10 @@ def test_query_package_defaults_work_without_flat_overrides(
         assert linear.adaptive_augmentation_config.weight_config.num_experts == 6
 
 
-def test_compressed_vit_reuses_one_generator_after_each_token_restoration(package):
+@pytest.mark.parametrize("weighted", [False, True], ids=["grouped", "weighted"])
+def test_compressed_vit_reuses_one_generator_after_each_token_restoration(
+    package, weighted
+):
     settings = RECURRENT | dict(
         batch_size=4,
         hidden_dim=32,
@@ -349,15 +412,30 @@ def test_compressed_vit_reuses_one_generator_after_each_token_restoration(packag
         residual_stack_hidden_dim=32,
         residual_query_model_option="ADAPTIVE_LINEAR",
     )
-    settings.update(
-        residual_stack_num_layers=2,
-        residual_query_adaptive_generator_stack_hidden_dim=16,
-        residual_query_grouping_method="MeanGroupingConfig",
-        residual_query_grouping_scope="SEQUENCE",
-        residual_query_grouping_sequence_length=101,
-        residual_query_grouping_input_order="BATCH_FIRST",
-        residual_query_group_count=1,
-    )
+    if weighted:
+        settings.update(
+            recurrent_compression_option="TOKEN_MIXER",
+            recurrent_compression_slots=32,
+            residual_stack_num_layers=1,
+            residual_stack_bias_flag=False,
+            residual_stack_last_layer_bias_option="DISABLED",
+            residual_stack_apply_output_postprocessing_flag=False,
+            residual_query_weight_mixture_num_experts=12,
+            residual_query_adaptive_generator_stack_num_layers=5,
+            residual_query_adaptive_generator_stack_layer_norm_position="BEFORE",
+            residual_query_adaptive_generator_stack_last_layer_bias_option="DISABLED",
+            residual_query_adaptive_generator_stack_weighted_residual_flag=True,
+        )
+    else:
+        settings.update(
+            residual_stack_num_layers=2,
+            residual_query_adaptive_generator_stack_hidden_dim=16,
+            residual_query_grouping_method="MeanGroupingConfig",
+            residual_query_grouping_scope="SEQUENCE",
+            residual_query_grouping_sequence_length=101,
+            residual_query_grouping_input_order="BATCH_FIRST",
+            residual_query_group_count=1,
+        )
     if package.identity.model.startswith("expert_"):
         settings.update(num_experts=4, top_k=2)
     if package.identity.model == "expert_linear_adaptive":
@@ -368,6 +446,10 @@ def test_compressed_vit_reuses_one_generator_after_each_token_restoration(packag
     )
     model = package.build_model(cfg).eval()
     residual = model.transformer.pipeline.residual.connection
+    if weighted:
+        bank = residual.query_model[0].model.adaptive_behaviour.weight_model
+        assert bank.parameter_bank.shape == (12, 32, 32)
+        assert sum(p.numel() for p in bank.model.parameters()) == 4740
     restored = []
     queries = []
 
