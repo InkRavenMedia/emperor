@@ -135,22 +135,21 @@ class RecurrentResidualOptions(RecurrentVariantOptions):
     recurrent_residual_block_size: int | None = None
     recurrent_residual_rms_norm_epsilon: float | None = None
 
+    def _build_residual_config(self) -> ResidualConfig | None:
+        return build_residual_config(
+            self.recurrent_residual_connection_option,
+            False,
+            residual_block_size=self.recurrent_residual_block_size,
+            residual_rms_norm_epsilon=self.recurrent_residual_rms_norm_epsilon,
+        )
+
     def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
         if self.recurrent_residual_connection_option is not None:
             if not isinstance(stack, RecurrentLayerConfig):
                 raise ValueError(
                     "Selecting a recurrent residual requires recurrent_flag=True."
                 )
-            configured = replace(
-                stack,
-                residual_config=build_residual_config(
-                    self.recurrent_residual_connection_option,
-                    False,
-                    residual_block_size=self.recurrent_residual_block_size,
-                    residual_rms_norm_epsilon=self.recurrent_residual_rms_norm_epsilon,
-                ),
-            )
-            return super().configure_stack(configured)
+            stack = replace(stack, residual_config=self._build_residual_config())
         return super().configure_stack(stack)
 
 

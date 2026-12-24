@@ -7,6 +7,7 @@ from typing import Any, Final
 import models.vit.linear.config as config
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models._recurrent_compression import bind_sequence_options
+from models.vit._residual_query import resolve_encoder_options
 from models.vit.linear._builder_adapter import linear_builder_kwargs_from_flat
 from models.vit.linear.runtime_options import RuntimeOptions
 
@@ -61,15 +62,15 @@ def runtime_from_flat(
     config_module: ModuleType = config,
 ) -> RuntimeOptions:
     runtime = _base_runtime(config_module)
-    builder_options = linear_builder_kwargs_from_flat(
-        validate_runtime_default_values(
-            flat_kwargs,
-            package="models.vit.linear",
-            config_module=config_module,
-        ),
-        config_module,
+    validated = validate_runtime_default_values(
+        flat_kwargs,
+        package="models.vit.linear",
+        config_module=config_module,
     )
-    return _runtime_with_fields(runtime, builder_options)
+    builder_options, query = resolve_encoder_options(
+        validated, config_module, linear_builder_kwargs_from_flat
+    )
+    return _runtime_with_fields(runtime, builder_options | query)
 
 
 def runtime_from_config(config_module: ModuleType = config) -> RuntimeOptions:

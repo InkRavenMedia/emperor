@@ -21,6 +21,7 @@ from emperor.layers import (
     ResidualConfig,
 )
 from models import _attention_settings
+from models._adaptive_generator_stack import GeneratorStackFactory
 from models._adaptive_parameters import BiasOption
 from models._residual_stack import ResidualStackSettings
 
@@ -176,6 +177,12 @@ class HiddenAdaptiveMaskOptions:
                 "row_mask_option must be set when mask_option_flag is True"
             )
         _attention_settings.validate_mask(validation, self)
+
+
+class AdaptiveGeneratorStackConfigFactory(
+    GeneratorStackFactory[AdaptiveGeneratorStackOptions]
+):
+    options_type = AdaptiveGeneratorStackOptions
 
 
 HIDDEN_ADAPTIVE_WEIGHT_FIELD_MAP = {

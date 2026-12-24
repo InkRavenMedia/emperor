@@ -36,7 +36,7 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankFactorSourceOptions,
     MaskDimensionOptions,
     MatrixBiasMixtureConfig,  # noqa: F401
-    MatrixWeightsMixtureConfig,
+    MatrixWeightsMixtureConfig,  # noqa: F401
     MeanGroupingConfig,  # noqa: F401
     MeanStdGroupingConfig,  # noqa: F401
     MultiplicativeDecayConfig,  # noqa: F401
@@ -116,7 +116,8 @@ from models._image_head_defaults import (
     declare_vit_image_task_defaults,
 )
 from models._image_patches import ImagePatchEmbedding
-from models._projection_model import ProjectionModelOptions
+from models._projection_model import ProjectionModelOptions  # noqa: F401
+from models.vit import _residual_query_defaults
 
 _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
@@ -278,125 +279,7 @@ RESIDUAL_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
 ] = None
 RESIDUAL_STACK_BIAS_FLAG: Annotated[bool | None, _residual_stack] = None
 
-_query = Section(("Recurrent Attention Residual", "Query projection"))
-RESIDUAL_QUERY_MODEL_OPTION: Annotated[ProjectionModelOptions | None, _query] = None
-
-_query_generator = _query.child("Adaptive generator stack")
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_HIDDEN_DIM: Annotated[int, _query_generator] = (
-    32
-)
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_NUM_LAYERS: Annotated[int, _query_generator] = 2
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_ACTIVATION: Annotated[
-    ActivationOptions, _query_generator
-] = ActivationOptions.GELU
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_LAYER_NORM_POSITION: Annotated[
-    LayerNormPositionOptions, _query_generator
-] = LayerNormPositionOptions.DISABLED
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_NORMALIZATION: Annotated[
-    NormalizationOptions, _query_generator
-] = NormalizationOptions.RMS_NORM
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_DROPOUT_PROBABILITY: Annotated[
-    float, _query_generator
-] = 0.0
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_BIAS_FLAG: Annotated[bool, _query_generator] = (
-    True
-)
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_LAST_LAYER_BIAS_OPTION: Annotated[
-    LastLayerBiasOptions, _query_generator
-] = LastLayerBiasOptions.DEFAULT
-RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[
-    bool, _query_generator
-] = False
-
-_query_weights = _query.child("Adaptive weights")
-RESIDUAL_QUERY_WEIGHT_OPTION_FLAG: Annotated[bool, _query_weights] = True
-RESIDUAL_QUERY_WEIGHT_OPTION: Annotated[
-    type[DynamicWeightConfig] | None, _query_weights
-] = MatrixWeightsMixtureConfig
-RESIDUAL_QUERY_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _query_weights] = 4
-RESIDUAL_QUERY_GENERATOR_DEPTH: Annotated[int, _query_weights] = 3
-RESIDUAL_QUERY_WEIGHT_FACTOR_SOURCE: Annotated[
-    LowRankFactorSourceOptions | None, _query_weights
-] = None
-RESIDUAL_QUERY_WEIGHT_DECAY_OPTION: Annotated[
-    type[DecayConfig] | None, _query_weights
-] = None
-RESIDUAL_QUERY_WEIGHT_DECAY_RATE: Annotated[float, _query_weights] = 0.0
-RESIDUAL_QUERY_WEIGHT_DECAY_WARMUP_BATCHES: Annotated[int, _query_weights] = 0
-RESIDUAL_QUERY_WEIGHT_NORMALIZATION_OPTION: Annotated[
-    WeightNormalizationOptions | None, _query_weights
-] = None
-RESIDUAL_QUERY_WEIGHT_NORMALIZATION_LEARNABLE_SCALE_FLAG: Annotated[
-    bool, _query_weights
-] = False
-RESIDUAL_QUERY_WEIGHT_SHARE_GENERATOR_FLAG: Annotated[bool, _query_weights] = False
-RESIDUAL_QUERY_WEIGHT_NORMALIZATION_POSITION_OPTION: Annotated[
-    WeightNormalizationPositionOptions, _query_weights
-] = WeightNormalizationPositionOptions.BEFORE_OUTER_PRODUCT
-RESIDUAL_QUERY_WEIGHT_BANK_EXPANSION_FACTOR: Annotated[
-    BankExpansionFactorOptions, _query_weights
-] = BankExpansionFactorOptions.FACTOR_OF_THREE
-
-_query_bias = _query.child("Adaptive bias")
-RESIDUAL_QUERY_BIAS_OPTION_FLAG: Annotated[bool, _query_bias] = False
-RESIDUAL_QUERY_BIAS_OPTION: Annotated[BiasOption | None, _query_bias] = None
-RESIDUAL_QUERY_BIAS_MIXTURE_NUM_EXPERTS: Annotated[int, _query_bias] = 4
-RESIDUAL_QUERY_BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _query_bias] = (
-    None
-)
-RESIDUAL_QUERY_BIAS_DECAY_RATE: Annotated[float, _query_bias] = 0.0
-RESIDUAL_QUERY_BIAS_DECAY_WARMUP_BATCHES: Annotated[int, _query_bias] = 0
-RESIDUAL_QUERY_BIAS_BANK_EXPANSION_FACTOR: Annotated[
-    BankExpansionFactorOptions, _query_bias
-] = BankExpansionFactorOptions.FACTOR_OF_TWO
-
-_query_diagonal = _query.child("Adaptive diagonal")
-RESIDUAL_QUERY_DIAGONAL_OPTION_FLAG: Annotated[bool, _query_diagonal] = False
-RESIDUAL_QUERY_DIAGONAL_OPTION: Annotated[
-    type[DynamicDiagonalConfig] | None, _query_diagonal
-] = None
-RESIDUAL_QUERY_DIAGONAL_OUTPUT_ACTIVATION: Annotated[
-    ActivationOptions, _query_diagonal
-] = ActivationOptions.DISABLED
-
-_query_mask = _query.child("Adaptive mask")
-RESIDUAL_QUERY_MASK_OPTION_FLAG: Annotated[bool, _query_mask] = False
-RESIDUAL_QUERY_ROW_MASK_OPTION: Annotated[type[AxisMaskConfig] | None, _query_mask] = (
-    None
-)
-RESIDUAL_QUERY_MASK_THRESHOLD: Annotated[float, _query_mask] = 0.5
-RESIDUAL_QUERY_MASK_FLOOR: Annotated[float, _query_mask] = 0.0
-RESIDUAL_QUERY_MASK_TRANSITION_WIDTH: Annotated[float, _query_mask] = 0.1
-RESIDUAL_QUERY_MASK_SURROGATE_SCALE: Annotated[float, _query_mask] = 10.0
-RESIDUAL_QUERY_MASK_DIMENSION_OPTION: Annotated[MaskDimensionOptions, _query_mask] = (
-    MaskDimensionOptions.COLUMN
-)
-
-_query_grouping = _query.child("Adaptive grouping")
-RESIDUAL_QUERY_GROUPING_SCOPE: Annotated[
-    AdaptiveParameterGroupingScopeOptions | None, _query_grouping
-] = None
-RESIDUAL_QUERY_GROUP_COUNT: Annotated[int | None, _query_grouping] = None
-RESIDUAL_QUERY_CHUNK_SIZE: Annotated[int | None, _query_grouping] = None
-RESIDUAL_QUERY_GROUPING_SEQUENCE_LENGTH: Annotated[int | None, _query_grouping] = None
-RESIDUAL_QUERY_GROUPING_INPUT_ORDER: Annotated[
-    AdaptiveParameterInputOrderOptions | None, _query_grouping
-] = None
-RESIDUAL_QUERY_GROUPING_METHOD: Annotated[
-    type[GroupingConfig] | None, _query_grouping
-] = None
-RESIDUAL_QUERY_GROUPING_SUMMARY_NORMALIZATION: Annotated[
-    SummaryNormalizationOptions | None, _query_grouping
-] = None
-RESIDUAL_QUERY_GROUPING_MODEL_CONFIG: Annotated[ConfigBase | None, _query_grouping] = (
-    None
-)
-RESIDUAL_QUERY_GROUPING_ATTENTION_HIDDEN_DIM: Annotated[int | None, _query_grouping] = (
-    None
-)
-RESIDUAL_QUERY_GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _query_grouping] = (
-    None
-)
+_residual_query_defaults.declare_query_defaults(globals())
 
 
 _gate = Section(("Gate Options",))
@@ -502,13 +385,9 @@ RECURRENT_FLAG: Annotated[bool, _recurrent_layer] = False
 RECURRENT_MAX_STEPS: Annotated[int, _recurrent_layer] = 4
 RECURRENT_MIN_STEPS: Annotated[int, _recurrent_layer] = 1
 RECURRENT_PONDER_COST_WEIGHT: Annotated[float, _recurrent_layer] = 1.0
-RECURRENT_RESIDUAL_CONNECTION_OPTION: Annotated[
-    type[ResidualConfig] | None, _recurrent_layer
-] = None
-RECURRENT_RESIDUAL_MODEL_FLAG: Annotated[bool, _recurrent_layer] = False
-RECURRENT_RESIDUAL_SHARE_MODEL_FLAG: Annotated[bool, _recurrent_layer] = False
-RECURRENT_RESIDUAL_BLOCK_SIZE: Annotated[int | None, _recurrent_layer] = None
-RECURRENT_RESIDUAL_RMS_NORM_EPSILON: Annotated[float | None, _recurrent_layer] = None
+_residual_query_defaults.declare_recurrent_residual_defaults(
+    globals(), _recurrent_layer
+)
 
 RECURRENT_INITIAL_ITERATIONS: Annotated[int, _recurrent_layer] = 2
 RECURRENT_GRADIENT_TRANSITION_COUNT: Annotated[int | None, _recurrent_layer] = None
@@ -3036,29 +2915,4 @@ declare_cluster_defaults(globals(), adaptive_router=True)
 
 _recurrent_compression.declare_sequence_options(globals())
 
-_CONFIG_ENUM_CHOICES = {
-    "RESIDUAL_QUERY_MODEL_OPTION": (
-        ProjectionModelOptions.LINEAR,
-        ProjectionModelOptions.LINEAR_STACK,
-        ProjectionModelOptions.ADAPTIVE_LINEAR,
-    )
-}
-_generated_query = {
-    "RECURRENT_FLAG": (True,),
-    "RECURRENT_RESIDUAL_CONNECTION_OPTION": (AttentionResidualConfig,),
-    "RECURRENT_RESIDUAL_MODEL_FLAG": (True,),
-}
-globals()["CONFIG_FIELD_APPLICABILITY"].update(
-    {
-        "RECURRENT_RESIDUAL_SHARE_MODEL_FLAG": _generated_query,
-        "RESIDUAL_QUERY_MODEL_OPTION": _generated_query,
-        **{
-            key: {
-                "RESIDUAL_QUERY_MODEL_OPTION": (ProjectionModelOptions.ADAPTIVE_LINEAR,)
-            }
-            for key in globals()
-            if key.startswith("RESIDUAL_QUERY_")
-            and key != "RESIDUAL_QUERY_MODEL_OPTION"
-        },
-    }
-)
+_residual_query_defaults.declare_query_controls(globals())
