@@ -1473,6 +1473,7 @@ def _dynamic_memory_options_from_kwargs(
 
 
 _QUERY_FIELDS = {
+    "residual_query_model_config": "residual_query_model_config",
     "residual_query_model_option": "residual_query_model_option",
     "residual_query_adaptive_options": "residual_query_adaptive_options",
     "recurrent_residual_share_model_flag": "recurrent_residual_share_model_flag",

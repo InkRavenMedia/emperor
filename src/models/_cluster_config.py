@@ -18,6 +18,7 @@ from emperor.compression import (
 from emperor.config import ConfigBase
 from emperor.halting import (
     AccelerationConfig,
+    AdaptiveComputationTimeConfig,
     ContinuousStabilityConfig,
     HaltingHiddenStateModeOptions,
     PredictionConfig,
@@ -40,6 +41,7 @@ from emperor.neuron import (
     AxonsConfig,
     NeuronClusterConfig,
     NeuronConfig,
+    NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
     NucleusConfig,
     TerminalConfig,
@@ -125,6 +127,12 @@ class ClusterOptions:
         default=None, kw_only=True
     )
     attention_residual_flag: bool
+    residual_query_model_config: LayerStackConfig | LinearLayerConfig | None = field(
+        default=None, kw_only=True
+    )
+    halting_owner: NeuronHaltingOwnerOptions = field(
+        default=NeuronHaltingOwnerOptions.CLUSTER, kw_only=True
+    )
     max_steps: int
     terminal_top_k: int
     terminal_xy_axis_range: TerminalRangeOptions
@@ -149,6 +157,7 @@ class ClusterOptions:
     )
 
     def __post_init__(self) -> None:
+        self._validate_route_models()
         validation = strict_float_validation(__package__)
         validation.positive_integer("x_axis_total_neurons", self.x_axis_total_neurons)
         NeuronClusterConfig.validate_routing_balance_loss_weight(
@@ -180,6 +189,47 @@ class ClusterOptions:
                 raise ValueError("Cluster stopping cannot replace a readiness vote.")
         if self.local_learning_options is not None:
             self.local_learning_options.validate_cluster(self)
+
+    def _validate_route_models(self) -> None:
+        from models._cluster_controls import TerminalRouterOptions
+
+        winner = self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        if not winner and self.residual_query_model_config is None:
+            return
+        if winner and (
+            not self.halting_flag
+            or self.advanced.get("CLUSTER_HALTING_OPTION")
+            is not AdaptiveComputationTimeConfig
+        ):
+            raise ValueError(
+                "WINNING_NEURON requires cluster_halting_flag and AdaptiveComputationTimeConfig."
+            )
+        if (
+            self.residual_query_model_config is not None
+            and not self.attention_residual_flag
+        ):
+            raise ValueError(
+                "cluster_residual_query_model_config requires cluster_attention_residual_flag."
+            )
+        if (
+            self.routing_mode is not NeuronSequenceRoutingOptions.LEARNED
+            or self.advanced.get("CLUSTER_BEAM_WIDTH", 1) != 1
+        ):
+            raise ValueError(
+                "Winner ACT and route query models require LEARNED sequence routing with beam width one."
+            )
+        if (
+            self.advanced.get("CLUSTER_TERMINAL_ROUTER_OPTION")
+            is TerminalRouterOptions.CENTROID
+            or "CLUSTER_TERMINAL_ROUTING_TREE_DEPTH" in self.advanced
+        ):
+            raise ValueError(
+                "Winner ACT and route query models require flat probability-based routing."
+            )
+        if self.local_learning_options is not None:
+            raise ValueError(
+                "Winner ACT and route query models do not support local learning."
+            )
 
     def configure_nucleus(self, stage: ConfigBase) -> ConfigBase:
         if self.nucleus_acceleration_threshold is None:
@@ -276,6 +326,18 @@ def declare_cluster_defaults(
         namespace[key] = None if tensor and name == "routing_mode" else value
         annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
     if not tensor and not causal:
+        namespace["CLUSTER_HALTING_OWNER"] = NeuronHaltingOwnerOptions.CLUSTER
+        annotations["CLUSTER_HALTING_OWNER"] = Annotated[
+            NeuronHaltingOwnerOptions, section.child("Halting")
+        ]
+        namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[
+            "CLUSTER_HALTING_OWNER"
+        ] = {
+            "CLUSTER_FLAG": (True,),
+            "CLUSTER_ROUTING_MODE": (NeuronSequenceRoutingOptions.LEARNED,),
+            "CLUSTER_HALTING_FLAG": (True,),
+            "CLUSTER_HALTING_OPTION": (AdaptiveComputationTimeConfig,),
+        }
         namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[
             "CLUSTER_NUCLEUS_COMPRESSION_CONFIG"
         ] = adaptive_config_types()
@@ -380,6 +442,25 @@ def pop_optional_cluster_options(
     }
     validate_routing_options(advanced, enabled)
     validate_halting_options(advanced, supplied, enabled and values["halting_flag"])
+    owner = kwargs.pop(
+        "cluster_halting_owner",
+        getattr(
+            config_module, "CLUSTER_HALTING_OWNER", NeuronHaltingOwnerOptions.CLUSTER
+        ),
+    )
+    if not isinstance(owner, NeuronHaltingOwnerOptions):
+        raise TypeError(
+            "cluster_halting_owner requires a NeuronHaltingOwnerOptions value."
+        )
+    query = kwargs.pop(
+        "cluster_residual_query_model_config",
+        getattr(config_module, "CLUSTER_RESIDUAL_QUERY_MODEL_CONFIG", None),
+    )
+    if not enabled and (
+        query is not None or owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+    ):
+        raise ValueError("Winner ACT and route query models require cluster_flag.")
+    values.update(halting_owner=owner, residual_query_model_config=query)
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
     if "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD" in vars(config_module):
@@ -590,8 +671,16 @@ def build_cluster_config(
     axons_config = AxonsConfig()
     sequence_residual_config = None
     if options.attention_residual_flag:
+        query = options.residual_query_model_config
+        if query is not None and (
+            query.input_dim not in (None, width)
+            or query.output_dim not in (None, width)
+        ):
+            raise ValueError(
+                "cluster_residual_query_model_config input_dim and output_dim must match the model width."
+            )
         sequence_residual_config = AttentionResidualConfig(
-            residual_dim=width, block_size=1, rms_norm_epsilon=1e-06
+            residual_dim=width, block_size=1, rms_norm_epsilon=1e-06, model_config=query
         )
     terminal_config = TerminalConfig(
         input_dim=width,
@@ -618,6 +707,7 @@ def build_cluster_config(
         initial_z_axis_total_neurons=options.initial_z_axis_total_neurons,
         max_steps=options.max_steps,
         halting_config=halting,
+        halting_owner=options.halting_owner,
         stopping_config=options.stopping_config,
         entry_sampler_config=entry_sampler,
         growth_threshold=options.growth_threshold,

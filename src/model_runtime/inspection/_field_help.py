@@ -1,4 +1,38 @@
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    "CLUSTER_HALTING_OWNER": (
+        "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
+        "winner's predictor on the pooled mixture and retains image ACT state."
+    ),
+    "RECURRENT_HALTING_MODEL_OPTION": (
+        "Choose LINEAR, LINEAR_STACK or ADAPTIVE_LINEAR for the per-position ACT predictor."
+    ),
+    "CLUSTER_RESIDUAL_QUERY_MODEL_OPTION": (
+        "Generate each occupied branch's history query after restoring its positions. "
+        "Leave blank without a custom model to use a learned vector."
+    ),
+    **{
+        f"{prefix}_MODEL_CONFIG": (
+            "Supply a custom linear or layer stack query with matching input and output width. "
+            "Leave the projection selector and scoped stack settings blank."
+        )
+        for prefix in ("RESIDUAL_QUERY", "CLUSTER_RESIDUAL_QUERY")
+    },
+    **{
+        f"{prefix}_{name}": detail
+        for prefix in (
+            "RECURRENT_HALTING",
+            "CLUSTER_HALTING",
+            "RESIDUAL_QUERY",
+            "CLUSTER_RESIDUAL_QUERY",
+        )
+        for name, detail in {
+            "WEIGHT_MIXTURE_NUM_EXPERTS": "Number of learned matrices in this projection's matrix mixture.",
+            "ADAPTIVE_GENERATOR_STACK_NUM_LAYERS": "Depth of this projection's generator network. Independent of predictor or query depth.",
+            "GENERATOR_DEPTH": "Factor generation depth for compatible dynamic weights. For matrix mixtures set adaptive generator stack num layers.",
+            "WEIGHT_GENERATOR_STACK_NUM_LAYERS": "Override the shared generator depth for this role's dynamic weights.",
+            "BIAS_GENERATOR_STACK_NUM_LAYERS": "Override the shared generator depth for this role's dynamic bias.",
+        }.items()
+    },
     "RECURRENT_RESIDUAL_SHARE_MODEL_FLAG": (
         "Reuse one query generator and key RMSNorm across recurrent steps. "
         "Each step computes a fresh query from its restored output."
@@ -67,16 +101,16 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Choose weighted halting. Adaptive computation time uses one gate output and zero ponder cost."
     ),
     "CLUSTER_HALTING_MODEL_OPTION": (
-        "Use an ordinary linear projection or adaptive linear projection with separate input and output generators."
+        "Choose LINEAR or LINEAR_STACK, or ADAPTIVE_LINEAR for the legacy outer-product shortcut. On ViT, specify a weight option for an explicit adaptive family."
     ),
     "CLUSTER_HALTING_MODEL_CONFIG": (
         "Provide a custom linear, layer or layer stack template. Leave the projection selector empty to use this template."
     ),
     "CLUSTER_HALTING_MODEL_GENERATOR_WIDTH": (
-        "Positive hidden width for adaptive gate weight generators."
+        "Hidden width of the legacy outer-product shortcut generator."
     ),
     "CLUSTER_HALTING_MODEL_GENERATOR_DEPTH": (
-        "Positive number of layers in each adaptive gate weight generator."
+        "Layer count of the legacy outer-product shortcut generator."
     ),
     "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD": (
         "Requires a recurrent Nucleus without weighted halting. During evaluation, stop "

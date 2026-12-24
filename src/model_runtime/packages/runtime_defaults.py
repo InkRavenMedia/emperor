@@ -377,7 +377,10 @@ class RuntimeDefaultsSpec:
                     "cluster_stopping_",
                     "cluster_nucleus_acceleration_threshold",
                     "decoder_token_kl_threshold",
-                    "cluster_halting_model_",
+                    "cluster_halting_",
+                    "cluster_residual_query_",
+                    "recurrent_halting_",
+                    "residual_query_",
                 )
             )
             or normalized.endswith(("halting_option", "ponder_cost_weight"))
