@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import torch
@@ -53,6 +54,13 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             raise TypeError("ACT requires a layer stack gate.")
         self.halting_gate_model = gate
 
+    def score(self, hidden: Tensor) -> Tensor:
+        """Return one logit per already eligible position."""
+        return self.halting_gate_model.forward_hidden(hidden).squeeze(-1)
+
+    def _score_eligible(self, hidden: Tensor, eligible: Tensor) -> Tensor:
+        return self.score(hidden[eligible])
+
     def update_halting_state(
         self,
         previous_state: AdaptiveComputationTimeState | None,
@@ -61,8 +69,34 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         final_step: bool = False,
         valid: Tensor | None = None,
     ) -> tuple[AdaptiveComputationTimeState, Tensor]:
-        hidden = model_hidden_state
-        self.VALIDATOR.validate_hidden_tensor(hidden, self.input_dim)
+        return self.transition(
+            previous_state,
+            model_hidden_state,
+            input_dim=self.input_dim,
+            min_steps=self.min_steps,
+            threshold=self.threshold,
+            hidden_state_mode=self.hidden_state_mode,
+            score=self._score_eligible,
+            final_step=final_step,
+            valid=valid,
+        )
+
+    @classmethod
+    def transition(
+        cls,
+        previous_state: AdaptiveComputationTimeState | None,
+        hidden: Tensor,
+        *,
+        input_dim: int,
+        min_steps: int,
+        threshold: float,
+        hidden_state_mode: HaltingHiddenStateModeOptions | None,
+        score: Callable[[Tensor, Tensor], Tensor],
+        final_step: bool,
+        valid: Tensor | None,
+    ) -> tuple[AdaptiveComputationTimeState, Tensor]:
+        """Advance one aligned state, even when different gates score its rows."""
+        cls.VALIDATOR.validate_hidden_tensor(hidden, input_dim)
         if not hidden.is_floating_point() or type(final_step) is not bool:
             raise ValueError("Expected floating hidden states and a Boolean cap flag.")
         if valid is None:
@@ -79,7 +113,7 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             halted = ~valid
             prior = hidden
         else:
-            self.VALIDATOR.validate_tensor_shape(
+            cls.VALIDATOR.validate_tensor_shape(
                 hidden, previous_state.output_hidden.shape, "hidden"
             )
             assert previous_state.halt_mask is not None
@@ -93,25 +127,23 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         active = valid & ~halted
         if not hidden.masked_fill(~active.unsqueeze(-1), 0).isfinite().all():
             raise ValueError("Nonfinite active ACT state.")
-        eligible = active & (steps >= self.min_steps - 1)
+        eligible = active & (steps >= min_steps - 1)
         probability = torch.zeros_like(spent)
         if not final_step and eligible.any():
-            logits = self.halting_gate_model.forward_hidden(hidden[eligible]).squeeze(
-                -1
-            )
+            logits = score(hidden, eligible)
             if not logits.isfinite().all():
                 raise ValueError("Nonfinite ACT logit.")
             probability = probability.masked_scatter(
                 eligible, logits.to(spent.dtype).sigmoid()
             )
-        crossing = active & (final_step | (spent + probability >= self.threshold))
+        crossing = active & (final_step | (spent + probability >= threshold))
         mass = torch.where(crossing, 1 - spent, probability)
         accumulated = accumulated + mass.to(hidden.dtype).unsqueeze(
             -1
         ) * hidden.masked_fill(~active.unsqueeze(-1), 0)
         spent = spent + mass
         candidate = hidden
-        if self.hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:
+        if hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:
             candidate = torch.where(eligible.unsqueeze(-1), accumulated, hidden)
         output = torch.where(active.unsqueeze(-1), candidate, prior)
         state = AdaptiveComputationTimeState(
