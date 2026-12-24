@@ -29,6 +29,7 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
     supports_minimum_step_delay = True
     supports_forced_remainder = True
     requires_nonterminal_proposal = True
+    tracks_own_trajectory = True
 
     def __init__(
         self,

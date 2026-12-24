@@ -13,11 +13,13 @@ from emperor.halting import (
     AdaptiveComputationTime,
     AdaptiveComputationTimeConfig,
     HaltingHiddenStateModeOptions,
+    HaltingMonitorCallback,
     RavenConfig,
     ReferenceRun,
 )
 from emperor.neuron import (
     NeuronClusterConfig,
+    NeuronClusterMonitorCallback,
     NeuronClusterOptimizerSyncCallback,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
@@ -28,6 +30,7 @@ from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.sampler import CentroidRouterConfig
 from emperor.transformer import TransformerEncoderLayerState
 from unit.test_neuron import NeuronTestCase, ScriptedSampler
+from unit.test_neuron_cluster_monitor import FakeLightningModule
 from unit.test_transformer import encoder_stack
 
 
@@ -361,3 +364,56 @@ class TestWinnerLifecycle(NeuronTestCase):
                     )
                 )
                 callback.on_fit_end(trainer, cluster)
+
+    def test_route_monitor_distinguishes_gate_calls_and_exit_causes(self):
+        cfg = self.configuration(
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+            )
+        )
+        cluster = cfg.build().eval()
+        cluster.entry_sampler = ScriptedSampler([0, 1], [0.8, 0.2])
+        first = cluster.cluster["neuron_1_1_1"]
+        with torch.no_grad():
+            for parameter in first.route_halting_model.parameters():
+                parameter.zero_()
+        host = FakeLightningModule(cluster)
+        trainer = SimpleNamespace(global_step=0)
+        halting = HaltingMonitorCallback()
+        halting.setup(trainer, host, "fit")
+        self.addCleanup(halting.on_fit_end, trainer, host)
+        self.assertFalse(hasattr(first.route_halting_model, "_usage_tracker"))
+        monitor = NeuronClusterMonitorCallback(log_every_n_steps=1)
+        monitor.on_fit_start(trainer, host)
+        self.addCleanup(monitor.on_fit_end, trainer, host)
+        for target, escaped, threshold in (
+            ((1, 1, 1), False, False),
+            ((0, 1, 1), True, False),
+            ((1, 1, 1), False, True),
+        ):
+            if threshold:
+                with torch.no_grad():
+                    gate = first.route_halting_model.halting_gate_model
+                    gate.layers[0].model.bias_params.fill_(10.0)
+            first.terminal.sampler = ScriptedSampler(
+                [self.terminal_connection_index(first.terminal, target)], [1.0]
+            )
+            _, trace = cluster(
+                TransformerEncoderLayerState(hidden=torch.ones(2, 3, 4)),
+                return_trace=True,
+            )
+            self.assertTrue(trace.entry_gate_scored_mask.all())
+            trace.entry_gate_scored_mask.zero_()
+            host.global_step += 1
+            host.logged_scalars.clear()
+            monitor.on_train_batch_end(trainer, host, None, None, 0)
+            metrics = {k.split("/")[-1]: float(v) for k, v in host.logged_scalars}
+            self.assertEqual(metrics["gate_scored_count"], 2)
+            self.assertEqual(
+                metrics["contributing_score_count"], 0 if escaped or threshold else 2
+            )
+            self.assertEqual(metrics["threshold_halt_count"], 2 if threshold else 0)
+            self.assertEqual(
+                metrics["forced_halt_count"], 0 if escaped or threshold else 2
+            )
+            self.assertEqual(metrics["winner_escape_count"], 2 if escaped else 0)

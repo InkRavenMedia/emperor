@@ -325,6 +325,7 @@ class NeuronClusterMonitorCallback(Callback):
         self.__track_escape_fraction(context)
         self.__track_valid_fraction(context)
         self.__track_halted_fraction(context)
+        self.__track_winner_act(context)
         self.__track_active_neuron_count(context)
         self.__track_entry_routing_entropy(context)
         self.__track_marginal_entry_routing_entropy(context)
@@ -494,6 +495,14 @@ class NeuronClusterMonitorCallback(Callback):
             f"{context.module_name}/cluster/route/halted_fraction",
             context.route_metrics.halted_fraction,
         )
+
+    @staticmethod
+    def __track_winner_act(context: _NeuronTrackingContext) -> None:
+        if context.observation is None:
+            return
+        metrics = NeuronDiagnostics.calculate_winner_act(context.observation.trace)
+        for name, value in metrics.items():
+            context.pl_module.log(f"{context.module_name}/cluster/route/{name}", value)
 
     @staticmethod
     def __track_active_neuron_count(context: _NeuronTrackingContext) -> None:

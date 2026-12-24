@@ -87,6 +87,8 @@ class Neuron(Module):
         model = self._build_from_config(config, input_dim=width)
         if not isinstance(model, AdaptiveComputationTime):
             raise TypeError("A winning Neuron requires an ACT route predictor.")
+        # Only the cluster sees the entire trajectory across changes of winner.
+        model.tracks_own_trajectory = False
         self.route_halting_model = model
 
     def initialize_learning(

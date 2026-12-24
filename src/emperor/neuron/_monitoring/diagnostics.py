@@ -157,6 +157,40 @@ class NeuronDiagnostics:
             survival=torch.stack(survival_stages),
         )
 
+    @staticmethod
+    def calculate_winner_act(trace: "NeuronClusterTrace") -> dict[str, Tensor]:
+        scored = trace.entry_gate_scored_mask
+        if scored is None or not scored.numel():
+            return {}
+        threshold = trace.entry_threshold_halt_mask
+        forced = trace.entry_forced_halt_mask
+        assert threshold is not None and forced is not None
+        scores_per_image = scored.long()
+        escaped = trace.entry_escape_mask.gather(
+            1, trace.entry_chosen_branch_indices[:, None]
+        ).squeeze(1)
+        for step in trace.steps:
+            assert step.gate_scored_mask is not None
+            assert step.threshold_halt_mask is not None
+            assert step.forced_halt_mask is not None
+            scores_per_image = scores_per_image + step.gate_scored_mask
+            threshold = threshold | step.threshold_halt_mask
+            forced = forced | step.forced_halt_mask
+            escaped = escaped | step.escape_mask.gather(
+                1, step.chosen_branch_indices[:, None]
+            ).squeeze(1)
+
+        # A crossing takes the remainder. A later escape discards every
+        # score on that image, even scores from a different winning site.
+        contributing = (scores_per_image - threshold.long()).masked_fill(escaped, 0)
+        return {
+            "gate_scored_count": scores_per_image.sum().float(),
+            "contributing_score_count": contributing.sum().float(),
+            "threshold_halt_count": threshold.sum().float(),
+            "forced_halt_count": forced.sum().float(),
+            "winner_escape_count": escaped.sum().float(),
+        }
+
     @classmethod
     def calculate_entry_routing(
         cls,
