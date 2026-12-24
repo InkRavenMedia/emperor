@@ -117,7 +117,7 @@ from models._image_head_defaults import (
 )
 from models._image_patches import ImagePatchEmbedding
 from models._projection_model import ProjectionModelOptions  # noqa: F401
-from models.vit import _residual_query_defaults
+from models.vit import _residual_query_defaults, _role_models
 
 _general = Section(("Global",))
 INPUT_DIM: Annotated[int, _general] = 224 * 224 * 3
@@ -2916,3 +2916,4 @@ declare_cluster_defaults(globals(), adaptive_router=True)
 _recurrent_compression.declare_sequence_options(globals())
 
 _residual_query_defaults.declare_query_controls(globals())
+_role_models.declare_role_models(globals())

@@ -103,7 +103,7 @@ from models._image_head_defaults import (
     declare_vit_image_task_defaults,
 )
 from models._image_patches import ImagePatchEmbedding
-from models.vit import _residual_query_defaults
+from models.vit import _residual_query_defaults, _role_models
 
 _trainer = Section(("Trainer",))
 TRAINER_ACCELERATOR: Annotated[str, _trainer] = "cpu"
@@ -2753,6 +2753,7 @@ declare_cluster_defaults(globals(), adaptive_router=True)
 
 _recurrent_compression.declare_sequence_options(globals(), include_residual=True)
 _residual_query_defaults.declare_query_controls(globals())
+_role_models.declare_role_models(globals())
 
 _mixed_output = Section(("Output Head", "Mixed Image Classification"))
 OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12

@@ -806,6 +806,15 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                 "chain and, with smooth growth and no gradient suffix, selects the "
                 "nested handoff.",
             ),
+            (
+                "CLUSTER_HALTING_OWNER",
+                "Neuron Cluster",
+                "enum",
+                False,
+                "CLUSTER",
+                "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
+                "winner's predictor on the pooled mixture and retains image ACT state.",
+            ),
         )
 
         for key, section, kind, nullable, default, expected in cases:

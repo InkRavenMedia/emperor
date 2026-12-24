@@ -52,15 +52,21 @@ from emperor.layers import (
     AttentionResidualConfig,
     LastLayerBiasOptions,
     LayerNormPositionOptions,
+    LayerStackConfig,
     NormalizationOptions,
     ResidualConfig,
 )
+from emperor.linears import LinearLayerConfig
 from model_runtime.packages.configuration_metadata import Section
+from models._adaptive_config_types import adaptive_config_types
 from models._adaptive_parameters import BiasOption
 from models._projection_model import ProjectionModelOptions
 
 _query = Section(("Recurrent Attention Residual", "Query projection"))
 RESIDUAL_QUERY_MODEL_OPTION: Annotated[ProjectionModelOptions | None, _query] = None
+RESIDUAL_QUERY_MODEL_CONFIG: Annotated[
+    LayerStackConfig | LinearLayerConfig | None, _query
+] = None
 
 _query_generator = _query.child("Adaptive generator stack")
 RESIDUAL_QUERY_ADAPTIVE_GENERATOR_STACK_HIDDEN_DIM: Annotated[int, _query_generator] = (
@@ -98,6 +104,12 @@ RESIDUAL_QUERY_WEIGHT_OPTION: Annotated[
     type[DynamicWeightConfig] | None, _query_weights
 ] = MatrixWeightsMixtureConfig
 RESIDUAL_QUERY_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _query_weights] = 4
+RESIDUAL_QUERY_WEIGHT_GENERATOR_STACK_HIDDEN_DIM: Annotated[
+    int | None, _query_weights
+] = None
+RESIDUAL_QUERY_WEIGHT_GENERATOR_STACK_NUM_LAYERS: Annotated[
+    int | None, _query_weights
+] = None
 RESIDUAL_QUERY_GENERATOR_DEPTH: Annotated[int, _query_weights] = 3
 RESIDUAL_QUERY_WEIGHT_FACTOR_SOURCE: Annotated[
     LowRankFactorSourceOptions | None, _query_weights
@@ -125,6 +137,12 @@ _query_bias = _query.child("Adaptive bias")
 RESIDUAL_QUERY_BIAS_OPTION_FLAG: Annotated[bool, _query_bias] = False
 RESIDUAL_QUERY_BIAS_OPTION: Annotated[BiasOption | None, _query_bias] = None
 RESIDUAL_QUERY_BIAS_MIXTURE_NUM_EXPERTS: Annotated[int, _query_bias] = 4
+RESIDUAL_QUERY_BIAS_GENERATOR_STACK_HIDDEN_DIM: Annotated[int | None, _query_bias] = (
+    None
+)
+RESIDUAL_QUERY_BIAS_GENERATOR_STACK_NUM_LAYERS: Annotated[int | None, _query_bias] = (
+    None
+)
 RESIDUAL_QUERY_BIAS_DECAY_OPTION: Annotated[type[DecayConfig] | None, _query_bias] = (
     None
 )
@@ -241,6 +259,9 @@ def declare_recurrent_residual_defaults(
 
 
 def declare_query_controls(namespace: dict[str, Any]) -> None:
+    namespace.setdefault("_CONFIG_OBJECT_TYPES", {})["RESIDUAL_QUERY_MODEL_CONFIG"] = (
+        adaptive_config_types()
+    )
     namespace.setdefault("_CONFIG_ENUM_CHOICES", {})["RESIDUAL_QUERY_MODEL_OPTION"] = (
         ProjectionModelOptions.LINEAR,
         ProjectionModelOptions.LINEAR_STACK,
@@ -254,8 +275,14 @@ def declare_query_controls(namespace: dict[str, Any]) -> None:
     rules = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
     rules["RECURRENT_RESIDUAL_SHARE_MODEL_FLAG"] = generated
     rules["RESIDUAL_QUERY_MODEL_OPTION"] = generated
+    rules["RESIDUAL_QUERY_MODEL_CONFIG"] = {
+        **generated,
+        "RESIDUAL_QUERY_MODEL_OPTION": (None,),
+    }
     for key in namespace:
-        if key.startswith("RESIDUAL_QUERY_") and key != "RESIDUAL_QUERY_MODEL_OPTION":
+        if key.startswith("RESIDUAL_QUERY_") and not key.startswith(
+            ("RESIDUAL_QUERY_MODEL_", "RESIDUAL_QUERY_STACK_")
+        ):
             rules[key] = {
                 "RESIDUAL_QUERY_MODEL_OPTION": (ProjectionModelOptions.ADAPTIVE_LINEAR,)
             }

@@ -137,7 +137,7 @@ def bind_compression_options(config: ModuleType):
     return bind_runtime_options(config, _compression_updates)
 
 
-def _sequence_updates(
+def sequence_updates(
     values: dict[str, Any],
     source: ModuleType,
     base: SequenceRecurrentOptions | SequenceResidualOptions | None,
@@ -148,11 +148,11 @@ def _sequence_updates(
 
 
 def sequence_options_from_config(source: ModuleType) -> dict[str, Any]:
-    return _sequence_updates({}, source, None)
+    return sequence_updates({}, source, None)
 
 
 def bind_sequence_options(config: ModuleType):
-    return bind_runtime_options(config, _sequence_updates)
+    return bind_runtime_options(config, sequence_updates)
 
 
 def configure_sequence_stacks(

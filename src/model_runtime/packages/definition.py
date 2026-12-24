@@ -378,8 +378,10 @@ class ModelPackage:
                 (
                     "decoder_token_kl_threshold",
                     "cluster_nucleus_acceleration_threshold",
-                    "cluster_halting_option",
-                    "cluster_halting_model_",
+                    "cluster_halting_",
+                    "cluster_residual_query_",
+                    "recurrent_halting_",
+                    "residual_query_",
                     "cluster_stopping_",
                     "cluster_entry_top_k",
                     "cluster_entry_router_model_config",
