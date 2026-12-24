@@ -33,6 +33,11 @@ class NeuronSequenceRoutingOptions(Enum):
     LEARNED = "learned"
 
 
+class NeuronHaltingOwnerOptions(Enum):
+    CLUSTER = "cluster"
+    WINNING_NEURON = "winning_neuron"
+
+
 class TerminalRangeOptions(Enum):
     ONE = 1
     TWO = 2

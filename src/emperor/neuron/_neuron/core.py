@@ -23,6 +23,7 @@ from emperor.nn import Module
 if TYPE_CHECKING:
     from typing import Protocol
 
+    from emperor.halting import AdaptiveComputationTime, HaltingConfig
     from emperor.layers import LayerStack
     from emperor.linears import LinearAbstract
     from emperor.neuron._config import LocalSequenceLearningConfig, NucleusConfig
@@ -73,11 +74,20 @@ class Neuron(Module):
         self.VALIDATOR.validate(self.cfg)
         self.coordinate_embedding_flag: bool = bool(self.cfg.coordinate_embedding_flag)
         self.__initialize_components()
+        self.route_halting_model: AdaptiveComputationTime | None = None
         self.feedback: NeuronFeedback | None = None
         self.readiness: LinearAbstract | LayerStack | None = None
         self.updates: VisitOptimizer | None = None
         self.__initialize_counters()
         self.__register_coordinate_embedding()
+
+    def initialize_route_halting(self, config: HaltingConfig, width: int) -> None:
+        from emperor.halting import AdaptiveComputationTime
+
+        model = self._build_from_config(config, input_dim=width)
+        if not isinstance(model, AdaptiveComputationTime):
+            raise TypeError("A winning Neuron requires an ACT route predictor.")
+        self.route_halting_model = model
 
     def initialize_learning(
         self, config: LocalSequenceLearningConfig, width: int

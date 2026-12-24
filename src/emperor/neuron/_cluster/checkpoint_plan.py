@@ -8,6 +8,7 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.routing.state import IndexRows
+from emperor.neuron._options import NeuronHaltingOwnerOptions
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -151,15 +152,26 @@ class CheckpointPlanner:
         cluster_prefix: str,
     ) -> tuple[str, ...]:
         incoming_neuron_names: dict[str, None] = {}
+        route_predictors: set[str] = set()
         for state_key in state_dict:
             if not state_key.startswith(cluster_prefix):
                 continue
             neuron_name, _, field = state_key[len(cluster_prefix) :].partition(".")
+            if field.startswith("route_halting_model."):
+                route_predictors.add(neuron_name)
             if neuron_name.startswith("neuron") or field in (
                 "batch_counter",
                 "atrophy_counter",
             ):
                 incoming_neuron_names.setdefault(neuron_name, None)
+        # Reject incompatible ownership before rebuilding the live grid.
+        winner_owned = (
+            getattr(self.__owner, "halting_owner", None)
+            is NeuronHaltingOwnerOptions.WINNING_NEURON
+        )
+        expected = set(incoming_neuron_names) if winner_owned else set()
+        if route_predictors != expected:
+            raise RuntimeError("Checkpoint does not match the cluster halting owner.")
         return tuple(incoming_neuron_names)
 
     def __validate_topology(

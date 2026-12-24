@@ -207,4 +207,7 @@ class SequenceRouting:
             following,
             self.exit_coordinates,
             self.exit_rounds,
+            entry_gate_scored_mask=entry.gate_scored_mask,
+            entry_threshold_halt_mask=entry.threshold_halt_mask,
+            entry_forced_halt_mask=entry.forced_halt_mask,
         )
