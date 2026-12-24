@@ -6,8 +6,13 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from emperor.halting import AdaptiveComputationTimeConfig
 from emperor.layers import LayerState
-from emperor.neuron._cluster.routing.sequence_halting import SequenceHalting
+from emperor.neuron._cluster.routing.sequence_halting import (
+    SequenceHalting,
+    WinnerRouteACT,
+)
+from emperor.neuron._options import NeuronHaltingOwnerOptions
 from emperor.neuron._trace import NeuronClusterTraceStep
 
 if TYPE_CHECKING:
@@ -33,15 +38,24 @@ class LearnedSequence:
         state: TransformerEncoderLayerState,
         return_trace: bool,
     ) -> tuple[TransformerEncoderLayerState, list[NeuronClusterTraceStep]]:
-        tokens, probabilities, coordinates, loss = visits.enter(state)
+        owner = visits.owner
+        winner_config = None
+        if owner.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
+            assert isinstance(owner.halting_config, AdaptiveComputationTimeConfig)
+            winner_config = replace(owner.halting_config, input_dim=owner.input_dim)
+        tokens, probabilities, coordinates, loss = visits.enter(
+            state, skip_empty=winner_config is not None
+        )
         history = [tokens] if visits.history_enabled else []
         rows = torch.arange(tokens.hidden.size(0), device=tokens.hidden.device)
-        active = torch.ones_like(rows, dtype=torch.bool)
-        path = cls(tokens, tokens, active, torch.zeros_like(active))
+        entry_active = (
+            (~tokens.padding).any(dim=1)
+            if winner_config is not None
+            else torch.ones_like(rows, dtype=torch.bool)
+        )
+        path = cls(tokens, tokens, entry_active, torch.zeros_like(entry_active))
         halting = SequenceHalting(
-            visits.owner.halting_model,
-            visits.owner.cfg.stopping_config,
-            visits.owner.training,
+            owner.halting_model, owner.cfg.stopping_config, owner.training
         )
         steps: list[NeuronClusterTraceStep] = []
 
@@ -51,15 +65,24 @@ class LearnedSequence:
             path.raw = path.__mix_branches(branches, probabilities)
             loss = LayerState.sum_losses(loss, branches.loss)
             winner = probabilities.argmax(dim=1)
+            winning_valid = branches.valid[rows, winner]
+            winner_act = (
+                WinnerRouteACT(winner_config, branches, winner)
+                if winner_config is not None
+                else None
+            )
+            final_step = hop == owner.max_steps
             halted = path.__advance(
-                branches,
-                branches.valid[rows, winner],
-                halting,
-                hop == visits.owner.max_steps,
+                branches, winning_valid, halting, final_step, winner_act
             )
             if visits.history_enabled:
                 history.append(path.raw)
             if return_trace:
+                masks = (
+                    winner_act.trace_masks(halted, winning_valid)
+                    if winner_act is not None
+                    else {}
+                )
                 steps.append(
                     NeuronClusterTraceStep.capture(
                         probabilities,
@@ -69,9 +92,10 @@ class LearnedSequence:
                         winner,
                         halted,
                         path.active,
+                        **masks,
                     )
                 )
-            if hop == visits.owner.max_steps or not path.active.any():
+            if final_step or not path.active.any():
                 break
             hop += 1
             routes = visits.depart(
@@ -84,7 +108,9 @@ class LearnedSequence:
             path.active = routes.called_mask
 
         tokens, ponder = halting.finish(path.tokens, path.raw, path.escaped)
-        loss = visits.context.add_routing_loss(LayerState.sum_losses(loss, ponder))
+        loss = LayerState.sum_losses(loss, ponder)
+        if winner_config is None or entry_active.any():
+            loss = visits.context.add_routing_loss(loss)
         return replace(tokens.state(), loss=loss), steps
 
     def __advance(
@@ -93,10 +119,14 @@ class LearnedSequence:
         winning_valid: Tensor,
         halting: SequenceHalting,
         final_step: bool,
+        winner_act: WinnerRouteACT | None,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
         continuation = halting.update(
-            self.raw, branches.valid.any(dim=1), final_step=final_step
+            self.raw,
+            winning_valid if winner_act is not None else branches.valid.any(dim=1),
+            final_step=final_step,
+            winners=winner_act,
         )
         self.tokens = replace(
             self.raw,
@@ -105,6 +135,10 @@ class LearnedSequence:
             ),
         )
         halted = halting.halt_mask(self.tokens)
+        if winner_act is not None:
+            # ACT marks invalid positions finished internally. An empty winner
+            # or padding-only image must never be reported as a halt.
+            halted = halted & ~self.escaped & (~self.raw.padding).any(dim=1)
         self.active = self.active & winning_valid & ~halted
         return halted
 

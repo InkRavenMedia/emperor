@@ -23,7 +23,11 @@ from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._config import NeuronClusterConfig, TerminalConfig
 from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._neuron.core import Neuron
-from emperor.neuron._options import NeuronSequenceRoutingOptions, NeuronUpdateOptions
+from emperor.neuron._options import (
+    NeuronHaltingOwnerOptions,
+    NeuronSequenceRoutingOptions,
+    NeuronUpdateOptions,
+)
 from emperor.neuron._trace import NeuronClusterTrace
 from emperor.nn import Module
 from emperor.sampler import RoutingBatch, SamplerModel
@@ -88,7 +92,10 @@ class NeuronCluster(Module):
         self.mitosis_initialization_flag: bool = bool(
             self.cfg.mitosis_initialization_flag
         )
+        self.halting_owner = self.cfg.halting_owner or NeuronHaltingOwnerOptions.CLUSTER
         self.halting_config = self.cfg.halting_config
+        if self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
+            self.halting_config = copy.deepcopy(self.halting_config)
         terminal = self.neuron_config.terminal_config
         assert terminal is not None and terminal.input_dim is not None
         self.input_dim = terminal.input_dim
@@ -259,6 +266,11 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = cast(Neuron, neuron_config.build())
+        if self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
+            assert self.halting_config is not None
+            initialized_neuron.initialize_route_halting(
+                self.halting_config, self.input_dim
+            )
         if self.cfg.learning_config is not None:
             initialized_neuron.initialize_learning(
                 self.cfg.learning_config, self.input_dim
@@ -310,7 +322,10 @@ class NeuronCluster(Module):
         return self.entry_sampler_config.build_with_router_input_dim(self.input_dim)
 
     def __build_halting_model(self) -> HaltingBase[HaltingStateBase] | None:
-        if self.halting_config is None:
+        if (
+            self.halting_config is None
+            or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        ):
             return None
         dimensions = type(self.halting_config)(input_dim=self.input_dim)
         return cast(
@@ -364,6 +379,7 @@ class NeuronCluster(Module):
                 or self.beam_width != 1
                 or self.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
                 or self.halting_model is not None
+                or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
                 or self.cfg.stopping_config is not None
                 or (
                     self.cfg.learning_config is not None

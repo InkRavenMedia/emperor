@@ -13,6 +13,9 @@ class NeuronClusterTraceStep:
     halt_mask: Tensor
     active_mask: Tensor
     exit_branch_indices: Tensor | None = None
+    gate_scored_mask: Tensor | None = None
+    threshold_halt_mask: Tensor | None = None
+    forced_halt_mask: Tensor | None = None
 
     @classmethod
     def capture(
@@ -24,6 +27,10 @@ class NeuronClusterTraceStep:
         chosen_branch_indices: Tensor,
         halt_mask: Tensor,
         active_mask: Tensor,
+        *,
+        gate_scored_mask: Tensor | None = None,
+        threshold_halt_mask: Tensor | None = None,
+        forced_halt_mask: Tensor | None = None,
     ) -> "NeuronClusterTraceStep":
         return cls(
             probabilities.detach().clone(),
@@ -33,7 +40,14 @@ class NeuronClusterTraceStep:
             chosen_branch_indices.detach().clone(),
             halt_mask.detach().clone(),
             active_mask.detach().clone(),
+            gate_scored_mask=cls.__snapshot(gate_scored_mask),
+            threshold_halt_mask=cls.__snapshot(threshold_halt_mask),
+            forced_halt_mask=cls.__snapshot(forced_halt_mask),
         )
+
+    @staticmethod
+    def __snapshot(mask: Tensor | None) -> Tensor | None:
+        return mask.detach().clone() if mask is not None else None
 
 
 @dataclass
@@ -52,3 +66,6 @@ class NeuronClusterTrace:
     )
     exit_coordinates: Tensor | None = None
     exit_rounds: Tensor | None = None
+    entry_gate_scored_mask: Tensor | None = None
+    entry_threshold_halt_mask: Tensor | None = None
+    entry_forced_halt_mask: Tensor | None = None
