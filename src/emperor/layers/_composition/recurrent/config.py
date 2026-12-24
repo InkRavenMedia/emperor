@@ -62,12 +62,15 @@ class RecurrentCompositionConfig(ConfigBase):
     no_gradient_transition_count: int | None = optional_field(
         "Optional number of initial transition invocations executed without "
         "gradient tracking. Every subsequently executed transition uses gradients. "
+        "ACT can predict only when its first eligible answer precedes the final one. "
+        "The TRM and HRM defaults track only the final answer. "
         "With smooth iteration growth, explicit zero and an omitted gradient suffix "
         "select the single-chain full-gradient adjacent-depth handoff."
     )
     gradient_transition_count: int | None = optional_field(
-        "Number of final active recurrent transitions in each forward call that "
-        "track gradients. Earlier active transitions run under torch.no_grad(). "
+        "Exact suffix of active transitions reserved for gradient tracking on "
+        "valid inputs. Earlier transitions run under torch.no_grad(). "
+        "For ACT predictions, omit this suffix and set a no-gradient prefix. "
         "This controls gradient tracking, not loop growth. Set to None to use the "
         "variant default. Mutually exclusive with no_gradient_transition_count."
     )

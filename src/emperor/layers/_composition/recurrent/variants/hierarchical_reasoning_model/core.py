@@ -51,6 +51,11 @@ class HierarchicalReasoningModelRecurrent(RecurrentCompositionAbstract):
 
         self.step = self.__build_step()
         self.requires_sequence_input = self.step.requires_sequence_input
+        self.VALIDATOR.HALTING_VALIDATOR.warn_if_predictor_inactive(
+            self.step.pipeline.halting.model,
+            reachable_updates=self.recurrent_iteration_schedule.maximum_tracked_updates,
+            owner_name=type(self.cfg).__name__,
+        )
         self.low_cycles: int = self.step.low_cycles
         self.handoff = RecurrentDepthHandoff(
             self.step, self.recurrent_iteration_schedule
