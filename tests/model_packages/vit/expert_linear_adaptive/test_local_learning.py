@@ -641,6 +641,107 @@ def _gate_templates():
     )
 
 
+def test_serialized_act_gate_disables_only_the_scalar_projection_bias():
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveLinearLayerConfig,
+        AdaptiveParameterAugmentationConfig,
+        GeneratorDynamicBiasConfig,
+        MatrixWeightsMixtureConfig,
+    )
+    from emperor.halting import AdaptiveComputationTime
+    from emperor.layers import (
+        ActivationOptions,
+        LastLayerBiasOptions,
+        WeightedResidualConfig,
+    )
+    from emperor.linears import LinearLayerConfig
+    from models._projection_model import projection_stack_config
+
+    generator = projection_stack_config(
+        LinearLayerConfig(bias_flag=True), num_layers=5, hidden_dim=32
+    )
+    generator.layer_config.activation = ActivationOptions.GELU
+    generator.layer_config.residual_config = WeightedResidualConfig(
+        coefficient_activation=ActivationOptions.SIGMOID
+    )
+    projection = AdaptiveLinearLayerConfig(
+        bias_flag=True,
+        adaptive_augmentation_config=AdaptiveParameterAugmentationConfig(
+            weight_config=MatrixWeightsMixtureConfig(num_experts=12),
+            bias_config=GeneratorDynamicBiasConfig(),
+            model_config=generator,
+        ),
+    )
+    template = projection_stack_config(projection, num_layers=2, hidden_dim=32)
+    template.layer_config.activation = ActivationOptions.GELU
+    template.last_layer_bias_option = LastLayerBiasOptions.DISABLED
+    spec = PACKAGE.runtime_defaults_spec
+    serialized = spec.serialize_overrides({"recurrent_halting_model_config": template})
+    parsed = spec.parse_overrides(serialized)
+    assert spec.serialize_overrides(parsed) == serialized
+    settings = dict(
+        hidden_dim=32,
+        image_patch_size=8,
+        stack_num_layers=1,
+        recurrent_flag=True,
+        recurrent_stack_halting_flag=True,
+        recurrent_halting_option="AdaptiveComputationTimeConfig",
+        recurrent_halting_threshold=0.999,
+        recurrent_halting_hidden_state_mode="RAW",
+        recurrent_min_steps=2,
+        recurrent_ponder_cost_weight=0.0,
+        recurrent_no_gradient_transition_count=0,
+        recurrent_initial_iterations=2,
+        recurrent_max_steps=4,
+        recurrent_iteration_increment=1,
+        recurrent_forward_calls_before_iteration_increment=20_000,
+        recurrent_smooth_iteration_growth_flag=True,
+    )
+    torch.manual_seed(211)
+    config = PACKAGE.build_configuration(
+        experiment_task=TASK, config_overrides=spec.parse_overrides(settings) | parsed
+    )
+    task = PACKAGE.build_model(config).eval()
+    (act,) = (m for m in task.modules() if isinstance(m, AdaptiveComputationTime))
+    assert act.ponder_cost_weight == 0.0
+    first, final = act.halting_gate_model.layers
+    assert first.cfg.activation is ActivationOptions.GELU
+    assert final.cfg.activation is ActivationOptions.DISABLED
+    bias = first.model.adaptive_behaviour.bias_model
+    assert bias is not None and first.model.bias_params is not None
+    assert final.model.bias_params is None and final.model.bias_config is None
+    assert final.model.adaptive_behaviour.bias_model is None
+    assert spec.serialize_overrides(parsed) == serialized
+
+    schedule = task.network.encoder.transformer.recurrent_iteration_schedule
+    images = torch.randn(2, 3, 32, 32)
+    calls = []
+    with final.model.register_forward_hook(
+        lambda _, args, out: calls.append(out.size(-1))
+    ):
+        for progress, expected in [(19_999, 0), (24_999, 1), (44_999, 2)]:
+            schedule.forward_call_progress.fill_(progress)
+            calls.clear()
+            logits, _, _ = task(images)
+            assert calls == [1] * expected
+            assert schedule.forward_call_progress.item() == progress + 1
+    torch.nn.functional.cross_entropy(logits, torch.tensor([1, 2])).backward()
+    for layer, width in ((first, 32), (final, 1)):
+        bank = layer.model.adaptive_behaviour.weight_model
+        assert bank.parameter_bank.shape == (12, 32, width)
+        assert len(bank.model) == 5
+        assert all(block.model.bias_params is not None for block in bank.model)
+        assert bank.model[-1].cfg.residual_config is None
+        weights = [
+            block.pipeline.residual.connection.raw_weight for block in bank.model[:4]
+        ]
+        for parameter in [bank.parameter_bank, *weights]:
+            assert parameter.grad.isfinite().all() and parameter.grad.abs().sum() > 0
+    gradients = [p.grad for p in bias.parameters() if p.grad is not None]
+    assert all(grad.isfinite().all() for grad in gradients)
+    assert any(grad.abs().sum() > 0 for grad in gradients)
+
+
 @pytest.mark.parametrize("inner_index,outer_index", [(0, 1), (1, 2), (2, 0), (2, 2)])
 def test_act_and_readiness_select_independent_models(inner_index, outer_index):
     from dataclasses import replace
