@@ -9,15 +9,8 @@ from emperor.attention import (
     SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
-    AxisMaskConfig,
-    BankExpansionFactorOptions,
-    DecayConfig,
-    DynamicDiagonalConfig,
     DynamicWeightConfig,
     GroupingConfig,
-    MaskDimensionOptions,
-    WeightNormalizationOptions,
-    WeightNormalizationPositionOptions,
 )
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.experts import (
@@ -50,7 +43,6 @@ from emperor.neuron import NeuronSequenceRoutingOptions
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
-from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 from models._projection_model import ProjectionModelOptions
 from models._recurrent_compression import SequenceRecurrentOptions
@@ -59,10 +51,20 @@ from models._stack_options import (
     resolve_expert_controller,
     resolve_expert_options,
 )
-from models.vit.expert_linear_adaptive import _generation
-from models.vit.expert_linear_adaptive._generation import (
-    BiasGenerationOptions,
-    WeightGenerationOptions,
+from models.vit._adaptive_options import (
+    AdaptiveGeneratorStackOptions as AdaptiveGeneratorStackOptions,
+)
+from models.vit._adaptive_options import (
+    HiddenAdaptiveBiasOptions as HiddenAdaptiveBiasOptions,
+)
+from models.vit._adaptive_options import (
+    HiddenAdaptiveDiagonalOptions as HiddenAdaptiveDiagonalOptions,
+)
+from models.vit._adaptive_options import (
+    HiddenAdaptiveMaskOptions as HiddenAdaptiveMaskOptions,
+)
+from models.vit._adaptive_options import (
+    HiddenAdaptiveWeightOptions as HiddenAdaptiveWeightOptions,
 )
 from models.vit.expert_linear_adaptive._residual import (
     ResidualStackOptions,
@@ -618,121 +620,6 @@ class ExpertsAdaptiveGeneratorStackOptions:
         validation = _attention_settings.strict_float_validation(__package__)
         validation.positive_integer("hidden_dim", self.hidden_dim)
         validation.stack(self)
-
-
-@dataclass(frozen=True)
-class AdaptiveGeneratorStackOptions:
-    hidden_dim: int
-    layer_norm_position: LayerNormPositionOptions
-    normalization: NormalizationOptions = field(
-        default=NormalizationOptions.RMS_NORM, kw_only=True
-    )
-    num_layers: int
-    activation: ActivationOptions
-    residual_connection_option: type[ResidualConfig] | None
-    residual_model_flag: bool = field(default=False, kw_only=True)
-    residual_block_size: int | None = field(default=None, kw_only=True)
-    residual_rms_norm_epsilon: float | None = field(default=None, kw_only=True)
-    residual_stack_options: ResidualStackOptions | None = field(
-        default=None, kw_only=True
-    )
-    dropout_probability: float
-    last_layer_bias_option: LastLayerBiasOptions
-    apply_output_postprocessing_flag: bool
-    bias_flag: bool
-
-    def __post_init__(self) -> None:
-        validation = _attention_settings.strict_float_validation(__package__)
-        validation.positive_integer("hidden_dim", self.hidden_dim)
-        validation.stack(self)
-
-
-@dataclass(frozen=True)
-class HiddenAdaptiveWeightOptions:
-    generation: WeightGenerationOptions = field(
-        default_factory=WeightGenerationOptions, kw_only=True
-    )
-    generator_depth: int
-    option_flag: bool
-    option: type[DynamicWeightConfig] | None
-    normalization_option: WeightNormalizationOptions | None
-    normalization_position_option: WeightNormalizationPositionOptions
-    decay_option: type[DecayConfig] | None
-    decay_rate: float
-    decay_warmup_batches: int
-    bank_expansion_factor: BankExpansionFactorOptions
-    generator_stack_source: _generation.AdaptiveGeneratorStackSource
-    normalization_learnable_scale_flag: bool = False
-    share_generator_flag: bool = False
-
-    def __post_init__(self) -> None:
-        validation = _attention_settings.strict_float_validation(__package__)
-        if self.option_flag and self.option is None:
-            raise ValueError(
-                "weight_option must be set when weight_option_flag is True"
-            )
-        validation.positive_integer("generator_depth", self.generator_depth)
-        validation.nonnegative_float("decay_rate", self.decay_rate)
-        validation.nonnegative_integer(
-            "decay_warmup_batches", self.decay_warmup_batches
-        )
-
-
-@dataclass(frozen=True)
-class HiddenAdaptiveBiasOptions:
-    generation: BiasGenerationOptions = field(
-        default_factory=BiasGenerationOptions, kw_only=True
-    )
-    option_flag: bool
-    option: BiasOption | None
-    decay_option: type[DecayConfig] | None
-    decay_rate: float
-    decay_warmup_batches: int
-    bank_expansion_factor: BankExpansionFactorOptions
-    generator_stack_source: _generation.AdaptiveGeneratorStackSource
-
-    def __post_init__(self) -> None:
-        validation = _attention_settings.strict_float_validation(__package__)
-        if self.option_flag and self.option is None:
-            raise ValueError("bias_option must be set when bias_option_flag is True")
-        validation.nonnegative_float("decay_rate", self.decay_rate)
-        validation.nonnegative_integer(
-            "decay_warmup_batches", self.decay_warmup_batches
-        )
-
-
-@dataclass(frozen=True)
-class HiddenAdaptiveDiagonalOptions:
-    option_flag: bool
-    option: type[DynamicDiagonalConfig] | None
-    generator_stack_source: _generation.AdaptiveGeneratorStackSource
-    output_activation: ActivationOptions = ActivationOptions.DISABLED
-
-    def __post_init__(self) -> None:
-        if self.option_flag and self.option is None:
-            raise ValueError(
-                "diagonal_option must be set when diagonal_option_flag is True"
-            )
-
-
-@dataclass(frozen=True)
-class HiddenAdaptiveMaskOptions:
-    option_flag: bool
-    row_mask_option: type[AxisMaskConfig] | None
-    mask_dimension_option: MaskDimensionOptions
-    mask_threshold: float
-    mask_surrogate_scale: float
-    mask_floor: float
-    mask_transition_width: float
-    generator_stack_source: _generation.AdaptiveGeneratorStackSource
-
-    def __post_init__(self) -> None:
-        validation = _attention_settings.strict_float_validation(__package__)
-        if self.option_flag and self.row_mask_option is None:
-            raise ValueError(
-                "row_mask_option must be set when mask_option_flag is True"
-            )
-        _attention_settings.validate_mask(validation, self)
 
 
 @dataclass(frozen=True, slots=True)

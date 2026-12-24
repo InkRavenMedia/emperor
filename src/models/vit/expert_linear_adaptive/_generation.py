@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -10,63 +10,24 @@ from emperor.augmentations.adaptive_parameters import (
     LowRankFactorSourceOptions,
 )
 from emperor.layers import (
-    ActivationOptions,
-    LastLayerBiasOptions,
-    LayerNormPositionOptions,
     LayerStackConfig,
-    NormalizationOptions,
-    ResidualConfig,
 )
-from models import _attention_settings
 from models._adaptive_generation_options import GenerationSettingsReader
 from models._adaptive_generation_options import generation_keys as generation_keys
 from models._adaptive_generator_stack import (
     build_mixture_generation,
     build_weight_generation,
 )
+from models.vit._adaptive_options import (
+    AdaptiveGeneratorStackSource,
+    BiasGenerationOptions,
+    WeightGenerationOptions,
+)
 
 if TYPE_CHECKING:
     from models.vit.expert_linear_adaptive._adaptive_generator_stack_config_factory import (
         AdaptiveGeneratorStackConfigFactory,
     )
-
-
-@dataclass(frozen=True)
-class AdaptiveGeneratorStackSource:
-    independent_flag: bool
-    hidden_dim: int | None
-    layer_norm_position: LayerNormPositionOptions | None
-    normalization: NormalizationOptions | None = field(default=None, kw_only=True)
-    num_layers: int | None
-    activation: ActivationOptions | None
-    residual_connection_option: type[ResidualConfig] | None
-    residual_model_flag: bool = field(default=False, kw_only=True)
-    residual_block_size: int | None = field(default=None, kw_only=True)
-    residual_rms_norm_epsilon: float | None = field(default=None, kw_only=True)
-    dropout_probability: float | None
-    last_layer_bias_option: LastLayerBiasOptions | None
-    apply_output_postprocessing_flag: bool | None
-    bias_flag: bool | None
-
-    def __post_init__(self) -> None:
-        validation = _attention_settings.strict_float_validation(__package__)
-        _attention_settings.validate_stack_source(validation, self)
-
-
-@dataclass(frozen=True)
-class WeightGenerationOptions:
-    factor_source: LowRankFactorSourceOptions | None = None
-    mixture_num_experts: int | None = None
-    input_factor_generator_stack: AdaptiveGeneratorStackSource | None = None
-    output_factor_generator_stack: AdaptiveGeneratorStackSource | None = None
-    coefficient_generator_stack: AdaptiveGeneratorStackSource | None = None
-    mixture_router_generator_stack: AdaptiveGeneratorStackSource | None = None
-
-
-@dataclass(frozen=True)
-class BiasGenerationOptions:
-    mixture_num_experts: int | None = None
-    mixture_router_generator_stack: AdaptiveGeneratorStackSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
