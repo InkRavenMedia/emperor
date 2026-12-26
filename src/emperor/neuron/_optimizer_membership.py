@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict, cast
 
 from torch import nn
@@ -21,7 +22,10 @@ class _ParameterGroup(TypedDict):
 
 
 _ParameterLocations: TypeAlias = dict[int, list[tuple[Optimizer, _ParameterGroup]]]
-_ClusterSignature: TypeAlias = tuple[tuple[str, int, bool], ...]
+_GroupOwners: TypeAlias = dict[tuple[int, int], tuple[Optimizer, _ParameterGroup]]
+_PathOwners: TypeAlias = dict[str, tuple[int, _GroupOwners]]
+_ParameterSignature: TypeAlias = tuple[str, int, bool]
+_ClusterSignature: TypeAlias = tuple[_ParameterSignature, ...]
 
 
 @dataclass(frozen=True)
@@ -31,46 +35,58 @@ class OptimizerMembership:
     signatures: dict[int, _ClusterSignature]
     names_by_id: dict[int, str]
     ids_by_name: dict[str, int]
+    external_alias_ids: set[int]
     post_wrap_parameter_ids: set[int]
 
     @classmethod
     def empty(cls) -> OptimizerMembership:
-        return cls({}, {}, {}, {}, {}, set())
+        return cls({}, {}, {}, {}, {}, set(), set())
+
+    @classmethod
+    def cluster_signature(cls, cluster: NeuronCluster) -> _ClusterSignature:
+        return tuple(cls.__parameter_signatures(cluster))
 
     @staticmethod
-    def cluster_signature(cluster: NeuronCluster) -> _ClusterSignature:
-        return tuple(
-            (name, id(parameter), parameter.requires_grad)
-            for name, parameter in cluster.named_parameters(remove_duplicate=False)
-        )
+    def __parameter_signatures(cluster: NeuronCluster) -> Iterator[_ParameterSignature]:
+        for name, parameter in cluster.named_parameters(remove_duplicate=False):
+            yield name, id(parameter), parameter.requires_grad
 
     def has_changed(self, clusters: Sequence[NeuronCluster]) -> bool:
-        return any(
-            self.neuron_names.get(id(cluster)) != set(cluster.cluster.keys())
-            or self.signatures.get(id(cluster)) != self.cluster_signature(cluster)
-            for cluster in clusters
-        )
+        for cluster in clusters:
+            if self.neuron_names.get(id(cluster)) != set(cluster.cluster.keys()):
+                return True
+            previous = self.signatures.get(id(cluster))
+            if previous is None:
+                return True
+            current = self.__parameter_signatures(cluster)
+            if any(old != new for old, new in zip_longest(previous, current)):
+                return True
+        return False
 
 
 @dataclass(frozen=True)
 class MembershipSnapshot:
     previous: OptimizerMembership
+    previous_clusters: list[NeuronCluster]
     removed_ids: tuple[tuple[NeuronCluster, set[int]], ...]
 
     @classmethod
     def capture(
-        cls, previous: OptimizerMembership, clusters: Sequence[NeuronCluster]
+        cls,
+        previous: OptimizerMembership,
+        previous_clusters: list[NeuronCluster],
+        live_clusters: Sequence[NeuronCluster],
     ) -> MembershipSnapshot:
         removed = tuple(
             (cluster, set(cluster.checkpoint_removed_parameter_ids))
-            for cluster in clusters
+            for cluster in live_clusters
         )
-        return cls(previous, removed)
+        return cls(previous, previous_clusters, removed)
 
-    def restore(self) -> OptimizerMembership:
+    def restore(self) -> tuple[OptimizerMembership, list[NeuronCluster]]:
         for cluster, removed in self.removed_ids:
             cluster.checkpoint_removed_parameter_ids.update(removed)
-        return self.previous
+        return self.previous, self.previous_clusters
 
 
 @dataclass(frozen=True)
@@ -113,6 +129,7 @@ class OptimizerMembershipChange:
         registered_ids: set[int] | None,
     ) -> None:
         self.previous = previous
+        self.module = module
         self.clusters = clusters
         self.optimizers = optimizers
         self.registered_ids = registered_ids
@@ -138,28 +155,41 @@ class OptimizerMembershipChange:
         self.live_ids = {
             parameter_id for ids in self.parameter_ids.values() for parameter_id in ids
         }
+        self.previous_ids = {
+            parameter_id
+            for ids in previous.parameter_ids.values()
+            for parameter_id in ids
+        }
         self.replacements = self.__same_name_replacements()
+        self.external_alias_ids, self.stale_ids = self.__classify_departures()
+
+    def __classify_departures(self) -> tuple[set[int], set[int]]:
+        # A site can disappear while another module still uses its weight.
+        # Remember that ownership even for weights already wrapped by DDP.
+        departed = self.previous_ids.union(self.previous.external_alias_ids)
+        for cluster in self.clusters:
+            departed.update(cluster.checkpoint_removed_parameter_ids)
+        departed.difference_update(self.live_ids)
+        external = {key for key in departed if key in self.names_by_id}
+        return external, departed - external
 
     def plan_group_changes(self) -> list[OptimizerGroupChange]:
-        removed_ids: set[int] = set()
-        topology_pruned = False
-        for cluster in self.clusters:
-            key = id(cluster)
-            removed_ids.update(
-                self.previous.parameter_ids.get(key, set()) - self.parameter_ids[key]
-            )
-            removed_ids.update(cluster.checkpoint_removed_parameter_ids)
-            if self.previous.neuron_names.get(key, set()) - self.neuron_names[key]:
-                topology_pruned = True
-        if not (removed_ids or topology_pruned or self.replacements):
+        topology_pruned = any(
+            self.previous.neuron_names.get(key, set()) - names
+            for key, names in self.neuron_names.items()
+        )
+        if not (
+            self.stale_ids
+            or topology_pruned
+            or self.replacements
+            or self.__canonical_names_changed()
+        ):
             return []
 
-        stale_ids = removed_ids.difference(self.names_by_id)
         changes: list[OptimizerGroupChange] = []
         for optimizer in self.optimizers:
             groups = tuple(
-                self.__retain_group(group, stale_ids)
-                for group in self.__groups(optimizer)
+                self.__retain_group(group) for group in self.__groups(optimizer)
             )
             removed_indices = tuple(
                 index
@@ -167,38 +197,50 @@ class OptimizerMembershipChange:
                 if retained.group["params"] and not retained.parameters
             )
             changes.append(
-                OptimizerGroupChange(optimizer, groups, stale_ids, removed_indices)
+                OptimizerGroupChange(optimizer, groups, self.stale_ids, removed_indices)
             )
         return changes
 
+    def __canonical_names_changed(self) -> bool:
+        # A new first alias can rename any parameter in a mixed group.
+        return any(
+            self.names_by_id.get(parameter_id, previous_name) != previous_name
+            for parameter_id, previous_name in self.previous.names_by_id.items()
+        )
+
     def assign_new_parameters(self) -> OptimizerMembership:
         locations = self.__parameter_locations()
-        for cluster in self.clusters:
-            self.__add_cluster_parameters(cluster, locations)
-        self.__warn_about_unoptimized_parameters(locations)
+        pending = self.live_ids.difference(locations, self.private_ids)
+        signatures = {
+            id(cluster): OptimizerMembership.cluster_signature(cluster)
+            for cluster in self.clusters
+        }
+        if pending:
+            self.__assign_by_role(locations, pending, signatures)
+            self.__warn_about_unoptimized_parameters(locations)
 
-        post_wrap_ids: set[int] = (
-            set()
-            if self.registered_ids is None
-            else self.live_ids - self.registered_ids
-        )
         membership = OptimizerMembership(
             neuron_names=self.neuron_names,
             parameter_ids=self.parameter_ids,
-            signatures={
-                id(cluster): OptimizerMembership.cluster_signature(cluster)
-                for cluster in self.clusters
-            },
+            signatures=signatures,
             names_by_id=self.names_by_id,
             ids_by_name={
                 name: id(parameter)
                 for name, parameter in self.parameters_by_name.items()
             },
-            post_wrap_parameter_ids=post_wrap_ids,
+            external_alias_ids=self.external_alias_ids,
+            post_wrap_parameter_ids=self.__post_wrap_parameter_ids(),
         )
         for cluster in self.clusters:
             cluster.checkpoint_removed_parameter_ids.clear()
         return membership
+
+    def __post_wrap_parameter_ids(self) -> set[int]:
+        if self.registered_ids is None:
+            return set()
+        managed = self.live_ids.union(self.external_alias_ids)
+        managed.difference_update(self.registered_ids)
+        return managed
 
     @staticmethod
     def __groups(optimizer: Optimizer) -> list[_ParameterGroup]:
@@ -214,11 +256,6 @@ class OptimizerMembershipChange:
 
     def __same_name_replacements(self) -> dict[int, list[nn.Parameter]]:
         locations = self.__parameter_locations()
-        previous_ids = {
-            parameter_id
-            for ids in self.previous.parameter_ids.values()
-            for parameter_id in ids
-        }
         candidates: dict[int, set[int]] = {}
         live_parameters = {
             id(parameter): parameter for parameter in self.parameters_by_name.values()
@@ -227,7 +264,7 @@ class OptimizerMembershipChange:
             old_id = self.previous.ids_by_name.get(name)
             if (
                 old_id is None
-                or old_id not in previous_ids
+                or old_id not in self.previous_ids
                 or id(parameter) in self.private_ids
             ):
                 continue
@@ -265,9 +302,7 @@ class OptimizerMembershipChange:
                 replacements.setdefault(owner, []).append(parameter)
         return replacements
 
-    def __retain_group(
-        self, group: _ParameterGroup, stale_ids: set[int]
-    ) -> _RetainedGroup:
+    def __retain_group(self, group: _ParameterGroup) -> _RetainedGroup:
         labels = group.get("param_names")
         parameters = group["params"]
         if labels is not None and (
@@ -285,12 +320,21 @@ class OptimizerMembershipChange:
             == label
             for parameter, label in zip(parameters, labels, strict=True)
         )
+        if not self.stale_ids and not self.replacements:
+            if not canonical or labels is None:
+                return _RetainedGroup(group, parameters, None)
+            names = [
+                self.names_by_id.get(id(parameter), label)
+                for parameter, label in zip(parameters, labels, strict=True)
+            ]
+            return _RetainedGroup(group, parameters, names if names != labels else None)
+
         retained: list[nn.Parameter] = []
         retained_names: list[str] | None = [] if labels is not None else None
         for index, parameter in enumerate(parameters):
             replacements = self.replacements.get(id(parameter))
             if replacements is None:
-                if id(parameter) in stale_ids:
+                if id(parameter) in self.stale_ids:
                     continue
                 replacements = [parameter]
             retained.extend(replacements)
@@ -308,34 +352,109 @@ class OptimizerMembershipChange:
             )
         return _RetainedGroup(group, retained, retained_names)
 
-    def __add_cluster_parameters(
-        self, cluster: NeuronCluster, locations: _ParameterLocations
+    def __assign_by_role(
+        self,
+        locations: _ParameterLocations,
+        pending: set[int],
+        signatures: dict[int, _ClusterSignature],
     ) -> None:
-        named_parameters = list(cluster.named_parameters(remove_duplicate=False))
-        cluster_order: dict[int, int] = {}
-        parameters_by_role: dict[str, list[nn.Parameter]] = {}
-        for index, (name, parameter) in enumerate(named_parameters):
-            cluster_order.setdefault(id(parameter), index)
-            role = self.__neuron_role(name)
-            if role is not None:
-                parameters_by_role.setdefault(role, []).append(parameter)
+        # Keep each registration separate until both existing and newly
+        # grown clusters have supplied their local evidence.
+        by_path: _PathOwners = {}
+        for prefix, signature in self.__cluster_paths(signatures, pending):
+            self.__plan_cluster_roles(prefix, signature, locations, pending, by_path)
 
-        for name, parameter in named_parameters:
-            if id(parameter) in locations or id(parameter) in self.private_ids:
-                continue
-            role = self.__neuron_role(name)
+        owners: dict[int, _GroupOwners] = {}
+        for parameter_id, groups in by_path.values():
+            if parameter_id in owners:
+                groups = owners[parameter_id] | groups
+            owners[parameter_id] = groups
+        self.__apply_role_owners(owners, locations)
+
+    def __cluster_paths(
+        self, signatures: dict[int, _ClusterSignature], pending: set[int]
+    ) -> Iterator[tuple[str, _ClusterSignature]]:
+        active = {
+            key: signature
+            for key, signature in signatures.items()
+            if not self.parameter_ids[key].isdisjoint(pending)
+        }
+        if len(active) == 1:
+            yield "", next(iter(active.values()))
+            return
+
+        # PyTorch visits containers before children on every registered path.
+        modules = cast(
+            "Iterator[tuple[str, nn.Module]]",
+            self.module.named_modules(remove_duplicate=False),
+        )
+        for path, module in modules:
+            if id(module) in active:
+                yield (f"{path}." if path else ""), active[id(module)]
+
+    @classmethod
+    def __plan_cluster_roles(
+        cls,
+        prefix: str,
+        signature: _ClusterSignature,
+        locations: _ParameterLocations,
+        pending: set[int],
+        by_path: _PathOwners,
+    ) -> None:
+        owners: dict[str, _GroupOwners] = {}
+        missing: dict[str, list[tuple[str, int]]] = {}
+        for name, parameter_id, _ in signature:
+            role = cls.__neuron_role(name)
             if role is None:
                 continue
-            owners = {
-                (id(optimizer), id(group)): (optimizer, group)
-                for exemplar in parameters_by_role[role]
-                for optimizer, group in locations.get(id(exemplar), [])
-            }
-            if len(owners) != 1:
+            if parameter_id in pending:
+                missing.setdefault(role, []).append((prefix + name, parameter_id))
+            for optimizer, group in locations.get(parameter_id, []):
+                owners.setdefault(role, {})[id(optimizer), id(group)] = optimizer, group
+
+        for role, registrations in missing.items():
+            if role in owners:
+                # A local sibling outranks the same coordinate in a parent.
+                for path, parameter_id in registrations:
+                    by_path[path] = parameter_id, owners[role]
                 continue
-            owner, group = next(iter(owners.values()))
-            self.__insert_in_cluster_order(group, parameter, cluster_order)
-            locations[id(parameter)] = [(owner, group)]
+
+            # This cluster can itself grow before its first optimizer hook.
+            # Seed new roles from its parent's matches without changing any
+            # explicit group that the parent assigned to a particular site.
+            inherited: _GroupOwners = {}
+            for path, _ in registrations:
+                if path in by_path:
+                    inherited.update(by_path[path][1])
+            if inherited:
+                for path, parameter_id in registrations:
+                    by_path.setdefault(path, (parameter_id, inherited))
+
+    def __apply_role_owners(
+        self, owners: dict[int, _GroupOwners], locations: _ParameterLocations
+    ) -> None:
+        # A tied child can appear earlier under another site. Use the same
+        # first registration that supplies the checkpoint's canonical name.
+        registration_order: dict[int, int] = {}
+        if len(self.parameters_by_name) > len(self.names_by_id):
+            registration_order = {
+                parameter_id: index
+                for index, parameter_id in enumerate(self.names_by_id)
+                if parameter_id in self.live_ids
+            }
+        for cluster_id, parameters in self.cluster_parameters.items():
+            if self.parameter_ids[cluster_id].isdisjoint(owners):
+                continue
+            order = {
+                id(parameter): registration_order.get(id(parameter), index)
+                for index, parameter in enumerate(parameters)
+            }
+            for parameter in parameters:
+                groups = owners.pop(id(parameter), None)
+                if groups and len(groups) == 1:
+                    owner, group = next(iter(groups.values()))
+                    self.__insert_in_cluster_order(group, parameter, order)
+                    locations[id(parameter)] = [(owner, group)]
 
     @staticmethod
     def __neuron_role(name: str) -> str | None:
@@ -396,17 +515,20 @@ class OptimizerMembershipChange:
     def __warn_about_unoptimized_parameters(
         self, locations: _ParameterLocations
     ) -> None:
+        reported: set[int] = set()
         for parameters in self.cluster_parameters.values():
-            missing_count = sum(
-                1
+            missing = {
+                id(parameter)
                 for parameter in parameters
                 if parameter.requires_grad
                 and id(parameter) not in locations
                 and id(parameter) not in self.private_ids
-            )
-            if missing_count:
+                and id(parameter) not in reported
+            }
+            if missing:
+                reported.update(missing)
                 warnings.warn(
-                    f"NeuronClusterOptimizerSyncCallback found {missing_count} "
+                    f"NeuronClusterOptimizerSyncCallback found {len(missing)} "
                     "trainable NeuronCluster parameters missing from every optimizer; "
                     "their existing same-role parameters do not identify one unique "
                     "optimizer parameter group, so these parameters will not be trained.",

@@ -310,7 +310,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 {id(owned_parameter), id(other_optimizer_parameter)},
             )
 
-        self.assertEqual(all_reduce.call_count, 3)
+        self.assertEqual(all_reduce.call_count, 2)
         torch.testing.assert_close(
             owned_parameter.grad,
             torch.full_like(owned_parameter, 0.5),
@@ -373,21 +373,18 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
         with patch("torch.distributed.all_reduce") as all_reduce:
             PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
-        self.assertEqual(all_reduce.call_count, 2)
+        all_reduce.assert_called_once()
         self.assertIsNone(parameter.grad)
 
     def test_remote_only_gradient_is_materialized_as_the_world_average(self) -> None:
         parameter = nn.Parameter(torch.tensor([2.0, -1.0], dtype=torch.float64))
 
-        collective_count = 0
-
         def remote_collective(tensor: torch.Tensor) -> None:
-            nonlocal collective_count
-            collective_count += 1
             if tensor.dtype == torch.int64:
-                tensor.fill_(0 if collective_count == 1 else 1)
+                self.assertEqual(tensor.tolist(), [[0, 0, 0]])
+                tensor[0, 1:] = 1
             else:
-                tensor.copy_(torch.tensor([6.0, -4.0], dtype=tensor.dtype) / 2)
+                tensor.copy_(torch.tensor([6.0, -4.0], dtype=tensor.dtype))
 
         with patch(
             "torch.distributed.all_reduce",
@@ -395,7 +392,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
         ) as all_reduce:
             PostWrapGradientReducer(world_size=2).average_gradient(parameter)
 
-        self.assertEqual(all_reduce.call_count, 3)
+        self.assertEqual(all_reduce.call_count, 2)
         torch.testing.assert_close(
             parameter.grad,
             torch.tensor([3.0, -2.0], dtype=torch.float64),
@@ -408,16 +405,13 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
         original_gradient = torch.tensor([2.0], dtype=torch.float64)
         parameter.grad = original_gradient
 
-        collective_count = 0
-
         def collective(tensor: torch.Tensor) -> None:
-            nonlocal collective_count
-            collective_count += 1
             if tensor.dtype == torch.int64:
-                tensor.fill_(0 if collective_count == 1 else 2)
+                self.assertEqual(tensor.tolist(), [[0, 1, 1]])
+                tensor.mul_(2)
             else:
-                # The peer also divides its local gradient (4) before summing.
-                tensor.add_(4.0 / 2)
+                # The two-rank path divides after summing the bounded values.
+                tensor.add_(4.0)
 
         with patch("torch.distributed.all_reduce", side_effect=collective):
             PostWrapGradientReducer(world_size=2).average_gradient(parameter)
@@ -480,8 +474,14 @@ def _distributed_grown_gradient_worker(
         if not torch.isfinite(parameter.grad).all():
             raise AssertionError("grown gradient is non-finite")
         optimizer.step()
-        gathered_parameters = [torch.zeros_like(parameter) for _ in range(2)]
-        torch.distributed.all_gather(gathered_parameters, parameter.detach())
+        updated = parameter.detach().clone()
+        # Release the DDP reducer and cyclic cluster references while both
+        # ranks still own the process group, as in the counter-history probes.
+        callback.on_fit_end(trainer, module)
+        del distributed_module, module, optimizer, trainer, parameter
+        gc.collect()
+        gathered_parameters = [torch.zeros_like(updated) for _ in range(world_size)]
+        torch.distributed.all_gather(gathered_parameters, updated)
         torch.testing.assert_close(gathered_parameters[0], gathered_parameters[1])
     finally:
         torch.distributed.destroy_process_group()
@@ -531,6 +531,10 @@ def _distributed_mid_accumulation_growth_worker(rank, world_size, init_file, con
         torch.testing.assert_close(
             optimizer.state[child]["momentum_buffer"], torch.full_like(child, 0.75)
         )
+        callback.on_fit_end(trainer, module)
+        del distributed, loss, optimizer, trainer, module, child
+        gc.collect()
+        torch.distributed.barrier()
     finally:
         torch.distributed.destroy_process_group()
 
@@ -637,11 +641,27 @@ def _distributed_amp_accumulation_worker(rank, world_size, init_file, config):
         values = [torch.zeros_like(parameter) for _ in range(world_size)]
         torch.distributed.all_gather(values, parameter.detach())
         torch.testing.assert_close(values[0], values[1])
+        callback.on_fit_end(trainer, module)
+        del distributed, loss, optimizer, trainer, module, parameter
+        gc.collect()
         scales = [None] * world_size
         torch.distributed.all_gather_object(scales, scaler.state_dict())
         assert scales[0] == scales[1]
     finally:
         torch.distributed.destroy_process_group()
+
+
+def _assert_same_parameters_on_all_ranks(
+    parameters: tuple[torch.Tensor, ...], world_size: int
+) -> None:
+    # Call after releasing DDP. Its reducer must be gone before the last
+    # collective completes and a peer can destroy the process group.
+    gc.collect()
+    for parameter in parameters:
+        gathered = [torch.zeros_like(parameter) for _ in range(world_size)]
+        torch.distributed.all_gather(gathered, parameter)
+        for other in gathered[1:]:
+            torch.testing.assert_close(other, gathered[0], rtol=0.0, atol=0.0)
 
 
 def _distributed_conditional_routing_worker(
@@ -707,21 +727,10 @@ def _distributed_conditional_routing_worker(
                         f"optimizer state was created for inactive parameter {name}"
                     )
 
-        for parameter in module.parameters():
-            gathered_parameters = [
-                torch.zeros_like(parameter) for _ in range(world_size)
-            ]
-            torch.distributed.all_gather(
-                gathered_parameters,
-                parameter.detach(),
-            )
-            for other_rank_parameter in gathered_parameters[1:]:
-                torch.testing.assert_close(
-                    other_rank_parameter,
-                    gathered_parameters[0],
-                    rtol=0.0,
-                    atol=0.0,
-                )
+        updated = tuple(value.detach() for value in module.parameters())
+        del distributed_module, loss, optimizer, module, globally_inactive_parameters
+        del parameter
+        _assert_same_parameters_on_all_ranks(updated, world_size)
     finally:
         torch.distributed.destroy_process_group()
 
@@ -790,6 +799,22 @@ def _distributed_pruning_optimizer_worker(
             optimizer.step()
             callback.on_train_batch_end(trainer, module, None, None, 0)
 
+        # A site born after wrapping can also lend a weight to another
+        # component. Pruning the site must not end cross-rank averaging.
+        cluster.cluster[pruned_name] = cluster.initialize_neuron(2, 1, 1)
+        shared = cluster.cluster[pruned_name].nucleus.model.weight
+        module.register_parameter("shared", shared)
+        callback.on_train_batch_start(trainer, module, None, 1)
+        optimizer.zero_grad(set_to_none=True)
+        loss = distributed_module(input_tensor) + module.shared.sum() * (1 + 2 * rank)
+        assert pruned_name not in cluster.cluster
+        callback.on_before_backward(trainer, module, loss)
+        loss.backward()
+        callback.on_after_backward(trainer, module)
+        torch.testing.assert_close(shared.grad, torch.full_like(shared, 2.0))
+        optimizer.step()
+        del loss, shared
+
         gathered_topologies = [None] * world_size
         torch.distributed.all_gather_object(
             gathered_topologies,
@@ -799,21 +824,10 @@ def _distributed_pruning_optimizer_worker(
             raise AssertionError(
                 f"pruned topologies differ across ranks: {gathered_topologies}"
             )
-        for parameter in module.parameters():
-            gathered_parameters = [
-                torch.zeros_like(parameter) for _ in range(world_size)
-            ]
-            torch.distributed.all_gather(
-                gathered_parameters,
-                parameter.detach(),
-            )
-            for other_rank_parameter in gathered_parameters[1:]:
-                torch.testing.assert_close(
-                    other_rank_parameter,
-                    gathered_parameters[0],
-                    rtol=0.0,
-                    atol=0.0,
-                )
+        updated = tuple(value.detach() for value in module.parameters())
+        callback.on_fit_end(trainer, module)
+        del distributed_module, optimizer, trainer, cluster, module, pruned_parameters
+        _assert_same_parameters_on_all_ranks(updated, world_size)
     finally:
         torch.distributed.destroy_process_group()
 

@@ -45,6 +45,25 @@ class _SavedGroup:
             raise RuntimeError("Invalid named Neuron optimizer param_names metadata.")
         return cls(payload, names, parameter_ids, parameter_names)
 
+    def refresh_canonical_labels(
+        self, live_group: StateRecord, previous_names: dict[int, str]
+    ) -> None:
+        labels = self.parameter_names
+        if (
+            labels is None
+            or labels == self.names
+            or labels != live_group.get("param_names")
+        ):
+            return
+        # A containing module can gain or lose an alias between synchronization
+        # and save. Preserve custom labels and the live optimizer's shared list.
+        parameters = live_group["params"]
+        if OptimizerStateSchema.is_list(parameters) and all(
+            previous_names.get(id(parameter)) == label
+            for parameter, label in zip(parameters, labels, strict=True)
+        ):
+            self.payload["param_names"] = self.names.copy()
+
     def put_in_live_order(self, live_names: list[str]) -> None:
         index_by_name = {name: index for index, name in enumerate(self.names)}
         saved_indices = [index_by_name[name] for name in live_names]
@@ -86,6 +105,7 @@ class NeuronOptimizerNamedLayout:
         module: nn.Module,
         optimizers: Sequence[Optimizer],
         saved_optimizer_states: Sequence[StateRecord],
+        previous_names: dict[int, str] | None = None,
     ) -> StateRecord:
         if len(optimizers) != len(saved_optimizer_states):
             raise RuntimeError(
@@ -95,19 +115,31 @@ class NeuronOptimizerNamedLayout:
         parameter_names = {
             id(parameter): name for name, parameter in module.named_parameters()
         }
-        layouts = [
-            cls.__capture_optimizer_layout(optimizer, saved, parameter_names)
+        groups_by_optimizer = [
+            cls.__capture_groups(optimizer, saved, parameter_names)
             for optimizer, saved in zip(optimizers, saved_optimizer_states, strict=True)
+        ]
+        # Validate all optimizers before updating any serialized group.
+        if previous_names:
+            for optimizer, groups in zip(optimizers, groups_by_optimizer, strict=True):
+                for live, saved in zip(optimizer.param_groups, groups, strict=True):
+                    saved.refresh_canonical_labels(live, previous_names)
+        layouts = [
+            {
+                "parameter_names": [group.names for group in groups],
+                "sync_policy": _ROLE_SYNC_POLICY,
+            }
+            for groups in groups_by_optimizer
         ]
         return {"version": _OPTIMIZER_LAYOUT_VERSION, "optimizers": layouts}
 
     @classmethod
-    def __capture_optimizer_layout(
+    def __capture_groups(
         cls,
         optimizer: Optimizer,
         saved_state: StateRecord,
         parameter_names_by_id: dict[int, str],
-    ) -> StateRecord:
+    ) -> list[_SavedGroup]:
         saved_groups = saved_state.get("param_groups")
         if not OptimizerStateSchema.is_record_list(saved_groups) or len(
             saved_groups
@@ -121,6 +153,7 @@ class NeuronOptimizerNamedLayout:
         )
         seen_names: set[str] = set()
         seen_ids: set[int] = set()
+        groups: list[_SavedGroup] = []
         for live_group, saved_group, names in zip(
             optimizer.param_groups, saved_groups, names_by_group, strict=True
         ):
@@ -148,8 +181,8 @@ class NeuronOptimizerNamedLayout:
                     "appears more than once in an optimizer."
                 )
             seen_names.update(names)
-            _SavedGroup.validate(saved_group, names, seen_ids)
-        return {"parameter_names": names_by_group, "sync_policy": _ROLE_SYNC_POLICY}
+            groups.append(_SavedGroup.validate(saved_group, names, seen_ids))
+        return groups
 
     @staticmethod
     def __live_group_names(
@@ -319,17 +352,18 @@ class NeuronOptimizerNamedLayout:
 
 @dataclass(frozen=True)
 class OptimizerCheckpoint:
-    optimizer_states: list[StateRecord]
+    optimizer_states: Sequence[StateRecord]
     scheduler_states: list[StateRecord]
     layout: StateRecord | None
 
     @classmethod
     def read(cls, checkpoint: StateRecord) -> OptimizerCheckpoint | None:
         optimizer_states = checkpoint.get("optimizer_states")
-        if not OptimizerStateSchema.is_list(optimizer_states):
+        # Preserve the admitted container's identity across repeated load hooks.
+        if not OptimizerStateSchema.is_optimizer_state_sequence(optimizer_states):
+            if isinstance(optimizer_states, (list, tuple)):
+                raise RuntimeError("Invalid Neuron optimizer checkpoint states.")
             return None
-        if not OptimizerStateSchema.is_record_list(optimizer_states):
-            raise RuntimeError("Invalid Neuron optimizer checkpoint states.")
         scheduler_states = checkpoint.get("lr_schedulers", [])
         if not OptimizerStateSchema.is_record_list(scheduler_states):
             raise RuntimeError("Invalid Neuron scheduler checkpoint states.")

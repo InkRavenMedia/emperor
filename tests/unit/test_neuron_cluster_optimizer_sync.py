@@ -1,14 +1,21 @@
 import copy
 import unittest
 import warnings
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
 import torch.nn as nn
+from lightning.pytorch.strategies import SingleDeviceStrategy
 from lightning.pytorch.trainer.states import TrainerFn
 
-from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
+from emperor.neuron import (
+    NeuronClusterConfig,
+    NeuronClusterOptimizerSyncCallback,
+    NeuronSequenceRoutingOptions,
+)
 from emperor.neuron._optimizer_layout import (
     OPTIMIZER_LAYOUT_CHECKPOINT_KEY,
     NeuronOptimizerNamedLayout,
@@ -18,7 +25,9 @@ from emperor.neuron._optimizer_scheduler import (
     NeuronSchedulerMutationTransaction,
     SchedulerGroupLoadBinding,
 )
+from emperor.transformer import TransformerEncoderLayerState
 from unit.test_neuron import NeuronTestCase
+from unit.test_transformer import encoder_stack
 
 
 class FakeLightningModule(nn.Module):
@@ -198,6 +207,335 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
                 strict=True,
             ):
                 self.assertIs(value, original_item)
+
+    def nested_growth_config(self):
+        inner = NeuronClusterConfig(
+            x_axis_total_neurons=3,
+            initial_x_axis_total_neurons=1,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=1,
+            max_total_growths=1,
+            escape_driven_growth_flag=True,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+            ),
+        )
+        outer = replace(
+            inner,
+            x_axis_total_neurons=2,
+            neuron_config=self.full_sampler_neuron_config(model_config=inner),
+        )
+        for config in (inner, outer):
+            config.neuron_config.terminal_config.sampler_config.top_k = 1
+        return outer
+
+    @torch.no_grad()
+    def route_to_column(self, neuron, column):
+        terminal = neuron.terminal
+        projection = terminal.sampler.router.model.layers[0].model
+        projection.weight_params.zero_()
+        projection.bias_params.zero_()
+        index = self.terminal_connection_index(terminal, (column, 1, 1))
+        projection.bias_params[index] = 5
+
+    def test_nested_growth_preserves_membership_and_named_adam_state(self):
+        torch.manual_seed(520)
+        config = self.nested_growth_config()
+        cluster = config.build()
+        first = cluster.cluster["neuron_1_1_1"]
+        self.route_to_column(first, 2)
+        self.route_to_column(first.nucleus.model.cluster["neuron_2_1_1"], 1)
+        optimizer = torch.optim.Adam(cluster.named_parameters())
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, cluster)
+
+        # The new inner site has no counterpart at the other outer site.
+        inputs = torch.randn(1, 3, self.input_dim)
+        result = cluster(TransformerEncoderLayerState(inputs))
+        callback.on_before_backward(trainer, cluster, result.loss)
+        second = cluster.cluster["neuron_2_1_1"].nucleus.model
+        self.route_to_column(second.cluster["neuron_2_1_1"], 3)
+        result = cluster(TransformerEncoderLayerState(inputs))
+        callback.on_before_backward(trainer, cluster, result.loss)
+        grown = second.cluster["neuron_3_1_1"]
+        group = optimizer.param_groups[0]
+        self.assertEqual(
+            list(map(id, group["params"])), list(map(id, cluster.parameters()))
+        )
+        self.assertEqual(group["param_names"], list(dict(cluster.named_parameters())))
+        self.assertTrue(
+            set(map(id, grown.parameters()))
+            <= callback.membership.post_wrap_parameter_ids
+        )
+
+        result = cluster(TransformerEncoderLayerState(inputs))
+        (result.hidden[..., 0].sum() + result.loss).backward()
+        parameter = next(p for p in grown.parameters() if p.grad is not None)
+        self.assertGreater(torch.count_nonzero(parameter.grad).item(), 0)
+        name = next(n for n, p in cluster.named_parameters() if p is parameter)
+        optimizer.state[parameter] = {
+            "step": torch.tensor(7.0),
+            "exp_avg": torch.ones_like(parameter),
+            "exp_avg_sq": torch.full_like(parameter, 2),
+        }
+        checkpoint = {"optimizer_states": [optimizer.state_dict()]}
+        callback.on_save_checkpoint(trainer, cluster, checkpoint)
+        restored = config.build()
+        restored.load_state_dict(cluster.state_dict(), strict=True)
+        target = torch.optim.Adam(reversed(list(restored.named_parameters())))
+        target_trainer = FakeTrainer([target])
+        loader = NeuronClusterOptimizerSyncCallback()
+        loader.on_load_checkpoint(target_trainer, restored, checkpoint)
+        loader.on_fit_start(target_trainer, restored)
+        target.load_state_dict(checkpoint["optimizer_states"][0])
+        loader.on_train_start(target_trainer, restored)
+        torch.testing.assert_close(
+            target.state[restored.get_parameter(name)], optimizer.state[parameter]
+        )
+
+    def test_nested_growth_uses_the_local_group_at_matching_coordinates(self):
+        for earlier_alias in (False, True):
+            with self.subTest(earlier_alias=earlier_alias):
+                self.__check_nested_group_ownership(earlier_alias)
+
+    def __nested_group_fixture(self, earlier_alias, extra_site=False, split=True):
+        cluster = replace(
+            self.nested_growth_config(),
+            initial_x_axis_total_neurons=2,
+            growth_threshold=None,
+            max_total_growths=None,
+            escape_driven_growth_flag=False,
+        ).build()
+        first, second = cluster.cluster.values()
+        if extra_site:
+            inner = first.nucleus.model
+            inner.cluster["neuron_1_1_1"] = inner.initialize_neuron(1, 1, 1)
+        host = nn.Module()
+        if earlier_alias:
+            host.earlier_alias = second.nucleus.model
+        host.outer = cluster
+        if split:
+            optimizer = torch.optim.Adam(
+                [
+                    {"params": cluster.entry_sampler.parameters()},
+                    {"params": first.parameters(), "lr": 0.01},
+                    {"params": second.parameters(), "lr": 0.02},
+                ]
+            )
+        else:
+            optimizer = torch.optim.Adam(host.named_parameters())
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, host)
+        return host, optimizer, trainer, callback
+
+    def __check_nested_group_ownership(self, earlier_alias):
+        host, optimizer, trainer, callback = self.__nested_group_fixture(earlier_alias)
+        first, second = host.outer.cluster.values()
+        for site in (first, second):
+            inner = site.nucleus.model
+            self.route_to_column(inner.cluster["neuron_2_1_1"], 1)
+            result = inner(
+                TransformerEncoderLayerState(torch.randn(1, 3, self.input_dim))
+            )
+            callback.on_before_backward(trainer, host, result.loss)
+            self.assertIn("neuron_1_1_1", inner.cluster)
+        for group, site in zip(
+            optimizer.param_groups[1:], (first, second), strict=True
+        ):
+            self.assertEqual(
+                list(map(id, group["params"])), list(map(id, site.parameters()))
+            )
+
+    def test_nested_shared_growth_requires_consistent_local_groups(self):
+        for earlier_alias, extra_site, split in (
+            (False, False, True),
+            (True, False, True),
+            (False, True, True),
+            (True, True, False),
+        ):
+            with self.subTest(alias=earlier_alias, extra=extra_site, split=split):
+                self.__check_shared_growth(earlier_alias, extra_site, split)
+
+    def __check_shared_growth(self, earlier_alias, extra_site, split):
+        host, optimizer, trainer, callback = self.__nested_group_fixture(
+            earlier_alias, extra_site, split
+        )
+        shared = self.__grow_tied_nuclei(host.outer.cluster.values())
+        with warnings.catch_warnings(record=True) as reports:
+            warnings.simplefilter("always")
+            callback.on_before_backward(trainer, host, None)
+        groups = optimizer.param_groups
+        assigned = [p for group in groups for p in group["params"]]
+        self.assertEqual(len(assigned), len(set(assigned)))
+        if split:
+            self.assertEqual(len(reports), 1)
+            self.assertIn(f"found {len(shared)} trainable", str(reports[0].message))
+            for group, site in zip(
+                groups[1:], host.outer.cluster.values(), strict=True
+            ):
+                self.assertEqual(set(group["params"]), set(site.parameters()) - shared)
+        else:
+            self.assertEqual(reports, [])
+            self.assertEqual(list(map(id, assigned)), list(map(id, host.parameters())))
+            self.assertEqual(
+                groups[0]["param_names"], list(dict(host.named_parameters()))
+            )
+
+    def __grow_tied_nuclei(self, sites):
+        grown = []
+        for site in sites:
+            inner = site.nucleus.model
+            self.route_to_column(inner.cluster["neuron_2_1_1"], 3)
+            inner(TransformerEncoderLayerState(torch.randn(1, 3, self.input_dim)))
+            grown.append(inner.cluster["neuron_3_1_1"])
+        grown[1].nucleus.model = grown[0].nucleus.model
+        return set(grown[0].nucleus.parameters())
+
+    def test_shared_growth_waits_for_inherited_groups_between_hooks(self):
+        for intermediate_hook in (False, True):
+            with self.subTest(intermediate_hook=intermediate_hook):
+                self.__check_delayed_alias_ownership(intermediate_hook)
+
+    def __check_delayed_alias_ownership(self, intermediate_hook):
+        left, right = (self.nested_growth_config().build() for _ in range(2))
+        host = nn.ModuleDict({"left": left, "right": right})
+        optimizer = torch.optim.Adam(
+            [
+                {"params": left.parameters(), "lr": 0.01},
+                {"params": right.parameters(), "lr": 0.02},
+            ]
+        )
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, host)
+        first = right.cluster["neuron_1_1_1"]
+        self.route_to_column(first, 2)
+        self.route_to_column(first.nucleus.model.cluster["neuron_2_1_1"], 1)
+        right(TransformerEncoderLayerState(torch.randn(1, 3, self.input_dim)))
+        if intermediate_hook:
+            callback.on_before_backward(trainer, host, None)
+        shared = self.__grow_tied_nuclei(
+            (left.cluster["neuron_1_1_1"], right.cluster["neuron_2_1_1"])
+        )
+        with pytest.warns(
+            UserWarning, match=f"found {len(shared)} trainable"
+        ) as reports:
+            callback.on_before_backward(trainer, host, None)
+        self.assertEqual(len(reports), 1)
+        for group, tree in zip(optimizer.param_groups, (left, right), strict=True):
+            expected = [p for p in tree.parameters() if p not in shared]
+            self.assertEqual(list(map(id, group["params"])), list(map(id, expected)))
+
+    def test_nested_growth_does_not_override_ambiguous_local_groups(self):
+        cluster = replace(
+            self.nested_growth_config(), initial_x_axis_total_neurons=2
+        ).build()
+        first, second = (site.nucleus.model for site in cluster.cluster.values())
+        first.cluster["neuron_3_1_1"] = first.initialize_neuron(3, 1, 1)
+        separate = second.initialize_neuron(1, 1, 1)
+        second.cluster["neuron_1_1_1"] = separate
+        separate_params = set(separate.parameters())
+        optimizer = torch.optim.Adam(
+            [
+                {
+                    "params": [
+                        p for p in cluster.parameters() if p not in separate_params
+                    ]
+                },
+                {"params": list(separate.parameters()), "lr": 0.02},
+            ]
+        )
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, cluster)
+        snapshot = self.optimizer_identity_snapshot(optimizer)
+        second.cluster["neuron_3_1_1"] = second.initialize_neuron(3, 1, 1)
+        with pytest.warns(
+            UserWarning, match="trainable NeuronCluster parameters missing"
+        ) as reports:
+            callback.sync_optimizers(trainer, cluster)
+        self.assertEqual(len(reports), 1)
+        self.assert_optimizer_matches_identity_snapshot(optimizer, snapshot)
+
+    def test_nested_pruning_releases_the_removed_cluster_and_its_state(self):
+        cluster = replace(self.nested_growth_config(), pruning_threshold=1).build()
+        first = cluster.cluster["neuron_1_1_1"]
+        self.route_to_column(first, 2)
+        inputs = torch.randn(1, 3, self.input_dim)
+        cluster(TransformerEncoderLayerState(inputs))
+        removed = cluster.cluster["neuron_2_1_1"].nucleus.model
+        optimizer = torch.optim.Adam(cluster.named_parameters())
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, cluster)
+        retired_parameter = next(removed.parameters())
+        optimizer.state[retired_parameter] = {"step": torch.tensor(3.0)}
+
+        self.route_to_column(first, 1)
+        result = cluster(TransformerEncoderLayerState(inputs))
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "error", message=".*trainable NeuronCluster parameters missing"
+            )
+            callback.on_before_backward(trainer, cluster, result.loss)
+        self.assertNotIn("neuron_2_1_1", cluster.cluster)
+        self.assertNotIn(removed, callback._clusters)
+        self.assertNotIn(id(removed), callback.membership.parameter_ids)
+        self.assertNotIn(retired_parameter, optimizer.state)
+        self.assertEqual(
+            self.optimizer_param_ids(optimizer), set(map(id, cluster.parameters()))
+        )
+
+    def test_nested_checkpoint_failure_rolls_back_cluster_discovery_and_retries(self):
+        cluster = self.nested_growth_config().build()
+        optimizer = torch.optim.Adam(cluster.named_parameters())
+        trainer = FakeTrainer([optimizer])
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=2)
+        trainer.lr_scheduler_configs = [SimpleNamespace(scheduler=scheduler)]
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, cluster)
+        snapshot = self.optimizer_identity_snapshot(optimizer)
+        membership = callback.membership
+        initial = list(map(id, callback._clusters))
+        first = cluster.cluster["neuron_1_1_1"]
+        self.route_to_column(first, 2)
+        self.route_to_column(first.nucleus.model.cluster["neuron_2_1_1"], 1)
+        inputs = torch.randn(1, 3, self.input_dim)
+        cluster(TransformerEncoderLayerState(inputs))
+        added = cluster.cluster["neuron_2_1_1"].nucleus.model
+        # A shared entry router is already optimized, but none of the new
+        # cluster's site parameters have been seen by a hook yet.
+        added.entry_sampler = first.nucleus.model.entry_sampler
+        self.route_to_column(added.cluster["neuron_2_1_1"], 3)
+        cluster(TransformerEncoderLayerState(inputs))
+        self.assertIn("neuron_3_1_1", added.cluster)
+        added.checkpoint_removed_parameter_ids.add(123)
+        with self.assertRaisesRegex(RuntimeError, "scheduler counts differ"):
+            callback.on_load_checkpoint(trainer, cluster, {"optimizer_states": []})
+        self.assert_optimizer_matches_identity_snapshot(optimizer, snapshot)
+        self.assertIs(callback.membership, membership)
+        self.assertEqual(list(map(id, callback._clusters)), initial)
+        self.assertEqual(added.checkpoint_removed_parameter_ids, {123})
+
+        callback.sync_optimizers(trainer, cluster)
+        self.assertIn(added, callback._clusters)
+        group = optimizer.param_groups[0]
+        self.assertEqual(
+            list(map(id, group["params"])), list(map(id, cluster.parameters()))
+        )
+        self.assertEqual(group["param_names"], list(dict(cluster.named_parameters())))
+        self.assertEqual(added.checkpoint_removed_parameter_ids, set())
+        with patch.object(cluster, "modules", wraps=cluster.modules) as discovery:
+            callback.on_train_batch_start(trainer, cluster, None, 1)
+            callback.on_before_zero_grad(trainer, cluster, optimizer)
+            callback.on_before_backward(trainer, cluster, None)
+            callback.on_train_batch_end(trainer, cluster, None, None, 1)
+            discovery.assert_not_called()
 
     def test_sync_adds_grown_neuron_params_to_cluster_optimizer(self):
         cluster = self.build_growing_cluster()
@@ -379,6 +717,224 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
         self.assertEqual(
             group["param_names"],
             [expected_names[id(parameter)] for parameter in group["params"]],
+        )
+
+    def test_surviving_alias_names_refresh_without_reordering_parameters(self):
+        for change in ("add", "remove", "swap"):
+            with self.subTest(change=change):
+                cluster = self.build_growing_cluster()
+                module = FakeLightningModule(cluster)
+                first, second = [
+                    site.nucleus.model for site in cluster.cluster.values()
+                ][:2]
+                if change == "remove":
+                    cluster.alias = first.weight
+                optimizer = torch.optim.Adam(
+                    reversed(list(module.named_parameters())), lr=0.01
+                )
+                trainer = FakeTrainer([optimizer])
+                callback = NeuronClusterOptimizerSyncCallback()
+                callback.on_fit_start(trainer, module)
+                group = optimizer.param_groups[0]
+                order = list(map(id, group["params"]))
+                parameter = first.weight
+                state = {"step": torch.tensor(1.0)}
+                optimizer.state[parameter] = state
+
+                if change == "add":
+                    cluster.alias = first.weight
+                elif change == "remove":
+                    del cluster.alias
+                else:
+                    first.weight, second.weight = second.weight, first.weight
+                callback.on_train_batch_end(trainer, module, None, None, 0)
+                names = {id(p): name for name, p in module.named_parameters()}
+                self.assertEqual(group["param_names"], [names[key] for key in order])
+                self.assertEqual(list(map(id, group["params"])), order)
+                self.assertIs(optimizer.state[parameter], state)
+                self.assertFalse(callback.membership.post_wrap_parameter_ids)
+
+                self.grow_once(cluster)
+                callback.on_before_backward(trainer, module, None)
+                names = {id(p): name for name, p in module.named_parameters()}
+                self.assertEqual(self.optimizer_param_ids(optimizer), set(names))
+                self.assertEqual(
+                    group["param_names"], [names[id(p)] for p in group["params"]]
+                )
+
+    def test_outer_alias_checkpoint_restores_labels_for_subsequent_growth(self):
+        for remove in (False, True):
+            with self.subTest(remove=remove):
+                module = FakeLightningModule(self.build_growing_cluster())
+                site = next(iter(module.neuron_cluster.cluster.values()))
+                weight = site.nucleus.model.weight
+                if remove:
+                    module.early = weight
+                optimizer = torch.optim.SGD(
+                    reversed(list(module.named_parameters())), lr=0.1, momentum=0.9
+                )
+                buffer = torch.full_like(weight, 4)
+                optimizer.state[weight]["momentum_buffer"] = buffer
+                trainer = FakeTrainer([optimizer])
+                callback = NeuronClusterOptimizerSyncCallback()
+                callback.on_fit_start(trainer, module)
+                if remove:
+                    del module.early
+                else:
+                    module.early = weight
+                callback.on_train_batch_end(trainer, module, None, None, 0)
+                labels = optimizer.param_groups[0]["param_names"]
+                original_labels = labels.copy()
+                saved = optimizer.state_dict()
+                checkpoint = {"optimizer_states": (saved,)}
+                callback.on_save_checkpoint(trainer, module, checkpoint)
+                self.assertIs(optimizer.param_groups[0]["param_names"], labels)
+                self.assertEqual(labels, original_labels)
+                self.assertIsNot(saved["param_groups"][0]["param_names"], labels)
+
+                restored = FakeLightningModule(self.build_growing_cluster())
+                first = next(iter(restored.neuron_cluster.cluster.values()))
+                if not remove:
+                    restored.early = first.nucleus.model.weight
+                restored.load_state_dict(module.state_dict(), strict=True)
+                resumed = torch.optim.SGD(restored.named_parameters(), lr=0.2)
+                resumed_trainer = FakeTrainer([resumed])
+                loader = NeuronClusterOptimizerSyncCallback()
+                loader.on_load_checkpoint(resumed_trainer, restored, checkpoint)
+                loader.on_fit_start(resumed_trainer, restored)
+                strategy = SingleDeviceStrategy(device="cpu")
+                strategy.optimizers = [resumed]
+                strategy.load_optimizer_state_dict(checkpoint)
+                loader.on_train_start(resumed_trainer, restored)
+                torch.testing.assert_close(
+                    resumed.state[first.nucleus.model.weight]["momentum_buffer"], buffer
+                )
+                self.grow_once(restored.neuron_cluster)
+                loader.on_before_backward(resumed_trainer, restored, None)
+                names = {id(p): name for name, p in restored.named_parameters()}
+                group = resumed.param_groups[0]
+                self.assertEqual(self.optimizer_param_ids(resumed), set(names))
+                self.assertEqual(
+                    group["param_names"], [names[id(p)] for p in group["params"]]
+                )
+
+    def test_outer_alias_on_mixed_group_refreshes_before_growth(self):
+        module = FakeLightningModule(self.build_growing_cluster())
+        optimizer = torch.optim.SGD(module.named_parameters(), lr=0.1)
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, module)
+        module.early = module.other.weight
+        callback.sync_optimizers(trainer, module)
+        self.assertIn("early", optimizer.param_groups[0]["param_names"])
+        del module.early
+        self.grow_once(module.neuron_cluster)
+        callback.on_before_backward(trainer, module, None)
+        names = {id(p): name for name, p in module.named_parameters()}
+        group = optimizer.param_groups[0]
+        self.assertEqual(group["param_names"], [names[id(p)] for p in group["params"]])
+
+    def test_outer_alias_save_validates_all_groups_before_refreshing_names(self):
+        module = FakeLightningModule(self.build_growing_cluster())
+        optimizer = torch.optim.SGD(module.named_parameters(), lr=0.1)
+        custom = torch.optim.Adam(module.named_parameters())
+        custom.param_groups[0]["param_names"][0] = "custom"
+        trainer = FakeTrainer([optimizer, custom])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, module)
+        module.early = module.other.weight
+        first = optimizer.state_dict()
+        original = first["param_groups"][0]["param_names"]
+        second = copy.deepcopy(custom.state_dict())
+        second["param_groups"][0]["param_names"].pop()
+        checkpoint = {"optimizer_states": [first, second]}
+        with self.assertRaisesRegex(RuntimeError, "param_names are not aligned"):
+            callback.on_save_checkpoint(trainer, module, checkpoint)
+        self.assertIs(first["param_groups"][0]["param_names"], original)
+        self.assertNotIn(OPTIMIZER_LAYOUT_CHECKPOINT_KEY, checkpoint)
+        checkpoint["optimizer_states"][1] = custom.state_dict()
+        callback.on_save_checkpoint(trainer, module, checkpoint)
+        self.assertIn("early", first["param_groups"][0]["param_names"])
+        self.assertIs(
+            checkpoint["optimizer_states"][1]["param_groups"][0]["param_names"],
+            custom.param_groups[0]["param_names"],
+        )
+
+    def test_surviving_alias_recovery_keeps_custom_labels_and_frozen_roles(self):
+        cluster = self.build_growing_cluster()
+        module = FakeLightningModule(cluster)
+        weight = next(iter(cluster.cluster.values())).nucleus.model.weight
+        weight.requires_grad_(False)
+        custom = ["neuron_cluster.alias", "bias"]
+        optimizer = torch.optim.Adam(
+            [
+                {"params": module.other.parameters(), "param_names": custom.copy()},
+                {"params": cluster.named_parameters(prefix="neuron_cluster")},
+            ],
+            lr=0.01,
+        )
+        unnamed = torch.optim.Adam(module.parameters())
+        trainer = FakeTrainer([optimizer, unnamed])
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=2)
+        trainer.lr_scheduler_configs = [SimpleNamespace(scheduler=scheduler)]
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, module)
+        before = self.optimizer_identity_snapshot(optimizer)
+        unnamed_before = self.optimizer_identity_snapshot(unnamed)
+        schedule = self.scheduler_identity_snapshot(scheduler)
+        cluster.alias = weight
+        with self.assertRaisesRegex(RuntimeError, "scheduler counts differ"):
+            callback.on_load_checkpoint(
+                trainer, module, {"optimizer_states": [], "lr_schedulers": []}
+            )
+        self.assert_optimizer_matches_identity_snapshot(optimizer, before)
+        self.assert_scheduler_matches_identity_snapshot(scheduler, schedule)
+
+        callback.on_before_zero_grad(trainer, module, optimizer)
+        external, internal = optimizer.param_groups
+        self.assert_optimizer_matches_identity_snapshot(unnamed, unnamed_before)
+        self.assertIs(external["param_names"], before.group_values[0]["param_names"])
+        self.assertIs(internal["params"], before.group_values[1]["params"])
+        self.assertEqual(external["param_names"], custom)
+        index = list(map(id, internal["params"])).index(id(weight))
+        self.assertEqual(internal["param_names"][index], "neuron_cluster.alias")
+        self.assertFalse(weight.requires_grad)
+        self.assert_scheduler_matches_identity_snapshot(scheduler, schedule)
+
+    @pytest.mark.training
+    def test_surviving_alias_momentum_replays_after_strict_restore(self):
+        cluster = self.build_growing_cluster()
+        module = FakeLightningModule(cluster)
+        weight = next(iter(cluster.cluster.values())).nucleus.model.weight
+        cluster.alias = weight
+        optimizer = torch.optim.SGD(
+            reversed(list(module.named_parameters())), lr=0.1, momentum=0.9
+        )
+        optimizer.state[weight]["momentum_buffer"] = torch.full_like(weight, 4)
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, module)
+        del cluster.alias
+        self.grow_once(cluster)
+        callback.on_train_batch_end(trainer, module, None, None, 0)
+        checkpoint = {"optimizer_states": (copy.deepcopy(optimizer.state_dict()),)}
+        callback.on_save_checkpoint(trainer, module, checkpoint)
+
+        restored = FakeLightningModule(self.build_growing_cluster())
+        restored.load_state_dict(module.state_dict(), strict=True)
+        resumed = torch.optim.SGD(restored.named_parameters(), lr=0.2)
+        resumed_trainer = FakeTrainer([resumed])
+        loader = NeuronClusterOptimizerSyncCallback()
+        loader.on_load_checkpoint(resumed_trainer, restored, checkpoint)
+        loader.on_fit_start(resumed_trainer, restored)
+        resumed.load_state_dict(checkpoint["optimizer_states"][0])
+        loader.on_train_start(resumed_trainer, restored)
+        for current, model in ((optimizer, module), (resumed, restored)):
+            for parameter in model.parameters():
+                parameter.grad = torch.ones_like(parameter)
+            current.step()
+        torch.testing.assert_close(
+            restored.state_dict(), module.state_dict(), rtol=0, atol=0
         )
 
     def test_sync_is_idempotent(self):
@@ -1363,6 +1919,125 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
         self.assertTrue(
             all(parameter in optimizer.state for parameter in idle_parameters)
         )
+
+    def test_fit_captures_host_weights_in_the_membership_scan(self) -> None:
+        module = FakeLightningModule(self.build_pruning_cluster())
+        module.other.bias.requires_grad_(False)
+        optimizer = torch.optim.Adam(module.parameters())
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        with patch.object(
+            module, "named_parameters", wraps=module.named_parameters
+        ) as traverse:
+            callback.on_fit_start(trainer, module)
+        traverse.assert_called_once_with(remove_duplicate=False)
+        self.assertIn(id(module.other.weight), callback._ddp_registered_param_ids)
+        self.assertNotIn(id(module.other.bias), callback._ddp_registered_param_ids)
+        callback.on_fit_end(trainer, module)
+
+    def test_first_site_can_reuse_a_host_parameter_registered_before_a_cluster(
+        self,
+    ) -> None:
+        cluster = self.build_pruning_cluster()
+        module = FakeLightningModule(cluster)
+        del module.neuron_cluster
+        optimizer = torch.optim.Adam(module.parameters())
+        trainer = FakeTrainer([optimizer])
+        callback = NeuronClusterOptimizerSyncCallback()
+        callback.on_fit_start(trainer, module)
+        module.neuron_cluster = cluster
+        site = next(iter(cluster.cluster.values()))
+        site.nucleus.model.weight = module.other.weight
+        optimizer.add_param_group(
+            {
+                "params": [
+                    p for p in cluster.parameters() if p is not module.other.weight
+                ]
+            }
+        )
+        callback.on_train_batch_start(trainer, module, None, 0)
+        expected = {id(p) for p in cluster.parameters() if p is not module.other.weight}
+        self.assertTrue(expected)
+        self.assertEqual(callback.membership.post_wrap_parameter_ids, expected)
+        callback.on_fit_end(trainer, module)
+
+    def test_prune_keeps_unwrapped_weights_reachable_through_external_aliases(
+        self,
+    ) -> None:
+        for origin in ("grown", "unfrozen", "simultaneous", "registered"):
+            with self.subTest(origin=origin):
+                cluster = self.build_pruning_cluster()
+                module = FakeLightningModule(cluster)
+                site = (
+                    self.plant_idle_neuron(cluster)
+                    if origin in ("unfrozen", "simultaneous")
+                    else None
+                )
+                if site is not None:
+                    site.nucleus.model.weight.requires_grad_(False)
+                optimizer = torch.optim.Adam(module.named_parameters(), lr=0.01)
+                trainer = FakeTrainer([optimizer])
+                callback = NeuronClusterOptimizerSyncCallback()
+                callback.on_fit_start(trainer, module)
+                if site is None:
+                    site = self.plant_idle_neuron(cluster)
+                if origin == "registered":
+                    site.nucleus.model.weight = module.other.weight
+                weight = site.nucleus.model.weight
+                module.register_parameter("shared", weight)
+                weight.requires_grad_(True)
+                if origin != "simultaneous":
+                    callback.on_train_batch_start(trainer, module, None, 0)
+                    tracked = callback.membership.post_wrap_parameter_ids
+                    self.assertEqual(id(weight) in tracked, origin != "registered")
+
+                self.prune_once(cluster)
+                for _ in range(2):
+                    callback.sync_optimizers(trainer, module)
+                    self.assertIn(id(weight), self.optimizer_param_ids(optimizer))
+                    self.assertEqual(
+                        callback.membership.post_wrap_parameter_ids,
+                        set() if origin == "registered" else {id(weight)},
+                    )
+                del module.shared
+                callback.sync_optimizers(trainer, module)
+                self.assertFalse(callback.membership.post_wrap_parameter_ids)
+                self.assertEqual(
+                    id(weight) in self.optimizer_param_ids(optimizer),
+                    origin == "registered",
+                )
+                callback.on_fit_end(trainer, module)
+
+    def test_last_alias_retires_an_initially_wrapped_weight_after_pruning(self):
+        for named in (False, True):
+            with self.subTest(named=named):
+                cluster = self.build_pruning_cluster()
+                module = FakeLightningModule(cluster)
+                weight = self.plant_idle_neuron(cluster).nucleus.model.weight
+                module.shared = weight
+                parameters = module.named_parameters() if named else module.parameters()
+                optimizer = torch.optim.SGD(parameters, lr=0.1, momentum=0.9)
+                trainer = FakeTrainer([optimizer])
+                callback = NeuronClusterOptimizerSyncCallback()
+                callback.on_fit_start(trainer, module)
+                momentum = torch.ones_like(weight)
+                optimizer.state[weight] = {"momentum_buffer": momentum}
+                self.prune_once(cluster)
+
+                for _ in range(2):
+                    callback.sync_optimizers(trainer, module)
+                    self.assertIn(id(weight), self.optimizer_param_ids(optimizer))
+                    self.assertIs(optimizer.state[weight]["momentum_buffer"], momentum)
+                    self.assertFalse(callback.membership.post_wrap_parameter_ids)
+
+                del module.shared
+                callback.sync_optimizers(trainer, module)
+                self.assertNotIn(id(weight), self.optimizer_param_ids(optimizer))
+                self.assertNotIn(weight, optimizer.state)
+                callback.on_save_checkpoint(
+                    trainer, module, {"optimizer_states": [optimizer.state_dict()]}
+                )
+                callback.on_fit_end(trainer, module)
 
     def test_prune_preserves_parameter_tied_to_live_external_module(self) -> None:
         cluster = self.build_pruning_cluster()
