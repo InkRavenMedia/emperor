@@ -1,7 +1,3 @@
-from models import _adaptive_linear_template
-
-
-class AdaptiveLinearLayerTemplateConfig(
-    _adaptive_linear_template.AdaptiveLinearLayerTemplateConfig
-):
-    pass
+from models._adaptive_linear_template import (
+    AdaptiveLinearLayerTemplateConfig as AdaptiveLinearLayerTemplateConfig,
+)

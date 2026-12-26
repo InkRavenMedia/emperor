@@ -5,7 +5,7 @@ import json
 import math
 from collections import ChainMap
 from collections.abc import Mapping, Sequence
-from dataclasses import fields
+from dataclasses import fields, is_dataclass
 from enum import Enum, StrEnum
 from types import ModuleType
 from typing import Any, TypeAlias, cast
@@ -48,6 +48,32 @@ _OUTER_PRODUCT_CONFIG_NAME = "OuterProductDynamicWeightConfig"
 
 class ConfigValueError(ValueError):
     pass
+
+
+_REGISTERED_OBJECT_TYPES: dict[str, type] = {}
+
+
+def legacy_outer_product_option(name: str) -> tuple[str, bool] | None:
+    share = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(name)
+    return None if share is None else (_OUTER_PRODUCT_CONFIG_NAME, share)
+
+
+def register_config_object_type(cls: type) -> None:
+    """Make a trusted config or enum available to the JSON decoder in this process."""
+    if not inspect.isclass(cls) or not (
+        issubclass(cls, Enum) or (issubclass(cls, ConfigBase) and is_dataclass(cls))
+    ):
+        raise TypeError("Register a ConfigBase dataclass or an enum.")
+    if _REGISTERED_OBJECT_TYPES.setdefault(cls.__name__, cls) is not cls:
+        raise ConfigValueError(f"Duplicate config object name {cls.__name__!r}.")
+
+
+def _object_type(namespace: Mapping[str, Any], name: str) -> Any:
+    local = namespace.get(name)
+    registered = _REGISTERED_OBJECT_TYPES.get(name)
+    if registered is not None and local is not None and local is not registered:
+        raise ConfigValueError(f"Ambiguous config object name {name!r}.")
+    return local if local is not None else registered
 
 
 def require_finite_learning_rate(config_key: str, value: object) -> None:
@@ -270,55 +296,101 @@ def parse_config_value(
 
 def _parse_config_object(namespace: Mapping[str, Any], value: _ConfigJson) -> object:
     if isinstance(value, dict):
-        name = value.get("type")
-        if not isinstance(name, str):
-            raise ConfigValueError(
-                "Configuration objects require a string 'type' field."
-            )
-        type_name = name.rsplit(".", 1)[-1]
-        legacy_gate = _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(type_name)
-        legacy_share_flag = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(type_name)
-        if legacy_gate is not None:
-            type_name = _MULTIPLICATIVE_BIAS_CONFIG_NAME
-        if legacy_share_flag is not None:
-            type_name = _OUTER_PRODUCT_CONFIG_NAME
-        if type_name in (
-            "BroadcastSumDynamicWeightConfig",
-            "LowRankDynamicWeightConfig",
-            "DiagonallyModulatedLowRankDynamicWeightConfig",
-        ):
-            legacy_share_flag = False
-        config_type = namespace.get(type_name)
-        if not inspect.isclass(config_type):
-            raise ConfigValueError(f"unknown config class '{name}'")
-        if not issubclass(config_type, ConfigBase):
-            raise ConfigValueError(f"{name} is not a configuration class.")
-        if type_name == "DiagonallyModulatedLowRankDynamicWeightConfig":
-            value = _migrate_legacy_config_factor_sources(value)
-        supplied = value.keys() - {"type"}
-        unknown = supplied - {field.name for field in fields(config_type)}
-        if unknown:
-            raise ConfigValueError(f"Unknown {name} fields: {sorted(unknown)}")
-        arguments = {
-            key: _parse_config_object(namespace, value[key]) for key in supplied
-        }
-        if legacy_share_flag is not None:
-            arguments.setdefault("share_generator_flag", legacy_share_flag)
-        if (legacy_gate is not None or type_name in _GATED_BIAS_CONFIG_NAMES) and (
-            "gate_activation" not in arguments
-        ):
-            from emperor.layers import ActivationOptions
-
-            arguments["gate_activation"] = ActivationOptions[legacy_gate or "DISABLED"]
-        return config_type(**arguments)
+        if "type" in value:
+            return _construct_config(namespace, value)
+        if len(value) == 1:
+            return _decode_tag(namespace, value)
+        raise ConfigValueError("Configuration objects require a string 'type' field.")
     if isinstance(value, list):
         return [_parse_config_object(namespace, item) for item in value]
     if isinstance(value, str) and "." in value:
         enum_name, member = value.rsplit(".", 1)
-        enum_type = namespace.get(enum_name)
+        enum_type = _object_type(namespace, enum_name)
         if inspect.isclass(enum_type) and issubclass(enum_type, Enum):
             return _enum_lookup(enum_type, member)
     return value
+
+
+def _parse_field(
+    namespace: Mapping[str, Any], value: _ConfigJson, annotation: Any
+) -> object:
+    # Browser JSON numbers have no distinct integer and float representations.
+    # Convert only for unambiguous float fields, leaving booleans and unions alone.
+    if type(value) is int and (
+        annotation in ("float", "float | None", "None | float")
+        or annotation_classes(annotation) == [float]
+    ):
+        return float(value)
+    return _parse_config_object(namespace, value)
+
+
+def _decode_tag(namespace: Mapping[str, Any], value: dict[str, _ConfigJson]) -> object:
+    if isinstance(items := value.get("$tuple"), list):
+        return tuple(_parse_config_object(namespace, item) for item in items)
+    if isinstance(mapping := value.get("$dict"), dict):
+        return {
+            key: _parse_config_object(namespace, item) for key, item in mapping.items()
+        }
+    if isinstance(literal := value.get("$string"), str):
+        return literal
+    if isinstance(dtype := value.get("$dtype"), str):
+        import torch
+
+        candidate = vars(torch).get(dtype)
+        if isinstance(candidate, torch.dtype):
+            return candidate
+        raise ConfigValueError(f"Unknown torch dtype {dtype!r}.")
+    if isinstance(class_name := value.get("$class"), str):
+        candidate = _object_type(namespace, class_name)
+        if inspect.isclass(candidate) and issubclass(candidate, ConfigBase):
+            return candidate
+        raise ConfigValueError(f"Unknown configuration class {class_name!r}.")
+    raise ConfigValueError("Configuration objects require a string 'type' field.")
+
+
+def _construct_config(
+    namespace: Mapping[str, Any], value: dict[str, _ConfigJson]
+) -> ConfigBase:
+    name = value.get("type")
+    if not isinstance(name, str):
+        raise ConfigValueError("Configuration objects require a string 'type' field.")
+    type_name = name.rsplit(".", 1)[-1]
+    legacy_gate = _LEGACY_MULTIPLICATIVE_BIAS_ACTIVATIONS.get(type_name)
+    legacy_share_flag = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(type_name)
+    if legacy_gate is not None:
+        type_name = _MULTIPLICATIVE_BIAS_CONFIG_NAME
+    if legacy_share_flag is not None:
+        type_name = _OUTER_PRODUCT_CONFIG_NAME
+    if type_name in (
+        "BroadcastSumDynamicWeightConfig",
+        "LowRankDynamicWeightConfig",
+        "DiagonallyModulatedLowRankDynamicWeightConfig",
+    ):
+        legacy_share_flag = False
+    config_type = _object_type(namespace, type_name)
+    if not inspect.isclass(config_type):
+        raise ConfigValueError(f"unknown config class '{name}'")
+    if not issubclass(config_type, ConfigBase):
+        raise ConfigValueError(f"{name} is not a configuration class.")
+    if type_name == "DiagonallyModulatedLowRankDynamicWeightConfig":
+        value = _migrate_legacy_config_factor_sources(value)
+    supplied = value.keys() - {"type"}
+    declared = {field.name: field.type for field in fields(config_type) if field.init}
+    unknown = supplied - declared.keys()
+    if unknown:
+        raise ConfigValueError(f"Unknown {name} fields: {sorted(unknown)}")
+    arguments = {
+        key: _parse_field(namespace, value[key], declared[key]) for key in supplied
+    }
+    if legacy_share_flag is not None:
+        arguments.setdefault("share_generator_flag", legacy_share_flag)
+    if (legacy_gate is not None or type_name in _GATED_BIAS_CONFIG_NAMES) and (
+        "gate_activation" not in arguments
+    ):
+        from emperor.layers import ActivationOptions
+
+        arguments["gate_activation"] = ActivationOptions[legacy_gate or "DISABLED"]
+    return config_type(**arguments)
 
 
 def _migrate_legacy_config_factor_sources(
@@ -353,13 +425,43 @@ def _config_json_value(value: object) -> object:
             **{
                 field.name: _config_json_value(getattr(value, field.name))
                 for field in fields(value)
-                if getattr(value, field.name) is not None
+                if field.init
+                and (
+                    getattr(value, field.name) is not None or field.default is not None
+                )
             },
         }
     if isinstance(value, Enum):
         return f"{type(value).__name__}.{value.name}"
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, tuple):
+        return {
+            "$tuple": [
+                _config_json_value(item) for item in cast(tuple[object, ...], value)
+            ]
+        }
+    if isinstance(value, list):
         return [_config_json_value(item) for item in cast(Sequence[object], value)]
+    if isinstance(value, dict):
+        members = cast(dict[object, object], value)
+        if not all(isinstance(key, str) for key in members):
+            raise TypeError("Configuration mappings require string keys.")
+        return {
+            "$dict": {key: _config_json_value(item) for key, item in members.items()}
+        }
+    return _encode_scalar(value)
+
+
+def _encode_scalar(value: object) -> object:
+    if isinstance(value, str) and "." in value:
+        return {"$string": value}
+    if isinstance(value, type) and issubclass(value, ConfigBase):
+        return {"$class": value.__name__}
+    if value is not None and not isinstance(value, (bool, int, float, str)):
+        import torch
+
+        if isinstance(value, torch.dtype):
+            return {"$dtype": str(value).removeprefix("torch.")}
+        raise TypeError(f"Unsupported field type {type(cast(object, value)).__name__}.")
     return value
 
 
@@ -380,27 +482,33 @@ def abstract_config_class_error(candidate: type) -> str | None:
     return None
 
 
+def _encode_config(value: ConfigBase) -> str:
+    try:
+        payload = cast(dict[str, object], _config_json_value(value))
+        if (
+            isinstance(config_name := payload.get("type"), str)
+            and config_name in _GATED_BIAS_CONFIG_NAMES
+            and payload.keys() == {"type", "gate_activation"}
+            and isinstance(activation := payload["gate_activation"], str)
+            and activation.startswith("ActivationOptions.")
+        ):
+            activation_name = activation.rsplit(".", 1)[-1]
+            if (
+                config_name == _ADDITIVE_BIAS_CONFIG_NAME
+                and activation_name == "DISABLED"
+            ):
+                return config_name
+            return f"{config_name}.{activation_name}"
+        return json.dumps(payload, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ConfigValueError(
+            f"Cannot serialize {type(value).__name__}: {exc}"
+        ) from exc
+
+
 def serialize_config_value(value: Any) -> bool | int | float | str | None:
     if isinstance(value, ConfigBase):
-        try:
-            payload = cast(dict[str, object], _config_json_value(value))
-            if (
-                isinstance(config_name := payload.get("type"), str)
-                and config_name in _GATED_BIAS_CONFIG_NAMES
-                and payload.keys() == {"type", "gate_activation"}
-                and isinstance(activation := payload["gate_activation"], str)
-                and activation.startswith("ActivationOptions.")
-            ):
-                activation_name = activation.rsplit(".", 1)[-1]
-                if (
-                    config_name == _ADDITIVE_BIAS_CONFIG_NAME
-                    and activation_name == "DISABLED"
-                ):
-                    return config_name
-                return f"{config_name}.{activation_name}"
-            return json.dumps(payload, separators=(",", ":"))
-        except TypeError:
-            return str(value)
+        return _encode_config(value)
     if isinstance(value, Enum) and value.name.lower() in {"none", "null"}:
         return f"{type(value).__name__}.{value.name}"
     if hasattr(value, "name"):
@@ -422,6 +530,7 @@ __all__ = [
     "iter_supported_config_keys",
     "normalize_key",
     "parse_config_value",
+    "register_config_object_type",
     "search_key_to_config_key",
     "serialize_config_value",
 ]

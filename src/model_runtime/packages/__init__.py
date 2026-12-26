@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         iter_supported_config_keys,
         normalize_key,
         parse_config_value,
+        register_config_object_type,
         search_key_to_config_key,
         serialize_config_value,
     )
@@ -87,6 +88,7 @@ __all__ = [
     "normalize_dataset_name",
     "normalize_key",
     "parse_config_value",
+    "register_config_object_type",
     "search_key_to_config_key",
     "serialize_config_value",
     "split_model_id",
@@ -101,6 +103,7 @@ _CONFIGURATION_EXPORTS = {
     "iter_supported_config_keys",
     "normalize_key",
     "parse_config_value",
+    "register_config_object_type",
     "search_key_to_config_key",
     "serialize_config_value",
 }

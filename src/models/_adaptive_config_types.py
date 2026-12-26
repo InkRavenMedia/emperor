@@ -1,9 +1,20 @@
 from enum import Enum
 from functools import cache
+from types import ModuleType
 
 from emperor.augmentations import adaptive_parameters
 from emperor.config import ConfigBase
 from emperor.linears import LinearLayerConfig
+
+
+def _exported_types(*modules: ModuleType) -> dict[str, type]:
+    return {
+        name: cls
+        for module in modules
+        for name in module.__all__
+        if isinstance(cls := getattr(module, name), type)
+        and issubclass(cls, (ConfigBase, Enum))
+    }
 
 
 @cache
@@ -15,7 +26,7 @@ def adaptive_config_types() -> dict[str, type]:
     import emperor.memory as memory
     import emperor.sampler as sampler
 
-    modules = (
+    return _exported_types(
         adaptive_parameters,
         compression,
         experts,
@@ -23,11 +34,20 @@ def adaptive_config_types() -> dict[str, type]:
         layers,
         memory,
         sampler,
+    ) | {"LinearLayerConfig": LinearLayerConfig}
+
+
+@cache
+def recurrent_config_types() -> dict[str, type]:
+    import emperor.attention as attention
+    import emperor.embedding.absolute as absolute
+    import emperor.linears as linears
+    import emperor.parametric as parametric
+    import emperor.transformer as transformer
+    from models._adaptive_linear_template import AdaptiveLinearLayerTemplateConfig
+
+    return (
+        adaptive_config_types()
+        | _exported_types(attention, absolute, linears, parametric, transformer)
+        | {"AdaptiveLinearLayerTemplateConfig": AdaptiveLinearLayerTemplateConfig}
     )
-    return {
-        name: cls
-        for module in modules
-        for name in module.__all__
-        if isinstance(cls := getattr(module, name), type)
-        and issubclass(cls, (ConfigBase, Enum))
-    } | {"LinearLayerConfig": LinearLayerConfig}
