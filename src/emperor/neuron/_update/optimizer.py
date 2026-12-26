@@ -84,6 +84,8 @@ class VisitOptimizer(nn.Module):
                         "A private parameter cannot belong to two Neurons."
                     )
                 private_names.add(prefix + name)
+        if not owners:
+            return set()
         for name, parameter in module.named_parameters(remove_duplicate=False):
             if id(parameter) in owners and name not in private_names:
                 raise ValueError("A private parameter cannot also have an outer role.")
