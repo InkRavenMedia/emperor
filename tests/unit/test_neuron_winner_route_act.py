@@ -306,6 +306,66 @@ def test_last_survivor_escapes_while_runner_up_expands_sequence(monkeypatch):
     assert vector.grad.abs().sum() > 0
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_learned_padding_merges_repeated_rows_and_preserves_escapes(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+
+    cluster = _cluster(hops=1).float()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    first, second = cluster.cluster.values()
+    _Departures(first, [(2, 2, 0.75), (0, 0, 0.75), (1, 2, 0.25)])
+    cluster.to(device)
+
+    def expand_receiver(module, inputs, output):
+        # The two arrivals for image 0 each uncover a different token.
+        # Image 1 escapes. Image 2 also has a shorter branch at the first site.
+        padding = torch.tensor(
+            [
+                [True, False, True, True, True],
+                [True, True, False, True, True],
+                [True, True, True, False, False],
+            ],
+            device=device,
+        )
+        hidden = nn.functional.pad(output.hidden, (0, 0, 0, 1), value=8.0)
+        return replace(output, hidden=hidden, key_padding_mask=padding)
+
+    original = torch.tensor(
+        [
+            [False, True, True, True],
+            [False, True, False, True],
+            [True, False, True, True],
+        ],
+        device=device,
+    )
+    hidden = torch.zeros(3, 4, 4, device=device, requires_grad=True)
+    state = TransformerEncoderLayerState(hidden, key_padding_mask=original.clone())
+    with second.nucleus.model.register_forward_hook(expand_receiver):
+        result, trace = cluster(state, return_trace=True)
+
+    expected = torch.tensor(
+        [
+            [False, False, False, True, True],
+            [False, True, False, True, True],
+            [True, False, True, False, False],
+        ],
+        device=device,
+    )
+    torch.testing.assert_close(result.key_padding_mask, expected)
+    torch.testing.assert_close(state.key_padding_mask, original)
+    values = hidden.new_tensor(
+        [[0, 3.75, 1.25, 0, 0], [1, 0, 1, 0, 0], [0, 0.5, 0, 3.75, 6]]
+    )
+    torch.testing.assert_close(result.hidden, values[..., None].expand(-1, -1, 4))
+    (step,) = trace.steps
+    assert step.chosen_branch_indices.tolist() == [0, 0, 1]
+    assert step.forced_halt_mask.tolist() == [True, False, True]
+    result.hidden.sum().backward()
+    assert hidden.grad[original].count_nonzero() == 0
+    assert second.nucleus.model.shift.grad.item() == 7
+
+
 def test_empty_winner_at_cap_bypasses_previous_act_mass(monkeypatch):
     cluster = _cluster(hops=1, minimum=1)
     first, second = cluster.cluster.values()
