@@ -8,6 +8,7 @@ from unittest.mock import patch
 import torch
 from torch import Tensor, nn
 
+from emperor.compression import CompressionAxisOptions
 from emperor.layers import (
     AttentionResidualConfig,
     LayerState,
@@ -94,7 +95,14 @@ class TestNeuronOwnerIntegrity(NeuronTestCase):
         invalid_width = RecurrentCompressionConfig(
             input_dim=self.input_dim + 1, max_slots=2
         )
-        for value, error in ((object(), TypeError), (invalid_width, ValueError)):
+        feature_axis = RecurrentCompressionConfig(
+            axis=CompressionAxisOptions.FEATURE, max_slots=2
+        )
+        for value, error in (
+            (object(), TypeError),
+            (invalid_width, ValueError),
+            (feature_axis, ValueError),
+        ):
             before = torch.random.get_rng_state().clone()
             with self.assertRaisesRegex(error, "sequence_compression_config"):
                 Neuron(replace(template, sequence_compression_config=value))

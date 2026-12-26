@@ -5,7 +5,11 @@ import torch
 from torch import Tensor
 
 from emperor.neuron import Neuron
-from unit.test_neuron import FourFieldOnlySampler, NeuronTestCase
+from unit.test_neuron import (
+    FourFieldOnlySampler,
+    LearnableFourFieldSampler,
+    NeuronTestCase,
+)
 
 
 class TestNeuron(NeuronTestCase):
@@ -167,6 +171,46 @@ class TestNeuron(NeuronTestCase):
         )
         self.assertEqual(selected_neurons.shape, (self.batch_size, 2, 3))
         self.assertEqual(auxiliary_loss.shape, ())
+
+    def test_replacing_processing_memory_and_sampler_keeps_live_children(self):
+        neuron = self.neuron_config().build()
+        source = torch.arange(8.0).reshape(2, 4).requires_grad_()
+        neuron(source)
+        neuron.nucleus.model = torch.nn.Linear(4, 4, bias=False)
+        neuron.axons.memory_model = torch.nn.Linear(4, 4, bias=False)
+        neuron.terminal.sampler = LearnableFourFieldSampler([2], [0.5])
+        with torch.no_grad():
+            neuron.nucleus.model.weight.copy_(2 * torch.eye(4))
+            neuron.axons.memory_model.weight.copy_(3 * torch.eye(4))
+
+        calls = []
+
+        def observe(module, inputs, output):
+            calls.append(module)
+
+        children = [neuron.nucleus.model, neuron.axons.memory_model, neuron.terminal]
+        with ExitStack() as stack:
+            for child in children:
+                stack.enter_context(child.register_forward_hook(observe))
+            output, weights, coordinates, loss = neuron(source)
+
+        self.assertEqual(calls, children)
+        torch.testing.assert_close(output, 6 * source)
+        torch.testing.assert_close(weights, torch.full((2, 1), 0.5))
+        torch.testing.assert_close(
+            coordinates, neuron.terminal.neuron_connections[2].expand(2, 1, 3)
+        )
+        ((output * weights).sum() + loss).backward()
+        torch.testing.assert_close(source.grad, torch.full_like(source, 3))
+        self.assertEqual(
+            tuple(name for name, _ in neuron.named_parameters()),
+            (
+                "nucleus.model.weight",
+                "axons.memory_model.weight",
+                "terminal.sampler.probabilities",
+            ),
+        )
+        self.assertTrue(all(p.grad is not None for p in neuron.parameters()))
 
     def test_coordinate_embedding_disabled_by_default(self):
         model = self.neuron_config().build()
