@@ -1,9 +1,9 @@
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import torch
 
-from emperor.halting import ContinuousStabilityConfig
+from emperor.halting import ContinuousStabilityConfig, ReferenceRun
 from emperor.layers import (
     AttentionResidualConfig,
     LastLayerBiasOptions,
@@ -11,6 +11,7 @@ from emperor.layers import (
     RecurrentCompressionConfig,
 )
 from emperor.neuron import (
+    FixedRoundsExitConfig,
     NeuronClusterConfig,
     NeuronSequenceRoutingOptions,
     TerminalRoutingTreeConfig,
@@ -18,8 +19,12 @@ from emperor.neuron import (
     WeightedReadinessVoteConfig,
 )
 from emperor.sampler import BranchRouterConfig, CentroidRouterConfig, RouterConfig
+from emperor.transformer import (
+    TransformerDecoderLayerState,
+    TransformerEncoderLayerState,
+)
 from unit.test_neuron import NeuronTestCase
-from unit.test_neuron_local_routing import _local_tensor_config
+from unit.test_neuron_local_routing import _local_cluster, _local_tensor_config
 
 
 class TestNeuronClusterIntegrity(NeuronTestCase):
@@ -269,6 +274,57 @@ class TestNeuronClusterIntegrity(NeuronTestCase):
             model(torch.ones(2, 4))
         capture.assert_not_called()
 
+    def test_reference_checks_rows_and_enters_before_requiring_readout(self) -> None:
+        model = (
+            self.config(sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED)
+            .build()
+            .eval()
+        )
+        hidden = torch.arange(24.0).reshape(2, 3, 4).requires_grad_()
+        padding = torch.tensor([[False, True, False], [True, True, False]])
+        reference = Mock(spec=ReferenceRun)
+        token = ReferenceRun.current.set(reference)
+        try:
+            with self.assertRaisesRegex(ValueError, "aligned encoder samples"):
+                model(TransformerDecoderLayerState(hidden))
+            with self.assertRaisesRegex(ValueError, "at least one valid"):
+                model(
+                    TransformerEncoderLayerState(
+                        hidden, key_padding_mask=torch.ones_like(padding)
+                    )
+                )
+            reference.enter.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "bound task readout"):
+                model(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+            reference.enter.assert_called_once()
+            owner, features, cap = reference.enter.call_args.args
+            self.assertIs(owner, model)
+            self.assertEqual(cap, model.max_steps + 1)
+            self.assertFalse(features.requires_grad)
+            torch.testing.assert_close(
+                features, hidden.masked_fill(padding[..., None], 0)
+            )
+        finally:
+            ReferenceRun.current.reset(token)
+
+    def test_local_training_rejects_incompatible_inputs_before_sampling(self):
+        model = _local_cluster(FixedRoundsExitConfig(rounds=1)).train()
+        hidden = torch.randn(2, 3, 4)
+        sampler = model.entry_sampler
+        with patch.object(sampler, "sample_probabilities_and_indices") as sample:
+            with self.assertRaisesRegex(TypeError, "TransformerEncoderLayerState"):
+                model(TransformerDecoderLayerState(hidden))
+            with (
+                patch("torch.distributed.is_initialized", return_value=True),
+                patch("torch.distributed.get_world_size", return_value=2),
+                self.assertRaisesRegex(ValueError, "single-device training"),
+            ):
+                model(TransformerEncoderLayerState(hidden))
+            sample.assert_not_called()
+        result = model(TransformerEncoderLayerState(hidden))
+        self.assertEqual(result.hidden.shape, hidden.shape)
+        self.assertTrue(torch.isfinite(result.hidden).all())
+
     def test_bad_checkpoint_names_cannot_remove_live_neurons(self) -> None:
         for alias in ("neuron_-1_1_1", "neuron_2_1_X", "neuron-2-1-1", "cell-2"):
             with self.subTest(alias=alias):
@@ -461,8 +517,6 @@ class TestNeuronClusterIntegrity(NeuronTestCase):
                 torch.testing.assert_close(torch.get_rng_state(), before)
 
     def test_sequence_and_tensor_modes_reject_the_wrong_input(self) -> None:
-        from emperor.transformer import TransformerEncoderLayerState
-
         sequence = self.config(
             sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED
         ).build()
