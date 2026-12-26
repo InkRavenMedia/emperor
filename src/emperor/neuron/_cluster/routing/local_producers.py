@@ -23,19 +23,23 @@ class LocalProducers:
         self.rounds = torch.zeros_like(rows)
 
     def record(self, current: LocalRound, selected: Tensor, rows: Tensor) -> None:
-        real = current.valid.any(1)
+        real = current.valid[rows, selected]
         self.coordinates = torch.where(
             real[:, None], current.coordinates[rows, selected], self.coordinates
         )
         self.rounds = self.rounds.masked_fill(real, current.number)
+        # A sampler may route several slots of one row to the same receiver.
+        # Record each slot once, then retain only the selected real producer.
+        locations = rows.new_zeros((*current.valid.shape, 2))
         for branch in current.branches:
-            keep = selected[branch.rows] == branch.slots
-            locations = self.locations[branch.rows]
-            locations[:, 0].masked_fill_(keep, len(self.outputs))
-            indices = torch.arange(branch.rows.size(0), device=rows.device)
-            locations[:, 1] = torch.where(keep, indices, locations[:, 1])
-            self.locations[branch.rows] = locations
+            locations[branch.rows, branch.slots, 0] = len(self.outputs)
+            locations[branch.rows, branch.slots, 1] = torch.arange(
+                branch.rows.size(0), device=rows.device
+            )
             self.outputs.append(branch.tokens.hidden)
+        self.locations = torch.where(
+            real[:, None], locations[rows, selected], self.locations
+        )
         self.__retain_producers()
 
     def __retain_producers(self) -> None:

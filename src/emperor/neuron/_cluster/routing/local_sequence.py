@@ -30,22 +30,21 @@ class LocalTraversal:
         self.halted = torch.zeros_like(self.active)
         self.producers = LocalProducers(rows)
 
-    def advance(
-        self, current: LocalRound, decision: ExitDecision
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def advance(self, current: LocalRound, decision: ExitDecision) -> torch.Tensor:
         self.producers.record(current, decision.receiver, self.rows)
         current.branches.clear()
-        winner = current.probabilities.argmax(1)
-        escaped = self.active & ~current.valid[self.rows, winner]
+        escaped = self.active & ~current.winning_valid
         self.halted = self.halted | (self.active & decision.ready & ~escaped)
         self.active = (
-            self.active & ~escaped & ~self.halted & (current.number < self.limit)
+            self.active & ~escaped & ~self.halted
+            if current.number < self.limit
+            else torch.zeros_like(self.active)
         )
         if self.return_trace:
             self.steps.append(
-                current.trace(winner, decision.receiver, self.halted, self.active)
+                current.trace(decision.receiver, self.halted, self.active)
             )
-        return winner, escaped
+        return escaped
 
 
 class LocalSequence:
@@ -113,15 +112,15 @@ class LocalSequence:
             )
             loss = LayerState.sum_losses(loss, current.loss)
             decision = self.policy.decide(current, learning)
-            winner, escaped = traversal.advance(current, decision)
-            if not traversal.active.any():
+            escaped = traversal.advance(current, decision)
+            if number == traversal.limit or not traversal.active.any():
                 break
             tokens = current.mixture
             if self.visits.history_enabled:
                 history.append(tokens)
             routes = self.visits.depart(
                 tokens,
-                coordinates[traversal.rows, winner],
+                coordinates[traversal.rows, current.winner],
                 traversal.active,
                 escaped,
                 loss.new_zeros(()),
