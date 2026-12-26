@@ -162,7 +162,10 @@ class MaskedImagePretrainer(MaskedImageReadout, ClusterExperiment):
         return self._decode_image(hidden, shape).flatten(2).transpose(1, 2)
 
     def reconstruct(self, images: Tensor, mask: Tensor) -> tuple[Tensor, Tensor | None]:
-        with TaskReadout.bind(self._predict_pixels, mask.flatten(1)):
+        norm = getattr(self.encoder, "encoder_layer_norm", None)
+        with TaskReadout.bind(
+            self._predict_pixels, mask.flatten(1), modules=(norm, self.decoder)
+        ):
             encoded = cast("LayerState", self.encoder(self._mask_image(images, mask)))
         hidden = encoded.hidden.detach() if self._local_learning else encoded.hidden
         return self._decode_image(hidden, images), encoded.loss

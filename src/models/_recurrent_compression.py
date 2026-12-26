@@ -23,6 +23,7 @@ from models._image_patches import ImagePatchStages
 from models._recurrent_variants import (
     RecurrentResidualOptions,
     RecurrentVariantOptions,
+    TranslationVariantOptions,
     declare_variant_options,
     variant_updates,
 )
@@ -36,6 +37,13 @@ class RecurrentCompressionOptions:
 
 @dataclass(frozen=True, kw_only=True)
 class SequenceRecurrentOptions(RecurrentCompressionOptions, RecurrentVariantOptions):
+    pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class TranslationRecurrentOptions(
+    RecurrentCompressionOptions, TranslationVariantOptions
+):
     pass
 
 
@@ -82,9 +90,14 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
 
 
 def declare_sequence_options(
-    namespace: dict[str, Any], *, include_residual: bool = False
+    namespace: dict[str, Any],
+    *,
+    include_residual: bool = False,
+    translation: bool = False,
 ) -> None:
     options = RecurrentResidualOptions if include_residual else RecurrentVariantOptions
+    if translation:
+        options = TranslationVariantOptions
     declare_variant_options(namespace, options)
     declare_compression_options(namespace)
 
@@ -140,7 +153,10 @@ def bind_compression_options(config: ModuleType):
 def sequence_updates(
     values: dict[str, Any],
     source: ModuleType,
-    base: SequenceRecurrentOptions | SequenceResidualOptions | None,
+    base: SequenceRecurrentOptions
+    | SequenceResidualOptions
+    | TranslationRecurrentOptions
+    | None,
 ) -> dict[str, Any]:
     return variant_updates(values, source, base) | {
         "recurrent_compression_config": _compression_from_values(values, source, base)

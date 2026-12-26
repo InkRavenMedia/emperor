@@ -18,6 +18,7 @@ from model_runtime.packages import (
     parse_config_value,
     serialize_config_value,
 )
+from models.catalog import model_package
 
 
 @dataclass
@@ -86,3 +87,50 @@ def _config():
         recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
         recurrent_normalization=NormalizationOptions.RMS_NORM,
     )
+
+
+def test_run_plan_rejects_inactive_roles_and_respects_preset_defaults():
+    from model_runtime.runs import InvalidRunRequest, RunRequest, plan_runs
+
+    package = model_package("linears/linear")
+
+    def plan(preset, **options):
+        return plan_runs(
+            package,
+            RunRequest(presets=(preset,), datasets=("Mnist",), overrides=options),
+        )
+
+    role = _config().low_block_config
+    option = HierarchicalReasoningModelRecurrentConfig.__name__
+    for flags in (
+        dict(recurrent_flag=True),
+        dict(recurrent_flag=False, recurrent_composition_option=option),
+        dict(
+            recurrent_flag=True,
+            recurrent_composition_option="TinyRecursiveModelRecurrentConfig",
+        ),
+    ):
+        with pytest.raises(InvalidRunRequest, match="(?i)recurrent_low_block_config"):
+            plan("baseline", recurrent_low_block_config=role, **flags)
+    assert plan("baseline", recurrent_low_block_config=None).runs
+    assert plan(
+        "recurrent",
+        recurrent_low_block_config=role,
+        recurrent_composition_option=option,
+    ).runs
+
+
+def test_role_selection_cannot_be_overwritten_by_alias_or_dropped_on_import():
+    from model_runtime.packages import RuntimeDefaultsError
+
+    spec = model_package("linears/linear").runtime_defaults_spec
+    for role in ("high", "low"):
+        key = f"recurrent_{role}_block_config"
+        with pytest.raises(RuntimeDefaultsError, match="Duplicate override"):
+            spec.canonicalize_overrides(
+                {key: _config().low_block_config, key.upper(): None}
+            )
+        with pytest.raises(RuntimeDefaultsError, match="Unknown override"):
+            spec.canonicalize_overrides(
+                {"decoder_" + key: _config().high_block_config}, ignore_unknown=True
+            )

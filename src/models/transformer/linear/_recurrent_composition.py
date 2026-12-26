@@ -32,6 +32,8 @@ def build_recurrent_composition(
     latent_updates_per_answer_update: int,
     answer_update_count: int,
     high_cycles: int,
+    high_block_config: ConfigBase | None = None,
+    low_block_config: ConfigBase | None = None,
     low_cycles: int,
     initialization_standard_deviation: float,
     gradient_transition_count: int | None = None,
@@ -64,6 +66,8 @@ def build_recurrent_composition(
         recurrent_latent_updates_per_answer_update=latent_updates_per_answer_update,
         recurrent_answer_update_count=answer_update_count,
         recurrent_high_cycles=high_cycles,
+        recurrent_high_block_config=high_block_config,
+        recurrent_low_block_config=low_block_config,
         recurrent_low_cycles=low_cycles,
         recurrent_initialization_standard_deviation=initialization_standard_deviation,
     )

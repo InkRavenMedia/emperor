@@ -27,6 +27,11 @@ from models._attention_settings import strict_float_validation
 from models._compression import StackCompressionOptions, stack_compression_updates
 from models._halting import build_weighted_halting
 from models._projection_model import projection_stack_config
+from models._recurrent_roles import (
+    RecurrentRoleOptions,
+    declare_role_options,
+    scoped_roles,
+)
 from models._residual_stack import build_residual_config
 
 _Block = TypeVar("_Block", bound=ConfigBase)
@@ -72,7 +77,7 @@ class RecurrentHaltingModelOptions(StackCompressionOptions):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RecurrentVariantOptions(RecurrentHaltingModelOptions):
+class RecurrentVariantOptions(RecurrentHaltingModelOptions, RecurrentRoleOptions):
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
         RecurrentLayerConfig
     )
@@ -84,10 +89,10 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions):
 
     def configure_stack(self, stack: _Block) -> _Block | RecurrentCompositionConfig:
         configured = super().configure_stack(stack)
-        option = self.recurrent_composition_option
-        if option is RecurrentLayerConfig:
-            return configured
         if not isinstance(configured, RecurrentLayerConfig):
+            self.validate_roles(False, self.recurrent_composition_option)
+            if self.recurrent_composition_option is RecurrentLayerConfig:
+                return configured
             raise ValueError(
                 "Selecting a recurrent composition requires recurrent_flag=True."
             )
@@ -97,6 +102,7 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions):
         self, stack: RecurrentLayerConfig
     ) -> RecurrentCompositionConfig:
         option = cast(object, self.recurrent_composition_option)
+        self.validate_roles(True, self.recurrent_composition_option)
         if option is RecurrentLayerConfig:
             return stack
         if not isinstance(option, type) or not issubclass(
@@ -110,8 +116,7 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions):
             for field in fields(RecurrentLayerConfig)
         }
         values.update(
-            high_block_config=stack.block_config,
-            low_block_config=stack.block_config,
+            **self.role_configs(stack.block_config),
             initialization_standard_deviation=self.recurrent_initialization_standard_deviation,
             latent_updates_per_answer_update=self.recurrent_latent_updates_per_answer_update,
             answer_update_count=self.recurrent_answer_update_count,
@@ -127,6 +132,18 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions):
         )
         composition.registry_owner()
         return composition
+
+
+@dataclass(frozen=True, kw_only=True)
+class TranslationVariantOptions(RecurrentVariantOptions):
+    encoder_recurrent_high_block_config: ConfigBase | None = None
+    encoder_recurrent_low_block_config: ConfigBase | None = None
+    decoder_recurrent_high_block_config: ConfigBase | None = None
+    decoder_recurrent_low_block_config: ConfigBase | None = None
+
+    def for_stage(self, stage: str) -> RecurrentVariantOptions:
+        overrides = scoped_roles(self, stage)
+        return replace(self, **overrides) if overrides else self
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -250,6 +267,9 @@ def declare_variant_options(
         HierarchicalReasoningModelRecurrentConfig,
     ):
         namespace[option.__name__] = option
+    declare_role_options(
+        namespace, translation=issubclass(options_type, TranslationVariantOptions)
+    )
 
 
 def variant_updates(

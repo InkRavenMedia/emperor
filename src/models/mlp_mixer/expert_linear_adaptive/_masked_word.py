@@ -185,7 +185,7 @@ def build_experiment_config(runtime: RuntimeOptions) -> MaskedWordExperimentConf
         embedding_dim=runtime.hidden_dim,
         padding_idx=0,
     )
-    mixer_encoder_config = runtime.configure_compression(
+    mixer_encoder_config = runtime.configure_stack(
         encoder_config(runtime, runtime.sequence_length)
     )
     return MaskedWordExperimentConfig(
@@ -200,6 +200,7 @@ def build_experiment_config(runtime: RuntimeOptions) -> MaskedWordExperimentConf
             fixed_image=False,
         ),
         encoder_output_normalization=runtime.encoder_output_normalization,
+        encoder_layer_norm_position=runtime.layer_norm_position,
         embedding_dropout_probability=runtime.embedding_dropout_probability,
     )
 

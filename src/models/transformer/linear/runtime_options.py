@@ -31,6 +31,7 @@ from emperor.memory import (
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
 from models._recurrent_compression import RecurrentCompressionOptions
+from models._recurrent_roles import RecurrentRoleOptions
 from models._recurrent_variants import RecurrentHaltingModelOptions
 from models._stack_options import resolve_transformer_controller_options
 
@@ -38,7 +39,9 @@ from ._residual import inherit_if_unset as inherit_if_unset
 
 
 @dataclass(frozen=True)
-class TransformerStackOptions(_sequence_expansion.SequenceExpansionOptions):
+class TransformerStackOptions(
+    _sequence_expansion.SequenceExpansionOptions, RecurrentRoleOptions
+):
     num_layers: int = 3
     layer_norm_position: LayerNormPositionOptions = LayerNormPositionOptions.BEFORE
     normalization: NormalizationOptions = field(
@@ -193,7 +196,7 @@ class DynamicMemoryOptions:
 
 
 @dataclass(frozen=True)
-class RecurrentControllerOptions:
+class RecurrentControllerOptions(RecurrentRoleOptions):
     recurrent_flag: bool = False
     recurrent_max_steps: int = 2
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
