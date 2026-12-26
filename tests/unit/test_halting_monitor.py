@@ -185,6 +185,47 @@ class _TwoHaltingOwner(LightningModule):
 
 
 class HaltingUsageTrackerTests(unittest.TestCase):
+    def test_step_count_survives_reduced_precision_and_strict_load(self) -> None:
+        for dtype, depth in ((torch.bfloat16, 257), (torch.float16, 2049)):
+            with self.subTest(dtype=dtype):
+                tracker = HaltingUsageTracker().to(dtype)
+                state = HaltingStateBase()
+                tracker.begin_forward()
+                for _ in range(depth):
+                    tracker.record_step(state)
+                tracker.record_final(None, state)
+
+                metrics = _HaltingDiagnostics.calculate(tracker)
+                self.assertEqual(metrics.step_count.item(), depth)
+                self.assertEqual(metrics.survival.numel(), depth)
+                expected = torch.tensor(float(depth))
+                torch.testing.assert_close(tracker.last_step_count, expected)
+
+                saved = tracker.state_dict()
+                self.assertEqual(saved["last_survival"].dtype, dtype)
+                restored = HaltingUsageTracker()
+                restored.load_state_dict(saved, strict=True)
+                restored.to(dtype)
+                torch.testing.assert_close(restored.last_step_count, expected)
+
+                for assign in (False, True):
+                    legacy = dict(saved, last_step_count=expected.to(dtype))
+                    restored.load_state_dict(legacy, strict=True, assign=assign)
+                    torch.testing.assert_close(restored.last_step_count, expected)
+
+                    del legacy["last_survival"]
+                    restored.load_state_dict(legacy, strict=False, assign=assign)
+                    torch.testing.assert_close(
+                        restored.last_step_count, expected.to(dtype).float()
+                    )
+
+                    legacy["last_survival"] = torch.ones(2, dtype=dtype)
+                    legacy["last_step_count"] = torch.tensor(4.0, dtype=dtype)
+                    restored.load_state_dict(legacy, strict=True, assign=assign)
+                    torch.testing.assert_close(
+                        restored.last_step_count, torch.tensor(4.0)
+                    )
+
     def test_records_halting_depth_and_raw_and_effective_ponder_losses(self) -> None:
         tracker = HaltingUsageTracker()
         state = base_state(torch.ones(1))
