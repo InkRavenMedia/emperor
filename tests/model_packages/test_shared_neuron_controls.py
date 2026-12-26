@@ -1,4 +1,5 @@
 import json
+from contextlib import ExitStack
 from dataclasses import replace
 from types import ModuleType
 
@@ -10,6 +11,7 @@ from emperor.layers import ActivationOptions
 from emperor.neuron import NeuronCluster, TerminalRoutingTreeDepthOptions
 from model_runtime.packages.configuration import parse_config_value
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.runs.checkpoints import _strict_preload_model_state
 from models._cluster_config import _projection
 from models._cluster_controls import (
     apply_advanced_cluster_controls,
@@ -201,6 +203,67 @@ def test_vit_public_controls_customize_beamed_sequence_routing():
     logits = result[0] if isinstance(result, tuple) else result
     assert logits.shape == (1, 10)
     assert torch.isfinite(logits).all()
+
+
+def _vit_with_converging_beams(beam_width, **overrides):
+    torch.manual_seed(520)
+    package = model_package("vit/linear")
+    values = package.runtime_defaults_spec.parse_overrides(
+        {
+            "batch_size": 4,
+            "image_patch_size": 14,
+            "stack_num_layers": 1,
+            "cluster_flag": True,
+            "cluster_routing_mode": "LEARNED",
+            "cluster_x_axis_total_neurons": 2,
+            "cluster_beam_width": beam_width,
+            # Select every box offset so each live path reaches both sites.
+            "cluster_terminal_top_k": 27,
+            "cluster_max_steps": 1,
+            **overrides,
+        }
+    )
+    configuration = package.build_configuration(config_overrides=values)
+    return package.build_model(configuration).eval()
+
+
+def test_vit_beam_capacity_preserves_declared_recurrent_checkpoint_identity():
+    recurrent = dict(
+        recurrent_flag=True, recurrent_max_steps=2, recurrent_initial_iterations=2
+    )
+    # Original checkpoints recorded the declared input limit on both paths.
+    # Grouping more live rows per visit leaves the recurrent transition unchanged.
+    reference = _vit_with_converging_beams(1, **recurrent).state_dict()
+    model = _vit_with_converging_beams(2, **recurrent)
+    identities = [
+        entry["emperor_recurrent_v1"]
+        for entry in reference._metadata.values()
+        if "emperor_recurrent_v1" in entry
+    ]
+    assert len(identities) == 2
+    _strict_preload_model_state(reference, model)
+
+
+@pytest.mark.parametrize("beam_width", [1, 2])
+def test_vit_groups_converging_beams_in_one_attention_call_per_site(beam_width):
+    model = _vit_with_converging_beams(beam_width)
+    calls = {site.nucleus: [] for site in model.transformer.cluster.values()}
+
+    def record_visit(nucleus, inputs):
+        calls[nucleus].append(inputs[0].hidden.size(0))
+
+    images = torch.randn(4, 1, 28, 28)
+    with ExitStack() as hooks, torch.no_grad():
+        for nucleus in calls:
+            hooks.enter_context(nucleus.register_forward_pre_hook(record_visit))
+        partial = model(images[:2])
+        full = model(images)
+
+    assert len(calls) == 2
+    for visits in calls.values():
+        assert visits == [2, 2 * beam_width, 4, 4 * beam_width]
+    assert full.shape == (4, 10)
+    torch.testing.assert_close(full[:2], partial)
 
 
 @pytest.mark.parametrize("package_name", ["expert_linear_adaptive", "linear_adaptive"])
