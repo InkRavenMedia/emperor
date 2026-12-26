@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+import torch
 from torch import Tensor, nn
 
 from emperor._validation import RecurrentSlotLayout
@@ -30,20 +31,43 @@ class FeedbackProjection(nn.Module):
 
     def forward(self, hidden: Tensor, rows: FeedbackRows) -> LayerState:
         inputs = hidden.flatten(0, 1)
-        output = inputs.new_zeros(inputs.shape)
         if self.sequence_length is not None:
+            output = inputs.new_zeros(inputs.shape)
             loss = self.__project_sequences(inputs, rows, output)
         else:
-            loss = self.__project_rows(inputs, rows.positions, output)
+            dense = (
+                inputs.layout == torch.strided
+                and 0 < rows.positions.numel() == rows.valid.numel() == inputs.size(0)
+                and rows.positions.device == inputs.device
+            )
+            buffer = None if dense else inputs.new_zeros(inputs.shape)
+            output, loss = self.__project_rows(inputs, rows.positions, buffer)
         return LayerState(output.reshape_as(hidden), loss)
 
     def __project_rows(
-        self, inputs: Tensor, positions: Tensor, output: Tensor
-    ) -> Tensor | None:
+        self, inputs: Tensor, positions: Tensor, output: Tensor | None
+    ) -> tuple[Tensor, Tensor | None]:
+        # Keep the input gather even on dense rows so repeated uses of a
+        # shared trunk retain their backward order.
         selected = inputs.index_select(0, positions)
         state = LayerState.run_tensor_module(self.layer, selected)
-        output.index_copy_(0, positions, state.hidden)
-        return state.loss
+        result = state.hidden
+        if (
+            output is None
+            and torch.is_tensor(result)
+            and result.layout == torch.strided
+            and result.shape == inputs.shape
+            and result.dtype == inputs.dtype
+            and result.device == inputs.device
+        ):
+            # An ordered gather owns the output and preserves the contiguous
+            # gradient the child receives even from a strided upstream seed.
+            return result.index_select(0, positions), state.loss
+        if output is None:
+            # Let the same scatter validate an incompatible dense result.
+            output = inputs.new_zeros(inputs.shape)
+        output.index_copy_(0, positions, result)
+        return output, state.loss
 
     def __project_sequences(
         self, inputs: Tensor, rows: FeedbackRows, output: Tensor
@@ -55,7 +79,7 @@ class FeedbackProjection(nn.Module):
             if self.sequence_first:
                 positions = positions.T
             with RecurrentSlotLayout.bind(length, batch_first=not self.sequence_first):
-                current = self.__project_rows(inputs, positions.flatten(), output)
+                _, current = self.__project_rows(inputs, positions.flatten(), output)
             loss = LayerState.sum_losses(loss, current)
         return loss
 

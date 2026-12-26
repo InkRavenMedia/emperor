@@ -60,6 +60,88 @@ def test_reconstruction_uses_its_own_projection_and_only_valid_rows():
     assert all(p.grad is not None for p in first.parameters())
 
 
+class _MutableProjection(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.shift = torch.nn.Parameter(torch.tensor(0.5, dtype=torch.float64))
+
+    def forward(self, values):
+        assert values.is_contiguous()
+        self.view = values.add_(self.shift).T
+        return self.view
+
+    def get_auxiliary_loss(self):
+        return self.shift.square()
+
+
+@pytest.mark.parametrize("transpose", [True, False])
+def test_dense_feedback_isolates_an_inplace_child_and_its_returned_view(transpose):
+    cfg = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True)),
+        reconstruction=InputReconstructionConfig(),
+    )
+    feedback = NeuronFeedback(cfg, width=4)
+    child = _MutableProjection()
+    feedback.projections.reconstruction.layer = child
+    hidden = torch.arange(16.0, dtype=torch.float64).reshape(2, 2, 4)
+    if transpose:
+        hidden = hidden.transpose(0, 1)
+    source = hidden.clone()
+    actual = feedback(hidden.requires_grad_(), torch.ones(2, 2, dtype=torch.bool))
+    expected = (hidden.flatten(0, 1) + child.shift).T.reshape_as(hidden)
+    torch.testing.assert_close(hidden, source)
+    torch.testing.assert_close(actual.reconstruction, expected)
+    assert actual.reconstruction.is_contiguous()
+    torch.testing.assert_close(actual.auxiliary, child.shift.square())
+    # A caller can supply a strided seed. The child's own gradient still
+    # arrives in contiguous row order, including for a transposed readout.
+    seen = []
+    seed = torch.arange(32, dtype=hidden.dtype).reshape(2, 2, 8)[..., ::2]
+    with child.view.register_hook(seen.append):
+        torch.autograd.grad(actual.reconstruction, hidden, seed, retain_graph=True)
+    assert seen[0].is_contiguous()
+    torch.testing.assert_close(seen[0], seed.reshape(4, 4))
+    inputs = (hidden, child.shift)
+    gradients = torch.autograd.grad(
+        actual.reconstruction.square().sum() + actual.auxiliary,
+        inputs,
+        create_graph=True,
+    )
+    reference = torch.autograd.grad(
+        expected.square().sum() + child.shift.square(), inputs, create_graph=True
+    )
+    torch.testing.assert_close(gradients, reference, atol=0, rtol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(gradients[0].sum(), inputs),
+        torch.autograd.grad(reference[0].sum(), inputs),
+        atol=0,
+        rtol=0,
+    )
+    actual.reconstruction.detach().zero_()
+    torch.testing.assert_close(child.view, expected.reshape(4, 4))
+
+
+@pytest.mark.parametrize("bad_result", ["dtype", "shape"])
+def test_dense_feedback_rejects_malformed_results_without_retrying_the_child(
+    bad_result,
+):
+    feedback = NeuronFeedback(shared_config(), width=2)
+    calls = []
+
+    def malformed(module, inputs, result):
+        calls.append(module)
+        return result.double() if bad_result == "dtype" else result[:, :-1]
+
+    layer = feedback.projections.reconstruction.layer
+    with (
+        layer.register_forward_hook(malformed),
+        pytest.raises(RuntimeError, match="index_copy"),
+    ):
+        feedback(torch.randn(2, 3, 2), torch.ones(2, 3, dtype=torch.bool))
+    assert calls == [layer]
+
+
 def shared_config():
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveLinearLayerConfig,
@@ -185,6 +267,59 @@ def test_invalid_feedback_settings_fail_before_projection_builds():
         with pytest.raises((ValueError, TypeError), match=match):
             NeuronFeedback(invalid, width=2)
         assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("width", [0, True, 2.0])
+def test_feedback_requires_a_positive_integer_width_before_allocation(width):
+    config = shared_config()
+    before = torch.get_rng_state()
+    with pytest.raises(ValueError, match="width must be a positive integer"):
+        NeuronFeedback(config, width=width)
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
+def test_bad_readout_cannot_allocate_the_shared_trunk():
+    config = shared_config()
+    projections = config.projections
+    invalid = replace(projections.synthetic_readout, bias_flag=1)
+    bad = replace(config, projections=replace(projections, synthetic_readout=invalid))
+    before = torch.get_rng_state()
+    with pytest.raises(TypeError, match="synthetic requires a Boolean bias_flag"):
+        NeuronFeedback(bad, width=2)
+    torch.testing.assert_close(torch.get_rng_state(), before)
+    feedback = NeuronFeedback(config, width=2)
+    assert feedback.projections.synthetic.layer.bias_params is not None
+
+
+def test_invalid_features_and_memory_are_rejected_before_any_projection():
+    feedback = NeuronFeedback(shared_config(), width=2)
+    trunk = feedback.projections.trunk.layer
+    decay = trunk.adaptive_behaviour.weight_model._decay_policy.decay_step
+    values = torch.arange(12.0).reshape(2, 3, 2)
+    context = values + 100
+    valid = torch.tensor([[True, True, False], [True, False, False]])
+    previous = torch.tensor([[True, False, False], [True, True, False]])
+    calls = []
+    with trunk.register_forward_pre_hook(lambda _, args: calls.append(args[0])):
+        for hidden, mask, memory, overlap, reason in (
+            (values[0], valid, None, None, "features"),
+            (values[..., :1], valid, None, None, "features"),
+            (values, valid.T, None, None, "validity mask"),
+            (values, valid.float(), None, None, "validity mask"),
+            (values, valid, context, None, "supplied together"),
+            (values, valid, None, previous, "supplied together"),
+            (values, valid, context[:, :2], previous, "memory_input must match"),
+            (values, valid, context, previous.T, "memory_valid"),
+            (values, valid, context, previous.long(), "memory_valid"),
+        ):
+            with pytest.raises(ValueError, match=reason):
+                feedback(hidden, mask, memory, overlap)
+        assert not calls and decay.item() == 0
+        result = feedback(values, valid, context, previous)
+    assert len(calls) == 2 and decay.item() == 1
+    torch.testing.assert_close(calls[0], values[valid])
+    torch.testing.assert_close(calls[1], context[valid & previous])
+    assert result.memory[~(valid & previous)].count_nonzero() == 0
 
 
 def test_independent_heads_use_distinct_registered_weights_and_call_schedules():
@@ -360,6 +495,45 @@ def test_grouped_feedback_rejects_flattened_rows_even_if_count_divides_evenly():
     config = grouped_template(MeanGroupingConfig(scope=Scope.ROWS, chunk_size=2))
     with pytest.raises(ValueError, match="SEQUENCE"):
         NeuronFeedback(config, width=2)
+
+
+def test_feedback_rejects_grouping_inside_a_trunk_weight_generator():
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterGroupingScopeOptions as Scope,
+    )
+    from support.adaptive_grouping import grouping_value
+
+    config = shared_config()
+    generator = config.projections.trunk.adaptive_augmentation_config.weight_config
+    nested = grouped_template(grouping_value(Scope.SEQUENCE, 2))
+    generator.model_config.layer_config.layer_model_config = (
+        nested.projections.reconstruction
+    )
+    before = torch.get_rng_state()
+    with pytest.raises(
+        ValueError, match="nested grouping at trunk.*layer_model_config"
+    ):
+        NeuronFeedback(config, width=2)
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
+def test_grouped_feedback_checks_sequence_length_before_adaptive_updates():
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterGroupingScopeOptions as Scope,
+    )
+    from support.adaptive_grouping import grouping_value
+
+    config = grouped_template(grouping_value(Scope.SEQUENCE, 2, sequence_length=4))
+    feedback = NeuronFeedback(config, width=2)
+    layer = feedback.projections.reconstruction.layer
+    decay = layer.adaptive_behaviour.weight_model._decay_policy.decay_step
+    values = torch.arange(16.0).reshape(2, 4, 2)
+    valid = torch.ones(2, 4, dtype=torch.bool)
+    with pytest.raises(ValueError, match="sequence_length must match"):
+        feedback(values.transpose(0, 1), valid.T)
+    assert decay.item() == 0
+    assert feedback(values, valid).reconstruction.shape == values.shape
+    assert decay.item() == 1
 
 
 def adaptive_weights():
@@ -540,7 +714,9 @@ def test_empty_feedback_keeps_the_input_derivative_without_touching_parameters()
     assert all(parameter.grad is None for parameter in feedback.parameters())
 
 
-@pytest.mark.parametrize("return_mode", ["direct", "zero", "frozen", "shuffled"])
+@pytest.mark.parametrize(
+    "return_mode", ["direct", "zero", "frozen", "shuffled", "dense"]
+)
 def test_shared_gradient_matches_sum_of_independent_adaptive_calls(return_mode):
     from copy import deepcopy
 
@@ -553,6 +729,9 @@ def test_shared_gradient_matches_sum_of_independent_adaptive_calls(return_mode):
     valid = torch.arange(5) < torch.tensor([4, 3, 5])[:, None]
     overlap = valid.clone()
     overlap[1] = False
+    if return_mode == "dense":
+        valid.fill_(True)
+        overlap.fill_(True)
     context = torch.randn_like(current)
     seed = torch.randn_like(current)
     if return_mode == "shuffled":
