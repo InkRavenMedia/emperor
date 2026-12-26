@@ -7,21 +7,15 @@ import torch
 from torch import Tensor
 
 if TYPE_CHECKING:
-    from typing import Literal, Protocol, overload
+    from typing import Literal, Protocol
 
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._trace import NeuronClusterTrace
 
     class _CoordinateRows(Protocol):
-        @overload
         def unique(
-            self, *, dim: int, return_inverse: Literal[True]
+            self, *, dim: int | None, return_inverse: Literal[True]
         ) -> tuple[Tensor, Tensor]: ...
-
-        @overload
-        def unique(
-            self, *, dim: int, return_inverse: Literal[False] = False
-        ) -> Tensor: ...
 
 
 @dataclass(frozen=True)
@@ -132,20 +126,17 @@ class NeuronDiagnostics:
         if trace.entry_active_mask.numel() == 0:
             return None
         route_depth = trace.entry_active_mask.detach().float()
+        survival_stages = [route_depth.mean()]
+        escape_masks = [trace.entry_escape_mask]
+        valid_masks = [trace.entry_valid_mask]
         for route_step in trace.steps:
-            route_depth = route_depth + route_step.active_mask.detach().float()
-        escape_masks = [trace.entry_escape_mask] + [
-            route_step.escape_mask for route_step in trace.steps
-        ]
-        valid_masks = [trace.entry_valid_mask] + [
-            route_step.valid_mask for route_step in trace.steps
-        ]
+            active = route_step.active_mask.detach().float()
+            route_depth = route_depth + active
+            survival_stages.append(active.mean())
+            escape_masks.append(route_step.escape_mask)
+            valid_masks.append(route_step.valid_mask)
         final_halt_mask = (
             trace.steps[-1].halt_mask if trace.steps else trace.entry_halt_mask
-        )
-        survival_stages = [trace.entry_active_mask.detach().float().mean()]
-        survival_stages.extend(
-            route_step.active_mask.detach().float().mean() for route_step in trace.steps
         )
         return RouteDiagnosticMetrics(
             route_depth=route_depth,
@@ -196,26 +187,30 @@ class NeuronDiagnostics:
         cls,
         trace: "NeuronClusterTrace",
     ) -> EntryRoutingMetrics | None:
-        entry_probabilities = trace.entry_probabilities.detach().float()
-        if entry_probabilities.numel() == 0:
+        gates = trace.entry_probabilities.detach()
+        # Signed centroid gates are valid routing weights but cannot define a
+        # probability distribution. Omit only the probability metrics.
+        if not gates.numel() or not (torch.isfinite(gates) & (gates >= 0)).all():
             return None
-        normalized_entry_probabilities = entry_probabilities / entry_probabilities.sum(
-            dim=-1,
-            keepdim=True,
-        ).clamp_min(1e-9)
-        per_sample_entry_entropy = cls._distribution_entropy(
-            normalized_entry_probabilities,
-            dimension=-1,
-        )
-        marginal_entry_probabilities = cls._entry_destination_mass(
-            trace, normalized_entry_probabilities
-        )
+        if gates.size(-1) == 1:
+            normalized = (gates > 0).float()
+            mean_entropy = normalized.new_zeros(())
+        else:
+            if gates.dtype != torch.float64:
+                gates = gates.float()
+            # Bound the sum before normalizing and retain tiny positive masses.
+            # Ordinary probabilities already fit in [0, 1].
+            scaled = gates / gates.amax(dim=-1, keepdim=True).clamp_min(1)
+            mass = scaled.sum(dim=-1, keepdim=True)
+            normalized = (scaled / mass.masked_fill(mass == 0, 1)).float()
+            mean_entropy = cls._distribution_entropy(normalized, dimension=-1).mean()
+        marginal_entry_probabilities = cls._entry_destination_mass(trace, normalized)
         marginal_entry_probabilities = (
             marginal_entry_probabilities
             / marginal_entry_probabilities.sum().clamp_min(1e-9)
         )
         return EntryRoutingMetrics(
-            mean_entropy=per_sample_entry_entropy.mean(),
+            mean_entropy=mean_entropy,
             marginal_entropy=cls._distribution_entropy(
                 marginal_entry_probabilities,
                 dimension=-1,
@@ -226,23 +221,44 @@ class NeuronDiagnostics:
             ),
         )
 
-    @staticmethod
+    @classmethod
     def _entry_destination_mass(
-        trace: "NeuronClusterTrace", normalized_probabilities: Tensor
+        cls, trace: "NeuronClusterTrace", normalized_probabilities: Tensor
     ) -> Tensor:
         entry_count = trace.entry_coordinates.shape[0]
         coordinates = torch.cat(
             (trace.entry_coordinates, trace.entry_selected_coordinates.reshape(-1, 3))
         )
-        unique_coordinates, coordinate_indices = cast(
-            "_CoordinateRows", coordinates
-        ).unique(dim=0, return_inverse=True)
-        destination_mass = normalized_probabilities.new_zeros(
-            unique_coordinates.shape[0]
-        ).scatter_add(
+        count, coordinate_indices = cls._coordinate_groups(coordinates)
+        destination_mass = normalized_probabilities.new_zeros(count).scatter_add(
             0, coordinate_indices[entry_count:], normalized_probabilities.flatten()
         )
         return destination_mass[coordinate_indices[:entry_count]]
+
+    @staticmethod
+    def _coordinate_groups(coordinates: Tensor) -> tuple[int, Tensor]:
+        # Sorting row tensors dominates larger CPU traces. Pack three offsets
+        # into one signed int64 when each fits in 21 bits. Compute the span in
+        # Python so even the full int64 range cannot overflow the guard.
+        if (
+            coordinates.device.type == "cpu"
+            and coordinates.dtype == torch.int64
+            and coordinates.size(0) >= 16
+        ):
+            minimum, maximum = torch.aminmax(coordinates)
+            origin = int(minimum)
+            radix = int(maximum) - origin + 1
+            if radix <= 2**21:
+                x, y, z = coordinates.unbind(1)
+                keys = ((x - origin) * radix + (y - origin)) * radix + (z - origin)
+                groups, indices = cast("_CoordinateRows", keys).unique(
+                    dim=None, return_inverse=True
+                )
+                return groups.numel(), indices
+        groups, indices = cast("_CoordinateRows", coordinates).unique(
+            dim=0, return_inverse=True
+        )
+        return groups.size(0), indices
 
     @staticmethod
     def valid_coordinates(
@@ -253,12 +269,27 @@ class NeuronDiagnostics:
             yield route_step.selected_coordinates, route_step.valid_mask
 
     @classmethod
+    def _selected_coordinates(
+        cls, trace: "NeuronClusterTrace"
+    ) -> tuple[Tensor, Tensor]:
+        stages = tuple(cls.valid_coordinates(trace))
+        if len(stages) == 1:
+            return stages[0]
+        # Stages can have different widths. Flatten before joining to select
+        # valid rows once, avoiding a device synchronization for every stage.
+        coordinates = torch.cat([rows.reshape(-1, 3) for rows, _ in stages])
+        valid = torch.cat([mask.flatten() for _, mask in stages])
+        return coordinates, valid
+
+    @classmethod
     def neuron_utilization(
         cls, trace: "NeuronClusterTrace", width: int, height: int
     ) -> Tensor:
-        grid = torch.zeros(width, height)
-        for coordinates, valid_mask in cls.valid_coordinates(trace):
-            cls.accumulate_coordinate_counts(grid, coordinates, valid_mask)
+        # Grid capacity can dwarf the occupied sites. Keep it on the host and
+        # transfer only the projected destinations for this observation.
+        grid = torch.zeros(width, height, device="cpu")
+        coordinates, valid = cls._selected_coordinates(trace)
+        cls.accumulate_coordinate_counts(grid, coordinates, valid)
         return grid / grid.max().clamp_min(1e-6)
 
     @staticmethod
@@ -267,38 +298,30 @@ class NeuronDiagnostics:
         coordinates: Tensor,
         valid_mask: Tensor,
     ) -> None:
-        valid_coordinates = (
-            coordinates.detach()[valid_mask.detach().bool()].reshape(-1, 3).cpu()
-        )
-        if valid_coordinates.numel() == 0:
+        if utilization_grid.numel() == 0:
             return
-        x_indices = valid_coordinates[:, 0].long() - 1
-        y_indices = valid_coordinates[:, 1].long() - 1
-        coordinates_in_range_mask = (
-            (x_indices >= 0)
-            & (x_indices < utilization_grid.shape[0])
-            & (y_indices >= 0)
-            & (y_indices < utilization_grid.shape[1])
+        width, height = utilization_grid.shape
+        x, y, _ = coordinates.detach().long().unbind(-1)
+        included = (
+            valid_mask.detach().bool()
+            & (x >= 1)
+            & (x <= width)
+            & (y >= 1)
+            & (y <= height)
         )
-        x_indices = x_indices[coordinates_in_range_mask]
-        y_indices = y_indices[coordinates_in_range_mask]
-        if x_indices.numel() == 0:
-            return
-        flattened_coordinate_indices = x_indices * utilization_grid.shape[1] + y_indices
-        utilization_grid.view(-1).index_add_(
-            0,
-            flattened_coordinate_indices,
-            torch.ones_like(
-                flattened_coordinate_indices,
-                dtype=utilization_grid.dtype,
-            ),
-        )
+        indices = ((x - 1) * height + y - 1).masked_fill_(~included, -1)
+        flat = indices.flatten().to(utilization_grid.device)
+        # Masked slots contribute zero at a safe index.
+        hits = (flat >= 0).to(utilization_grid.dtype)
+        utilization_grid.view(-1).index_add_(0, flat.clamp_min_(0), hits)
 
     @staticmethod
     def _average_mask_fraction(masks: list[Tensor]) -> Tensor:
         nonempty_mask_fractions = [
             mask.detach().float().mean() for mask in masks if mask.numel() > 0
         ]
+        if len(nonempty_mask_fractions) == 1:
+            return nonempty_mask_fractions[0]
         return (
             torch.stack(nonempty_mask_fractions).mean()
             if nonempty_mask_fractions
@@ -307,16 +330,12 @@ class NeuronDiagnostics:
 
     @classmethod
     def _count_active_neurons(cls, trace: "NeuronClusterTrace") -> Tensor:
-        active_coordinate_rows: list[Tensor] = []
-        for selected_coordinates, valid_mask in cls.valid_coordinates(trace):
-            valid_coordinates = selected_coordinates[valid_mask.bool()]
-            if valid_coordinates.numel() > 0:
-                active_coordinate_rows.append(valid_coordinates.reshape(-1, 3))
-        if not active_coordinate_rows:
+        coordinates, valid = cls._selected_coordinates(trace)
+        coordinates = coordinates[valid.bool()]
+        if not coordinates.numel():
             return torch.zeros(())
-        coordinates = cast("_CoordinateRows", torch.cat(active_coordinate_rows))
-        unique_active_coordinates = coordinates.unique(dim=0)
-        return torch.tensor(float(unique_active_coordinates.shape[0]))
+        count, _ = cls._coordinate_groups(coordinates)
+        return torch.tensor(float(count))
 
     @staticmethod
     def _distribution_entropy(
