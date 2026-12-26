@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
-from itertools import product
 from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
@@ -200,13 +200,9 @@ class RoutingTreeCompiler:
         maximum_regions: int,
     ) -> AxisSubdivision:
         axis_spans = cls.__axis_spans(bounds)
-        bounded_subdivision_candidates = cls.__bounded_subdivision_candidates(
-            axis_spans,
-            maximum_regions,
-        )
+        candidates = cls.__maximal_subdivisions(axis_spans, maximum_regions)
         subdivision_score = partial(cls.__subdivision_score, axis_spans=axis_spans)
-        best_subdivision = min(bounded_subdivision_candidates, key=subdivision_score)
-        return best_subdivision
+        return min(candidates, key=subdivision_score)
 
     @staticmethod
     def __axis_spans(bounds: AxisBounds) -> tuple[int, int, int]:
@@ -217,34 +213,27 @@ class RoutingTreeCompiler:
         axis_spans = (x_axis_span, y_axis_span, z_axis_span)
         return axis_spans
 
-    @classmethod
-    def __bounded_subdivision_candidates(
-        cls,
+    @staticmethod
+    def __maximal_subdivisions(
         axis_spans: tuple[int, int, int],
         maximum_regions: int,
-    ) -> Iterator[AxisSubdivision]:
-        x_axis_split_count_after_last = axis_spans[0] + 1
-        y_axis_split_count_after_last = axis_spans[1] + 1
-        z_axis_split_count_after_last = axis_spans[2] + 1
-        x_axis_split_counts = range(1, x_axis_split_count_after_last)
-        y_axis_split_counts = range(1, y_axis_split_count_after_last)
-        z_axis_split_counts = range(1, z_axis_split_count_after_last)
-        all_subdivision_candidates = product(
-            x_axis_split_counts,
-            y_axis_split_counts,
-            z_axis_split_counts,
-        )
-        bounded_subdivision_candidates = (
-            subdivision
-            for subdivision in all_subdivision_candidates
-            if cls.__subdivision_region_count(subdivision) <= maximum_regions
-        )
-        return bounded_subdivision_candidates
-
-    @staticmethod
-    def __subdivision_region_count(subdivision: AxisSubdivision) -> int:
-        x_axis_split_count, y_axis_split_count, z_axis_split_count = subdivision
-        return x_axis_split_count * y_axis_split_count * z_axis_split_count
+    ) -> list[AxisSubdivision]:
+        # Region count outranks every shape score. For each x/y split only the
+        # largest admissible z split can tie for the best count.
+        x_span, y_span, z_span = axis_spans
+        best_count = 0
+        candidates: list[AxisSubdivision] = []
+        for x_parts in range(1, min(x_span, maximum_regions) + 1):
+            for y_parts in range(1, min(y_span, maximum_regions // x_parts) + 1):
+                xy_parts = x_parts * y_parts
+                z_parts = min(z_span, maximum_regions // xy_parts)
+                region_count = xy_parts * z_parts
+                if region_count > best_count:
+                    best_count = region_count
+                    candidates.clear()
+                if region_count == best_count:
+                    candidates.append((x_parts, y_parts, z_parts))
+        return candidates
 
     @classmethod
     def __subdivision_score(
@@ -252,18 +241,15 @@ class RoutingTreeCompiler:
         subdivision: AxisSubdivision,
         *,
         axis_spans: tuple[int, int, int],
-    ) -> tuple[int, Fraction, Fraction, int, int, int]:
-        region_count = cls.__subdivision_region_count(subdivision)
+    ) -> tuple[Fraction, Fraction, int, int, int]:
         cell_edges = cls.__subdivision_cell_edges(axis_spans, subdivision)
         aspect_ratio = max(cell_edges) / min(cell_edges)
         edge_spread = cls.__cell_edge_spread(cell_edges)
-        region_count_sort_key = -region_count
         x_axis_split_count, y_axis_split_count, z_axis_split_count = subdivision
         x_axis_split_count_sort_key = -x_axis_split_count
         y_axis_split_count_sort_key = -y_axis_split_count
         z_axis_split_count_sort_key = -z_axis_split_count
         return (
-            region_count_sort_key,
             aspect_ratio,
             edge_spread,
             x_axis_split_count_sort_key,
@@ -303,57 +289,42 @@ class RoutingTreeCompiler:
         path: tuple[int, ...],
         level: int,
     ) -> tuple[RoutingTreeNodePlan, ...]:
-        candidate_child_bounds = self.__subdivide_bounds(bounds, subdivision)
-        child_node_plans: list[RoutingTreeNodePlan] = []
-        for candidate_bounds in candidate_child_bounds:
-            child_connection_indices = self.__connection_indices_within_bounds(
-                connection_indices,
-                candidate_bounds,
+        regions = self.__partition_connections(connection_indices, bounds, subdivision)
+        return tuple(
+            self.__compile_node(
+                connection_indices=tuple(regions[child_bounds]),
+                bounds=child_bounds,
+                path=(*path, child_index),
+                level=level + 1,
             )
-            if not child_connection_indices:
-                continue
+            for child_index, child_bounds in enumerate(sorted(regions))
+        )
 
-            child_index = len(child_node_plans)
-            child_path = (*path, child_index)
-            child_level = level + 1
-            child_node_plan = self.__compile_node(
-                connection_indices=child_connection_indices,
-                bounds=candidate_bounds,
-                path=child_path,
-                level=child_level,
-            )
-            child_node_plans.append(child_node_plan)
-
-        compiled_child_node_plans = tuple(child_node_plans)
-        return compiled_child_node_plans
-
-    @classmethod
-    def __subdivide_bounds(
-        cls,
+    def __partition_connections(
+        self,
+        connection_indices: tuple[int, ...],
         bounds: AxisBounds,
         subdivision: AxisSubdivision,
-    ) -> tuple[AxisBounds, ...]:
-        x_axis_bounds, y_axis_bounds, z_axis_bounds = bounds
-        x_axis_split_count, y_axis_split_count, z_axis_split_count = subdivision
-        x_axis_intervals = cls.__split_integer_interval(
-            x_axis_bounds,
-            x_axis_split_count,
-        )
-        y_axis_intervals = cls.__split_integer_interval(
-            y_axis_bounds,
-            y_axis_split_count,
-        )
-        z_axis_intervals = cls.__split_integer_interval(
-            z_axis_bounds,
-            z_axis_split_count,
-        )
-        subdivided_bounds = tuple(
-            (x_interval, y_interval, z_interval)
-            for x_interval in x_axis_intervals
-            for y_interval in y_axis_intervals
-            for z_interval in z_axis_intervals
-        )
-        return subdivided_bounds
+    ) -> dict[AxisBounds, list[int]]:
+        x_intervals = self.__split_integer_interval(bounds[0], subdivision[0])
+        y_intervals = self.__split_integer_interval(bounds[1], subdivision[1])
+        z_intervals = self.__split_integer_interval(bounds[2], subdivision[2])
+        x_ends = tuple(end for _, end in x_intervals)
+        y_ends = tuple(end for _, end in y_intervals)
+        z_ends = tuple(end for _, end in z_intervals)
+
+        # Intervals include both ends. Preserve the original sampler index order
+        # inside each region and sort only occupied bounds in x/y/z order.
+        regions: dict[AxisBounds, list[int]] = {}
+        for index in connection_indices:
+            x, y, z = self.coordinate_rows[index]
+            region = (
+                x_intervals[bisect_left(x_ends, x)],
+                y_intervals[bisect_left(y_ends, y)],
+                z_intervals[bisect_left(z_ends, z)],
+            )
+            regions.setdefault(region, []).append(index)
+        return regions
 
     @staticmethod
     def __split_integer_interval(
@@ -376,33 +347,3 @@ class RoutingTreeCompiler:
             next_subinterval_start = subinterval_end + 1
         compiled_subintervals = tuple(subintervals)
         return compiled_subintervals
-
-    def __connection_indices_within_bounds(
-        self,
-        connection_indices: tuple[int, ...],
-        bounds: AxisBounds,
-    ) -> tuple[int, ...]:
-        matching_connection_indices: list[int] = []
-        for connection_index in connection_indices:
-            connection_coordinate = self.coordinate_rows[connection_index]
-            coordinate_is_within_bounds = self.__coordinate_is_within(
-                connection_coordinate,
-                bounds,
-            )
-            if coordinate_is_within_bounds:
-                matching_connection_indices.append(connection_index)
-        compiled_matching_connection_indices = tuple(matching_connection_indices)
-        return compiled_matching_connection_indices
-
-    @staticmethod
-    def __coordinate_is_within(
-        coordinate: tuple[int, int, int],
-        bounds: AxisBounds,
-    ) -> bool:
-        coordinate_components_with_bounds = zip(coordinate, bounds, strict=True)
-        axis_membership_checks = (
-            start <= value <= end
-            for value, (start, end) in coordinate_components_with_bounds
-        )
-        coordinate_is_within_all_axis_bounds = all(axis_membership_checks)
-        return coordinate_is_within_all_axis_bounds

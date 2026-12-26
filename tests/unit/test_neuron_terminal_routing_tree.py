@@ -1,6 +1,7 @@
 import copy
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
+from functools import partial
 from unittest.mock import patch
 
 import torch
@@ -635,6 +636,22 @@ class TestTerminalRoutingTree(NeuronTestCase):
             tuple(child.path for child in plan.root.children), ((0,), (1,), (2,))
         )
 
+    def test_compiler_preserves_sparse_duplicates_when_the_region_limit_is_unreachable(
+        self,
+    ) -> None:
+        coordinates = torch.tensor(
+            [[3, 0, -1], [-3, 4, 1], [-3, 4, 1], [0, 3, 0], [3, 4, 1], [-1, 0, -1]]
+        )
+        tree = self.routing_tree_config(branch_counts=(11,), direction_top_k=(1,))
+
+        root = RoutingTreeCompiler(coordinates, tree, 1).compile().root
+
+        self.assertEqual(root.subdivision, (5, 2, 1))
+        self.assertEqual(
+            tuple(child.connection_indices for child in root.children),
+            ((1, 2), (5,), (3,), (0,), (4,)),
+        )
+
     def test_compiler_numbers_nonempty_children_without_path_gaps(self) -> None:
         coordinates = torch.tensor([[0, 0, 0], [2, 2, 0]])
         routing_tree_config = self.routing_tree_config(
@@ -848,6 +865,101 @@ class TestTerminalRoutingTree(NeuronTestCase):
             root.branches[1].sampler.observed_inputs[0],
             input_batch,
         )
+
+    def test_tree_rejects_incompatible_autocast_before_visiting_next_branch(self):
+        for dtype, autocast_dtype in (
+            (torch.float16, torch.bfloat16),
+            (torch.bfloat16, torch.float16),
+        ):
+            with self.subTest(dtype=dtype):
+                terminal = self.tree_terminal(leaf_top_k=1)
+                root = terminal.sampler.root
+                root.sampler = _ScriptedTreeSampler(
+                    num_experts=len(root.branches),
+                    probabilities=(0.75, 0.25),
+                    indices=(0, 1),
+                    auxiliary_loss=0.0,
+                )
+                for leaf in root.branches:
+                    leaf.sampler = _ScriptedTreeSampler(
+                        num_experts=leaf.sampler.num_experts,
+                        probabilities=(1.0,),
+                        indices=(0,),
+                        auxiliary_loss=0.0,
+                    )
+                source = torch.ones(self.batch_size, self.input_dim, dtype=dtype)
+                with (
+                    torch.autocast("cpu", dtype=autocast_dtype),
+                    self.assertRaisesRegex(RuntimeError, "autocast"),
+                ):
+                    terminal(source)
+                self.assertEqual(
+                    [leaf.sampler.calls for leaf in root.branches], [1, 0, 0, 0]
+                )
+
+    def test_repeated_tied_directions_preserve_row_order_and_second_derivatives(self):
+        terminal = self.tree_terminal(leaf_top_k=1)
+        root = terminal.sampler.root
+        directions = torch.tensor([[2, 0], [1, 1], [0, 2]])
+        source = torch.arange(1.0, 25.0).reshape(3, 8)[:, ::2].requires_grad_()
+        visits = []
+
+        def sample_directions(rows):
+            return rows[:, :1].expand(-1, 2), directions, None, rows.new_zeros(())
+
+        def sample_leaf(branch, rows):
+            self.assertTrue(rows.is_contiguous())
+            visits.append((branch, rows.detach().clone()))
+            weights = rows[:, 1].square()
+            if branch == 2:
+                weights = weights.double()
+            return (
+                weights,
+                torch.zeros(len(rows), dtype=torch.long),
+                None,
+                rows.new_zeros(()),
+            )
+
+        with (
+            patch.object(
+                root.sampler, "sample_probabilities_and_indices", sample_directions
+            ),
+            ExitStack() as stack,
+        ):
+            for i, leaf in enumerate(root.branches):
+                stack.enter_context(
+                    patch.object(
+                        leaf.sampler,
+                        "sample_probabilities_and_indices",
+                        partial(sample_leaf, i),
+                    )
+                )
+            _, weights, coordinates, _ = terminal(source)
+            with torch.no_grad():
+                _, inference_weights, inference_coordinates, _ = terminal(source)
+
+        torch.testing.assert_close(inference_weights, weights)
+        torch.testing.assert_close(inference_coordinates, coordinates)
+        self.assertEqual([branch for branch, _ in visits], [0, 1, 2] * 2)
+        expected_rows = ([0, 2], [1, 1], [0, 2]) * 2
+        for (_, observed), rows in zip(visits, expected_rows, strict=True):
+            torch.testing.assert_close(observed, source[rows])
+        global_indices = torch.stack(
+            [leaf.global_connection_indices[0] for leaf in root.branches]
+        )
+        torch.testing.assert_close(
+            coordinates, terminal.neuron_connections[global_indices[directions]]
+        )
+        expected = (source[:, :1] * source[:, 1:2].square()).expand(-1, 2)
+        torch.testing.assert_close(weights, expected.double())
+        first = torch.autograd.grad(weights.sum(), source, create_graph=True)[0]
+        second = torch.autograd.grad(first.sum(), source)[0]
+        (expected_first,) = torch.autograd.grad(
+            expected.sum(), source, create_graph=True
+        )
+        expected_second = torch.autograd.grad(expected_first.sum(), source)[0]
+        torch.testing.assert_close(first, expected_first)
+        torch.testing.assert_close(second, expected_second)
 
     def test_tree_maps_symmetric_z_candidates_back_to_absolute_coordinates(
         self,
