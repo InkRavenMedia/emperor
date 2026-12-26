@@ -6,6 +6,8 @@ import torch
 from torch import Tensor, nn
 from torch.optim import Optimizer
 
+from emperor.nn import GradientNorm
+
 from .config import NeuronOptimizerOptions, VisitOptimizerConfig
 
 if TYPE_CHECKING:
@@ -136,11 +138,9 @@ class VisitOptimizer(nn.Module):
         self.optimizer.param_groups[0]["lr"] = self.cfg.rate(step)
         limit = self.cfg.gradient_clip_val
         if limit:
-            norm = nn.utils.clip_grad_norm_(active, limit)
+            norm = GradientNorm.clip(active, limit)
         else:
-            norm = nn.utils.get_total_norm(
-                [p.grad for p in active if p.grad is not None]
-            )
+            norm = GradientNorm.measure(p.grad for p in active)
         self.optimizer.step()
         return norm.detach()
 

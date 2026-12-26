@@ -2,11 +2,11 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._config_validation import _ExperimentConfigValidator
+from emperor.experiments._optimization import ExperimentModule
 from emperor.transformer.hierarchical import HierarchicalLanguageModelBatch
 
 from ._config import HierarchicalObjectiveConfig
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class LanguageModelExperiment(LightningModule):
+class LanguageModelExperiment(ExperimentModule):
     VALIDATOR = _ExperimentConfigValidator
 
     def __init__(self, cfg: "ModelConfig") -> None:
