@@ -77,3 +77,79 @@ def test_recurrent_continuation_requires_the_registered_tensor_owners(
         torch.testing.assert_close(restored(inputs), expected(inputs))
     for name, tensor in expected.state_dict().items():
         torch.testing.assert_close(restored.state_dict()[name], tensor)
+
+
+def test_continuation_rejects_same_shape_hrm_clock_change_before_loading(tmp_path):
+    from emperor.layers import HierarchicalReasoningModelRecurrentConfig
+
+    package = model_package("linears/linear")
+
+    def build(high_cycles):
+        cfg = package.build_configuration(
+            config_overrides={
+                "recurrent_flag": True,
+                "recurrent_composition_option": HierarchicalReasoningModelRecurrentConfig,
+                "recurrent_high_cycles": high_cycles,
+                "recurrent_initial_iterations": 2,
+                "input_dim": 4,
+                "hidden_dim": 4,
+                "output_dim": 2,
+                "stack_num_layers": 1,
+            }
+        )
+        return package.build_model(cfg).eval()
+
+    source = build(3)
+    path = tmp_path / "hrm.ckpt"
+    torch.save(
+        {
+            "pytorch-lightning_version": version("lightning"),
+            "epoch": 0,
+            "global_step": 1,
+            "optimizer_states": [{}],
+            "state_dict": source.state_dict(),
+        },
+        path,
+    )
+    for count in (3, 4):
+        target = build(count)
+        with CheckpointContinuationLifecycle.admit(
+            CheckpointContinuation(path), SimpleNamespace(runs=(object(),))
+        ) as lifecycle:
+            preload = lifecycle.bind_training_runs(
+                [SimpleNamespace(num_epochs=2)]
+            ).strict_model_preloader
+            assert preload is not None
+            if count == 3:
+                preload(target)
+                x = torch.randn(2, 4)
+                assert torch.equal(target(x), source(x))
+            else:
+                before = target.main_model.step.high_initial.clone()
+                with pytest.raises(InvalidCheckpointContinuation, match="recurrent"):
+                    preload(target)
+                assert torch.equal(target.main_model.step.high_initial, before)
+
+
+def test_reused_caller_template_cannot_relabel_an_existing_checkpoint():
+    from emperor.layers import HierarchicalReasoningModelRecurrentConfig
+
+    package = model_package("linears/linear")
+    cfg = package.build_configuration(
+        config_overrides={
+            "recurrent_flag": True,
+            "recurrent_composition_option": HierarchicalReasoningModelRecurrentConfig,
+            "recurrent_high_cycles": 3,
+            "recurrent_initial_iterations": 2,
+            "hidden_dim": 4,
+            "stack_num_layers": 1,
+        }
+    )
+    template = package.build_model(cfg).main_model.cfg
+    first = template.build()
+    original = first.state_dict()._metadata[""]["emperor_recurrent_v1"]
+    template.high_cycles = 4
+    second = template.build()
+    assert first.high_cycles == 3 and second.high_cycles == 4
+    assert first.state_dict()._metadata[""]["emperor_recurrent_v1"] == original
+    assert second.state_dict()._metadata[""]["emperor_recurrent_v1"] != original
