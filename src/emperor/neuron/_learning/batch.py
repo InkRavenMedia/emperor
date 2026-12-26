@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,8 +11,14 @@ if TYPE_CHECKING:
 
     from emperor.neuron._config import NeuronClusterConfig
     from emperor.neuron._neuron.core import Neuron
+    from emperor.neuron._update import VisitOptimizer
 
     from .scope import LocalLearningPass
+
+
+@dataclass(eq=False, slots=True)
+class VisitBatchToken:
+    superseded: bool = False
 
 
 class LocalLearningBatch:
@@ -24,7 +31,8 @@ class LocalLearningBatch:
         self.metrics: dict[str, Tensor] = {}
         self._receivers: set[Neuron] = set()
         self.supervised_rows: Tensor | None = None
-        self._token = object()
+        self._token = VisitBatchToken()
+        self._supervised = False
 
     @classmethod
     def exit_supervision(cls) -> Tensor | None:
@@ -34,6 +42,16 @@ class LocalLearningBatch:
     @classmethod
     def is_active(cls) -> bool:
         return cls._active.get() is not None
+
+    @classmethod
+    def finish_forward(cls, previous: VisitBatchToken | None) -> VisitBatchToken:
+        batch = cls._active.get()
+        assert batch is not None
+        # A later route can skip every previously supervised receiver. Expire
+        # the previous capture without retaining its gradients or model graph.
+        if previous is not None and previous is not batch._token:
+            previous.superseded = True
+        return batch._token
 
     @classmethod
     def enlist(cls, neuron: Neuron) -> object:
@@ -55,19 +73,26 @@ class LocalLearningBatch:
     def supervise(self) -> int:
         try:
             steps = 0
-            for neuron in self._receivers:
-                assert neuron.updates is not None
-                steps += neuron.updates.supervise(neuron)
+            for neuron, updates in self.__owned_receivers():
+                steps += updates.supervise(neuron)
         except BaseException:
             self.abort()
             raise
+        self._supervised = True
         return steps
 
     def abort(self) -> None:
-        for neuron in self._receivers:
-            assert neuron.updates is not None
-            neuron.updates.abort()
+        for _, updates in self.__owned_receivers():
+            updates.abort()
         self._receivers.clear()
+
+    def __owned_receivers(self) -> Iterator[tuple[Neuron, VisitOptimizer]]:
+        if self._supervised and self._token.superseded:
+            return
+        for neuron in self._receivers:
+            updates = neuron.updates
+            if updates is not None and updates.belongs_to(self._token):
+                yield neuron, updates
 
     @staticmethod
     def require_closed(module: nn.Module) -> None:
