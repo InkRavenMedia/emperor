@@ -365,6 +365,60 @@ describe.skipIf(!RUN_CONTRACT_E2E)(
       expect(isUnauthorizedApiError(logoutError)).toBe(true);
     }, 30_000);
 
+    it("round-trips independent HRM roles through the live schema and snapshot", async () => {
+      await setWorkbenchApiBaseUrl(alpha.baseUrl);
+      await setSessionAuthToken(TOKEN);
+      observeWorkbenchAuthMode("bearer");
+      await fetchModels();
+      const identity = { modelType: "linears", model: "linear", preset: "baseline" };
+      const { fields } = await fetchConfigSchema(identity, identity.preset);
+      const composition = "HierarchicalReasoningModelRecurrentConfig";
+      for (const role of ["HIGH", "LOW"]) {
+        const key = `RECURRENT_${role}_BLOCK_CONFIG`;
+        expect(fields.find((field) => field.key === key)).toMatchObject({
+          nullable: true, type: "json", default: null,
+          applicableWhen: expect.arrayContaining([
+            { key: "RECURRENT_FLAG", values: [true] },
+            { key: "RECURRENT_COMPOSITION_OPTION", values: [composition] },
+          ]),
+        });
+      }
+      const layer = {
+        type: "LayerConfig", activation: "ActivationOptions.TANH",
+        dropout_probability: 0, layer_norm_position: "LayerNormPositionOptions.DISABLED",
+        normalization: "NormalizationOptions.RMS_NORM",
+        layer_model_config: { type: "LinearLayerConfig", bias_flag: true },
+      };
+      const overrides = runtimeDefaultsEditor.replace(fields, {
+        RECURRENT_FLAG: "true",
+        RECURRENT_COMPOSITION_OPTION: composition,
+        RECURRENT_LOW_BLOCK_CONFIG: JSON.stringify(layer),
+        RECURRENT_HIGH_BLOCK_CONFIG: JSON.stringify({
+          type: "LayerStackConfig", num_layers: 2, hidden_dim: 7, layer_config: layer,
+          apply_output_postprocessing_flag: false, last_layer_bias_option: "LastLayerBiasOptions.ENABLED",
+        }),
+        HIDDEN_DIM: "4",
+      });
+      const snapshot = await createConfigSnapshot(
+        { ...identity, name: "independent HRM", overrides }, createMutationRequestOptions(),
+      );
+      const graph = await inspectModel({ ...identity, dataset: "Mnist", overrides: snapshot.overrides });
+      const hrm = graph.nodes.find((node) => node.typeName === "HierarchicalReasoningModelRecurrent");
+      expect(hrm?.details.recurrent).toMatchObject({
+        roles: {
+          low: { architecture: "LayerConfig", parameterCount: 20 },
+          high: { architecture: "LayerStackConfig", parameterCount: 67 },
+        },
+        sharedParameterCount: 0,
+      });
+      expect(nodeBadges(hrm!.details)).toContainEqual(["L", "Layer · 20"]);
+      const changed = runtimeDefaultsEditor.edit(
+        fields, overrides, "RECURRENT_COMPOSITION_OPTION", "TinyRecursiveModelRecurrentConfig",
+      );
+      expect(changed.RECURRENT_LOW_BLOCK_CONFIG).toBeUndefined();
+      expect(changed.RECURRENT_HIGH_BLOCK_CONFIG).toBeUndefined();
+    }, 60_000);
+
     it("round-trips Terminal routing and clears dependent fields", async () => {
       await setWorkbenchApiBaseUrl(alpha.baseUrl);
       await setSessionAuthToken(TOKEN);
