@@ -59,7 +59,7 @@ class PredictionExit(LocalExit):
             hidden[branch.rows[keep]] = branch.tokens.hidden[keep]
         ready = self.session.update(
             hidden.squeeze(1) if self.tensor else hidden,
-            current.valid.any(1),
+            current.winning_valid,
             None if self.tensor else current.mixture.padding,
         )
         return ExitDecision(selected, ready)

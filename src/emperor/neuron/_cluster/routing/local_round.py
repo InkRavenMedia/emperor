@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import torch
@@ -119,6 +120,16 @@ class LocalRound:
     mixture: SequenceTokens
     loss: Tensor | None = None
 
+    @cached_property
+    def winner(self) -> Tensor:
+        return self.probabilities.argmax(1)
+
+    @cached_property
+    def winning_valid(self) -> Tensor:
+        # A local output can come from an occupied runner-up on escape.
+        # Only the routing winner can keep a trajectory alive.
+        return self.valid.gather(1, self.winner[:, None]).squeeze(1)
+
     @classmethod
     def process(
         cls,
@@ -176,16 +187,17 @@ class LocalRound:
         return current
 
     def trace(
-        self, winner: Tensor, selected: Tensor, halted: Tensor, active: Tensor
+        self, selected: Tensor, halted: Tensor, active: Tensor
     ) -> NeuronClusterTraceStep:
         step = NeuronClusterTraceStep.capture(
             self.probabilities,
             self.coordinates,
             self.valid,
             self.escapes,
-            winner,
+            self.winner,
             halted,
             active,
         )
-        step.exit_branch_indices = selected.masked_fill(active | ~self.valid.any(1), -1)
+        real = self.valid.gather(1, selected[:, None]).squeeze(1)
+        step.exit_branch_indices = selected.masked_fill(active | ~real, -1)
         return step

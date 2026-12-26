@@ -125,9 +125,16 @@ class LearnedSequence:
         winner_act: WinnerRouteACT | None,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
+        # Predictions and winner-owned ACT follow a live trajectory. A shared
+        # weighted gate instead scores a mixture with any occupied branch.
+        eligible = (
+            branches.valid.any(dim=1)
+            if halting.model is not None and halting.session is None
+            else winning_valid
+        )
         continuation = halting.update(
             self.raw,
-            winning_valid if winner_act is not None else branches.valid.any(dim=1),
+            eligible,
             final_step=final_step,
             winners=winner_act,
         )
