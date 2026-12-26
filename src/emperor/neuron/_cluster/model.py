@@ -282,9 +282,7 @@ class NeuronCluster(Module):
                 self.halting_config, self.input_dim
             )
         if self.learning_config is not None:
-            initialized_neuron.initialize_learning(
-                self.learning_config, self.input_dim
-            )
+            initialized_neuron.initialize_learning(self.learning_config, self.input_dim)
         if self.growth_local_maturity_flag:
             initialized_neuron.register_buffer(
                 "routed_training_calls", initialized_neuron.batch_counter.new_zeros(())
@@ -378,7 +376,6 @@ class NeuronCluster(Module):
             self.__inherited_batch_multiplier = 1
             for neuron in self.cluster.values():
                 self.__reserve_beam_capacity(neuron)
-
         if "learning_config" not in state:
             # Older whole-model saves have only the possibly reused template.
             saved: Tensor | None = getattr(self, "learning_identity", None)
@@ -392,6 +389,15 @@ class NeuronCluster(Module):
                     "Serialized NeuronCluster learning policy does not match its identity."
                 )
             self.learning_config = copy.deepcopy(self.cfg.learning_config)
+
+    @contextmanager
+    def __forward_scope(
+        self,
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+    ) -> Generator[bool, None, None]:
+        self.__prepare_inference(input)
+        with self.__training_scope() as training, RoutingBatch.collect(training):
+            yield training
 
     def forward(
         self,
@@ -414,65 +420,7 @@ class NeuronCluster(Module):
                 "have no such branch."
             )
         self.__validate_input(input)
-        from emperor.halting import ReferenceRun
-
-        reference = ReferenceRun.current.get()
-        if reference is not None:
-            from emperor.neuron._exit import WeightedReadinessVoteConfig
-
-            if (
-                self.training
-                or self.beam_width != 1
-                or self.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
-                or self.halting_model is not None
-                or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
-                or self.cfg.stopping_config is not None
-                or (
-                    self.learning_config is not None
-                    and isinstance(
-                        self.learning_config.exit, WeightedReadinessVoteConfig
-                    )
-                )
-            ):
-                raise ValueError(
-                    "Reference inference requires a single route without another exit policy."
-                )
-            if isinstance(input, Tensor):
-                if input.ndim != 2:
-                    raise ValueError(
-                        "Reference inference requires one tensor row per sample ID."
-                    )
-                features = input
-            else:
-                from emperor.neuron._cluster.routing.sequence_tokens import (
-                    SequenceTokens,
-                )
-                from emperor.transformer import TransformerEncoderLayerState
-
-                if (
-                    not isinstance(input, TransformerEncoderLayerState)
-                    or input.hidden.ndim != 3
-                ):
-                    raise ValueError(
-                        "Reference inference requires aligned encoder samples."
-                    )
-                SequenceTokens.validate_masks(
-                    input.hidden, input.key_padding_mask, input.attention_mask
-                )
-                tokens = SequenceTokens.from_state(input, preserve_positions=True)
-                if tokens.padding.all(1).any():
-                    raise ValueError(
-                        "Reference inference requires at least one valid position per sample."
-                    )
-                features = tokens.hidden
-            reference.enter(self, features.detach(), self.max_steps + 1)
-        if reference is not None or (
-            self.cfg.stopping_config is not None and not self.training
-        ):
-            from emperor.halting import TaskReadout
-
-            TaskReadout.require()
-        with self.__training_scope() as training, RoutingBatch.collect(training):
+        with self.__forward_scope(input) as training:
             context = self.__forward_context()
             baseline = (
                 self.__plasticity.counters.capture_growth_counter_baseline()
@@ -497,6 +445,71 @@ class NeuronCluster(Module):
             if return_trace:
                 return result, routing.trace(input.hidden.shape, steps)
             return result
+
+    def __prepare_inference(
+        self,
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+    ) -> None:
+        from emperor.halting import ReferenceRun
+
+        reference = ReferenceRun.current.get()
+        if reference is not None:
+            from emperor.neuron._exit import WeightedReadinessVoteConfig
+
+            if (
+                self.training
+                or self.beam_width != 1
+                or self.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
+                or self.halting_model is not None
+                or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+                or self.cfg.stopping_config is not None
+                or (
+                    self.learning_config is not None
+                    and isinstance(
+                        self.learning_config.exit, WeightedReadinessVoteConfig
+                    )
+                )
+            ):
+                raise ValueError(
+                    "Reference inference requires a single route without another exit policy."
+                )
+            features = self.__reference_features(input)
+            reference.enter(self, features.detach(), self.max_steps + 1)
+        if reference is not None or (
+            self.cfg.stopping_config is not None and not self.training
+        ):
+            from emperor.halting import TaskReadout
+
+            TaskReadout.require()
+
+    @staticmethod
+    def __reference_features(
+        input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
+    ) -> Tensor:
+        if isinstance(input, Tensor):
+            if input.ndim != 2:
+                raise ValueError(
+                    "Reference inference requires one tensor row per sample ID."
+                )
+            return input
+
+        from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
+        from emperor.transformer import TransformerEncoderLayerState
+
+        if (
+            not isinstance(input, TransformerEncoderLayerState)
+            or input.hidden.ndim != 3
+        ):
+            raise ValueError("Reference inference requires aligned encoder samples.")
+        SequenceTokens.validate_masks(
+            input.hidden, input.key_padding_mask, input.attention_mask
+        )
+        tokens = SequenceTokens.from_state(input, preserve_positions=True)
+        if tokens.padding.all(1).any():
+            raise ValueError(
+                "Reference inference requires at least one valid position per sample."
+            )
+        return tokens.hidden
 
     @contextmanager
     def __training_scope(self) -> Generator[bool, None, None]:
