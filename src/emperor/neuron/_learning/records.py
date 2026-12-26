@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from functools import cached_property
 from typing import TYPE_CHECKING
 
+import torch
 from torch import Tensor
 
 if TYPE_CHECKING:
@@ -43,17 +44,46 @@ class VisitFeedback:
     predictions: FeedbackOutput
     memory_valid: Tensor | None = None
 
-    @cached_property
-    def reconstruction_error(self) -> Tensor | None:
+    @staticmethod
+    def square_scale(peak: Tensor, elements: int) -> Tensor | None:
+        # A difference can be twice the peak, or a squared residual weighted
+        # by up to four. Leave a factor of two for rounding in the reduction.
+        limit = math.sqrt(torch.finfo(peak.dtype).max / (8 * max(1, elements)))
+        # Skip the scaling kernels for ordinary CPU values. On accelerators,
+        # keep the entire decision on-device to avoid a synchronization.
+        if peak.device.type == "cpu" and float(peak.amax()) <= limit:
+            return None
+        _, exponent = torch.frexp(peak / limit)
+        return torch.ldexp(torch.ones_like(peak), exponent.clamp_min_(0))
+
+    @torch.no_grad()
+    def relative_error(self) -> Tensor:
         prediction = self.predictions.reconstruction
         if prediction is None:
-            return None
-        difference = prediction - self.input.detach()
-        return difference.masked_fill(~self.valid[..., None], 0).square()
-
-    def relative_error(self) -> Tensor:
-        error = self.reconstruction_error
-        if error is None:
             raise RuntimeError("Readiness requires a reconstruction prediction.")
-        energy = self.input.detach().masked_fill(~self.valid[..., None], 0).square()
-        return error.detach().sum((1, 2)) / (energy.sum((1, 2)) + 1e-8)
+        if not self.input.numel():
+            return self.input.new_zeros(self.input.size(0))
+
+        dtype = torch.promote_types(self.input.dtype, prediction.dtype)
+        dtype = torch.promote_types(dtype, torch.float32)
+        invalid = ~self.valid[..., None]
+        target = self.input.to(dtype).masked_fill(invalid, 0)
+        prediction = prediction.to(dtype).masked_fill(invalid, 0)
+        peak = torch.maximum(target.abs().amax((1, 2)), prediction.abs().amax((1, 2)))
+        elements = target.size(1) * target.size(2)
+        # Scale epsilon above the number of terms in the sum. Otherwise every
+        # square can round to zero even when their normalized sum is nonzero.
+        # 2**14 covers 1/sqrt(1e-8), then round sqrt(elements) up to a power of two.
+        factor = 1 << (14 + ((elements - 1).bit_length() + 1) // 2)
+        scale = VisitFeedback.square_scale(peak, elements * factor**2)
+        epsilon: float | Tensor = 1e-8 * factor**2
+        if scale is None:
+            target.mul_(factor)
+            prediction.mul_(factor)
+        else:
+            scale.div_(factor)
+            target.div_(scale[:, None, None])
+            prediction.div_(scale[:, None, None])
+            epsilon = (1e-8 / scale) / scale
+        error = prediction.sub_(target).square_().sum((1, 2))
+        return error / (target.square_().sum((1, 2)) + epsilon)
