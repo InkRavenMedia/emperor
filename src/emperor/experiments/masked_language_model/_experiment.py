@@ -2,11 +2,11 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._config_validation import _ExperimentConfigValidator
+from emperor.experiments._optimization import ExperimentModule
 
 from ._metrics import MaskedLanguageModelMetricsLogger
 from ._records import MaskedLanguageModelBatch, MaskedLanguageModelStepOutput
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class MaskedLanguageModelExperiment(LightningModule):
+class MaskedLanguageModelExperiment(ExperimentModule):
     VALIDATOR = _ExperimentConfigValidator
 
     def __init__(self, cfg: "ModelConfig"):
