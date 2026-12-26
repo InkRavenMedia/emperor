@@ -4,11 +4,13 @@ from types import SimpleNamespace
 import torch
 
 from emperor.halting import (
+    AdaptiveComputationTimeConfig,
     HaltingHiddenStateModeOptions,
     SoftHalting,
     SoftHaltingConfig,
 )
 from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
+from unit.test_neuron import NeuronTestCase
 
 
 class _HaltingModelStub:
@@ -49,6 +51,31 @@ def _previous_state(**attributes: object) -> SimpleNamespace:
 
 
 class TestNeuronHaltingLifecycle(unittest.TestCase):
+    def test_act_rejects_a_prior_stick_breaking_state_before_updating_it(self):
+        fixture = NeuronTestCase()
+        stick = fixture.halting_config().build().eval()
+        act = (
+            AdaptiveComputationTimeConfig(
+                input_dim=4,
+                threshold=0.99,
+                min_steps=1,
+                ponder_cost_weight=0.0,
+                hidden_state_mode=HaltingHiddenStateModeOptions.RAW,
+                halting_gate_config=fixture.router_config(4, 1).model_config,
+            )
+            .build()
+            .eval()
+        )
+        hidden = torch.randn(2, 4)
+        active = torch.tensor([True, False])
+        previous, _ = stick.update_halting_state(None, hidden)
+        original = previous.accumulated_halt_probabilities.clone()
+        with self.assertRaisesRegex(TypeError, "adaptive computation time state"):
+            NeuronHaltingLifecycle.update(act, previous, hidden, hidden, active)
+        torch.testing.assert_close(previous.accumulated_halt_probabilities, original)
+        state, _ = NeuronHaltingLifecycle.update(act, None, hidden, hidden, active)
+        torch.testing.assert_close(state.advanced_mask, active)
+
     def test_soft_halting_starts_new_sparse_rows_at_sut_step_zero(self) -> None:
         model = SoftHalting(
             SoftHaltingConfig(
@@ -295,6 +322,120 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
                         torch.tensor([False, True]),
                     )
 
+    def test_long_route_final_gate_preserves_weighted_loss_and_derivative(self):
+        for soft in (False, True):
+            for dtype, steps, weight in (
+                (torch.bfloat16, 257, 1.0),
+                (torch.float16, 2049, 1.0),
+                (torch.float16, 65_536, 0.125),
+                (torch.float16, 65_536, 0.0),
+                (torch.float32, 65_536, 0.125),
+            ):
+                with self.subTest(soft=soft, dtype=dtype, steps=steps, weight=weight):
+                    self._check_last_gate(soft, dtype, steps, weight)
+
+    def _check_last_gate(self, soft, dtype, steps, weight):
+        policy = NeuronTestCase().halting_config(input_dim=2)
+        policy.ponder_cost_weight = weight
+        if soft:
+            policy = SoftHaltingConfig(
+                **{name: getattr(policy, name) for name in policy.__dataclass_fields__}
+            )
+        model = policy.build().to(dtype).eval()
+        gate = next(model.parameters())
+        first = torch.ones(3, 2, dtype=dtype)
+        active = torch.ones(3, dtype=torch.bool)
+        last = first.clone()
+        last[:, 0] = torch.tensor([-1.0, 0.0, 1.0])
+        with torch.no_grad():
+            gate.zero_()
+            gate[0, 1] = -1000
+            previous, _ = NeuronHaltingLifecycle.update(
+                model, None, first, first, active
+            )
+            # Every previous gate spent zero probability. The counter alone
+            # changes over this prefix. Soft gates score the previous input.
+            previous.step_count = torch.full((3,), steps - 1, dtype=torch.long)
+            previous.step_indices = previous.step_count
+            if soft:
+                previous.raw_hidden = last
+
+        state, hidden = NeuronHaltingLifecycle.update(
+            model, previous, first, last, active
+        )
+        _, loss = NeuronHaltingLifecycle.finalize(model, state, hidden, None)
+        (gradient,) = torch.autograd.grad(loss, gate)
+
+        # Halt, tie and continue. Only the tie differentiates the final
+        # one-step choice. The mandatory first visit has no soft penalty.
+        mean = steps - 0.5 if soft else steps + 0.5
+        torch.testing.assert_close(
+            loss, first.new_tensor(mean * weight), atol=0, rtol=0
+        )
+        expected = first.new_tensor([[0.0, 0.0], [1.0, -1.0]]) * (weight / 12)
+        torch.testing.assert_close(gradient, expected)
+
+    def test_long_route_preserves_early_exit_penalty_and_gradient(self) -> None:
+        for soft in (False, True):
+            with self.subTest(soft=soft):
+                policy = NeuronTestCase().halting_config(input_dim=2)
+                if soft:
+                    policy = SoftHaltingConfig(
+                        **{
+                            name: getattr(policy, name)
+                            for name in policy.__dataclass_fields__
+                        }
+                    )
+                model = policy.build().bfloat16().eval()
+                gate = next(model.parameters())
+                with torch.no_grad():
+                    gate.zero_()
+                    gate[0, 1] = -1000
+                first = torch.tensor(
+                    [[0.0, 1.0], [1.0, 1.0]], dtype=torch.bfloat16, requires_grad=True
+                )
+                both = torch.tensor([True, True])
+                state, hidden = NeuronHaltingLifecycle.update(
+                    model, None, first, first, both
+                )
+                if soft:
+                    state, hidden = NeuronHaltingLifecycle.update(
+                        model, state, first, first, both
+                    )
+                # The first row finishes at a tie. The other row continues
+                # without spending any probability for another 128 visits.
+                state.step_count[1] = 128
+                state, hidden = NeuronHaltingLifecycle.update(
+                    model, state, hidden, first, torch.tensor([False, True])
+                )
+                _, loss = NeuronHaltingLifecycle.finalize(model, state, hidden, None)
+                expected = (0.5 + 129 + int(not soft)) / 2
+                torch.testing.assert_close(
+                    loss, first.new_tensor(expected), rtol=0, atol=0
+                )
+                (gradient,) = torch.autograd.grad(loss, first)
+                torch.testing.assert_close(gradient[0, 0], first.new_tensor(125))
+
+    def test_stick_mean_remains_finite_when_one_raw_depth_exceeds_half(self) -> None:
+        for weight in (0.5, 1.0, 2.0):
+            with self.subTest(weight=weight):
+                policy = NeuronTestCase().halting_config(input_dim=1)
+                policy.ponder_cost_weight = weight
+                model = policy.build().half().eval()
+                hidden = torch.tensor([[1.0], [-1.0], [-1.0], [-1.0]]).half()
+                with torch.no_grad():
+                    next(model.parameters())[0, 1] = -1000
+                    state, _ = NeuronHaltingLifecycle.update(
+                        model, None, hidden, hidden, torch.ones(4, dtype=torch.bool)
+                    )
+                    state.step_count[0] = 65_535
+                state, output = NeuronHaltingLifecycle.update(
+                    model, state, hidden, hidden, ~state.halt_mask
+                )
+                _, loss = NeuronHaltingLifecycle.finalize(model, state, output, None)
+                expected = hidden.new_tensor(65_537 * weight / 4)
+                torch.testing.assert_close(loss, expected, rtol=0, atol=0)
+
     def test_scalar_ponder_loss_is_already_reduced(self) -> None:
         ponder_loss = torch.tensor(2.5, dtype=torch.float64, requires_grad=True)
         model = _HaltingModelStub(ponder_loss=ponder_loss)
@@ -361,6 +502,26 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             ponder_loss.grad,
             torch.tensor([1.0, 0.0, 0.0], dtype=torch.float64),
         )
+
+    def test_masked_ponder_mean_keeps_finite_values_and_derivatives(self) -> None:
+        for dtype in (torch.float16, torch.bfloat16, torch.float32, torch.float64):
+            with self.subTest(dtype=dtype):
+                maximum = torch.finfo(dtype).max
+                values = torch.full((8, 3), torch.nan, dtype=dtype)
+                values[0] = maximum
+                values.requires_grad_()
+                state = SimpleNamespace(advanced_mask=torch.arange(8) < 2)
+                _, loss = NeuronHaltingLifecycle.finalize(
+                    _HaltingModelStub(ponder_loss=values),
+                    state,
+                    torch.zeros(8, 1, dtype=dtype),
+                    (torch.arange(8) != 1).to(dtype),
+                )
+                torch.testing.assert_close(loss, values.new_tensor(maximum))
+                loss.backward(values.new_tensor(maximum))
+                expected = torch.zeros_like(values)
+                expected[0] = maximum / 3
+                torch.testing.assert_close(values.grad, expected)
 
     def test_vector_ponder_loss_requires_aligned_route_metadata(self) -> None:
         cases = {

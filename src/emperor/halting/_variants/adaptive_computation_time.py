@@ -22,6 +22,9 @@ class AdaptiveComputationTimeState(HaltingStateBase):
     continuation_probability: Tensor = field()
     step_count: Tensor
     raw_hidden: Tensor
+    step_mass: Tensor | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
 
 class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
@@ -42,6 +45,7 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         assert self.cfg.input_dim is not None
         assert self.cfg.min_steps is not None
         assert self.cfg.threshold is not None
+        assert self.cfg.hidden_state_mode is not None
         self.input_dim: int = self.cfg.input_dim
         self.min_steps: int = self.cfg.min_steps
         self.threshold: float = self.cfg.threshold
@@ -139,13 +143,15 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             )
         crossing = active & (final_step | (spent + probability >= threshold))
         mass = torch.where(crossing, 1 - spent, probability)
-        accumulated = accumulated + mass.to(hidden.dtype).unsqueeze(
-            -1
-        ) * hidden.masked_fill(~active.unsqueeze(-1), 0)
+        accumulated = accumulated + mass.unsqueeze(-1) * hidden.masked_fill(
+            ~active.unsqueeze(-1), 0
+        )
         spent = spent + mass
         candidate = hidden
         if hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:
-            candidate = torch.where(eligible.unsqueeze(-1), accumulated, hidden)
+            candidate = torch.where(
+                eligible.unsqueeze(-1), accumulated.to(hidden.dtype), hidden
+            )
         output = torch.where(active.unsqueeze(-1), candidate, prior)
         state = AdaptiveComputationTimeState(
             halt_mask=halted | crossing,
@@ -157,6 +163,7 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             raw_hidden=hidden,
         )
         state.valid_mask = valid
+        state.step_mass = mass
         return state, output
 
     def finalize_weighted_accumulation(
@@ -171,9 +178,13 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             if self.hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED
             else current_hidden
         )
-        result = state.accumulated_hidden + remaining.to(raw.dtype) * raw.masked_fill(
+        result = state.accumulated_hidden + remaining * raw.masked_fill(
             (remaining == 0), 0
         )
-        result = torch.where(state.valid_mask.unsqueeze(-1), result, current_hidden)
+        result = torch.where(
+            state.valid_mask.unsqueeze(-1),
+            result.to(current_hidden.dtype),
+            current_hidden,
+        )
         state.raw_ponder_loss = result.new_zeros(())
         return result, state.raw_ponder_loss
