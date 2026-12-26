@@ -594,7 +594,7 @@ class TestExperimentConfigOverrideParsing(
                 r"Unknown --monitors for model 'linears/linear': "
                 r"does-not-exist\. "
                 r"Valid monitors: halting, layer-controller, linear, memory, "
-                r"recurrent-layer"
+                r"neuron_cluster, recurrent-layer, sampler\.$"
             ),
         ):
             resolve_monitor_callbacks(
