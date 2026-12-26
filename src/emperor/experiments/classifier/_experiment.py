@@ -63,7 +63,7 @@ class ClassifierExperiment(ClusterExperiment):
         self.metrics.log_test_step(self.log_dict, output)
         return output.total_loss
 
-    def on_before_optimizer_step(self, optimizer) -> None:
+    def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer) -> None:
         health_metrics = self.optimizer_health_metrics(optimizer)
         if health_metrics:
             self.log_dict(
@@ -145,11 +145,13 @@ class ClassifierExperiment(ClusterExperiment):
     def configure_optimizers(self):
         return torch.optim.Adam(self._outer_parameters(), lr=self.learning_rate)
 
-    def optimizer_health_metrics(self, optimizer) -> dict[str, Tensor]:
+    def optimizer_health_metrics(
+        self, optimizer: torch.optim.Optimizer
+    ) -> dict[str, Tensor]:
         totals = self._optimizer_health_totals(optimizer)
-        parameter_norm = totals["parameter_square_total"].sqrt()
-        gradient_norm = totals["gradient_square_total"].sqrt()
-        update_norm = totals["update_square_total"].sqrt()
+        parameter_norm = totals["parameter_norm"]
+        gradient_norm = totals["gradient_norm"]
+        update_norm = totals["update_norm"]
         update_to_weight_ratio = torch.where(
             parameter_norm > 0,
             update_norm / parameter_norm.clamp_min(1e-12),
@@ -163,11 +165,13 @@ class ClassifierExperiment(ClusterExperiment):
             "gradients/inf_count": totals["gradient_inf_count"],
         }
 
-    def _optimizer_health_totals(self, optimizer) -> dict[str, Tensor]:
+    def _optimizer_health_totals(
+        self, optimizer: torch.optim.Optimizer
+    ) -> dict[str, Tensor]:
         totals = {
-            "parameter_square_total": torch.tensor(0.0, device=self.device),
-            "gradient_square_total": torch.tensor(0.0, device=self.device),
-            "update_square_total": torch.tensor(0.0, device=self.device),
+            "parameter_norm": torch.tensor(0.0, device=self.device),
+            "gradient_norm": torch.tensor(0.0, device=self.device),
+            "update_norm": torch.tensor(0.0, device=self.device),
             "gradient_nan_count": torch.tensor(0.0, device=self.device),
             "gradient_inf_count": torch.tensor(0.0, device=self.device),
         }
@@ -185,39 +189,22 @@ class ClassifierExperiment(ClusterExperiment):
         self,
         totals: dict[str, Tensor],
         learning_rate: float,
-        parameter,
+        parameter: Tensor | None,
     ) -> None:
         if parameter is None:
             return
-        parameter_data = parameter.detach()
-        totals["parameter_square_total"] = (
-            totals["parameter_square_total"]
-            + torch.nan_to_num(
-                parameter_data,
-                nan=0.0,
-                posinf=0.0,
-                neginf=0.0,
-            )
-            .pow(2)
-            .sum()
+        totals["parameter_norm"] = torch.hypot(
+            totals["parameter_norm"], self._finite_norm(parameter.detach())
         )
 
         gradient = parameter.grad
         if gradient is None:
             return
         gradient_data = gradient.detach()
-        finite_gradient = torch.nan_to_num(
-            gradient_data,
-            nan=0.0,
-            posinf=0.0,
-            neginf=0.0,
-        )
-        totals["gradient_square_total"] = (
-            totals["gradient_square_total"] + finite_gradient.pow(2).sum()
-        )
-        totals["update_square_total"] = (
-            totals["update_square_total"]
-            + (finite_gradient * learning_rate).pow(2).sum()
+        gradient_norm = self._finite_norm(gradient_data)
+        totals["gradient_norm"] = torch.hypot(totals["gradient_norm"], gradient_norm)
+        totals["update_norm"] = torch.hypot(
+            totals["update_norm"], gradient_norm * learning_rate
         )
         totals["gradient_nan_count"] = (
             totals["gradient_nan_count"] + torch.isnan(gradient_data).sum()
@@ -225,3 +212,14 @@ class ClassifierExperiment(ClusterExperiment):
         totals["gradient_inf_count"] = (
             totals["gradient_inf_count"] + torch.isinf(gradient_data).sum()
         )
+
+    @staticmethod
+    def _finite_norm(values: Tensor) -> Tensor:
+        # Health metrics report bad elements separately. Never modify gradients.
+        finite = torch.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
+        if not finite.numel():
+            return finite.new_zeros(())
+        if finite.dtype in (torch.float16, torch.bfloat16):
+            finite = finite.float()
+        scale = finite.abs().amax().clamp_min(1.0)
+        return (finite / scale).square().sum().sqrt() * scale
