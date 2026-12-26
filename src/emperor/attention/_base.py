@@ -68,6 +68,11 @@ class MultiHeadAttentionAbstract(Module):
         self._build_attention_components()
         self.to(dtype=self.target_dtype)
 
+    def expand_attention_batch_capacity(self, multiplier: int) -> None:
+        """Allow grouped rows at runtime without changing the saved configuration."""
+        self.VALIDATOR.validate_dimensions(multiplier=multiplier)
+        self.batch_size *= multiplier
+
     def _build_attention_components(self) -> None:
         raise NotImplementedError(
             "_build_attention_components must be implemented by subclass."

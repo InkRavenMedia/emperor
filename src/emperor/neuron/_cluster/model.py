@@ -83,6 +83,7 @@ class NeuronCluster(Module):
         self.__initialize_grid_dimensions()
         self.max_steps: int = self.cfg.max_steps
         self.beam_width: int = 1 if self.cfg.beam_width is None else self.cfg.beam_width
+        self.__inherited_batch_multiplier = 1
         self.growth_threshold: int | None = self.cfg.growth_threshold
         self.growth_cooldown_steps: int | None = self.cfg.growth_cooldown_steps
         self.max_total_growths: int | None = self.cfg.max_total_growths
@@ -266,6 +267,7 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = cast(Neuron, neuron_config.build())
+        self.__reserve_beam_capacity(initialized_neuron)
         if self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
             assert self.halting_config is not None
             initialized_neuron.initialize_route_halting(
@@ -292,6 +294,24 @@ class NeuronCluster(Module):
             return initialized_neuron
         self.__move_to_current_context(initialized_neuron)
         return initialized_neuron
+
+    def __reserve_beam_capacity(self, neuron: Neuron) -> None:
+        multiplier = self.__inherited_batch_multiplier
+        if self.sequence_routing_mode is NeuronSequenceRoutingOptions.LEARNED:
+            multiplier *= self.beam_width
+        if multiplier == 1:
+            return
+        # All live paths can converge in one receiver call. Visiting the built
+        # modules once preserves shared children and recurrent config identities.
+        for child in neuron.nucleus.modules():
+            if isinstance(child, NeuronCluster):
+                # Future sites need the same capacity as their existing siblings.
+                child.__inherited_batch_multiplier *= multiplier
+            # A wrapper may forward unknown attributes to its registered child.
+            # Invoke the capability only on a class that implements it.
+            expand = getattr(type(child), "expand_attention_batch_capacity", None)
+            if callable(expand):
+                expand(child, multiplier)
 
     def __current_device_and_dtype(
         self,
@@ -346,6 +366,10 @@ class NeuronCluster(Module):
                 "Unsupported NeuronCluster serialization. Use a current checkpoint."
             )
         cast("_ModuleState", super()).__setstate__(state)
+        if "_NeuronCluster__inherited_batch_multiplier" not in state:
+            self.__inherited_batch_multiplier = 1
+            for neuron in self.cluster.values():
+                self.__reserve_beam_capacity(neuron)
 
     def forward(
         self,
