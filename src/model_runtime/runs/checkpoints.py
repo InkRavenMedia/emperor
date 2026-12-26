@@ -272,6 +272,7 @@ def _strict_preload_model_state(
     checkpoint_state: Mapping[str, Any],
     model: object,
 ) -> None:
+    _check_recurrent_identity(checkpoint_state, model)
     if isinstance(model, Mapping):
         _preflight_model_state(
             checkpoint_state,
@@ -290,6 +291,50 @@ def _strict_preload_model_state(
             "Checkpoint model state could not be loaded strictly into the "
             f"selected Model Package: {detail}"
         ) from exc
+
+
+def _recurrent_identities(state: object) -> dict[str, str]:
+    metadata = getattr(state, "_metadata", {})
+    if not isinstance(metadata, Mapping):
+        raise InvalidCheckpointContinuation("Invalid checkpoint state metadata.")
+    identities: dict[str, str] = {}
+    for path, entry in cast(Mapping[object, object], metadata).items():
+        if not isinstance(entry, Mapping) or "emperor_recurrent_v1" not in entry:
+            continue
+        identity = cast(Mapping[str, object], entry)["emperor_recurrent_v1"]
+        if not isinstance(path, str) or not isinstance(identity, str):
+            raise InvalidCheckpointContinuation(
+                "Invalid recurrent checkpoint identity."
+            )
+        identities[path] = identity
+    return identities
+
+
+def _check_recurrent_identity(
+    checkpoint_state: Mapping[str, Any], model: object
+) -> None:
+    recorded = _recurrent_identities(checkpoint_state)
+    if not recorded:
+        return  # Legacy checkpoints retain the strict key and shape checks.
+    if isinstance(model, Mapping):
+        current = cast(object, model)
+    else:
+        state_dict = getattr(model, "state_dict", None)
+        if not callable(state_dict):
+            raise InvalidCheckpointContinuation(
+                "Cannot verify recurrent checkpoint metadata."
+            )
+        current = state_dict()
+    # A grown grid may materialize additional sites during load. Compare existing
+    # owners first, then let each cluster restore and validate its grid topology.
+    expected = _recurrent_identities(current)
+    if not expected or any(
+        recorded.get(path) != value for path, value in expected.items()
+    ):
+        raise InvalidCheckpointContinuation(
+            "Checkpoint recurrent configuration differs from the selected model. "
+            "Match the transition blocks, clocks, schedule and gradient window."
+        )
 
 
 def _classify_model_load_failure(
