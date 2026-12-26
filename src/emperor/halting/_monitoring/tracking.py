@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import chain
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import torch
 from torch import Tensor
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 class HaltingUsageTracker(Module):
     _DYNAMIC_BUFFER_NAMES = ("last_survival", "last_ponder_cost")
+    last_step_count: Tensor
 
     def __init__(self):
         super().__init__()
@@ -22,7 +23,8 @@ class HaltingUsageTracker(Module):
         self.register_buffer("last_ponder_cost_mean", torch.zeros(()))
         self.register_buffer("last_ponder_cost_std", torch.zeros(()))
         self.register_buffer("last_ponder_cost", torch.zeros(0))
-        self.register_buffer("last_step_count", torch.zeros(()))
+        count_dtype = torch.promote_types(torch.get_default_dtype(), torch.float32)
+        self.register_buffer("last_step_count", torch.zeros((), dtype=count_dtype))
         self.register_buffer("last_halted_fraction", torch.zeros(()))
         self.register_buffer("last_accumulated_halt_prob_mean", torch.zeros(()))
         self.register_buffer("last_remaining_mass_mean", torch.zeros(()))
@@ -39,6 +41,17 @@ class HaltingUsageTracker(Module):
         )
         self._survival_stage: list[HaltingStateBase] = []
 
+    def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> Self:
+        # A model-wide cast can round a completed count before the next forward.
+        count = self.last_step_count
+        # PyTorch leaves the transform argument untyped in the base method.
+        cast(Self, super())._apply(fn, recurse)
+        if self.last_step_count.dtype in (torch.float16, torch.bfloat16):
+            self.last_step_count = count.to(
+                device=self.last_step_count.device, dtype=torch.float32
+            )
+        return self
+
     def _load_from_state_dict(
         self,
         state_dict: dict[str, Tensor],
@@ -52,12 +65,25 @@ class HaltingUsageTracker(Module):
         for buffer_name in self._DYNAMIC_BUFFER_NAMES:
             saved_buffer = state_dict.get(f"{prefix}{buffer_name}")
             current_buffer = getattr(self, buffer_name)
-            if saved_buffer is not None and saved_buffer.shape != current_buffer.shape:
+            if (
+                isinstance(saved_buffer, Tensor)
+                and saved_buffer.shape != current_buffer.shape
+            ):
                 setattr(
                     self,
                     buffer_name,
                     current_buffer.new_empty(saved_buffer.shape),
                 )
+        count_name = f"{prefix}last_step_count"
+        count = state_dict.get(count_name)
+        if isinstance(count, Tensor) and count.dtype in (torch.float16, torch.bfloat16):
+            # Older checkpoints saved a rounded scalar but one survival per step.
+            survival = state_dict.get(f"{prefix}last_survival")
+            restored = count.float()
+            if count.ndim == 0 and isinstance(survival, Tensor) and survival.ndim == 1:
+                depth = restored.new_full((), survival.numel())
+                restored = torch.where(count == depth.to(count), depth, restored)
+            state_dict[count_name] = restored
         super()._load_from_state_dict(
             state_dict,
             prefix,
