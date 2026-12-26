@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from emperor.config import ConfigBase
     from emperor.halting import HaltingStateBase
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
+    from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
+        RecurrentIterationSchedule,
+    )
     from emperor.layers._state import LayerState
 
     class _BlockDimensions(Protocol):
@@ -63,6 +66,13 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         self.requires_sequence_input = self.compressor is not None
         self.diagnostic_observer: Callable[[Tensor, Tensor], None] | None = None
         self.__diagnostic_suppression_depth = 0
+
+    def has_conditional_transitions(self, schedule: RecurrentIterationSchedule) -> bool:
+        can_halt = self.pipeline.halting.model is not None or (
+            self.stopping_config is not None and not self.training
+        )
+        # A gate evaluated only on the last answer cannot skip another call.
+        return can_halt and schedule.maximum_tracked_updates > 1
 
     def validate_input_layout(self, state: LayerState) -> None:
         self.VALIDATOR.validate_enclosing_layout(

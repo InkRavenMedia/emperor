@@ -4,10 +4,6 @@ from torchmetrics.classification import BinaryAccuracy
 
 from emperor.config import ModelConfig
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
-from emperor.embedding.hierarchical.decoder import (
-    OUTPUT_SYMBOLS,
-    HierarchicalByteDecoderOutput,
-)
 from emperor.experiments.bert_pretraining import BertPretrainingExperiment
 from emperor.layers import (
     LayerConfig,
@@ -117,15 +113,7 @@ class MaskedWordModel(BertPretrainingExperiment):
             LayerState(hidden=state.hidden)
         ).hidden
         conditioning = sequence_output[batch.prediction_mask].unsqueeze(1)
-        predictions = (
-            self.word_decoder(conditioning, batch.byte_prefix_ids, batch.byte_lengths)
-            if conditioning.shape[0]
-            else HierarchicalByteDecoderOutput(
-                conditioning.new_empty((0, OUTPUT_SYMBOLS)),
-                batch.byte_lengths.new_zeros(1),
-                conditioning.new_zeros(()),
-            )
-        )
+        predictions = self._decode_masked_words(self.word_decoder, conditioning, batch)
         auxiliary_loss = embedding.loss + predictions.loss
         for stage_loss in (position_loss, state.loss):
             if stage_loss is not None:

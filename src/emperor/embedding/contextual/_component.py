@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor, nn
 
+from emperor._validation import DistributedForward
 from emperor.embedding.contextual._encoding import Utf8BitEncoder
 from emperor.embedding.contextual._state import ByteContextualEmbeddingState
 from emperor.embedding.contextual._validation import (
@@ -138,12 +139,14 @@ class ByteContextualEmbedding(Module):
 
     @staticmethod
     def __route_valid_rows(
-        mixture,
+        mixture: nn.Module,
         values: Tensor,
         attention_mask: Tensor,
         *,
         output_dim: int,
     ) -> tuple[Tensor, Tensor]:
+        # A rank with no valid tokens skips this entire mixture.
+        DistributedForward.check_conditional(mixture)
         batch_size, sequence_length, input_dim = values.shape
         flat_values = values.reshape(batch_size * sequence_length, input_dim)
         flat_mask = attention_mask.reshape(batch_size * sequence_length)

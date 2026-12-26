@@ -4,6 +4,7 @@ from typing import cast
 import torch
 from torch import Tensor, nn
 
+from emperor._validation import DistributedForward
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, OUTPUT_SYMBOLS
 from emperor.layers import LayerState
@@ -97,6 +98,8 @@ class HierarchicalByteDecoder(Module):
         )
         token_offsets = self.__build_token_offsets(byte_lengths, valid_tokens)
         total_positions = int(token_offsets[-1])
+        # Prefix lengths determine decoder calls. An empty mask skips both projections.
+        DistributedForward.check_conditional(self)
         if total_positions == 0:
             return self.__empty_predictions(conditioning, token_offsets)
 

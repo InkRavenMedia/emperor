@@ -10,6 +10,7 @@ import torch
 from torch import Tensor
 from torch.nn import ModuleDict
 
+from emperor._validation import DistributedForward
 from emperor.neuron._cluster.checkpointing import ClusterCheckpointDelegate
 from emperor.neuron._cluster.entry import EntrySampler
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
@@ -111,6 +112,7 @@ class NeuronCluster(Module):
         self.entry_sampler = self.__build_entry_sampler()
         self.halting_model = self.__build_halting_model()
         self.__initialize_checkpoint_state()
+        DistributedForward.register(self)
 
     def __initialize_grid_dimensions(self) -> None:
         assert self.cfg.x_axis_total_neurons is not None
@@ -389,15 +391,19 @@ class NeuronCluster(Module):
                     "Serialized NeuronCluster learning policy does not match its identity."
                 )
             self.learning_config = copy.deepcopy(self.cfg.learning_config)
+        DistributedForward.register(self)
 
     @contextmanager
     def __forward_scope(
         self,
         input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
     ) -> Generator[bool, None, None]:
-        self.__prepare_inference(input)
-        with self.__training_scope() as training, RoutingBatch.collect(training):
-            yield training
+        with DistributedForward.bind(self) as check_children:
+            if check_children:
+                self.VALIDATOR.validate_distributed_route(self)
+            self.__prepare_inference(input)
+            with self.__training_scope() as training, RoutingBatch.collect(training):
+                yield training
 
     def forward(
         self,

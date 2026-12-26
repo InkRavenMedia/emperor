@@ -32,6 +32,7 @@ modules = [
   "src/emperor/__init__.py",
   "src/emperor/_validation/__init__.py",
   "src/emperor/_validation/base.py",
+  "src/emperor/_validation/distributed.py",
   "src/emperor/_validation/grouping.py",
   "src/emperor/_validation/layout.py",
   "src/emperor/_validation/sequence_layout.py",

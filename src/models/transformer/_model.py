@@ -231,7 +231,10 @@ class TranslationModel(TranslationExperiment):
         self._validate_ids(target_ids, self.target_sequence_length, "target")
         target_ids = target_ids.to(self.device, dtype=torch.long)
         target_embedding, padding_mask = self._decoder_inputs(target_ids)
-        with TaskReadout.bind(self._predict_tokens):
+        with TaskReadout.bind(
+            self._predict_tokens,
+            modules=(self.decoder_layer_norm, self.output_projection),
+        ):
             state = cast(
                 TransformerDecoderLayerState,
                 self.decoder(

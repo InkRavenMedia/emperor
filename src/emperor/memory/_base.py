@@ -3,6 +3,7 @@ from torch import Tensor
 from torch.nn import Sequential
 from torch.nn import functional as F
 
+from emperor._validation import DistributedForward
 from emperor.layers import Layer, LayerStack, LayerStackConfig, LayerState
 from emperor.memory._config import DynamicMemoryConfig, MemoryPositionOptions
 from emperor.memory._validation import DynamicMemoryValidator
@@ -169,6 +170,9 @@ class DynamicMemoryAbstract(Module):
         memory_model: "Layer | LayerStack",
         decoder: "Layer | LayerStack",
     ) -> Tensor:
+        # Both modules run per sample, so ranks can enter them different
+        # numbers of times even with the same adaptation step count.
+        DistributedForward.check_conditional(memory_model, decoder)
         with torch.inference_mode(False), torch.enable_grad():
             adaptation_logits = logits
             if logits.is_inference():

@@ -1,4 +1,5 @@
 import math
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -19,10 +20,14 @@ from emperor.neuron import LocalLearningBatch, NeuronCluster
 from emperor.transformer import TransformerEncoderLayerState
 from model_packages.test_cluster_local_learning import _prefer_revisit, _small_backbone
 from models._cluster_config import _projection
+from models._cluster_tensor import TensorClusterStageConfig, _TensorNucleusConfig
 from models.catalog import discover_model_packages, model_package
 from unit.test_neuron import ScriptedNeuron, ScriptedSampler
+from unit.test_neuron_distributed_children import _growing_cluster_config
 from unit.test_neuron_visit_routing import SeparateDestinations, sgd, visit_cluster
 from unit.test_recurrent_composition_tiny_recursive_model import _RecordingBlockConfig
+from unit.test_transformer import linear_stack
+from unit.test_transformer_adaptive_grouping import encoder_config
 
 _TENSOR_PACKAGES = [
     package
@@ -168,6 +173,191 @@ def test_tensor_cap_needs_only_the_final_task_readout():
     model.output_model.register_forward_hook(observe_output)
     model(torch.ones(2, 1, 28, 28))
     assert projections == [False, False, False, True]
+
+
+def _readout_child():
+    package = model_package("linears/linear")
+    settings = dict(
+        hidden_dim=4,
+        stack_num_layers=1,
+        batch_size=2,
+        cluster_flag=True,
+        cluster_max_steps=3,
+    )
+    cfg = package.build_configuration(
+        config_overrides=package.runtime_defaults_spec.parse_overrides(settings)
+    )
+    cfg.experiment_config.output_model_config = linear_stack(4, 10, num_layers=2)
+    model = package.build_model(cfg).eval()
+    cluster = model.main_model.cluster
+    _prefer_revisit(next(iter(cluster.cluster.values())).terminal)
+    adapter = encoder_config(grouped_feed_forward=False).build().feed_forward_layer
+    adapter.model = child = _growing_cluster_config().build()
+    model.output_model.layers[0] = adapter
+    return model, cluster, child
+
+
+def _normalized_readout_child(family):
+    package = model_package(f"{family}/linear")
+    settings = dict(
+        hidden_dim=4,
+        stack_num_layers=1,
+        batch_size=2,
+        image_patch_size=14,
+        cluster_flag=True,
+        cluster_max_steps=3,
+        cluster_routing_mode="LEARNED",
+    )
+    cfg = package.build_configuration(
+        config_overrides=package.runtime_defaults_spec.parse_overrides(settings)
+    )
+    model = package.build_model(cfg).eval()
+    (cluster,) = (m for m in model.modules() if isinstance(m, NeuronCluster))
+    _prefer_revisit(next(iter(cluster.cluster.values())).terminal)
+    stage = TensorClusterStageConfig(
+        input_dim=4, output_dim=4, cluster_config=_growing_cluster_config()
+    )
+    adapter = _TensorNucleusConfig(
+        input_dim=4, output_dim=4, model_config=stage
+    ).build()
+    norm = model.encoder_layer_norm
+    norm.module = torch.nn.Sequential(norm.module, adapter)
+    return model, cluster, adapter.body.cluster
+
+
+def _conditional_stopping_child():
+    model, outer, readout = _readout_child()
+    config = _growing_cluster_config()
+    config.growth_threshold = None
+    config.stopping_config = ConfidenceStabilityConfig(
+        entropy_threshold=10.0, kl_threshold=100.0
+    )
+    stage = (
+        TensorClusterStageConfig(input_dim=4, output_dim=4, cluster_config=config)
+        .build()
+        .eval()
+    )
+    next(iter(outer.cluster.values())).nucleus.model.body = stage
+    _prefer_revisit(next(iter(stage.cluster.cluster.values())).terminal)
+    return model, stage.cluster, readout
+
+
+@pytest.mark.parametrize(
+    "stopping,eval_child", [(True, False), (False, False), (True, True)]
+)
+@torch.no_grad()
+def test_conditional_stopping_checks_the_shared_head_before_routing(
+    stopping, eval_child
+):
+    model, inner, readout = _conditional_stopping_child()
+    if not stopping:
+        inner.cfg.stopping_config = None
+    if eval_child:
+        readout.eval()
+    visits = []
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch("torch.distributed.get_rank", return_value=0),
+        patch("torch.distributed.all_reduce") as reduced,
+        inner.register_forward_pre_hook(lambda _, args: visits.append(len(args[0]))),
+    ):
+        for batch in (0, 2):
+            images = torch.ones(batch, 1, 28, 28)
+            if stopping and not eval_child:
+                with pytest.raises(ValueError, match="nested"):
+                    model(images)
+                assert not visits
+            else:
+                result = model(images)
+                logits = result[0] if isinstance(result, tuple) else result
+                assert logits.shape == (batch, 10) and logits.isfinite().all()
+        assert reduced.call_count == (0 if stopping else 2)
+
+
+def test_conditional_stopping_readout_can_share_an_evaluation_child():
+    _, inner, readout = _conditional_stopping_child()
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        TaskReadout.bind(inner, modules=(readout,)),
+    ):
+        with pytest.raises(ValueError, match="nested"):
+            TaskReadout.require()
+        readout.eval()
+        assert TaskReadout.require() is inner
+
+
+@torch.no_grad()
+def test_module_readout_checks_live_children_and_restores_the_outer_binding():
+    class Readout(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.projection = _growing_cluster_config().build()
+
+        def forward(self, hidden, padding):
+            return self.projection(hidden)[0]
+
+    readout = Readout()
+    hidden = torch.randn(2, 4)
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch("torch.distributed.all_reduce") as reduced,
+        TaskReadout.bind(readout.forward, modules=(None, readout.projection)),
+    ):
+        with TaskReadout.bind(readout), pytest.raises(ValueError, match="nested"):
+            TaskReadout.require()
+        with pytest.raises(ValueError, match="nested"):
+            TaskReadout.require()
+        readout.eval()
+        assert TaskReadout.require()(hidden, None).isfinite().all()
+        reduced.assert_not_called()
+    with pytest.raises(ValueError, match="bound task readout"):
+        TaskReadout.require()
+
+
+@pytest.mark.parametrize("family", ["linears", "vit", "mlp_mixer"])
+@pytest.mark.parametrize(
+    "stopping,eval_child", [(True, False), (False, False), (True, True)]
+)
+@torch.no_grad()
+def test_stopping_checks_the_readout_before_optional_predictions(
+    family, stopping, eval_child
+):
+    if family == "linears":
+        model, cluster, child = _readout_child()
+    else:
+        model, cluster, child = _normalized_readout_child(family)
+    if stopping:
+        cluster.cfg.stopping_config = ConfidenceStabilityConfig(
+            entropy_threshold=10.0, kl_threshold=100.0
+        )
+    if eval_child:
+        child.eval()
+    visits = []
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch("torch.distributed.get_rank", return_value=0),
+        patch("torch.distributed.all_reduce") as reduced,
+        child.register_forward_pre_hook(lambda _, args: visits.append(len(args[0]))),
+    ):
+        for batch in (0, 2):
+            images = torch.randn(batch, 1, 28, 28)
+            if stopping and not eval_child:
+                with pytest.raises(ValueError, match="nested"):
+                    model(images)
+            else:
+                result = model(images)
+                logits = result[0] if isinstance(result, tuple) else result
+                assert logits.shape == (batch, 10) and logits.isfinite().all()
+        if stopping:
+            assert visits == ([0, 2, 2, 2] if eval_child else [])
+            reduced.assert_not_called()
+        else:
+            assert visits == [0, 2]
+            assert reduced.call_count == 2
 
 
 @pytest.mark.parametrize("beam_width", [1, 2])

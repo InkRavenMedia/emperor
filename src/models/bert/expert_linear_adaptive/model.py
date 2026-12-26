@@ -6,10 +6,7 @@ from torch import Tensor
 from torchmetrics.classification import BinaryAccuracy
 
 from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
-from emperor.embedding.hierarchical.decoder import (
-    OUTPUT_SYMBOLS,
-    HierarchicalByteDecoderOutput,
-)
+from emperor.embedding.hierarchical.decoder import HierarchicalByteDecoderOutput
 from emperor.layers import (
     LayerState,
 )
@@ -230,16 +227,7 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
             hidden, batch.attention_mask, self.sequence_expansion_enabled
         )
         conditioning = sequence_output[batch.prediction_mask].unsqueeze(1)
-        if conditioning.shape[0]:
-            predictions = self.word_decoder(
-                conditioning, batch.byte_prefix_ids, batch.byte_lengths
-            )
-        else:
-            predictions = HierarchicalByteDecoderOutput(
-                conditioning.new_empty((0, OUTPUT_SYMBOLS)),
-                batch.byte_lengths.new_zeros(1),
-                conditioning.new_zeros(()),
-            )
+        predictions = self._decode_masked_words(self.word_decoder, conditioning, batch)
         masked_word_loss: Tensor = embedding.loss + encoder_loss + predictions.loss
         auxiliary_loss = LayerState.sum_losses(
             masked_word_loss, LayerState.module_loss(self.positional_embedding)

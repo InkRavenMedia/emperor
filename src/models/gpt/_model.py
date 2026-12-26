@@ -180,7 +180,10 @@ class GptBackbone(LanguageModelExperiment, Generic[_Experiment, _Boundary]):
         attention_mask: Tensor,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor]:
-        with TaskReadout.bind(self._predict_tokens):
+        with TaskReadout.bind(
+            self._predict_tokens,
+            modules=(self.decoder_layer_norm, getattr(self, "lm_head", None)),
+        ):
             decoder_state = self.transformer(
                 TransformerDecoderLayerState(
                     hidden=hidden,
