@@ -143,15 +143,10 @@ class SequenceVisits:
         active: Tensor,
         history: list[SequenceTokens],
     ) -> SequenceBranches:
-        groups, valid, escapes = self.routing.group_valid_process_calls(
-            coordinates, active
-        )
+        groups = self.routing.group_valid_process_calls(coordinates, active)
         outputs: list[OccupiedBranch] = []
         loss = None
-        for name, selections in groups.items():
-            rows, slots = torch.tensor(selections, device=coordinates.device).unbind(
-                dim=1
-            )
+        for name, rows, slots in groups.indices(coordinates.device):
             neuron = self.owner.cluster[name]
             incoming = tokens.rows(rows)
             result = self.process_neuron(neuron, incoming)
@@ -163,7 +158,7 @@ class SequenceVisits:
             loss = LayerState.sum_losses(loss, result.loss)
             self.routing.record_routed_training_call(neuron)
             self.context.called_neuron_names.add(name)
-        return SequenceBranches(outputs, valid, escapes, loss)
+        return SequenceBranches(outputs, groups.valid, groups.escapes, loss)
 
     def process_neuron(
         self, neuron: Neuron, incoming: SequenceTokens

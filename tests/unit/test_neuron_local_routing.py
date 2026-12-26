@@ -171,6 +171,29 @@ def _set_logit(neuron, coefficient, bias):
 
 
 @pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_readiness_uses_a_finite_mean_when_the_token_sum_overflows(shared, dtype):
+    policy = WeightedReadinessVoteConfig(
+        threshold=0.4, loss_weight=0.4, shared_summary_flag=shared
+    )
+    cluster = _local_cluster(policy, count=1, steps=1).train().to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    _set_logit(neuron, 0.0, 0.0)
+    layer = neuron.feedback.projections.reconstruction.layer
+    with torch.no_grad():
+        layer.weight_params.copy_(torch.eye(4, dtype=dtype))
+        layer.bias_params.zero_()
+    hidden = torch.full((1, 2, 4), torch.finfo(dtype).max * 0.625, dtype=dtype)
+    result, trace = cluster(TransformerEncoderLayerState(hidden), return_trace=True)
+    (bias_gradient,) = torch.autograd.grad(result.loss, neuron.readiness.bias_params)
+    torch.testing.assert_close(result.hidden, hidden)
+    torch.testing.assert_close(result.loss, hidden.new_tensor(0.4 * math.log(2)))
+    torch.testing.assert_close(bias_gradient, hidden.new_tensor([-0.2]))
+    assert trace.exit_rounds.item() == 1
+
+
+@pytest.mark.parametrize("shared", [False, True])
 def test_readiness_receives_the_chosen_summary_and_halts_images_independently(shared):
     policy = WeightedReadinessVoteConfig(shared_summary_flag=shared, threshold=0.7)
     cluster = _local_cluster(policy, steps=1)
@@ -191,6 +214,8 @@ def test_readiness_receives_the_chosen_summary_and_halts_images_independently(sh
     assert trace.entry_active_mask.tolist() == [False, True]
     assert trace.exit_rounds.tolist() == [1, 2]
     assert trace.steps[0].valid_mask.tolist() == [[False], [True]]
+    assert trace.steps[0].active_mask.tolist() == [False, False]
+    assert trace.steps[0].halt_mask.tolist() == [True, False]
     assert result.loss.item() == 0
     torch.testing.assert_close(result.key_padding_mask, padding)
     expected = hidden.detach().masked_fill(padding[:, :, None], 0)
