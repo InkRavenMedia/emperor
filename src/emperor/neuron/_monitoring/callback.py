@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 from lightning.pytorch.callbacks import Callback
 from torch import Tensor
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from torch import nn
 
     from emperor.neuron._cluster.model import NeuronCluster
+    from emperor.neuron._neuron.core import Neuron
     from emperor.neuron._trace import NeuronClusterTrace
     from emperor.transformer import (
         TransformerDecoderLayerState,
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
         | SequenceState
         | tuple[SequenceState, NeuronClusterTrace]
     )
+
+_TrackedValue = TypeVar("_TrackedValue")
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,7 @@ class _ForwardReplacement:
         observation_steps: dict[str, int],
     ) -> None:
         self.cluster = cluster
-        self.__module_name = module_name
+        self.module_name = module_name
         self.__pl_module = pl_module
         self.__is_capture_step = is_capture_step
         self.__observations = observations
@@ -81,8 +84,8 @@ class _ForwardReplacement:
         input: Tensor | SequenceState,
         return_trace: bool = False,
     ) -> ClusterOutput:
-        self.__observations.pop(self.__module_name, None)
-        self.__observation_steps.pop(self.__module_name, None)
+        self.__observations.pop(self.module_name, None)
+        self.__observation_steps.pop(self.module_name, None)
         if not self.__is_capture_step(self.__pl_module):
             return self.__original_forward(input, return_trace=return_trace)
 
@@ -105,10 +108,10 @@ class _ForwardReplacement:
             auxiliary_loss = (
                 output.loss if output.loss is not None else output.hidden.new_zeros(())
             )
-        self.__observations[self.__module_name] = NeuronObservation.capture(
+        self.__observations[self.module_name] = NeuronObservation.capture(
             trace, auxiliary_loss, incoming_loss, shared_trace=return_trace
         )
-        self.__observation_steps[self.__module_name] = (
+        self.__observation_steps[self.module_name] = (
             int(getattr(self.__pl_module, "global_step", 0)) + 1
         )
         if return_trace:
@@ -116,6 +119,8 @@ class _ForwardReplacement:
         return output
 
     def restore(self) -> None:
+        if self.cluster.__dict__.get("forward") is not self:
+            return
         if self.__had_instance_forward:
             self.cluster.__dict__["forward"] = self.__original_instance_forward
         else:
@@ -140,7 +145,7 @@ class NeuronClusterMonitorCallback(Callback):
         self._latest_observations: dict[str, NeuronObservation] = {}
         self._latest_observation_steps: dict[str, int] = {}
         self._survival_history: dict[str, MonitorTensorHistory] = {}
-        self._previous_neuron_names: dict[str, set[str]] = {}
+        self._previous_neuron_names: dict[str, dict[str, Neuron]] = {}
         self._pending_growth_events: dict[str, int] = {}
         self._pending_pruning_events: dict[str, int] = {}
         self._emission_policy = MonitorEmissionPolicy()
@@ -157,30 +162,74 @@ class NeuronClusterMonitorCallback(Callback):
             raise ValueError(f"{option_name} must be greater than 0.")
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        from emperor.neuron._cluster.model import NeuronCluster
-
         self.__cleanup()
         self._last_emitted_step = int(getattr(pl_module, "global_step", 0))
         try:
-            modules = cast("Iterable[tuple[str, nn.Module]]", pl_module.named_modules())
-            self._clusters.extend(
-                (module_name, cluster)
-                for module_name, cluster in modules
-                if isinstance(cluster, NeuronCluster)
-            )
-            for module_name, cluster in self._clusters:
-                self._survival_history[module_name] = MonitorTensorHistory(
-                    self.history_size,
-                    normalization="unit_interval",
-                )
-                self._previous_neuron_names[module_name] = set(cluster.cluster)
-                self._pending_growth_events[module_name] = 0
-                self._pending_pruning_events[module_name] = 0
-                if cluster.beam_width == 1:
-                    self.__wrap_cluster_forward(module_name, cluster, pl_module)
+            self.__refresh_clusters(pl_module)
         except Exception:
             self.__cleanup()
             raise
+
+    def __refresh_clusters(self, pl_module: LightningModule) -> None:
+        from emperor.neuron._cluster.model import NeuronCluster
+
+        modules = cast("Iterable[tuple[str, nn.Module]]", pl_module.named_modules())
+        names = {
+            child: path for path, child in modules if isinstance(child, NeuronCluster)
+        }
+        # Check for conflicting owners before changing any wrappers or counters.
+        for cluster in names:
+            owner = cluster.__dict__.get(self._OWNER_ATTRIBUTE)
+            if cluster.beam_width == 1 and owner is not None and owner is not self:
+                raise RuntimeError(
+                    "NeuronCluster is already monitored by another "
+                    "NeuronClusterMonitorCallback."
+                )
+        if self._clusters:
+            self.__retain_live_clusters(names)
+        self._clusters = [(name, cluster) for cluster, name in names.items()]
+        for module_name, cluster in self._clusters:
+            if module_name in self._previous_neuron_names:
+                continue
+            self._survival_history[module_name] = MonitorTensorHistory(
+                self.history_size, normalization="unit_interval"
+            )
+            self._previous_neuron_names[module_name] = dict(cluster.cluster.items())
+            self._pending_growth_events[module_name] = 0
+            self._pending_pruning_events[module_name] = 0
+            if cluster.beam_width == 1:
+                self.__wrap_cluster_forward(module_name, cluster, pl_module)
+
+    def __retain_live_clusters(self, names: dict[NeuronCluster, str]) -> None:
+        # A shared child can survive pruning under a different registered path.
+        retained = {
+            old: names[child] for old, child in self._clusters if child in names
+        }
+        self.__retain_values(self._latest_observations, retained)
+        self.__retain_values(self._latest_observation_steps, retained)
+        self.__retain_values(self._survival_history, retained)
+        self.__retain_values(self._previous_neuron_names, retained)
+        self.__retain_values(self._pending_growth_events, retained)
+        self.__retain_values(self._pending_pruning_events, retained)
+        wrappers: list[_ForwardReplacement] = []
+        for wrapper in self._forward_replacements:
+            if wrapper.cluster in names:
+                wrapper.module_name = names[wrapper.cluster]
+                wrappers.append(wrapper)
+            else:
+                self.__release_forward(wrapper)
+        self._forward_replacements = wrappers
+
+    @staticmethod
+    def __retain_values(
+        values: dict[str, _TrackedValue], retained: dict[str, str]
+    ) -> None:
+        # Keep the dictionary objects shared with already installed forwards.
+        live = {
+            retained[name]: value for name, value in values.items() if name in retained
+        }
+        values.clear()
+        values.update(live)
 
     def on_train_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self._last_emitted_step = int(pl_module.global_step)
@@ -191,12 +240,6 @@ class NeuronClusterMonitorCallback(Callback):
         cluster: NeuronCluster,
         pl_module: LightningModule,
     ) -> None:
-        current_monitor_owner = cluster.__dict__.get(self._OWNER_ATTRIBUTE)
-        if current_monitor_owner is not None and current_monitor_owner is not self:
-            raise RuntimeError(
-                "NeuronCluster is already monitored by another "
-                "NeuronClusterMonitorCallback."
-            )
         replacement = _ForwardReplacement(
             cluster=cluster,
             module_name=module_name,
@@ -223,7 +266,10 @@ class NeuronClusterMonitorCallback(Callback):
         batch: object,
         batch_idx: int,
     ) -> None:
-        self.__observe_topology_events()
+        for name, cluster in self._clusters:
+            if cluster.cluster.items() != self._previous_neuron_names[name].items():
+                self.__observe_topology_events(pl_module)
+                break
         global_step = getattr(pl_module, "global_step", 0)
         if (
             global_step <= self._last_emitted_step
@@ -241,21 +287,39 @@ class NeuronClusterMonitorCallback(Callback):
             self._pending_pruning_events[module_name] = 0
         self._last_emitted_step = global_step
 
-    def __observe_topology_events(self) -> None:
+    def __observe_topology_events(self, pl_module: LightningModule) -> None:
+        # A replacement at the same coordinate can change the monitored
+        # children without affecting the growth or pruning counts.
+        events: dict[NeuronCluster, tuple[int, int]] = {}
+        nested = False
         for module_name, cluster in self._clusters:
-            current_neuron_names = set(cluster.cluster)
-            previous_neuron_names = self._previous_neuron_names.get(
-                module_name,
-                current_neuron_names,
-            )
-            self._pending_growth_events[module_name] = self._pending_growth_events.get(
-                module_name, 0
-            ) + len(current_neuron_names - previous_neuron_names)
-            self._pending_pruning_events[module_name] = (
-                self._pending_pruning_events.get(module_name, 0)
-                + len(previous_neuron_names - current_neuron_names)
-            )
-            self._previous_neuron_names[module_name] = current_neuron_names
+            current = cluster.cluster
+            previous = self._previous_neuron_names[module_name]
+            if current.items() == previous.items():
+                continue
+            changed = current.items() ^ previous.items()
+            growth = sum(name not in previous for name, _ in changed)
+            pruning = sum(name not in current for name, _ in changed)
+            events[cluster] = (growth, pruning)
+            nested = nested or self.__contains_cluster(changed)
+        if nested:
+            self.__refresh_clusters(pl_module)
+        for module_name, cluster in self._clusters:
+            if cluster in events:
+                growth, pruning = events[cluster]
+                self._pending_growth_events[module_name] += growth
+                self._pending_pruning_events[module_name] += pruning
+                self._previous_neuron_names[module_name] = dict(cluster.cluster.items())
+
+    @staticmethod
+    def __contains_cluster(sites: set[tuple[str, Neuron]]) -> bool:
+        from emperor.neuron._cluster.model import NeuronCluster
+
+        return any(
+            isinstance(child, NeuronCluster)
+            for _, site in sites
+            for child in site.modules()
+        )
 
     def __build_tracking_context(
         self,
@@ -579,6 +643,8 @@ class NeuronClusterMonitorCallback(Callback):
             context.route_metrics is None
             or context.observation is None
             or context.experiment is None
+            or not callable(getattr(context.experiment, "add_image", None))
+            or not self._emission_policy.should_emit_media(context.global_step)
         ):
             return
         normalized_utilization_grid = NeuronDiagnostics.neuron_utilization(
@@ -605,11 +671,14 @@ class NeuronClusterMonitorCallback(Callback):
     ) -> None:
         self.__cleanup()
 
+    def __release_forward(self, wrapper: _ForwardReplacement) -> None:
+        wrapper.restore()
+        if wrapper.cluster.__dict__.get(self._OWNER_ATTRIBUTE) is self:
+            del wrapper.cluster.__dict__[self._OWNER_ATTRIBUTE]
+
     def __cleanup(self) -> None:
-        for forward_replacement in reversed(self._forward_replacements):
-            forward_replacement.restore()
-            if forward_replacement.cluster.__dict__.get(self._OWNER_ATTRIBUTE) is self:
-                del forward_replacement.cluster.__dict__[self._OWNER_ATTRIBUTE]
+        for wrapper in reversed(self._forward_replacements):
+            self.__release_forward(wrapper)
         self._forward_replacements.clear()
         self._clusters.clear()
         self._latest_observations.clear()

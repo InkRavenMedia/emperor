@@ -31,6 +31,50 @@ class _ClusterHost(nn.Module):
 
 
 class TestNeuronMonitorOwnership(unittest.TestCase):
+    def test_conflict_during_growth_leaves_bindings_ready_for_retry(self):
+        outer, new, busy = _cluster_stub(), _cluster_stub(), _cluster_stub()
+        host = _ClusterHost(grid=outer)
+        callback = NeuronClusterMonitorCallback()
+        callback.on_fit_start(None, host)
+        self.addCleanup(callback.on_fit_end, None, host)
+        wrapper = outer.forward
+        history = callback._survival_history["grid"]
+        outer.cluster["new"] = new
+        outer.cluster["busy"] = busy
+        other = NeuronClusterMonitorCallback()
+        owner = _ClusterHost(grid=busy)
+        other.on_fit_start(None, owner)
+        self.addCleanup(other.on_fit_end, None, owner)
+
+        with self.assertRaisesRegex(RuntimeError, "already monitored"):
+            callback.on_train_batch_end(None, host, None, None, 0)
+        self.assertIs(outer.forward, wrapper)
+        self.assertNotIn("forward", vars(new))
+        self.assertIs(vars(busy)[callback._OWNER_ATTRIBUTE], other)
+        other.on_fit_end(None, owner)
+        callback.on_train_batch_end(None, host, None, None, 0)
+        self.assertIs(callback._survival_history["grid"], history)
+        self.assertEqual(callback._pending_growth_events["grid"], 2)
+        self.assertIs(vars(busy)[callback._OWNER_ATTRIBUTE], callback)
+        self.assertEqual(len(callback._forward_replacements), 3)
+
+    def test_pruning_preserves_a_forward_installed_after_the_monitor(self):
+        outer, child = _cluster_stub(), _cluster_stub()
+        outer.cluster["site"] = child
+        host = _ClusterHost(grid=outer)
+        callback = NeuronClusterMonitorCallback()
+        callback.on_fit_start(None, host)
+        self.addCleanup(callback.on_fit_end, None, host)
+
+        def custom_forward(input):
+            return input
+
+        child.forward = custom_forward
+        del outer.cluster["site"]
+        callback.on_train_batch_end(None, host, None, None, 0)
+        self.assertIs(child.forward, custom_forward)
+        self.assertNotIn(callback._OWNER_ATTRIBUTE, vars(child))
+
     def test_second_monitor_cannot_replace_an_existing_wrapper(self) -> None:
         cluster = _cluster_stub()
         host = _ClusterHost(cluster=cluster)
@@ -144,6 +188,58 @@ class TestNeuronMonitorStepCadence(unittest.TestCase):
 
 
 class TestNeuronMonitorTopologyEvents(unittest.TestCase):
+    def test_replacing_site_under_same_name_retires_nested_observations(self):
+        outer, old, new = _cluster_stub(), _cluster_stub(), _cluster_stub()
+        outer.cluster["site"] = old
+        host = _ClusterHost(grid=outer)
+        callback = NeuronClusterMonitorCallback()
+        callback.on_fit_start(None, host)
+        self.addCleanup(callback.on_fit_end, None, host)
+        name = "grid.cluster.site"
+        previous = callback._survival_history[name]
+        previous.append(torch.ones(1))
+        callback._latest_observation_steps[name] = 100
+        outer.cluster["site"] = new
+        callback.on_train_batch_end(None, host, None, None, 0)
+        self.assertNotIn("forward", vars(old))
+        self.assertNotIn(callback._OWNER_ATTRIBUTE, vars(old))
+        self.assertIs(vars(new)[callback._OWNER_ATTRIBUTE], callback)
+        self.assertNotIn(name, callback._latest_observation_steps)
+        self.assertIsNot(callback._survival_history[name], previous)
+        self.assertFalse(callback._survival_history[name])
+        self.assertEqual(callback._pending_growth_events["grid"], 0)
+        self.assertEqual(callback._pending_pruning_events["grid"], 0)
+
+    def test_surviving_nested_alias_keeps_its_wrapper_and_history(self):
+        outer, child = _cluster_stub(), _cluster_stub()
+
+        def custom_forward(input, return_trace=False):
+            output = (input, input.new_zeros(()))
+            return (*output, SimpleNamespace()) if return_trace else output
+
+        child.forward = custom_forward
+        outer.cluster["one"] = outer.cluster["two"] = child
+        host = _ClusterHost(grid=outer)
+        callback = NeuronClusterMonitorCallback(log_every_n_steps=1)
+        callback.on_fit_start(None, host)
+        self.addCleanup(callback.on_fit_end, None, host)
+        wrapper = child.forward
+        name = "grid.cluster.one"
+        history = callback._survival_history[name]
+        history.append(torch.ones(1))
+        child(torch.ones(1))
+        self.assertEqual(callback._latest_observation_steps, {name: 1})
+        del outer.cluster["one"]
+        callback.on_train_batch_end(None, host, None, None, 0)
+        self.assertIs(child.forward, wrapper)
+        self.assertNotIn(name, callback._survival_history)
+        self.assertIs(callback._survival_history["grid.cluster.two"], history)
+        self.assertEqual(len(callback._forward_replacements), 2)
+        self.assertEqual(callback._latest_observation_steps, {"grid.cluster.two": 1})
+        host.global_step = 1
+        child(torch.ones(1))
+        self.assertEqual(callback._latest_observation_steps, {"grid.cluster.two": 2})
+
     def test_changes_between_emissions_are_accumulated(self) -> None:
         cluster = _cluster_stub()
         cluster.cluster["a"] = nn.Identity()
@@ -153,10 +249,13 @@ class TestNeuronMonitorTopologyEvents(unittest.TestCase):
         tracked_contexts = []
 
         try:
-            with patch.object(
-                callback,
-                "_NeuronClusterMonitorCallback__track_neuron_cluster_diagnostics",
-                side_effect=tracked_contexts.append,
+            with (
+                patch.object(host, "named_modules", side_effect=AssertionError),
+                patch.object(
+                    callback,
+                    "_NeuronClusterMonitorCallback__track_neuron_cluster_diagnostics",
+                    side_effect=tracked_contexts.append,
+                ),
             ):
                 cluster.cluster["b"] = nn.Identity()
                 host.global_step = 1
