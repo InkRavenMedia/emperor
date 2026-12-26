@@ -13,7 +13,7 @@ from emperor.neuron._cluster.routing.beam import BeamRoutingDelegate
 from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._cluster.routing.state import (
     CollectedRoutes,
-    IndexRows,
+    DestinationGroups,
     NeuronClusterForwardContext,
     NeuronClusterRouteState,
     RouteStateDelegate,
@@ -179,21 +179,10 @@ class ClusterRoutingDelegate:
         branch_outputs = (
             source_hidden.unsqueeze(1).expand(-1, selected_coords.shape[1], -1).clone()
         )
-        process_calls_by_neuron, valid_target_mask, escape_mask = (
-            self.group_valid_process_calls(selected_coords, call_mask)
-        )
-
-        for neuron_name, branch_indices in process_calls_by_neuron.items():
-            batch_indices = [batch_index for batch_index, _ in branch_indices]
-            topk_indices = [topk_index for _, topk_index in branch_indices]
-            batch_index_tensor = self.__state.index_tensor(
-                batch_indices,
-                source_hidden.device,
-            )
-            topk_index_tensor = self.__state.index_tensor(
-                topk_indices,
-                source_hidden.device,
-            )
+        groups = self.group_valid_process_calls(selected_coords, call_mask)
+        for neuron_name, batch_index_tensor, topk_index_tensor in groups.indices(
+            source_hidden.device
+        ):
             neuron = self.__owner.cluster[neuron_name]
             processed_branch_output = self.process_neuron(
                 neuron,
@@ -212,41 +201,18 @@ class ClusterRoutingDelegate:
             if self.__owner.training:
                 forward_context.called_neuron_names.add(neuron_name)
 
-        return branch_outputs, valid_target_mask, escape_mask
+        return branch_outputs, groups.valid, groups.escapes
 
     def group_valid_process_calls(
         self,
         selected_coords: Tensor,
         call_mask: Tensor,
-    ) -> tuple[dict[str, list[tuple[int, int]]], Tensor, Tensor]:
-        process_calls_by_neuron: dict[str, list[tuple[int, int]]] = {}
-        valid_target_mask = torch.zeros(
-            selected_coords.shape[:2],
-            dtype=torch.bool,
-            device=selected_coords.device,
+    ) -> DestinationGroups:
+        groups, missing = DestinationGroups.collect(
+            self.__topology, selected_coords, call_mask
         )
-        escape_mask = torch.zeros_like(valid_target_mask)
-        escaped_missing_positions: list[tuple[int, int, int]] = []
-        selected_coordinate_rows = cast(
-            IndexRows[list[list[list[int]]]], selected_coords.detach().cpu()
-        ).tolist()
-        for batch_index in self.__state.mask_indices(call_mask):
-            for topk_index in range(selected_coords.shape[1]):
-                target_coordinate = self.__topology.coordinate_from_row(
-                    selected_coordinate_rows[batch_index][topk_index]
-                )
-                if not self.__topology.is_valid_coordinate(target_coordinate):
-                    escape_mask[batch_index, topk_index] = True
-                    if self.__topology.is_within_grid_capacity(target_coordinate):
-                        escaped_missing_positions.append(target_coordinate)
-                    continue
-                neuron_name = self.__topology.neuron_name(*target_coordinate)
-                process_calls_by_neuron.setdefault(neuron_name, []).append(
-                    (batch_index, topk_index)
-                )
-                valid_target_mask[batch_index, topk_index] = True
-        self.__plasticity.record_escaped_missing_positions(escaped_missing_positions)
-        return process_calls_by_neuron, valid_target_mask, escape_mask
+        self.__plasticity.record_escaped_missing_positions(missing)
+        return groups
 
     def process_neuron(
         self,
@@ -416,16 +382,24 @@ class ClusterRoutingDelegate:
         route_mask: Tensor,
         forward_context: NeuronClusterForwardContext,
     ) -> NeuronClusterRouteState:
-        next_state = self.__initialize_recurrent_route_state(route_state)
         collection = self.collect_routes(
             route_state, route_mask, observe_routes=forward_context.observe_routes
         )
-        next_state.loss = collection.loss
-        next_state.active_mask[collection.missing_mask] = False
-        next_state.final_mask[collection.missing_mask] = True
+        next_state = NeuronClusterRouteState(
+            hidden=route_state.hidden,
+            positions=route_state.positions,
+            active_mask=route_state.active_mask & ~collection.missing_mask,
+            escaped_mask=route_state.escaped_mask,
+            final_mask=route_state.final_mask | collection.missing_mask,
+            halting_state=route_state.halting_state,
+            loss=collection.loss,
+            trace=route_state.trace,
+        )
         if collection.probabilities is None or collection.coordinates is None:
-            next_state.halting_state = route_state.halting_state
-            next_state.trace = route_state.trace
+            # A normal hop replaces all three fields with fresh tensors.
+            next_state.hidden = route_state.hidden.clone()
+            next_state.positions = route_state.positions.clone()
+            next_state.escaped_mask = route_state.escaped_mask.clone()
             return next_state
 
         self.__advance_selected_routes(
@@ -437,20 +411,6 @@ class ClusterRoutingDelegate:
             forward_context,
         )
         return next_state
-
-    def __initialize_recurrent_route_state(
-        self,
-        route_state: NeuronClusterRouteState,
-    ) -> NeuronClusterRouteState:
-        return NeuronClusterRouteState(
-            hidden=route_state.hidden.clone(),
-            positions=route_state.positions.clone(),
-            active_mask=route_state.active_mask.clone(),
-            escaped_mask=route_state.escaped_mask.clone(),
-            final_mask=route_state.final_mask.clone(),
-            halting_state=None,
-            loss=route_state.loss,
-        )
 
     def collect_routes(
         self,
@@ -470,8 +430,8 @@ class ClusterRoutingDelegate:
         ).items():
             if neuron_name not in self.__owner.cluster:
                 continue
-            batch_index_tensor = self.__state.index_tensor(
-                batch_indices, route_state.hidden.device
+            batch_index_tensor = torch.tensor(
+                batch_indices, dtype=torch.long, device=route_state.hidden.device
             )
             route_probabilities, route_coords, neuron_loss = self.route_neuron(
                 self.__owner.cluster[neuron_name],
@@ -538,9 +498,8 @@ class ClusterRoutingDelegate:
         weighted_candidate = self.__state.weighted_branch_candidate(
             branch_outputs, probabilities
         )
-        chosen_branch_indices = self.__select_recurrent_branches(
-            route_state.hidden, probabilities, called_neuron_mask
-        )
+        # Uncalled rows have all-zero probabilities, so their chosen slot is 0.
+        chosen_branch_indices = probabilities.argmax(dim=1)
         self.__update_selected_route_state(
             next_state,
             selected_coords,
@@ -582,26 +541,9 @@ class ClusterRoutingDelegate:
             chosen_branch_indices,
             stopped,
         )
-        next_state.trace = route_state.trace
 
-    def __select_recurrent_branches(
-        self,
-        hidden: Tensor,
-        probabilities: Tensor,
-        called_neuron_mask: Tensor,
-    ) -> Tensor:
-        chosen_branch_indices = torch.zeros(
-            hidden.shape[0],
-            dtype=torch.long,
-            device=hidden.device,
-        )
-        chosen_branch_indices[called_neuron_mask] = probabilities[
-            called_neuron_mask
-        ].argmax(dim=1)
-        return chosen_branch_indices
-
+    @staticmethod
     def __update_selected_route_state(
-        self,
         next_state: NeuronClusterRouteState,
         selected_coords: Tensor,
         called_neuron_mask: Tensor,
@@ -609,38 +551,23 @@ class ClusterRoutingDelegate:
         valid_target_mask: Tensor,
         chosen_branch_indices: Tensor,
     ) -> None:
-        next_state.hidden, weighted_candidate = self.__state.promote_floating_values(
-            next_state.hidden, weighted_candidate
-        )
-        chosen_valid_mask = self.__state.gather_branch_mask(
-            valid_target_mask, chosen_branch_indices
-        )
+        rows = torch.arange(next_state.hidden.size(0), device=next_state.hidden.device)
+        chosen_valid_mask = valid_target_mask[rows, chosen_branch_indices]
         continuing_route_mask = called_neuron_mask & chosen_valid_mask
         escaped_final_mask = called_neuron_mask & ~chosen_valid_mask
-        batch_indices = torch.arange(
-            next_state.hidden.shape[0],
-            device=next_state.hidden.device,
+        next_state.hidden = torch.where(
+            called_neuron_mask[:, None], weighted_candidate, next_state.hidden
         )
-        if bool(continuing_route_mask.any().item()):
-            continuing_batch_indices = batch_indices[continuing_route_mask]
-            continuing_branch_indices = chosen_branch_indices[continuing_route_mask]
-            next_state.hidden[continuing_batch_indices] = weighted_candidate[
-                continuing_batch_indices
-            ]
-            next_state.positions[continuing_batch_indices] = selected_coords[
-                continuing_batch_indices,
-                continuing_branch_indices,
-            ]
-
-        if bool(escaped_final_mask.any().item()):
-            next_state.hidden[escaped_final_mask] = weighted_candidate[
-                escaped_final_mask
-            ]
-            next_state.escaped_mask[escaped_final_mask] = True
-            next_state.final_mask[escaped_final_mask] = True
-        next_state.active_mask[called_neuron_mask] = continuing_route_mask[
-            called_neuron_mask
-        ]
+        next_state.positions = torch.where(
+            continuing_route_mask[:, None],
+            selected_coords[rows, chosen_branch_indices],
+            next_state.positions,
+        )
+        next_state.escaped_mask = next_state.escaped_mask | escaped_final_mask
+        next_state.final_mask = next_state.final_mask | escaped_final_mask
+        next_state.active_mask = (
+            next_state.active_mask & ~called_neuron_mask
+        ) | continuing_route_mask
 
     def __append_route_trace(
         self,

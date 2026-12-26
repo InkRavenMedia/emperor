@@ -95,6 +95,9 @@ class LearnedSequence:
                         **masks,
                     )
                 )
+            # Release speculative outputs before collecting the next round.
+            # WinnerRouteACT also holds the entire group of branches.
+            del branches, winner_act
             if final_step or not path.active.any():
                 break
             hop += 1
@@ -122,16 +125,9 @@ class LearnedSequence:
         winner_act: WinnerRouteACT | None,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
-        # Predictions and winner-owned ACT follow a live trajectory. A shared
-        # weighted gate instead scores a mixture with any occupied branch.
-        eligible = (
-            branches.valid.any(dim=1)
-            if halting.model is not None and halting.session is None
-            else winning_valid
-        )
         continuation = halting.update(
             self.raw,
-            eligible,
+            winning_valid if winner_act is not None else branches.valid.any(dim=1),
             final_step=final_step,
             winners=winner_act,
         )
@@ -154,14 +150,20 @@ class LearnedSequence:
         relay = (probabilities * branches.escapes).sum(dim=1)
         relay = torch.where(self.active, relay, torch.ones_like(relay))
         hidden = source.hidden * relay[:, None, None]
-        padding = source.padding
+        if not branches.outputs:
+            return replace(source, hidden=hidden)
+
+        # The relay product is private. Padding can still belong to the
+        # caller or an earlier history entry, so copy it once before mixing.
+        hidden = hidden.contiguous()
+        padding = source.padding.clone(memory_format=torch.contiguous_format)
         for branch in branches.outputs:
             output = branch.tokens.pad_to(width)
             weighted = (
                 output.hidden * probabilities[branch.rows, branch.slots, None, None]
             )
             dtype = torch.promote_types(hidden.dtype, weighted.dtype)
-            hidden = hidden.to(dtype).index_add(0, branch.rows, weighted.to(dtype))
+            hidden = hidden.to(dtype).index_add_(0, branch.rows, weighted.to(dtype))
             indices = branch.rows[:, None].expand_as(output.padding)
-            padding = padding.scatter_reduce(0, indices, output.padding, reduce="amin")
+            padding.scatter_reduce_(0, indices, output.padding, reduce="amin")
         return replace(source, hidden=hidden, padding=padding)

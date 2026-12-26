@@ -1,6 +1,7 @@
 """Public Neuron Cluster routing checks for precision, token layout and trace storage."""
 
 import math
+from contextlib import ExitStack
 from dataclasses import fields, replace
 
 import pytest
@@ -15,6 +16,7 @@ from emperor.halting import (
 from emperor.layers import AttentionResidualConfig
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
+    FixedRoundsExitConfig,
     NeuronClusterConfig,
     NeuronSequenceRoutingOptions,
 )
@@ -23,7 +25,8 @@ from emperor.transformer import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,
 )
-from unit.test_neuron import NeuronTestCase, ScriptedSampler
+from unit.test_neuron import LearnableFourFieldSampler, NeuronTestCase, ScriptedSampler
+from unit.test_neuron_local_routing import _local_tensor_config
 from unit.test_transformer import encoder_stack
 
 
@@ -158,8 +161,9 @@ def test_invalid_masks_reject_before_sampling(
 
 
 @pytest.mark.parametrize("width", [1, 2])
-def test_finite_additive_key_bias_and_per_head_masks_follow_rows(width):
-    cluster = _cluster(width)
+@pytest.mark.parametrize("soft", [False, True])
+def test_finite_additive_key_bias_and_per_head_masks_follow_rows(width, soft):
+    cluster = _cluster(width, halting_config=_soft_halting() if soft else None)
     cluster.entry_sampler = ScriptedSampler([1, 0], [0.75, 0.25])
     bias = torch.tensor([[0.0, -0.125, -torch.inf], [0.25, -torch.inf, 0.0]])
     attention = torch.arange(36.0).reshape(4, 3, 3)
@@ -201,6 +205,33 @@ def test_negative_infinity_and_boolean_exclusions_agree(width):
     torch.testing.assert_close(first.key_padding_mask, second.key_padding_mask)
 
 
+@pytest.mark.parametrize(
+    "dtype,autocast_dtype",
+    [(torch.float16, torch.bfloat16), (torch.bfloat16, torch.float16)],
+)
+def test_beams_reject_incompatible_autocast_before_terminal_calls(
+    dtype, autocast_dtype
+):
+    cluster = _cluster(2).to(dtype)
+    cluster.entry_sampler = LearnableFourFieldSampler([0, 1], [0.75, 0.25]).to(dtype)
+    hidden = torch.ones(3, 3, 4, dtype=dtype, requires_grad=True)
+    visits = []
+    with ExitStack() as stack:
+        for neuron in cluster.cluster.values():
+            for child in (neuron.nucleus, neuron.terminal):
+                stack.enter_context(
+                    child.register_forward_pre_hook(
+                        lambda module, _: visits.append(module)
+                    )
+                )
+        with (
+            torch.autocast("cpu", dtype=autocast_dtype),
+            pytest.raises(RuntimeError, match="autocast"),
+        ):
+            cluster(TransformerEncoderLayerState(hidden))
+    assert visits == [neuron.nucleus for neuron in cluster.cluster.values()]
+
+
 class _ShiftRows(nn.Module):
     def __init__(self, shift, dtype):
         super().__init__()
@@ -210,6 +241,56 @@ class _ShiftRows(nn.Module):
         # A same-dtype child can update its private input and return an alias.
         hidden = state.hidden.to(self.shift.dtype)
         return replace(state, hidden=hidden.add_(self.shift))
+
+
+@pytest.mark.parametrize("width", [1, 2])
+def test_repeated_receivers_keep_private_rows_promotion_and_gradients(width):
+    cluster = _cluster(width)
+    cluster.entry_sampler = LearnableFourFieldSampler([0, 0, 1], [0.5, 0.375, 0.125])
+    first, second = cluster.cluster.values()
+    first.nucleus.model = _ShiftRows(1.0, torch.float32)
+    second.nucleus.model = _ShiftRows(3.0, torch.float64)
+    escape = first.terminal.neuron_connections.tolist().index([0, 1, 1])
+    first.terminal.sampler = ScriptedSampler([escape], [1.0])
+    source = torch.arange(24.0).reshape(2, 4, 3).transpose(1, 2)
+    hidden = source.clone().requires_grad_()
+    padding = torch.tensor([[False, True], [True, False], [False, False]]).T
+    state = TransformerEncoderLayerState(hidden, key_padding_mask=padding.clone())
+    visits = []
+
+    def observe(module, args):
+        visits.append((module, args[0].hidden.detach().clone()))
+
+    with ExitStack() as stack:
+        for neuron in (first, second):
+            stack.enter_context(neuron.nucleus.register_forward_pre_hook(observe))
+        result = cluster(state)
+    assert [module for module, _ in visits] == [first.nucleus, second.nucleus]
+    valid = hidden.masked_fill(padding.unsqueeze(-1), 0)
+    torch.testing.assert_close(visits[0][1], valid.repeat_interleave(2, dim=0))
+    torch.testing.assert_close(visits[1][1], valid)
+    torch.testing.assert_close(hidden, source)
+    torch.testing.assert_close(state.key_padding_mask, padding)
+    torch.testing.assert_close(result.key_padding_mask, padding)
+
+    # The beam discards the higher precision receiver. It still participates
+    # in dtype promotion and must receive zero gradients on that path.
+    weights = cluster.entry_sampler.probabilities
+    left, right = first.nucleus.model.shift, second.nucleus.model.shift
+    expected = ((valid + left) * (weights[0] + weights[1])).double()
+    expected = expected + (valid.double() + right) * weights[2] * (width == 1)
+    expected = expected.masked_fill(padding.unsqueeze(-1), 0)
+    torch.testing.assert_close(result.hidden, expected)
+    inputs = (hidden, weights, left, right)
+    actual = torch.autograd.grad(
+        result.hidden.square().sum(), inputs, create_graph=True
+    )
+    reference = torch.autograd.grad(expected.square().sum(), inputs, create_graph=True)
+    torch.testing.assert_close(actual, reference)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual[0].sum(), inputs),
+        torch.autograd.grad(reference[0].sum(), inputs),
+    )
 
 
 def _act(mode, minimum):
@@ -265,6 +346,31 @@ def test_accumulated_encoder_distinguishes_dormant_and_zero_mass_steps(
     torch.testing.assert_close(result.key_padding_mask, padding)
     result.hidden[..., 1].sum().backward()
     torch.testing.assert_close(hidden.grad[..., 1], expected[..., 1])
+
+
+@pytest.mark.parametrize("conversion", ["direct", "wrapper", "assign", "buffer"])
+def test_winner_act_built_after_conversion_runs_in_the_neurons_mode_and_dtype(
+    conversion,
+):
+    config = NeuronTestCase().neuron_config()
+    neuron = config.build().eval()
+    if conversion == "direct":
+        neuron.double()
+    elif conversion == "assign":
+        neuron.load_state_dict(config.build().double().state_dict(), assign=True)
+    else:
+        if conversion == "buffer":
+            neuron.nucleus.model = nn.Identity()
+            neuron.terminal.sampler = ScriptedSampler([0], [1.0])
+            assert not list(neuron.parameters())
+        nn.ModuleList([neuron]).double()
+    policy = _act(HaltingHiddenStateModeOptions.RAW, minimum=1)
+    neuron.initialize_route_halting(policy, width=4)
+    gate = neuron.route_halting_model
+    assert not gate.training
+    assert not gate.tracks_own_trajectory
+    logits = gate.score(torch.randn(5, 4, dtype=torch.float64))
+    assert logits.dtype == torch.float64 and logits.shape == (5,)
 
 
 @pytest.mark.parametrize("act", [False, True])
@@ -341,6 +447,43 @@ class _WideGate(nn.Module):
     def forward_hidden(self, hidden):
         halt = hidden[:, 0].double() / self.magnitude * self.weight
         return torch.stack((torch.zeros_like(halt), halt), dim=-1)
+
+
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("custom", [False, True])
+def test_stick_encoder_multiplies_tiny_mass_before_narrowing(width, custom):
+    dtype = torch.float32 if custom else torch.bfloat16
+    cluster = _cluster(
+        width, steps=2, halting_config=NeuronTestCase().halting_config()
+    ).to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    first, second = cluster.cluster.values()
+    other = first.terminal.neuron_connections.tolist().index([2, 1, 1])
+    first.terminal.sampler = ScriptedSampler([other], [1.0])
+    magnitude = 2.0**100
+    first.nucleus.model = _ShiftRows(-magnitude, dtype)
+    second.nucleus.model = _ShiftRows(magnitude, dtype)
+    if custom:
+        gate = _WideGate(magnitude)
+        cluster.halting_model.halting_gate_model = gate
+        parameter = gate.weight
+    else:
+        parameter = next(cluster.halting_model.parameters())
+        with torch.no_grad():
+            parameter.zero_()
+            parameter[0, 1] = -110 / magnitude
+    hidden = torch.full((1, 2, 4), magnitude, dtype=dtype)
+
+    result = cluster(TransformerEncoderLayerState(hidden))
+    value = result.hidden[0, 0, 0]
+    (derivative,) = torch.autograd.grad(value, parameter)
+    expected = 0.5 * magnitude / (1 + math.exp(110))
+    assert value.dtype == parameter.dtype
+    if not custom:
+        derivative = derivative[0, 1].double() / magnitude
+    tolerance = 1e-12 if custom else torch.finfo(dtype).eps
+    assert value.item() == pytest.approx(expected, rel=tolerance, abs=0)
+    assert derivative.item() == pytest.approx(expected, rel=tolerance, abs=0)
 
 
 @pytest.mark.parametrize("soft", [False, True])
@@ -540,6 +683,27 @@ def test_small_halt_probabilities_conserve_encoder_mass(soft, dtype, steps, gap)
     expected = sum(continuation**step for step in range(1, steps + 1))
     torch.testing.assert_close(result.loss, hidden.new_tensor(expected), rtol=0, atol=0)
     torch.testing.assert_close(result.hidden, hidden, rtol=0, atol=0)
+
+
+@torch.no_grad()
+def test_act_encoder_accumulates_small_steps_until_the_forced_stop():
+    policy = _act(HaltingHiddenStateModeOptions.RAW, minimum=1)
+    cluster = _cluster(steps=300, halting_config=policy).bfloat16().eval()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    gate = cluster.halting_model
+    for parameter in gate.parameters():
+        parameter.zero_()
+    next(gate.parameters())[0, 0] = -7
+    hidden = torch.ones(1, 1, 4, dtype=torch.bfloat16)
+
+    result = cluster(TransformerEncoderLayerState(hidden))
+    state = None
+    for step in range(301):
+        state, _ = gate.update_halting_state(state, hidden, final_step=step == 300)
+    direct, _ = gate.finalize_weighted_accumulation(state, hidden)
+
+    torch.testing.assert_close(result.hidden, hidden, rtol=0, atol=0)
+    torch.testing.assert_close(direct, hidden, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("dtype,steps", [(torch.bfloat16, 300), (torch.float16, 2056)])
@@ -797,9 +961,14 @@ def test_sequential_history_with_no_trace():
     torch.testing.assert_close(hidden.grad, torch.ones_like(hidden))
 
 
-@pytest.mark.parametrize("width", [1, 2])
-def test_missing_departure_retains_last_valid_visit(width):
-    cluster = _cluster(width)
+@pytest.mark.parametrize(("width", "local"), [(1, False), (2, False), (1, True)])
+def test_missing_departure_retains_last_valid_visit(width, local):
+    learning = None
+    if local:
+        learning = _local_tensor_config(
+            policy=FixedRoundsExitConfig(rounds=2)
+        ).learning_config
+    cluster = _cluster(width, learning_config=learning)
     cluster.entry_sampler = ScriptedSampler([0], [1.0])
     name = next(iter(cluster.cluster))
 

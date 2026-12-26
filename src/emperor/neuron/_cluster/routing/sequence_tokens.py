@@ -109,13 +109,30 @@ class SequenceTokens:
         )
 
     def rows(self, indices: Tensor) -> SequenceTokens:
+        return self.with_row_masks(
+            indices,
+            hidden=self.hidden.index_select(0, indices),
+            padding=self.padding.index_select(0, indices),
+        )
+
+    def value_rows(self, indices: Tensor) -> SequenceTokens:
+        """Gather a residual or branch response without its routing masks."""
+        return SequenceTokens(
+            self.hidden.index_select(0, indices),
+            self.padding.index_select(0, indices),
+            preserve_positions=self.preserve_positions,
+        )
+
+    def with_row_masks(
+        self, indices: Tensor, *, hidden: Tensor, padding: Tensor
+    ) -> SequenceTokens:
         mask = self.attention_mask
         if mask is not None and mask.ndim == 3 and mask.size(0) > 1:
             by_head = mask.reshape(self.hidden.size(0), -1, *mask.shape[1:])
             mask = by_head.index_select(0, indices.to(mask.device)).flatten(0, 1)
         return SequenceTokens(
-            self.hidden.index_select(0, indices),
-            self.padding.index_select(0, indices),
+            hidden,
+            padding,
             mask,
             self.preserve_positions,
             self.key_bias.index_select(0, indices)
@@ -228,7 +245,7 @@ class SequenceTokens:
             result, preserve_positions=history[0].preserve_positions
         )
         sources = [
-            (source if rows is None else source.rows(rows)).pad_to(
+            (source if rows is None else source.value_rows(rows)).pad_to(
                 current.hidden.shape[1]
             )
             for source in history

@@ -10,7 +10,7 @@ from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._trace import NeuronClusterTrace
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from emperor.halting import HaltingStateBase, StoppingSession
     from emperor.neuron._cluster.model import NeuronCluster
@@ -47,6 +47,59 @@ class CollectedRoutes:
     called_mask: Tensor
     missing_mask: Tensor
     loss: Tensor
+
+
+@dataclass(frozen=True)
+class DestinationGroups:
+    selections: dict[str, list[tuple[int, int]]]
+    valid: Tensor
+    escapes: Tensor
+
+    @classmethod
+    def collect(
+        cls, topology: ClusterTopologyDelegate, coordinates: Tensor, active: Tensor
+    ) -> tuple[DestinationGroups, list[tuple[int, int, int]]]:
+        # Membership can change between calls. Resolve each distinct coordinate
+        # once per call, preserving first encounter order and repeated slots.
+        names: dict[tuple[int, int, int], str | None] = {}
+        selections: dict[str, list[tuple[int, int]]] = {}
+        missing: list[tuple[int, int, int]] = []
+        batch, width = coordinates.shape[:2]
+        occupied = [False] * (batch * width)
+        destinations = cast(
+            IndexRows[list[list[list[int]]]], coordinates.detach()
+        ).tolist()
+        active_rows = cast(IndexRows[list[bool]], active.detach()).tolist()
+        for row, called in enumerate(active_rows):
+            if not called:
+                continue
+            for slot, values in enumerate(destinations[row]):
+                coordinate = topology.coordinate_from_row(values)
+                if coordinate not in names:
+                    names[coordinate] = (
+                        topology.neuron_name(*coordinate)
+                        if topology.is_valid_coordinate(coordinate)
+                        else None
+                    )
+                name = names[coordinate]
+                if name is None:
+                    if topology.is_within_grid_capacity(coordinate):
+                        missing.append(coordinate)
+                    continue
+                selections.setdefault(name, []).append((row, slot))
+                occupied[row * width + slot] = True
+
+        valid = torch.tensor(
+            occupied, dtype=torch.bool, device=coordinates.device
+        ).view(batch, width)
+        escapes = active.to(valid)[:, None] & ~valid
+        return cls(selections, valid, escapes), missing
+
+    def indices(self, device: torch.device) -> Iterator[tuple[str, Tensor, Tensor]]:
+        for name, selections in self.selections.items():
+            pairs = torch.tensor(selections, dtype=torch.long, device=device)
+            rows, slots = pairs.unbind(1)
+            yield name, rows, slots
 
 
 @dataclass
@@ -191,24 +244,17 @@ class RouteStateDelegate:
         positions: Tensor,
         row_mask: Tensor,
     ) -> dict[str, list[int]]:
-        row_indices_by_neuron: dict[str, list[int]] = {}
-        position_rows = cast(
-            IndexRows[list[list[int]]], positions.detach().cpu()
-        ).tolist()
-        for batch_index in self.mask_indices(row_mask):
-            route_coordinate = self.__topology.coordinate_from_row(
-                position_rows[batch_index]
-            )
-            neuron_name = self.__topology.neuron_name(*route_coordinate)
-            row_indices_by_neuron.setdefault(neuron_name, []).append(batch_index)
-        return row_indices_by_neuron
-
-    def mask_indices(self, row_mask: Tensor) -> list[int]:
-        indices = torch.nonzero(row_mask, as_tuple=False).flatten()
-        return cast(IndexRows[list[int]], indices.detach().cpu()).tolist()
-
-    def index_tensor(self, indices: list[int], device: torch.device) -> Tensor:
-        return torch.tensor(indices, dtype=torch.long, device=device)
+        by_position: dict[tuple[int, int, int], list[int]] = {}
+        position_rows = cast(IndexRows[list[list[int]]], positions.detach()).tolist()
+        active_rows = cast(IndexRows[list[bool]], row_mask.detach()).tolist()
+        for row, active in enumerate(active_rows):
+            if active:
+                position = self.__topology.coordinate_from_row(position_rows[row])
+                by_position.setdefault(position, []).append(row)
+        return {
+            self.__topology.neuron_name(*position): rows
+            for position, rows in by_position.items()
+        }
 
     def get_halt_mask(
         self,
