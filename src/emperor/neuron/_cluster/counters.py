@@ -38,7 +38,7 @@ class GrowthCounters:
         return torch.distributed.is_available() and torch.distributed.is_initialized()
 
     def capture_growth_counter_baseline(self) -> GrowthCounterBaseline | None:
-        if self.__owner.growth_threshold is None:
+        if self.__owner.growth_threshold is None or not self.is_distributed():
             return None
         neuron_names = tuple(sorted(self.__owner.cluster.keys()))
         return GrowthCounterBaseline(
@@ -53,7 +53,7 @@ class GrowthCounters:
             ),
             maturity_counters=(
                 self.__stack_maturity_counters(neuron_names)
-                if self.__owner.growth_local_maturity_flag and self.is_distributed()
+                if self.__owner.growth_local_maturity_flag
                 else None
             ),
         )
@@ -137,14 +137,8 @@ class GrowthCounters:
                 strict=True,
             ):
                 self.__owner.cluster[neuron_name].batch_counter.copy_(counter)
-        return {
-            neuron_name: int(counter.item())
-            for neuron_name, counter in zip(
-                sorted_neuron_names,
-                stacked_batch_counters,
-                strict=True,
-            )
-        }
+        counts = cast(IndexRows[list[int]], stacked_batch_counters).tolist()
+        return dict(zip(sorted_neuron_names, counts, strict=True))
 
     def __distributed_sum_since_baseline(
         self,
@@ -223,11 +217,5 @@ class GrowthCounters:
                 strict=True,
             ):
                 self.__owner.cluster[neuron_name].atrophy_counter.copy_(counter)
-        return {
-            neuron_name: int(counter.item())
-            for neuron_name, counter in zip(
-                sorted_neuron_names,
-                stacked_atrophy_counters,
-                strict=True,
-            )
-        }
+        counts = cast(IndexRows[list[int]], stacked_atrophy_counters).tolist()
+        return dict(zip(sorted_neuron_names, counts, strict=True))

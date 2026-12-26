@@ -75,8 +75,40 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
         self.owner.escape_counts = torch.tensor([7])
         self.owner.growth_counters_are_global = True
 
+    def test_local_growth_skips_snapshot_even_after_loading_global_history(
+        self,
+    ) -> None:
+        counters = self.plasticity.counters
+        for restored in (False, True):
+            with self.subTest(restored=restored):
+                self.owner.growth_counters_are_global = restored
+                with patch.object(counters, "is_distributed", return_value=False):
+                    self.assertIsNone(counters.capture_growth_counter_baseline())
+                self.assertEqual(
+                    counters.synchronize_batches(None),
+                    {"neuron_1_1_1": 5, "neuron_2_1_1": 7},
+                )
+                self.assertIs(
+                    counters.synchronize_escapes(None), self.owner.escape_counts
+                )
+
+    def test_counter_reads_do_not_synchronize_each_scalar(self) -> None:
+        counters = self.plasticity.counters
+        self.owner.cluster["neuron_2_1_1"].atrophy_counter.fill_(4)
+        with patch.object(torch.Tensor, "item", side_effect=AssertionError):
+            self.assertEqual(
+                counters.synchronize_batches(None),
+                {"neuron_1_1_1": 5, "neuron_2_1_1": 7},
+            )
+            self.assertEqual(
+                counters.synchronize_atrophy(),
+                {"neuron_1_1_1": 0, "neuron_2_1_1": 4},
+            )
+
     def test_global_history_adds_each_rank_delta_once(self) -> None:
-        baseline = self.plasticity.counters.capture_growth_counter_baseline()
+        with patch("torch.distributed.is_initialized", return_value=True):
+            baseline = self.plasticity.counters.capture_growth_counter_baseline()
+        self.assertIsNotNone(baseline)
         self.owner.cluster["neuron_1_1_1"].batch_counter.add_(1)
         self.owner.cluster["neuron_2_1_1"].batch_counter.add_(2)
         self.owner.escape_counts.add_(1)
@@ -128,6 +160,7 @@ class TestDistributedNeuronGrowthCounters(unittest.TestCase):
         model = NeuronCluster.__new__(NeuronCluster)
         nn.Module.__init__(model)
         model.cfg = NeuronClusterConfig()
+        model.learning_config = None
         model.sequence_routing_mode = None
         model.routing_balance_loss_weight = None
         model.beam_width = 1
