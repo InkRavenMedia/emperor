@@ -10,8 +10,12 @@ from torch import nn
 
 from emperor.halting import (
     AdaptiveComputationTimeConfig,
+    ExitIdentity,
     HaltingHiddenStateModeOptions,
+    RavenConfig,
     SoftHaltingConfig,
+    SpikeCPConfig,
+    TaskReadout,
 )
 from emperor.layers import AttentionResidualConfig
 from emperor.linears import LinearLayerConfig
@@ -291,6 +295,109 @@ def test_repeated_receivers_keep_private_rows_promotion_and_gradients(width):
         torch.autograd.grad(actual[0].sum(), inputs),
         torch.autograd.grad(reference[0].sum(), inputs),
     )
+
+
+def _route_mixed_escape(cluster):
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    sender, receiver = cluster.cluster.values()
+    targets = sender.terminal.neuron_connections.tolist()
+    sender.terminal.sampler = ScriptedSampler(
+        [targets.index([0, 1, 1]), targets.index([2, 1, 1])], [0.75, 0.25]
+    )
+    # Both samples reach the same receiver. Only the second wins that route.
+    sender.terminal.sampler.probabilities = torch.tensor([[0.75, 0.25], [0.25, 0.75]])
+    return receiver
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_prediction_stopping_skips_escaped_winners_but_keeps_their_outputs(local):
+    cluster = _cluster(
+        steps=2,
+        stopping_config=RavenConfig(kl_threshold=10, min_steps=2),
+        learning_config=_local_tensor_config().learning_config if local else None,
+    )
+    receiver = _route_mixed_escape(cluster)
+    receiver.nucleus.model = _ShiftRows(4.0, torch.float32)
+    padding = torch.tensor([[False, True, False], [False, False, True]])
+    hidden = torch.arange(24.0).reshape(2, 3, 4)
+    inputs = hidden.masked_fill(padding[..., None], torch.inf).requires_grad_()
+    probes = []
+
+    def readout(values, mask):
+        assert not values.requires_grad
+        probes.append((values, mask))
+        return values[:, 0, :2]
+
+    with TaskReadout.bind(readout):
+        result, trace = cluster(
+            TransformerEncoderLayerState(inputs, key_padding_mask=padding),
+            return_trace=True,
+        )
+    weights = torch.tensor([0.25, 0.75])[:, None, None]
+    expected = hidden * weights + 4 if local else hidden + 4 * weights
+    expected = expected.masked_fill(padding[..., None], 0)
+    torch.testing.assert_close(result.hidden, expected)
+    torch.testing.assert_close(result.key_padding_mask, padding)
+    entry = hidden.masked_fill(padding[..., None], 0)
+    torch.testing.assert_close(probes, [(entry, padding), (expected[1:], padding[1:])])
+    (step,) = trace.steps
+    assert step.chosen_branch_indices.tolist() == [0, 1]
+    assert step.halt_mask.tolist() == [False, True]
+    assert not step.active_mask.any()
+    if local:
+        assert step.exit_branch_indices.tolist() == [1, 1]
+        assert trace.exit_rounds.tolist() == [2, 2]
+    result.hidden.sum().backward()
+    assert receiver.nucleus.model.shift.grad.item() == (16 if local else 8)
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("tensor", [False, True])
+def test_calibrated_exit_requires_an_occupied_winner_at_the_cap(local, tensor):
+    config = _local_tensor_config()
+    learning = config.learning_config if local else None
+    if tensor:
+        cluster = replace(config, learning_config=learning).build()
+        inputs = torch.ones(2, 4)
+    else:
+        cluster = _cluster(learning_config=learning)
+        inputs = TransformerEncoderLayerState(torch.ones(2, 3, 4))
+    _route_mixed_escape(cluster)
+    identity = ExitIdentity.capture(cluster.eval(), ("a", "b"), "test", cap=2)
+    calibration = SpikeCPConfig(target=0.9, max_size=2, interval=2).calibrate(
+        identity, ("reference",), torch.zeros(1, 2, 2), torch.tensor([0])
+    )
+
+    def readout(values, mask):
+        pytest.fail("An incomplete trajectory reached the calibration readout.")
+
+    with (
+        pytest.raises(ValueError, match="complete non-escaping"),
+        calibration.bind(cluster, identity, ("escaped", "occupied")),
+        TaskReadout.bind(readout),
+    ):
+        cluster(inputs)
+
+
+def test_local_stopping_skips_an_unnecessary_probe_at_the_cap():
+    cluster = _cluster(
+        steps=1,
+        stopping_config=RavenConfig(kl_threshold=0.1, min_steps=2),
+        learning_config=_local_tensor_config().learning_config,
+    )
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    inputs = torch.randn(2, 3, 4)
+    probes = []
+
+    def readout(values, mask):
+        probes.append(values)
+        return values[:, 0, :2]
+
+    with TaskReadout.bind(readout):
+        result, trace = cluster(TransformerEncoderLayerState(inputs), return_trace=True)
+    torch.testing.assert_close(probes, [inputs])
+    torch.testing.assert_close(result.hidden, inputs)
+    assert trace.exit_rounds.tolist() == [2, 2]
 
 
 def _act(mode, minimum):

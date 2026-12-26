@@ -547,6 +547,44 @@ def test_tensor_local_feedback_matches_fp64_before_axons_and_exits_one_receiver(
         torch.testing.assert_close(parameter.grad, reference)
 
 
+@pytest.mark.parametrize("rounds", [1, 2])
+@pytest.mark.parametrize(
+    ("weights", "winner"), [([0.75, 0.25], 0), ([0.25, 0.75], 1), ([0.5, 0.5], 0)]
+)
+def test_local_exit_keeps_the_selected_slot_when_a_receiver_repeats(
+    rounds, weights, winner
+):
+    torch.manual_seed(520)
+    cluster = _local_tensor_config(policy=FixedRoundsExitConfig(rounds=rounds)).build()
+    receiver = next(iter(cluster.cluster.values()))
+    if rounds == 1:
+        cluster.entry_sampler = ScriptedSampler([0, 0], weights)
+    else:
+        cluster.entry_sampler = ScriptedSampler([0], [1.0])
+        slot = receiver.terminal.neuron_connections.tolist().index([1, 1, 1])
+        receiver.terminal.sampler = ScriptedSampler([slot, slot], weights)
+
+    hidden = torch.randn(3, 4)
+    values = []
+    receiver.axons.register_forward_hook(lambda _, args, output: values.append(output))
+    result, _, trace = cluster(hidden, return_trace=True)
+    branches = values[-1].reshape(3, 2, 4)
+    torch.testing.assert_close(result, branches[:, winner])
+    assert trace.exit_coordinates.tolist() == [[1, 1, 1]] * 3
+    assert trace.exit_rounds.tolist() == [rounds] * 3
+    selected = (
+        trace.entry_chosen_branch_indices
+        if rounds == 1
+        else trace.steps[-1].exit_branch_indices
+    )
+    assert selected.tolist() == [winner] * 3
+
+    gradient = torch.autograd.grad(result.sum(), values[-1])[0]
+    expected = torch.zeros_like(branches)
+    expected[:, winner] = 1
+    torch.testing.assert_close(gradient.reshape_as(branches), expected)
+
+
 def test_tensor_revisit_trains_its_sender_and_readiness_with_memory_per_row():
     torch.manual_seed(928)
     linear = LinearLayerConfig(bias_flag=True)
@@ -1225,6 +1263,24 @@ def test_winning_escape_keeps_last_real_output_and_gradient(has_real_branch):
         assert first.nucleus.model.gain.grad.abs().item() > 0
         assert second.nucleus.model.gain.grad is None
         torch.testing.assert_close(result.hidden, hidden * 1.5)
+
+
+def test_invalid_local_exit_never_reads_another_rows_producer():
+    cluster = _local_cluster(FixedRoundsExitConfig(rounds=2), count=1)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    receiver = next(iter(cluster.cluster.values()))
+    candidates = receiver.terminal.neuron_connections.tolist()
+    # A nonfinite gate can leave the exit policy without a ranked candidate.
+    receiver.terminal.sampler = ScriptedSampler(
+        [candidates.index([0, 1, 1]), candidates.index([1, 1, 1])],
+        [0.75, float("nan")],
+    )
+    hidden = torch.arange(1.0, 4.0).view(3, 1, 1).expand(3, 4, 4)
+    result, trace = cluster(TransformerEncoderLayerState(hidden), return_trace=True)
+    torch.testing.assert_close(result.hidden, hidden)
+    assert trace.exit_coordinates.tolist() == [[1, 1, 1]] * 3
+    assert trace.exit_rounds.tolist() == [1, 1, 1]
+    assert trace.steps[-1].exit_branch_indices.tolist() == [-1, -1, -1]
 
 
 def test_different_exit_labels_cannot_change_prior_terminal_or_residual_sources():
