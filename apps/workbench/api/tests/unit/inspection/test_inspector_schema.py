@@ -84,7 +84,7 @@ class InspectorSchemaTests(unittest.TestCase):
                 self.assertIn("embedding_layer_norm_flag", fields)
                 self.assertIn("embedding_dropout_probability", fields)
 
-    def test_gpt_and_bert_search_axes_differ_in_task_normalization(self) -> None:
+    def test_gpt_and_bert_search_axes_reflect_normalization_and_routing(self) -> None:
         for backend in (
             "linear",
             "linear_adaptive",
@@ -103,7 +103,18 @@ class InspectorSchemaTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     bert_axes.keys() - gpt_axes.keys(),
-                    {"encoder_output_normalization", "mlm_normalization"},
+                    {
+                        "encoder_output_normalization",
+                        "mlm_normalization",
+                        # The causal decoder only supports sequential cluster visits.
+                        "cluster_halting_option",
+                        "cluster_halting_model_option",
+                        "cluster_terminal_balancing_option",
+                        "cluster_terminal_router_option",
+                        "cluster_terminal_selection_option",
+                        "feedback_option",
+                        "update_option",
+                    },
                 )
 
     def test_config_schema_emits_uppercase_public_keys(self) -> None:

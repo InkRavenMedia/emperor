@@ -21,6 +21,7 @@ from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.halting import HaltingHiddenStateModeOptions, StickBreakingConfig
 from emperor.layers import RecurrentLayerConfig
 from model_runtime.inspection.schema import configuration_schema
+from models._cluster_controls import ImageSelectionOptions, TerminalSelectionOptions
 from models.catalog import model_package
 from models.cli_selection import resolve_cli_selection
 from models.experiment_cli_parser import get_experiment_parser
@@ -195,8 +196,17 @@ def test_every_shared_gpt_adaptive_control_is_available_in_bert(variant):
         # Causal GPT keeps attention uncapped when limiting only feed-forward experts.
         and name != "FEED_FORWARD_CAPACITY_FACTOR"
     }
-    assert gpt_settings <= bert_types.keys()
-    for name in gpt_settings:
+    # Token convergence belongs to decoders. Causal GPT also hides advanced
+    # Terminal overrides, while BERT exposes both PRICE and SINKHORN.
+    decoder_only = "DECODER_TOKEN_KL_THRESHOLD"
+    assert gpt_settings - bert_types.keys() == {decoder_only}
+    assert gpt_types[decoder_only] == float | None
+    selection = "CLUSTER_TERMINAL_SELECTION_OPTION"
+    assert selection in gpt_module.CONFIG_OVERRIDE_SKIP_KEYS
+    assert selection not in bert_module.CONFIG_OVERRIDE_SKIP_KEYS
+    assert gpt_types[selection] == ImageSelectionOptions | None
+    assert bert_types[selection] == TerminalSelectionOptions | None
+    for name in gpt_settings - {decoder_only, selection}:
         assert bert_types[name] == gpt_types[name], name
 
 
