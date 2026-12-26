@@ -19,7 +19,7 @@ class MixedImageBundleCheckpointCheck(Callback):
     def on_load_checkpoint(
         self, trainer: Trainer, pl_module: LightningModule, checkpoint: dict[str, Any]
     ) -> None:
-        selected = type(trainer.datamodule).__qualname__
+        selected = type(getattr(trainer, "datamodule", None)).__qualname__
         for bundle in (
             MixedImageClassification,
             MixedImageClassificationExtended,
