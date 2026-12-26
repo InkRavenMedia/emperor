@@ -10,6 +10,7 @@ from emperor.layers import (
     HierarchicalReasoningModelRecurrentConfig,
     LayerConfig,
     LayerNormPositionOptions,
+    LayerState,
     NormalizationOptions,
 )
 from emperor.linears import LinearLayerConfig
@@ -17,6 +18,10 @@ from model_runtime.packages import (
     ConfigValueError,
     parse_config_value,
     serialize_config_value,
+)
+from model_runtime.runs.checkpoints import (
+    InvalidCheckpointContinuation,
+    _strict_preload_model_state,
 )
 from models.catalog import model_package
 
@@ -87,6 +92,38 @@ def _config():
         recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
         recurrent_normalization=NormalizationOptions.RMS_NORM,
     )
+
+
+def test_resume_checks_semantics_separately_from_weight_transfer(tmp_path):
+    cfg = _config()
+    source = cfg.build()
+    source.recurrent_iteration_schedule.record_successful_forward(4)
+    path = tmp_path / "weights.pt"
+    torch.save(source.state_dict(), path)
+    state = torch.load(path, weights_only=True)
+    restored = cfg.build()
+    _strict_preload_model_state(state, restored)
+    inputs = torch.randn(1, 3, 4)
+
+    def forward(module):
+        x = inputs.clone().requires_grad_()
+        y = module(LayerState(x)).hidden
+        y.sum().backward()
+        return [y, x.grad, *(p.grad for p in module.parameters())]
+
+    for first, second in zip(forward(source), forward(restored), strict=True):
+        torch.testing.assert_close(first, second, rtol=0, atol=0)
+    for changed in (
+        replace(cfg, high_cycles=4),
+        replace(cfg, high_block_config=cfg.low_block_config),
+        replace(cfg, low_cycles=3),
+        replace(cfg, no_gradient_transition_count=None, gradient_transition_count=2),
+    ):
+        model = changed.build()
+        with pytest.raises(InvalidCheckpointContinuation, match="recurrent"):
+            _strict_preload_model_state(state, model)
+        # Legacy weights without metadata remain transferable.
+        _strict_preload_model_state(dict(state), model)
 
 
 def test_run_plan_rejects_inactive_roles_and_respects_preset_defaults():

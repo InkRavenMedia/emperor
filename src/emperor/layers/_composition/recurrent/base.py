@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar
+from copy import deepcopy
+from dataclasses import fields, is_dataclass
+from enum import Enum
+from hashlib import sha256
+from typing import TYPE_CHECKING, ClassVar, cast
 
+import torch
 from torch import Tensor, nn
 
 from emperor.layers._composition.recurrent.state import RecurrentState
@@ -10,7 +15,63 @@ from emperor.layers._state import LayerState
 from emperor.layers._support import LayerModuleBase
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Protocol
+
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
+
+    class _CheckpointHooks(Protocol):
+        def register_load_state_dict_pre_hook(
+            self, hook: Callable[..., None]
+        ) -> object: ...
+        def register_state_dict_post_hook(
+            self, hook: Callable[..., None]
+        ) -> object: ...
+
+
+class _RecurrentCheckpointIdentity:
+    """Keep resume semantics separate from the tensor keys used for transfer."""
+
+    @classmethod
+    def _value(cls, value: object) -> object:
+        if isinstance(value, type):
+            return (value.__module__, value.__qualname__)
+        if isinstance(value, Enum):
+            return (cls._value(type(value)), value.name)
+        if is_dataclass(value):
+            return (
+                cls._value(type(value)),
+                tuple(
+                    (field.name, cls._value(getattr(value, field.name)))
+                    for field in fields(value)
+                    if field.init
+                ),
+            )
+        if isinstance(value, (tuple, list)):
+            items = cast(tuple[object, ...] | list[object], value)
+            return (type(items).__name__, tuple(cls._value(item) for item in items))
+        if isinstance(value, dict):
+            mapping = cast(dict[str, object], value)
+            return {key: cls._value(mapping[key]) for key in sorted(mapping)}
+        if isinstance(value, (torch.dtype, torch.device)):
+            return str(value)
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        raise TypeError(
+            f"Unsupported recurrent checkpoint setting {type(value).__name__}."
+        )
+
+    def __call__(
+        self,
+        module: nn.Module,
+        state: dict[str, Tensor],
+        prefix: str,
+        metadata: dict[str, object],
+    ) -> None:
+        config = cast("RecurrentCompositionAbstract", module).cfg
+        metadata["emperor_recurrent_v1"] = sha256(
+            repr(self._value(config)).encode("utf-8")
+        ).hexdigest()
 
 
 class RecurrentCompositionAbstract(LayerModuleBase, ABC):
@@ -23,15 +84,21 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         overrides: RecurrentCompositionConfig | None = None,
     ) -> None:
         super().__init__()
-        self.cfg: RecurrentCompositionConfig = self._override_config(cfg, overrides)
+        # A caller may edit and reuse this template between builds. Keep the
+        # execution schedule and the identity recorded at save time in sync.
+        self.cfg: RecurrentCompositionConfig = deepcopy(
+            self._override_config(cfg, overrides)
+        )
         self.VALIDATOR.validate(self)
         self.stopping_config = self.cfg.stopping_config
         self.has_halting = (
             self.cfg.halting_config is not None or self.stopping_config is not None
         )
-        self.input_dim: int = self.cfg.input_dim
-        self.output_dim: int = self.cfg.output_dim
-        self.register_load_state_dict_pre_hook(self.__load_step_checkpoint_keys)
+        self.input_dim = cast(int, self.cfg.input_dim)
+        self.output_dim = cast(int, self.cfg.output_dim)
+        hooks = cast("_CheckpointHooks", self)
+        hooks.register_load_state_dict_pre_hook(self.__load_step_checkpoint_keys)
+        hooks.register_state_dict_post_hook(_RecurrentCheckpointIdentity())
 
     def __getattr__(self, name: str):
         if name in self._STEP_OWNED_NAMES:
