@@ -14,6 +14,8 @@ from emperor.nn import ForwardSchedule
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
 
+    from emperor.layers._state import LayerState
+
 
 @dataclass(frozen=True)
 class _BufferSnapshot:
@@ -21,12 +23,14 @@ class _BufferSnapshot:
     value: Tensor
 
     def restore(self) -> None:
-        if self.__matches_saved_bytes():
+        if self.matches_saved_bytes():
             return
         with torch.no_grad():
+            if self.buffer.shape != self.value.shape:
+                self.buffer.resize_(self.value.shape)
             self.buffer.copy_(self.value)
 
-    def __matches_saved_bytes(self) -> bool:
+    def matches_saved_bytes(self) -> bool:
         if (
             self.buffer.layout != torch.strided
             or self.buffer.is_quantized
@@ -115,13 +119,35 @@ class _RecurrentRuntimeStateSnapshot:
 
 
 class RecurrentRuntimeStateGuard:
+    @staticmethod
+    @contextmanager
+    def preserve_transition_context(state: LayerState) -> Generator[None, None, None]:
+        # State copies borrow masks and other tensor context (e.g. encoder
+        # output). Detect writes even when a block raises before returning.
+        borrowed = {
+            name: _BufferSnapshot(value, value.detach().clone())
+            for name in state.__dataclass_fields__
+            if name not in ("hidden", "loss")
+            and isinstance(value := getattr(state, name, None), Tensor)
+        }
+        try:
+            yield
+            for name, saved in borrowed.items():
+                if not saved.matches_saved_bytes():
+                    raise ValueError(f"Recurrent transition modified {name} in place.")
+        except BaseException:
+            for saved in borrowed.values():
+                saved.restore()
+            raise
+
     @contextmanager
     def isolate_reference_forward(
-        self, module: nn.Module
+        self, module: nn.Module | Iterable[nn.Module]
     ) -> Generator[None, None, None]:
+        children = module.modules() if isinstance(module, nn.Module) else module
         registries = tuple(
             (child, child._buffers, child._non_persistent_buffers_set)
-            for child in module.modules()
+            for child in children
         )
         buffer_copies: dict[int, Tensor] = {}
 
@@ -160,14 +186,13 @@ class RecurrentRuntimeStateGuard:
         self,
         recurrent_module: nn.Module | Iterable[nn.Module],
     ) -> Generator[None, None, None]:
-        runtime_state_snapshot = _RecurrentRuntimeStateSnapshot.capture(
-            recurrent_module
-        )
-        try:
-            with ForwardSchedule.preserve_updates():
-                yield
-        finally:
-            runtime_state_snapshot.restore()
+        # A saved tensor can outlive the provisional forward. Restoring a
+        # modified buffer in place would invalidate that branch's backward.
+        with (
+            ForwardSchedule.preserve_updates(),
+            self.isolate_reference_forward(recurrent_module),
+        ):
+            yield
 
     @contextmanager
     def rollback_handoff_on_failure(
@@ -178,7 +203,8 @@ class RecurrentRuntimeStateGuard:
             recurrent_module
         )
         try:
-            yield
+            with ForwardSchedule.preserve_updates(commit_on_success=True):
+                yield
         except BaseException:
             runtime_state_snapshot.restore()
             raise

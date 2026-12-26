@@ -31,6 +31,7 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         get_buffer: Callable[[str], Tensor],
     ) -> None:
         super().__init__(cfg)
+        assert cfg.latent_updates_per_answer_update is not None
         self.latent_updates_per_answer_update: int = (
             cfg.latent_updates_per_answer_update
         )
@@ -96,12 +97,7 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         return phase_index >= self.latent_updates_per_answer_update
 
     def __run_block(self, state: LayerState) -> LayerState:
-        block_input = state.hidden
-        output_state = self._call_transition_block(self.block_model, state)
-        self.VALIDATOR.validate_transition_output(
-            output_state, block_input, self.cfg.output_dim
-        )
-        return output_state
+        return self._call_transition_block(self.block_model, state)
 
     def update_state(
         self,

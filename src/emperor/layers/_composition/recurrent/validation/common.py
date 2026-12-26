@@ -10,6 +10,7 @@ from torch import Tensor
 from emperor._validation import (
     AdaptiveGroupingTraversal,
     ConfigurationVisit,
+    RecurrentSlotLayout,
     ValidatorBase,
 )
 from emperor.compression import (
@@ -59,6 +60,49 @@ class RecurrentCompositionValidator(ValidatorBase):
     GATE_VALIDATOR = LayerGateValidator
     ITERATION_VALIDATOR = RecurrentIterationScheduleValidator
     RESIDUAL_VALIDATOR = ResidualConnectionValidator
+
+    @staticmethod
+    def validate_built_block(model: object) -> None:
+        if not isinstance(model, torch.nn.Module):
+            raise TypeError("A transition config must build a torch.nn.Module.")
+
+    @staticmethod
+    def validate_transition_layout(
+        config: RecurrentCompositionConfig,
+    ) -> tuple[bool | None, str | None]:
+        """Resolve the shared batch axis without inferring it from tensor sizes."""
+        axes: dict[bool, str] = {}
+        for field_name, block in config.transition_config_items():
+            path = f"{type(config).__name__}.{field_name}"
+            declares_layout = False
+            for visit in ConfigurationVisit.walk(block, path):
+                if not hasattr(visit.config, "batch_first_flag"):
+                    continue
+                declares_layout = True
+                axis = getattr(visit.config, "batch_first_flag", None)
+                if isinstance(axis, bool):
+                    axes.setdefault(axis, visit.path)
+            # Sequence compression treats axis-neutral blocks as batch-first.
+            if config.compression_config is not None and not declares_layout:
+                axes.setdefault(True, path)
+        if len(axes) > 1:
+            first, second = axes.values()
+            raise ValueError(f"{first} and {second} must agree on batch_first_flag.")
+        return next(iter(axes.items()), (None, None))
+
+    @staticmethod
+    def validate_enclosing_layout(
+        hidden: Tensor, batch_first: bool | None, path: str | None
+    ) -> None:
+        # A deferred attention axis resolves from the enclosing slot layout.
+        if hidden.ndim != 3 or batch_first is None:
+            return
+        enclosing = RecurrentSlotLayout.current_batch_first()
+        if enclosing is not None and enclosing != batch_first:
+            raise ValueError(
+                f"{path}.batch_first_flag must agree with the enclosing "
+                f"recurrent layout (batch_first={enclosing})."
+            )
 
     @classmethod
     def _validate_recurrent_controller_config(

@@ -99,6 +99,34 @@ class LayerState:
                 f"shape {tuple(self.hidden.shape)} and previous shape {tuple(previous_hidden.shape)}"
             )
 
+    def validate_recurrent_context(self, output: LayerState) -> None:
+        """Check a transition against the state that supplied its context."""
+        if not isinstance(output, type(self)):
+            raise TypeError(
+                f"Expected {type(self).__name__} to preserve recurrent context, "
+                f"got {type(output).__name__}."
+            )
+        self._validate_recurrent_masks(output)
+
+    def _validate_recurrent_masks(self, output: LayerState) -> None:
+        for name in self.__dataclass_fields__:
+            if not name.endswith("_mask"):
+                continue
+            previous = getattr(self, name)
+            current = getattr(output, name)
+            if previous is current:
+                continue
+            from torch import Tensor
+
+            if not (
+                isinstance(previous, Tensor)
+                and isinstance(current, Tensor)
+                and previous.device == current.device
+                and previous.dtype == current.dtype
+                and previous.equal(current)
+            ):
+                raise ValueError(f"Recurrent transition must preserve {name}.")
+
     def align_recurrent_hidden(
         self,
         hidden: Tensor,

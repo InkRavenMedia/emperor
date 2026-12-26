@@ -112,6 +112,35 @@ class SequenceExpansionState(LayerState, ABC):
         ):
             super().validate_recurrent_shape(previous_hidden)
 
+    def _validate_recurrent_masks(self, output: LayerState) -> None:
+        context = self.__matching_state(output)
+        previous = self.sequence_expansions
+        current = context.sequence_expansions
+        if len(current) < len(previous) or any(
+            before is not after
+            for before, after in zip(previous, current, strict=False)
+        ):
+            raise ValueError("Recurrent transition must preserve expansion records.")
+        if len(previous) == len(current):
+            super()._validate_recurrent_masks(output)
+            return
+        # A recorded expansion may resize token masks. Its output layout
+        # must still account for every valid position of each sample.
+        padding = context.expansion_padding_mask
+        if (
+            padding is None
+            or padding.shape != output.hidden.shape[:2]
+            or not torch.equal(
+                (~context.__resolve_padding_mask()).sum(1),
+                (~self.__resolve_padding_mask()).sum(1)
+                + sum(record.selected_counts for record in current[len(previous) :]),
+            )
+        ):
+            raise ValueError("SequenceExpansion must preserve token padding alignment.")
+        for name in ("target_attention_mask", "cross_attention_mask", "attention_mask"):
+            if getattr(self, name, None) is not None and getattr(output, name) is None:
+                raise ValueError(f"SequenceExpansion must preserve {name}.")
+
     def align_recurrent_hidden(
         self,
         hidden: Tensor,

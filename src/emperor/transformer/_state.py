@@ -55,6 +55,12 @@ class TransformerDecoderLayerState(SequenceExpansionState):
         self.target_attention_mask = context.target_attention_mask
         self.cross_attention_mask = context.cross_attention_mask
 
+    def validate_recurrent_context(self, output: "LayerState") -> None:
+        super().validate_recurrent_context(output)
+        for name in ("encoder_output", "encoder_padding_mask", "controller_state"):
+            if getattr(output, name) is not getattr(self, name):
+                raise ValueError(f"Recurrent decoder transition must preserve {name}.")
+
     def select_recurrent_tokens(self, selected: "LayerState") -> Self:
         selected = super().select_recurrent_tokens(selected)
         if self.sequence_expansions:
