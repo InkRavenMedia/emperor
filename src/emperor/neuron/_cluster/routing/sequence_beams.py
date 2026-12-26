@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from torch import Tensor
+from torch.amp.autocast_mode import is_autocast_available
 
 from emperor.layers import LayerState
 from emperor.neuron._cluster.routing.beam import BeamSelection
@@ -56,12 +57,14 @@ class SequenceBeams:
             beams = beams.__advance(
                 branches, coordinates, selection, halting, hop == visits.owner.max_steps
             )
-            if visits.history_enabled:
-                history = [item.rows(selection.parent_rows) for item in history] + [
-                    beams.raw
-                ]
+            # Release speculative outputs before merging or visiting again.
+            del branches
             if hop == visits.owner.max_steps or not beams.active.any():
                 break
+            if visits.history_enabled:
+                history = [
+                    item.value_rows(selection.parent_rows) for item in history
+                ] + [beams.raw]
             hop += 1
             routes = visits.depart(
                 beams.tokens, beams.coordinates, beams.active, beams.escaped, loss
@@ -127,10 +130,13 @@ class SequenceBeams:
         parents = selection.parent_rows
         length = branches.output_length(self.tokens)
         tokens = self.tokens.rows(parents).pad_to(length)
-        raw = self.raw.rows(parents).pad_to(length)
         expanded = selection.expansion_mask
-        hidden = torch.where(expanded[:, None, None], tokens.hidden, raw.hidden)
-        padding = torch.where(expanded[:, None], tokens.padding, raw.padding)
+        if self.raw is not self.tokens:
+            raw = self.raw.value_rows(parents).pad_to(length)
+            tokens = tokens.select_output(expanded, raw)
+        # Parent gathering owns fresh storage. Each retained expansion writes
+        # a distinct slot, even when several paths visit the same receiver.
+        hidden, padding = tokens.hidden, tokens.padding
         selected_slots = expanded.nonzero(as_tuple=True)[0]
         branch_to_slot = parents.new_full(
             (self.tokens.hidden.size(0) * branch_count,), -1
@@ -141,21 +147,32 @@ class SequenceBeams:
         ] = selected_slots
         for branch in branches.outputs:
             destinations = branch_to_slot[branch.rows * branch_count + branch.slots]
-            keep = destinations >= 0
-            output = branch.tokens.pad_to(length)
+            keep = (destinations >= 0).nonzero(as_tuple=True)[0]
+            slots = destinations.index_select(0, keep)
+            output = branch.tokens.value_rows(keep).pad_to(length)
             dtype = torch.promote_types(hidden.dtype, output.hidden.dtype)
-            hidden = hidden.to(dtype).index_copy(
-                0, destinations[keep], output.hidden[keep].to(dtype)
-            )
-            padding = padding.index_copy(0, destinations[keep], output.padding[keep])
+            hidden = hidden.to(dtype)
+            values = output.hidden.to(dtype)
+            # Only the functional write runs the native autocast dtype check.
+            device = hidden.device.type
+            if (
+                dtype in (torch.float16, torch.bfloat16)
+                and is_autocast_available(device)
+                and torch.is_autocast_enabled(device)
+                and torch.get_autocast_dtype(device) != dtype
+            ):
+                hidden = hidden.index_copy(0, slots, values)
+            else:
+                hidden.index_copy_(0, slots, values)
+            padding.index_copy_(0, slots, output.padding)
         return replace(tokens, hidden=hidden, padding=padding)
 
     def __merge(self, tokens: SequenceTokens, batch: int, width: int) -> SequenceTokens:
         weights = self.probabilities.reshape(batch, width)
         hidden = tokens.hidden.reshape(batch, width, *tokens.hidden.shape[1:])
         weighted = hidden * weights[..., None, None]
-        hidden = weighted.masked_fill((weights == 0)[..., None, None], 0).sum(dim=1)
+        hidden = weighted.masked_fill_((weights == 0)[..., None, None], 0).sum(dim=1)
         padding = tokens.padding.reshape(batch, width, tokens.padding.size(1))
         padding = (padding | (weights == 0).unsqueeze(-1)).all(dim=1)
         first_slots = torch.arange(batch, device=hidden.device) * width
-        return replace(tokens.rows(first_slots), hidden=hidden, padding=padding)
+        return tokens.with_row_masks(first_slots, hidden=hidden, padding=padding)

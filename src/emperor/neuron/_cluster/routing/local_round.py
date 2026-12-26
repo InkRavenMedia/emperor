@@ -132,25 +132,24 @@ class LocalRound:
         history: list[SequenceTokens],
         gates: SenderGates | None = None,
     ) -> LocalRound:
-        groups, valid, escapes = visits.routing.group_valid_process_calls(
-            coordinates, active
-        )
-        if number == 1 and not valid.any(dim=1).all():
+        groups = visits.routing.group_valid_process_calls(coordinates, active)
+        if number == 1 and not groups.valid.any(dim=1).all():
             raise ValueError("Local routing requires a real entry receiver per sample.")
         if gates is not None:
             sendable = {
                 name: selections
-                for name, selections in groups.items()
+                for name, selections in groups.selections.items()
                 if visits.owner.cluster[name].training
                 or not learning.versioned(visits.owner.cluster[name])
             }
             gates.connect(sendable, probabilities)
         weights = probabilities.detach()
-        relay = (weights * escapes).sum(1)
+        relay = (weights * groups.escapes).sum(1)
         mixture = replace(tokens, hidden=tokens.hidden.detach() * relay[:, None, None])
-        current = cls(number, weights, coordinates, valid, escapes, [], mixture)
-        for name, selections in groups.items():
-            rows, slots = torch.tensor(selections, device=coordinates.device).unbind(1)
+        current = cls(
+            number, weights, coordinates, groups.valid, groups.escapes, [], mixture
+        )
+        for name, rows, slots in groups.indices(coordinates.device):
             neuron = visits.owner.cluster[name]
             incoming = tokens.rows(rows)
             edge = incoming.hidden * probabilities[rows, slots, None, None]

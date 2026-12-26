@@ -17,6 +17,69 @@ from emperor.neuron._cluster.topology import ClusterTopologyDelegate
 
 
 class TestNeuronMissingRouteLifecycle(unittest.TestCase):
+    def test_grouped_receivers_keep_order_multiplicity_and_live_membership(self):
+        events = []
+
+        def left(hidden):
+            events.append(("left", hidden[:, 0].tolist()))
+            return LayerState(hidden * 2)
+
+        def right(hidden):
+            events.append(("right", hidden[:, 0].tolist()))
+            return LayerState(hidden * 3)
+
+        owner = SimpleNamespace(
+            cluster={
+                "neuron_1_1_1": SimpleNamespace(process_signal_state=left),
+                "neuron_3_1_1": SimpleNamespace(process_signal_state=right),
+            },
+            x_axis_total_neurons=4,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            escape_counts=torch.zeros(4, 1, 1, dtype=torch.long),
+            training=True,
+            growth_warmup_steps=None,
+            growth_local_maturity_flag=False,
+        )
+        routing = self.routing_delegate(owner)
+        signals = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]).T.requires_grad_()
+        x = torch.tensor([[3, 3, 2, 9], [1, 2, 3, 4], [2, 1, 3, 4]])
+        coords = torch.stack((x, torch.ones_like(x), torch.ones_like(x)), 1).transpose(
+            1, 2
+        )
+        active = torch.tensor([True, False, False, False, True])[::2]
+        context = NeuronClusterForwardContext()
+        outputs, valid, escaped = routing.run_process_branches(
+            signals, coords, active, context
+        )
+        self.assertEqual(events, [("right", [1, 1, 3]), ("left", [3])])
+        self.assertEqual(context.called_neuron_names, set(owner.cluster))
+        self.assertEqual(owner.escape_counts.flatten().tolist(), [0, 2, 0, 1])
+        self.assertTrue(torch.equal(valid, active[:, None] & ((x == 1) | (x == 3))))
+        self.assertTrue(torch.equal(escaped, active[:, None] & ~valid))
+        gains = signals.new_tensor([[3, 3, 1, 1], [1, 1, 1, 1], [1, 2, 3, 1]])
+        torch.testing.assert_close(outputs, signals[:, None, :] * gains[..., None])
+        outputs.sum().backward()
+        torch.testing.assert_close(
+            signals.grad, gains.sum(1, keepdim=True).expand_as(signals)
+        )
+
+        events.clear()
+        owner.cluster["neuron_2_1_1"] = owner.cluster.pop("neuron_3_1_1")
+        _, valid, _ = routing.run_process_branches(signals, coords, active, context)
+        self.assertTrue(torch.equal(valid, active[:, None] & ((x == 1) | (x == 2))))
+        self.assertEqual(events, [("right", [1, 3]), ("left", [3])])
+        self.assertEqual(owner.escape_counts.flatten().tolist(), [0, 2, 3, 2])
+        events.clear()
+        for rows, slots in ((0, 4), (3, 0)):
+            outputs, valid, escaped = routing.run_process_branches(
+                signals[:rows], coords[:rows, :slots], active[:rows], context
+            )
+            self.assertEqual(outputs.shape, (rows, slots, 2))
+            self.assertEqual(valid.shape, (rows, slots))
+            self.assertEqual(escaped.shape, (rows, slots))
+        self.assertFalse(events)
+
     @staticmethod
     def _route_state(
         *, include_beam_path_probabilities: bool
@@ -92,6 +155,70 @@ class TestNeuronMissingRouteLifecycle(unittest.TestCase):
 
 
 class TestNeuronRecurrentStepContracts(unittest.TestCase):
+    def test_promoted_candidate_is_only_replaced_for_a_continuing_winner(self):
+        gates = torch.tensor(
+            [[0.75, 0.25], [0.25, 0.75]], dtype=torch.float64, requires_grad=True
+        )
+
+        def route(hidden):
+            targets = torch.tensor([[[2, 1, 1], [4, 1, 1]]]).expand(2, -1, -1)
+            return gates, targets, hidden.new_zeros(())
+
+        owner = SimpleNamespace(
+            cluster={
+                "neuron_1_1_1": SimpleNamespace(route_signal=route),
+                "neuron_2_1_1": SimpleNamespace(
+                    process_signal_state=lambda value: LayerState(2 * value)
+                ),
+            },
+            x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            training=False,
+            escape_counts=None,
+            growth_warmup_steps=None,
+            growth_local_maturity_flag=False,
+        )
+        routing = TestNeuronMissingRouteLifecycle.routing_delegate(owner)
+        hidden = torch.arange(12.0).reshape(3, 4).T.requires_grad_()
+        previous = NeuronClusterRouteState(
+            hidden=hidden,
+            positions=torch.tensor([[1, 1, 1], [1, 1, 1], [1, 1, 1], [9, 1, 1]]),
+            active_mask=torch.ones(4, dtype=torch.bool),
+            escaped_mask=torch.zeros(4, dtype=torch.bool),
+            final_mask=torch.zeros(4, dtype=torch.bool),
+            halting_state=SimpleNamespace(
+                halt_mask=torch.tensor([False, False, True, False])
+            ),
+            loss=hidden.new_zeros(()),
+            trace=SimpleNamespace(steps=[]),
+        )
+
+        def update(prior, signals, candidate, valid):
+            self.assertEqual(valid.tolist(), [True, True, False, False])
+            return prior, 3 * candidate
+
+        with patch.object(
+            routing._ClusterRoutingDelegate__state,
+            "maybe_update_halting_state",
+            side_effect=update,
+        ):
+            result = routing._ClusterRoutingDelegate__run_recurrent_route_step(
+                previous,
+                routing.current_route_mask(previous),
+                NeuronClusterForwardContext(),
+            )
+        gains = torch.tensor([5.25, 1.25, 1.0, 1.0])[:, None]
+        torch.testing.assert_close(result.hidden, hidden.double() * gains)
+        self.assertEqual(result.positions[:, 0].tolist(), [2, 1, 1, 9])
+        self.assertEqual(result.escaped_mask.tolist(), [False, True, False, False])
+        self.assertEqual(result.final_mask.tolist(), [False, True, False, True])
+        step = result.trace.steps[0]
+        self.assertEqual(step.chosen_branch_indices.tolist(), [0, 1, 0, 0])
+        result.hidden.sum().backward()
+        torch.testing.assert_close(hidden.grad, gains.expand_as(hidden))
+        torch.testing.assert_close(gates.grad, gates.new_tensor([[72, 36], [30, 15]]))
+
     def test_mixed_routes_preserve_state_gradients_and_trace_order(self) -> None:
         events = []
         probabilities = torch.tensor(
