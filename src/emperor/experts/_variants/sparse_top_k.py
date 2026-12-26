@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.experts._config import SparseTopKMixtureOfExpertsConfig
 from emperor.experts._routing.capacity import ExpertCapacityHandler
 from emperor.experts._token import TokenExperts, TokenMixtureOfExperts
@@ -53,6 +54,7 @@ class SparseTopKExperts(TokenExperts):
     def __positions_by_expert(self, indices: Tensor | None) -> list[tuple[int, Tensor]]:
         if indices is None:
             raise ValueError("Sparse routing requires expert indices.")
+        DistributedForward.check_conditional(self)
         expert_ids = indices.flatten().long()
         assignments: list[tuple[int, Tensor]] = []
         for expert_index in range(self.num_experts):

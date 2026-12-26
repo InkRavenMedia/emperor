@@ -5,6 +5,11 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from emperor._validation import DistributedForward
+from emperor.embedding.hierarchical.decoder import (
+    OUTPUT_SYMBOLS,
+    HierarchicalByteDecoderOutput,
+)
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._cluster import ClusterExperiment
 from emperor.experiments._config_validation import _ExperimentConfigValidator
@@ -16,6 +21,7 @@ from ._records import BertPretrainingBatch, BertPretrainingStepOutput
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
+    from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
     from emperor.embedding.contextual import ByteContextualEmbeddingConfig
     from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 
@@ -109,6 +115,21 @@ class BertPretrainingExperiment(ClusterExperiment):
         token_embeddings = self.token_embedding(input_ids)
         auxiliary_loss = token_embeddings.new_zeros(())
         return LayerState(hidden=token_embeddings, loss=auxiliary_loss)
+
+    @staticmethod
+    def _decode_masked_words(
+        decoder: nn.Module, conditioning: Tensor, batch: "BertMaskedWordBatch"
+    ) -> HierarchicalByteDecoderOutput:
+        # A rank can have no targets even when every input batch has the
+        # same shape. Check the decoder before deciding whether to call it.
+        DistributedForward.check_conditional(decoder)
+        if conditioning.shape[0]:
+            return decoder(conditioning, batch.byte_prefix_ids, batch.byte_lengths)
+        return HierarchicalByteDecoderOutput(
+            conditioning.new_empty((0, OUTPUT_SYMBOLS)),
+            batch.byte_lengths.new_zeros(1),
+            conditioning.new_zeros(()),
+        )
 
     def _training_loss(self, batch: BertPretrainingBatch, batch_idx: int) -> Tensor:
         step_output = self._model_step_outputs(batch)

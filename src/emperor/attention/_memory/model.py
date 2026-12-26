@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, cast
 import torch
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.attention._memory.config import AttentionSourceMemoryConfig
 from emperor.attention._memory.context import MemoryContext
 from emperor.attention._memory.validation import AttentionSourceMemoryValidator
@@ -57,6 +58,8 @@ class AttentionSourceMemory(Module):
         *,
         skip_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor | None]:
+        # Both the grouping scorer and generator can skip entirely masked rows.
+        DistributedForward.check_conditional(self)
         context_embeddings, valid_memory_mask = self.context(source, skip_mask)
         memory_embeddings, auxiliary_loss = self.__generate_context_memory(
             context_embeddings, valid_memory_mask

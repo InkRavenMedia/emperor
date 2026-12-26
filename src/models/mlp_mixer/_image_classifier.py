@@ -91,7 +91,9 @@ class MixerImageClassifier(MixerImageFeatures, ClassifierExperiment):
         self.output = self.experiment_config.output_config.build()
 
     def forward(self, X: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        with TaskReadout.bind(self._predict):
+        with TaskReadout.bind(
+            self._predict, modules=(self.encoder_layer_norm, self.output)
+        ):
             state = super().forward(X.to(self.device))
         output_state = self._classify_tokens(state)
         loss = LayerState.sum_losses(state.loss, output_state.loss)

@@ -102,7 +102,9 @@ class VisionClassifier(ImageTokenBackbone, ClassifierExperiment):
         return self._classify_tokens(features.hidden)[0]
 
     def _classify_image(self, images: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        with TaskReadout.bind(self._predict):
+        with TaskReadout.bind(
+            self._predict, modules=(self.encoder_layer_norm, self.output)
+        ):
             encoded = super().forward(images.to(self.device))
         logits, head_loss = self._classify_tokens(encoded.hidden)
         loss = LayerState.sum_losses(encoded.loss, head_loss)

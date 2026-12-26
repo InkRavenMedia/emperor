@@ -5,8 +5,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
+from emperor._validation import DistributedForward
 from emperor.nn import ForwardSchedule
 
 from .convergence import ContinuousHistory, ContinuousStabilityConfig
@@ -14,22 +15,29 @@ from .prediction import PredictionConfig
 from .reference import ReferenceRun
 
 _Readout = Callable[[Tensor, Tensor | None], Tensor]
+_ReadoutModules = tuple[nn.Module | None, ...]
 
 
 class TaskReadout:
     spatial_mask: ContextVar[Tensor | None] = ContextVar(
         "emperor_spatial_mask", default=None
     )
-    _current: ContextVar[_Readout | None] = ContextVar(
+    _current: ContextVar[tuple[_Readout, _ReadoutModules] | None] = ContextVar(
         "emperor_task_readout", default=None
     )
 
     @classmethod
     @contextmanager
     def bind(
-        cls, readout: _Readout, mask: Tensor | None = None
+        cls,
+        readout: _Readout,
+        mask: Tensor | None = None,
+        *,
+        modules: _ReadoutModules = (),
     ) -> Generator[None, None, None]:
-        token = cls._current.set(readout)
+        if isinstance(readout, nn.Module):
+            modules = (readout, *modules)
+        token = cls._current.set((readout, modules))
         mask_token = cls.spatial_mask.set(mask)
         try:
             yield
@@ -39,10 +47,29 @@ class TaskReadout:
 
     @classmethod
     def require(cls) -> _Readout:
-        readout = cls._current.get()
-        if readout is None:
+        binding = cls._current.get()
+        if binding is None:
             raise ValueError("Prediction stopping requires a bound task readout.")
-        return readout
+        cls.check_bound_modules()
+        return binding[0]
+
+    @classmethod
+    def check_bound_modules(cls) -> None:
+        binding = cls._current.get()
+        if binding is None:
+            return
+        readout, modules = binding
+        if not modules:
+            return
+        # A conditional child can itself use this readout. Walk the bound
+        # modules only once even if they include another stopping policy.
+        token = cls._current.set((readout, ()))
+        try:
+            DistributedForward.check_conditional(
+                *(module for module in modules if module is not None)
+            )
+        finally:
+            cls._current.reset(token)
 
 
 class StoppingSession:

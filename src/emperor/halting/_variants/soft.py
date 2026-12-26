@@ -7,6 +7,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import HaltingHiddenStateModeOptions
 from emperor.halting._validation import SoftHaltingValidator
@@ -170,6 +171,9 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             previous_state.raw_hidden.shape,
             "model_hidden_state",
         )
+        # A rank with no eligible rows, including an empty batch, skips the
+        # gate even when other ranks have reached the same update.
+        DistributedForward.check_conditional(self._gate)
         if self.__next_step_remains_below_minimum(previous_state):
             state = self.__advance_dormant_step(
                 previous_state,

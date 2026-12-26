@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import torch
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import (
     AdaptiveComputationTimeConfig,
@@ -74,6 +75,9 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         final_step: bool = False,
         valid: Tensor | None = None,
     ) -> tuple[AdaptiveComputationTimeState, Tensor]:
+        # A rank with no eligible positions skips prediction entirely.
+        if not final_step and (previous_state is not None or self.min_steps == 1):
+            DistributedForward.check_conditional(self.halting_gate_model)
         return self.transition(
             previous_state,
             model_hidden_state,

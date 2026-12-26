@@ -1,4 +1,5 @@
 import copy
+import gc
 import math
 import os
 import pickle
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 from dataclasses import dataclass, replace
 from unittest.mock import patch
+from weakref import WeakValueDictionary
 
 import torch
 import torch.nn as nn
@@ -810,6 +812,107 @@ class TestSequenceNeuronCluster(NeuronTestCase):
             for layer in module.modules()
             if isinstance(layer, MultiHeadAttentionAbstract)
         ]
+
+    def test_distributed_route_skips_scanning_a_sole_live_cluster_without_owning_it(
+        self,
+    ):
+        from emperor._validation import DistributedForward
+
+        fixed = NeuronClusterConfig(
+            x_axis_total_neurons=1,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=EncoderFactory()
+            ),
+        )
+        state = TransformerEncoderLayerState(torch.randn(1, 3, 4))
+        with (
+            patch.object(
+                DistributedForward,
+                "_DistributedForward__instances",
+                WeakValueDictionary(),
+            ) as live,
+            patch("torch.distributed.is_initialized", return_value=True),
+            patch("torch.distributed.get_world_size", return_value=2),
+        ):
+            model = fixed.build()
+            with patch.object(
+                model.cluster, "modules", wraps=model.cluster.modules
+            ) as scan:
+                model(state)
+                scan.assert_not_called()
+            copied = copy.deepcopy(model)
+            restored = pickle.loads(pickle.dumps(model))
+            self.assertEqual(set(live), {id(model), id(copied), id(restored)})
+            with patch.object(
+                model.cluster, "modules", wraps=model.cluster.modules
+            ) as scan:
+                model(state)
+                scan.assert_called_once()
+            del copied, restored
+            gc.collect()
+            self.assertEqual(set(live), {id(model)})
+
+    def test_distributed_conditional_routes_check_every_nested_site_before_entry(self):
+        fixed = NeuronClusterConfig(
+            x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=EncoderFactory()
+            ),
+        )
+        outer = replace(
+            fixed, neuron_config=self.full_sampler_neuron_config(model_config=fixed)
+        )
+        model = outer.build()
+        state = TransformerEncoderLayerState(torch.randn(2, 3, 4))
+        with (
+            patch("torch.distributed.is_initialized", return_value=True),
+            patch("torch.distributed.get_world_size", return_value=2),
+            patch("torch.distributed.all_reduce") as reduced,
+        ):
+            result = model(state)
+            self.assertTrue(torch.isfinite(result.hidden).all())
+            for option in ("growth_threshold", "pruning_threshold"):
+                with self.subTest(option=option):
+                    # The first site is static. A replacement behind a wrapper
+                    # at an unselected site is enough to diverge across ranks.
+                    dynamic = replace(fixed, **{option: 99}).build()
+                    model.cluster["neuron_2_1_1"].nucleus.model = nn.Sequential(dynamic)
+                    model.entry_sampler = ScriptedSampler([0], [1.0])
+                    with (
+                        patch.object(
+                            model.entry_sampler,
+                            "sample_probabilities_and_indices",
+                            wraps=model.entry_sampler.sample_probabilities_and_indices,
+                        ) as sample,
+                        self.assertRaisesRegex(ValueError, "nested"),
+                    ):
+                        model(state)
+                    sample.assert_not_called()
+                    reduced.assert_not_called()
+                    dynamic.eval()
+                    self.assertTrue(torch.isfinite(model(state).hidden).all())
+                    dynamic.train()
+                    with patch("torch.distributed.get_world_size", return_value=1):
+                        self.assertTrue(torch.isfinite(model(state).hidden).all())
+                    reduced.reset_mock()
+
+            sequential = replace(
+                outer,
+                sequence_routing_mode=NeuronSequenceRoutingOptions.SEQUENTIAL,
+                neuron_config=self.full_sampler_neuron_config(
+                    model_config=replace(fixed, growth_threshold=99)
+                ),
+            ).build()
+            self.assertTrue(torch.isfinite(sequential(state).hidden).all())
+            self.assertEqual(reduced.call_count, 2)
 
     def test_dynamic_encoder_factory_and_nested_growth_reserve_live_beam_rows(self):
         inner = NeuronClusterConfig(

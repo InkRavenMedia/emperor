@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Generic
 
 import torch
 
+from emperor._validation import DistributedForward
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
     RecurrentBranchBlend,
 )
@@ -49,6 +50,8 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> LayerState:
         self.step.validate_input_layout(state)
+        if self.step.has_conditional_transitions(self.schedule):
+            DistributedForward.check_modules(runtime_modules())
         original_state = replace(state)
         try:
             with (

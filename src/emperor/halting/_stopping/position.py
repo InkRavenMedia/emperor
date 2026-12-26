@@ -52,6 +52,11 @@ class TokenConvergenceConfig:
             raise ValueError("Token convergence requires a positive KL threshold.")
 
     @staticmethod
+    def validate_conditional_readout() -> None:
+        # A compressed decoder can skip this policy on a fully padded rank.
+        TaskReadout.check_bound_modules()
+
+    @staticmethod
     def validate_input(state: LayerState, training: bool) -> None:
         if not hasattr(state, "target_key_padding_mask"):
             raise ValueError("Token convergence requires a decoder.")
