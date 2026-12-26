@@ -760,6 +760,12 @@ class TestNeuronConfigs(NeuronTestCase):
         self.assertEqual(config.beam_width, 1)
 
 
+
+
+
+
+
+
 class TestSequenceNeuronCluster(NeuronTestCase):
     def test_learned_beams_preserve_padded_positions_with_soft_halting(self):
         cluster = NeuronClusterConfig(
@@ -2446,9 +2452,10 @@ class TestNeuronCluster(NeuronTestCase):
             x_axis_total_neurons=3,
         ).build()
         model.growth_counters_are_global = True
-        baseline = (
-            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
-        )
+        plasticity = model._NeuronCluster__plasticity
+        with patch("torch.distributed.is_initialized", return_value=True):
+            baseline = plasticity.counters.capture_growth_counter_baseline()
+        self.assertIsNotNone(baseline)
         model.cluster["neuron_1_1_1"] = model.initialize_neuron(1, 1, 1)
 
         with (
@@ -2458,7 +2465,7 @@ class TestNeuronCluster(NeuronTestCase):
                 "Distributed Neuron growth topology changed during a forward pass",
             ),
         ):
-            model._NeuronCluster__plasticity.check_neuron_growth(
+            plasticity.check_neuron_growth(
                 baseline,
                 NeuronClusterForwardContext(),
             )
@@ -2466,17 +2473,15 @@ class TestNeuronCluster(NeuronTestCase):
     def test_distributed_growth_rejects_missing_escape_count_baseline(self):
         model = self.escape_growth_cluster()
         model.growth_counters_are_global = True
-        captured_baseline = (
-            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
-        )
+        counters = model._NeuronCluster__plasticity.counters
+        with patch("torch.distributed.is_initialized", return_value=True):
+            captured_baseline = counters.capture_growth_counter_baseline()
         self.assertIsNotNone(captured_baseline)
         baseline_without_escape_counts = type(captured_baseline)(
             neuron_names=captured_baseline.neuron_names,
             batch_counters=captured_baseline.batch_counters,
             escape_counts=None,
         )
-        plasticity = model._NeuronCluster__plasticity
-        synchronize_escape_counts = plasticity.counters.synchronize_escapes
 
         with (
             patch("torch.distributed.is_initialized", return_value=True),
@@ -2485,14 +2490,14 @@ class TestNeuronCluster(NeuronTestCase):
                 "Distributed Neuron escape-count state changed during a forward pass",
             ),
         ):
-            synchronize_escape_counts(baseline_without_escape_counts)
+            counters.synchronize_escapes(baseline_without_escape_counts)
 
     def test_distributed_escape_counts_advance_from_captured_global_baseline(self):
         model = self.escape_growth_cluster()
         model.growth_counters_are_global = True
-        baseline = (
-            model._NeuronCluster__plasticity.counters.capture_growth_counter_baseline()
-        )
+        counters = model._NeuronCluster__plasticity.counters
+        with patch("torch.distributed.is_initialized", return_value=True):
+            baseline = counters.capture_growth_counter_baseline()
         self.assertIsNotNone(baseline)
         self.assertIsNotNone(baseline.escape_counts)
         model.escape_counts.add_(torch.ones_like(model.escape_counts))
@@ -2500,8 +2505,6 @@ class TestNeuronCluster(NeuronTestCase):
         expected_escape_counts = (
             model.escape_counts.clone() + remote_escape_count_contribution
         )
-        plasticity = model._NeuronCluster__plasticity
-        synchronize_escape_counts = plasticity.counters.synchronize_escapes
 
         def add_remote_escape_count_contribution(
             tensor: Tensor,
@@ -2518,7 +2521,7 @@ class TestNeuronCluster(NeuronTestCase):
                 side_effect=add_remote_escape_count_contribution,
             ),
         ):
-            synchronized_escape_counts = synchronize_escape_counts(baseline)
+            synchronized_escape_counts = counters.synchronize_escapes(baseline)
 
         torch.testing.assert_close(
             synchronized_escape_counts,
