@@ -19,6 +19,7 @@ from integration.test_neuron_local_learning import (
     force_terminal,
     local_experiment,
 )
+from unit.test_neuron import ScriptedSampler
 from unit.test_neuron_local_routing import _local_tensor_config
 
 
@@ -287,6 +288,10 @@ def _private_cluster(algorithm, sites=1, *, warmup_steps=4, **options):
     return config.build()
 
 
+def _private_site(algorithm):
+    return _private_cluster(algorithm).cluster["neuron_1_1_1"]
+
+
 def _visit(site, objective):
     with LocalLearningBatch.capture() as recording:
         site.updates.visit(site, objective)
@@ -311,6 +316,196 @@ def test_finite_visit_rate_updates_only_the_selected_weight(
     for gradient in gradients:
         _visit(site, parameter.flatten()[0] * gradient)
     torch.testing.assert_close(parameter, expected, rtol=1e-15, atol=0)
+
+
+def _pending_batch(cluster):
+    with LocalLearningBatch.capture() as recording:
+        output, auxiliary = cluster(torch.arange(8.0).reshape(2, 4))
+        local = recording.loss()
+    (output.sum() + auxiliary + local).backward()
+    return recording
+
+
+def test_private_visit_requires_a_batch_and_the_correct_supervising_neuron():
+    site = _private_site("ADAM")
+    other = _private_site("ADAM")
+    with pytest.raises(RuntimeError, match="require a local training batch"):
+        site.updates.visit(site, None)
+    assert site.updates.visits == 0
+    with LocalLearningBatch.capture() as recording:
+        site.updates.visit(site, None)
+    with pytest.raises(RuntimeError, match="another Neuron"):
+        site.updates.supervise(other)
+    with pytest.raises(RuntimeError, match="Unfinished Neuron update"):
+        site.state_dict()
+    assert recording.supervise() == 0
+    assert site.updates.optimizer is other.updates.optimizer is None
+    LocalLearningBatch.require_closed(site)
+
+
+@pytest.mark.parametrize("trainable_feedback", [True, False])
+def test_frozen_nucleus_loss_skips_the_private_step(trainable_feedback):
+    site = _private_site("ADAMW")
+    site.nucleus.requires_grad_(False)
+    site.feedback.requires_grad_(trainable_feedback)
+    inputs = torch.ones(3, 4, requires_grad=True)
+    objective = site.nucleus(inputs).square().mean()
+    with LocalLearningBatch.capture() as recording:
+        assert site.updates.visit(site, objective) is None
+    assert recording.supervise() == 0
+    assert inputs.grad is None
+    assert site.updates.optimizer is None
+    assert site.state_dict()["updates.counts"].tolist() == [1, 0, 0, 0]
+
+
+@pytest.mark.training
+def test_second_private_pass_aborts_the_unresolved_batch():
+    cluster = _private_cluster("ADAM")
+    checkpoint = deepcopy(cluster.state_dict())
+    with pytest.raises(RuntimeError, match="single cluster pass"):
+        with LocalLearningBatch.capture() as failed:
+            cluster(torch.ones(2, 4))
+            cluster(torch.ones(2, 4))
+    with pytest.raises(RuntimeError, match="Expected local feedback"):
+        failed.loss()
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        cluster.state_dict()
+    cluster.load_state_dict(checkpoint, strict=True)
+    assert _pending_batch(cluster).supervise() == 1
+
+
+@pytest.mark.training
+def test_nonfinite_supervision_aborts_every_receiver_until_restore():
+    sites = torch.nn.ModuleList([_private_site("ADAM"), _private_site("ADAMW")])
+    checkpoint = deepcopy(sites.state_dict())
+    with LocalLearningBatch.capture() as recording:
+        for site in sites:
+            site.updates.visit(site, site.nucleus.model.weight.sum())
+    first, second = (site.nucleus.model.weight for site in sites)
+    (first.sum() + second.sum() * torch.inf).backward()
+    with pytest.raises(FloatingPointError, match="non-finite"):
+        recording.supervise()
+
+    # Receiver order is unspecified. A completed peer must be invalidated too.
+    for site in sites:
+        assert all(p.grad is None for p in site.parameters())
+        with pytest.raises(RuntimeError, match="Partial Neuron update"):
+            site.state_dict()
+        with pytest.raises(RuntimeError, match="Partial Neuron update"):
+            site.updates.supervise(site)
+    sites.load_state_dict(checkpoint, strict=True)
+    with LocalLearningBatch.capture() as retry:
+        for site in sites:
+            site.updates.visit(site, site.nucleus.model.weight.sum())
+    (first.sum() + second.sum()).backward()
+    assert retry.supervise() == 2
+    for site in sites:
+        assert site.state_dict()["updates.counts"].tolist() == [1, 1, 1, 1]
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("action", ["supervise", "abort"])
+def test_stale_batch_cannot_supervise_or_abort_a_later_visit(action, reload):
+    cluster = _private_cluster("ADAM")
+    (site,) = cluster.cluster.values()
+    first = _pending_batch(cluster)
+    assert first.supervise() == 1
+    if reload:
+        cluster.load_state_dict(deepcopy(cluster.state_dict()), strict=True)
+    current = _pending_batch(cluster)
+    weight = site.nucleus.model.weight
+    gradient = weight.grad.clone()
+    before = weight.detach().clone()
+    if action == "supervise":
+        assert first.supervise() == 0
+    else:
+        first.abort()
+    assert site.updates.supervised_steps == 1
+    torch.testing.assert_close(weight, before, rtol=0, atol=0)
+    torch.testing.assert_close(weight.grad, gradient, rtol=0, atol=0)
+    with pytest.raises(RuntimeError, match="Unfinished Neuron update"):
+        cluster.state_dict()
+    assert current.supervise() == 1
+    assert current.supervise() == 0
+    assert weight.grad is None
+    assert site.updates.supervised_steps == 2
+    LocalLearningBatch.require_closed(cluster)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("overlap", [False, True])
+def test_stale_batch_abort_spares_receivers_skipped_by_the_next_route(overlap):
+    cluster = _private_cluster("ADAM", sites=2)
+    first, second = cluster.cluster.values()
+    cluster.entry_sampler = (
+        ScriptedSampler([1, 0], [0.75, 0.25])
+        if overlap
+        else ScriptedSampler([1], [1.0])
+    )
+    previous = _pending_batch(cluster)
+    assert previous.supervise() == 1
+    assert first.updates.visits == int(overlap)
+    assert second.updates.supervised_steps == 1
+    saved = deepcopy(second.updates.state_dict())
+
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    current = _pending_batch(cluster)
+    previous.abort()
+    assert current.supervise() == 1
+    assert first.updates.supervised_steps == 1
+    LocalLearningBatch.require_closed(cluster)
+    torch.testing.assert_close(second.updates.state_dict(), saved, rtol=0, atol=0)
+
+
+@pytest.mark.training
+def test_supervised_batch_still_aborts_until_a_clean_restore():
+    cluster = _private_cluster("ADAMW")
+    checkpoint = deepcopy(cluster.state_dict())
+    recording = _pending_batch(cluster)
+    assert recording.supervise() == 1
+    expected = deepcopy(cluster.state_dict())
+    # The outer optimizer can still fail after supervised backward completes.
+    other = _private_cluster("ADAMW")
+    assert _pending_batch(other).supervise() == 1
+    recording.abort()
+    LocalLearningBatch.require_closed(other)
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        cluster.state_dict()
+    cluster.load_state_dict(checkpoint, strict=True)
+    LocalLearningBatch.require_closed(cluster)
+    retry = _pending_batch(cluster)
+    assert retry.supervise() == 1
+    torch.testing.assert_close(cluster.state_dict(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("supervised", [False, True])
+def test_stale_batch_abort_cannot_poison_a_clean_restore(supervised):
+    cluster = _private_cluster("ADAM")
+    checkpoint = deepcopy(cluster.state_dict())
+    recording = _pending_batch(cluster)
+    if supervised:
+        assert recording.supervise() == 1
+    cluster.load_state_dict(checkpoint, strict=True)
+    recording.abort()
+    torch.testing.assert_close(cluster.state_dict(), checkpoint, rtol=0, atol=0)
+    assert _pending_batch(cluster).supervise() == 1
+
+
+@pytest.mark.training
+def test_overlapping_capture_rejection_keeps_the_original_supervision_pending():
+    cluster = _private_cluster("ADAMW")
+    (site,) = cluster.cluster.values()
+    original = _pending_batch(cluster)
+    weight = site.nucleus.model.weight
+    gradient = weight.grad.clone()
+    with pytest.raises(RuntimeError, match="Unfinished Neuron update"):
+        _pending_batch(cluster)
+    assert site.updates.visits == site.updates.local_steps == 1
+    torch.testing.assert_close(weight.grad, gradient, rtol=0, atol=0)
+    assert original.supervise() == 1
+    LocalLearningBatch.require_closed(cluster)
 
 
 @pytest.mark.training

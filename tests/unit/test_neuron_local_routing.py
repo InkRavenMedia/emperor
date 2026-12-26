@@ -1,5 +1,6 @@
 import math
 import pickle
+from contextlib import ExitStack
 from dataclasses import replace
 from fractions import Fraction
 
@@ -13,6 +14,7 @@ from emperor.neuron import (
     FixedRoundsExitConfig,
     IndependentFeedbackConfig,
     InputReconstructionConfig,
+    LocalLearningBatch,
     LocalSequenceLearningConfig,
     NeuronClusterConfig,
     NeuronFeedbackConfig,
@@ -269,6 +271,27 @@ def _local_tensor_config(*, feedback=None, policy=None, **options):
         ),
         **options,
     )
+
+
+def test_missing_feedback_does_not_poison_a_retry(monkeypatch):
+    cluster = _local_cluster(FixedRoundsExitConfig(rounds=1), count=1).train()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    site = next(iter(cluster.cluster.values()))
+    inputs = TransformerEncoderLayerState(torch.randn(2, 3, 4))
+    with monkeypatch.context() as missing:
+
+        def detach_feedback(module, args, result):
+            missing.setattr(module, "feedback", None)
+
+        with (
+            site.register_forward_hook(detach_feedback),
+            pytest.raises(RuntimeError, match="requires a registered feedback"),
+        ):
+            cluster(inputs)
+    result = cluster(inputs)
+    assert result.loss.isfinite()
+    result.loss.backward()
+    assert next(site.feedback.parameters()).grad is not None
 
 
 def test_local_learning_rejects_invalid_entry_sampler_before_allocation():
@@ -610,6 +633,76 @@ def test_tensor_empty_batches_and_invalid_precision_skip_every_visit():
     loss.backward()
     assert all(site.batch_counter.item() == 0 for site in cluster.cluster.values())
     assert all(p.grad is None for p in cluster.parameters())
+
+
+def test_evaluation_receiver_reports_zero_visits_in_a_private_training_batch():
+    config = _local_tensor_config(initial_x_axis_total_neurons=1)
+    config.learning_config = replace(
+        config.learning_config, update_option=NeuronUpdateOptions.PER_VISIT
+    )
+    cluster = config.build().train()
+    (site,) = cluster.cluster.values()
+    site.eval()
+    with LocalLearningBatch.capture() as recording:
+        output, _ = cluster(torch.ones(2, 4, requires_grad=True))
+        assert recording.loss() is None
+    assert not output.requires_grad
+    assert recording.metrics["visits"] == 0
+    assert recording.supervise() == 0
+    assert site.updates.optimizer is None
+    assert site.updates.visits == site.batch_counter.item() == 0
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("missing", "aligned restored Nucleus output"),
+        ("reentrant", "two Nucleus responses"),
+        ("readiness", "requires a reconstruction prediction"),
+    ],
+)
+def test_invalid_capture_releases_the_batch_and_allows_retry(
+    monkeypatch, failure, message
+):
+    cluster = _local_tensor_config(
+        initial_x_axis_total_neurons=1, policy=WeightedReadinessVoteConfig()
+    ).build()
+    (site,) = cluster.cluster.values()
+    inputs = torch.arange(8.0).reshape(2, 4).requires_grad_()
+
+    def reenter_once(module, args):
+        handle.remove()
+        site.process_signal_state(inputs)
+
+    def drop_prediction(module, args, result):
+        return replace(result, reconstruction=None)
+
+    with monkeypatch.context() as patch, ExitStack() as hooks:
+        if failure == "missing":
+            patch.setattr(site, "feedback", None)
+        elif failure == "reentrant":
+            handle = hooks.enter_context(
+                site.nucleus.register_forward_pre_hook(reenter_once)
+            )
+        else:
+            hooks.enter_context(site.feedback.register_forward_hook(drop_prediction))
+        with pytest.raises(RuntimeError, match=message):
+            with LocalLearningBatch.capture() as failed:
+                failed.supervised_rows = torch.tensor([True, False])
+                cluster(inputs)
+    assert not LocalLearningBatch.is_active()
+    assert failed.supervised_rows is None and not failed.metrics
+    with pytest.raises(RuntimeError, match="Expected local feedback"):
+        failed.loss()
+    assert inputs.grad is None and all(p.grad is None for p in cluster.parameters())
+
+    with LocalLearningBatch.capture() as retry:
+        cluster(inputs)
+        loss = retry.loss()
+    loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(inputs.grad).all()
+    assert retry.metrics["readiness_loss"].isfinite()
+    assert all(p.grad is not None for p in site.feedback.parameters())
 
 
 def test_tensor_processing_keeps_each_auxiliary_once_and_checks_signal_width():

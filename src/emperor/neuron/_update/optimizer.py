@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 class VisitOptimizer(nn.Module):
     _PRIVATE = ("nucleus.", "sequence_compressor.", "feedback.")
+    _completed_batch: object | None = None
 
     def __init__(self, neuron: Neuron, config: VisitOptimizerConfig) -> None:
         super().__init__()
@@ -82,6 +83,10 @@ class VisitOptimizer(nn.Module):
                 "restore a clean checkpoint before continuing."
             )
 
+    def belongs_to(self, batch: object) -> bool:
+        # An outer optimizer failure can still invalidate a supervised visit.
+        return self._batch is batch or self._completed_batch is batch
+
     def abort(self) -> None:
         self._failed = True
         self.__clear_gradients()
@@ -92,6 +97,7 @@ class VisitOptimizer(nn.Module):
         batch = LocalLearningBatch.enlist(neuron)
         if self._batch is not batch:
             self.require_closed()
+            self._completed_batch = None
             self._batch = batch
             self.__bind(neuron)
         self.visits += 1
@@ -120,6 +126,7 @@ class VisitOptimizer(nn.Module):
             stepped = self.__step() is not None
             if stepped:
                 self.supervised_steps += 1
+            self._completed_batch = self._batch
             self._batch = None
             return stepped
         except BaseException:
@@ -265,6 +272,7 @@ class VisitOptimizer(nn.Module):
                 )
         for parameter in owned.values():
             parameter.grad = None
+        self._completed_batch = None
         self._batch = None
         self._failed = False
 
