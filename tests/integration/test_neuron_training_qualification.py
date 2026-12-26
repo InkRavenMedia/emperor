@@ -10,7 +10,11 @@ from lightning.pytorch.callbacks import Callback
 from lightning.pytorch.strategies import DDPStrategy
 from torch.utils.data import DataLoader, TensorDataset
 
-from emperor.neuron import NeuronClusterConfig, NeuronClusterOptimizerSyncCallback
+from emperor.neuron import (
+    NeuronCluster,
+    NeuronClusterConfig,
+    NeuronClusterOptimizerSyncCallback,
+)
 from model_packages.test_neuron_precision import _build_model
 from model_packages.test_neuron_terminal_routing_tree_runtime import CLUSTER_PACKAGES
 from unit import test_neuron as fixtures
@@ -285,7 +289,10 @@ class _EmptyPeerBatch(Callback):
         torch.distributed.all_gather_object(gathered, snapshot)
         for peer in gathered[1:]:
             torch.testing.assert_close(peer, gathered[0], rtol=0, atol=0)
-        assert pl_module.neuron_cluster.total_growth_count.item() == 1
+        (cluster,) = [
+            child for child in pl_module.modules() if isinstance(child, NeuronCluster)
+        ]
+        assert cluster.total_growth_count.item() == 1
 
 
 @pytest.mark.training
