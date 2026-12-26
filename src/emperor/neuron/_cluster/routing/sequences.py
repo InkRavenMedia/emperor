@@ -74,7 +74,7 @@ class SequenceRouting:
         if self.owner.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
             return self.__sequential(state, return_trace, context)
         visits = SequenceVisits(self.owner, self.routing, context)
-        if self.owner.cfg.learning_config is not None:
+        if self.owner.learning_config is not None:
             tokens = SequenceTokens.from_state(state, preserve_positions=True)
             hidden, loss, steps = self.__local(visits, tokens, state.loss, return_trace)
             result = tokens.state() if hidden.size(0) else state
@@ -92,8 +92,8 @@ class SequenceRouting:
     ) -> tuple[torch.Tensor, torch.Tensor, list[NeuronClusterTraceStep]]:
         from emperor.neuron._cluster.routing.local_sequence import LocalSequence
 
-        assert self.owner.cfg.learning_config is not None
-        policy = self.owner.cfg.learning_config.exit.build_policy()
+        assert self.owner.learning_config is not None
+        policy = self.owner.learning_config.exit.build_policy()
         from emperor.halting import StoppingSession
 
         session = StoppingSession.create(

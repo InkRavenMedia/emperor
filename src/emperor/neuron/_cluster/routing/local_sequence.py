@@ -135,7 +135,7 @@ class LocalSequence:
 
     def __sender_gates(self) -> SenderGates | None:
         owner = self.visits.owner
-        config = owner.cfg.learning_config
+        config = owner.learning_config
         assert config is not None
         if not owner.training or not torch.is_grad_enabled():
             return None

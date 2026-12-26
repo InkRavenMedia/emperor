@@ -195,7 +195,11 @@ class NeuronDetails:
             stopping = getattr(getattr(module, "cfg", None), "stopping_config", None)
             if stopping is not None:
                 details["stopping"] = type(stopping).__name__.removesuffix("Config")
-            learning = getattr(getattr(module, "cfg", None), "learning_config", None)
+            learning = getattr(module, "learning_config", _MISSING_ATTRIBUTE)
+            if learning is _MISSING_ATTRIBUTE:
+                learning = getattr(
+                    getattr(module, "cfg", None), "learning_config", None
+                )
             update = getattr(learning, "update_option", None)
             if isinstance(update, Enum):
                 details["updateOption"] = update.name

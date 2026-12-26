@@ -75,6 +75,8 @@ class NeuronCluster(Module):
 
         assert self.cfg.neuron_config is not None and self.cfg.max_steps is not None
         self.neuron_config = copy.deepcopy(self.cfg.neuron_config)
+        # Learning determines registered state. Inference stopping stays live on cfg.
+        self.learning_config = copy.deepcopy(self.cfg.learning_config)
         self.sequence_routing_mode = self.cfg.sequence_routing_mode
         self.sequence_preserve_positions = bool(self.cfg.sequence_preserve_positions)
         self.routing_balance_loss_weight = self.cfg.routing_balance_loss_weight
@@ -155,11 +157,9 @@ class NeuronCluster(Module):
         return ((maximum_value - initial_value) // 2) + 1
 
     def __initialize_buffers(self) -> None:
-        if self.cfg.learning_config is not None:
-            identity = bytes.fromhex(self.cfg.learning_identity())
-            self.register_buffer(
-                "learning_identity", torch.tensor(list(identity), dtype=torch.uint8)
-            )
+        identity = self.__configured_learning_identity()
+        if identity is not None:
+            self.register_buffer("learning_identity", identity)
         self.register_buffer(
             "entry_coordinates",
             self.__initialize_entry_coordinates(),
@@ -167,6 +167,12 @@ class NeuronCluster(Module):
         )
         self.__initialize_escape_counts()
         self.__initialize_growth_budget_counters()
+
+    def __configured_learning_identity(self) -> Tensor | None:
+        if self.cfg.learning_config is None:
+            return None
+        identity = bytes.fromhex(self.cfg.learning_identity())
+        return torch.tensor(list(identity), dtype=torch.uint8)
 
     def __initialize_entry_coordinates(self) -> Tensor:
         x_indices = torch.arange(
@@ -273,9 +279,9 @@ class NeuronCluster(Module):
             initialized_neuron.initialize_route_halting(
                 self.halting_config, self.input_dim
             )
-        if self.cfg.learning_config is not None:
+        if self.learning_config is not None:
             initialized_neuron.initialize_learning(
-                self.cfg.learning_config, self.input_dim
+                self.learning_config, self.input_dim
             )
         if self.growth_local_maturity_flag:
             initialized_neuron.register_buffer(
@@ -371,6 +377,20 @@ class NeuronCluster(Module):
             for neuron in self.cluster.values():
                 self.__reserve_beam_capacity(neuron)
 
+        if "learning_config" not in state:
+            # Older whole-model saves have only the possibly reused template.
+            saved: Tensor | None = getattr(self, "learning_identity", None)
+            configured = self.__configured_learning_identity()
+            if (saved is None) != (configured is None) or (
+                saved is not None
+                and configured is not None
+                and not torch.equal(saved.cpu(), configured.cpu())
+            ):
+                raise RuntimeError(
+                    "Serialized NeuronCluster learning policy does not match its identity."
+                )
+            self.learning_config = copy.deepcopy(self.cfg.learning_config)
+
     def forward(
         self,
         input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
@@ -406,9 +426,9 @@ class NeuronCluster(Module):
                 or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
                 or self.cfg.stopping_config is not None
                 or (
-                    self.cfg.learning_config is not None
+                    self.learning_config is not None
                     and isinstance(
-                        self.cfg.learning_config.exit, WeightedReadinessVoteConfig
+                        self.learning_config.exit, WeightedReadinessVoteConfig
                     )
                 )
             ):
@@ -461,7 +481,7 @@ class NeuronCluster(Module):
                 output, loss, tensor_trace = self.__route_tensor(
                     input, return_trace, context
                 )
-                if training and (self.cfg.learning_config is None or input.numel()):
+                if training and (self.learning_config is None or input.numel()):
                     self.__finish_training_forward(baseline, context)
                 if return_trace:
                     assert tensor_trace is not None
@@ -470,7 +490,7 @@ class NeuronCluster(Module):
 
             routing = SequenceRouting(self, self.__routing, self.__topology)
             result, steps = routing.run(input, return_trace, context)
-            if training and (self.cfg.learning_config is None or input.hidden.size(0)):
+            if training and (self.learning_config is None or input.hidden.size(0)):
                 self.__finish_training_forward(baseline, context)
             if return_trace:
                 return result, routing.trace(input.hidden.shape, steps)
@@ -478,7 +498,7 @@ class NeuronCluster(Module):
 
     @contextmanager
     def __training_scope(self) -> Generator[bool, None, None]:
-        learning = self.cfg.learning_config
+        learning = self.learning_config
         if learning is None or learning.update_option is NeuronUpdateOptions.BATCH:
             yield self.training
             return
@@ -505,11 +525,11 @@ class NeuronCluster(Module):
                 )
             self.VALIDATOR.validate_forward_input(input)
             self.__validate_feature_dimension(input)
-            if self.cfg.learning_config is not None and self.training:
+            if self.learning_config is not None and self.training:
                 self.VALIDATOR.validate_local_training(input)
             return
         self.VALIDATOR.validate_sequence_state("NeuronCluster input", input)
-        if self.cfg.learning_config is not None and self.training:
+        if self.learning_config is not None and self.training:
             self.VALIDATOR.validate_local_training(input)
         if self.sequence_routing_mode is None:
             raise ValueError(
@@ -523,7 +543,7 @@ class NeuronCluster(Module):
         forward_context: NeuronClusterForwardContext,
     ) -> tuple[Tensor, Tensor, NeuronClusterTrace | None]:
         flattened_input = input.reshape(-1, input.shape[-1])
-        if self.cfg.learning_config is None:
+        if self.learning_config is None:
             routed_output, auxiliary_loss, trace = self.__routing.propagate(
                 flattened_input,
                 tuple(input.shape),
