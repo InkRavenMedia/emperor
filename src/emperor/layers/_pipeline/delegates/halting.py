@@ -63,7 +63,12 @@ class LayerHaltingDelegate(Module):
         return bool(halting_state.halt_mask.all().item())
 
     def update_answer(
-        self, previous: HaltingStateBase | None, output: LayerState, final_step: bool
+        self,
+        previous: HaltingStateBase | None,
+        output: LayerState,
+        final_step: bool,
+        *,
+        batch_first: bool = True,
     ) -> tuple[HaltingStateBase, Tensor]:
         model = self.model
         assert model is not None
@@ -76,6 +81,8 @@ class LayerHaltingDelegate(Module):
             valid = None
             if padding is not None:
                 valid = ~padding if padding.dtype == torch.bool else ~padding.isneginf()
+                if not batch_first and output.hidden.ndim == 3:
+                    valid = valid.transpose(0, 1)
             return cast("AdaptiveComputationTime", model).update_halting_state(
                 cast("AdaptiveComputationTimeState | None", previous),
                 output.hidden,

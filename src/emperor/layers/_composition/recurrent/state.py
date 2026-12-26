@@ -19,6 +19,7 @@ class RecurrentState(ABC):
     fixed_input: Tensor
     context_state: LayerState
     transition_index: int
+    fixed_input_source: LayerState | None = None
     halting_state: HaltingStateBase | None = None
     all_items_halted: bool = False
     transition_limit: int | None = None
@@ -34,20 +35,17 @@ class RecurrentState(ABC):
     def branch_loss(self) -> Tensor | None:
         pass
 
-    def has_active_step(self, transition_limit: int) -> bool:
-        has_remaining_steps = self.transition_index < transition_limit
-        has_active_items = not self.all_items_halted
-        return has_remaining_steps and has_active_items
-
-    def detach_at_gradient_boundary(self, no_gradient_transition_count: int) -> Self:
-        has_prefix = no_gradient_transition_count > 0
-        starts_gradient_suffix = self.transition_index == no_gradient_transition_count
-        if has_prefix and starts_gradient_suffix:
-            return self.detach()
-        return self
-
-    def tracks_gradients(self, no_gradient_transition_count: int) -> bool:
-        return self.transition_index >= no_gradient_transition_count
+    def start_gradient_suffix(self) -> Self:
+        detached = self.detach()
+        source = self.fixed_input_source
+        if source is None or self.fixed_input is source.hidden:
+            return detached
+        # A layout change gathers the fixed stream under no_grad in the prefix.
+        # Rebuild just that gather from the original positions, once per branch.
+        fixed_input = detached.context_state.align_recurrent_hidden(
+            source.hidden, source_state=source
+        )
+        return replace(detached, fixed_input=fixed_input)
 
     def layer_state_for_transition(self, transition_input: Tensor) -> LayerState:
         return replace(
@@ -85,4 +83,6 @@ class RecurrentState(ABC):
     ) -> tuple[Tensor, ...]:
         if output_loss is None:
             return losses
-        return (*losses, LayerState.reduce_auxiliary_loss(output_loss))
+        loss = LayerState.reduce_auxiliary_loss(output_loss)
+        # A block may return a scalar Parameter directly, even under no_grad.
+        return (*losses, loss if torch.is_grad_enabled() else loss.detach())

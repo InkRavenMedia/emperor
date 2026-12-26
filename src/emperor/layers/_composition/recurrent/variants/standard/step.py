@@ -68,14 +68,9 @@ class StandardRecurrentStep(RecurrentStep[StandardRecurrentState]):
     def _run_block(
         self, state: LayerState, *, complete_prefix: bool = False
     ) -> LayerState:
-        block_input = state.hidden
-        output_state = self._call_transition_block(
+        return self._call_transition_block(
             self.block_model, state, complete_prefix=complete_prefix
         )
-        self.VALIDATOR.validate_transition_output(
-            output_state, block_input, self.cfg.output_dim
-        )
-        return output_state
 
     def update_state(
         self,

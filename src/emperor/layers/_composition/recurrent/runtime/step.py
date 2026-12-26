@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import replace
-from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, cast
 
+from emperor._validation import RecurrentSlotLayout
 from emperor.compression import CompressionConfig
+from emperor.layers._composition.recurrent.runtime.runtime_state import (
+    RecurrentRuntimeStateGuard,
+)
 from emperor.layers._composition.recurrent.state import RecurrentState
 from emperor.layers._composition.recurrent.validation import (
     HierarchicalReasoningModelRecurrentValidator,
@@ -17,6 +22,7 @@ from emperor.nn import Module
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from typing import Protocol
 
     from torch import Tensor
 
@@ -24,6 +30,10 @@ if TYPE_CHECKING:
     from emperor.halting import HaltingStateBase
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
     from emperor.layers._state import LayerState
+
+    class _BlockDimensions(Protocol):
+        input_dim: int | None
+        output_dim: int | None
 
 
 RecurrentStateT = TypeVar("RecurrentStateT", bound=RecurrentState)
@@ -39,6 +49,9 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
     def __init__(self, cfg: RecurrentCompositionConfig) -> None:
         super().__init__()
         self.cfg = cfg
+        self.__batch_first, self.__layout_path = (
+            self.VALIDATOR.validate_transition_layout(cfg)
+        )
         self.pipeline = LayerProcessingPipeline(self.cfg)
         self.stopping_config = cfg.stopping_config
         compression = cfg.resolve_compression_config()
@@ -51,23 +64,57 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         self.diagnostic_observer: Callable[[Tensor, Tensor], None] | None = None
         self.__diagnostic_suppression_depth = 0
 
-    def _build_transition_model(self, block_config: ConfigBase) -> Module:
-        if self.compressor is not None:
-            block_config = self.compressor.configure_block(block_config)
-        model = self._build_from_config(
-            block_config, input_dim=self.cfg.output_dim, output_dim=self.cfg.output_dim
+    def validate_input_layout(self, state: LayerState) -> None:
+        self.VALIDATOR.validate_enclosing_layout(
+            state.hidden, self.__batch_first, self.__layout_path
         )
-        assert model is not None
+
+    def _build_transition_model(
+        self, block_config: ConfigBase | None, *, role: str = "block_config"
+    ) -> Module:
+        # A partial type(config)(input_dim=..., output_dim=...) would also
+        # supply its non-None defaults as overrides, or omit required fields.
+        # Keep template-only bindings and isolate nested settings between roles.
+        assert block_config is not None
+        resolved = deepcopy(block_config)
+        dimensions = cast("_BlockDimensions", resolved)
+        dimensions.input_dim = dimensions.output_dim = self.cfg.output_dim
+        try:
+            if self.compressor is not None:
+                resolved = self.compressor.configure_block(resolved)
+            model = resolved.build()
+            self.VALIDATOR.validate_built_block(model)
+        except (TypeError, ValueError) as error:
+            raise type(error)(f"{type(self.cfg).__name__}.{role}: {error}") from error
         if getattr(model, "requires_sequence_input", False):
             self.requires_sequence_input = True
         return model
 
     def _call_transition_block(
-        self, block: Module, state: LayerState, *, complete_prefix: bool = False
+        self,
+        block: Module,
+        state: LayerState,
+        *,
+        complete_prefix: bool = False,
+        role: str = "block_config",
     ) -> LayerState:
-        if self.compressor is None:
-            return block(state)
-        return self.compressor(block, state, complete_prefix=complete_prefix)
+        # Blocks may update their input state in place. Keep the original
+        # context for validation even in that case.
+        source = replace(state)
+        try:
+            with RecurrentRuntimeStateGuard.preserve_transition_context(source):
+                output = (
+                    block(state)
+                    if self.compressor is None
+                    else self.compressor(block, state, complete_prefix=complete_prefix)
+                )
+            self.VALIDATOR.validate_transition_output(
+                output, source.hidden, cast(int, self.cfg.output_dim)
+            )
+            source.validate_recurrent_context(output)
+        except (TypeError, ValueError) as error:
+            raise type(error)(f"{type(self.cfg).__name__}.{role}: {error}") from error
+        return output
 
     @abstractmethod
     def forward(
@@ -166,8 +213,11 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         model = self.pipeline.halting.model
         if model is None or not update_enabled:
             return halting_state, hidden
+        batch_first = self.__batch_first
+        if batch_first is None:
+            batch_first = RecurrentSlotLayout.current_batch_first()
         halting_state, output_hidden = self.pipeline.halting.update_answer(
-            halting_state, output, final_step
+            halting_state, output, final_step, batch_first=batch_first is not False
         )
         self.VALIDATOR.validate_halting_output(output_hidden, hidden)
         return halting_state, output_hidden

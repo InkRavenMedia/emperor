@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from itertools import chain
 from typing import TYPE_CHECKING, cast
 
-from torch import Tensor
+import torch
+from torch import Tensor, nn
 
 from emperor.config import ConfigBase
 from emperor.layers._composition.recurrent.validation.common import (
@@ -89,6 +91,24 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
                     f"{field_name} must declare dataclass fields input_dim and "
                     "output_dim for HierarchicalReasoningModelRecurrentConfig."
                 )
+
+    @classmethod
+    def validate_role_ownership(cls, high: nn.Module, low: nn.Module) -> None:
+        if high is low or not cls.__storage(high).isdisjoint(cls.__storage(low)):
+            raise ValueError(
+                "high_block_config and low_block_config must build independent "
+                "modules, parameters and buffers."
+            )
+
+    @staticmethod
+    def __storage(model: nn.Module) -> set[object]:
+        storage: set[object] = set()
+        for value in chain(model.parameters(), model.buffers()):
+            if nn.parameter.is_lazy(value) or value.layout != torch.strided:
+                storage.add(value)
+            elif value.numel():
+                storage.add(value.untyped_storage())
+        return storage
 
     @classmethod
     def validate_hidden(

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic
 
+import torch
+
 from emperor.layers._composition.recurrent.runtime.handoff.results import (
     RecurrentBranchBlend,
 )
@@ -20,6 +22,7 @@ from emperor.layers._composition.recurrent.runtime.step import (
 )
 from emperor.layers._state import LayerState
 from emperor.monitoring import MonitorMethodBindings
+from emperor.nn import ForwardSchedule
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -40,37 +43,51 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         self.schedule = schedule
         self.__runtime_state_guard = RecurrentRuntimeStateGuard()
 
-    def run_and_blend_depth_results(
+    def run(
         self,
         state: LayerState,
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> LayerState:
-        execution_plan = self.schedule.execution_plan()
+        self.step.validate_input_layout(state)
         original_state = replace(state)
         try:
-            with self.__runtime_state_guard.rollback_handoff_on_failure(
-                runtime_modules()
+            with (
+                self.__runtime_state_guard.rollback_handoff_on_failure(
+                    runtime_modules()
+                ),
+                ForwardSchedule.once_per_recurrent_run(),
             ):
                 with MonitorMethodBindings.defer_observations(
                     self.step.pipeline.halting.model
                 ):
-                    recurrent_state = self.step.initialize_recurrent_state(
-                        state, include_caller_loss=False
-                    )
-                    blended = self.__run_depth_plan(
-                        recurrent_state, execution_plan, runtime_modules
-                    )
-                    result = replace(
-                        blended, loss=LayerState.sum_losses(state.loss, blended.loss)
-                    )
+                    result = self.__run_depths(state, runtime_modules)
                     state.commit_recurrent_output(result)
-                # Publish before advancing. A pending grouped counter is not
-                # a module buffer and cannot be restored by the rollback guard.
+                # Publish observations before recording a successful forward.
                 self.schedule.record_successful_forward()
                 return state
         except BaseException:
             state.commit_recurrent_output(original_state)
             raise
+
+    def __run_depths(
+        self,
+        state: LayerState,
+        runtime_modules: Callable[[], Iterable[nn.Module]],
+    ) -> LayerState:
+        transitioning = self.schedule.transitioning
+        initial = self.step.initialize_recurrent_state(
+            state, include_caller_loss=not transitioning
+        )
+        initial = replace(initial, fixed_input_source=state)
+        if not transitioning:
+            branch = self.schedule.stable_branch
+            initial = replace(initial, transition_limit=branch.transition_count)
+            return self.step.finalize(self.__run_steps(initial, branch))
+
+        blended = self.__run_depth_plan(
+            initial, self.schedule.execution_plan(), runtime_modules
+        )
+        return replace(blended, loss=LayerState.sum_losses(state.loss, blended.loss))
 
     def __run_depth_plan(
         self,
@@ -95,12 +112,10 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
             and not recurrent_state.all_items_halted
         ):
             if branch.starts_gradient_suffix(recurrent_state.transition_index):
-                recurrent_state = recurrent_state.detach()
+                recurrent_state = recurrent_state.start_gradient_suffix()
             transition_index = recurrent_state.transition_index
             tracks_gradients = branch.tracks_gradients(transition_index)
-            with RecurrentBranchExecutionPlan.gradient_context_for_step(
-                tracks_gradients
-            ):
+            with branch.gradient_context(transition_index):
                 recurrent_state = self.step(
                     recurrent_state, tracks_gradients, observe_transitions
                 )
@@ -160,10 +175,10 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
     ) -> tuple[LayerState, RecurrentStateT]:
         source_branch = plan.source_branch
         if source_branch.starts_gradient_suffix(recurrent_state.transition_index):
-            recurrent_state = recurrent_state.detach()
+            recurrent_state = recurrent_state.start_gradient_suffix()
         transition_index = recurrent_state.transition_index
         tracks_gradients = source_branch.tracks_gradients(transition_index)
-        with RecurrentBranchExecutionPlan.gradient_context_for_step(tracks_gradients):
+        with source_branch.gradient_context(transition_index):
             target_state = self.step.fork(recurrent_state)
             output_state = self.step.compute_output(
                 recurrent_state, target_state=target_state
@@ -174,6 +189,7 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 source_result = self.__run_provisional_source(
                     recurrent_state, output_state, source_branch, tracks_gradients
                 )
+        with torch.no_grad():
             detached_output = replace(
                 output_state.detach_recurrent_context(),
                 hidden=output_state.hidden.detach(),

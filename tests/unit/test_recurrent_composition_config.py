@@ -256,24 +256,28 @@ class TestRecurrentCompositionConfig(unittest.TestCase):
                 )
                 self.assertIsNone(model.pipeline.normalization.module)
 
-    def test_variants_own_the_ordinary_loop_without_execution_plans(self):
+    def test_variants_share_the_ordinary_loop_without_handoff_plans(self):
+        from emperor.layers._composition.recurrent.runtime.handoff import (
+            RecurrentDepthHandoff,
+        )
+
+        loop = inspect.getsource(
+            RecurrentDepthHandoff._RecurrentDepthHandoff__run_steps
+        )
+        tree = ast.parse(textwrap.dedent(loop))
+        self.assertEqual(sum(isinstance(node, ast.While) for node in ast.walk(tree)), 1)
+        self.assertIn("self.step(", loop)
+        self.assertNotIn("execution_plan", loop)
         for owner in (
             RecurrentLayer,
             TinyRecursiveModelRecurrent,
             HierarchicalReasoningModelRecurrent,
         ):
             with self.subTest(variant=owner.__name__):
-                run_recurrence = getattr(
-                    owner, f"_{owner.__name__}__run_recurrence_with_step_limit"
-                )
-                branch_source = inspect.getsource(run_recurrence)
-                branch_tree = ast.parse(textwrap.dedent(branch_source))
-                self.assertTrue(
-                    any(isinstance(node, ast.While) for node in ast.walk(branch_tree))
-                )
-                self.assertIn("self.step(", branch_source)
-                self.assertNotIn("execution_plan", branch_source)
-                self.assertNotIn("execution_plan", inspect.getsource(owner.forward))
+                source = inspect.getsource(owner.forward)
+                self.assertIn("self.handoff.run(", source)
+                self.assertNotIn("execution_plan", source)
+                self.assertNotIn("while ", source)
 
     def test_ordinary_forward_does_not_request_an_execution_plan(self):
         for config in _minimal_variant_configs():
