@@ -3,7 +3,7 @@
 from dataclasses import replace
 from math import isfinite
 from typing import cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import torch
 from lightning import LightningModule, Trainer
@@ -16,6 +16,7 @@ from emperor.neuron import (
     NeuronSequenceRoutingOptions,
 )
 from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
+from emperor.sampler import CentroidRouterConfig
 from emperor.transformer import TransformerEncoderLayerState
 from unit.test_neuron import NeuronTestCase, ScriptedSampler
 from unit.test_neuron_cluster_monitor import FakeExperiment, FakeLightningModule
@@ -67,6 +68,74 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         cluster(torch.ones(2, self.input_dim))
         self.assertIn("route/depth_mean", self.emit())
         self.assertEqual(self.experiment.histograms[0][2], 22)
+
+    def test_nested_growth_and_pruning_update_monitors_before_emission(self):
+        state = TransformerEncoderLayerState(torch.ones(1, 3, 4))
+        for width in (1, 2):
+            for growing in (True, False):
+                with self.subTest(width=width, growing=growing):
+                    inner = NeuronClusterConfig(
+                        x_axis_total_neurons=1,
+                        y_axis_total_neurons=1,
+                        z_axis_total_neurons=1,
+                        max_steps=1,
+                        beam_width=width,
+                        sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+                        neuron_config=self.full_sampler_neuron_config(
+                            model_config=encoder_stack(embedding_dim=4, num_layers=1)
+                        ),
+                    )
+                    outer = replace(
+                        inner,
+                        z_axis_total_neurons=2,
+                        initial_z_axis_total_neurons=1 if growing else 2,
+                        growth_threshold=1 if growing else None,
+                        pruning_threshold=None if growing else 1,
+                        neuron_config=self.full_sampler_neuron_config(
+                            model_config=inner
+                        ),
+                    ).build()
+                    first = outer.cluster["neuron_1_1_1"]
+                    slot = self.terminal_connection_index(
+                        first.terminal, (1, 1, 2 if growing else 1)
+                    )
+                    first.terminal.sampler = ScriptedSampler([slot], [1.0])
+                    self.attach(outer)
+                    if not growing:
+                        retired = outer.cluster["neuron_1_1_2"].nucleus.model
+                    survivor = first.nucleus.model
+                    wrapper = vars(survivor).get("forward")
+                    prefix = "neuron_cluster.cluster.neuron_1_1_"
+                    original = prefix + "1.nucleus.model"
+                    changed = prefix + "2.nucleus.model"
+                    history = self.monitor._survival_history[original]
+                    outer(state)
+                    values = self.emit()
+                    event = "growth" if growing else "pruning"
+                    self.assertEqual(values[f"{event}/events"], 1)
+                    self.assertEqual(
+                        changed + "/cluster/neuron_count" in values, growing
+                    )
+                    if not growing:
+                        self.assertNotIn("forward", vars(retired))
+                        self.assertNotIn(self.monitor._OWNER_ATTRIBUTE, vars(retired))
+                        self.assertNotIn(changed, self.monitor._survival_history)
+                    self.module.logged_scalars.clear()
+                    outer(state)
+                    with patch.object(
+                        self.module, "named_modules", side_effect=AssertionError
+                    ):
+                        values = self.emit()
+                    self.assertEqual(
+                        changed + "/cluster/route/depth_mean" in values,
+                        growing and width == 1,
+                    )
+                    self.assertIs(self.monitor._survival_history[original], history)
+                    self.assertEqual(len(history), 2 if width == 1 else 0)
+                    self.assertIs(vars(survivor).get("forward"), wrapper)
+                    self.monitor.on_fit_end(self.trainer, self.host)
+                    for site in outer.cluster.values():
+                        self.assertNotIn("forward", vars(site.nucleus.model))
 
     def test_halted_tensor_rows_stop_adding_depth_while_a_peer_continues(self):
         cluster = (
@@ -139,6 +208,45 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         )
         self.assertFalse(escaped.steps[0].active_mask.any())
 
+    def test_signed_centroid_entry_omits_only_probability_metrics(self):
+        sampler = self.sampler_config(
+            num_experts=2,
+            top_k=2,
+            router_config=CentroidRouterConfig(
+                input_dim=4, num_experts=2, noisy_topk_flag=False
+            ),
+        )
+        cluster = (
+            NeuronClusterConfig(
+                x_axis_total_neurons=2,
+                y_axis_total_neurons=1,
+                z_axis_total_neurons=1,
+                max_steps=1,
+                neuron_config=self.full_sampler_neuron_config(),
+                entry_sampler_config=sampler,
+            )
+            .build()
+            .eval()
+        )
+        direction = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
+        centroids = cluster.entry_sampler.router.state.centroids
+        centroids.copy_(torch.cat((direction, -direction)))
+        self.attach(cluster)
+        _, _, trace = cluster(direction, return_trace=True)
+        torch.testing.assert_close(
+            trace.entry_probabilities, torch.tensor([[1.0, -1.0]])
+        )
+        metrics = self.emit()
+        self.assertFalse(any(key.startswith("entry/") for key in metrics))
+        self.assertEqual(metrics["route/active_neuron_count"], 2.0)
+        self.assertTrue(all(isfinite(value) for value in metrics.values()))
+        self.assertEqual(len(self.experiment.images), 2)
+        centroids[1].copy_(direction[0])
+        cluster(direction)
+        self.assertAlmostEqual(
+            self.emit()["entry/routing_entropy"], torch.tensor(2.0).log().item()
+        )
+
     def test_empty_batch_skips_undefined_statistics_and_leaves_next_capture_intact(
         self,
     ):
@@ -154,6 +262,23 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         self.assertEqual(self.experiment.images, [])
         cluster(torch.ones(2, self.input_dim))
         self.assertIn("route/depth_max", self.emit())
+
+    def test_skip_utilization_work_without_an_eligible_image_writer(self):
+        cluster = self.cluster()
+        self.attach(cluster)
+        self.monitor._emission_policy.media_every_n_steps = 2
+        with patch.object(NeuronDiagnostics, "neuron_utilization") as utilization:
+            cluster(torch.ones(2, self.input_dim))
+            self.assertIn("route/depth_mean", self.emit())
+            self.module.logger.experiment = object()
+            cluster(torch.ones(2, self.input_dim))
+            self.assertIn("route/depth_mean", self.emit())
+            utilization.assert_not_called()
+        self.module.logger.experiment = self.experiment
+        self.monitor._emission_policy.media_every_n_steps = 1
+        cluster(torch.ones(2, self.input_dim))
+        self.emit()
+        self.assertEqual(len(self.experiment.images), 2)
 
     def test_sequence_loss_logs_only_the_contribution_and_preserves_returned_total(
         self,

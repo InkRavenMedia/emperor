@@ -70,6 +70,15 @@ class TestNeuronMonitoringSurvivorRegressions(NeuronTestCase):
         finally:
             callback.on_fit_end(trainer=None, pl_module=module)
 
+    def test_empty_utilization_grids_ignore_even_occupied_coordinates(self) -> None:
+        for shape in ((0, 3), (2, 0)):
+            grid = torch.zeros(shape)
+            NeuronDiagnostics.accumulate_coordinate_counts(
+                grid, torch.tensor([[[1, 1, 1]]]), torch.tensor([[True]])
+            )
+            self.assertEqual(grid.shape, shape)
+            self.assertEqual(grid.numel(), 0)
+
     def test_utilization_grid_rejects_coordinates_at_both_upper_bounds(
         self,
     ) -> None:

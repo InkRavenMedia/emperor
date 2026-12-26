@@ -116,6 +116,69 @@ class TestNeuronMonitoringDiagnostics(NeuronTestCase):
         trace = self.entry_trace(torch.empty(0, self.input_dim))
         self.assertIsNone(NeuronDiagnostics.calculate_entry_routing(trace))
 
+    def test_bad_gates_in_one_row_cannot_contaminate_entry_statistics(self):
+        trace = self.entry_trace(torch.ones(2, self.input_dim), top_k=2)
+        for invalid in (-0.25, float("inf"), -float("inf"), float("nan")):
+            with self.subTest(invalid=invalid):
+                gates = torch.tensor([[1.0, 0.5], [1.0, invalid]])
+                observation = replace(trace, entry_probabilities=gates)
+                self.assertIsNone(
+                    NeuronDiagnostics.calculate_entry_routing(observation)
+                )
+
+    def test_entry_entropy_of_equal_gates_is_independent_of_scale(self):
+        trace = self.entry_trace(torch.ones(2, self.input_dim), top_k=2)
+        for dtype in (torch.float32, torch.float64):
+            limits = torch.finfo(dtype)
+            for value in (limits.tiny, limits.max):
+                with self.subTest(dtype=dtype, value=value):
+                    observation = replace(
+                        trace,
+                        entry_probabilities=torch.full((2, 2), value, dtype=dtype),
+                    )
+                    metrics = NeuronDiagnostics.calculate_entry_routing(observation)
+                    torch.testing.assert_close(
+                        metrics.mean_entropy, torch.tensor(2.0).log()
+                    )
+                    torch.testing.assert_close(
+                        metrics.marginal_entropy, torch.tensor(2.0).log()
+                    )
+                    torch.testing.assert_close(
+                        metrics.coefficient_of_variation, torch.zeros(())
+                    )
+
+    def test_sparse_destinations_keep_all_three_coordinates_at_integer_limits(self):
+        trace = self.entry_trace(torch.ones(64, self.input_dim), top_k=2)
+        limits = torch.iinfo(torch.int64)
+        max_offset = 2**21 - 1
+        for low, high in (
+            (limits.min, limits.max),
+            (limits.min, limits.min + max_offset),
+            (limits.max - max_offset, limits.max),
+        ):
+            with self.subTest(low=low, high=high):
+                entries = torch.tensor(
+                    [[low, high, low], [high, high, high], [low, high, high]]
+                )
+                selected = entries[torch.tensor([[0, 1], [0, 2]]).repeat(32, 1)]
+                sample = replace(
+                    trace,
+                    entry_coordinates=entries,
+                    entry_selected_coordinates=selected,
+                    entry_probabilities=torch.ones_like(trace.entry_probabilities),
+                    steps=[],
+                )
+                entry = NeuronDiagnostics.calculate_entry_routing(sample)
+                torch.testing.assert_close(
+                    entry.marginal_entropy, 1.5 * torch.tensor(2.0).log()
+                )
+                route = NeuronDiagnostics.calculate_route(sample)
+                torch.testing.assert_close(route.active_neuron_count, torch.tensor(3.0))
+                torch.testing.assert_close(
+                    NeuronDiagnostics.neuron_utilization(sample, 3, 10),
+                    torch.zeros(3, 10),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
