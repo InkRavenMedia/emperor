@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+import math
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 import torch
 from torch import Tensor, nn
@@ -177,14 +178,21 @@ class VisitOptimizer(nn.Module):
         self._placement = placement
         self._owned = owned
         if self._restored:
-            self.optimizer = self.cfg.build(tuple(owned.values()))
+            optimizer = self.cfg.build(tuple(owned.values()))
             for name, moments in self._restored.items():
                 parameter = owned[name]
-                self.optimizer.state[parameter] = {
+                mean = moments["exp_avg"].to(parameter, copy=True)
+                variance = moments["exp_avg_sq"].to(parameter, copy=True)
+                # The model can change precision after loading but before its
+                # first visit. Only the binding dtype determines conversion loss.
+                if mean.dtype != moments["exp_avg"].dtype:
+                    self.__check_moments(name, mean, variance)
+                optimizer.state[parameter] = {
                     "step": moments["step"].cpu().clone(),
-                    "exp_avg": moments["exp_avg"].to(parameter, copy=True),
-                    "exp_avg_sq": moments["exp_avg_sq"].to(parameter, copy=True),
+                    "exp_avg": mean,
+                    "exp_avg_sq": variance,
                 }
+            self.optimizer = optimizer
             self._restored = {}
         self.__clear_gradients()
 
@@ -192,9 +200,9 @@ class VisitOptimizer(nn.Module):
         if self.optimizer is None:
             return self._restored
         return {
-            name: cast(dict[str, Tensor], self.optimizer.state[parameter])
+            name: cast(dict[str, Tensor], state)
             for name, parameter in self._owned.items()
-            if parameter in self.optimizer.state
+            if (state := self.optimizer.state.get(parameter))
         }
 
     def _save_to_state_dict(
@@ -224,7 +232,7 @@ class VisitOptimizer(nn.Module):
         self._failed = True
         counts = state_dict.get(prefix + "counts")
         if (
-            not isinstance(counts, Tensor)
+            not self.__materialized(counts)
             or counts.dtype != torch.long
             or counts.shape != (4,)
         ):
@@ -238,10 +246,10 @@ class VisitOptimizer(nn.Module):
         for key, value in state_dict.items():
             if key == prefix + "counts":
                 continue
-            if not isinstance(cast(object, value), Tensor):
+            if not self.__materialized(value):
                 raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
             name, _, slot = key[len(prefix) :].rpartition(".")
-            moments.setdefault(name, {})[slot] = value
+            moments.setdefault(name, {})[slot] = value.detach()
         adam = self.cfg.optimizer_option is not NeuronOptimizerOptions.SGD
         if (
             min(visits, local, supervised, size) < 0
@@ -255,26 +263,64 @@ class VisitOptimizer(nn.Module):
         self._owned = {}
         self._restored = moments
 
+    @staticmethod
+    def __materialized(value: object) -> TypeGuard[Tensor]:
+        return (
+            isinstance(value, Tensor)
+            and not nn.parameter.is_lazy(value)
+            and value.layout is torch.strided
+            and not value.is_meta
+            and not value.is_nested
+        )
+
     def restore(self, neuron: nn.Module, result: object) -> None:
         owned = self.owned(cast("Neuron", neuron))
-        for name, state in self._restored.items():
+        incoming = self._restored
+        self._restored = {}
+        for name, state in incoming.items():
             if (
                 name not in owned
                 or state.keys() != {"step", "exp_avg", "exp_avg_sq"}
                 or not self.__valid_step(state["step"])
                 or state["exp_avg"].shape != owned[name].shape
                 or state["exp_avg_sq"].shape != owned[name].shape
-                or not state["exp_avg"].is_floating_point()
-                or state["exp_avg_sq"].dtype != state["exp_avg"].dtype
             ):
                 raise RuntimeError(
                     f"Incompatible Neuron optimizer checkpoint for {name}."
                 )
+            self.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
+        # Binding may be deferred until a later visit. Own the validated slots
+        # before returning control to the checkpoint's caller.
+        self._restored = {
+            name: {slot: value.clone() for slot, value in state.items()}
+            for name, state in incoming.items()
+        }
         for parameter in owned.values():
             parameter.grad = None
         self._completed_batch = None
         self._batch = None
         self._failed = False
+
+    @staticmethod
+    def __check_moments(name: str, mean: Tensor, variance: Tensor) -> None:
+        if (
+            mean.dtype
+            not in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
+            or variance.dtype != mean.dtype
+        ):
+            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint for {name}.")
+        if not mean.numel():
+            return
+        # Extrema propagate NaNs and avoid masks the size of every Adam slot.
+        lowest_mean, highest_mean = mean.aminmax()
+        lowest_variance, highest_variance = variance.aminmax()
+        if not (
+            math.isfinite(lowest_mean.item())
+            and math.isfinite(highest_mean.item())
+            and lowest_variance.item() >= 0
+            and math.isfinite(highest_variance.item())
+        ):
+            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint for {name}.")
 
     def __valid_step(self, step: Tensor) -> bool:
         if step.ndim or step.dtype not in (torch.float32, torch.float64):
