@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -10,10 +11,9 @@ from typing import TYPE_CHECKING, Any, cast
 from emperor.config import ConfigBase
 from model_runtime.packages.annotations import annotation_is_nullable
 from model_runtime.packages.configuration import (
-    _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS,
-    _OUTER_PRODUCT_CONFIG_NAME,
     abstract_config_class_error,
     config_key_to_model_param,
+    legacy_outer_product_option,
     normalize_key,
     parse_config_value,
     serialize_config_value,
@@ -179,6 +179,9 @@ class RuntimeDefaultsSpec:
     def parse_value(self, config_key: str, raw_value: Any) -> Any:
         if raw_value is None:
             value = "None" if self.accepts_none(config_key) else ""
+        elif isinstance(raw_value, Mapping):
+            # InspectionRequest freezes JSON dictionaries into mapping proxies.
+            value = json.dumps(raw_value, default=dict, allow_nan=False)
         else:
             value = (
                 str(self.serialize_value(raw_value))
@@ -278,16 +281,16 @@ class RuntimeDefaultsSpec:
         for raw_key, value in overrides.items():
             if not isinstance(value, str):
                 continue
-            flag = _LEGACY_OUTER_PRODUCT_GENERATOR_FLAGS.get(value.strip())
+            option = legacy_outer_product_option(value.strip())
             key = self.resolve_key(raw_key)
-            if flag is None or key is None or not key.endswith("WEIGHT_OPTION"):
+            if option is None or key is None or not key.endswith("WEIGHT_OPTION"):
                 continue
             flag_key = self.resolve_key(
                 key.removesuffix("_OPTION") + "_SHARE_GENERATOR_FLAG"
             )
             if flag_key is None:
                 continue
-            replacements[raw_key] = _OUTER_PRODUCT_CONFIG_NAME
+            replacements[raw_key], flag = option
             if (
                 raw_keys_by_config_key[key] == raw_key
                 and flag_key not in raw_keys_by_config_key
