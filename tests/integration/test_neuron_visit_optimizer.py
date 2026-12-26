@@ -232,8 +232,8 @@ def test_lightning_global_clip_is_separate_and_rgb_does_not_supervise(
         callbacks=[NeuronClusterOptimizerSyncCallback()],
     )
     loader = DataLoader(TensorDataset(*batch()), batch_size=1)
-    clip = Mock(wraps=torch.nn.utils.clip_grad_norm_)
-    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", clip)
+    clip = Mock(wraps=torch.nn.utils.clip_grads_with_norm_)
+    monkeypatch.setattr(torch.nn.utils, "clip_grads_with_norm_", clip)
     trainer.fit(task, train_dataloaders=loader)
     assert trainer.global_step == 2
     assert (neuron.updates.visits, neuron.updates.local_steps) == (4, 4)
