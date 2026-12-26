@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from torch import Tensor, nn
 
 from emperor.neuron._cluster.birth import NeuronBirth
-from emperor.neuron._cluster.checkpoint_plan import CheckpointPlanner
+from emperor.neuron._cluster.checkpoint_plan import CheckpointPlan, CheckpointPlanner
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -62,25 +62,50 @@ class ClusterCheckpointDelegate:
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
+        self.__load_errors = []
+        plan = self.__planner.prepare(state_dict, prefix)
+        if plan is not None:
+            self.__reconcile_topology(plan, state_dict, prefix)
+            for name, countdown in plan.countdowns.items():
+                state_dict[f"{prefix}cluster.{name}.warmup_remaining_steps"] = countdown
         self.__prior_diagnostics = (
             len(missing_keys),
             len(unexpected_keys),
             len(error_msgs),
         )
         self.__load_errors = error_msgs
-        plan = self.__planner.prepare(state_dict, prefix)
-        if plan is None:
+
+    def __reconcile_topology(
+        self, plan: CheckpointPlan, state_dict: Mapping[str, Tensor], prefix: str
+    ) -> None:
+        grid = self.__owner.cluster
+        if tuple(grid) != plan.names:
+            staged = self.__stage_neurons(plan.names)
+            self.__planner.validate_shapes(state_dict, prefix, staged)
+            self.__owner.checkpoint_removed_parameter_ids.update(
+                id(parameter)
+                for name, neuron in grid.items()
+                if name not in staged
+                for parameter in neuron.parameters()
+            )
+            grid.clear()
+            for name, neuron in staged.items():
+                grid[name] = neuron
+        elif any(
+            (name in plan.parents) != hasattr(neuron, "growth_parent_coordinate")
+            or (name in plan.countdowns) != hasattr(neuron, "warmup_remaining_steps")
+            for name, neuron in grid.items()
+        ):
+            self.__planner.validate_shapes(state_dict, prefix, dict(grid.items()))
+        else:
             return
-        self.__reconcile_neurons(plan.names)
-        for name, neuron in self.__owner.cluster.items():
+
+        for name, neuron in grid.items():
             parent = name in plan.parents
             self.__align_buffer(neuron, "growth_parent_coordinate", parent, (3,))
-            countdown = plan.countdowns.get(name)
             self.__align_buffer(
-                neuron, "warmup_remaining_steps", countdown is not None, ()
+                neuron, "warmup_remaining_steps", name in plan.countdowns, ()
             )
-            if countdown is not None:
-                state_dict[f"{prefix}cluster.{name}.warmup_remaining_steps"] = countdown
 
     @staticmethod
     def __align_buffer(
@@ -91,14 +116,9 @@ class ClusterCheckpointDelegate:
         elif not present and hasattr(neuron, key):
             delattr(neuron, key)
 
-    def __reconcile_neurons(self, incoming_neuron_names: tuple[str, ...]) -> None:
-        incoming_neuron_name_set = set(incoming_neuron_names)
-        removed_ids = set(
-            id(parameter)
-            for neuron_name, neuron in self.__owner.cluster.items()
-            if neuron_name not in incoming_neuron_name_set
-            for parameter in neuron.parameters()
-        )
+    def __stage_neurons(
+        self, incoming_neuron_names: tuple[str, ...]
+    ) -> dict[str, Neuron]:
         missing_neuron_names = tuple(
             neuron_name
             for neuron_name in incoming_neuron_names
@@ -113,16 +133,11 @@ class ClusterCheckpointDelegate:
                     )
                     for neuron_name in missing_neuron_names
                 }
-        checkpoint_ordered_neurons = [
-            (
-                neuron_name,
+        return {
+            neuron_name: (
                 self.__owner.cluster[neuron_name]
                 if neuron_name in self.__owner.cluster
-                else reconstructed_neurons[neuron_name],
+                else reconstructed_neurons[neuron_name]
             )
             for neuron_name in incoming_neuron_names
-        ]
-        self.__owner.checkpoint_removed_parameter_ids.update(removed_ids)
-        self.__owner.cluster.clear()
-        for neuron_name, neuron in checkpoint_ordered_neurons:
-            self.__owner.cluster[neuron_name] = neuron
+        }

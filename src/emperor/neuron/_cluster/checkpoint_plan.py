@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from itertools import chain
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from emperor.neuron._cluster.routing.state import IndexRows
 from emperor.neuron._options import NeuronHaltingOwnerOptions
@@ -13,6 +14,13 @@ from emperor.neuron._options import NeuronHaltingOwnerOptions
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
+
+    class _LoadRegistrations(TypedDict):
+        _parameters: Mapping[str, Tensor | None]
+        _buffers: Mapping[str, Tensor | None]
+        _non_persistent_buffers_set: set[str]
+        _modules: Mapping[str, nn.Module | None]
+        _load_state_dict_pre_hooks: Mapping[int, object]
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,73 @@ class CheckpointPlanner:
             ):
                 raise RuntimeError(f"Missing warmup countdown for {name}.")
         return CheckpointPlan(names, frozenset(parents), countdowns)
+
+    def validate_shapes(
+        self,
+        state: Mapping[str, object],
+        prefix: str,
+        neurons: Mapping[str, nn.Module],
+    ) -> None:
+        # Inspect registrations directly. Calling state_dict() would invoke
+        # save hooks, including those of an unfinished per-visit optimizer.
+        loader = "_load_from_state_dict"
+        default_loader = getattr(nn.Module, loader)
+        grid = self.__owner.cluster
+        pending: list[tuple[nn.Module, str]] = [(self.__owner, prefix)]
+        while pending:
+            module, path = pending.pop()
+            registered = cast("_LoadRegistrations", vars(module))
+            # A key-only migration leaves values at registered paths intact.
+            # Any additional pre-hook may reshape its own state or a descendant's.
+            hooks = registered["_load_state_dict_pre_hooks"]
+            if len(hooks) > (1 if module is self.__owner else 0):
+                migration_id = getattr(module, "checkpoint_key_migration_id", None)
+                if len(hooks) != 1 or migration_id not in hooks:
+                    continue
+            if (
+                loader in registered
+                or getattr(type(module), loader) is not default_loader
+            ):
+                continue
+            if registered["_parameters"] or registered["_buffers"]:
+                self.__validate_registered_tensors(registered, state, path)
+            children = neurons if module is grid else registered["_modules"]
+            pending.extend(
+                (child, path + name + ".")
+                for name, child in children.items()
+                if child is not None
+            )
+
+    @staticmethod
+    def __validate_registered_tensors(
+        registered: _LoadRegistrations, state: Mapping[str, object], path: str
+    ) -> None:
+        for name, expected in chain(
+            registered["_parameters"].items(), registered["_buffers"].items()
+        ):
+            if expected is None or name in registered["_non_persistent_buffers_set"]:
+                continue
+            key = path + name
+            if key not in state or nn.parameter.is_lazy(expected):
+                continue
+            incoming = state[key]
+            if not isinstance(incoming, Tensor):
+                # PyTorch accepts tensor-like objects using __torch_function__.
+                if hasattr(incoming, "__torch_function__"):
+                    continue
+                raise RuntimeError(
+                    f'While copying the parameter named "{key}", expected torch.Tensor '
+                    f"or Tensor-like object from checkpoint but received {type(incoming)}"
+                )
+            # PyTorch accepts legacy one-element vectors for scalars.
+            if expected.ndim == 0 and incoming.shape == (1,):
+                continue
+            if incoming.shape != expected.shape:
+                raise RuntimeError(
+                    f"size mismatch for {key}: copying a param with shape "
+                    f"{incoming.shape} from checkpoint, the shape in current model "
+                    f"is {expected.shape}."
+                )
 
     @staticmethod
     def __counter(
@@ -169,7 +244,7 @@ class CheckpointPlanner:
             getattr(self.__owner, "halting_owner", None)
             is NeuronHaltingOwnerOptions.WINNING_NEURON
         )
-        expected = set(incoming_neuron_names) if winner_owned else set()
+        expected: set[str] = set(incoming_neuron_names) if winner_owned else set()
         if route_predictors != expected:
             raise RuntimeError("Checkpoint does not match the cluster halting owner.")
         return tuple(incoming_neuron_names)
