@@ -1,5 +1,7 @@
+import copy
 import math
 import os
+import pickle
 import tempfile
 import unittest
 from dataclasses import dataclass, replace
@@ -9,6 +11,7 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from emperor.attention._base import MultiHeadAttentionAbstract
 from emperor.config import ConfigBase, optional_field
 from emperor.halting import (
     HaltingHiddenStateModeOptions,
@@ -760,13 +763,116 @@ class TestNeuronConfigs(NeuronTestCase):
         self.assertEqual(config.beam_width, 1)
 
 
+@dataclass
+class SharedEncoderConfig(ConfigBase):
+    encoders: dict[str, LayerStackConfig]
+    batch_size: int
+
+    def build(self, overrides=None):
+        return self.encoders["active"].build(overrides)
+
+    def _registry_owner(self) -> type:
+        raise AssertionError("This custom Nucleus builds its own encoder.")
 
 
+class ForwardingAttention(nn.Module):
+    def __init__(self, child):
+        super().__init__()
+        self.child = child
+
+    def __getattr__(self, name):
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            if name.startswith("_"):
+                raise
+            return getattr(super().__getattr__("child"), name)
+
+    def forward(self, *args, **kwargs):
+        return self.child(*args, **kwargs)
 
 
+class EncoderFactory(ConfigBase):
+    def build(self, overrides=None):
+        model = encoder_stack(embedding_dim=4, num_layers=1).build(overrides)
+        for path, child in model.named_modules():
+            if isinstance(child, MultiHeadAttentionAbstract):
+                model.set_submodule(path, ForwardingAttention(child))
+                break
+        return model
 
 
 class TestSequenceNeuronCluster(NeuronTestCase):
+    @staticmethod
+    def attention_limits(module):
+        return [
+            layer.batch_size
+            for layer in module.modules()
+            if isinstance(layer, MultiHeadAttentionAbstract)
+        ]
+
+    def test_dynamic_encoder_factory_and_nested_growth_reserve_live_beam_rows(self):
+        inner = NeuronClusterConfig(
+            x_axis_total_neurons=3,
+            initial_x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=1,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            beam_width=2,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=EncoderFactory()
+            ),
+        )
+        outer = replace(
+            inner,
+            x_axis_total_neurons=2,
+            growth_threshold=None,
+            neuron_config=self.full_sampler_neuron_config(model_config=inner),
+        )
+        cluster = outer.build()
+        hidden = torch.randn(4, 3, 4, requires_grad=True)
+        result = cluster(TransformerEncoderLayerState(hidden))
+        (result.hidden.square().mean() + result.loss).backward()
+        self.assertTrue(torch.isfinite(hidden.grad).all())
+        self.assertEqual(self.attention_limits(cluster), [16] * 6)
+        restored = outer.build()
+        restored.load_state_dict(cluster.state_dict(), strict=True)
+        self.assertEqual(self.attention_limits(restored), [16] * 6)
+        self.assertEqual(self.attention_limits(copy.deepcopy(restored)), [16] * 6)
+
+    def test_legacy_beam_pickle_reserves_attention_once_and_for_later_growth(self):
+        config = NeuronClusterConfig(
+            x_axis_total_neurons=3,
+            initial_x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=1,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            beam_width=2,
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=EncoderFactory()
+            ),
+        )
+        # Older whole-model saves predate both the capacity hook and its multiplier.
+        with patch.object(
+            MultiHeadAttentionAbstract,
+            "expand_attention_batch_capacity",
+            None,
+            create=True,
+        ):
+            cluster = config.build()
+        vars(cluster).pop("_NeuronCluster__inherited_batch_multiplier", None)
+        self.assertEqual(self.attention_limits(cluster), [4, 4])
+        restored = pickle.loads(pickle.dumps(cluster))
+        self.assertEqual(self.attention_limits(restored), [8, 8])
+        restored(TransformerEncoderLayerState(torch.randn(4, 3, self.input_dim)))
+        self.assertEqual(self.attention_limits(restored), [8, 8, 8])
+        again = pickle.loads(pickle.dumps(restored))
+        self.assertEqual(self.attention_limits(again), [8, 8, 8])
+
     def test_learned_beams_preserve_padded_positions_with_soft_halting(self):
         cluster = NeuronClusterConfig(
             x_axis_total_neurons=2,
@@ -802,6 +908,50 @@ class TestSequenceNeuronCluster(NeuronTestCase):
         self.assertTrue(torch.isfinite(hidden.grad).all())
         with self.assertRaisesRegex(NotImplementedError, "beam_width"):
             cluster(state, return_trace=True)
+
+    def test_beam_capacity_is_local_to_each_initial_grown_and_restored_nucleus(self):
+        encoder = encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+        shared = SharedEncoderConfig(
+            {"active": encoder, "other": encoder}, batch_size=7
+        )
+        config = NeuronClusterConfig(
+            x_axis_total_neurons=3,
+            initial_x_axis_total_neurons=2,
+            y_axis_total_neurons=1,
+            z_axis_total_neurons=1,
+            max_steps=1,
+            growth_threshold=1,
+            sequence_routing_mode=NeuronSequenceRoutingOptions.LEARNED,
+            neuron_config=self.full_sampler_neuron_config(model_config=shared),
+        )
+        overrides = NeuronClusterConfig(beam_width=2)
+        cluster = config.build(overrides)
+        state = TransformerEncoderLayerState(torch.randn(4, 3, self.input_dim))
+        cluster(state)
+        restored = config.build(overrides)
+        restored.load_state_dict(cluster.state_dict(), strict=True)
+
+        for model in (cluster, restored):
+            self.assertEqual(len(model.cluster), 3)
+            template = model.neuron_config.nucleus_config.model_config.encoders[
+                "active"
+            ]
+            self.assertEqual(
+                template.layer_config.layer_model_config.attention_config.batch_size, 4
+            )
+            for site in model.cluster.values():
+                child = site.nucleus.model_config
+                self.assertEqual(child.batch_size, 7)
+                self.assertIs(child.encoders["active"], child.encoders["other"])
+                block = child.encoders["active"].layer_config.layer_model_config
+                self.assertEqual(block.attention_config.batch_size, 4)
+                self.assertEqual(self.attention_limits(site.nucleus), [8])
+        self.assertEqual(
+            encoder.layer_config.layer_model_config.attention_config.batch_size, 4
+        )
+        torch.testing.assert_close(
+            cluster.eval()(state).hidden, restored.eval()(state).hidden
+        )
 
     def test_sequential_decoder_visits_preserve_causal_prefix(self):
         cluster = (
