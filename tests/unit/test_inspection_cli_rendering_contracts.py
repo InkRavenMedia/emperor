@@ -12,6 +12,33 @@ from models.inspection_cli import _parse_args, _render_json_inspection, run_insp
 
 
 class InspectionCliRenderingContracts(unittest.TestCase):
+    def test_hrm_ownership_and_depth_are_visible_in_text(self) -> None:
+        from models.inspection_cli import _details_suffix
+
+        text = _details_suffix(
+            {
+                "recurrent": {
+                    "maxSteps": 30,
+                    "lowCycles": 2,
+                    "trackedSteps": 6,
+                    "iterationSchedule": {
+                        "activeIterations": 2,
+                        "maximumIterations": 10,
+                    },
+                    "roles": {
+                        "high": {"module": "LayerStack", "parameterCount": 67},
+                        "low": {"module": "Layer", "parameterCount": 20},
+                    },
+                    "sharedParameterCount": 0,
+                },
+            }
+        )
+        self.assertIn("H=LayerStack(67)", text)
+        self.assertIn("L=Layer(20)", text)
+        self.assertIn("cycles=2/10x2", text)
+        self.assertIn("tracked=6", text)
+        self.assertIn("shared=0", text)
+
     def test_shape_trace_help_identifies_trusted_local_execution(self) -> None:
         stdout = StringIO()
 

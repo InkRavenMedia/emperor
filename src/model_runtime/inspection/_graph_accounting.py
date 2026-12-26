@@ -34,6 +34,8 @@ class GraphParameterAccounting:
     children_by_module_id: dict[int, tuple[tuple[str, GraphModule], ...]]
     direct_parameters_by_module_id: dict[int, dict[str, Any]]
     statistics_by_module_id: dict[int, tuple[int, int]]
+    summarized: frozenset[int]
+    shared_role_parameters: dict[int, int]
 
 
 class _ModuleInventory:
@@ -42,6 +44,9 @@ class _ModuleInventory:
         self.children_by_module_id: dict[int, tuple[tuple[str, GraphModule], ...]] = {}
         self.reference_counts: dict[int, int] = {id(root): 1}
         self._relationship_count = 0
+        self._summary_candidates: set[int] = set()
+        self._active: set[int] = set()
+        self.summarized: frozenset[int] = frozenset()
 
     @classmethod
     def collect(
@@ -51,10 +56,21 @@ class _ModuleInventory:
     ) -> _ModuleInventory:
         inventory = cls(root, limits)
         inventory._collect_module(root, depth=1)
+        if len(
+            inventory.children_by_module_id
+        ) > limits.maximum_graph_modules or inventory._relationship_count > min(
+            limits.maximum_graph_edges, limits.maximum_graph_relationships
+        ):
+            inventory.summarized = frozenset(inventory._summary_candidates)
         return inventory
 
     def _reserve_relationship(self) -> None:
         self._relationship_count += 1
+        if (
+            self._summary_candidates
+            and self._relationship_count <= self._limits.maximum_summary_visits
+        ):
+            return
         if self._relationship_count > self._limits.maximum_graph_edges:
             raise InspectionError(
                 "Inspection graph edge limit of "
@@ -75,8 +91,14 @@ class _ModuleInventory:
             )
         return value
 
-    def _collect_module(self, module: GraphModule, depth: int) -> None:
+    def _collect_module(
+        self, module: GraphModule, depth: int, inside_grid: bool = False
+    ) -> None:
         module_id = id(module)
+        if module_id in self._active:
+            raise InspectionError(
+                "Inspection graph contains a registered module cycle."
+            )
         if module_id in self.children_by_module_id:
             return
         if depth > self._limits.maximum_graph_depth:
@@ -84,13 +106,18 @@ class _ModuleInventory:
                 "Inspection graph depth limit of "
                 f"{self._limits.maximum_graph_depth} exceeded."
             )
-        if len(self.children_by_module_id) >= self._limits.maximum_graph_modules:
+        if len(self.children_by_module_id) >= self._limits.maximum_graph_modules and (
+            not self._summary_candidates
+            or len(self.children_by_module_id) >= self._limits.maximum_summary_visits
+        ):
             raise InspectionError(
                 "Inspection graph module limit of "
                 f"{self._limits.maximum_graph_modules} exceeded."
             )
 
         self.children_by_module_id[module_id] = ()
+        self._active.add(module_id)
+        inside_grid = inside_grid or type(module).__name__ == "NeuronGrid"
         children: list[tuple[str, GraphModule]] = []
         for raw_child_name, child in module.named_children():
             self._reserve_relationship()
@@ -98,8 +125,14 @@ class _ModuleInventory:
             children.append((child_name, child))
             child_id = id(child)
             self.reference_counts[child_id] = self.reference_counts.get(child_id, 0) + 1
-            self._collect_module(child, depth + 1)
+            if inside_grid and (
+                child_name in {"high_model", "low_model", "block_model"}
+                or type(child).__name__ in {"LayerStack", "MirroredLayerStack"}
+            ):
+                self._summary_candidates.add(child_id)
+            self._collect_module(child, depth + 1, inside_grid)
         self.children_by_module_id[module_id] = tuple(children)
+        self._active.remove(module_id)
 
 
 class _ParameterAccumulator:
@@ -116,13 +149,19 @@ class _ParameterAccumulator:
         self._active_module_ids: set[int] = set()
         self._parameter_registration_count = 0
         self._parameter_membership_count = 0
+        self._shared_role_parameters: dict[int, int] = {}
 
     def build(self, root: GraphModule) -> GraphParameterAccounting:
         self._inspect_subtree(root)
+        # Collapse after counting so shared parameters are still counted once.
+        for module_id in self._inventory.summarized:
+            self._inventory.children_by_module_id[module_id] = ()
         return GraphParameterAccounting(
             children_by_module_id=self._inventory.children_by_module_id,
             direct_parameters_by_module_id=self._direct_parameters_by_module_id,
             statistics_by_module_id=self._statistics_by_module_id,
+            summarized=self._inventory.summarized,
+            shared_role_parameters=self._shared_role_parameters,
         )
 
     def _reserve_registration(self) -> None:
@@ -225,8 +264,19 @@ class _ParameterAccumulator:
 
         self._active_module_ids.add(module_id)
         aggregate = self._direct_subtree(module)
-        for _child_name, child in self._inventory.children_by_module_id[module_id]:
-            aggregate = self._merge_child(aggregate, self._inspect_subtree(child))
+        first_role: dict[int, tuple[int, int]] | None = None
+        for name, child in self._inventory.children_by_module_id[module_id]:
+            subtree = self._inspect_subtree(child)
+            if name in {"high_model", "low_model"}:
+                # The accumulator may reuse a child's storage on merge.
+                if first_role is None:
+                    first_role = self._copied_memberships(subtree.parameters)
+                else:
+                    self._shared_role_parameters[module_id] = sum(
+                        first_role[key][0]
+                        for key in first_role.keys() & subtree.parameters.keys()
+                    )
+            aggregate = self._merge_child(aggregate, subtree)
 
         aggregate.consumable = self._inventory.reference_counts[module_id] == 1
         self._subtrees_by_module_id[module_id] = aggregate

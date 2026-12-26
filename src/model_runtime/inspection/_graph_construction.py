@@ -182,7 +182,19 @@ class _GraphBuilder:
         self,
         module: GraphModule,
     ) -> tuple[tuple[str, GraphModule], ...]:
-        return self._construction.children_by_module_id[id(module)]
+        children = self._construction.children_by_module_id[id(module)]
+        self._construction.capture.increment(
+            "graph_modules",
+            label="graph module",
+            maximum=self._construction.limits.maximum_graph_modules,
+        )
+        self._construction.capture.increment(
+            "graph_relationships",
+            label="graph relationship",
+            maximum=self._construction.limits.maximum_graph_relationships,
+            amount=len(children),
+        )
+        return children
 
     def _reject_excessive_depth(self, depth: int) -> None:
         if depth > self._construction.limits.maximum_graph_depth:
