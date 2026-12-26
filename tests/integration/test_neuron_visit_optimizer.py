@@ -1,3 +1,4 @@
+import math
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -274,6 +275,47 @@ def test_memory_first_visit_is_unsupervised_and_skips_decay(monkeypatch):
         torch.testing.assert_close(list(neuron.parameters()), initial, rtol=0, atol=0)
 
 
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW"])
+def test_loaded_visit_moments_are_owned_before_first_bind(monkeypatch, algorithm):
+    from emperor.neuron import LocalLearningBatch
+
+    _, neuron = task_and_site(monkeypatch, local_learning_optimizer_option=algorithm)
+    parameter = next(neuron.nucleus.parameters())
+    with LocalLearningBatch.capture() as recording:
+        neuron.updates.visit(neuron, parameter.sum())
+    recording.supervise()
+    expected = deepcopy(neuron.updates.optimizer.state[parameter])
+    state = deepcopy(neuron.state_dict())
+    slots = {
+        key: key.rpartition(".")[2]
+        for key in state
+        if key.startswith("updates.") and key != "updates.counts"
+    }
+    assert set(slots.values()) == {"step", "exp_avg", "exp_avg_sq"}
+    for key in slots:
+        state[key].requires_grad_()
+    neuron.load_state_dict(state, strict=True)
+    with torch.no_grad():
+        for key in slots:
+            state[key].fill_(77)
+
+    pending = neuron.state_dict()
+    for key, slot in slots.items():
+        torch.testing.assert_close(pending[key], expected[slot], rtol=0, atol=0)
+        assert not pending[key].requires_grad
+
+    neuron.double()
+    with LocalLearningBatch.capture() as recording:
+        neuron.updates.visit(neuron, None)
+    recording.supervise()
+    bound = neuron.updates.optimizer.state[parameter]
+    for slot, moment in expected.items():
+        target = moment if slot == "step" else moment.double()
+        torch.testing.assert_close(bound[slot], target, rtol=0, atol=0)
+        assert not bound[slot].requires_grad
+
+
 def _private_cluster(algorithm, sites=1, *, warmup_steps=4, **options):
     config = _local_tensor_config(initial_x_axis_total_neurons=sites)
     config.learning_config = replace(
@@ -508,6 +550,162 @@ def test_overlapping_capture_rejection_keeps_the_original_supervision_pending():
     LocalLearningBatch.require_closed(cluster)
 
 
+def _check_rejected_update_fields(site, checkpoint, changes):
+    reason = (
+        "update counters" if "updates.counts" in changes else "optimizer checkpoint"
+    )
+    with pytest.raises(RuntimeError, match=reason):
+        site.load_state_dict({**checkpoint, **changes}, strict=True)
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        site.state_dict()
+    site.load_state_dict(checkpoint, strict=True)
+    torch.testing.assert_close(site.state_dict(), checkpoint, rtol=0, atol=0)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW"])
+@pytest.mark.parametrize(
+    ("slot", "corruption"),
+    [
+        ("exp_avg", float("nan")),
+        ("exp_avg", float("inf")),
+        ("exp_avg_sq", -1.0),
+        ("exp_avg_sq", float("nan")),
+        ("exp_avg_sq", float("inf")),
+        ("exp_avg", "sparse"),
+        ("exp_avg_sq", "sparse"),
+    ],
+)
+def test_private_checkpoint_rejects_unusable_adam_slots(algorithm, slot, corruption):
+    site = _private_site(algorithm)
+    weight = site.nucleus.model.weight
+    _visit(site, -weight.sum())
+    checkpoint = deepcopy(site.state_dict())
+    key = f"updates.nucleus.model.weight.{slot}"
+    value = checkpoint[key]
+    invalid = (
+        value.to_sparse()
+        if corruption == "sparse"
+        else torch.full_like(value, corruption)
+    )
+    _check_rejected_update_fields(site, checkpoint, {key: invalid})
+    _visit(site, weight.sum())
+    assert weight.isfinite().all()
+    assert site.updates.optimizer.state[weight]["step"] == 2
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("field", ["counts", "step"])
+@pytest.mark.parametrize("layout", ["sparse", "meta"])
+def test_private_checkpoint_rejects_unreadable_metadata(field, layout):
+    site = _private_site("ADAM")
+    _visit(site, site.nucleus.model.weight.sum())
+    checkpoint = deepcopy(site.state_dict())
+    key = "updates.nucleus.model.weight.step" if field == "step" else f"updates.{field}"
+    value = checkpoint[key]
+    invalid = value.to_sparse() if layout == "sparse" else value.to("meta")
+    _check_rejected_update_fields(site, checkpoint, {key: invalid})
+
+
+@pytest.mark.training
+def test_private_checkpoint_checks_update_shape_dtype_and_bounds():
+    site = _private_site("ADAM")
+    _visit(site, site.nucleus.model.weight.sum())
+    checkpoint = deepcopy(site.state_dict())
+    counts = "updates.counts"
+    step = "updates.nucleus.model.weight.step"
+    mean = "updates.nucleus.model.weight.exp_avg"
+    variance = "updates.nucleus.model.weight.exp_avg_sq"
+    for key, invalid in (
+        (counts, checkpoint[counts].float()),
+        (counts, checkpoint[counts].view(1, 4)),
+        (step, torch.tensor(1)),
+        (step, torch.tensor([1.0])),
+        (step, torch.tensor(2.0)),
+        (step, torch.tensor(float("nan"))),
+        (mean, checkpoint[mean].long()),
+        (variance, checkpoint[variance].double()),
+        (variance, checkpoint[variance].flatten()),
+    ):
+        _check_rejected_update_fields(site, checkpoint, {key: invalid})
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("kind", ["uninitialized", "unsupported"])
+def test_private_checkpoint_rejects_unusable_moment_storage(kind):
+    site = _private_site("ADAM")
+    _visit(site, site.nucleus.model.weight.sum())
+    checkpoint = deepcopy(site.state_dict())
+    mean = "updates.nucleus.model.weight.exp_avg"
+    variance = "updates.nucleus.model.weight.exp_avg_sq"
+    if kind == "uninitialized":
+        changes = {mean: torch.nn.UninitializedParameter()}
+    else:
+        dtype = getattr(torch, "float8_e4m3fn", torch.int8)
+        changes = {key: checkpoint[key].to(dtype) for key in (mean, variance)}
+    _check_rejected_update_fields(site, checkpoint, changes)
+
+
+@pytest.mark.training
+def test_private_checkpoint_preserves_empty_and_strided_adam_moments():
+    site = _private_site("ADAM")
+    site.nucleus.empty = torch.nn.Parameter(torch.empty(0, 4))
+    weight = site.nucleus.model.weight
+    _visit(site, weight.sum() + site.nucleus.empty.sum())
+    checkpoint = deepcopy(site.state_dict())
+    assert checkpoint["updates.nucleus.empty.exp_avg"].shape == (0, 4)
+    for slot in ("exp_avg", "exp_avg_sq"):
+        key = f"updates.nucleus.model.weight.{slot}"
+        padded = torch.full((4, 8), torch.nan)
+        padded[:, 1::2] = checkpoint[key]
+        checkpoint[key] = padded[:, 1::2]
+    site.load_state_dict(checkpoint, strict=True)
+    torch.testing.assert_close(site.state_dict(), checkpoint, rtol=0, atol=0)
+    _visit(site, weight.sum() + site.nucleus.empty.sum())
+    state = site.updates.optimizer.state
+    assert state[weight]["step"] == state[site.nucleus.empty]["step"] == 2
+    assert weight.isfinite().all()
+
+
+@pytest.mark.training
+def test_negative_variance_rejected_before_it_can_round_to_zero():
+    source = _private_site("ADAM").double()
+    _visit(source, source.nucleus.model.weight.sum())
+    checkpoint = deepcopy(source.state_dict())
+    variance = checkpoint["updates.nucleus.model.weight.exp_avg_sq"]
+    variance[0, 0] = -math.ulp(0.0)
+    assert variance[0, 0] < 0 and variance.float()[0, 0] == 0
+    target = _private_site("ADAM")
+    with pytest.raises(RuntimeError, match="optimizer checkpoint"):
+        target.load_state_dict(checkpoint, strict=True)
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        target.state_dict()
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("slot", ["exp_avg", "exp_avg_sq"])
+def test_private_moment_range_is_checked_at_bind_in_the_final_dtype(slot):
+    site = _private_site("ADAMW").double()
+    _visit(site, site.nucleus.model.weight.sum())
+    checkpoint = deepcopy(site.state_dict())
+    key = f"updates.nucleus.model.weight.{slot}"
+    checkpoint[key][0, 0] = 2 * torch.finfo(torch.float32).max
+
+    site.load_state_dict(checkpoint, strict=True)
+    site.float()
+    with pytest.raises(RuntimeError, match="optimizer checkpoint"):
+        _visit(site, None)
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        site.state_dict()
+
+    # Loading before conversion to FP64 must preserve the original finite slot.
+    site.load_state_dict(checkpoint, strict=True)
+    site.double()
+    _visit(site, None)
+    bound = site.updates.optimizer.state[site.nucleus.model.weight]
+    torch.testing.assert_close(bound[slot], checkpoint[key], rtol=0, atol=0)
+
+
 @pytest.mark.training
 def test_incompatible_state_rejected_and_all_moments_follow_dtype(monkeypatch):
     from emperor.neuron import LocalLearningBatch
@@ -524,6 +722,8 @@ def test_incompatible_state_rejected_and_all_moments_follow_dtype(monkeypatch):
     key = next(name for name in state if ".updates." in name and name.endswith(".step"))
     with pytest.raises(RuntimeError, match="optimizer checkpoint"):
         task.load_state_dict({**state, key: torch.tensor(0.5)}, strict=True)
+    with pytest.raises(RuntimeError, match="Partial Neuron update"):
+        neuron.state_dict()
     task.load_state_dict(state, strict=True)
     with LocalLearningBatch.capture() as recording:
         neuron.updates.visit(neuron, parameter.square().sum())
