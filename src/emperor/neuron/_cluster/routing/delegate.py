@@ -582,6 +582,12 @@ class ClusterRoutingDelegate:
     ) -> None:
         if route_state.trace is None:
             return
+        # A weighted halt counts the visit that produced it. Later steps only
+        # carry that row's state while the remaining rows keep routing.
+        active = self.__state.detach_trace_tensor(next_state.active_mask)
+        previously_halted = self.__state.get_halt_mask(route_state.halting_state)
+        if previously_halted is not None:
+            active.masked_fill_(previously_halted, False)
         route_state.trace.steps.append(
             NeuronClusterTraceStep(
                 probabilities=self.__state.detach_trace_tensor(probabilities),
@@ -600,6 +606,6 @@ class ClusterRoutingDelegate:
                         route_state.hidden.device,
                     )
                 ),
-                active_mask=self.__state.detach_trace_tensor(next_state.active_mask),
+                active_mask=active,
             )
         )
