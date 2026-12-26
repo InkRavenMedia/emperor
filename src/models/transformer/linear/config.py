@@ -68,6 +68,7 @@ from models import (
     _attention_source_memory,
     _component_defaults,
     _recurrent_compression,
+    _recurrent_roles,
     _recurrent_variants,
 )
 from models._cluster_config import declare_cluster_defaults
@@ -1061,5 +1062,6 @@ _component_defaults.declare_component_defaults(globals())
 
 _recurrent_compression.declare_compression_options(globals())
 _recurrent_variants.RecurrentHaltingModelOptions.declare(globals())
+_recurrent_roles.declare_role_options(globals(), translation=True)
 
 declare_cluster_defaults(globals())

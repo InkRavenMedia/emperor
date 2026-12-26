@@ -238,6 +238,8 @@ def _controlled_stack(
             ),
             answer_update_count=options.recurrent_answer_update_count,
             high_cycles=options.recurrent_high_cycles,
+            high_block_config=options.recurrent_high_block_config,
+            low_block_config=options.recurrent_low_block_config,
             low_cycles=options.recurrent_low_cycles,
             initialization_standard_deviation=(
                 options.recurrent_initialization_standard_deviation

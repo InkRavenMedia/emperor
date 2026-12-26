@@ -164,22 +164,37 @@ class InspectorSchemaTests(unittest.TestCase):
             "--residual-stack-hidden-dim",
         )
 
-    def test_config_schema_does_not_invent_recurrent_applicability(self) -> None:
+    def test_config_schema_projects_declared_recurrent_applicability(self) -> None:
         fields = _fields_by_key(self.config_schema("transformer/linear"))
 
         self.assertEqual(
             fields["recurrent_max_steps"]["applicableWhen"],
-            [],
+            [
+                {"key": "RECURRENT_FLAG", "values": [True]},
+                {
+                    "key": "RECURRENT_COMPOSITION_OPTION",
+                    "values": ["RecurrentLayerConfig"],
+                },
+            ],
         )
         self.assertEqual(
             fields["attn_recurrent_initialization_standard_deviation"][
                 "applicableWhen"
             ],
-            [],
+            [
+                {"key": "ATTN_RECURRENT_FLAG", "values": [True]},
+                {
+                    "key": "ATTN_RECURRENT_COMPOSITION_OPTION",
+                    "values": [
+                        "HierarchicalReasoningModelRecurrentConfig",
+                        "TinyRecursiveModelRecurrentConfig",
+                    ],
+                },
+            ],
         )
         self.assertEqual(
             fields["ff_recurrent_no_gradient_transition_count"]["applicableWhen"],
-            [],
+            [{"key": "FF_RECURRENT_FLAG", "values": [True]}],
         )
         self.assertEqual(
             _fields_by_key(self.config_schema("linears/linear"))["hidden_dim"][

@@ -92,6 +92,11 @@ class BertLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOptions]
             boundary_config=boundary_config,
             encoder_config=encoder_config,
             encoder_output_normalization=encoder_output_normalization,
+            encoder_layer_norm_position=(
+                self.encoder_options.layer_norm_position
+                if self.encoder_options is not None
+                else config.LAYER_NORM_POSITION
+            ),
         )
         return sequence_model_config(self, experiment_config)
 

@@ -122,6 +122,33 @@ class RuntimeDefaultsSpec:
     def configuration_applicability(self) -> object:
         return getattr(self._config_module, "CONFIG_FIELD_APPLICABILITY", {})
 
+    def validate_run_conditions(
+        self, preset: str, canonical: Mapping[str, Any]
+    ) -> None:
+        """Check opt-in conditions after combining fixed and searched values."""
+        required: set[str] = getattr(
+            self._config_module, "_REQUIRE_FIELD_APPLICABILITY", set()
+        )
+        supplied = required.intersection(canonical)
+        if not supplied:
+            return
+        conditions = cast(
+            Mapping[str, Mapping[str, tuple[Any, ...]]],
+            self.configuration_applicability(),
+        )
+        locks = self.preset_locks(preset)
+        for field in sorted(supplied):
+            if self._parse_override_value(field, field, canonical[field]) is None:
+                continue
+            for key, choices in conditions[field].items():
+                lock = locks.get(self.model_parameter(key))
+                value = lock.value if lock else self.current_value(key)
+                if key in canonical:
+                    value = self._parse_override_value(key, key, canonical[key])
+                if value not in choices:
+                    allowed = " or ".join(str(self.serialize_value(v)) for v in choices)
+                    raise RuntimeDefaultsError(f"{field} requires {key}={allowed}.")
+
     def ordered_configuration_keys(self) -> tuple[str, ...]:
         visible_keys = [
             key for key in self.supported_keys if key not in self.skipped_schema_keys
@@ -386,7 +413,14 @@ class RuntimeDefaultsSpec:
                     "residual_query_",
                 )
             )
-            or normalized.endswith(("halting_option", "ponder_cost_weight"))
+            or normalized.endswith(
+                (
+                    "halting_option",
+                    "ponder_cost_weight",
+                    "recurrent_high_block_config",
+                    "recurrent_low_block_config",
+                )
+            )
         )
 
     def _resolved_overrides(

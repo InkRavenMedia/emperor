@@ -13,11 +13,29 @@ from emperor.halting import HaltingConfig
 from emperor.layers import (
     GateConfig,
     LayerConfig,
+    LayerNormPositionOptions,
     LayerStackConfig,
     RecurrentCompositionConfig,
 )
 from emperor.memory import DynamicMemoryConfig
+from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import FeedForwardConfig, SoftMoEStackBuilder
+from models._sequence_expansion import expansion_schedule
+
+
+def encoder_output_position(
+    encoder: ConfigBase | None, position: LayerNormPositionOptions | None
+) -> LayerNormPositionOptions:
+    if position is None and encoder is not None:
+        # Legacy, directly constructed text experiments lack boundary metadata.
+        if isinstance(encoder, NeuronClusterConfig):
+            encoder = encoder.neuron_config.nucleus_config.model_config
+        _, layers = expansion_schedule(encoder)
+        if layers:
+            position = layers[0].layer_norm_position
+    if position == LayerNormPositionOptions.BEFORE:
+        return LayerNormPositionOptions.BEFORE
+    return LayerNormPositionOptions.DISABLED
 
 
 class _Gating(Protocol):

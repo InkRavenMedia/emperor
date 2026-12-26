@@ -9,7 +9,6 @@ from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.experiments.bert_pretraining import BertPretrainingExperiment
 from emperor.layers import (
     ActivationOptions,
-    HierarchicalReasoningModelRecurrentConfig,
     LayerConfig,
     LayerNormalizationDelegate,
     LayerNormPositionOptions,
@@ -21,6 +20,7 @@ from emperor.layers import (
 from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import TransformerEncoderLayerState
 from models import _sequence_expansion
+from models._transformer_stack import encoder_output_position
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -63,6 +63,7 @@ class _ExperimentSettings(Protocol):
         LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig | None
     ]
     encoder_output_normalization: Final[NormalizationOptions]
+    encoder_layer_norm_position: Final[LayerNormPositionOptions | None]
 
 
 _Experiment = TypeVar("_Experiment", bound=_ExperimentSettings)
@@ -172,17 +173,10 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
         return encoder_model
 
     def _build_encoder_layer_norm(self) -> LayerNormalizationDelegate:
-        encoder_config = self.experiment_config.encoder_config
-        if isinstance(encoder_config, NeuronClusterConfig):
-            encoder_config = encoder_config.neuron_config.nucleus_config.model_config
-        if isinstance(encoder_config, HierarchicalReasoningModelRecurrentConfig):
-            stack_config = encoder_config.high_block_config
-        else:
-            stack_config = getattr(encoder_config, "block_config", encoder_config)
-        layer_config = stack_config.layer_config.layer_model_config
-        layer_norm_position = LayerNormPositionOptions.DISABLED
-        if layer_config.layer_norm_position == LayerNormPositionOptions.BEFORE:
-            layer_norm_position = LayerNormPositionOptions.BEFORE
+        layer_norm_position = encoder_output_position(
+            self.experiment_config.encoder_config,
+            self.experiment_config.encoder_layer_norm_position,
+        )
         normalization_config = LayerConfig(
             input_dim=self.cfg.hidden_dim,
             output_dim=self.cfg.hidden_dim,

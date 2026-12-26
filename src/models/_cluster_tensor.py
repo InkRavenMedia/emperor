@@ -8,7 +8,7 @@ from emperor.layers import LayerState
 from emperor.neuron import NeuronCluster, NeuronClusterConfig
 from emperor.nn import Module
 from emperor.parametric import ParametricLayerState
-from models._classifier_stages import build_stage
+from models._classifier_stages import build_stage, uses_soft_experts
 from models._cluster_config import ClusterOptions, build_cluster_config
 
 if TYPE_CHECKING:
@@ -42,14 +42,19 @@ class _TensorNucleus(Module):
             output_dim=config.output_dim,
         )
         self.state_type = ParametricLayerState if config.parametric else LayerState
+        self.single_token_sequence = uses_soft_experts(config.model_config)
 
     @property
     def recurrent_iteration_schedule(self) -> "RecurrentIterationSchedule | None":
         return getattr(self.body, "recurrent_iteration_schedule", None)
 
     def forward(self, tensor: Tensor) -> Tensor:
-        state = self.body(self.state_type(hidden=tensor))
-        return state.tensor_output(self)
+        # A tensor router groups image rows. Recover each image's singleton
+        # token axis here so Soft MoE never mixes unrelated rows as tokens.
+        hidden = tensor.unsqueeze(1) if self.single_token_sequence else tensor
+        state = self.body(self.state_type(hidden=hidden))
+        outputs = state.tensor_output(self)
+        return outputs.squeeze(1) if self.single_token_sequence else outputs
 
 
 @dataclass

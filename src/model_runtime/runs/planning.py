@@ -317,6 +317,9 @@ def _materialize_planned_runs(
                     ),
                 )
                 try:
+                    package.runtime_defaults_spec.validate_run_conditions(
+                        preset_name, run.overrides
+                    )
                     package.validate_run_dataset(
                         preset_name,
                         dataset,
@@ -372,6 +375,7 @@ def _submitted_parameters(
         parsed = runtime_defaults.parse_overrides(overrides)
         runtime_defaults.reject_locked_overrides(submitted.preset, parsed)
         serialized = runtime_defaults.serialize_overrides(overrides)
+        runtime_defaults.validate_run_conditions(submitted.preset, serialized)
     except (RuntimeDefaultsError, ValueError) as exc:
         raise _plan_error(exc) from exc
     return _ordered_parameters(

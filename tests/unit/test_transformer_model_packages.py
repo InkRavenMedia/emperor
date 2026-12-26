@@ -301,8 +301,10 @@ class TestTransformerModelPackages(unittest.TestCase):
             for suffix in (
                 "COMPOSITION_OPTION",
                 "ANSWER_UPDATE_COUNT",
+                "HIGH_BLOCK_CONFIG",
                 "HIGH_CYCLES",
                 "LATENT_UPDATES_PER_ANSWER_UPDATE",
+                "LOW_BLOCK_CONFIG",
                 "LOW_CYCLES",
                 "NO_GRADIENT_TRANSITION_COUNT",
                 "REINJECT_ORIGINAL_HIDDEN_FLAG",

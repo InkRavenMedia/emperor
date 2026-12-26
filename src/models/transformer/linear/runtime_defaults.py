@@ -13,6 +13,7 @@ from models._recurrent_compression import (
     bind_compression_options,
     compression_from_config,
 )
+from models._recurrent_roles import RecurrentRoleOptions, scoped_roles
 
 from . import config
 from ._validation import validate_runtime
@@ -144,6 +145,12 @@ def _recurrent_from_config(
             f"{prefix}_RECURRENT_ANSWER_UPDATE_COUNT",
         ),
         recurrent_high_cycles=getattr(config_module, f"{prefix}_RECURRENT_HIGH_CYCLES"),
+        recurrent_high_block_config=getattr(
+            config_module, f"{prefix}_RECURRENT_HIGH_BLOCK_CONFIG"
+        ),
+        recurrent_low_block_config=getattr(
+            config_module, f"{prefix}_RECURRENT_LOW_BLOCK_CONFIG"
+        ),
         recurrent_low_cycles=getattr(config_module, f"{prefix}_RECURRENT_LOW_CYCLES"),
         recurrent_initialization_standard_deviation=getattr(
             config_module,
@@ -377,6 +384,8 @@ def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
                 "recurrent_latent_updates_per_answer_update",
                 "recurrent_answer_update_count",
                 "recurrent_high_cycles",
+                "recurrent_high_block_config",
+                "recurrent_low_block_config",
                 "recurrent_low_cycles",
                 "recurrent_initialization_standard_deviation",
                 "recurrent_layer_norm_position",
@@ -550,6 +559,8 @@ def runtime_from_config() -> RuntimeOptions:
         ),
         recurrent_answer_update_count=config.RECURRENT_ANSWER_UPDATE_COUNT,
         recurrent_high_cycles=config.RECURRENT_HIGH_CYCLES,
+        recurrent_high_block_config=config.RECURRENT_HIGH_BLOCK_CONFIG,
+        recurrent_low_block_config=config.RECURRENT_LOW_BLOCK_CONFIG,
         recurrent_low_cycles=config.RECURRENT_LOW_CYCLES,
         recurrent_initialization_standard_deviation=(
             config.RECURRENT_INITIALIZATION_STANDARD_DEVIATION
@@ -598,9 +609,10 @@ def runtime_from_config() -> RuntimeOptions:
         ),
         residual_stack_bias_flag=config.RESIDUAL_STACK_BIAS_FLAG,
         positional_embedding_option=config.POSITIONAL_EMBEDDING_OPTION,
-        encoder_options=stack,
+        encoder_options=replace(stack, **scoped_roles(config, "encoder")),
         decoder_options=replace(
             stack,
+            **scoped_roles(config, "decoder"),
             num_layers=config.DECODER_NUM_LAYERS,
             layer_norm_position=config.DECODER_LAYER_NORM_POSITION,
             normalization=config.DECODER_NORMALIZATION,
@@ -687,7 +699,12 @@ def _resolve_scoped_stack(
     for field_name in _STACK_FIELDS:
         key = f"{prefix}{field_name}"
         if key in values:
-            updates[field_name] = values.pop(key)
+            value = values.pop(key)
+            if (
+                value is not None
+                or field_name not in RecurrentRoleOptions.__dataclass_fields__
+            ):
+                updates[field_name] = value
     return replace(
         current, **_sequence_expansion.scoped_sequence_expansion_updates(updates)
     )

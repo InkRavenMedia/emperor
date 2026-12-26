@@ -70,6 +70,8 @@ def configure_transformer_submodule(
             ),
             answer_update_count=recurrent.recurrent_answer_update_count,
             high_cycles=recurrent.recurrent_high_cycles,
+            high_block_config=recurrent.recurrent_high_block_config,
+            low_block_config=recurrent.recurrent_low_block_config,
             low_cycles=recurrent.recurrent_low_cycles,
             initialization_standard_deviation=(
                 recurrent.recurrent_initialization_standard_deviation
