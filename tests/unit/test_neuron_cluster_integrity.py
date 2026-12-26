@@ -3,9 +3,23 @@ from unittest.mock import patch
 
 import torch
 
-from emperor.layers import AttentionResidualConfig, RecurrentCompressionConfig
-from emperor.neuron import NeuronClusterConfig, NeuronSequenceRoutingOptions
+from emperor.halting import ContinuousStabilityConfig
+from emperor.layers import (
+    AttentionResidualConfig,
+    LastLayerBiasOptions,
+    LayerStack,
+    RecurrentCompressionConfig,
+)
+from emperor.neuron import (
+    NeuronClusterConfig,
+    NeuronSequenceRoutingOptions,
+    TerminalRoutingTreeConfig,
+    TerminalRoutingTreeDepthOptions,
+    WeightedReadinessVoteConfig,
+)
+from emperor.sampler import BranchRouterConfig, CentroidRouterConfig, RouterConfig
 from unit.test_neuron import NeuronTestCase
+from unit.test_neuron_local_routing import _local_tensor_config
 
 
 class TestNeuronClusterIntegrity(NeuronTestCase):
@@ -55,6 +69,184 @@ class TestNeuronClusterIntegrity(NeuronTestCase):
                         cfg.build()
                     torch.testing.assert_close(torch.get_rng_state(), before)
                     self.assertEqual(sampler.num_experts, 27)
+
+    def test_invalid_learning_policy_rejected_before_reading_exit_or_rng(self) -> None:
+        centroid = self.sampler_config(
+            router_config=CentroidRouterConfig(
+                input_dim=self.input_dim,
+                num_experts=self.terminal_total_connections(),
+                noisy_topk_flag=False,
+            )
+        )
+        for option in ("plain", "stopping", "centroid"):
+            with self.subTest(option=option):
+                cfg = self.config(learning_config=object())
+                if option == "stopping":
+                    cfg.stopping_config = ContinuousStabilityConfig()
+                if option == "centroid":
+                    cfg.neuron_config.terminal_config.sampler_config = centroid
+                before = torch.get_rng_state()
+                with self.assertRaisesRegex(TypeError, "learning_config"):
+                    cfg.build()
+                torch.testing.assert_close(torch.get_rng_state(), before)
+
+    def test_local_and_prediction_policies_are_checked_before_construction(
+        self,
+    ) -> None:
+        local = _local_tensor_config()
+        voting = _local_tensor_config(policy=WeightedReadinessVoteConfig())
+        tree = _local_tensor_config()
+        tree.neuron_config.terminal_config.routing_tree_config = (
+            TerminalRoutingTreeConfig(
+                depth=TerminalRoutingTreeDepthOptions.TWO,
+                direction_branch_counts=(4,),
+                direction_top_k=(2,),
+            )
+        )
+        for config, error, message in (
+            (
+                self.config(stopping_config=object()),
+                TypeError,
+                "prediction stopping policy",
+            ),
+            (
+                self.config(stopping_config=ContinuousStabilityConfig(min_steps=3)),
+                ValueError,
+                "round limit",
+            ),
+            (
+                replace(voting, stopping_config=ContinuousStabilityConfig()),
+                ValueError,
+                "readiness vote",
+            ),
+            (
+                _local_tensor_config(policy=WeightedReadinessVoteConfig(threshold=1.1)),
+                ValueError,
+                "must not exceed 1",
+            ),
+            (
+                replace(
+                    local, sequence_routing_mode=NeuronSequenceRoutingOptions.SEQUENTIAL
+                ),
+                ValueError,
+                "learned encoder or tensor",
+            ),
+            (replace(local, beam_width=2), ValueError, "beam_width=1"),
+            (
+                replace(local, halting_config=self.halting_config()),
+                ValueError,
+                "replaces cluster halting",
+            ),
+            (
+                replace(local, routing_balance_loss_weight=0.1),
+                ValueError,
+                "zero routing_balance",
+            ),
+            (tree, ValueError, "flat Terminal sampler"),
+            (
+                replace(tree, routing_balance_loss_weight=0.1),
+                ValueError,
+                "flat terminal router",
+            ),
+        ):
+            with self.subTest(message=message):
+                before = torch.get_rng_state()
+                with self.assertRaisesRegex(error, message):
+                    config.build()
+                torch.testing.assert_close(torch.get_rng_state(), before)
+
+    def test_readiness_rejects_an_incompatible_model_from_a_gate_template(self):
+        template = replace(
+            self.halting_config().halting_gate_config, input_dim=None, output_dim=None
+        )
+        policy = WeightedReadinessVoteConfig(model_config=template)
+        with patch.object(type(template), "build", return_value=torch.nn.Identity()):
+            with self.assertRaisesRegex(TypeError, "must build a LayerStack"):
+                policy.build_readiness(self.input_dim)
+        self.assertIsInstance(policy.build_readiness(self.input_dim), LayerStack)
+
+    def test_custom_readiness_keeps_the_gate_template_and_checkpoint_identity(self):
+        template = replace(
+            self.halting_config().halting_gate_config, input_dim=None, output_dim=None
+        )
+        policy = WeightedReadinessVoteConfig(model_config=template)
+        config = _local_tensor_config(policy=policy)
+        identity = config.learning_identity()
+        model = config.build()
+        for neuron in model.cluster.values():
+            self.assertIsInstance(neuron.readiness, LayerStack)
+            logits = neuron.readiness.forward_hidden(torch.ones(2, 4))
+            self.assertEqual(logits.shape, (2, 1))
+        output, loss = model(torch.eye(self.input_dim))
+        self.assertTrue(torch.isfinite(output).all() and torch.isfinite(loss))
+        self.assertIsNone(template.input_dim)
+        self.assertIsNone(template.output_dim)
+        self.assertEqual(config.learning_identity(), identity)
+        config.build().load_state_dict(model.state_dict(), strict=True)
+        template.hidden_dim += 1
+        self.assertNotEqual(config.learning_identity(), identity)
+        with self.assertRaisesRegex(RuntimeError, "learning"):
+            config.build().load_state_dict(model.state_dict(), strict=True)
+
+    def test_centroid_and_branch_routers_have_distinct_entry_contracts(self) -> None:
+        config = _local_tensor_config()
+        terminal = config.neuron_config.terminal_config
+        count = self.terminal_total_connections()
+        sampler = terminal.sampler_config
+        sampler.router_config = CentroidRouterConfig(
+            input_dim=self.input_dim, num_experts=count, noisy_topk_flag=False
+        )
+        before = torch.get_rng_state()
+        with self.assertRaisesRegex(ValueError, "separate entry_sampler_config"):
+            config.build()
+        torch.testing.assert_close(torch.get_rng_state(), before)
+        with self.assertRaisesRegex(ValueError, "Signed centroid"):
+            replace(config, beam_width=2).build()
+        with self.assertRaisesRegex(ValueError, "Signed centroid"):
+            replace(
+                config,
+                learning_config=replace(
+                    config.learning_config, exit=WeightedReadinessVoteConfig()
+                ),
+            ).build()
+        with self.assertRaisesRegex(ValueError, "Routing variants"):
+            replace(config, routing_balance_loss_weight=0.1).build()
+        explicit = self.sampler_config(num_experts=2)
+        model = replace(config, entry_sampler_config=explicit).build()
+        self.assertIs(type(model.entry_sampler_config.router_config), RouterConfig)
+
+        projection = self.router_config(self.input_dim, count).model_config
+        projection.last_layer_bias_option = LastLayerBiasOptions.DISABLED
+        sampler.normalize_probabilities_flag = True
+        sampler.router_config = BranchRouterConfig(
+            input_dim=self.input_dim,
+            num_experts=count,
+            noisy_topk_flag=False,
+            model_config=projection,
+        )
+        model = config.build()
+        entry = model.entry_sampler_config.router_config
+        self.assertIs(type(entry), RouterConfig)
+        self.assertEqual(entry.num_experts, 2)
+        self.assertIsInstance(sampler.router_config, BranchRouterConfig)
+        self.assertEqual(sampler.router_config.num_experts, count)
+        output, loss = model(torch.eye(self.input_dim))
+        self.assertTrue(torch.isfinite(output).all() and torch.isfinite(loss))
+
+    def test_sequential_backbone_requires_a_configured_nucleus(self):
+        cfg = self.config()
+        with self.assertRaisesRegex(ValueError, "requires learning_config"):
+            cfg.learning_identity()
+        with self.assertRaisesRegex(ValueError, "sequential routing"):
+            cfg.sequential_backbone_config()
+        cfg.sequence_routing_mode = NeuronSequenceRoutingOptions.SEQUENTIAL
+        self.assertIs(
+            cfg.sequential_backbone_config(),
+            cfg.neuron_config.nucleus_config.model_config,
+        )
+        cfg.neuron_config.nucleus_config.model_config = None
+        with self.assertRaisesRegex(ValueError, "nucleus model_config"):
+            cfg.sequential_backbone_config()
 
     def test_reusing_template_cannot_change_existing_cluster(self) -> None:
         cfg = self.config(growth_threshold=5)

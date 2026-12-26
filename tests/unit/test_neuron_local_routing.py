@@ -271,6 +271,70 @@ def _local_tensor_config(*, feedback=None, policy=None, **options):
     )
 
 
+def test_local_learning_rejects_invalid_entry_sampler_before_allocation():
+    config = _local_tensor_config(entry_sampler_config=object())
+    before = torch.get_rng_state()
+    with pytest.raises(TypeError, match="entry_sampler_config must be a SamplerConfig"):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
+@pytest.mark.parametrize(
+    ("settings", "error", "reason"),
+    [
+        ({"feedback": "ALL"}, TypeError, "feedback must be a NeuronFeedbackConfig"),
+        ({"exit": 1}, TypeError, "exit must be a concrete ExitConfig"),
+        ({"update_option": "PER_VISIT"}, TypeError, "NeuronUpdateOptions"),
+        (
+            {"optimizer_config": VisitOptimizerConfig()},
+            ValueError,
+            "requires PER_VISIT",
+        ),
+        (
+            {"update_option": NeuronUpdateOptions.PER_VISIT, "optimizer_config": {}},
+            TypeError,
+            "requires a VisitOptimizerConfig",
+        ),
+    ],
+)
+def test_invalid_learning_components_fail_before_neuron_allocation(
+    settings, error, reason
+):
+    config = _local_tensor_config()
+    config.learning_config = replace(config.learning_config, **settings)
+    before = torch.get_rng_state()
+    with pytest.raises(error, match=reason):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("optimizer_option", "ADAM", TypeError),
+        ("warmup_steps", True, ValueError),
+        ("warmup_steps", -1, ValueError),
+        ("learning_rate", None, ValueError),
+        ("learning_rate", float("nan"), ValueError),
+        ("weight_decay", -0.5, ValueError),
+        ("gradient_clip_val", float("inf"), ValueError),
+        ("decay_rate", 0.0, ValueError),
+        ("decay_rate", 1.01, ValueError),
+    ],
+)
+def test_invalid_visit_optimizer_rejected_before_neuron_allocation(field, value, error):
+    config = _local_tensor_config()
+    config.learning_config = replace(
+        config.learning_config,
+        update_option=NeuronUpdateOptions.PER_VISIT,
+        optimizer_config=VisitOptimizerConfig(**{field: value}),
+    )
+    before = torch.get_rng_state()
+    with pytest.raises(error, match=field):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), before)
+
+
 @pytest.mark.parametrize(
     ("learning_rate", "warmup", "decay", "step"),
     [
@@ -297,6 +361,19 @@ def test_finite_visit_rate_survives_extreme_intermediate_values(
     )
     expected = float(Fraction(learning_rate) * factor)
     assert math.isclose(config.rate(step), expected, rel_tol=5e-16)
+
+
+@pytest.mark.parametrize("role", ["entry", "terminal"])
+def test_local_learning_rejects_routing_sampler_penalties(role):
+    entry = NeuronTestCase().sampler_config(num_experts=2)
+    config = _local_tensor_config(entry_sampler_config=entry)
+    terminal = config.neuron_config.terminal_config.sampler_config
+    sampler = entry if role == "entry" else terminal
+    sampler.switch_loss_weight = 0.1
+    before = torch.get_rng_state()
+    with pytest.raises(ValueError, match="zero routing sampler penalties"):
+        config.build()
+    torch.testing.assert_close(torch.get_rng_state(), before)
 
 
 def test_reusing_learning_template_preserves_exit_and_checkpoint_identity():

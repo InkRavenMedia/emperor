@@ -16,7 +16,7 @@ from emperor.neuron._validation.common import NeuronValidationMixin
 if TYPE_CHECKING:
     from emperor.halting import HaltingConfig
     from emperor.neuron._cluster.model import NeuronCluster
-    from emperor.neuron._config import NeuronClusterConfig, NeuronConfig
+    from emperor.neuron._config import NeuronClusterConfig, NeuronConfig, TerminalConfig
 
 
 class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
@@ -79,34 +79,44 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_halting_owner(model.cfg)
         cls.validate_halting_config(model.cfg)
         cls.validate_sequence_routing(model.cfg)
-        cfg = model.cfg
-        if cfg.stopping_config is not None:
-            from emperor.halting import ContinuousStabilityConfig, PredictionConfig
-            from emperor.neuron._exit import WeightedReadinessVoteConfig
-
-            stopping: object = getattr(cfg, "stopping_config", None)
-            if not isinstance(stopping, (PredictionConfig, ContinuousStabilityConfig)):
-                raise TypeError("Expected a prediction stopping policy.")
-            if cfg.max_steps is not None and stopping.min_steps > cfg.max_steps + 1:
-                raise ValueError("min_steps exceeds the cluster round limit.")
-            if (
-                cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
-                or cfg.beam_width not in (None, 1)
-                or cfg.halting_config is not None
-            ):
-                raise ValueError(
-                    "Prediction stopping requires learned routing, beam width one and no weighted gate."
-                )
-            if cfg.learning_config is not None and isinstance(
-                cfg.learning_config.exit, WeightedReadinessVoteConfig
-            ):
-                raise ValueError("Prediction stopping cannot replace a readiness vote.")
+        if model.cfg.stopping_config is not None:
+            cls.validate_stopping(model.cfg)
         if model.cfg.learning_config is not None:
             cls.validate_learning(model.cfg)
+
+    @classmethod
+    def validate_stopping(cls, cfg: "NeuronClusterConfig") -> None:
+        from emperor.halting import ContinuousStabilityConfig, PredictionConfig
+
+        stopping: object = getattr(cfg, "stopping_config", None)
+        if not isinstance(stopping, (PredictionConfig, ContinuousStabilityConfig)):
+            raise TypeError("Expected a prediction stopping policy.")
+        if cfg.max_steps is not None and stopping.min_steps > cfg.max_steps + 1:
+            raise ValueError("min_steps exceeds the cluster round limit.")
+        if (
+            cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
+            or cfg.beam_width not in (None, 1)
+            or cfg.halting_config is not None
+        ):
+            raise ValueError(
+                "Prediction stopping requires learned routing, beam width one and no weighted gate."
+            )
+        if cls.__uses_readiness_vote(cfg):
+            raise ValueError("Prediction stopping cannot replace a readiness vote.")
+
+    @staticmethod
+    def __uses_readiness_vote(cfg: "NeuronClusterConfig") -> bool:
+        from emperor.neuron._config import LocalSequenceLearningConfig
+        from emperor.neuron._exit import WeightedReadinessVoteConfig
+
+        return isinstance(
+            cfg.learning_config, LocalSequenceLearningConfig
+        ) and isinstance(cfg.learning_config.exit, WeightedReadinessVoteConfig)
 
     @staticmethod
     def validate_learning(cfg: "NeuronClusterConfig") -> None:
         from emperor.neuron._config import LocalSequenceLearningConfig
+        from emperor.sampler import SamplerConfig
 
         if not isinstance(cfg.learning_config, LocalSequenceLearningConfig):
             raise TypeError("learning_config must be a LocalSequenceLearningConfig.")
@@ -131,7 +141,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         if terminal.routing_tree_config is not None:
             raise ValueError("Local learning requires a flat Terminal sampler.")
         for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
-            if sampler is not None and any(
+            if isinstance(sampler, SamplerConfig) and any(
                 (
                     sampler.coefficient_of_variation_loss_weight,
                     sampler.switch_loss_weight,
@@ -169,8 +179,8 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         ):
             raise ValueError("Local learning requires single-device training.")
 
-    @staticmethod
-    def validate_sequence_routing(cfg: "NeuronClusterConfig") -> None:
+    @classmethod
+    def validate_sequence_routing(cls, cfg: "NeuronClusterConfig") -> None:
         mode = cfg.sequence_routing_mode
         if mode is not None and type(mode) is not NeuronSequenceRoutingOptions:
             raise TypeError(
@@ -183,89 +193,99 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
             cfg.neuron_config is not None
             and cfg.neuron_config.terminal_config is not None
         )
-        from emperor.neuron._exit import WeightedReadinessVoteConfig
-        from emperor.sampler import CentroidRouterConfig, SamplerConfig
-
         terminal = cfg.neuron_config.terminal_config
-        winner_act = cfg.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
-        if winner_act and terminal.routing_tree_config is not None:
-            raise ValueError("WINNING_NEURON requires a flat Terminal sampler.")
-        for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
-            if isinstance(sampler, SamplerConfig) and sampler.has_routing_policy:
-                if winner_act and isinstance(
-                    sampler.router_config, CentroidRouterConfig
-                ):
-                    raise ValueError(
-                        "WINNING_NEURON requires probabilities, not signed centroid gates."
-                    )
-                if isinstance(sampler.router_config, CentroidRouterConfig) and (
-                    cfg.beam_width not in (None, 1)
-                    or (
-                        cfg.learning_config is not None
-                        and isinstance(
-                            cfg.learning_config.exit, WeightedReadinessVoteConfig
-                        )
-                    )
-                ):
-                    raise ValueError(
-                        "Signed centroid gates require beam width one and no readiness vote."
-                    )
-                if (
-                    mode not in (None, NeuronSequenceRoutingOptions.LEARNED)
-                    or cfg.routing_balance_loss_weight
-                ):
-                    raise ValueError(
-                        "Routing variants require learned routing and zero routing_balance_loss_weight."
-                    )
+        cls.__validate_routing_samplers(cfg, terminal)
         cfg.validate_routing_balance_loss_weight(
             cfg.routing_balance_loss_weight,
-            cfg.sequence_routing_mode,
-            has_routing_tree=cfg.neuron_config.terminal_config.routing_tree_config
-            is not None,
+            mode,
+            has_routing_tree=terminal.routing_tree_config is not None,
         )
-        if cfg.sequence_routing_mode is None:
-            if cfg.neuron_config.sequence_compression_config is not None:
-                raise ValueError(
-                    "Neuron sequence compression requires whole-sequence routing."
-                )
-            if cfg.neuron_config.sequence_residual_config is not None:
-                raise ValueError(
-                    "Neuron sequence residuals require whole-sequence routing."
-                )
+        if mode is None:
+            cls.__validate_tensor_components(cfg.neuron_config)
             return
+
         residual = cfg.neuron_config.sequence_residual_config
         if residual is not None and residual.block_size != 1:
             raise ValueError(
                 "Between-neuron residual history stores one source per round (block_size=1)."
             )
-        if cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
-            if cfg.beam_width not in (None, 1):
-                raise ValueError("Multi-route sequence beams require learned routing.")
-            if any(
-                value is not None
-                for value in (
-                    cfg.growth_threshold,
-                    cfg.pruning_threshold,
-                    cfg.halting_config,
-                )
+        if mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+            cls.__validate_sequential_route(cfg)
+        elif cfg.halting_config is not None:
+            cls.__validate_sequence_halting(cfg.halting_config)
+
+    @classmethod
+    def __validate_routing_samplers(
+        cls, cfg: "NeuronClusterConfig", terminal: "TerminalConfig"
+    ) -> None:
+        from emperor.sampler import CentroidRouterConfig, SamplerConfig
+
+        winner_act = cfg.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        if winner_act and terminal.routing_tree_config is not None:
+            raise ValueError("WINNING_NEURON requires a flat Terminal sampler.")
+        for sampler in (terminal.sampler_config, cfg.entry_sampler_config):
+            if not isinstance(sampler, SamplerConfig) or not sampler.has_routing_policy:
+                continue
+            if isinstance(sampler.router_config, CentroidRouterConfig):
+                if winner_act:
+                    raise ValueError(
+                        "WINNING_NEURON requires probabilities, not signed centroid gates."
+                    )
+                if cfg.beam_width not in (None, 1) or cls.__uses_readiness_vote(cfg):
+                    raise ValueError(
+                        "Signed centroid gates require beam width one and no readiness vote."
+                    )
+            if (
+                cfg.sequence_routing_mode
+                not in (None, NeuronSequenceRoutingOptions.LEARNED)
+                or cfg.routing_balance_loss_weight
             ):
                 raise ValueError(
-                    "Sequential routing requires fixed membership and completes every neuron visit; use learned routing for growth, pruning or cluster halting."
+                    "Routing variants require learned routing and zero routing_balance_loss_weight."
                 )
-        elif cfg.halting_config is not None:
-            from emperor.halting import (
-                AdaptiveComputationTimeConfig,
-                SoftHaltingConfig,
-                StickBreakingConfig,
+
+    @staticmethod
+    def __validate_tensor_components(neuron: "NeuronConfig") -> None:
+        if neuron.sequence_compression_config is not None:
+            raise ValueError(
+                "Neuron sequence compression requires whole-sequence routing."
+            )
+        if neuron.sequence_residual_config is not None:
+            raise ValueError(
+                "Neuron sequence residuals require whole-sequence routing."
             )
 
-            if not isinstance(
+    @staticmethod
+    def __validate_sequential_route(cfg: "NeuronClusterConfig") -> None:
+        if cfg.beam_width not in (None, 1):
+            raise ValueError("Multi-route sequence beams require learned routing.")
+        if any(
+            value is not None
+            for value in (
+                cfg.growth_threshold,
+                cfg.pruning_threshold,
                 cfg.halting_config,
-                (StickBreakingConfig, SoftHaltingConfig, AdaptiveComputationTimeConfig),
-            ):
-                raise ValueError(
-                    "Whole-sequence outer halting requires stick-breaking, soft halting or ACT."
-                )
+            )
+        ):
+            raise ValueError(
+                "Sequential routing requires fixed membership and completes every neuron visit; use learned routing for growth, pruning or cluster halting."
+            )
+
+    @staticmethod
+    def __validate_sequence_halting(halting: "HaltingConfig") -> None:
+        from emperor.halting import (
+            AdaptiveComputationTimeConfig,
+            SoftHaltingConfig,
+            StickBreakingConfig,
+        )
+
+        if not isinstance(
+            halting,
+            (StickBreakingConfig, SoftHaltingConfig, AdaptiveComputationTimeConfig),
+        ):
+            raise ValueError(
+                "Whole-sequence outer halting requires stick-breaking, soft halting or ACT."
+            )
 
     @staticmethod
     def __neuron_config_with_validation_positions(

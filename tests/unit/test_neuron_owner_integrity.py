@@ -26,6 +26,7 @@ from emperor.neuron import (
     TerminalRoutingTreeDepthOptions,
 )
 from emperor.neuron._terminal.routing import RoutingTreeDelegate
+from emperor.sampler import CentroidRouterConfig
 from emperor.transformer import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,
@@ -128,6 +129,29 @@ class TestNeuronOwnerIntegrity(NeuronTestCase):
         ):
             Terminal(config)
         torch.testing.assert_close(torch.random.get_rng_state(), before)
+
+    def test_routing_variants_require_a_flat_terminal_at_either_tree_level(self):
+        sampler = self.sampler_config(top_k=1)
+        variant = replace(
+            sampler,
+            router_config=CentroidRouterConfig(
+                input_dim=self.input_dim,
+                num_experts=self.terminal_total_connections(),
+                noisy_topk_flag=False,
+            ),
+        )
+        for leaf, direction in ((variant, sampler), (sampler, variant)):
+            config = self.terminal_config(sampler_config=leaf)
+            config.routing_tree_config = TerminalRoutingTreeConfig(
+                depth=TerminalRoutingTreeDepthOptions.TWO,
+                direction_branch_counts=(2,),
+                direction_top_k=(1,),
+                direction_sampler_config=direction,
+            )
+            before = torch.random.get_rng_state()
+            with self.assertRaisesRegex(ValueError, "require a flat Terminal"):
+                Terminal(config)
+            torch.testing.assert_close(torch.random.get_rng_state(), before)
 
     def test_owner_requires_its_own_config_instead_of_unwrapping_other_objects(self):
         config = self.neuron_config()
