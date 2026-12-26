@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 
     SequenceState = TransformerEncoderLayerState | TransformerDecoderLayerState
 
+    class _ModuleState(Protocol):
+        def __setstate__(self, state: dict[str, object]) -> None: ...
+
     class _ResidualHistory(Protocol):
         next_source_padding: Tensor | None
 
@@ -81,12 +84,19 @@ class Neuron(Module):
         self.__initialize_counters()
         self.__register_coordinate_embedding()
 
+    def __setstate__(self, state: dict[str, object]) -> None:
+        cast("_ModuleState", super()).__setstate__(state)
+        # Older whole-model saves predate the private optimizer's save hook.
+        if getattr(self, "updates", None) is not None:
+            VisitOptimizer.install_hooks(self)
+
     def initialize_route_halting(self, config: HaltingConfig, width: int) -> None:
         from emperor.halting import AdaptiveComputationTime
 
         model = self._build_from_config(config, input_dim=width)
         if not isinstance(model, AdaptiveComputationTime):
             raise TypeError("A winning Neuron requires an ACT route predictor.")
+        self.__prepare_heads(self.route_halting_model, model)
         # Only the cluster sees the entire trajectory across changes of winner.
         model.tracks_own_trajectory = False
         self.route_halting_model = model
@@ -94,12 +104,60 @@ class Neuron(Module):
     def initialize_learning(
         self, config: LocalSequenceLearningConfig, width: int
     ) -> None:
-        self.feedback = NeuronFeedback(config.feedback, width)
-        self.readiness = config.exit.build_readiness(width)
+        if self.updates is not None:
+            self.updates.require_closed()
+        feedback = NeuronFeedback(config.feedback, width)
+        readiness = config.exit.build_readiness(width)
+        self.__prepare_heads(self.feedback, feedback, readiness)
+        updates = None
         if config.update_option is NeuronUpdateOptions.PER_VISIT:
-            self.updates = VisitOptimizer(
+            updates = VisitOptimizer(
                 self, config.optimizer_config or VisitOptimizerConfig()
-            )
+            ).train(self.training)
+
+        # Assigning None to a registered child leaves its name in PyTorch's
+        # registry. Strict loading would then ignore old readiness or Adam keys.
+        if self.feedback is not None:
+            del self.readiness, self.updates
+        self.feedback = feedback
+        self.readiness = readiness
+        self.updates = updates
+
+    def __prepare_heads(
+        self, previous: torch.nn.Module | None, *children: torch.nn.Module | None
+    ) -> None:
+        device, dtype = self.__head_placement(previous)
+        move = (
+            device != torch.get_default_device() or dtype != torch.get_default_dtype()
+        )
+        for child in children:
+            if child is None:
+                continue
+            if move:
+                child.to(device=device, dtype=dtype)
+            if child.training != self.training:
+                child.train(self.training)
+
+    def __head_placement(
+        self, previous: torch.nn.Module | None
+    ) -> tuple[torch.device, torch.dtype | None]:
+        # Keep a replacement on the existing head's device and precision.
+        # A scalar gain can have a different dtype without promoting the
+        # signal. An outer module cast can also leave self.dtype stale.
+        owner = self if previous is None else previous
+        for tensors in (owner.parameters(), owner.buffers()):
+            first = None
+            for tensor in tensors:
+                if tensor.ndim == 0 or not tensor.is_floating_point():
+                    continue
+                if tensor.dtype == self.dtype:
+                    return tensor.device, tensor.dtype
+                if first is None:
+                    first = tensor
+            if first is not None:
+                return first.device, first.dtype
+        dtype = self.dtype if isinstance(self.dtype, torch.dtype) else None
+        return self.batch_counter.device, dtype
 
     def __initialize_components(self) -> None:
         nucleus_config = self.cfg.nucleus_config

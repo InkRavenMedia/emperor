@@ -37,6 +37,14 @@ from unit.test_transformer import encoder_stack
 
 
 class TestNeuronOwnerIntegrity(NeuronTestCase):
+    def test_winner_rejects_a_non_act_gate_without_registering_it(self):
+        neuron = Neuron(self.neuron_config())
+        before = tuple(neuron.state_dict())
+        with self.assertRaisesRegex(TypeError, "requires an ACT route predictor"):
+            neuron.initialize_route_halting(self.halting_config(), self.input_dim)
+        self.assertIsNone(neuron.route_halting_model)
+        self.assertEqual(tuple(neuron.state_dict()), before)
+
     def test_nested_state_loss_is_added_once_and_failure_does_not_leak_a_recorder(self):
         neuron = Neuron(self.neuron_config()).eval()
         self.assertIsNone(neuron.nucleus.processing_iteration_schedule)
