@@ -15,8 +15,9 @@ from emperor.neuron import (
     NeuronClusterMonitorCallback,
     NeuronSequenceRoutingOptions,
 )
+from emperor.neuron._monitoring.diagnostics import NeuronDiagnostics
 from emperor.transformer import TransformerEncoderLayerState
-from unit.test_neuron import NeuronTestCase
+from unit.test_neuron import NeuronTestCase, ScriptedSampler
 from unit.test_neuron_cluster_monitor import FakeExperiment, FakeLightningModule
 from unit.test_transformer import encoder_stack
 
@@ -66,6 +67,77 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         cluster(torch.ones(2, self.input_dim))
         self.assertIn("route/depth_mean", self.emit())
         self.assertEqual(self.experiment.histograms[0][2], 22)
+
+    def test_halted_tensor_rows_stop_adding_depth_while_a_peer_continues(self):
+        cluster = (
+            NeuronClusterConfig(
+                x_axis_total_neurons=1,
+                y_axis_total_neurons=1,
+                z_axis_total_neurons=1,
+                max_steps=3,
+                neuron_config=self.full_sampler_neuron_config(),
+                halting_config=self.halting_config(threshold=0.9),
+            )
+            .build()
+            .eval()
+        )
+        cluster.entry_sampler = ScriptedSampler([0], [1.0])
+        (site,) = cluster.cluster.values()
+        center = self.terminal_connection_index(site.terminal, (1, 1, 1))
+        site.terminal.sampler = ScriptedSampler([center], [1.0])
+        gate = cluster.halting_model.halting_gate_model.layers[0].model.weight_params
+        with torch.no_grad():
+            gate.zero_()
+            gate[:, 1] = 4
+        visits = []
+
+        def count_visits(module, args):
+            visits.append(args[0][:, 0].tolist())
+
+        hook = site.nucleus.register_forward_pre_hook(count_visits)
+        self.addCleanup(hook.remove)
+        inputs = torch.tensor([1.0, 0.0625, -1.0])[:, None].expand(-1, 4)
+        # Halt at entry, halt on the second visit, use every available visit.
+        single_outputs = []
+        for row, depth in zip(inputs, (1, 2, 4), strict=True):
+            visits.clear()
+            value, _, trace = cluster(row[None], return_trace=True)
+            self.assertEqual(len(visits), depth)
+            self.assertEqual(
+                NeuronDiagnostics.calculate_route(trace).route_depth.item(), depth
+            )
+            single_outputs.append(value)
+        visits.clear()
+        self.attach(cluster)
+        output, _, trace = cluster(inputs, return_trace=True)
+        self.assertEqual(visits, [[1.0, 0.0625, -1.0], [0.0625, -1.0], [-1.0], [-1.0]])
+        torch.testing.assert_close(output, torch.cat(single_outputs))
+        self.assertEqual(trace.entry_halt_mask.tolist(), [True, False, False])
+        self.assertEqual(
+            [step.active_mask.tolist() for step in trace.steps],
+            [[False, True, True], [False, False, True], [False, False, True]],
+        )
+        route = NeuronDiagnostics.calculate_route(trace)
+        torch.testing.assert_close(route.route_depth, torch.tensor([1.0, 2.0, 4.0]))
+        torch.testing.assert_close(
+            route.survival, torch.tensor([1.0, 2 / 3, 1 / 3, 1 / 3])
+        )
+        metrics = self.emit()
+        self.assertAlmostEqual(metrics["route/depth_mean"], 7 / 3, places=6)
+        self.assertEqual(metrics["route/depth_max"], 4.0)
+        self.monitor.on_fit_end(self.trainer, self.host)
+        without_trace, _ = cluster(inputs)
+        torch.testing.assert_close(output, without_trace, rtol=0, atol=0)
+
+        edge = self.terminal_connection_index(site.terminal, (0, 1, 1))
+        site.terminal.sampler = ScriptedSampler([edge], [1.0])
+        visits.clear()
+        _, _, escaped = cluster(inputs, return_trace=True)
+        self.assertEqual(visits, [[1.0, 0.0625, -1.0]])
+        self.assertEqual(
+            escaped.steps[0].escape_mask[:, 0].tolist(), [False, True, True]
+        )
+        self.assertFalse(escaped.steps[0].active_mask.any())
 
     def test_empty_batch_skips_undefined_statistics_and_leaves_next_capture_intact(
         self,
