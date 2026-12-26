@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from lightning.pytorch.callbacks import Callback
@@ -73,10 +74,12 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         trainer: Trainer,
         pl_module: LightningModule,
         optimizers: list[Optimizer] | None = None,
+        clusters: list[NeuronCluster] | None = None,
     ) -> None:
         if not hasattr(pl_module, "automatic_optimization"):
             return
-        clusters = self.__find_neuron_clusters(pl_module)
+        if clusters is None:
+            clusters = self.__find_neuron_clusters(pl_module)
         if not any(
             getattr(cluster, "growth_threshold", None) is not None
             or getattr(cluster, "pruning_threshold", None) is not None
@@ -157,12 +160,12 @@ class NeuronClusterOptimizerSyncCallback(Callback):
                 "Trainer optimizers changed after Neuron fit binding; "
                 "begin a new fit before restoring a checkpoint."
             )
-        self._clusters = self.__find_neuron_clusters(pl_module)
         self.__prepare_optimizer_checkpoint_load(
             trainer,
             pl_module,
             optimizers,
             saved,
+            self.__find_neuron_clusters(pl_module),
         )
 
     @staticmethod
@@ -181,15 +184,16 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         pl_module: LightningModule,
         optimizers: list[Optimizer],
         saved: OptimizerCheckpoint,
+        clusters: list[NeuronCluster],
     ) -> None:
         schedulers = self.__schedulers(trainer)
         self._optimizer_load_transaction.prepare_for_load(optimizers)
         self._checkpoint_scheduler_transaction.prepare(schedulers)
         self._checkpoint_sync_snapshot = MembershipSnapshot.capture(
-            self.membership, self._clusters
+            self.membership, self._clusters, clusters
         )
         try:
-            self.sync_optimizers(trainer, pl_module)
+            self.__reconcile_membership(trainer, pl_module, optimizers, clusters)
             if saved.optimizer_states:
                 self._named_layout.prepare_for_load(
                     pl_module,
@@ -251,7 +255,7 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         self._optimizer_load_transaction.clear()
         self._checkpoint_scheduler_transaction.clear()
         if self._checkpoint_sync_snapshot is not None:
-            self.membership = self._checkpoint_sync_snapshot.restore()
+            self.membership, self._clusters = self._checkpoint_sync_snapshot.restore()
         self._checkpoint_sync_snapshot = None
         self._checkpoint_load_prepared = False
 
@@ -264,7 +268,7 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         saved_optimizer_states = checkpoint.get("optimizer_states")
         optimizers = list(trainer.optimizers)
         if (
-            not OptimizerStateSchema.is_record_list(saved_optimizer_states)
+            not OptimizerStateSchema.is_optimizer_state_sequence(saved_optimizer_states)
             or not optimizers
         ):
             return
@@ -273,21 +277,18 @@ class NeuronClusterOptimizerSyncCallback(Callback):
                 pl_module,
                 optimizers,
                 saved_optimizer_states,
+                previous_names=self.membership.names_by_id,
             )
         )
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         optimizers = list(trainer.optimizers)
-        self.__validate_dynamic_fit(trainer, pl_module, optimizers)
+        clusters = self.__find_neuron_clusters(pl_module)
+        self.__validate_dynamic_fit(trainer, pl_module, optimizers, clusters)
         self.membership = OptimizerMembership.empty()
         self._fit_started = False
-        self._clusters = self.__find_neuron_clusters(pl_module)
-        self._ddp_registered_param_ids = {
-            id(parameter)
-            for cluster in self._clusters
-            for parameter in cluster.parameters()
-            if parameter.requires_grad
-        }
+        self._clusters = clusters
+        self._ddp_registered_param_ids.clear()
         self._fit_optimizers = optimizers
         if self._pending_checkpoint is not None:
             self.__prepare_optimizer_checkpoint_load(
@@ -295,9 +296,10 @@ class NeuronClusterOptimizerSyncCallback(Callback):
                 pl_module,
                 optimizers,
                 self._pending_checkpoint,
+                clusters,
             )
         else:
-            self.sync_optimizers(trainer, pl_module)
+            self.__reconcile_membership(trainer, pl_module, optimizers, clusters)
         self._fit_started = True
 
     def __commit_optimizer_checkpoint_load(self) -> None:
@@ -371,18 +373,16 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         trainer: Trainer,
         pl_module: LightningModule,
     ) -> None:
-        reduced_parameter_ids: set[int] = set()
-        for optimizer in list(trainer.optimizers):
-            PostWrapGradientReducer.average(
-                pl_module,
-                optimizer,
-                self.membership.post_wrap_parameter_ids - reduced_parameter_ids,
-            )
-            reduced_parameter_ids.update(
-                id(parameter)
-                for group in optimizer.param_groups
-                for parameter in group["params"]
-            )
+        optimizers = list(trainer.optimizers)
+        remaining_ids = self.membership.post_wrap_parameter_ids
+        for index, optimizer in enumerate(optimizers, start=1):
+            PostWrapGradientReducer.average(pl_module, optimizer, remaining_ids)
+            if remaining_ids and index < len(optimizers):
+                remaining_ids = remaining_ids.difference(
+                    id(parameter)
+                    for group in optimizer.param_groups
+                    for parameter in group["params"]
+                )
 
     def on_fit_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.__clear_fit_state()
@@ -412,8 +412,22 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         optimizers = list(trainer.optimizers)
         if not optimizers:
             return
-        clusters = self._clusters or self.__find_neuron_clusters(pl_module)
-        if not clusters:
+        # A site can contain a whole cluster. Rediscover only on synchronization,
+        # keeping the unchanged batch hooks on their cached membership check.
+        clusters = self.__find_neuron_clusters(pl_module)
+        self.__reconcile_membership(trainer, pl_module, optimizers, clusters)
+
+    def __reconcile_membership(
+        self,
+        trainer: Trainer,
+        pl_module: LightningModule,
+        optimizers: list[Optimizer],
+        clusters: list[NeuronCluster],
+    ) -> None:
+        starting_fit = self._fit_optimizers is not None and not self._fit_started
+        if not optimizers or not clusters:
+            if starting_fit:
+                self.__record_wrapped_parameters(pl_module.parameters())
             return
 
         changes = OptimizerMembershipChange(
@@ -423,6 +437,8 @@ class NeuronClusterOptimizerSyncCallback(Callback):
             optimizers,
             self._ddp_registered_param_ids if self._fit_started else None,
         )
+        if starting_fit:
+            self.__record_wrapped_parameters(changes.parameters_by_name.values())
         group_changes = changes.plan_group_changes()
         schedulers = self.__schedulers(trainer)
         optimizer_transaction = NeuronOptimizerLoadTransaction()
@@ -431,13 +447,22 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         scheduler_transaction.prepare(schedulers)
         try:
             self.__apply_group_changes(group_changes, schedulers)
-            self.membership = changes.assign_new_parameters()
+            membership = changes.assign_new_parameters()
         except BaseException:
             scheduler_transaction.clear()
             optimizer_transaction.clear()
             raise
         scheduler_transaction.commit()
         optimizer_transaction.commit()
+        self.membership = membership
+        if self._fit_optimizers is not None:
+            self._clusters = clusters
+
+    def __record_wrapped_parameters(self, parameters: Iterable[nn.Parameter]) -> None:
+        # A later site can reuse a weight already wrapped on the host.
+        self._ddp_registered_param_ids = {
+            id(parameter) for parameter in parameters if parameter.requires_grad
+        }
 
     @staticmethod
     def __apply_group_changes(

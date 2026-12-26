@@ -59,6 +59,75 @@ def _optimizer_parameter_ids(optimizer: torch.optim.Optimizer) -> set[int]:
 
 
 class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
+    def test_missing_signature_is_rebuilt_without_duplicating_parameters(self):
+        cluster = _DynamicCluster()
+        module = _HostModule(cluster)
+        optimizer = torch.optim.Adam(module.named_parameters(), lr=0.01)
+        trainer = SimpleNamespace(optimizers=[optimizer], lr_scheduler_configs=[])
+        callback = _callback_for(cluster)
+        callback.on_fit_start(trainer, module)
+        signature = callback.membership.signatures.pop(id(cluster))
+        callback.on_train_batch_start(trainer, module, None, 0)
+        self.assertEqual(callback.membership.signatures[id(cluster)], signature)
+        self.assertEqual(len(optimizer.param_groups), 1)
+        self.assertEqual(
+            list(map(id, optimizer.param_groups[0]["params"])),
+            list(map(id, module.parameters())),
+        )
+
+    def test_batch_hooks_detect_replacement_trainability_and_trailing_aliases(
+        self,
+    ) -> None:
+        cluster = _DynamicCluster()
+        module = _HostModule(cluster)
+        neuron = cluster.cluster["neuron_0_0_0"]
+        neuron.terminal.weight.requires_grad_(False)
+        optimizer = torch.optim.Adam(module.named_parameters(), lr=0.01)
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=2)
+        trainer = SimpleNamespace(
+            optimizers=[optimizer],
+            lr_scheduler_configs=[SimpleNamespace(scheduler=scheduler)],
+        )
+        callback = _callback_for(cluster)
+        callback.on_fit_start(trainer, module)
+
+        neuron.terminal.weight.requires_grad_(True)
+        callback.on_train_batch_start(trainer, module, None, 0)
+        self.assertEqual(
+            callback.membership.post_wrap_parameter_ids, {id(neuron.terminal.weight)}
+        )
+
+        old_weight = neuron.nucleus.weight
+        optimizer.state[old_weight] = {"step": torch.tensor(1.0)}
+
+        def replace_weight(layer, inputs):
+            layer.weight = nn.Parameter(torch.ones_like(layer.weight))
+
+        with neuron.nucleus.register_forward_pre_hook(replace_weight):
+            neuron.nucleus(torch.ones(1, 1))
+        callback.on_before_zero_grad(trainer, module, optimizer)
+        group = optimizer.param_groups[0]
+        self.assertIs(group["params"][0], neuron.nucleus.weight)
+        self.assertNotIn(old_weight, optimizer.state)
+
+        # A trailing alias changes neither the site set nor the unique IDs.
+        neuron.alias = neuron.terminal
+        alias = "neuron_cluster.cluster.neuron_0_0_0.alias.weight"
+        callback.on_before_backward(trainer, module, None)
+        self.assertEqual(
+            callback.membership.ids_by_name[alias], id(neuron.terminal.weight)
+        )
+        del neuron.alias
+        callback.on_train_batch_end(trainer, module, None, None, 0)
+        self.assertNotIn(alias, callback.membership.ids_by_name)
+        self.assertEqual(
+            list(map(id, group["params"])), list(map(id, module.parameters()))
+        )
+        self.assertEqual(
+            group["param_names"], [name for name, _ in module.named_parameters()]
+        )
+        self.assertEqual(scheduler.base_lrs, [0.01])
+
     def test_empty_checkpoint_failure_restores_pre_sync_optimizer_membership(
         self,
     ) -> None:
@@ -498,6 +567,27 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         else:
             expected_events.extend([("remove", 0), ("remove", 1)])
         self.assertEqual(events, expected_events)
+
+    def test_growth_does_not_choose_between_conflicting_alias_roles(self) -> None:
+        cluster = _DynamicCluster()
+        module = _HostModule(cluster)
+        first = cluster.cluster["neuron_0_0_0"]
+        optimizer = torch.optim.Adam(
+            [
+                {"params": first.nucleus.parameters(), "lr": 0.01},
+                {"params": first.terminal.parameters(), "lr": 0.02},
+            ]
+        )
+        trainer = SimpleNamespace(optimizers=[optimizer])
+        callback = _callback_for(cluster)
+        callback.on_fit_start(trainer, module)
+        original = _optimizer_parameter_ids(optimizer)
+        grown = cluster.grow()
+        grown.terminal.weight = grown.nucleus.weight
+        with pytest.warns(UserWarning, match="found 1 trainable") as reports:
+            callback.on_before_backward(trainer, module, None)
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(_optimizer_parameter_ids(optimizer), original)
 
     def test_growth_inherits_the_existing_group_for_each_parameter_role(self) -> None:
         cluster = _DynamicCluster()
