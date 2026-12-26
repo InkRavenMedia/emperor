@@ -1,4 +1,6 @@
+import math
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 import torch
@@ -18,6 +20,7 @@ from emperor.neuron import (
     NeuronUpdateOptions,
     PreviousVisitSumConfig,
     SharedFeedbackConfig,
+    VisitOptimizerConfig,
     WeightedReadinessVoteConfig,
 )
 from emperor.transformer import TransformerEncoderLayerState
@@ -265,6 +268,34 @@ def _local_tensor_config(*, feedback=None, policy=None, **options):
         ),
         **options,
     )
+
+
+@pytest.mark.parametrize(
+    ("learning_rate", "warmup", "decay", "step"),
+    [
+        (1e308, 3, 0.5, 2),
+        (1e308, 3, 0.5, 3),
+        (1e308, 0, 1e-200, 3),
+        (1e308, 2, 1e-200, 5),
+        (1e308, 0, 1e-160, 3),
+        (1e308, 0, 1e-200, 5),
+        (0.0, 0, 1e-200, 3),
+    ],
+)
+def test_finite_visit_rate_survives_extreme_intermediate_values(
+    learning_rate, warmup, decay, step
+):
+    config = VisitOptimizerConfig(
+        learning_rate=learning_rate, warmup_steps=warmup, decay_rate=decay
+    )
+    config.validate()
+    factor = (
+        Fraction(step, warmup)
+        if step <= warmup
+        else Fraction(decay) ** (step - max(1, warmup))
+    )
+    expected = float(Fraction(learning_rate) * factor)
+    assert math.isclose(config.rate(step), expected, rel_tol=5e-16)
 
 
 def test_tensor_local_feedback_matches_fp64_before_axons_and_exits_one_receiver():

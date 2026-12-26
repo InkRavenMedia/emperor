@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
+from decimal import Context, Decimal, localcontext
 from typing import TYPE_CHECKING
 
 from torch.optim import SGD, Adam, AdamW, Optimizer
@@ -51,11 +53,23 @@ class VisitOptimizerConfig:
             raise ValueError("decay_rate must be in (0, 1].")
 
     def rate(self, step: int) -> float:
+        """Return the learning rate for a one-based private optimizer step."""
         if step <= self.warmup_steps:
-            return self.learning_rate * step / self.warmup_steps
-        return self.learning_rate * self.decay_rate ** (
-            step - max(1, self.warmup_steps)
-        )
+            product = self.learning_rate * step
+            if product > sys.float_info.max:
+                return self.learning_rate * (step / self.warmup_steps)
+            return product / self.warmup_steps
+
+        elapsed = step - max(1, self.warmup_steps)
+        factor = self.decay_rate**elapsed
+        if factor < sys.float_info.min and self.learning_rate > 1:
+            # Scaling a subnormal or rounded-to-zero factor loses digits
+            # even when the final rate is well within the float range.
+            with localcontext(Context(prec=50)):
+                return float(
+                    Decimal(self.learning_rate) * Decimal(self.decay_rate) ** elapsed
+                )
+        return self.learning_rate * factor
 
     def build(self, parameters: tuple[Parameter, ...]) -> Optimizer:
         algorithm = {
