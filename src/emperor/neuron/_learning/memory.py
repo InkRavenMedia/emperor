@@ -16,6 +16,23 @@ class PreviousInputs:
     hidden: Tensor
     valid: Tensor
 
+    def match(self, rows: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        # A stable sort and the left insertion point select the first prior
+        # occurrence of each row, even when several branches reached this site.
+        previous, order = self.rows.sort(stable=True)
+        positions = torch.searchsorted(previous, rows.contiguous()).clamp_max_(
+            previous.numel() - 1
+        )
+        found = previous.index_select(0, positions) == rows
+        indices = order.index_select(0, positions)
+
+        # Drop all prior occurrences of a revisited row. Retain the rest in
+        # their original order, sharing one index across all stored tensors.
+        current = rows.sort().values
+        positions = torch.searchsorted(current, self.rows).clamp_max_(rows.numel() - 1)
+        retained = current.index_select(0, positions) != self.rows
+        return found, indices, retained.nonzero().flatten()
+
 
 class VisitMemory:
     def __init__(self, device: torch.device) -> None:
@@ -30,21 +47,23 @@ class VisitMemory:
     ) -> tuple[Tensor | None, Tensor | None]:
         previous = self._previous.get(neuron)
         current = incoming.detach()
+        if not rows.numel():
+            return (None, None) if previous is None else (current, valid)
         if previous is None:
-            self._previous[neuron] = PreviousInputs(rows, current.clone(), valid)
+            self._previous[neuron] = PreviousInputs(
+                rows.clone(),
+                current.clone(memory_format=torch.contiguous_format),
+                valid.clone(),
+            )
             return None, None
 
-        matches = rows[:, None] == previous.rows[None, :]
-        found, indices = matches.long().max(dim=1)
-        overlap = (
-            valid & found.bool()[:, None] & previous.valid.index_select(0, indices)
-        )
+        found, indices, retained = previous.match(rows)
+        overlap = valid & found[:, None] & previous.valid.index_select(0, indices)
         self.element_count += overlap.sum() * current.size(-1)
         combined = current + previous.hidden.index_select(0, indices)
-        retained = ~matches.any(dim=0)
         self._previous[neuron] = PreviousInputs(
-            torch.cat((rows, previous.rows[retained])),
-            torch.cat((current, previous.hidden[retained])),
-            torch.cat((valid, previous.valid[retained])),
+            torch.cat((rows, previous.rows.index_select(0, retained))),
+            torch.cat((current, previous.hidden.index_select(0, retained))),
+            torch.cat((valid, previous.valid.index_select(0, retained))),
         )
-        return combined.masked_fill(~overlap[..., None], 0), overlap
+        return combined.masked_fill_(~overlap[..., None], 0), overlap
