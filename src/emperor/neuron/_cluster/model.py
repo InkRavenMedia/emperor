@@ -35,6 +35,7 @@ from emperor.sampler import RoutingBatch, SamplerModel
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase
     from emperor.neuron._cluster.counters import GrowthCounterBaseline
+    from emperor.neuron._learning.batch import VisitBatchToken
     from emperor.transformer import (
         TransformerDecoderLayerState,
         TransformerEncoderLayerState,
@@ -57,6 +58,7 @@ class NeuronGrid(ModuleDict):
 
 class NeuronCluster(Module):
     VALIDATOR = NeuronClusterValidator
+    __last_visit_batch: VisitBatchToken | None = None
 
     entry_coordinates: Tensor
     escape_counts: Tensor | None
@@ -504,6 +506,9 @@ class NeuronCluster(Module):
             return
         if self.training and torch.is_grad_enabled() and LocalLearningBatch.is_active():
             yield True
+            self.__last_visit_batch = LocalLearningBatch.finish_forward(
+                self.__last_visit_batch
+            )
             return
 
         from emperor.layers import RecurrentRuntimeStateGuard
