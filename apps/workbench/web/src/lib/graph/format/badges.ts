@@ -19,6 +19,7 @@ const PREVIEW_ONLY_DETAIL_KEYS = new Set([
 const CONFIG_SUPPLEMENT_DETAIL_KEYS = new Set([
   "gateOption",
   "recurrent",
+  "childrenSummarized",
   "preservedPositions",
   "generatedPositions",
   "generatorGate",
@@ -73,6 +74,18 @@ export function nodeBadges(details: GraphNode["details"]) {
   }
   if (isRecord(details.recurrent)) {
     badges.push(["steps", details.recurrent.maxSteps]);
+    const { roles, lowCycles, highCycles, iterationSchedule } = details.recurrent;
+    if (isRecord(roles)) {
+      for (const key of ["high", "low"]) {
+        const role = roles[key];
+        if (isRecord(role) && typeof role.module === "string") {
+          badges.push([key === "high" ? "H" : "L", `${role.module} · ${role.parameterCount}`]);
+        }
+      }
+      if (isRecord(iterationSchedule)) {
+        badges.push(["cycles", `${iterationSchedule.activeIterations}/${highCycles} H × ${lowCycles} L`]);
+      }
+    }
     if (
       typeof details.recurrent.layerNorm === "string" &&
       details.recurrent.layerNorm !== "DISABLED"
