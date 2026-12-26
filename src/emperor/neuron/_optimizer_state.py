@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TypeAlias, TypeGuard, cast
 
 StateRecord: TypeAlias = dict[str, object]
@@ -18,6 +18,14 @@ class OptimizerStateSchema:
     @classmethod
     def is_record_list(cls, value: object) -> TypeGuard[list[StateRecord]]:
         return cls.is_list(value) and all(cls.is_state_record(item) for item in value)
+
+    @classmethod
+    def is_optimizer_state_sequence(
+        cls, value: object
+    ) -> TypeGuard[list[StateRecord] | tuple[StateRecord, ...]]:
+        return isinstance(value, (list, tuple)) and all(
+            cls.is_state_record(item) for item in cast(Sequence[object], value)
+        )
 
     @classmethod
     def is_name_list(cls, value: object) -> TypeGuard[list[str]]:

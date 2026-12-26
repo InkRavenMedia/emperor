@@ -9,6 +9,7 @@ from unittest.mock import Mock, call, patch
 import pytest
 import torch
 from lightning import LightningModule, Trainer
+from lightning.pytorch.strategies import SingleDeviceStrategy
 from torch import nn
 from torch.optim import SGD
 from torch.optim.lr_scheduler import ChainedScheduler, StepLR
@@ -84,6 +85,7 @@ def test_missing_live_optimizer_rejects_the_entire_layout() -> None:
     ("field", "payload", "message"),
     [
         ("optimizer_states", [None], "optimizer checkpoint states"),
+        ("optimizer_states", (None,), "optimizer checkpoint states"),
         ("lr_schedulers", ["StepLR"], "scheduler checkpoint states"),
         (OPTIMIZER_LAYOUT_CHECKPOINT_KEY, [], "optimizer layout metadata"),
     ],
@@ -197,10 +199,10 @@ def test_shared_optimizer_reference_completes_through_one_load_hook() -> None:
     callback.on_fit_end(trainer, host)
 
 
-def _cluster_host() -> tuple[LightningModule, NeuronCluster]:
+def _cluster_host(columns: int = 1) -> tuple[LightningModule, NeuronCluster]:
     cluster = NeuronCluster(
         NeuronClusterConfig(
-            x_axis_total_neurons=1,
+            x_axis_total_neurons=columns,
             y_axis_total_neurons=1,
             z_axis_total_neurons=1,
             max_steps=1,
@@ -210,6 +212,92 @@ def _cluster_host() -> tuple[LightningModule, NeuronCluster]:
     host = LightningModule()
     host.add_module("network", cluster)
     return host, cluster
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_lightning_restores_reordered_neuron_momentum_by_name(container) -> None:
+    host, cluster = _cluster_host(columns=2)
+    weights = [neuron.nucleus.model.weight for neuron in cluster.cluster.values()]
+    weight_set = set(weights)
+    remaining = [p for p in host.parameters() if p not in weight_set]
+    source = SGD([*weights, *remaining], lr=0.1, momentum=0.9)
+    for weight, marker in zip(weights, (1, 4), strict=True):
+        source.state[weight]["momentum_buffer"] = torch.full_like(weight, marker)
+    saved = source.state_dict()
+    group = saved["param_groups"][0]
+    original_ids = group["params"]
+    checkpoint = {
+        "optimizer_states": container([saved]),
+        OPTIMIZER_LAYOUT_CHECKPOINT_KEY: NeuronOptimizerNamedLayout.capture(
+            host, [source], [saved]
+        ),
+    }
+
+    target = SGD([*reversed(weights), *remaining], lr=0.2)
+    strategy = SingleDeviceStrategy(device="cpu")
+    strategy.optimizers = [target]
+    trainer = Mock(
+        spec=Trainer, state=None, optimizers=[target], lr_scheduler_configs=[]
+    )
+    callback = NeuronClusterOptimizerSyncCallback()
+    callback.on_load_checkpoint(trainer, host, checkpoint)
+    callback.on_fit_start(trainer, host)
+    prepared_ids = group["params"]
+    with patch.dict(checkpoint, {OPTIMIZER_LAYOUT_CHECKPOINT_KEY: None}):
+        with pytest.raises(RuntimeError, match="retired optimizer layout"):
+            callback.on_load_checkpoint(trainer, host, checkpoint)
+    callback.on_load_checkpoint(trainer, host, checkpoint)
+    assert group["params"] is prepared_ids
+    strategy.load_optimizer_state_dict(checkpoint)
+    callback.on_train_start(trainer, host)
+
+    for weight, marker in zip(weights, (1, 4), strict=True):
+        torch.testing.assert_close(
+            target.state[weight]["momentum_buffer"], torch.full_like(weight, marker)
+        )
+    assert group["params"] is original_ids
+    callback.on_fit_end(trainer, host)
+
+
+def test_tuple_checkpoint_requires_named_layout_and_rolls_back_partial_load() -> None:
+    host = LightningModule()
+    host.layer = nn.Linear(2, 1)
+    optimizers = [SGD([parameter], lr=0.1) for parameter in host.parameters()]
+    trainer = Mock(
+        spec=Trainer, state=None, optimizers=optimizers, lr_scheduler_configs=[]
+    )
+    states = tuple(optimizer.state_dict() for optimizer in optimizers)
+    checkpoint: dict[str, object] = {"optimizer_states": states}
+    callback = NeuronClusterOptimizerSyncCallback()
+    with pytest.raises(RuntimeError, match="retired optimizer layout"):
+        callback.on_load_checkpoint(trainer, host, checkpoint)
+
+    callback.on_save_checkpoint(trainer, host, checkpoint)
+    callback.on_fit_start(trainer, host)
+    original_group = optimizers[0].param_groups[0]
+    original_ids = states[1]["param_groups"][0]["params"]
+    callback.on_load_checkpoint(trainer, host, checkpoint)
+    optimizers[0].load_state_dict(states[0])
+    with pytest.raises(RuntimeError, match="partial Neuron optimizer"):
+        callback.on_train_start(trainer, host)
+    callback.on_fit_end(trainer, host)
+    assert optimizers[0].param_groups[0] is original_group
+    assert states[1]["param_groups"][0]["params"] is original_ids
+
+
+def test_empty_tuple_checkpoint_still_validates_scheduler_count() -> None:
+    host = LightningModule()
+    host.layer = nn.Linear(2, 1)
+    optimizer = SGD(host.parameters(), lr=0.1)
+    trainer = Mock(
+        spec=Trainer, state=None, optimizers=[optimizer], lr_scheduler_configs=[]
+    )
+    callback = NeuronClusterOptimizerSyncCallback()
+    callback.on_fit_start(trainer, host)
+    checkpoint = {"optimizer_states": (), "lr_schedulers": [{}]}
+    with pytest.raises(RuntimeError, match="scheduler counts differ"):
+        callback.on_load_checkpoint(trainer, host, checkpoint)
+    callback.on_fit_end(trainer, host)
 
 
 def test_split_alias_with_custom_labels_requires_canonical_names_before_retry() -> None:
