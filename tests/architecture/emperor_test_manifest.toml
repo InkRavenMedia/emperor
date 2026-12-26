@@ -391,6 +391,8 @@ modules = [
 [families.layers]
 status = "partial"
 focused_tests = [
+  "tests/unit/test_hrm_transition_contract.py",
+  "tests/unit/test_recurrent_expansion_gradients.py",
   "tests/unit/test_sequence_expansion.py",
   "tests/unit/test_inspection_shape_trace.py",
   "tests/unit/test_layer*.py",
@@ -832,6 +834,7 @@ modules = [
 [families.transformer]
 status = "pending"
 focused_tests = [
+  "tests/unit/test_recurrent_expansion_gradients.py",
   "tests/unit/test_expert_soft_moe.py",
   "tests/unit/test_hierarchical_transformer_contracts.py",
   "tests/unit/test_sequence_expansion_contracts.py",

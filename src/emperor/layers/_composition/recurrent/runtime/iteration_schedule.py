@@ -47,26 +47,15 @@ class RecurrentBranchExecutionPlan:
     transition_count: int
     no_gradient_transition_count: int
 
-    def has_active_step(self, transition_index: int, all_items_halted: bool) -> bool:
-        has_remaining_steps = transition_index < self.transition_count
-        has_active_items = not all_items_halted
-        return has_remaining_steps and has_active_items
-
     def starts_gradient_suffix(self, transition_index: int) -> bool:
         has_no_gradient_prefix = self.no_gradient_transition_count > 0
         is_first_gradient_step = transition_index == self.no_gradient_transition_count
         return has_no_gradient_prefix and is_first_gradient_step
 
-    @staticmethod
-    def gradient_context_for_step(
-        tracks_gradients: bool,
-    ) -> AbstractContextManager[None]:
-        if tracks_gradients:
+    def gradient_context(self, transition_index: int) -> AbstractContextManager[None]:
+        if self.tracks_gradients(transition_index):
             return nullcontext()
         return torch.no_grad()
-
-    def gradient_context(self, transition_index: int) -> AbstractContextManager[None]:
-        return self.gradient_context_for_step(self.tracks_gradients(transition_index))
 
     def tracks_gradients(self, transition_index: int) -> bool:
         return transition_index >= self.no_gradient_transition_count

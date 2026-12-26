@@ -30,13 +30,23 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
 
     def __init__(self, cfg: HierarchicalReasoningModelRecurrentConfig) -> None:
         super().__init__(cfg)
+        assert cfg.low_cycles is not None
+        assert cfg.initialization_standard_deviation is not None
         self.low_cycles: int = cfg.low_cycles
         self.initialization_standard_deviation: float = (
             cfg.initialization_standard_deviation
         )
         self.__register_initial_buffers()
-        self.high_model = self._build_transition_model(cfg.high_block_config)
-        self.low_model = self._build_transition_model(cfg.low_block_config)
+        self.high_model = self._build_transition_model(
+            cfg.high_block_config, role="high_block_config"
+        )
+        self.low_model = self._build_transition_model(
+            cfg.low_block_config, role="low_block_config"
+        )
+        validator = cast(
+            type[HierarchicalReasoningModelRecurrentValidator], self.VALIDATOR
+        )
+        validator.validate_role_ownership(self.high_model, self.low_model)
 
     def __register_initial_buffers(self) -> None:
         for buffer_name in ("high_initial", "low_initial"):
@@ -48,11 +58,14 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
     def initialize_recurrent_state(
         self, state: LayerState, include_caller_loss: bool = True
     ) -> HierarchicalReasoningModelState:
-        self.VALIDATOR.validate_initial_buffers(
+        validator = cast(
+            type[HierarchicalReasoningModelRecurrentValidator], self.VALIDATOR
+        )
+        validator.validate_initial_buffers(
             state.hidden,
             high_initial=self.high_initial,
             low_initial=self.low_initial,
-            expected_feature_dim=self.cfg.output_dim,
+            expected_feature_dim=cast(int, self.cfg.output_dim),
         )
         initial_shape = (1,) * (state.hidden.ndim - 1) + (state.hidden.shape[-1],)
         high = self.high_initial.view(initial_shape).expand_as(state.hidden)
@@ -104,12 +117,11 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
 
     def __run_block(self, state: LayerState, *, update_high: bool) -> LayerState:
         block = self.high_model if update_high else self.low_model
-        block_input = state.hidden
-        output_state = self._call_transition_block(block, state)
-        self.VALIDATOR.validate_transition_output(
-            output_state, block_input, self.cfg.output_dim
+        return self._call_transition_block(
+            block,
+            state,
+            role="high_block_config" if update_high else "low_block_config",
         )
-        return output_state
 
     def update_state(
         self,

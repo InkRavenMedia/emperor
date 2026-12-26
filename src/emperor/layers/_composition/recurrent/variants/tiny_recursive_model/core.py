@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from torch import Tensor
@@ -8,7 +7,6 @@ from torch import Tensor
 from emperor.layers._composition.recurrent.base import RecurrentCompositionAbstract
 from emperor.layers._composition.recurrent.runtime.handoff import RecurrentDepthHandoff
 from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
-    RecurrentBranchExecutionPlan,
     RecurrentIterationSchedule,
 )
 from emperor.layers._composition.recurrent.validation import (
@@ -17,7 +15,6 @@ from emperor.layers._composition.recurrent.validation import (
 from emperor.layers._composition.recurrent.variants.tiny_recursive_model.step import (
     TinyRecursiveModelStep,
 )
-from emperor.nn import ForwardSchedule
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
@@ -87,35 +84,4 @@ class TinyRecursiveModelRecurrent(RecurrentCompositionAbstract):
             expected_feature_dim=self.output_dim,
         )
 
-        with ForwardSchedule.once_per_recurrent_run():
-            if self.recurrent_iteration_schedule.transitioning:
-                return self.handoff.run_and_blend_depth_results(
-                    state, runtime_modules=self.modules
-                )
-            updated_state = self.__run_recurrence_with_step_limit(state)
-            self.recurrent_iteration_schedule.record_successful_forward()
-            return updated_state
-
-    def __run_recurrence_with_step_limit(self, state: LayerState) -> LayerState:
-        recurrent_state = self.step.initialize_recurrent_state(state)
-        if self.has_halting:
-            recurrent_state = replace(
-                recurrent_state,
-                transition_limit=self.recurrent_iteration_schedule.active_transition_count,
-            )
-        while recurrent_state.has_active_step(
-            self.recurrent_iteration_schedule.active_transition_count
-        ):
-            recurrent_state = recurrent_state.detach_at_gradient_boundary(
-                self.recurrent_iteration_schedule.no_gradient_transition_count
-            )
-            tracks_gradients = recurrent_state.tracks_gradients(
-                self.recurrent_iteration_schedule.no_gradient_transition_count
-            )
-            with RecurrentBranchExecutionPlan.gradient_context_for_step(
-                tracks_gradients
-            ):
-                recurrent_state = self.step(recurrent_state, tracks_gradients)
-
-        output_state = self.step.finalize(recurrent_state)
-        return state.commit_recurrent_output(output_state)
+        return self.handoff.run(state, runtime_modules=self.modules)

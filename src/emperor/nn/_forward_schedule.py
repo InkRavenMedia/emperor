@@ -178,16 +178,21 @@ class ForwardSchedule:
 
     @staticmethod
     @contextmanager
-    def preserve_updates() -> Generator[None, None, None]:
+    def preserve_updates(
+        *, commit_on_success: bool = False
+    ) -> Generator[None, None, None]:
+        """Protect pending outer calls during provisional or fallible work."""
         run, group = _active_run.get(), _active_group.get()
         pending_run = run.completed.copy() if run is not None else {}
         pending_group = group.values.copy() if group is not None else {}
+        restore = True
         try:
             yield
+            restore = not commit_on_success
         finally:
-            if run is not None:
+            if restore and run is not None:
                 run.completed.clear()
                 run.completed.update(pending_run)
-            if group is not None:
+            if restore and group is not None:
                 group.values.clear()
                 group.values.update(pending_group)
