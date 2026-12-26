@@ -8,6 +8,7 @@ focused_tests = [
   "tests/unit/test_validator_base.py",
   "tests/unit/test_nn.py",
   "tests/unit/test_forward_schedule.py",
+  "tests/unit/test_gradient_norm.py",
   "tests/unit/test_soft_slot_routing.py",
   "tests/unit/test_nn_visualization.py",
   "tests/unit/test_monitor_emission_policy.py",
@@ -46,6 +47,7 @@ modules = [
   "src/emperor/nn/__init__.py",
   "src/emperor/nn/_module.py",
   "src/emperor/nn/_forward_schedule.py",
+  "src/emperor/nn/_gradient_norm.py",
   "src/emperor/nn/_soft_slot_routing.py",
   "src/emperor/nn/_token_axis.py",
   "src/emperor/nn/_validation.py",
@@ -1207,6 +1209,7 @@ modules = [
 [families.experiments]
 status = "pending"
 focused_tests = [
+  "tests/integration/test_gradient_clipping.py",
   "tests/model_packages/test_image_head_adaptive_config.py",
   "tests/model_packages/test_image_patch_geometry.py",
   "tests/model_packages/test_masked_image_decoder.py",
@@ -1226,6 +1229,7 @@ focused_tests = [
   "tests/unit/test_translation_experiment.py",
 ]
 integration_tests = [
+  "tests/integration/test_gradient_clipping.py",
   "tests/unit/test_transformer_translation_integration.py",
   "tests/model_packages/vit/test_mixed_image_run.py",
 ]
@@ -1242,6 +1246,7 @@ modules = [
   "src/emperor/experiments/_auxiliary_loss.py",
   "src/emperor/experiments/_cluster.py",
   "src/emperor/experiments/_config_validation.py",
+  "src/emperor/experiments/_optimization.py",
   "src/emperor/experiments/_perplexity.py",
   "src/emperor/experiments/_tasks.py",
   "src/emperor/experiments/bert_pretraining/__init__.py",

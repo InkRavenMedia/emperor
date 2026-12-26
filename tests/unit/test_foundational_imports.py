@@ -184,6 +184,7 @@ print(json.dumps({
                     "ForwardSchedule",
                     "ForwardScheduleCounterOptions",
                     "TokenAxisModel",
+                    "GradientNorm",
                 ],
                 "ipython_display": False,
                 "matplotlib_pyplot": True,

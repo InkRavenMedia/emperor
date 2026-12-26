@@ -5,9 +5,10 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
-from lightning import LightningModule
 from torch import Tensor
 from torch.nn import Parameter
+
+from emperor.experiments._optimization import ExperimentModule
 
 if TYPE_CHECKING:
     from lightning.pytorch.core.optimizer import LightningOptimizer
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from emperor.neuron import LocalLearningBatch
 
 
-class ClusterExperiment(LightningModule):
+class ClusterExperiment(ExperimentModule):
     def __init__(self, config: object) -> None:
         super().__init__()
         from emperor.neuron import LocalLearningBatch, NeuronUpdateOptions

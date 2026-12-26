@@ -2,11 +2,11 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from lightning import LightningModule
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._config_validation import _ExperimentConfigValidator
+from emperor.experiments._optimization import ExperimentModule
 
 from ._metrics import SequenceClassifierMetricsLogger
 from ._records import SequenceClassifierBatch, SequenceClassifierStepOutput
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class SequenceClassifierExperiment(LightningModule):
+class SequenceClassifierExperiment(ExperimentModule):
     VALIDATOR = _ExperimentConfigValidator
 
     def __init__(self, cfg: "ModelConfig"):
@@ -37,9 +37,7 @@ class SequenceClassifierExperiment(LightningModule):
         self.metrics.log_training_step(self.log_dict, output)
         return output.total_loss
 
-    def validation_step(
-        self, batch: SequenceClassifierBatch, batch_idx: int
-    ) -> Tensor:
+    def validation_step(self, batch: SequenceClassifierBatch, batch_idx: int) -> Tensor:
         output = self._model_step(batch)
         self.metrics.log_validation_step(self.log_dict, output)
         return output.total_loss
@@ -72,17 +70,12 @@ class SequenceClassifierExperiment(LightningModule):
             )
         tokens, labels = batch
         if not isinstance(tokens, Tensor) or tokens.ndim != 2:
-            raise ValueError(
-                "Sequence-classifier tokens must be a rank-2 tensor."
-            )
+            raise ValueError("Sequence-classifier tokens must be a rank-2 tensor.")
         if not isinstance(labels, Tensor) or labels.ndim != 1:
-            raise ValueError(
-                "Sequence-classifier labels must be a rank-1 tensor."
-            )
+            raise ValueError("Sequence-classifier labels must be a rank-1 tensor.")
         if tokens.size(0) != labels.size(0):
             raise ValueError(
-                "Sequence-classifier tokens and labels must share the batch "
-                "dimension."
+                "Sequence-classifier tokens and labels must share the batch dimension."
             )
         return tokens, labels
 
@@ -108,8 +101,7 @@ class SequenceClassifierExperiment(LightningModule):
             )
         if logits.size(0) != labels.size(0):
             raise ValueError(
-                "Sequence-classifier logits and labels must share the batch "
-                "dimension."
+                "Sequence-classifier logits and labels must share the batch dimension."
             )
         if logits.size(1) != self.num_classes:
             raise ValueError(
