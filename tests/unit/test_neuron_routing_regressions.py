@@ -214,6 +214,7 @@ class TestNeuronRecurrentStepContracts(unittest.TestCase):
         self.assertEqual(result.escaped_mask.tolist(), [False, True, False, False])
         self.assertEqual(result.final_mask.tolist(), [False, True, False, True])
         step = result.trace.steps[0]
+        self.assertEqual(step.active_mask.tolist(), [True, False, False, False])
         self.assertEqual(step.chosen_branch_indices.tolist(), [0, 1, 0, 0])
         result.hidden.sum().backward()
         torch.testing.assert_close(hidden.grad, gains.expand_as(hidden))
