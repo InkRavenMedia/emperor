@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.halting import HaltingConfig
 from emperor.layers import LayerStack, LayerStackConfig
@@ -71,9 +71,8 @@ class WeightedReadinessVoteConfig(ExitConfig):
 
     def build_readiness(self, width: int) -> LinearAbstract | LayerStack:
         if self.model_config is None:
-            return LinearLayerConfig(
-                input_dim=width, output_dim=1, bias_flag=True
-            ).build()
+            head = LinearLayerConfig(input_dim=width, output_dim=1, bias_flag=True)
+            return cast("LinearAbstract", head.build())
         stack = HaltingConfig.scalar_gate_stack(self.model_config, width).build()
         if not isinstance(stack, LayerStack):
             raise TypeError("A readiness model must build a LayerStack.")
