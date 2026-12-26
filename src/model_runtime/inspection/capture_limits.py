@@ -29,6 +29,8 @@ class InspectionCaptureLimits:
     maximum_tensor_observations: int = 65_536
     maximum_tensor_nesting_depth: int = 64
     maximum_output_bytes: int = 32 * 1024**2
+    # Hard work budget for counting hidden children of summarized Neuron grids.
+    maximum_summary_visits: int = 250_000
 
     def __post_init__(self) -> None:
         for limit_field in fields(self):

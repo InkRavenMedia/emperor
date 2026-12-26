@@ -209,6 +209,23 @@ def _details_suffix(details: Mapping[str, Any]) -> str:
             f"gate:{'enabled' if recurrent.get('gate') else 'off'},"
             f"halting:{'enabled' if recurrent.get('halting') else 'off'}"
         )
+        roles = recurrent.get("roles")
+        schedule = recurrent.get("iterationSchedule")
+        if isinstance(roles, Mapping) and isinstance(schedule, Mapping):
+            for name in ("high", "low"):
+                role = roles[name]
+                pieces.append(
+                    f"{name[0].upper()}={role['module']}({role['parameterCount']})"
+                )
+            pieces.extend(
+                (
+                    f"shared={recurrent['sharedParameterCount']}",
+                    f"cycles={schedule['activeIterations']}/{schedule['maximumIterations']}x{recurrent['lowCycles']}",
+                    f"tracked={recurrent['trackedSteps']}",
+                )
+            )
+    if details.get("childrenSummarized"):
+        pieces.append("children summarized")
     return " [" + ", ".join(pieces) + "]" if pieces else ""
 
 
