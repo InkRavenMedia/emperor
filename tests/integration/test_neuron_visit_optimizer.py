@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,12 +7,19 @@ import pytest
 import torch
 from lightning import Callback
 
-from emperor.neuron import NeuronClusterOptimizerSyncCallback
+from emperor.neuron import (
+    LocalLearningBatch,
+    NeuronClusterOptimizerSyncCallback,
+    NeuronOptimizerOptions,
+    NeuronUpdateOptions,
+    VisitOptimizerConfig,
+)
 from integration.test_neuron_local_learning import (
     batch,
     force_terminal,
     local_experiment,
 )
+from unit.test_neuron_local_routing import _local_tensor_config
 
 
 def task_and_site(monkeypatch, **options):
@@ -170,6 +178,28 @@ def test_growth_warmup_and_pruning_keep_distinct_optimizer_state(monkeypatch, tm
 
 
 @pytest.mark.training
+def test_private_optimizer_clip_preserves_extreme_gradient_direction(monkeypatch):
+    from emperor.neuron import LocalLearningBatch
+
+    _, neuron = task_and_site(
+        monkeypatch,
+        local_learning_optimizer_option="SGD",
+        local_learning_gradient_clip_val=1.0,
+    )
+    parameter = next(p for p in neuron.nucleus.parameters() if p.numel() >= 2)
+    before = parameter.detach().clone()
+    with LocalLearningBatch.capture() as recording:
+        loss = parameter.flatten()[:2] @ torch.tensor([3e30, -4e30])
+        norm = neuron.updates.visit(neuron, loss)
+    recording.supervise()
+    assert norm.item() == pytest.approx(5e30)
+    expected = before.clone()
+    expected.flatten()[:2] -= torch.tensor([0.6, -0.8]) * neuron.updates.cfg.rate(1)
+    torch.testing.assert_close(parameter, expected, rtol=0, atol=1e-7)
+    assert parameter.grad is None
+
+
+@pytest.mark.training
 def test_lightning_global_clip_is_separate_and_rgb_does_not_supervise(
     monkeypatch, tmp_path
 ):
@@ -241,6 +271,46 @@ def test_memory_first_visit_is_unsupervised_and_skips_decay(monkeypatch):
         assert neuron.updates.optimizer is None
         assert task.local_feedback_metrics["skipped_updates"] == 1
         torch.testing.assert_close(list(neuron.parameters()), initial, rtol=0, atol=0)
+
+
+def _private_cluster(algorithm, sites=1, *, warmup_steps=4, **options):
+    config = _local_tensor_config(initial_x_axis_total_neurons=sites)
+    config.learning_config = replace(
+        config.learning_config,
+        update_option=NeuronUpdateOptions.PER_VISIT,
+        optimizer_config=VisitOptimizerConfig(
+            optimizer_option=NeuronOptimizerOptions[algorithm],
+            warmup_steps=warmup_steps,
+            **options,
+        ),
+    )
+    return config.build()
+
+
+def _visit(site, objective):
+    with LocalLearningBatch.capture() as recording:
+        site.updates.visit(site, objective)
+    recording.supervise()
+
+
+@pytest.mark.training
+@pytest.mark.parametrize(
+    ("warmup", "decay", "gradients", "change"),
+    [(2, 1.0, [1e-308, 1e-308], 1.5), (0, 1e-200, [0.0, 0.0, 1e92], 1.0)],
+)
+def test_finite_visit_rate_updates_only_the_selected_weight(
+    warmup, decay, gradients, change
+):
+    cluster = _private_cluster(
+        "SGD", warmup_steps=warmup, learning_rate=1e308, decay_rate=decay
+    ).double()
+    site = cluster.cluster["neuron_1_1_1"]
+    parameter = next(site.nucleus.parameters())
+    expected = parameter.detach().clone()
+    expected.flatten()[0] -= change
+    for gradient in gradients:
+        _visit(site, parameter.flatten()[0] * gradient)
+    torch.testing.assert_close(parameter, expected, rtol=1e-15, atol=0)
 
 
 @pytest.mark.training
