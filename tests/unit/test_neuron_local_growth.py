@@ -1,3 +1,4 @@
+import copy
 import tempfile
 import unittest
 from pathlib import Path
@@ -107,6 +108,68 @@ class TestLocalNeuronGrowth(NeuronTestCase):
                     ),
                 )
             ),
+        )
+
+    def test_recurrent_weight_shape_is_checked_before_membership_changes(self):
+        config = self.recurrent_cluster_config(threshold=2, cadence=3)
+        source = config.build()
+        incoming = source.state_dict()
+        key = next(
+            name
+            for name in incoming
+            if ".nucleus.model.step.block_model." in name and name.endswith(".weight")
+        )
+        malformed = {**incoming, key: torch.ones(3, 3, 7)}
+        for assign in (False, True):
+            with self.subTest(assign=assign):
+                target = config.build()
+                target.cluster["neuron_1_1_1"] = target.initialize_neuron(1, 1, 1)
+                sites = tuple(target.cluster.items())
+                original = copy.deepcopy(target.state_dict())
+                parameter_ids = list(map(id, target.parameters()))
+                with self.assertRaisesRegex(RuntimeError, "size mismatch"):
+                    target.load_state_dict(malformed, strict=True, assign=assign)
+                self.assertEqual(tuple(target.cluster.items()), sites)
+                self.assertEqual(list(map(id, target.parameters())), parameter_ids)
+                self.assertFalse(target.checkpoint_removed_parameter_ids)
+                torch.testing.assert_close(
+                    target.state_dict(), original, rtol=0, atol=0
+                )
+
+                legacy = {
+                    name.replace(".model.step.", ".model."): value
+                    for name, value in incoming.items()
+                }
+                target.load_state_dict(legacy, strict=True)
+                torch.testing.assert_close(
+                    target.state_dict(), incoming, rtol=0, atol=0
+                )
+
+    def test_recurrent_additional_load_hook_can_still_reshape_a_weight(self):
+        config = self.recurrent_cluster_config(threshold=2, cadence=3)
+        source = config.build()
+        target = config.build()
+        target.cluster["neuron_1_1_1"] = target.initialize_neuron(1, 1, 1)
+        child = target.cluster["neuron_2_1_1"].nucleus.model
+        checkpoint = source.state_dict()
+        key = next(
+            name
+            for name in checkpoint
+            if ".nucleus.model.step.block_model." in name and name.endswith(".weight")
+        )
+        expected = checkpoint[key]
+        checkpoint[key] = expected.reshape(1, -1, 1)
+        calls = []
+
+        def reshape_weight(module, state, prefix, *_):
+            calls.append(prefix)
+            state[key] = state[key].reshape_as(expected)
+
+        with child.register_load_state_dict_pre_hook(reshape_weight):
+            target.load_state_dict(checkpoint, strict=True)
+        self.assertEqual(calls, ["cluster.neuron_2_1_1.nucleus.model."])
+        torch.testing.assert_close(
+            target.state_dict(), source.state_dict(), rtol=0, atol=0
         )
 
     def test_routed_training_threshold_and_settled_standard_depth_are_independent(self):
