@@ -893,8 +893,10 @@ class TestSequenceNeuronCluster(NeuronTestCase):
                 hidden_state_mode=HaltingHiddenStateModeOptions.RAW,
             ),
         ).build()
-        padding = torch.tensor([[False, True, False], [False, False, True]])
-        hidden = torch.randn(2, 3, self.input_dim, requires_grad=True)
+        padding = torch.tensor([[False, True, False], [False, False, True]]).repeat(
+            2, 1
+        )
+        hidden = torch.randn(4, 3, self.input_dim, requires_grad=True)
         state = TransformerEncoderLayerState(hidden, key_padding_mask=padding)
 
         result = cluster(state)

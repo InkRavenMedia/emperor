@@ -1,15 +1,23 @@
 """Public Neuron Cluster routing checks for precision, token layout and trace storage."""
 
+import math
 from dataclasses import fields, replace
 
 import pytest
 import torch
 from torch import nn
 
-from emperor.halting import HaltingHiddenStateModeOptions, SoftHaltingConfig
+from emperor.halting import (
+    AdaptiveComputationTimeConfig,
+    HaltingHiddenStateModeOptions,
+    SoftHaltingConfig,
+)
 from emperor.layers import AttentionResidualConfig
 from emperor.linears import LinearLayerConfig
-from emperor.neuron import NeuronClusterConfig, NeuronSequenceRoutingOptions
+from emperor.neuron import (
+    NeuronClusterConfig,
+    NeuronSequenceRoutingOptions,
+)
 from emperor.transformer import (
     SequenceExpansionConfig,
     TransformerDecoderLayerState,
@@ -86,6 +94,42 @@ def test_masked_summary_preserves_dtype_precision_and_gradients(width, dtype):
 
 
 @pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64, torch.bfloat16])
+def test_extreme_masked_summary_retains_finite_means_and_gradients(width, dtype):
+    cluster = _cluster(width).to(dtype)
+    observed = []
+    router = cluster.entry_sampler.router.model
+    with torch.no_grad():
+        router.layers[0].model.weight_params.zero_()
+        router.layers[0].model.bias_params.copy_(torch.tensor([0.0, -1000.0]))
+    router.register_forward_pre_hook(
+        lambda module, args: observed.append(args[0].hidden)
+    )
+    high = torch.finfo(dtype).max
+    low = torch.finfo(dtype).tiny * torch.finfo(dtype).eps
+    padding = torch.ones(3, 128, dtype=torch.bool)
+    padding[0, ::64] = False
+    padding[1, :4] = False
+    hidden = torch.full((3, 128, 4), torch.nan, dtype=dtype)
+    hidden[0, ::64] = torch.tensor([high, -high, low, 3.0], dtype=dtype)
+    hidden[1, :4] = torch.tensor([high, high, -high, -high], dtype=dtype)[:, None]
+    hidden.requires_grad_()
+    cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+    expected = hidden.new_zeros(3, 4)
+    expected[0] = hidden[0, 0].detach()
+    torch.testing.assert_close(observed[0], expected, rtol=0, atol=0)
+    # A fallback that scales the incoming gradient before dividing it can
+    # overflow even when it recovers the correct forward result.
+    seed = torch.full_like(expected, high * 0.625)
+    (gradient,) = torch.autograd.grad(observed[0], hidden, seed)
+    counts = (~padding).sum(1, keepdim=True).clamp_min(1)
+    target = (
+        (seed / counts)[:, None].expand_as(hidden).masked_fill(padding[..., None], 0)
+    )
+    torch.testing.assert_close(gradient, target, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("width", [1, 2])
 @pytest.mark.parametrize("batch_size", [0, 1])
 @pytest.mark.parametrize(
     "name,shape,dtype,error",
@@ -157,6 +201,260 @@ def test_negative_infinity_and_boolean_exclusions_agree(width):
     torch.testing.assert_close(first.key_padding_mask, second.key_padding_mask)
 
 
+class _ShiftRows(nn.Module):
+    def __init__(self, shift, dtype):
+        super().__init__()
+        self.shift = nn.Parameter(torch.tensor(shift, dtype=dtype))
+
+    def forward(self, state):
+        # A same-dtype child can update its private input and return an alias.
+        hidden = state.hidden.to(self.shift.dtype)
+        return replace(state, hidden=hidden.add_(self.shift))
+
+
+def _act(mode, minimum):
+    return AdaptiveComputationTimeConfig(
+        threshold=0.99,
+        min_steps=minimum,
+        ponder_cost_weight=0.0,
+        hidden_state_mode=mode,
+        halting_gate_config=NeuronTestCase().router_config(4, 1).model_config,
+    )
+
+
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("minimum", [2, 3])
+@pytest.mark.parametrize("act", [False, True])
+def test_accumulated_encoder_distinguishes_dormant_and_zero_mass_steps(
+    width, minimum, act
+):
+    mode = HaltingHiddenStateModeOptions.ACCUMULATED
+    policy = (
+        _act(mode, minimum=minimum)
+        if act
+        else replace(
+            NeuronTestCase().halting_config(),
+            min_steps=minimum,
+            hidden_state_mode=mode,
+        )
+    )
+    cluster = _cluster(width, steps=minimum, halting_config=policy if act else None)
+    if not act:
+        # Match the tensor route's live gate replacement. Only ACT declares
+        # a forced final step at cluster configuration time.
+        cluster.halting_model = policy.build().eval()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    gate = cluster.halting_model.halting_gate_model.layers[0].model
+    with torch.no_grad():
+        for parameter in gate.parameters():
+            parameter.zero_()
+        gate.weight_params[0, -1] = -1000
+    hidden = torch.ones(2, 2, 4)
+    hidden[1, :, 0] = 0
+    padding = torch.tensor([[False, True], [False, False]])
+    hidden[padding] = torch.inf
+    hidden.requires_grad_()
+    result = cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+
+    # Dormant visits pass raw values. The first eligible gate spends 0 or
+    # 1/2. The last visit spends the remainder on that accumulated input.
+    expected = hidden.detach().masked_fill(padding[..., None], 0)
+    expected[0] = 0
+    expected[1] *= 0.75
+    torch.testing.assert_close(result.hidden, expected)
+    torch.testing.assert_close(result.key_padding_mask, padding)
+    result.hidden[..., 1].sum().backward()
+    torch.testing.assert_close(hidden.grad[..., 1], expected[..., 1])
+
+
+@pytest.mark.parametrize("act", [False, True])
+def test_encoder_accepts_custom_gate_with_only_cumulative_probabilities(
+    act, monkeypatch
+):
+    policy = (
+        _act(HaltingHiddenStateModeOptions.RAW, minimum=1)
+        if act
+        else NeuronTestCase().halting_config()
+    )
+    cluster = _cluster(steps=2, halting_config=policy)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    receiver = next(iter(cluster.cluster.values()))
+    receiver.nucleus.model = _ShiftRows(2.0, torch.float32)
+    gate = cluster.halting_model
+    with torch.no_grad():
+        for parameter in gate.parameters():
+            parameter.zero_()
+    update = gate.update_halting_state
+
+    def cumulative_state(*args, **kwargs):
+        state, output = update(*args, **kwargs)
+        # A custom gate can construct its result from the public fields alone.
+        return replace(state), output
+
+    monkeypatch.setattr(gate, "update_halting_state", cumulative_state)
+    hidden = torch.randn(3, 2, 4, requires_grad=True)
+    result = cluster(TransformerEncoderLayerState(hidden))
+    # ACT spends 1/2 twice. Stick breaking spends 1/2, 1/4 and the remainder.
+    torch.testing.assert_close(result.hidden, hidden + (3.0 if act else 3.5))
+    result.hidden.sum().backward()
+    torch.testing.assert_close(hidden.grad, torch.ones_like(hidden))
+
+
+@pytest.mark.parametrize("act", [False, True])
+def test_small_halting_mass_still_weights_a_large_intermediate_response(act):
+    policy = (
+        _act(HaltingHiddenStateModeOptions.RAW, minimum=1)
+        if act
+        else NeuronTestCase().halting_config()
+    )
+    cluster = _cluster(steps=2, halting_config=policy)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    first, second = cluster.cluster.values()
+    other = first.terminal.neuron_connections.tolist().index([2, 1, 1])
+    first.terminal.sampler = ScriptedSampler([other], [1.0])
+    first.nucleus.model = _ShiftRows(-1e9, torch.float32)
+    second.nucleus.model = _ShiftRows(1e9, torch.float32)
+    gate = cluster.halting_model.halting_gate_model.layers[0].model
+    with torch.no_grad():
+        for parameter in gate.parameters():
+            parameter.zero_()
+        gate.weight_params[0, -1] = -2e-8
+
+    # Responses 0, 1e9, 0 isolate the second step. Its mass is too small
+    # to change the cumulative FP32 probability of 1/2 from the first step.
+    result = cluster(TransformerEncoderLayerState(torch.full((1, 2, 4), 1e9)))
+    probability = torch.tensor(-20.0).sigmoid().item()
+    expected = 1e9 * probability * (1 if act else 0.5)
+    value = result.hidden[0, 0, 0]
+    assert value.item() == pytest.approx(expected)
+    value.square().backward()
+    derivative = 2 * expected**2 * (1 - probability) * 1e9
+    assert gate.weight_params.grad[0, -1].item() == pytest.approx(derivative, rel=1e-5)
+
+
+class _WideGate(nn.Module):
+    def __init__(self, magnitude):
+        super().__init__()
+        self.weight = nn.Parameter(torch.tensor(-110.0, dtype=torch.float64))
+        self.magnitude = magnitude
+
+    def forward_hidden(self, hidden):
+        halt = hidden[:, 0].double() / self.magnitude * self.weight
+        return torch.stack((torch.zeros_like(halt), halt), dim=-1)
+
+
+@pytest.mark.parametrize("soft", [False, True])
+@pytest.mark.parametrize(
+    "dtype,amp", [(torch.float16, torch.bfloat16), (torch.bfloat16, torch.float16)]
+)
+def test_encoder_gate_preserves_promoted_dtypes_under_cross_autocast(soft, dtype, amp):
+    policy = NeuronTestCase().halting_config()
+    if soft:
+        policy = SoftHaltingConfig(
+            **{f.name: getattr(policy, f.name) for f in fields(policy)}
+        )
+    cluster = _cluster(steps=2, halting_config=policy).to(dtype).eval()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    hidden = torch.ones(1, 1, 4, dtype=dtype, requires_grad=True)
+    with torch.autocast("cpu", dtype=amp):
+        result = cluster(TransformerEncoderLayerState(hidden))
+
+    assert result.hidden.dtype == (dtype if soft else torch.float32)
+    assert result.loss.dtype == torch.float32
+    (gradient,) = torch.autograd.grad(result.hidden.sum() + result.loss, hidden)
+    torch.testing.assert_close(gradient, torch.ones_like(hidden))
+
+
+class _AffineResponse(nn.Module):
+    def __init__(self, shift=0.0):
+        super().__init__()
+        self.shift = shift
+
+    def forward(self, state):
+        values = state.hidden - self.shift if self.shift else state.hidden * 0.5
+        return replace(state, hidden=values)
+
+
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("soft,shift", [(False, 0), (True, 0), (True, 4), (True, 4096)])
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
+)
+def test_accumulated_encoder_ponder_preserves_token_gradients(
+    width, soft, shift, dtype
+):
+    config = NeuronTestCase().halting_config(input_dim=4, threshold=0.995)
+    config.hidden_state_mode = HaltingHiddenStateModeOptions.ACCUMULATED
+    if soft:
+        config = SoftHaltingConfig(
+            **{f.name: getattr(config, f.name) for f in fields(config)}
+        )
+    cluster = _cluster(width, steps=6 if soft else 5, halting_config=config).double()
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    if soft:
+        for site in cluster.cluster.values():
+            site.nucleus.model = _AffineResponse(shift)
+    gate = next(cluster.halting_model.parameters())
+    with torch.no_grad():
+        gate.zero_()
+        gate[0, 1] = -3.0 if soft else -1.0
+    values = [5.0] * 4 if soft else [3.75, 0.0, 0.0, 0.0]
+    if shift:
+        # A near-certain continuation can carry a large token value
+        # even when every gate and token gradient fits its own dtype.
+        values = [4.0 * shift] * 4
+    reference = torch.tensor([[values]], dtype=torch.float64, requires_grad=True)
+    unit = cluster(TransformerEncoderLayerState(reference))
+    expected = torch.autograd.grad(unit.loss, (reference, gate))
+
+    cluster.to(dtype)
+    fraction = 0.215 if soft else 0.47
+    weight = torch.finfo(dtype).max * (3 / 14 if shift else fraction)
+    cluster.halting_model.ponder_cost_weight = weight
+    source = reference.detach().to(dtype).requires_grad_()
+    result = cluster(TransformerEncoderLayerState(source))
+    gradients = torch.autograd.grad(
+        result.loss, (source, next(cluster.halting_model.parameters()))
+    )
+    tolerance = max(4 * torch.finfo(dtype).eps, 1e-12)
+    for actual, baseline in zip(
+        (result.loss, *gradients), (unit.loss, *expected), strict=True
+    ):
+        torch.testing.assert_close(
+            actual.double() / weight, baseline, atol=tolerance, rtol=tolerance
+        )
+
+
+@pytest.mark.parametrize("soft", [False, True])
+@pytest.mark.parametrize(
+    "dtype,exponent",
+    [(torch.float32, -122), (torch.bfloat16, -114), (torch.float64, -1010)],
+)
+def test_ponder_weight_preserves_small_readout_gradients(soft, dtype, exponent):
+    config = NeuronTestCase().halting_config(input_dim=4, threshold=0.995)
+    config.hidden_state_mode = HaltingHiddenStateModeOptions.ACCUMULATED
+    if soft:
+        config = SoftHaltingConfig(
+            **{f.name: getattr(config, f.name) for f in fields(config)}
+        )
+    cluster = _cluster(steps=4, halting_config=config).to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    for site in cluster.cluster.values():
+        site.nucleus.model = _AffineResponse()
+    gate = next(cluster.halting_model.parameters())
+    with torch.no_grad():
+        gate.zero_()
+    gradients = []
+    for weight in (1.0, torch.finfo(dtype).max / 8):
+        cluster.halting_model.ponder_cost_weight = weight
+        source = torch.tensor([[[2.0**exponent, 1.0, 0.0, 0.0]]], dtype=dtype)
+        result = cluster(TransformerEncoderLayerState(source))
+        (gradient,) = torch.autograd.grad(result.hidden[..., 0].sum(), gate)
+        gradients.append(gradient[1, 0])
+    assert gradients[0] != 0
+    torch.testing.assert_close(gradients[1], gradients[0], atol=0, rtol=0.05)
+
+
 class _ExpandingProcessor(nn.Module):
     def __init__(self, count):
         super().__init__()
@@ -202,6 +500,169 @@ def test_expansion_keeps_original_slots_and_appends_every_new_token(width, holes
     assert original.grad[padding].count_nonzero() == 0
     for neuron in (first, second):
         assert neuron.nucleus.model.expansion.new_position_vector.grad.abs().sum() > 0
+
+
+def _soft_halting(mode=HaltingHiddenStateModeOptions.RAW, *, threshold=0.4):
+    return SoftHaltingConfig(
+        input_dim=4,
+        threshold=threshold,
+        min_steps=1,
+        ponder_cost_weight=0.01,
+        hidden_state_mode=mode,
+    )
+
+
+@pytest.mark.parametrize("soft", [False, True])
+@pytest.mark.parametrize(
+    "dtype,steps,gap", [(torch.bfloat16, 64, 6), (torch.float16, 200, 8)]
+)
+@torch.no_grad()
+def test_small_halt_probabilities_conserve_encoder_mass(soft, dtype, steps, gap):
+    policy = NeuronTestCase().halting_config()
+    if soft:
+        policy = SoftHaltingConfig(
+            **{f.name: getattr(policy, f.name) for f in fields(policy)}
+        )
+    cluster = (
+        _cluster(steps=steps - int(not soft), halting_config=policy).to(dtype).eval()
+    )
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    gate = next(cluster.halting_model.parameters())
+    gate.zero_()
+    gate[0, 1] = -gap
+    hidden = torch.ones(1, 1, 4, dtype=dtype)
+
+    result = cluster(TransformerEncoderLayerState(hidden))
+
+    # Each gate sees the same hidden value. Expected capped depth is the sum
+    # of the probabilities of surviving at least one, two, ... steps.
+    continuation = 1 / (1 + math.exp(-gap))
+    expected = sum(continuation**step for step in range(1, steps + 1))
+    torch.testing.assert_close(result.loss, hidden.new_tensor(expected), rtol=0, atol=0)
+    torch.testing.assert_close(result.hidden, hidden, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype,steps", [(torch.bfloat16, 300), (torch.float16, 2056)])
+@torch.no_grad()
+def test_soft_ponder_counts_every_optional_encoder_visit(dtype, steps):
+    template = NeuronTestCase().halting_config()
+    policy = SoftHaltingConfig(
+        **{f.name: getattr(template, f.name) for f in fields(template)}
+    )
+    cluster = _cluster(steps=steps, halting_config=policy).to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    gate = next(cluster.halting_model.parameters())
+    gate.zero_()
+    gate[0, 1] = -1000
+    hidden = torch.ones(1, 1, 4, dtype=dtype)
+
+    visits = []
+    receiver = next(iter(cluster.cluster.values())).nucleus
+    with receiver.register_forward_pre_hook(lambda *_: visits.append(1)):
+        result = cluster(TransformerEncoderLayerState(hidden))
+
+    # The first visit is mandatory. The gate spends all its mass at the cap.
+    assert len(visits) == steps + 1
+    torch.testing.assert_close(result.hidden, hidden, atol=0, rtol=0)
+    torch.testing.assert_close(result.loss, hidden.new_tensor(steps), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("preserve", [True, False])
+@pytest.mark.parametrize("mode", list(HaltingHiddenStateModeOptions))
+def test_soft_halt_freezes_the_previous_expansion_and_its_layout(width, preserve, mode):
+    cluster = _cluster(width, preserve=preserve, halting_config=_soft_halting(mode))
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    processor = _ExpandingProcessor(1)
+    next(iter(cluster.cluster.values())).nucleus.model = processor
+    with torch.no_grad():
+        processor.expansion.new_position_vector.fill_(10)
+
+    # Packed expansion can fill existing holes without increasing the width.
+    padding = torch.tensor([[False, True, False, True]])
+    hidden = torch.ones(1, 4, 4, requires_grad=True)
+    result = cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+    if preserve:
+        expected = [1, 0, 1, 0, 11, 0]
+        excluded = [False, True, False, True, False, True]
+    else:
+        expected = [1, 1, 11, 0]
+        excluded = [False, False, False, True]
+    torch.testing.assert_close(result.key_padding_mask, torch.tensor([excluded]))
+    values = hidden.new_tensor(expected)[None, :, None].expand(-1, -1, 4)
+    torch.testing.assert_close(result.hidden, values)
+    result.hidden.sum().backward()
+    gradient = (~padding).unsqueeze(-1).expand_as(hidden) * 1.5
+    torch.testing.assert_close(hidden.grad, gradient)
+    torch.testing.assert_close(
+        processor.expansion.new_position_vector.grad, torch.ones(4)
+    )
+
+
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("mode", list(HaltingHiddenStateModeOptions))
+def test_soft_halt_keeps_row_specific_lengths_across_later_visits(width, mode):
+    cluster = _cluster(
+        width, steps=2, history=True, halting_config=_soft_halting(mode, threshold=0.6)
+    )
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    processor = _ExpandingProcessor(1)
+    next(iter(cluster.cluster.values())).nucleus.model = processor
+    gate = nn.Linear(4, 2, bias=False)
+    cluster.halting_model._gate = nn.Sequential(gate)
+    with torch.no_grad():
+        processor.expansion.new_position_vector.zero_()
+        gate.weight.zero_()
+        gate.weight[0, 0] = 4
+
+    # The first row freezes immediately, the second on the next visit. The
+    # third continues. Zero values in the second row are valid generated tokens.
+    hidden = torch.tensor([-1.0, 0.0, 1.0]).view(3, 1, 1).expand(3, 3, 4)
+    hidden.requires_grad_()
+    result = cluster(TransformerEncoderLayerState(hidden))
+    padding = torch.arange(6)[None, :] >= torch.tensor([[4], [5], [6]])
+    torch.testing.assert_close(result.key_padding_mask, padding)
+    assert not result.hidden[padding].count_nonzero()
+    (result.hidden.sum() + result.loss).backward()
+    assert hidden.grad.isfinite().all() and gate.weight.grad.isfinite().all()
+
+
+def test_soft_halt_gathers_the_selected_beam_parent_layout():
+    cluster = _cluster(2, halting_config=_soft_halting())
+    cluster.entry_sampler = ScriptedSampler([0, 1], [0.8, 0.2])
+    first, second = cluster.cluster.values()
+    first.nucleus.model = _ExpandingProcessor(1)
+    second.nucleus.model = _ExpandingProcessor(2)
+    sites = first.terminal.neuron_connections.tolist()
+    first.terminal.sampler = ScriptedSampler(
+        [sites.index([1, 1, 1]), sites.index([2, 1, 1])], [0.6, 0.4]
+    )
+    # Both retained paths came from the shorter first visit. The other
+    # parent's extra valid token must not appear in the merged output.
+    result = cluster(TransformerEncoderLayerState(torch.ones(1, 3, 4)))
+    torch.testing.assert_close(
+        result.key_padding_mask, torch.tensor([[False] * 4 + [True] * 3])
+    )
+    torch.testing.assert_close(result.hidden[:, :3], torch.full((1, 3, 4), 0.8))
+
+
+def test_soft_halt_preserves_escaped_beams_after_a_discarded_expansion():
+    cluster = _cluster(2, halting_config=_soft_halting())
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    first = next(iter(cluster.cluster.values()))
+    first.nucleus.model = _ExpandingProcessor(1)
+    sites = first.terminal.neuron_connections.tolist()
+    # Only the unselected receiver expands. Neither retained path advances
+    # halting, so the readout still has the previous width.
+    first.terminal.sampler = ScriptedSampler(
+        [sites.index(site) for site in ([0, 1, 1], [1, 0, 1], [1, 1, 1])],
+        [0.55, 0.35, 0.10],
+    )
+    result = cluster(TransformerEncoderLayerState(torch.ones(1, 3, 4)))
+    torch.testing.assert_close(
+        result.key_padding_mask, torch.tensor([[False] * 4 + [True]])
+    )
+    torch.testing.assert_close(result.hidden[:, :3], torch.full((1, 3, 4), 0.9))
 
 
 @pytest.mark.parametrize("sequential", [False, True])

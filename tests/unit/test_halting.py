@@ -404,13 +404,16 @@ class HaltingConstructionTests(unittest.TestCase):
         )
 
         model.eval()
+        initial, _ = model.update_halting_state(None, hidden)
+        evaluated, _ = model.update_halting_state(initial, hidden)
         torch.testing.assert_close(
-            model._SoftHalting__compute_gate_logits(hidden),
+            evaluated.gate_logits,
             expected_eval_logits,
         )
         model.train()
+        trained, _ = model.update_halting_state(initial, hidden)
         torch.testing.assert_close(
-            model._SoftHalting__compute_gate_logits(hidden),
+            trained.gate_logits,
             torch.full((2, 3, 2), -math.log(2.0)),
         )
 
@@ -598,6 +601,33 @@ class CommonOfficialLifecycleTests(unittest.TestCase):
 
 
 class StickBreakingLifecycleTests(unittest.TestCase):
+    def test_large_ponder_weight_keeps_previously_halted_rows_frozen(self):
+        config = stick_config(
+            1,
+            threshold=0.6,
+            mode=HaltingHiddenStateModeOptions.ACCUMULATED,
+            ponder_cost_weight=1e308,
+        )
+        model = StickBreaking(config).double().eval()
+        with torch.no_grad():
+            next(model.parameters())[:, 1].fill_(1)
+        hidden = torch.tensor(
+            [[[1.0], [-1.0]], [[1.0], [1.0]]], dtype=torch.float64, requires_grad=True
+        )
+        first, _ = model.update_halting_state(None, hidden[0])
+        self.assertEqual(first.halt_mask.tolist(), [True, False])
+        second, _ = model.update_halting_state(first, hidden[1])
+        _, loss = model.finalize_weighted_accumulation(second, hidden[1])
+        (gradient,) = torch.autograd.grad(loss.mean(), hidden)
+
+        # The second row continues with probability p, then halts with p.
+        p = 1 / (1 + math.exp(-1))
+        slope = p * p * (1 - p) / 2
+        torch.testing.assert_close(loss / 1e308, hidden.new_tensor([0.0, p * p]))
+        torch.testing.assert_close(
+            gradient / 1e308, hidden.new_tensor([[[0.0], [-slope]], [[0.0], [slope]]])
+        )
+
     def test_equal_logits_preserve_the_stick_breaking_recurrence(self) -> None:
         model = StickBreaking(stick_config(2)).eval()
         first_candidate = torch.tensor(((3.0, 4.0),))
@@ -709,6 +739,31 @@ class StickBreakingLifecycleTests(unittest.TestCase):
 
 
 class SoftHaltingLifecycleTests(unittest.TestCase):
+    def test_long_minimum_counts_dormant_steps_before_scoring(self):
+        for dtype, minimum in ((torch.bfloat16, 259), (torch.float16, 2051)):
+            with self.subTest(dtype=dtype):
+                config = soft_config(1, min_steps=minimum, custom_gate=True)
+                model = config.build().to(dtype).eval()
+                hidden = torch.ones(1, 1, dtype=dtype)
+                state = None
+                for _ in range(minimum - 1):
+                    state, _ = model.update_halting_state(state, hidden)
+                self.assertIsNone(state.gate_logits)
+                self.assertEqual(state.step_count.item(), minimum - 2)
+
+                state, _ = model.update_halting_state(state, hidden)
+                self.assertIsNotNone(state.gate_logits)
+                state, _ = model.update_halting_state(state, hidden)
+                output, loss = model.finalize_weighted_accumulation(state, hidden)
+
+                # Two equal gates leave one quarter of the mass for the
+                # first optional step. Both contribute to the derivative.
+                self.assertEqual(state.step_count.item(), minimum)
+                torch.testing.assert_close(output, hidden)
+                torch.testing.assert_close(loss, hidden.new_tensor(0.25))
+                (gradient,) = torch.autograd.grad(loss, tuple(model.parameters()))
+                torch.testing.assert_close(gradient, hidden.new_tensor([[0.25, -0.25]]))
+
     def _nonzero_gate(self, *, dropout: float = 0.0) -> SoftHalting:
         model = SoftHalting(soft_config(2, threshold=0.8, dropout=dropout))
         with torch.no_grad():
