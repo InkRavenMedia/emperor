@@ -31,11 +31,14 @@ _PRIMARY_STACK_PATTERNS = (
     re.compile(r"^main_model\.expert_stack\.layers\.(?P<index>\d+)(?:\.|$)"),
     re.compile(r"^transformer\.layers\.(?P<index>\d+)(?:\.|$)"),
 )
+_ROLE_STACK_RE = re.compile(
+    r"^main_model\.(?:step\.)?(?P<parent>high|low)_model\.layers\.(?P<index>\d+)(?:\.|$)"
+)
 
 
 def _controller_stack_pattern(controller_path: str) -> re.Pattern[str]:
     return re.compile(
-        r"^(?P<parent>main_model(?:\.(?:step\.)?block_model|\.expert_stack)?"
+        r"^(?P<parent>main_model(?:\.(?:step\.)?(?:block|high|low)_model|\.expert_stack)?"
         rf"\.layers\.\d+\.pipeline\.{re.escape(controller_path)})"
         r"\.layers\.(?P<index>\d+)(?:\.|$)"
     )
@@ -328,6 +331,14 @@ def _config_overrides(
         diagnostics=diagnostics,
         label="stack_num_layers",
     )
+    if layer_count is None:
+        layer_count = _grouped_stack_layer_count(
+            tensor_shapes,
+            _ROLE_STACK_RE,
+            diagnostics=diagnostics,
+            label="stack_num_layers",
+            required_parents={"high", "low"},
+        )
     if layer_count is not None:
         overrides["stack_num_layers"] = layer_count
 
@@ -522,6 +533,7 @@ def _grouped_stack_layer_count(
     *,
     diagnostics: list[str],
     label: str,
+    required_parents: set[str] | None = None,
 ) -> int | None:
     indices_by_parent: dict[str, set[int]] = {}
     for key in tensor_shapes:
@@ -532,6 +544,9 @@ def _grouped_stack_layer_count(
             int(match.group("index"))
         )
     if not indices_by_parent:
+        return None
+    if required_parents is not None and indices_by_parent.keys() != required_parents:
+        diagnostics.append(f"{label}:conflictingCounts")
         return None
 
     counts: list[int] = []
