@@ -16,6 +16,26 @@ from tests.unit.inspection._historical_support import (
 
 
 class CheckpointShapeExtractionTests(unittest.TestCase):
+    def test_hrm_depth_requires_two_matching_contiguous_roles(self) -> None:
+        for prefix in ("main_model.", "main_model.step."):
+            for high, low, expected in ((3, 3, 3), (2, 3, None), (0, 3, None)):
+                weight = "model.weight_params"
+                state = {
+                    f"{prefix}{role}_model.layers.{index}.{weight}": torch.zeros(4, 4)
+                    for role, depth in (("high", high), ("low", low))
+                    for index in range(depth)
+                }
+                shapes = checkpoint_graph_shapes_from_state_dict(state)
+                assert shapes is not None
+                self.assertEqual(
+                    shapes.config_overrides.get("stack_num_layers"), expected
+                )
+                if high != low:
+                    self.assertIn(
+                        "stack_num_layers:conflictingCounts",
+                        shapes.diagnostics.structural_fallback_reasons,
+                    )
+
     def test_checkpoint_shape_extractor_counts_recurrent_block_layers(self) -> None:
         for stack in ("main_model.step.block_model", "main_model.block_model"):
             with self.subTest(stack=stack):
