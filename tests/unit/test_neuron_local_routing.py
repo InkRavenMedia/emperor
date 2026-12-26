@@ -1,4 +1,5 @@
 import math
+import pickle
 from dataclasses import replace
 from fractions import Fraction
 
@@ -296,6 +297,97 @@ def test_finite_visit_rate_survives_extreme_intermediate_values(
     )
     expected = float(Fraction(learning_rate) * factor)
     assert math.isclose(config.rate(step), expected, rel_tol=5e-16)
+
+
+def test_reusing_learning_template_preserves_exit_and_checkpoint_identity():
+    torch.manual_seed(520)
+    cfg = _local_tensor_config()
+    learning = cfg.learning_config
+    cluster = cfg.build().eval()
+    assert cluster.cfg is cfg
+    inputs = torch.ones(2, 4)
+    expected, expected_loss, trace = cluster(inputs, return_trace=True)
+    assert trace.exit_rounds.tolist() == [1, 1]
+    identity = cluster.learning_identity.clone()
+
+    cfg.learning_config = replace(learning, exit=FixedRoundsExitConfig(rounds=2))
+    changed = cfg.build().eval()
+    with pytest.raises(RuntimeError, match="local learning policy"):
+        changed.load_state_dict(cluster.state_dict(), strict=True)
+    for policy in (cfg.learning_config, None):
+        cfg.learning_config = policy
+        output, loss, trace = cluster(inputs, return_trace=True)
+        assert trace.exit_rounds.tolist() == [1, 1]
+        torch.testing.assert_close(output, expected, rtol=0, atol=0)
+        torch.testing.assert_close(loss, expected_loss, rtol=0, atol=0)
+        torch.testing.assert_close(cluster.learning_identity, identity)
+
+    restored = _local_tensor_config().build().eval()
+    restored.load_state_dict(cluster.state_dict(), strict=True)
+    torch.testing.assert_close(restored(inputs)[0], expected, rtol=0, atol=0)
+
+
+def test_reusing_plain_template_cannot_enable_local_learning_after_build():
+    cfg = _local_tensor_config()
+    learning, cfg.learning_config = cfg.learning_config, None
+    cluster = cfg.build().eval()
+    inputs = torch.ones(2, 4)
+    expected = cluster(inputs)
+    cfg.learning_config = learning
+    torch.testing.assert_close(cluster(inputs), expected, rtol=0, atol=0)
+    assert "learning_identity" not in cluster.state_dict()
+    assert cluster.initialize_neuron(2, 1, 1).feedback is None
+
+
+def test_inspection_reports_the_built_update_policy_after_template_reuse():
+    from model_runtime.inspection.model_graph import module_details
+
+    cfg = _local_tensor_config()
+    cluster = cfg.build()
+    cfg.learning_config = None
+    ordinary = cfg.build()
+    cfg.learning_config = _local_tensor_config().learning_config
+    assert "updateOption" not in module_details(ordinary)
+    cfg.learning_config = None
+    assert module_details(cluster)["updateOption"] == "BATCH"
+
+
+def test_legacy_cluster_recovers_only_a_matching_learning_policy():
+    cfg = _local_tensor_config()
+    cluster = cfg.build().eval()
+    # Old whole-model saves have the identity buffer but no separate policy.
+    vars(cluster).pop("learning_config", None)
+    restored = pickle.loads(pickle.dumps(cluster))
+    inputs = torch.ones(2, 4)
+    assert restored(inputs, return_trace=True)[2].exit_rounds.tolist() == [1, 1]
+
+    original = cfg.learning_config
+    for policy in (replace(original, exit=FixedRoundsExitConfig(rounds=2)), None):
+        cfg.learning_config = policy
+        with pytest.raises(RuntimeError, match="learning policy"):
+            pickle.loads(pickle.dumps(cluster))
+    ordinary = cfg.build()
+    vars(ordinary).pop("learning_config", None)
+    ordinary.cfg.learning_config = original
+    with pytest.raises(RuntimeError, match="learning policy"):
+        pickle.loads(pickle.dumps(ordinary))
+
+
+def test_new_site_uses_original_feedback_dimensions_and_bias_from_override():
+    cfg = _local_tensor_config(initial_x_axis_total_neurons=1, growth_threshold=1)
+    learning = cfg.learning_config
+    cfg.learning_config = None
+    override = NeuronClusterConfig(learning_config=learning)
+    cluster = cfg.build(overrides=override)
+    projection = learning.feedback.projections.reconstruction
+    projection.bias_flag = False
+    new_site = cluster.initialize_neuron(2, 1, 1)
+    existing_site = next(iter(cluster.cluster.values()))
+    assert (
+        existing_site.feedback.projections.reconstruction.layer.bias_params is not None
+    )
+    assert new_site.feedback.projections.reconstruction.layer.bias_params is not None
+    new_site.feedback.load_state_dict(existing_site.feedback.state_dict(), strict=True)
 
 
 def test_tensor_local_feedback_matches_fp64_before_axons_and_exits_one_receiver():
