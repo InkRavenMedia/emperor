@@ -143,6 +143,25 @@ class RecurrentDetails:
         low_cycles = getattr(module, "low_cycles", None)
         if low_cycles is not None:
             recurrent["lowCycles"] = low_cycles
+        RecurrentDetails._append_processing_details(module, recurrent)
+
+    @staticmethod
+    def _append_processing_details(
+        module: GraphModule, recurrent: dict[str, Any]
+    ) -> None:
+        config = getattr(module, "cfg", None)
+        for component in ("compression", "residual", "halting"):
+            option = getattr(config, f"{component}_config", None)
+            if option is not None:
+                recurrent[f"{component}Config"] = type(option).__name__
+        compression = getattr(config, "compression_config", None)
+        method = getattr(compression, "option", None)
+        if compression is not None and method is not None:
+            recurrent["compressionMethod"] = method.name
+            recurrent["compressionSlots"] = compression.max_slots
+        threshold = getattr(getattr(config, "halting_config", None), "threshold", None)
+        if threshold is not None:
+            recurrent["haltingThreshold"] = threshold
 
     def append(
         self,

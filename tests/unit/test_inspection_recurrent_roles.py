@@ -15,6 +15,7 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import InspectionError
+from model_runtime.inspection.model_graph import inspect_model_graph
 from model_runtime.inspection.preflight import preflight_inspection_configuration
 from model_runtime.packages import (
     ConfigValueError,
@@ -96,6 +97,21 @@ def _config():
     )
 
 
+def test_inspection_tracks_both_roles_and_ownership():
+    model = _config().build()
+    graph = inspect_model_graph(model)
+    recurrent = graph.nodes[0].details["recurrent"]
+    assert recurrent["roles"]["high"]["parameter_count"] == 20
+    assert recurrent["roles"]["low"]["parameter_count"] == 20
+    assert recurrent["roles"]["high"]["architecture"] == "LayerConfig"
+    assert recurrent["roles"]["high"]["layer_model"] == "LinearLayerConfig"
+    assert recurrent["roles"]["high"]["activation"] == "RELU"
+    assert recurrent["roles"]["low"]["activation"] == "TANH"
+    assert recurrent["shared_parameter_count"] == 0
+    assert recurrent["active_steps"] == 6 and recurrent["max_steps"] == 9
+    assert recurrent["tracked_steps"] == 6
+
+
 def test_resume_checks_semantics_separately_from_weight_transfer(tmp_path):
     cfg = _config()
     source = cfg.build()
@@ -148,6 +164,82 @@ def test_preflight_budgets_two_independent_blocks_and_limits_cycles():
         from emperor.layers import LayerStackConfig
 
         estimate(hrm, recurrent_low_block_config=LayerStackConfig(hidden_dim=10**9))
+
+
+def test_registered_custom_role_survives_run_plan_and_optimizer_restore():
+    from model_runtime.inspection import InspectionRequest, inspect_model
+    from model_runtime.inspection.overrides import parse_overrides
+    from model_runtime.packages import register_config_object_type
+    from model_runtime.runs import RunRequest, plan_runs
+    from support.recurrent import RecordingBlockConfig
+    from unit.test_hrm_transition_contract import RequiredScaleConfig
+
+    register_config_object_type(RequiredScaleConfig)
+    register_config_object_type(RecordingBlockConfig)
+    package = model_package("linears/linear")
+    custom = RequiredScaleConfig(label="custom", factor=0.25, active=False)
+    layer = _config().low_block_config
+    overrides = dict(
+        recurrent_flag=True,
+        recurrent_composition_option=HierarchicalReasoningModelRecurrentConfig.__name__,
+        recurrent_low_block_config=custom,
+        recurrent_high_block_config=layer,
+        hidden_dim=4,
+        stack_num_layers=1,
+    )
+    plan = plan_runs(
+        package,
+        RunRequest(presets=("baseline",), datasets=("Mnist",), overrides=overrides),
+    )
+    serialized = plan.runs[0].overrides
+    parsed = parse_overrides(package, serialized).values
+    assert parsed["recurrent_low_block_config"] == custom
+    result = inspect_model(
+        package, InspectionRequest(preset="baseline", overrides=serialized)
+    )
+    node = next(
+        n for n in result.nodes if n.type_name == "HierarchicalReasoningModelRecurrent"
+    )
+    assert node.details["recurrent"]["roles"]["low"]["parameter_count"] == 1
+    configuration = package.build_configuration(config_overrides=dict(parsed))
+    first = package.build_model(configuration).eval()
+    second = package.build_model(configuration).eval()
+    x = torch.randn(2, configuration.input_dim)
+    first(x)
+    _strict_preload_model_state(first.state_dict(), second)
+    output = first(x)
+    assert torch.equal(output, second(x))
+    output.square().sum().backward()
+    assert first.main_model.step.low_model.factor.grad is not None
+    optimizer = torch.optim.Adam(first.parameters())
+    assert (
+        sum(
+            q is first.main_model.step.low_model.factor
+            for g in optimizer.param_groups
+            for q in g["params"]
+        )
+        == 1
+    )
+
+
+def test_graph_summary_preserves_counts_both_roles_and_capture_limits():
+    from model_runtime.inspection import InspectionCaptureLimits
+
+    class NeuronGrid(torch.nn.ModuleList):
+        pass
+
+    grid = NeuronGrid([_config().build(), _config().build()])
+    ordinary = inspect_model_graph(grid)
+    budget = len(ordinary.nodes) - 1
+    limits = InspectionCaptureLimits(maximum_graph_modules=budget)
+    summary = inspect_model_graph(grid, limits=limits)
+    assert len(summary.nodes) <= budget
+    assert summary.nodes[0].parameter_count == ordinary.nodes[0].parameter_count
+    assert len([n for n in summary.nodes if n.details.get("children_summarized")]) == 4
+    with pytest.raises(InspectionError, match="limit"):
+        inspect_model_graph(grid, limits=replace(limits, maximum_summary_visits=budget))
+    with pytest.raises(InspectionError, match="limit"):
+        inspect_model_graph(grid, limits=replace(limits, maximum_graph_nodes=2))
 
 
 def test_nested_role_estimate_adds_siblings_instead_of_multiplying_them():
