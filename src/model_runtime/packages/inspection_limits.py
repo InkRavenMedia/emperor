@@ -200,7 +200,7 @@ class InspectionConstructionLimits:
         default_factory=dict[str, int | float]
     )
     field_product_limits: tuple[InspectionFieldProductLimit, ...] = ()
-    matrix_bank_estimate_when: tuple[str, bool | type[object]] | None = None
+    matrix_bank_estimate_when: tuple[str, bool | type[object] | str] | None = None
 
     def __post_init__(self) -> None:
         _validate_positive_integer_limits(
