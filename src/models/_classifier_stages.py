@@ -7,7 +7,7 @@ from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
 from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.halting import TaskReadout
-from emperor.layers import Layer, LayerState, RecurrentLayerConfig
+from emperor.layers import Layer, LayerState, RecurrentCompositionConfig
 from emperor.nn import Module
 
 
@@ -31,11 +31,12 @@ def build_stage(
     return stage.build(overrides=overrides)
 
 
-def _uses_soft_experts(model: ConfigBase) -> bool:
-    block = model.block_config if isinstance(model, RecurrentLayerConfig) else model
-    if not isinstance(block, MixtureOfExpertsModelConfig):
+def uses_soft_experts(model: ConfigBase) -> bool:
+    if isinstance(model, RecurrentCompositionConfig):
+        return any(uses_soft_experts(block) for block in model.transition_configs())
+    if not isinstance(model, MixtureOfExpertsModelConfig):
         return False
-    stack = block.stack_config
+    stack = model.stack_config
     if stack is None or stack.layer_config is None:
         return False
     return isinstance(stack.layer_config.layer_model_config, SoftMixtureOfExpertsConfig)
@@ -56,7 +57,7 @@ class ThreeStageFeatures(nn.Module):
             input_dim=config.input_dim,
             output_dim=config.hidden_dim,
         )
-        self.single_token_sequence = _uses_soft_experts(stages.model_config)
+        self.single_token_sequence = uses_soft_experts(stages.model_config)
         self.main_model = build_stage(
             stages.model_config,
             input_dim=config.hidden_dim,

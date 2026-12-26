@@ -510,11 +510,11 @@ def adaptive_router_template(
     encoder: ConfigBase,
 ) -> LayerStackConfig:
     _, layers = _sequence_expansion.expansion_schedule(encoder)
-    if (
-        layers
-        and isinstance(layer := layers[0], TransformerEncoderLayerConfig)
-        and isinstance(layer.attention_config, MultiHeadAttentionConfig)
-    ):
+    for layer in layers:
+        if not isinstance(layer, TransformerEncoderLayerConfig) or not isinstance(
+            layer.attention_config, MultiHeadAttentionConfig
+        ):
+            continue
         projection = layer.attention_config.projection_model_config
         if isinstance(projection, LayerStackConfig):
             return projection

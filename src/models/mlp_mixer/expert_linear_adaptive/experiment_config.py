@@ -8,6 +8,7 @@ from emperor.embedding.hierarchical import (
 )
 from emperor.layers import (
     LayerConfig,
+    LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
@@ -42,4 +43,5 @@ class MaskedWordExperimentConfig(ConfigBase):
     positional_embedding_config: TextLearnedPositionalEmbeddingConfig
     encoder_config: LayerStackConfig | RecurrentCompositionConfig | NeuronClusterConfig
     encoder_output_normalization: NormalizationOptions
+    encoder_layer_norm_position: LayerNormPositionOptions | None = None
     embedding_dropout_probability: float

@@ -1,4 +1,19 @@
 EXPLICIT_FIELD_DESCRIPTIONS = {
+    **{
+        f"{prefix}RECURRENT_{role}_BLOCK_CONFIG": (
+            f"Optional HRM {role.lower()} transition. Supply a JSON configuration "
+            "with a registered type and matching feature width and layout. "
+            + (
+                "Leave blank to inherit the broadcast role or package block."
+                if prefix in ("ENCODER_", "DECODER_")
+                else "Leave blank to build an independent copy of the package block."
+            )
+        )
+        for prefix in ("", "ATTN_", "FF_", "ENCODER_", "DECODER_")
+        for role in ("HIGH", "LOW")
+    },
+    "RECURRENT_HIGH_CYCLES": "Maximum high updates per visit. Growth counts high cycles.",
+    "RECURRENT_LOW_CYCLES": "Low updates before every high update. Each low update receives the fixed input.",
     "CLUSTER_HALTING_OWNER": (
         "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
         "winner's predictor on the pooled mixture and retains image ACT state."

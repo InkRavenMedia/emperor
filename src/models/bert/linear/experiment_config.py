@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from emperor.config import ConfigBase, optional_field
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.layers import (
+    LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
@@ -13,6 +14,9 @@ from models.bert.linear._boundary_config_factory import BertBoundaryConfig
 
 @dataclass
 class ExperimentConfig(ConfigBase):
+    encoder_layer_norm_position: LayerNormPositionOptions | None = field(
+        default=None, kw_only=True
+    )
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )

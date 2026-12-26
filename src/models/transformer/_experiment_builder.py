@@ -12,7 +12,10 @@ from emperor.layers import (
 from models import _sequence_expansion
 from models._positional_embedding import supported_position_fields
 from models._recurrent_compression import configure_sequence_stacks
-from models._recurrent_variants import RecurrentHaltingModelOptions
+from models._recurrent_variants import (
+    RecurrentHaltingModelOptions,
+    TranslationVariantOptions,
+)
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -84,14 +87,20 @@ def position_builder(
     return build_position
 
 
+def _configure_stage(runtime: object, stage: str, stack: _Stack) -> _Stack:
+    if isinstance(runtime, TranslationVariantOptions):
+        runtime = runtime.for_stage(stage)
+    if isinstance(runtime, RecurrentHaltingModelOptions):
+        return cast(_Stack, runtime.configure_stack(stack))
+    return stack
+
+
 def expanded_stacks(
     runtime: _S,
     build_encoder: Callable[[_S], _Stack],
     build_decoder: Callable[[_S], _Stack],
 ) -> tuple[_Stack, _Stack]:
-    encoder_config = build_encoder(runtime)
-    if isinstance(runtime, RecurrentHaltingModelOptions):
-        encoder_config = runtime.configure_stack(encoder_config)
+    encoder_config = _configure_stage(runtime, "encoder", build_encoder(runtime))
     source_capacity = None
     if runtime.encoder_options.sequence_expansion_flag:
         source_capacity = _sequence_expansion.expanded_sequence_capacity(
@@ -100,9 +109,9 @@ def expanded_stacks(
     encoder_config = _sequence_expansion.with_expansion_attention_capacity(
         encoder_config, runtime.source_sequence_length
     )
-    resolved_decoder_config = build_decoder(runtime)
-    if isinstance(runtime, RecurrentHaltingModelOptions):
-        resolved_decoder_config = runtime.configure_stack(resolved_decoder_config)
+    resolved_decoder_config = _configure_stage(
+        runtime, "decoder", build_decoder(runtime)
+    )
     decoder_config = _sequence_expansion.with_expansion_attention_capacity(
         resolved_decoder_config, runtime.target_sequence_length, source_capacity
     )

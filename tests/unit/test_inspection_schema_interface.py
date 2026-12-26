@@ -1343,6 +1343,8 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
             "RECURRENT_ANSWER_UPDATE_COUNT": "int",
             "RECURRENT_HIGH_CYCLES": "int",
             "RECURRENT_LOW_CYCLES": "int",
+            "RECURRENT_HIGH_BLOCK_CONFIG": "json",
+            "RECURRENT_LOW_BLOCK_CONFIG": "json",
             "RECURRENT_INITIALIZATION_STANDARD_DEVIATION": "float",
         }
         scopes = (
@@ -1371,19 +1373,42 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                 self.assertEqual(selector.section_path, section_path)
                 self.assertEqual(selector.value_type, "class")
                 self.assertEqual(selector.choices, variants)
-                self.assertEqual(selector.applicable_when, ())
+                enabled = {f"{prefix}RECURRENT_FLAG": (True,)}
+                self.assertEqual(
+                    {rule.key: rule.values for rule in selector.applicable_when},
+                    enabled,
+                )
+                applicable_variants = {
+                    "RECURRENT_MAX_STEPS": (variants[1],),
+                    "RECURRENT_REINJECT_ORIGINAL_HIDDEN_FLAG": (variants[1],),
+                    "RECURRENT_LATENT_UPDATES_PER_ANSWER_UPDATE": (variants[2],),
+                    "RECURRENT_ANSWER_UPDATE_COUNT": (variants[2],),
+                    "RECURRENT_HIGH_CYCLES": (variants[0],),
+                    "RECURRENT_LOW_CYCLES": (variants[0],),
+                    "RECURRENT_HIGH_BLOCK_CONFIG": (variants[0],),
+                    "RECURRENT_LOW_BLOCK_CONFIG": (variants[0],),
+                    "RECURRENT_INITIALIZATION_STANDARD_DEVIATION": (
+                        variants[0],
+                        variants[2],
+                    ),
+                }
 
                 for suffix, value_type in restricted_types.items():
                     target = fields[f"{prefix}{suffix}"]
                     self.assertEqual(target.section_path, section_path)
                     self.assertEqual(target.value_type, value_type)
-                    self.assertEqual(target.applicable_when, ())
+                    self.assertEqual(
+                        {rule.key: rule.values for rule in target.applicable_when},
+                        {**enabled, selector_key: applicable_variants[suffix]},
+                    )
 
                 shared = fields[f"{prefix}RECURRENT_NO_GRADIENT_TRANSITION_COUNT"]
                 self.assertEqual(shared.value_type, "int")
                 self.assertIsNone(shared.default)
                 self.assertTrue(shared.nullable)
-                self.assertEqual(shared.applicable_when, ())
+                self.assertEqual(
+                    {rule.key: rule.values for rule in shared.applicable_when}, enabled
+                )
 
         self.assertEqual(
             fields["RECURRENT_STACK_GATE_FLAG"].section_path,

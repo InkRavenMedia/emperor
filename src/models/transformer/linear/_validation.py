@@ -134,6 +134,9 @@ def _validate_no_gradient_transition_count(
 
 
 def _validate_recurrent_options(name: str, options) -> None:
+    options.validate_roles(
+        options.recurrent_flag, options.recurrent_composition_option, f"{name}_"
+    )
     _boolean(
         f"{name}_recurrent_reinject_original_hidden_flag",
         options.recurrent_reinject_original_hidden_flag,
