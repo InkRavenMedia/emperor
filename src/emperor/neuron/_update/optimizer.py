@@ -17,8 +17,11 @@ if TYPE_CHECKING:
 
     from emperor.neuron._neuron.core import Neuron
 
-    class _LoadHooks(Protocol):
+    class _CheckpointHooks(Protocol):
         def register_load_state_dict_post_hook(
+            self, hook: Callable[..., None]
+        ) -> object: ...
+        def register_state_dict_post_hook(
             self, hook: Callable[..., None]
         ) -> object: ...
 
@@ -38,7 +41,18 @@ class VisitOptimizer(nn.Module):
         self._owned: dict[str, nn.Parameter] = {}
         self._placement: tuple[tuple[torch.device, torch.dtype], ...] = ()
         self._restored: dict[str, dict[str, Tensor]] = {}
-        cast("_LoadHooks", neuron).register_load_state_dict_post_hook(self.restore)
+        self.install_hooks(neuron)
+
+    @classmethod
+    def install_hooks(cls, neuron: Neuron) -> None:
+        # Static hooks follow the current optimizer across learning reinitialization.
+        hooks = cast("_CheckpointHooks", neuron)
+        loaders: dict[int, object] = getattr(neuron, "_load_state_dict_post_hooks", {})
+        if all(hook is not cls.restore for hook in loaders.values()):
+            hooks.register_load_state_dict_post_hook(cls.restore)
+        savers: dict[int, object] = getattr(neuron, "_state_dict_hooks", {})
+        if all(hook is not cls.filter_checkpoint for hook in savers.values()):
+            hooks.register_state_dict_post_hook(cls.filter_checkpoint)
 
     @classmethod
     def owned(cls, neuron: Neuron) -> dict[str, nn.Parameter]:
@@ -169,14 +183,13 @@ class VisitOptimizer(nn.Module):
                 for name, parameter in self._owned.items()
             )
         ):
-            self._restored = {
-                name: state
-                for name, state in self.__moments().items()
-                if name in owned and owned[name].shape == state["exp_avg"].shape
-            }
+            self._restored = self.__moments()
             self.optimizer = None
         self._placement = placement
         self._owned = owned
+        if self._restored:
+            for name in self.__retired(self._restored, owned):
+                del self._restored[name]
         if self._restored:
             optimizer = self.cfg.build(tuple(owned.values()))
             for name, moments in self._restored.items():
@@ -205,18 +218,69 @@ class VisitOptimizer(nn.Module):
             if (state := self.optimizer.state.get(parameter))
         }
 
+    @staticmethod
+    def __retired(
+        moments: dict[str, dict[str, Tensor]], owned: dict[str, nn.Parameter]
+    ) -> set[str]:
+        return {
+            name
+            for name, state in moments.items()
+            if name not in owned or owned[name].shape != state["exp_avg"].shape
+        }
+
+    @staticmethod
+    def filter_checkpoint(
+        neuron: Neuron,
+        destination: dict[str, Tensor],
+        prefix: str,
+        metadata: dict[str, object],
+    ) -> None:
+        # A child can be replaced between visits. Filter only the serialized
+        # view so a temporary swap cannot consume live or pending moments.
+        updates = neuron.updates
+        if updates is None:
+            return
+        moments = updates.__moments()
+        if not moments:
+            return
+        retired = updates.__retired(moments, updates.owned(neuron))
+        # Even a finite gradient can overflow Adam's squared accumulator.
+        # Never emit a checkpoint that cannot restore its surviving moments.
+        for name, state in moments.items():
+            if name not in retired:
+                updates.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
+        if retired:
+            prefix += "updates."
+            for name in retired:
+                for slot in moments[name]:
+                    del destination[f"{prefix}{name}.{slot}"]
+            updates.__save_counts(destination, prefix, len(moments) - len(retired))
+
     def _save_to_state_dict(
         self, destination: dict[str, Tensor], prefix: str, keep_vars: bool
     ) -> None:
         self.require_closed()
         moments = self.__moments()
-        destination[prefix + "counts"] = torch.tensor(
-            [self.visits, self.local_steps, self.supervised_steps, len(moments)],
-            dtype=torch.long,
-        )
+        self.__save_counts(destination, prefix, len(moments))
         for name, state in moments.items():
             for slot, value in state.items():
                 destination[f"{prefix}{name}.{slot}"] = value
+
+    def __save_counts(
+        self, destination: dict[str, Tensor], prefix: str, size: int
+    ) -> None:
+        destination[prefix + "counts"] = torch.tensor(
+            [self.visits, self.local_steps, self.supervised_steps, size],
+            dtype=torch.long,
+        )
+        # The Neuron's schedule outlives individual parameters. Distinguish
+        # retiring the final Adam slot from a checkpoint missing its moments.
+        if (
+            size == 0
+            and self.local_steps + self.supervised_steps > 0
+            and self.cfg.optimizer_option is not NeuronOptimizerOptions.SGD
+        ):
+            destination[prefix + "moments_retired"] = torch.tensor(True)
 
     def _load_from_state_dict(
         self,
@@ -242,12 +306,18 @@ class VisitOptimizer(nn.Module):
         visits, local, supervised, size = (
             int(value) for value in counts.cpu().unbind()
         )
+        retired = False
         moments: dict[str, dict[str, Tensor]] = {}
         for key, value in state_dict.items():
             if key == prefix + "counts":
                 continue
             if not self.__materialized(value):
                 raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
+            if key == prefix + "moments_retired":
+                if value.dtype != torch.bool or value.ndim or not bool(value):
+                    raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
+                retired = True
+                continue
             name, _, slot = key[len(prefix) :].rpartition(".")
             moments.setdefault(name, {})[slot] = value.detach()
         adam = self.cfg.optimizer_option is not NeuronOptimizerOptions.SGD
@@ -255,7 +325,8 @@ class VisitOptimizer(nn.Module):
             min(visits, local, supervised, size) < 0
             or max(local, supervised) > visits
             or len(moments) != size
-            or bool(moments) != (adam and local + supervised > 0)
+            or (retired and size != 0)
+            or (bool(moments) or retired) != (adam and local + supervised > 0)
         ):
             raise RuntimeError(f"Incompatible Neuron optimizer checkpoint at {prefix}.")
         self.visits, self.local_steps, self.supervised_steps = visits, local, supervised
@@ -273,8 +344,13 @@ class VisitOptimizer(nn.Module):
             and not value.is_nested
         )
 
-    def restore(self, neuron: nn.Module, result: object) -> None:
-        owned = self.owned(cast("Neuron", neuron))
+    @staticmethod
+    def restore(neuron: Neuron, result: object) -> None:
+        if neuron.updates is not None:
+            neuron.updates.__restore_moments(neuron)
+
+    def __restore_moments(self, neuron: Neuron) -> None:
+        owned = self.owned(neuron)
         incoming = self._restored
         self._restored = {}
         for name, state in incoming.items():

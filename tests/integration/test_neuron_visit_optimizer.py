@@ -1,4 +1,5 @@
 import math
+import pickle
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from emperor.neuron import (
     NeuronOptimizerOptions,
     NeuronUpdateOptions,
     VisitOptimizerConfig,
+    WeightedReadinessVoteConfig,
 )
 from integration.test_neuron_local_learning import (
     batch,
@@ -595,11 +597,13 @@ def test_private_checkpoint_rejects_unusable_adam_slots(algorithm, slot, corrupt
 
 
 @pytest.mark.training
-@pytest.mark.parametrize("field", ["counts", "step"])
+@pytest.mark.parametrize("field", ["counts", "step", "moments_retired"])
 @pytest.mark.parametrize("layout", ["sparse", "meta"])
 def test_private_checkpoint_rejects_unreadable_metadata(field, layout):
     site = _private_site("ADAM")
     _visit(site, site.nucleus.model.weight.sum())
+    if field == "moments_retired":
+        site.nucleus.model = torch.nn.Identity()
     checkpoint = deepcopy(site.state_dict())
     key = "updates.nucleus.model.weight.step" if field == "step" else f"updates.{field}"
     value = checkpoint[key]
@@ -704,6 +708,339 @@ def test_private_moment_range_is_checked_at_bind_in_the_final_dtype(slot):
     _visit(site, None)
     bound = site.updates.optimizer.state[site.nucleus.model.weight]
     torch.testing.assert_close(bound[slot], checkpoint[key], rtol=0, atol=0)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW"])
+@pytest.mark.parametrize(
+    "dtype, scale", [(torch.float32, 3e22), (torch.float64, 1e160)]
+)
+def test_save_rejects_overflowed_adam_variance_only_while_active(
+    algorithm, dtype, scale
+):
+    site = _private_site(algorithm).to(dtype)
+    weight = site.nucleus.model.weight
+    feedback = next(site.feedback.parameters())
+    # Native Adam can square a finite gradient outside the slot's dtype range.
+    _visit(site, weight[0, 0] * scale + feedback.sum())
+    state = site.updates.optimizer.state
+    assert torch.isfinite(weight).all() and torch.isinf(
+        state[weight]["exp_avg_sq"][0, 0]
+    )
+    with pytest.raises(RuntimeError, match="optimizer checkpoint"):
+        site.state_dict()
+
+    site.nucleus.model = torch.nn.Identity()
+    checkpoint = deepcopy(site.state_dict())
+    assert checkpoint["updates.counts"].tolist() == [1, 1, 0, 1]
+    restored = _private_site(algorithm).to(dtype)
+    restored.nucleus.model = torch.nn.Identity()
+    restored.load_state_dict(checkpoint, strict=True)
+    active = next(restored.feedback.parameters())
+    _visit(restored, active.sum())
+    assert restored.updates.optimizer.state[active]["step"] == 2
+    assert active.isfinite().all()
+
+
+@pytest.mark.training
+def test_learning_reinitialization_releases_the_private_optimizer_and_its_slots():
+    site = _private_site("ADAM")
+    _visit(site, site.nucleus.model.weight.sum())
+    private = deepcopy(site.state_dict())
+    assert any(name.startswith("updates.") for name in private)
+    batch = _local_tensor_config().learning_config
+    site.initialize_learning(batch, width=4)
+    assert site.updates is None
+    assert list(map(id, LocalLearningBatch.outer_parameters(site))) == list(
+        map(id, site.parameters())
+    )
+    public = site.state_dict()
+    assert not any(name.startswith("updates.") for name in public)
+    with pytest.raises(RuntimeError, match="Unexpected key.*updates"):
+        site.load_state_dict(private, strict=True)
+    site.load_state_dict(public, strict=True)
+    fresh = _local_tensor_config(initial_x_axis_total_neurons=1).build()
+    receiver = fresh.cluster["neuron_1_1_1"]
+    receiver.load_state_dict(public, strict=True)
+    site.load_state_dict(receiver.state_dict(), strict=True)
+
+
+@pytest.mark.parametrize("per_visit", [True, False])
+def test_learning_reinitialization_keeps_runtime_placement_and_mode(per_visit):
+    site = _private_site("ADAM").double().eval()
+    learning = _local_tensor_config(
+        policy=WeightedReadinessVoteConfig()
+    ).learning_config
+    if per_visit:
+        learning = replace(learning, update_option=NeuronUpdateOptions.PER_VISIT)
+    site.initialize_learning(learning, width=4)
+    assert all(not child.training for child in site.modules())
+    inputs = torch.randn(2, 3, 4, dtype=torch.float64)
+    response = site.feedback(inputs, torch.ones((2, 3), dtype=torch.bool))
+    assert response.reconstruction.dtype == torch.float64
+    assert site.readiness.forward_hidden(inputs[:, 0]).dtype == torch.float64
+    assert (site.updates is not None) == per_visit
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_learning_head_uses_site_placement_with_parameterless_children(dtype):
+    template = _private_site("ADAM").cfg
+    site = replace(template, coordinate_embedding_flag=False).build()
+    site.nucleus.model = torch.nn.Identity()
+    site.terminal.sampler = torch.nn.Identity()
+    site.to(dtype=dtype).eval()
+    assert not list(site.parameters())
+    learning = _local_tensor_config(
+        policy=WeightedReadinessVoteConfig()
+    ).learning_config
+    site.initialize_learning(learning, width=4)
+    hidden = site.process_signal(torch.randn(3, 4, dtype=dtype))
+    assert site.readiness.forward_hidden(hidden).dtype == dtype
+    response = site.feedback(hidden[:, None], torch.ones((3, 1), dtype=torch.bool))
+    assert response.reconstruction.dtype == dtype
+    assert response.reconstruction.device == site.batch_counter.device
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_learning_head_keeps_the_signal_dtype_with_a_mixed_auxiliary_scalar(
+    first, dtype
+):
+    site = _private_site("ADAM")
+    if first:
+        site = site.cfg.build()
+    torch.nn.ModuleList([site]).to(dtype)
+    other = torch.float64 if dtype == torch.float32 else torch.float32
+    site.register_parameter("gain", torch.nn.Parameter(torch.tensor(1.0, dtype=other)))
+    learning = _local_tensor_config(
+        policy=WeightedReadinessVoteConfig()
+    ).learning_config
+    site.initialize_learning(learning, width=4)
+    hidden = site.process_signal(torch.randn(2, 4, dtype=dtype)) * site.gain
+    assert hidden.dtype == dtype
+    assert site.readiness.forward_hidden(hidden).dtype == hidden.dtype
+    response = site.feedback(hidden[:, None], torch.ones((2, 1), dtype=torch.bool))
+    assert response.reconstruction.dtype == hidden.dtype
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_learning_reinitialization_cannot_bypass_an_open_or_failed_visit(failed):
+    site = _private_site("ADAM")
+    batch = _local_tensor_config().learning_config
+    learning = replace(
+        batch,
+        update_option=NeuronUpdateOptions.PER_VISIT,
+        optimizer_config=site.updates.cfg,
+    )
+    clean = deepcopy(site.state_dict())
+    with LocalLearningBatch.capture() as recording:
+        site.updates.visit(site, None)
+    if failed:
+        recording.abort()
+    original = site.feedback, site.updates
+    rng = torch.get_rng_state()
+    with pytest.raises(RuntimeError, match="Partial" if failed else "Unfinished"):
+        site.initialize_learning(learning, width=4)
+    assert (site.feedback, site.updates) == original
+    torch.testing.assert_close(torch.get_rng_state(), rng)
+    site.load_state_dict(clean, strict=True)
+    site.initialize_learning(learning, width=4)
+    assert site.updates is not original[1]
+
+
+def test_learning_reinitialization_stages_feedback_until_readiness_builds(monkeypatch):
+    site = _private_site("ADAM")
+    before = tuple(site.named_parameters())
+    updates = site.updates
+    policy = WeightedReadinessVoteConfig()
+    learning = _local_tensor_config(policy=policy).learning_config
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            type(policy), "build_readiness", Mock(side_effect=RuntimeError("gate"))
+        )
+        with pytest.raises(RuntimeError, match="gate"):
+            site.initialize_learning(learning, width=4)
+    assert site.updates is updates
+    assert tuple((name, id(value)) for name, value in site.named_parameters()) == tuple(
+        (name, id(value)) for name, value in before
+    )
+    site.initialize_learning(learning, width=4)
+    assert site.readiness is not None
+    weighted = site.state_dict()
+    site.initialize_learning(_local_tensor_config().learning_config, width=4)
+    assert site.readiness is None
+    with pytest.raises(RuntimeError, match="Unexpected key.*readiness"):
+        site.load_state_dict(weighted, strict=True)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("legacy", [False, True])
+def test_visit_replacement_hooks_survive_pickle_copy_and_reinitialization(legacy):
+    site = _private_site("ADAM")
+    if legacy:
+        # Older whole-model pickles have a restore hook only.
+        site._state_dict_hooks.clear()
+    for _ in range(2):
+        site = deepcopy(pickle.loads(pickle.dumps(site)))
+        assert len(site._state_dict_hooks) == len(site._load_state_dict_post_hooks) == 1
+
+    learning = replace(
+        _local_tensor_config().learning_config,
+        update_option=NeuronUpdateOptions.PER_VISIT,
+        optimizer_config=site.updates.cfg,
+    )
+    site.initialize_learning(learning, width=4)
+    assert len(site._state_dict_hooks) == len(site._load_state_dict_post_hooks) == 1
+    _visit(site, site.nucleus.model.weight.sum())
+    site.load_state_dict(deepcopy(site.state_dict()), strict=True)
+    site.nucleus.model = torch.nn.Identity()
+    checkpoint = site.state_dict()
+    assert checkpoint["updates.moments_retired"].item() is True
+    site.load_state_dict(checkpoint, strict=True)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW", "SGD"])
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("change", ["matching", "renamed", "reshaped"])
+def test_visit_replacement_retains_only_compatible_moments(algorithm, deferred, change):
+    site = _private_site(algorithm)
+    original = site.nucleus.model
+    feedback = next(site.feedback.parameters())
+    _visit(site, original.weight.sum() + feedback.sum())
+    feedback_slots = deepcopy(site.updates.optimizer.state.get(feedback))
+    initial = deepcopy(site.state_dict())
+    if deferred:
+        site.load_state_dict(initial, strict=True)
+    optimizer = site.updates.optimizer
+    previous_slots = deepcopy(site.updates.state_dict())
+    replacement = torch.nn.Linear(4, 4, bias=False)
+    if change == "renamed":
+        replacement = torch.nn.Sequential(replacement)
+    elif change == "reshaped":
+        replacement = torch.nn.LayerNorm(4, bias=False)
+    site.nucleus.model = replacement
+    feedback.grad = gradient = torch.ones_like(feedback)
+    parent = torch.nn.ModuleDict({"site": site})
+    checkpoint = deepcopy(parent.state_dict(keep_vars=True))
+    assert site.updates.optimizer is optimizer
+    assert feedback.grad is gradient
+    torch.testing.assert_close(
+        site.updates.state_dict(), previous_slots, rtol=0, atol=0
+    )
+    site.nucleus.model = original
+    torch.testing.assert_close(site.state_dict(), initial, rtol=0, atol=0)
+    site.nucleus.model = replacement
+
+    resumed = deepcopy(parent)
+    resumed.load_state_dict(checkpoint, strict=True)
+    adam = algorithm != "SGD"
+    expected_slots = (2 if change == "matching" else 1) if adam else 0
+    assert checkpoint["site.updates.counts"].tolist() == [1, 1, 0, expected_slots]
+    for candidate in (site, resumed["site"]):
+        weight = next(candidate.nucleus.parameters())
+        _visit(candidate, weight.sum())
+        state = candidate.updates.optimizer.state
+        if adam:
+            assert state[weight]["step"] == (2 if change == "matching" else 1)
+            retained = state[next(candidate.feedback.parameters())]
+            torch.testing.assert_close(retained, feedback_slots, rtol=0, atol=0)
+        else:
+            assert not state
+    torch.testing.assert_close(
+        parent.state_dict(), resumed.state_dict(), rtol=0, atol=0
+    )
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW"])
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("idle", [False, True])
+def test_visit_replacement_retires_last_slot_without_resetting_schedule(
+    algorithm, deferred, idle
+):
+    site = _private_site(algorithm)
+    with LocalLearningBatch.capture() as recording:
+        site.updates.visit(site, site.nucleus.model.weight.sum())
+    site.nucleus.model.weight.sum().backward()
+    assert recording.supervise() == 1
+    if deferred:
+        site.load_state_dict(deepcopy(site.state_dict()), strict=True)
+    site.nucleus.model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    if idle:
+        _visit(site, None)
+    checkpoint = deepcopy(site.state_dict())
+    restored = _private_site(algorithm)
+    restored.nucleus.model = deepcopy(site.nucleus.model)
+    restored.load_state_dict(checkpoint, strict=True)
+    assert checkpoint["updates.counts"].tolist() == [1 + idle, 1, 1, 0]
+    assert checkpoint["updates.moments_retired"].item() is True
+    torch.testing.assert_close(restored.state_dict(), checkpoint, rtol=0, atol=0)
+    for candidate in (site, restored):
+        weight = candidate.nucleus.model[0].weight
+        _visit(candidate, weight.sum())
+        optimizer = candidate.updates.optimizer
+        assert optimizer.param_groups[0]["lr"] == candidate.updates.cfg.rate(3)
+        assert optimizer.state[weight]["step"] == 1
+        assert "updates.moments_retired" not in candidate.state_dict()
+    torch.testing.assert_close(site.state_dict(), restored.state_dict(), rtol=0, atol=0)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW", "SGD"])
+def test_visit_replacement_ignores_empty_state_for_an_idle_parameter(algorithm):
+    site = _private_site(algorithm)
+    _visit(site, site.nucleus.model.weight.sum())
+    feedback = next(site.feedback.parameters())
+    # Looking up an idle parameter creates an empty entry in PyTorch's state.
+    assert site.updates.optimizer.state[feedback] == {}
+    site.nucleus.model = torch.nn.Identity()
+    checkpoint = deepcopy(site.state_dict())
+    assert checkpoint["updates.counts"].tolist() == [1, 1, 0, 0]
+    restored = deepcopy(site)
+    restored.load_state_dict(checkpoint, strict=True)
+    for candidate in (site, restored):
+        _visit(candidate, next(candidate.feedback.parameters()).sum())
+    torch.testing.assert_close(site.state_dict(), restored.state_dict(), rtol=0, atol=0)
+
+
+@pytest.mark.training
+@pytest.mark.parametrize("algorithm", ["ADAM", "ADAMW", "SGD"])
+def test_visit_replacement_marker_rejects_malformed_checkpoints(algorithm):
+    site = _private_site(algorithm)
+    _visit(site, None)
+    idle = deepcopy(site.state_dict())
+    marker = "updates.moments_retired"
+    assert marker not in idle
+    site.load_state_dict(idle, strict=True)
+    _visit(site, site.nucleus.model.weight.sum())
+    active = deepcopy(site.state_dict())
+    assert marker not in active
+    bad = [
+        {**idle, marker: torch.tensor(True)},
+        {**active, marker: torch.tensor(True)},
+    ]
+    if algorithm != "SGD":
+        bad.append({**active, "updates.nucleus.model.weight.exp_avg": torch.ones(4)})
+        empty = {**idle, "updates.counts": torch.tensor([2, 1, 0, 0])}
+        bad.append(empty)
+        for value in (True, torch.tensor(1), torch.tensor([True]), torch.tensor(False)):
+            bad.append({**empty, marker: value})
+        for counts in ([2, 1, 0, 1], [0, 1, 0, 0], [1, 1, -1, 0]):
+            bad.append(
+                {
+                    **idle,
+                    "updates.counts": torch.tensor(counts),
+                    marker: torch.tensor(True),
+                }
+            )
+    for malformed in bad:
+        with pytest.raises(RuntimeError, match="optimizer checkpoint"):
+            site.load_state_dict(malformed, strict=True)
+        with pytest.raises(RuntimeError, match="Partial Neuron update"):
+            site.state_dict()
+        site.load_state_dict(active, strict=True)
+        torch.testing.assert_close(site.state_dict(), active, rtol=0, atol=0)
 
 
 @pytest.mark.training
