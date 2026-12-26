@@ -139,8 +139,9 @@ class HaltingRegressionTests(unittest.TestCase):
                 torch.tensor(((0.6, -0.1), (-0.8, 0.4)))
             )
 
-        first = model._SoftHalting__compute_gate_logits(hidden)
-        second = model._SoftHalting__compute_gate_logits(hidden)
+        initial, _ = model.update_halting_state(None, hidden)
+        first = model.update_halting_state(initial, hidden)[0].gate_logits
+        second = model.update_halting_state(initial, hidden)[0].gate_logits
 
         torch.testing.assert_close(first, second)
         projected_hidden = torch.nn.functional.relu(
@@ -179,7 +180,8 @@ class HaltingRegressionTests(unittest.TestCase):
                 parameter.fill_(0.5)
         hidden = torch.tensor([[1.0, -2.0], [0.5, 1.5]])
 
-        logits = model._SoftHalting__compute_gate_logits(hidden)
+        initial, _ = model.update_halting_state(None, hidden)
+        logits = model.update_halting_state(initial, hidden)[0].gate_logits
 
         torch.testing.assert_close(
             logits,

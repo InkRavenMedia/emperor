@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -135,6 +136,20 @@ class SequenceTokens:
             else None,
         )
 
+    def select_output(
+        self, use_current: Tensor, other: SequenceTokens
+    ) -> SequenceTokens:
+        """Select values and their valid slots together, keeping route masks."""
+        # A separate continuation keeps the original gradient accumulation
+        # order when the same raw output also feeds residual history.
+        if self is other and not self.hidden.requires_grad:
+            return self
+        padding = self.padding
+        if padding is not other.padding:
+            padding = torch.where(use_current[:, None], padding, other.padding)
+        hidden = torch.where(use_current[:, None, None], self.hidden, other.hidden)
+        return replace(self, hidden=hidden, padding=padding)
+
     def process_birth_parent(self, parent: Neuron) -> Tensor:
         result = parent(self.state())
         return self.restore_expanded_positions(result).hidden
@@ -170,8 +185,33 @@ class SequenceTokens:
         accumulation_dtype = (
             torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
         )
-        total = values.sum(dim=1, dtype=accumulation_dtype)
-        return (total / count.to(accumulation_dtype)).to(dtype)
+        count = count.to(accumulation_dtype)
+        mean = values.sum(dim=1, dtype=accumulation_dtype) / count
+        if values.size(1) > 1 and dtype in (
+            torch.float32,
+            torch.float64,
+            torch.bfloat16,
+        ):
+            self.__recover_overflowed_means(values, count, mean)
+        return mean.to(dtype)
+
+    @staticmethod
+    def __recover_overflowed_means(values: Tensor, count: Tensor, mean: Tensor) -> None:
+        result = mean.detach()
+        if not result.numel() or (
+            result.device.type == "cpu" and math.isfinite(float(result.abs().amax()))
+        ):
+            return
+
+        # Dividing by a non-power-of-two count can still overflow when
+        # rounded terms sum near the dtype limit. Both buffers are private.
+        scale = 1 << (values.size(1) - 1).bit_length()
+        scaled = values.detach().div_(scale)
+        recovered = scaled.sum(dim=1, dtype=mean.dtype) / (count / scale)
+        # Correct only the value. The original sum and division already give
+        # the exact 1/count derivative. Scaling that gradient by scale/count
+        # first could overflow on a heavily padded row.
+        torch.where(result.isfinite(), result, recovered, out=result)
 
     @classmethod
     def read_history(

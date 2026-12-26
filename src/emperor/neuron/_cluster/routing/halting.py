@@ -1,4 +1,5 @@
 import copy
+import math
 from typing import TYPE_CHECKING, Protocol, cast, get_args
 
 import torch
@@ -8,6 +9,7 @@ from emperor.halting import (
     AdaptiveComputationTime,
     AdaptiveComputationTimeState,
     HaltingHiddenStateModeOptions,
+    StickBreaking,
 )
 
 if TYPE_CHECKING:
@@ -284,18 +286,25 @@ class NeuronHaltingLifecycle:
         reduced_ponder_loss = cls.__reduce_ponder_loss(
             ponder_loss,
             beam_path_probabilities,
-            getattr(halting_state, "advanced_mask", None),
+            halting_model,
+            halting_state,
         )
+        if type(halting_model) is StickBreaking:
+            halting_state.raw_ponder_loss = halting_state.raw_ponder_loss.to(
+                ponder_loss.dtype
+            )
         return finalized_hidden, reduced_ponder_loss
 
     @staticmethod
     def __reduce_ponder_loss(
         ponder_loss: Tensor,
         beam_path_probabilities: Tensor | None,
-        advanced_mask: Tensor | None,
+        halting_model: "HaltingBase[HaltingStateBase]",
+        halting_state: "HaltingStateBase",
     ) -> Tensor:
         if ponder_loss.dim() == 0:
             return ponder_loss
+        advanced_mask = getattr(halting_state, "advanced_mask", None)
         if advanced_mask is None or ponder_loss.shape[0] != advanced_mask.shape[0]:
             raise ValueError(
                 "Vector Neuron ponder loss requires an aligned advanced mask."
@@ -315,9 +324,40 @@ class NeuronHaltingLifecycle:
         while valid_slot_mask.dim() < ponder_loss.dim():
             valid_slot_mask = valid_slot_mask.unsqueeze(-1)
         valid_slot_mask = valid_slot_mask.expand_as(ponder_loss)
-        valid_slot_count = valid_slot_mask.sum().clamp_min(1).to(ponder_loss.dtype)
+        valid_slot_count = valid_slot_mask.sum().clamp_min(1)
         valid_ponder_loss = ponder_loss.masked_fill(~valid_slot_mask, 0.0)
-        return valid_ponder_loss.sum() / valid_slot_count
+        if ponder_loss.dtype == torch.float16 and ponder_loss.numel() > 65_504:
+            total = valid_ponder_loss.sum(dtype=torch.float32)
+            mean = (total / valid_slot_count).half()
+        else:
+            mean = valid_ponder_loss.sum() / valid_slot_count.to(ponder_loss.dtype)
+        if not ponder_loss.is_floating_point() or ponder_loss.numel() <= 1:
+            return mean
+        result = mean.detach()
+        if result.device.type == "cpu" and math.isfinite(float(result)):
+            return mean
+
+        dtype = torch.float64 if ponder_loss.dtype == torch.float64 else torch.float32
+        if type(halting_model) is StickBreaking and (
+            halting_model.ponder_cost_weight > 1 or ponder_loss.dtype == torch.float16
+        ):
+            # Even a single weighted row can overflow before averaging. Only
+            # the built-in gate promises that these raw costs give its loss.
+            raw = halting_state.raw_ponder_loss.detach().masked_fill(
+                ~valid_slot_mask, 0
+            )
+            if not raw.is_mps:
+                dtype = torch.float64
+            raw_mean = raw.sum(dtype=dtype) / valid_slot_count
+            recovered = raw_mean * halting_model.ponder_cost_weight
+        else:
+            # Scaling by a power of two keeps even a mean of max values in
+            # range. The original 1/count derivative is safe on sparse beams.
+            scale = 1 << (ponder_loss.numel() - 1).bit_length()
+            scaled = valid_ponder_loss.detach().div_(scale)
+            recovered = scaled.sum(dtype=dtype) / (valid_slot_count.to(dtype) / scale)
+        torch.where(result.isfinite(), result, recovered.to(result.dtype), out=result)
+        return mean
 
     @staticmethod
     def halt_mask(halting_state: "HaltingStateBase | None") -> Tensor | None:

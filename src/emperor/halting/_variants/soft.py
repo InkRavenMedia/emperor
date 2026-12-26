@@ -1,4 +1,5 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from itertools import islice
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -32,6 +33,9 @@ class SoftHaltingState(HaltingStateBase):
     gate_input: Tensor | None
     gate_logits: Tensor | None
     advanced_mask: Tensor
+    log_mass_delta: Tensor | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -47,6 +51,7 @@ class _SoftPreparedStep:
     gate_input: Tensor | None
     gate_logits: Tensor | None
     advanced_mask: Tensor
+    log_mass_delta: Tensor | None = None
 
     def masked_gate_diagnostics(self, gate_mask: Tensor) -> "_SoftPreparedStep":
         return replace(
@@ -113,12 +118,13 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
 
     def __compute_gate_logits(self, hidden: Tensor) -> Tensor:
         if isinstance(self._gate, nn.Sequential):
-            return F.log_softmax(self._gate(hidden), dim=-1)
+            return self._gate(hidden)
 
         original_shape = hidden.shape
         flat_hidden = hidden.reshape(-1, original_shape[-1])
         state = LayerState(hidden=flat_hidden)
-        for layer in self._gate.layers[:-1]:
+        stack = cast("LayerStack", self._gate)
+        for layer in islice(stack, len(stack) - 1):
             state = layer(state)
         dropout_probability = (
             0.0 if self.dropout_probability is None else self.dropout_probability
@@ -128,8 +134,8 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             p=dropout_probability,
             training=self.training,
         )
-        logits = self._gate[-1](state).hidden
-        return F.log_softmax(logits.reshape(*original_shape[:-1], 2), dim=-1)
+        logits = stack[-1](state).hidden
+        return logits.reshape(*original_shape[:-1], 2)
 
     def update_halting_state(
         self,
@@ -169,6 +175,7 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
                 previous_state,
                 model_hidden_state,
             )
+            state.update_bound = previous_state.update_bound + 1
             return state, state.output_hidden
 
         previously_advanced = previous_state.advanced_mask.bool()
@@ -192,6 +199,7 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             candidate,
             update_mask,
         )
+        state.update_bound = previous_state.update_bound + 1
         return state, state.output_hidden
 
     def __next_step_remains_below_minimum(
@@ -199,6 +207,10 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         previous_state: SoftHaltingState,
     ) -> bool:
         accumulation_start_index = self.min_steps - 1
+        if not previous_state.step_count.numel():
+            return True
+        if accumulation_start_index <= 1:
+            return False
         next_step_count = previous_state.step_count + 1
         return bool((next_step_count < accumulation_start_index).all().item())
 
@@ -223,12 +235,19 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         update_mask: Tensor,
     ) -> _SoftPreparedStep:
         leading_shape = raw_hidden.shape[:-1]
+        # A floating counter stops advancing at 256 in BF16 and 2,048 in
+        # FP16. Integer steps keep the gate's usual arithmetic precision.
+        count_dtype = (
+            torch.long
+            if raw_hidden.dtype in (torch.float16, torch.bfloat16)
+            else raw_hidden.dtype
+        )
         return _SoftPreparedStep(
             accumulated_hidden=torch.zeros_like(raw_hidden),
             continuation_probability=valid_mask.to(raw_hidden.dtype),
             halt_mask=torch.zeros_like(valid_mask),
             valid_mask=valid_mask,
-            step_count=raw_hidden.new_zeros(leading_shape),
+            step_count=raw_hidden.new_zeros(leading_shape, dtype=count_dtype),
             log_continuation=raw_hidden.new_zeros(leading_shape),
             accumulated_ponder_cost=raw_hidden.new_zeros(leading_shape),
             halt_probability=raw_hidden.new_zeros(leading_shape),
@@ -243,23 +262,33 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         raw_hidden: Tensor,
         update_mask: Tensor,
     ) -> _SoftPreparedStep:
-        gate_logits = self.__compute_gate_logits(raw_hidden)
-        log_probability_masses = (
-            previous_state.log_continuation.unsqueeze(-1) + gate_logits
+        logits = self.__compute_gate_logits(raw_hidden)
+        depth = (
+            previous_state.step_count if logits.is_cpu else previous_state.update_bound
         )
-        candidate_log_continuation, log_halt_probability = torch.unbind(
-            log_probability_masses,
-            dim=-1,
+        gate_logits = self._log_gate_probabilities(logits, depth)
+        candidate_log_continuation, log_halt_probability, delta = self._log_gate_masses(
+            gate_logits,
+            previous_state.log_continuation,
+            previous_state.log_mass_delta,
+            hidden_dtype=raw_hidden.dtype,
         )
+        if delta is not None:
+            previous_delta = previous_state.log_mass_delta
+            delta = torch.where(
+                update_mask.unsqueeze(-1),
+                delta,
+                0 if previous_delta is None else previous_delta,
+            )
         halt_probability = log_halt_probability.exp().masked_fill(~update_mask, 0.0)
         log_continuation = torch.where(
             update_mask,
             candidate_log_continuation,
             previous_state.log_continuation,
         )
-        continuation_probability = log_continuation.exp().masked_fill(
-            log_continuation.exp() < (1.0 - self.threshold),
-            0.0,
+        remaining = log_continuation.exp()
+        continuation_probability = remaining.masked_fill(
+            remaining < (1.0 - self.threshold), 0.0
         )
         continuation_probability = torch.where(
             update_mask,
@@ -274,11 +303,14 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         optional_previous_step_index = (
             previous_state.step_count - (self.min_steps - 1)
         ).clamp_min(0)
+        accumulated_hidden = previous_state.accumulated_hidden + self.weight_hidden(
+            raw_hidden, halt_probability, delta, gate_dtype=logits.dtype
+        )
+        step_cost = self._ponder_step_cost(
+            halt_probability, log_halt_probability, optional_previous_step_index
+        )
         return _SoftPreparedStep(
-            accumulated_hidden=(
-                previous_state.accumulated_hidden
-                + halt_probability.unsqueeze(-1) * raw_hidden
-            ),
+            accumulated_hidden=accumulated_hidden,
             continuation_probability=continuation_probability,
             halt_mask=(
                 previous_state.halt_mask
@@ -287,13 +319,11 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             valid_mask=previous_state.valid_mask,
             step_count=updated_step_count,
             log_continuation=log_continuation,
-            accumulated_ponder_cost=(
-                previous_state.accumulated_ponder_cost
-                + optional_previous_step_index * halt_probability
-            ),
+            log_mass_delta=delta,
+            accumulated_ponder_cost=previous_state.accumulated_ponder_cost + step_cost,
             halt_probability=halt_probability,
             gate_input=raw_hidden,
-            gate_logits=gate_logits,
+            gate_logits=gate_logits.to(logits.dtype),
             advanced_mask=previous_state.advanced_mask | update_mask,
         )
 
@@ -309,7 +339,15 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         else:
             blended_hidden = (
                 prepared.accumulated_hidden
-                + prepared.continuation_probability.unsqueeze(-1) * candidate
+                + self.weight_hidden(
+                    candidate,
+                    prepared.continuation_probability,
+                    prepared.log_mass_delta,
+                    continuation=True,
+                    gate_dtype=prepared.gate_logits.dtype
+                    if prepared.gate_logits is not None
+                    else None,
+                )
             ).type_as(previous_state.output_hidden)
             frozen_mask = prepared.continuation_probability < (1.0 - self.threshold)
             output_hidden = torch.where(
@@ -322,7 +360,7 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
                 output_hidden,
                 previous_state.output_hidden,
             )
-        return SoftHaltingState(
+        state = SoftHaltingState(
             raw_hidden=candidate,
             output_hidden=output_hidden,
             accumulated_hidden=prepared.accumulated_hidden,
@@ -337,6 +375,10 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             gate_logits=prepared.gate_logits,
             advanced_mask=prepared.advanced_mask,
         )
+
+        if prepared.log_mass_delta is not None:
+            state.log_mass_delta = prepared.log_mass_delta
+        return state
 
     def finalize_weighted_accumulation(
         self,
@@ -355,14 +397,28 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         )
         valid_weight = state.valid_mask & state.advanced_mask
         optional_step_count = (state.step_count - (self.min_steps - 1)).clamp_min(0)
+        remaining_cost = self._ponder_step_cost(
+            state.continuation_probability,
+            state.log_continuation,
+            optional_step_count,
+        )
         loss_by_position = (
-            state.accumulated_ponder_cost
-            + state.continuation_probability * optional_step_count
+            state.accumulated_ponder_cost + remaining_cost
         ) * valid_weight
-        raw_ponder_loss = loss_by_position.sum() / valid_weight.sum().clamp_min(1)
-        return state.output_hidden, self._apply_ponder_cost_weight(
-            state,
-            raw_ponder_loss,
+        count = valid_weight.sum().clamp_min(1)
+        raw_ponder_loss = loss_by_position.sum() / count
+        if loss_by_position.dtype == torch.float16:
+            wide_mean = loss_by_position.sum(dtype=torch.float32) / count
+            raw_ponder_loss = torch.where(
+                raw_ponder_loss.isfinite(), raw_ponder_loss, wide_mean.half()
+            )
+        accumulation_dtype = state.output_hidden.dtype
+        if state.gate_logits is not None:
+            accumulation_dtype = torch.promote_types(
+                accumulation_dtype, state.gate_logits.dtype
+            )
+        return state.output_hidden, self._finalize_ponder_cost(
+            state, raw_ponder_loss, accumulation_dtype
         )
 
     @staticmethod
