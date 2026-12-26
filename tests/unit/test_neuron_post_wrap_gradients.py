@@ -121,12 +121,305 @@ def _real_post_wrap_sync_worker(
                 "cluster.cluster.neuron_2_1_1.nucleus.model.weight"
                 in (optimizer.param_groups[0]["param_names"])
             )
+
+            # Only one rank has the smallest and largest finite magnitudes.
+            # Both must select the same reduction, even on a missing peer.
+            smallest = torch.nextafter(
+                torch.zeros((), dtype=dtype), torch.ones((), dtype=dtype)
+            )
+            largest = torch.finfo(dtype).max
+            for missing in (False, True):
+                local = torch.ones_like(grown_parameter)
+                local.flatten()[0] = smallest if rank == 0 else 3 * smallest
+                local.flatten()[1] = largest if rank == 0 else 0
+                if missing and rank == 1:
+                    local = None
+                grown_parameter.grad = local
+                callback.on_after_backward(trainer, host)
+                if local is not None:
+                    assert grown_parameter.grad is local
+                expected = torch.full_like(grown_parameter, 0.5 if missing else 1.0)
+                expected.flatten()[0] = 0 if missing else 2 * smallest
+                expected.flatten()[1] = largest / 2
+                torch.testing.assert_close(
+                    grown_parameter.grad, expected, rtol=0, atol=0
+                )
+
+            # Stack's backward can hand the same storage to two leaves.
+            # Averaging the new leaf must leave a DDP-owned gradient alone.
+            optimizer.zero_grad(set_to_none=True)
+            torch.stack((old_parameter, grown_parameter)).sum(0).mul(
+                float(2 * rank + 1)
+            ).sum().backward()
+            local = old_parameter.grad
+            callback.on_after_backward(trainer, host)
+            assert old_parameter.grad is local
+            torch.testing.assert_close(local, torch.full_like(local, 2 * rank + 1))
+            torch.testing.assert_close(
+                grown_parameter.grad, torch.full_like(grown_parameter, 2)
+            )
             callback.on_fit_end(trainer, host)
     finally:
         torch.distributed.destroy_process_group()
 
 
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
+)
+@pytest.mark.parametrize("world", [2, 3])
+def test_identical_finite_gradients_retain_their_range(dtype, world):
+    parameter = nn.Parameter(torch.empty(6, dtype=dtype))
+    high = torch.finfo(dtype).max
+    low = torch.nextafter(torch.zeros((), dtype=dtype), torch.ones((), dtype=dtype))
+    expected = torch.tensor([high, low, 1.0, -low, -high, 0.0], dtype=dtype)
+    original = parameter.grad = expected.clone()
+
+    def replicated_sum(values):
+        source = values.clone()
+        for _ in range(world - 1):
+            values.add_(source)
+
+    with patch("torch.distributed.all_reduce", side_effect=replicated_sum) as reduce:
+        PostWrapGradientReducer(world).average_gradient(parameter)
+    assert parameter.grad is original
+    torch.testing.assert_close(parameter.grad, expected, rtol=0, atol=0)
+    assert reduce.call_count == 2
+
+
+@pytest.mark.parametrize("world", [2, 3])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64, torch.complex128])
+@pytest.mark.parametrize("single_batch", [False, True])
+def test_post_wrap_handles_empty_and_strided_gradients(world, dtype, single_batch):
+    empty = nn.Parameter(torch.empty(0, dtype=dtype))
+    empty.grad = torch.empty_like(empty)
+    values = torch.arange(6, dtype=torch.float64).view(2, 3).T
+    expected = values.to(dtype)
+    if expected.is_complex():
+        expected.imag.copy_(values * 2)
+        expected = expected.conj()
+    original = expected.clone()
+    if single_batch:
+        # Selecting one batch leaves a zero stride but no overlapping elements.
+        original = original.expand(3, -1, -1)[:1]
+        expected = expected.unsqueeze(0)
+    parameter = nn.Parameter(torch.empty(expected.shape, dtype=dtype))
+    parameter.grad = original
+    assert not original.is_contiguous()
+    reducer = PostWrapGradientReducer(world)
+
+    def replicated_sum(buffer):
+        assert buffer.is_contiguous()
+        buffer.mul_(world)
+
+    with patch("torch.distributed.all_reduce", side_effect=replicated_sum):
+        reducer.average_gradient(parameter)
+        reducer.average_gradient(empty)
+    assert parameter.grad is original
+    torch.testing.assert_close(parameter.grad, expected)
+    torch.testing.assert_close(empty.grad, torch.empty_like(empty))
+
+
+def test_post_wrap_preserves_tiny_cancellation_next_to_overflowing_sums():
+    info = torch.finfo(torch.float64)
+    high = info.max
+    first = torch.tensor(4 * info.tiny, dtype=torch.float64)
+    zero = torch.zeros_like(first)
+    last_bit = torch.nextafter(zero, first)
+    second = -torch.nextafter(first, zero)
+    parameter = nn.Parameter(torch.empty(5, dtype=torch.float64))
+    parameter.grad = torch.tensor([first, first, high, float("inf"), float("nan")])
+    peers = [
+        torch.tensor([second, second, high, 1, 0], dtype=torch.float64),
+        torch.tensor([0, -5 * last_bit, high, 1, 0], dtype=torch.float64),
+    ]
+
+    def add_peers(values):
+        if values.dtype == torch.int64:
+            values.mul_(3)
+        else:
+            for peer in peers:
+                values.add_(torch.stack((peer, peer / 4)))
+
+    with patch("torch.distributed.all_reduce", side_effect=add_peers):
+        PostWrapGradientReducer(3).average_gradient(parameter)
+    expected = torch.tensor([last_bit, -last_bit, high, float("inf"), float("nan")])
+    torch.testing.assert_close(parameter.grad, expected, rtol=0, atol=0, equal_nan=True)
+
+
+def test_post_wrap_reducer_shares_gradient_checks_across_a_parameter_group():
+    module = nn.Sequential(nn.Linear(4, 4), nn.Linear(4, 4))
+    optimizer = torch.optim.SGD(module.parameters())
+    tracked = {id(parameter) for parameter in module.parameters()}
+    for layer in module:
+        layer.weight.grad = torch.ones_like(layer.weight)
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch(
+            "torch.distributed.all_gather_object",
+            side_effect=lambda peers, manifest: peers.__setitem__(
+                slice(None), [manifest] * 2
+            ),
+        ),
+        patch(
+            "torch.distributed.all_reduce", side_effect=lambda values: values.mul_(2)
+        ) as reduce,
+    ):
+        PostWrapGradientReducer.average(module, optimizer, tracked)
+    for layer in module:
+        assert layer.bias.grad is None
+        torch.testing.assert_close(layer.weight.grad, torch.ones_like(layer.weight))
+    assert reduce.call_count == 3  # One common check, then two active weights.
+
+
+@pytest.mark.parametrize("rows", [1, 4])
+@pytest.mark.parametrize("stack", [True, False])
+def test_post_wrap_mean_preserves_an_untracked_sparse_gradient(rows, stack):
+    module = nn.Module()
+    module.leaf = nn.Parameter(torch.ones(rows, 2))
+    module.table = nn.Embedding(rows, 2, sparse=True)
+    nn.init.ones_(module.table.weight)
+    optimizer = torch.optim.SGD([module.leaf])
+    # Repeated lookups can leave the gradient uncoalesced. Stack backward
+    # can share its original values with the dense leaf.
+    embedding = module.table(torch.zeros(rows, dtype=torch.long))
+    inputs = (module.leaf, embedding)
+    result = torch.stack(inputs).sum(0) if stack else module.leaf + embedding
+    result.square().sum().backward()
+    original = module.table.weight.grad
+    expected = original.to_dense().clone()
+    local = module.leaf.grad
+
+    def add_zero_peer(values):
+        if values.dtype == torch.int64:
+            values.mul_(2)
+
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch(
+            "torch.distributed.all_gather_object",
+            side_effect=lambda peers, manifest: peers.__setitem__(
+                slice(None), [manifest] * 2
+            ),
+        ),
+        patch("torch.distributed.all_reduce", side_effect=add_zero_peer),
+    ):
+        PostWrapGradientReducer.average(module, optimizer, {id(module.leaf)})
+    torch.testing.assert_close(module.leaf.grad, torch.full_like(module.leaf, 2))
+    assert module.table.weight.grad is original
+    torch.testing.assert_close(original.to_dense(), expected)
+    if not stack and original.is_coalesced():
+        assert module.leaf.grad is local
+
+
+@pytest.mark.parametrize("layout", ["stack", "partial", "disjoint", "interleaved"])
+@pytest.mark.parametrize("tracked", ["both", "first"])
+def test_post_wrap_means_are_independent_across_gradient_views(layout, tracked):
+    module = nn.ParameterList([nn.Parameter(torch.ones(2, 2)) for _ in range(2)])
+    first, second = module
+    optimizer = torch.optim.SGD(module.parameters())
+    if layout == "stack":
+        torch.stack((first, second)).sum(0).square().mean().backward()
+    else:
+        storage = torch.ones(8)
+        if layout == "interleaved":
+            first.grad = storage[::2].view(2, 2)
+            second.grad = storage[1::2].view(2, 2)
+        else:
+            offset = 2 if layout == "partial" else 4
+            first.grad = storage[:4].view(2, 2)
+            second.grad = storage[offset : offset + 4].view(2, 2)
+    original = first.grad, second.grad
+    tracked_ids = {id(first), id(second)} if tracked == "both" else {id(first)}
+    peer = iter([3, 5])
+
+    def add_peer(values):
+        if values.dtype == torch.int64:
+            values.mul_(2)
+        else:
+            values.add_(next(peer))
+
+    with (
+        patch("torch.distributed.is_initialized", return_value=True),
+        patch("torch.distributed.get_world_size", return_value=2),
+        patch(
+            "torch.distributed.all_gather_object",
+            side_effect=lambda peers, manifest: peers.__setitem__(
+                slice(None), [manifest] * 2
+            ),
+        ),
+        patch("torch.distributed.all_reduce", side_effect=add_peer),
+    ):
+        PostWrapGradientReducer.average(module, optimizer, tracked_ids)
+    if layout == "disjoint":
+        assert first.grad is original[0] and second.grad is original[1]
+    if tracked == "first":
+        assert second.grad is original[1]
+    torch.testing.assert_close(first.grad, torch.full_like(first, 2))
+    expected = torch.full_like(second, 3 if tracked == "both" else 1)
+    torch.testing.assert_close(second.grad, expected)
+    first.grad.zero_()
+    torch.testing.assert_close(second.grad, expected)
+
+
+@pytest.mark.parametrize("layout", ["expand", "unfold", "slice"])
+def test_post_wrap_mean_can_write_distinct_values_to_each_element(layout):
+    parameter = nn.Parameter(torch.ones(2, 2))
+    storage = torch.ones(8)
+    if layout == "expand":
+        gradient = storage[::4].expand(2, 2)
+    elif layout == "unfold":
+        gradient = storage[::2][:3].unfold(0, 2, 1)
+    else:
+        gradient = storage[::2].view(2, 2)
+    parameter.grad = gradient
+
+    def add_peer(values):
+        if values.dtype == torch.int64:
+            values.mul_(2)
+        else:
+            values.add_(torch.tensor([[3, 5], [7, 9]]))
+
+    with patch("torch.distributed.all_reduce", side_effect=add_peer):
+        PostWrapGradientReducer(2).average_gradient(parameter)
+    if layout == "slice":
+        assert parameter.grad is gradient
+    torch.testing.assert_close(parameter.grad, torch.tensor([[2.0, 3.0], [4.0, 5.0]]))
+
+
 class TestPostWrapGradientAveraging(unittest.TestCase):
+    def test_empty_local_manifest_still_checks_other_ranks(self) -> None:
+        module = nn.Linear(2, 1)
+        optimizer = torch.optim.SGD([module.weight], lr=0.1)
+        module.bias.grad = torch.ones_like(module.bias)
+        remote = []
+        sent = []
+
+        def gather(collected, manifest):
+            sent.append(manifest)
+            collected[:] = [manifest, remote]
+
+        with (
+            patch("torch.distributed.is_available", return_value=True),
+            patch("torch.distributed.is_initialized", return_value=True),
+            patch("torch.distributed.get_world_size", return_value=2),
+            patch("torch.distributed.all_gather_object", side_effect=gather),
+            patch("torch.distributed.all_reduce") as all_reduce,
+        ):
+            # The bias can be tracked globally but outside this optimizer.
+            for tracked in (set(), {id(module.bias)}):
+                with self.subTest(tracked_bias=bool(tracked)):
+                    sent.clear()
+                    remote.append(("weight", (1, 2), "torch.float32", "cpu", True))
+                    with self.assertRaisesRegex(RuntimeError, "manifests differ"):
+                        PostWrapGradientReducer.average(module, optimizer, tracked)
+                    remote.clear()
+                    PostWrapGradientReducer.average(module, optimizer, tracked)
+                    self.assertEqual(sent, [[], []])
+        torch.testing.assert_close(module.bias.grad, torch.ones_like(module.bias))
+        all_reduce.assert_not_called()
+
     def test_noops_without_an_active_multi_rank_process_group(self) -> None:
         parameter = nn.Parameter(torch.tensor([2.0]))
         parameter.grad = torch.tensor([3.0])
@@ -197,7 +490,7 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 {id(tracked_parameter), id(foreign_parameter)},
             )
 
-        self.assertEqual(all_reduce.call_count, 3)
+        self.assertEqual(all_reduce.call_count, 2)
         torch.testing.assert_close(
             tracked_parameter.grad,
             torch.full_like(tracked_parameter, 0.5),
