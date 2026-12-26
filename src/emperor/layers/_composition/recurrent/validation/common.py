@@ -67,6 +67,15 @@ class RecurrentCompositionValidator(ValidatorBase):
             raise TypeError("A transition config must build a torch.nn.Module.")
 
     @staticmethod
+    def validate_conditional_forward(model: torch.nn.Module) -> None:
+        if model.training:
+            return
+        stopping = getattr(model, "stopping_config", None)
+        check_readout = getattr(stopping, "validate_conditional_readout", None)
+        if callable(check_readout):
+            check_readout()
+
+    @staticmethod
     def validate_transition_layout(
         config: RecurrentCompositionConfig,
     ) -> tuple[bool | None, str | None]:

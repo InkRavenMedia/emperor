@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.compression import CompressionAxisOptions
 from emperor.layers._config import LayerConfig
 from emperor.layers._layer.validation import LayerValidator
@@ -16,6 +17,8 @@ from emperor.layers._state import (
 from emperor.layers._support import LayerModuleBase
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from emperor.halting import HaltingInterface, HaltingStateBase
     from emperor.layers._composition.gate import LayerGate
     from emperor.layers._config import GateConfig
@@ -90,6 +93,8 @@ class Layer(LayerModuleBase):
         self,
         state: LayerState,
     ) -> LayerState:
+        if self.pipeline.halting.model is not None and state.halting_state is not None:
+            DistributedForward.check_conditional(self)
         if self.pipeline.halting.should_skip(state):
             return state
         state = self._handle_layer_input(state)
@@ -106,6 +111,13 @@ class Layer(LayerModuleBase):
         return self.pipeline.process_normal_layer(
             state, run_model=run_model, halting_already_checked=True
         )
+
+    def compressed_block_module(
+        self, block: Callable[[LayerState], LayerState]
+    ) -> Module:
+        # Compression only repeats model processing. The gate and residual
+        # operate on the restored output once per layer.
+        return self.model if block == self._handle_model_processing else self
 
     def _handle_model_processing(
         self,

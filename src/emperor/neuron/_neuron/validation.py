@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import torch
 from torch import Tensor
 
-from emperor._validation import ValidatorBase
+from emperor._validation import DistributedForward, ValidatorBase
 from emperor.compression import CompressionAxisOptions, CompressionConfig
 from emperor.layers import AttentionResidualConfig
 from emperor.neuron._axons.validation import AxonsValidator
@@ -159,6 +160,20 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     def validate_sequence_input(cls, model: Neuron, hidden: Tensor) -> None:
         cls.validate_tensor_rank("Neuron sequence input", hidden, 3)
         cls.validate_feature_dimension(model, hidden)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            cls.validate_distributed_sequence(model)
+
+    @classmethod
+    def validate_distributed_sequence(cls, model: Neuron) -> None:
+        # Sequence compression calls the Nucleus once per nonempty length
+        # bucket. Axons skip memory when every token is masked.
+        if model.sequence_compressor is not None:
+            DistributedForward.check_conditional(
+                model.sequence_compressor, model.nucleus
+            )
+        memory = getattr(model.axons, "memory_model", None)
+        if memory is not None:
+            DistributedForward.check_conditional(memory)
 
     @staticmethod
     def validate_feature_dimension(model: Neuron, input: Tensor) -> None:

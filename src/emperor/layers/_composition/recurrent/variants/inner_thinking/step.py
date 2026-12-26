@@ -4,9 +4,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
-from emperor._validation import (
-    RecurrentSequenceLayout,
-)
+from emperor._validation import DistributedForward, RecurrentSequenceLayout
 from emperor.layers._composition.recurrent.validation import (
     InnerThinkingRecurrentValidator,
 )
@@ -18,7 +16,7 @@ from emperor.layers._composition.recurrent.variants.standard.step import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from torch import Tensor, nn
 
@@ -72,6 +70,12 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         block_input = state.hidden
         self.VALIDATOR.validate_block_layout(self.block_model, block_input)
         causal = self.__requires_prefix_selection(state, block_input)
+        if self.requires_sequence_input and recurrent_state.transition_index > 0:
+            # A peer can skip padded prefixes while this rank processes
+            # the full sequence. The surrounding gate still runs once.
+            DistributedForward.check_modules(
+                self.__prefix_modules(recurrent_state.transition_index)
+            )
         if recurrent_state.transition_index == 0:
             output_state = self.__run_initial_thinking_transition(state)
         elif causal:
@@ -87,6 +91,12 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
             output_state, block_input, self.cfg.output_dim
         )
         return output_state
+
+    def __prefix_modules(self, transition_index: int) -> Iterator[nn.Module]:
+        yield from self.__get_module(f"samplers.{transition_index - 1}").modules()
+        yield from self.block_model.modules()
+        if self.compressor is not None:
+            yield from self.compressor.modules()
 
     def __requires_prefix_selection(
         self, state: LayerState, block_input: Tensor

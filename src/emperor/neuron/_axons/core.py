@@ -1,6 +1,7 @@
 import torch
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.neuron._axons.validation import AxonsValidator
 from emperor.neuron._config import AxonsConfig
 from emperor.nn import Module
@@ -39,6 +40,8 @@ class Axons(Module):
     def process_sequence(self, hidden: Tensor, padding_mask: Tensor | None) -> Tensor:
         if self.memory_model is None:
             return hidden
+        # A peer may skip this call even when our own mask is absent.
+        DistributedForward.check_conditional(self.memory_model)
         if padding_mask is None:
             return self(hidden.flatten(0, 1)).reshape_as(hidden)
         excluded = (

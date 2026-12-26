@@ -101,7 +101,7 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
         return Layer.run_model_from_hidden(self.output_model, hidden).hidden
 
     def forward(self, X: Tensor) -> Tensor | tuple[Tensor, Tensor]:
-        with TaskReadout.bind(self._predict):
+        with TaskReadout.bind(self._predict, modules=(self.output_model,)):
             features = super().forward(X.to(self.device))
         output_state = Layer.run_model_from_hidden(self.output_model, features.hidden)
         loss = LayerState.sum_losses(features.loss, output_state.loss)

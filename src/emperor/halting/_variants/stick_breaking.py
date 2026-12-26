@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.halting._base import HaltingBase, HaltingStateBase
 from emperor.halting._config import HaltingHiddenStateModeOptions
 from emperor.halting._validation import StickBreakingValidator
@@ -195,6 +196,8 @@ class StickBreaking(HaltingBase[StickBreakingState]):
         model_hidden_state: Tensor,
         updated_step_count: Tensor,
     ) -> StickBreakingState:
+        # With one counter per row, a rank may skip the entire gate.
+        DistributedForward.check_conditional(self.halting_gate_model)
         eligible_mask = updated_step_count >= self.min_steps - 1
         dormant_state = self.__dormant_state(
             model_hidden_state, step_count=updated_step_count

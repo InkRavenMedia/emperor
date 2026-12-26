@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from copy import copy, deepcopy
 from dataclasses import replace
@@ -13,6 +13,7 @@ from torch import Tensor, nn
 
 from emperor._validation import (
     AdaptiveGroupingTraversal,
+    DistributedForward,
     RecurrentSequenceLayout,
     RecurrentSlotLayout,
 )
@@ -154,12 +155,15 @@ class Compression(Module, ABC):
         self, block: _Block, state: LayerState, *, complete_prefix: bool = False
     ) -> LayerState:
         self.VALIDATOR.validate_input(state, self.input_dim, self.axis)
-        if self.axis is CompressionAxisOptions.FEATURE:
-            return self.__process_features(block, state)
-
         owner = (
             block if isinstance(block, nn.Module) else getattr(block, "__self__", None)
         )
+        # Empty inputs and length buckets can skip or repeat the scorer,
+        # wrapped block and generator independently on different ranks.
+        DistributedForward.check_modules(self.__conditional_modules(block, owner))
+        if self.axis is CompressionAxisOptions.FEATURE:
+            return self.__process_features(block, state)
+
         if not isinstance(owner, nn.Module):
             raise TypeError("Compression expects a module or one of its bound methods.")
         batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
@@ -191,6 +195,18 @@ class Compression(Module, ABC):
         if sequence_first:
             restored = restored.transpose(0, 1)
         return replace(state, hidden=restored, loss=result.loss)
+
+    def __conditional_modules(
+        self, block: _Block, owner: object
+    ) -> Iterable[nn.Module]:
+        yield from self.modules()
+        if not isinstance(owner, nn.Module):
+            return
+        resolve = getattr(type(owner), "compressed_block_module", None)
+        target = owner
+        if block is not owner and callable(resolve):
+            target = cast(nn.Module, resolve(owner, block))
+        yield from target.modules()
 
     def __check_fixed_sequence(
         self,

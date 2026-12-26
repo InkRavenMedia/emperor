@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import torch
 from torch import Tensor, nn
 
+from emperor._validation import DistributedForward
 from emperor.embedding.hierarchical import HAT_PROTOCOL_VERSION
 from emperor.embedding.hierarchical.decoder import (
     ByteGenerationOptions,
@@ -187,6 +188,17 @@ class HierarchicalLanguageModel(Module):
         groups: list[tuple[int, Tensor]],
         auxiliary_loss: Tensor | None,
     ) -> LayerState:
+        # Each distinct nonempty sequence length calls these modules once.
+        group_modules = (
+            self.positions,
+            self.input_normalization,
+            self.dropout,
+            self.backbone,
+            self.output_normalization,
+        )
+        DistributedForward.check_conditional(
+            *(module for module in group_modules if module is not None)
+        )
         valid_token_count = sum(length * len(indices) for length, indices in groups)
         conditioning_features = torch.zeros_like(token_features)
         with ForwardSchedule.grouped_calls() as group_schedule:

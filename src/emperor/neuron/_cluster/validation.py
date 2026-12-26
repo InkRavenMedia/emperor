@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
-from emperor._validation import ValidatorBase
+from emperor._validation import DistributedForward, ValidatorBase
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._options import (
     NeuronHaltingOwnerOptions,
@@ -153,6 +153,65 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                     "Local learning requires zero routing sampler penalties."
                 )
         cfg.learning_config.validate(terminal.input_dim, cfg.max_steps)
+
+    @staticmethod
+    def validate_conditional_forward(model: "NeuronCluster") -> None:
+        if not model.training:
+            if model.cfg.stopping_config is not None:
+                # This cluster can call the enclosing task's prediction
+                # head, even when that head is outside the routed subtree.
+                from emperor.halting import TaskReadout
+
+                TaskReadout.check_bound_modules()
+            return
+        if (
+            model.growth_threshold is None
+            and model.pruning_threshold is None
+            and model.learning_config is None
+        ):
+            return
+        if torch.distributed.get_world_size() > 1:
+            raise ValueError(
+                "Conditional multi-rank routing requires nested clusters with "
+                "fixed membership and no local training, or children in eval mode. "
+                "Ranks can make different numbers of calls or mix unrelated collectives."
+            )
+
+    @classmethod
+    def validate_distributed_route(cls, model: "NeuronCluster") -> None:
+        if model.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
+            # The order is fixed, but site compression and memory can skip work.
+            for site in model.cluster.values():
+                cls.__validate_sequential_site(site)
+            return
+
+        # Walk conditional roots separately. A child of the unconditional
+        # entry sampler can also be registered under a conditional site.
+        conditional: list[torch.nn.Module] = [model.cluster]
+        if model.halting_model is not None:
+            conditional.append(model.halting_model)
+        skips_empty_entry = model.learning_config is not None or (
+            model.sequence_routing_mode is NeuronSequenceRoutingOptions.LEARNED
+            and (
+                model.beam_width > 1
+                or model.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+            )
+        )
+        if skips_empty_entry:
+            conditional.append(model.entry_sampler)
+        DistributedForward.check_conditional(*conditional)
+
+    @classmethod
+    def __validate_sequential_site(cls, site: torch.nn.Module) -> None:
+        from emperor.neuron._neuron.core import Neuron
+
+        if isinstance(site, Neuron):
+            cls.NEURON_VALIDATOR.validate_distributed_sequence(site)
+            return
+        # A wrapper may delegate to one or more live Neurons.
+        for child in site.modules():
+            if isinstance(child, Neuron):
+                cls.NEURON_VALIDATOR.validate_distributed_sequence(child)
 
     @staticmethod
     def validate_local_training(state: object) -> None:

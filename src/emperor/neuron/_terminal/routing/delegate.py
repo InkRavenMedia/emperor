@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from torch import Tensor
 
+from emperor._validation import DistributedForward
 from emperor.neuron._terminal.routing.node import RoutingTreeNode
 from emperor.neuron._terminal.routing_tree_topology import RoutingTreeCompiler
 from emperor.neuron._terminal.validation import RoutingTreeDelegateValidator
@@ -91,6 +92,8 @@ class RoutingTreeDelegate(Module):
     ) -> tuple[Tensor, Tensor, None, Tensor]:
         self.VALIDATOR.validate_forward_inputs(self, input_matrix, skip_mask)
 
+        # The root sampler is unconditional. A rank can skip any subtree.
+        DistributedForward.check_conditional(self.root.branches)
         self.__reset_runtime_observations()
         probabilities, connection_indices, auxiliary_loss = self.root.route(
             input_matrix
