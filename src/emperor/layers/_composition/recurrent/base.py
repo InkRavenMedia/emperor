@@ -18,12 +18,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Protocol
 
+    from torch.utils.hooks import RemovableHandle
+
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
 
     class _CheckpointHooks(Protocol):
         def register_load_state_dict_pre_hook(
             self, hook: Callable[..., None]
-        ) -> object: ...
+        ) -> RemovableHandle: ...
         def register_state_dict_post_hook(
             self, hook: Callable[..., None]
         ) -> object: ...
@@ -97,7 +99,12 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         self.input_dim = cast(int, self.cfg.input_dim)
         self.output_dim = cast(int, self.cfg.output_dim)
         hooks = cast("_CheckpointHooks", self)
-        hooks.register_load_state_dict_pre_hook(self.__load_step_checkpoint_keys)
+        # This migration only fills missing keys. A parent can still check
+        # tensors supplied at their registered paths before changing topology.
+        migration = hooks.register_load_state_dict_pre_hook(
+            self.__load_step_checkpoint_keys
+        )
+        self.checkpoint_key_migration_id = migration.id
         hooks.register_state_dict_post_hook(_RecurrentCheckpointIdentity())
 
     def __getattr__(self, name: str):

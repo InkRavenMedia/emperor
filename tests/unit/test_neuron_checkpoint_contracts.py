@@ -1,3 +1,4 @@
+import copy
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -26,6 +27,19 @@ class CheckpointContextProjectionConfig(ConfigBase):
 
     def _registry_owner(self) -> type:
         return CheckpointContextProjection
+
+
+class TensorLikeWeight:
+    def __init__(self, value: Tensor):
+        self.value = value
+        self.shape = value.shape
+
+    @classmethod
+    def __torch_function__(cls, func, types, args=(), kwargs=None):
+        if func is torch.Tensor.copy_:
+            destination, incoming = args
+            return destination.copy_(incoming.value)
+        return NotImplemented
 
 
 class CheckpointContextProjection(Module):
@@ -130,6 +144,163 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         for key, value in state.items():
             renamed[key.replace(source_name, target_name)] = value.clone()
         return renamed
+
+    @pytest.mark.training
+    def test_bad_checkpoint_shapes_preserve_membership_and_optimizer(self) -> None:
+        target = self.build_cluster(capacity=3, initial=1)
+        target.cluster["neuron_1_1_1"] = target.initialize_neuron(1, 1, 1)
+        live = nn.ModuleDict({"grid": target})
+        original_sites = tuple(target.cluster.items())
+        optimizer = torch.optim.Adam(live.parameters())
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
+        sum(parameter.sum() for parameter in live.parameters()).backward()
+        optimizer.step()
+        scheduler.step()
+        weights = copy.deepcopy(live.state_dict())
+        optimizer_state = copy.deepcopy(optimizer.state_dict())
+        scheduler_state = copy.deepcopy(scheduler.state_dict())
+        original_ids = [id(p) for p in live.parameters()]
+
+        source = self.build_cluster(capacity=3, initial=1)
+        source.cluster["neuron_3_1_1"] = source.initialize_neuron(3, 1, 1)
+        incoming = nn.ModuleDict({"grid": source}).state_dict()
+        entry_key = next(k for k in incoming if k.startswith("grid.entry_sampler."))
+        for key in (
+            "grid.cluster.neuron_2_1_1.nucleus.model.weight",
+            "grid.cluster.neuron_3_1_1.nucleus.model.weight",
+            entry_key,
+        ):
+            with self.subTest(key=key):
+                bad = {**incoming, key: torch.ones(3, 3, 7)}
+                rng = torch.get_rng_state()
+                with self.assertRaisesRegex(RuntimeError, f"size mismatch for {key}"):
+                    live.load_state_dict(bad, strict=True)
+                self.assertEqual(tuple(target.cluster.items()), original_sites)
+                self.assertEqual([id(p) for p in live.parameters()], original_ids)
+                self.assertEqual(
+                    [id(p) for p in optimizer.param_groups[0]["params"]], original_ids
+                )
+                self.assertFalse(target.checkpoint_removed_parameter_ids)
+                self.assertFalse(target.growth_counters_are_global)
+                torch.testing.assert_close(torch.get_rng_state(), rng)
+                torch.testing.assert_close(live.state_dict(), weights, rtol=0, atol=0)
+                torch.testing.assert_close(optimizer.state_dict(), optimizer_state)
+                self.assertEqual(scheduler.state_dict(), scheduler_state)
+
+        live.load_state_dict(incoming, strict=True)
+        self.assertEqual(tuple(target.cluster), tuple(source.cluster))
+        self.assertTrue(target.growth_counters_are_global)
+        self.assertEqual(
+            target.checkpoint_removed_parameter_ids,
+            {id(p) for p in original_sites[1][1].parameters()},
+        )
+
+    def test_bad_buffer_in_new_site_does_not_prune_live_site(self) -> None:
+        config = self.neuron_config()
+        config.nucleus_config.model_config = CheckpointContextProjectionConfig(4, 4)
+        target = self.build_cluster(capacity=3, initial=1, neuron_config=config)
+        target.cluster["neuron_1_1_1"] = target.initialize_neuron(1, 1, 1)
+        original = tuple(target.cluster.items())
+        source = self.build_cluster(capacity=3, initial=1, neuron_config=config)
+        source.cluster["neuron_3_1_1"] = source.initialize_neuron(3, 1, 1)
+        state = source.state_dict()
+        key = "cluster.neuron_3_1_1.nucleus.model.runtime_context_buffer"
+        state[key] = torch.ones(2)
+        with self.assertRaisesRegex(RuntimeError, "size mismatch"):
+            target.load_state_dict(state, strict=False)
+        self.assertEqual(tuple(target.cluster.items()), original)
+        self.assertFalse(target.checkpoint_removed_parameter_ids)
+
+        # PyTorch accepts legacy one-element vectors for scalar state.
+        state[key] = torch.tensor([37.0])
+        target.load_state_dict(state, strict=True)
+        self.assertEqual(float(target.state_dict()[key]), 37.0)
+
+    def test_rebuild_preserves_custom_child_load_hooks_and_partial_keys(self) -> None:
+        source = self.build_cluster(capacity=2, initial=1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
+        target = self.build_cluster(capacity=2, initial=1)
+        child = target.cluster["neuron_1_1_1"].nucleus
+        entered = []
+
+        def reshape_weight(module, state, prefix, *_):
+            entered.append(prefix)
+            key = prefix + "model.weight"
+            state[key] = state[key].reshape_as(module.model.weight)
+
+        child.register_load_state_dict_pre_hook(reshape_weight)
+        state = source.state_dict()
+        weight_key = "cluster.neuron_1_1_1.nucleus.model.weight"
+        expected = state[weight_key]
+        state[weight_key] = expected.flatten()
+        missing = "cluster.neuron_2_1_1.nucleus.model.weight"
+        del state[missing]
+        extra = "cluster.neuron_2_1_1.extra"
+        state[extra] = torch.ones(3)
+        result = target.load_state_dict(state, strict=False)
+        self.assertEqual(result.missing_keys, [missing])
+        self.assertEqual(result.unexpected_keys, [extra])
+        self.assertEqual(entered, ["cluster.neuron_1_1_1.nucleus."])
+        self.assertEqual(tuple(target.cluster), tuple(source.cluster))
+        torch.testing.assert_close(child.model.weight, expected)
+
+    def test_topology_preflight_preserves_pytorch_tensor_like_weights(self):
+        source = self.build_cluster(capacity=2, initial=1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
+        target = self.build_cluster(capacity=2, initial=1)
+        state = source.state_dict()
+        key = "cluster.neuron_2_1_1.nucleus.model.weight"
+        weight = torch.full_like(state[key], 7.0)
+        state[key] = TensorLikeWeight(weight)
+        target.load_state_dict(state, strict=True)
+        torch.testing.assert_close(target.state_dict()[key], weight)
+
+    def test_bad_shape_cannot_strip_existing_warmup_metadata(self) -> None:
+        target = self.build_cluster(capacity=1)
+        target.growth_warmup_steps = 3
+        state = target.state_dict()
+        neuron = target.cluster["neuron_1_1_1"]
+        warmup = torch.tensor(2)
+        neuron.register_buffer("warmup_remaining_steps", warmup)
+        state["cluster.neuron_1_1_1.nucleus.model.weight"] = torch.ones(3, 3, 7)
+        with self.assertRaisesRegex(RuntimeError, "size mismatch"):
+            target.load_state_dict(state)
+        self.assertIs(neuron.warmup_remaining_steps, warmup)
+
+    def test_incompatible_parameter_value_cannot_erase_live_site(self) -> None:
+        source = self.build_cluster(capacity=2, initial=1)
+        key = "cluster.neuron_1_1_1.nucleus.model.weight"
+        for invalid in (None, "bad", nn.parameter.UninitializedParameter()):
+            with self.subTest(value=type(invalid).__name__):
+                target = self.build_cluster(capacity=2, initial=1)
+                target.cluster["neuron_2_1_1"] = target.initialize_neuron(2, 1, 1)
+                original = tuple(target.cluster.items())
+                state = {**source.state_dict(), key: invalid}
+                with self.assertRaises(RuntimeError):
+                    target.load_state_dict(state, strict=False)
+                self.assertEqual(tuple(target.cluster.items()), original)
+                self.assertFalse(target.checkpoint_removed_parameter_ids)
+
+    def test_new_site_load_preserves_lazy_children_and_nonpersistent_buffers(
+        self,
+    ) -> None:
+        source = self.build_cluster(capacity=2, initial=1)
+        source.cluster["neuron_2_1_1"] = source.initialize_neuron(2, 1, 1)
+        target = self.build_cluster(capacity=2, initial=1)
+        child = target.cluster["neuron_1_1_1"].nucleus
+        child.model = nn.LazyLinear(4, bias=False)
+        child.register_buffer("temporary", torch.ones(3), persistent=False)
+        state = source.state_dict()
+        extra = "cluster.neuron_1_1_1.nucleus.temporary"
+        state[extra] = torch.ones(7)
+        loaded = target.load_state_dict(state, strict=False)
+        self.assertEqual(loaded.unexpected_keys, [extra])
+        self.assertEqual(loaded.missing_keys, [])
+        self.assertEqual(tuple(target.cluster), tuple(source.cluster))
+        torch.testing.assert_close(
+            child.model.weight, source.cluster["neuron_1_1_1"].nucleus.model.weight
+        )
+        self.assertEqual(child.temporary.shape, (3,))
 
     def test_strict_load_rejects_out_of_capacity_topology_before_mutation(self) -> None:
         for invalid_name in ("neuron_0_1_1", "neuron_2_1_1"):
