@@ -871,6 +871,17 @@ class TestClassifierMetricsLogger(unittest.TestCase):
         )
         self.assertEqual(empty_health_model.log_calls, [])
 
+    def test_optimizer_health_does_not_square_large_finite_gradients_in_fp32(self):
+        model = HealthProbeClassifier()
+        model.probe.grad = torch.tensor([3e30, -4e30])
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        metrics = model.optimizer_health_metrics(optimizer)
+        torch.testing.assert_close(metrics["gradients/global_norm"], torch.tensor(5e30))
+        torch.testing.assert_close(
+            metrics["updates/update_to_weight_ratio"], torch.tensor(1e29)
+        )
+        self.assertEqual(metrics["gradients/inf_count"].item(), 0)
+
     def test_optimizer_health_metrics_report_norm_ratio_and_bad_gradient_counts(self):
         model = HealthProbeClassifier()
         model.probe.grad = torch.tensor([6.0, 8.0])
