@@ -160,10 +160,10 @@ class LearnedSequence:
         if not branches.outputs:
             return replace(source, hidden=hidden)
 
-        # The relay product is private. Padding can still belong to the
-        # caller or an earlier history entry, so copy it once before mixing.
+        # CUDA lacks boolean scatter amin. Casting the mask also gives us
+        # private storage while preserving the source in the logical AND.
         hidden = hidden.contiguous()
-        padding = source.padding.clone(memory_format=torch.contiguous_format)
+        padding = source.padding.to(torch.int32, memory_format=torch.contiguous_format)
         for branch in branches.outputs:
             output = branch.tokens.pad_to(width)
             weighted = (
@@ -172,5 +172,7 @@ class LearnedSequence:
             dtype = torch.promote_types(hidden.dtype, weighted.dtype)
             hidden = hidden.to(dtype).index_add_(0, branch.rows, weighted.to(dtype))
             indices = branch.rows[:, None].expand_as(output.padding)
-            padding.scatter_reduce_(0, indices, output.padding, reduce="amin")
-        return replace(source, hidden=hidden, padding=padding)
+            padding.scatter_reduce_(
+                0, indices, output.padding.to(torch.int32), reduce="amin"
+            )
+        return replace(source, hidden=hidden, padding=padding.bool())
