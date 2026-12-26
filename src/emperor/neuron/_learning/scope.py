@@ -28,7 +28,7 @@ class LocalLearningPass:
     def __init__(self) -> None:
         self.memory: VisitMemory | None = None
         self.visits: list[VisitFeedback] = []
-        self.readiness: list[tuple[Tensor, int | Tensor]] = []
+        self.readiness: list[tuple[Tensor, float]] = []
         self._sender_loss: Tensor | None = None
         self._relative_error: Tensor | None = None
         self._metrics: dict[str, Tensor] = {}
@@ -191,8 +191,8 @@ class LocalLearningPass:
             return self._relative_error
         return self.visits[-1].relative_error()
 
-    def add_readiness(self, loss_sum: Tensor, count: int | Tensor) -> None:
-        self.readiness.append((loss_sum, count))
+    def add_readiness(self, margin: Tensor, weight: float) -> None:
+        self.readiness.append((margin, weight))
 
     def finish(self) -> Tensor | None:
         if self.memory is not None:
@@ -225,9 +225,7 @@ class LocalLearningPass:
             else:
                 return None
             if self.readiness:
-                amount = torch.stack([value for value, _ in self.readiness]).sum()
-                count = sum(size for _, size in self.readiness)
-                readiness = amount / count
+                readiness = LocalGradientCoordinator.readiness_loss(self.readiness)
                 if metrics is not None:
                     metrics["readiness_loss"] = readiness.detach()
                 objective = readiness if objective is None else objective + readiness
