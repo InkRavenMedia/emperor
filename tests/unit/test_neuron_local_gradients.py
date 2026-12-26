@@ -15,6 +15,7 @@ from emperor.neuron import (
 )
 from emperor.neuron._feedback import NeuronFeedback
 from emperor.neuron._learning import LocalLearningPass
+from emperor.neuron._learning.memory import VisitMemory
 
 
 def _memory_receiver():
@@ -30,6 +31,77 @@ def _memory_receiver():
         width=3,
     ).double()
     return receiver
+
+
+def test_visit_memory_keeps_its_first_input_and_row_metadata_after_caller_mutation():
+    memory = VisitMemory(torch.device("cpu"))
+    neuron = nn.Module()
+    hidden = torch.tensor([[[1.0], [2.0]], [[3.0], [4.0]]])
+    rows = torch.tensor([2, 4])
+    valid = torch.tensor([[True, False], [True, True]])
+    assert memory.recall_and_store(neuron, rows, hidden, valid) == (None, None)
+    rows.fill_(4)
+    valid.fill_(True)
+    hidden.fill_(10)
+    values, overlap = memory.recall_and_store(
+        neuron, torch.tensor([2, 4]), hidden, valid
+    )
+    assert overlap.tolist() == [[True, False], [True, True]]
+    assert values.tolist() == [[[11.0], [0.0]], [[13.0], [14.0]]]
+    assert memory.element_count.item() == 3
+
+
+def test_visit_memory_empty_round_does_not_create_or_erase_a_prior_visit():
+    memory = VisitMemory(torch.device("cpu"))
+    neuron = nn.Module()
+    ids = torch.tensor([4])
+    valid = torch.ones(1, 2, dtype=torch.bool)
+    features = torch.ones(1, 2, 3)
+    empty = (neuron, ids[:0], features[:0], valid[:0])
+    assert memory.recall_and_store(*empty) == (None, None)
+    assert memory.recall_and_store(neuron, ids, features, valid) == (None, None)
+    values, overlap = memory.recall_and_store(*empty)
+    assert values.shape == (0, 2, 3) and overlap.shape == (0, 2)
+    values, overlap = memory.recall_and_store(neuron, ids, features, valid)
+    torch.testing.assert_close(values, 2 * features)
+    torch.testing.assert_close(overlap, valid)
+    assert memory.element_count.item() == features.numel()
+
+
+def test_visit_memory_preserves_first_duplicate_across_sparse_unsorted_revisits():
+    memory = VisitMemory(torch.device("cpu"))
+    neuron = nn.Module()
+    distant = 2**45
+    # The first occurrence from each visit wins, even for an invalid token.
+    rounds = [[distant, 4, distant, 7], [4, 8, 4], [distant, 7, 4, 4, 8]]
+    previous = {}
+    elements = 0
+    for step, ids in enumerate(rounds):
+        rows = torch.tensor(ids).repeat_interleave(2)[::2]
+        valid = torch.tensor([[position != 0, True] for position in range(len(ids))])
+        hidden = (
+            torch.arange(len(ids) * 6).float().view(-1, 2, 3) + step * 100
+        ).requires_grad_()
+        recalled, overlap = memory.recall_and_store(neuron, rows, hidden, valid)
+        if not previous:
+            assert recalled is None and overlap is None
+        else:
+            assert not recalled.requires_grad
+            for position, row in enumerate(ids):
+                expected = torch.zeros_like(hidden[position])
+                matched = torch.zeros_like(valid[position])
+                if row in previous:
+                    old, old_valid = previous[row]
+                    matched = valid[position] & old_valid
+                    expected[matched] = (
+                        hidden[position, matched].detach() + old[matched]
+                    )
+                    elements += expected[matched].numel()
+                torch.testing.assert_close(recalled[position], expected)
+                torch.testing.assert_close(overlap[position], matched)
+        assert memory.element_count.item() == elements
+        for position, row in reversed(list(enumerate(ids))):
+            previous[row] = (hidden[position].detach(), valid[position])
 
 
 def test_memory_only_first_visit_is_a_complete_pass_without_local_gradients():
