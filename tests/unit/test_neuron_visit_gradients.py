@@ -217,6 +217,22 @@ def test_inactive_heads_are_absent_from_gradients(
     assert recording.metrics["skipped_updates"] == int(not active)
 
 
+def test_per_visit_sender_gradient_survives_resolution_without_diagnostics():
+    receiver = receiver_for(NeuronFeedbackOptions.RECONSTRUCTION)
+    learning = LocalLearningPass()
+    edge = torch.randn(2, 3, 2, dtype=torch.double, requires_grad=True)
+    valid = torch.tensor([[True, True, False], [True, False, False]])
+    _, expected = expected_gradients(receiver, edge, valid)
+    with LocalLearningBatch.capture():
+        with learning.visit(receiver, torch.arange(2), edge, valid) as x:
+            LocalLearningPass.capture(receiver, x @ receiver.weight)
+        objective = learning.resolve()
+    objective.backward()
+    torch.testing.assert_close(edge.grad[valid], expected)
+    assert not edge.grad[~valid].count_nonzero()
+    assert learning.resolve() is None
+
+
 def test_consumed_graphs_are_released_while_sender_credits_remain_live():
     receiver = receiver_for(NeuronFeedbackOptions.ALL)
     learning = LocalLearningPass()

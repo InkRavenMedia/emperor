@@ -866,6 +866,308 @@ def test_readiness_bce_trains_only_heads_against_detached_reconstruction_quality
     torch.testing.assert_close(hidden.grad, torch.zeros_like(hidden))
 
 
+@pytest.mark.parametrize(
+    ("dtype", "tokens", "signal", "threshold"),
+    [
+        (torch.float32, 1, 1e-23, 1e-38),
+        (torch.float64, 1, 1e-162, 1e-316),
+        (torch.float32, 128, 1e-27, 1e-44),
+        (torch.float64, 128, 8e-167, 1e-322),
+    ],
+)
+def test_readiness_compares_tiny_residuals_after_epsilon_normalization(
+    dtype, tokens, signal, threshold
+):
+    policy = WeightedReadinessVoteConfig(
+        loss_weight=0.4, threshold=0.4, target_threshold=threshold
+    )
+    cluster = _local_cluster(policy, count=1).train().to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    _set_logit(neuron, 0, 0)
+    layer = neuron.feedback.projections.reconstruction.layer
+    with torch.no_grad():
+        layer.bias_params.zero_()
+        layer.weight_params.zero_()
+    hidden = torch.full((1, tokens, 4), signal, dtype=dtype)
+    result = cluster(TransformerEncoderLayerState(hidden))
+    (gradient,) = torch.autograd.grad(result.loss, neuron.readiness.bias_params)
+    # Across all tokens, 4 * tokens * signal² / 1e-8 exceeds the threshold
+    # even when one token alone would be classified as ready.
+    torch.testing.assert_close(gradient, hidden.new_tensor([0.2]))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "margin", "weight"),
+    [
+        (torch.float32, 103.0, 1.0),
+        (torch.float64, 744.25, 1.0),
+        (torch.float64, 740.0, 2.0),
+        (torch.float64, 1449.0, 1e308),
+    ],
+)
+def test_readiness_tail_mean_remains_nonzero_for_many_confident_votes(
+    dtype, margin, weight
+):
+    from emperor.neuron._learning.gradients import LocalGradientCoordinator
+
+    logits = torch.full((1024,), margin, dtype=dtype, requires_grad=True)
+    loss = LocalGradientCoordinator.readiness_loss([(logits, weight)])
+    loss.backward()
+    expected = logits.new_tensor(math.exp(math.log(weight) - margin))
+    assert loss.item() == expected.item() > 0
+    assert not logits.grad.any()
+
+
+@pytest.mark.parametrize("weight", [1.0, torch.finfo(torch.float64).tiny / 100])
+def test_readiness_mean_counts_rows_across_unequal_branches_at_the_dtype_limit(weight):
+    from emperor.neuron._learning.gradients import LocalGradientCoordinator
+
+    largest = torch.finfo(torch.float64).max
+    branches = [
+        (torch.full((size,), -largest, dtype=torch.float64, requires_grad=True), weight)
+        for size in (1, 2)
+    ]
+    loss = LocalGradientCoordinator.readiness_loss(branches)
+    loss.backward()
+    assert loss.item() == pytest.approx(largest * weight, rel=1e-15)
+    for margin, _ in branches:
+        torch.testing.assert_close(
+            margin.grad, torch.full_like(margin, -weight / 3), rtol=1e-12, atol=0
+        )
+
+
+@pytest.mark.parametrize(
+    ("dtype", "bias", "target", "weight"),
+    [
+        (torch.float32, 1e38, False, 0.1),
+        (torch.float64, 1e308, False, 0.1),
+        (torch.float32, 0.0, False, 1e38),
+        (torch.float64, 0.0, False, 1e308),
+        (torch.float32, -20.0, False, 1e12),
+        (torch.float32, 125.0, True, 1e40),
+        (torch.float64, 750.0, True, 1e308),
+    ],
+)
+def test_readiness_weighted_mean_and_head_gradient_keep_representable_values(
+    dtype, bias, target, weight
+):
+    policy = WeightedReadinessVoteConfig(
+        loss_weight=weight, threshold=1e-10, target_threshold=2.0 if target else 0.25
+    )
+    cluster = _local_cluster(policy, count=1).train().to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    _set_logit(neuron, 0, bias)
+    layer = neuron.feedback.projections.reconstruction.layer
+    with torch.no_grad():
+        layer.bias_params.zero_()
+        layer.weight_params.zero_()
+    hidden = torch.ones(8, 2, 4, dtype=dtype)
+    with LocalLearningBatch.capture() as recording:
+        cluster(TransformerEncoderLayerState(hidden))
+        objective = recording.loss()
+    objective.backward()
+
+    if target:
+        # At margins above 100 both the loss and the magnitude of its
+        # derivative equal exp(-margin) to double precision.
+        loss = math.exp(math.log(weight) - bias)
+        gradient = -loss
+    else:
+        loss = weight * (max(bias, 0.0) + math.log1p(math.exp(-abs(bias))))
+        gradient = weight / (1 + math.exp(-bias))
+    assert torch.isfinite(objective)
+    tolerance = 2e-6 if dtype == torch.float32 else 2e-13
+    torch.testing.assert_close(
+        recording.metrics["readiness_loss"],
+        hidden.new_tensor(loss),
+        rtol=tolerance,
+        atol=0,
+    )
+    torch.testing.assert_close(
+        neuron.readiness.bias_params.grad,
+        hidden.new_tensor([gradient]),
+        rtol=tolerance,
+        atol=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("dtype", "large"), [(torch.float32, 1e20), (torch.float64, 1e155)]
+)
+@pytest.mark.parametrize("case", ["overflow", "opposite", "equal", "next"])
+def test_readiness_target_preserves_relative_error_range_epsilon_and_strict_threshold(
+    dtype, large, case
+):
+    if case == "overflow":
+        signal, gain, threshold = large, 0.99, 1e-5
+    elif case == "opposite":
+        signal, gain, threshold = torch.finfo(dtype).max, -1.0, 4.1
+    else:
+        signal, gain = 1e-4, 0.5
+        energy = torch.full((4,), signal, dtype=dtype).square().sum()
+        ratio = (0.25 * energy) / (energy + 1e-8)
+        if case == "next":
+            ratio = ratio.nextafter(torch.ones_like(ratio))
+        threshold = ratio.item()
+    policy = WeightedReadinessVoteConfig(
+        loss_weight=0.4, threshold=0.4, target_threshold=threshold
+    )
+    cluster = _local_cluster(policy, count=1).train().to(dtype)
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    _set_logit(neuron, 0, 0)
+    layer = neuron.feedback.projections.reconstruction.layer
+    with torch.no_grad():
+        layer.bias_params.zero_()
+        layer.weight_params.copy_(torch.eye(4, dtype=dtype) * gain)
+    hidden = torch.full((1, 2, 4), signal, dtype=dtype)
+    hidden[:, 1] = torch.finfo(dtype).max
+    padding = torch.tensor([[False, True]])
+    result = cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+    expected = -0.2 if case in ("opposite", "next") else 0.2
+    (gradient,) = torch.autograd.grad(result.loss, neuron.readiness.bias_params)
+    torch.testing.assert_close(gradient, hidden.new_tensor([expected]))
+
+
+def _constant_feedback(
+    dtype, weight, residual, update_option=NeuronUpdateOptions.BATCH
+):
+    projection = LinearLayerConfig(bias_flag=True)
+    feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.ALL,
+        reconstruction=InputReconstructionConfig(weight),
+        memory=PreviousVisitSumConfig(weight),
+        synthetic=DirectInputGradientConfig(0, 0),
+        projections=IndependentFeedbackConfig(projection, projection, projection),
+    )
+    cluster = (
+        _local_cluster(
+            FixedRoundsExitConfig(rounds=2),
+            count=1,
+            feedback=feedback,
+            update_option=update_option,
+        )
+        .train()
+        .to(dtype)
+    )
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    slot = neuron.terminal.neuron_connections.tolist().index([1, 1, 1])
+    neuron.terminal.sampler = ScriptedSampler([slot], [1.0])
+    heads = neuron.feedback.projections
+    with torch.no_grad():
+        for head in (heads.reconstruction, heads.memory, heads.synthetic):
+            head.layer.weight_params.zero_()
+            head.layer.bias_params.fill_(residual)
+    return cluster, heads
+
+
+@pytest.mark.parametrize(
+    ("dtype", "weight", "residual"),
+    [
+        (torch.float32, 0, 1e20),
+        (torch.float64, 0, 1e155),
+        (torch.float32, 0.01, 8e19),
+        (torch.float64, 0.01, 8e154),
+        (torch.float32, 1, 8e18),
+        (torch.float64, 1, 8e153),
+        (torch.float32, 2, 2.0**-75),
+        (torch.float64, 2, 1.25 * 2.0**-538),
+        (torch.float32, 4, 4e18),
+        (torch.float64, 4, 4e153),
+        (torch.float32, 1e78, 0),
+        (torch.float32, 1e78, 1e-40),
+        (torch.float32, 1e-100, 1e38),
+    ],
+)
+def test_feedback_means_scale_before_squaring_and_retain_disabled_head_gradients(
+    dtype, weight, residual
+):
+    cluster, heads = _constant_feedback(dtype, weight, residual)
+    hidden = torch.zeros(1, 2, 4, dtype=dtype, requires_grad=True)
+    padding = torch.tensor([[False, True]])
+    with LocalLearningBatch.capture() as recording:
+        cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
+        loss = recording.loss()
+    residual = hidden.new_tensor(residual).item()
+    # For weight two the unweighted square rounds to zero. Apply the
+    # weight before rounding to the head's precision.
+    expected = hidden.new_tensor(float(Fraction(weight) * Fraction(residual) ** 2))
+    for metric in ("memory_loss", "reconstruction_loss"):
+        torch.testing.assert_close(
+            recording.metrics[metric], expected, atol=0, rtol=1e-6
+        )
+    torch.testing.assert_close(loss, 2 * expected, atol=0, rtol=1e-6)
+    loss.backward()
+    for head in (heads.reconstruction, heads.memory):
+        torch.testing.assert_close(
+            head.layer.bias_params.grad,
+            hidden.new_full((4,), weight * residual / 2),
+            rtol=1e-6,
+            atol=0,
+        )
+        assert not head.layer.weight_params.grad.any()
+    assert all(parameter.grad is None for parameter in heads.synthetic.parameters())
+    assert not hidden.grad.any()
+
+
+@pytest.mark.parametrize(
+    ("dtype", "weight", "tokens", "control"),
+    [
+        (torch.float32, 2, 1, 0.0),
+        (torch.float64, 2, 1, 0.0),
+        (torch.float32, 2048, 128, 0.5),
+        (torch.float64, 2048, 128, 0.5),
+        (torch.float32, 2, 1, 2.0**63),
+        (torch.float64, 2, 1, 2.0**510),
+    ],
+)
+def test_reconstruction_preserves_tiny_bias_gradients_after_normalization(
+    dtype, weight, tokens, control
+):
+    feedback = NeuronFeedbackConfig(
+        feedback_option=NeuronFeedbackOptions.RECONSTRUCTION,
+        reconstruction=InputReconstructionConfig(weight),
+        projections=IndependentFeedbackConfig(LinearLayerConfig(bias_flag=True)),
+    )
+    cluster = (
+        _local_cluster(FixedRoundsExitConfig(rounds=1), count=1, feedback=feedback)
+        .train()
+        .to(dtype)
+    )
+    cluster.entry_sampler = ScriptedSampler([0], [1.0])
+    neuron = next(iter(cluster.cluster.values()))
+    layer = neuron.feedback.projections.reconstruction.layer
+    smallest = torch.finfo(dtype).tiny * torch.finfo(dtype).eps
+    bias = torch.tensor([smallest, -smallest, control, -control], dtype=dtype)
+    with torch.no_grad():
+        layer.weight_params.zero_()
+        layer.bias_params.copy_(bias)
+    hidden = torch.zeros(1, tokens, 4, dtype=dtype)
+    result = cluster(TransformerEncoderLayerState(hidden))
+    assert result.loss.item() == weight * control**2 / 2
+    # Each valid token contributes an exactly representable gradient,
+    # even when the squared residual itself rounds to zero.
+    (gradient,) = torch.autograd.grad(result.loss, layer.bias_params)
+    torch.testing.assert_close(gradient, bias * (weight / 2), rtol=0, atol=0)
+
+
+def test_feedback_means_skip_disabled_heads_entirely_in_per_visit_mode():
+    cluster, heads = _constant_feedback(
+        torch.float32, 0, 1e20, NeuronUpdateOptions.PER_VISIT
+    )
+    hidden = torch.zeros(1, 1, 4, requires_grad=True)
+    with LocalLearningBatch.capture() as recording:
+        cluster(TransformerEncoderLayerState(hidden))
+        assert recording.loss() is None
+        assert recording.metrics["skipped_updates"] == 2
+        recording.abort()
+    assert hidden.grad is None
+    assert all(parameter.grad is None for parameter in heads.parameters())
+
+
 @pytest.mark.parametrize("has_real_branch", [False, True])
 def test_winning_escape_keeps_last_real_output_and_gradient(has_real_branch):
     cluster = _local_cluster(FixedRoundsExitConfig(rounds=3)).train().double()

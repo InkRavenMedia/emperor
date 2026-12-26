@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor
 
 if TYPE_CHECKING:
@@ -114,7 +113,7 @@ class WeightedReadinessVote(LocalExit):
         summary = branch.tokens.summary() if shared is None else shared[branch.rows]
         logits = branch.readiness.forward_hidden(summary.detach()).squeeze(-1)
         if branch.relative_error is not None:
-            target = (branch.relative_error < self.cfg.target_threshold).to(logits)
-            loss = F.binary_cross_entropy_with_logits(logits, target, reduction="sum")
-            learning.add_readiness(self.cfg.loss_weight * loss, logits.numel())
+            target = branch.relative_error < self.cfg.target_threshold
+            margin = torch.where(target, logits, -logits)
+            learning.add_readiness(margin, self.cfg.loss_weight)
         return logits.detach()
