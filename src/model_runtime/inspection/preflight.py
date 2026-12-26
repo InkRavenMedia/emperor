@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from emperor.config import ConfigBase, ModelConfig
 from model_runtime.inspection._compression_estimate import CompressionEstimate
+from model_runtime.inspection._recurrent_estimate import RecurrentEstimate
 from model_runtime.inspection.errors import InspectionError
 from model_runtime.inspection.runtime_defaults import (
     RuntimeDefaultsSpec,
@@ -221,7 +222,12 @@ class _InspectionPreflight:
         key, expected = condition
         if isinstance(expected, bool):
             return self._runtime_flag(key, "matrix-bank estimate") is expected
-        return self._runtime_value(key, "matrix-bank estimate") is expected
+        actual = self._runtime_value(key, "matrix-bank estimate")
+        if isinstance(expected, str):
+            # Resolve class selectors only during inspection. Catalog discovery
+            # must not import the attention implementation or its training stack.
+            expected = self._spec.parse_value(key, expected)
+        return actual is expected
 
     def validate(self, minimum_estimate: int = 0) -> int:
         self._validate_maximum_declarations()
@@ -566,9 +572,18 @@ class _InspectionPreflight:
             if self._separate_matrix_banks
             else 0
         )
+        transitions = RecurrentEstimate(
+            self._limits,
+            self._supported_keys,
+            self._effective_by_key,
+            self._runtime_value,
+            self._configured_adaptive_head_estimate,
+            _DENSE_PARAMETER_ALLOWANCE,
+        )
         return (
             shared_estimate
-            + (dense_estimate + bank_estimate) * dense_multiplier
+            + transitions.total(hidden_dimension, dense_estimate + bank_estimate)
+            * dense_multiplier
             + self._reconstruction_head_estimate()
             + self._mixed_image_head_estimate()
             + self._resolved_image_head_estimate()

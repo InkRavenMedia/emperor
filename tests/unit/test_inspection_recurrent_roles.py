@@ -14,6 +14,8 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.linears import LinearLayerConfig
+from model_runtime.inspection import InspectionError
+from model_runtime.inspection.preflight import preflight_inspection_configuration
 from model_runtime.packages import (
     ConfigValueError,
     parse_config_value,
@@ -124,6 +126,45 @@ def test_resume_checks_semantics_separately_from_weight_transfer(tmp_path):
             _strict_preload_model_state(state, model)
         # Legacy weights without metadata remain transferable.
         _strict_preload_model_state(dict(state), model)
+
+
+def test_preflight_budgets_two_independent_blocks_and_limits_cycles():
+    from emperor.layers import TinyRecursiveModelRecurrentConfig
+
+    package = model_package("vit/expert_linear_adaptive")
+
+    def estimate(option, **kwargs):
+        return preflight_inspection_configuration(
+            package,
+            dict(recurrent_flag=True, recurrent_composition_option=option, **kwargs),
+            package.resolve_preset("BASELINE"),
+        )
+
+    hrm = HierarchicalReasoningModelRecurrentConfig
+    assert estimate(hrm) > estimate(TinyRecursiveModelRecurrentConfig)
+    with pytest.raises(InspectionError, match="(?i)transition"):
+        estimate(hrm, recurrent_high_cycles=1024, recurrent_low_cycles=32)
+    with pytest.raises(InspectionError, match="hidden_dim"):
+        from emperor.layers import LayerStackConfig
+
+        estimate(hrm, recurrent_low_block_config=LayerStackConfig(hidden_dim=10**9))
+
+
+def test_nested_role_estimate_adds_siblings_instead_of_multiplying_them():
+    from emperor.layers import LayerStackConfig
+
+    package = model_package("vit/expert_linear_adaptive")
+    layer = LayerStackConfig(
+        num_layers=5, hidden_dim=32, layer_config=_config().low_block_config
+    )
+    overrides = dict(
+        recurrent_flag=True,
+        recurrent_composition_option=HierarchicalReasoningModelRecurrentConfig,
+        recurrent_high_block_config=_Projection(structure=[layer] * 10),
+    )
+    preflight_inspection_configuration(
+        package, overrides, package.resolve_preset("BASELINE")
+    )
 
 
 def test_run_plan_rejects_inactive_roles_and_respects_preset_defaults():
