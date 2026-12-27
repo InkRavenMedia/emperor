@@ -19,8 +19,21 @@ if TYPE_CHECKING:
         VALIDATOR: _ForwardValidator
 
 
+class DistributedForwardValidator:
+    @staticmethod
+    def validate_conditional_modules(modules: Iterable[nn.Module]) -> None:
+        for child in modules:
+            validator = getattr(type(child), "VALIDATOR", None)
+            if hasattr(validator, "validate_conditional_forward"):
+                cast("_Participant", child).VALIDATOR.validate_conditional_forward(
+                    child
+                )
+
+
 @dataclass(slots=True)
 class DistributedForward:
+    VALIDATOR = DistributedForwardValidator
+
     owner: nn.Module | None
     __instances: ClassVar[WeakValueDictionary[int, nn.Module]] = WeakValueDictionary()
     __active: ClassVar[ContextVar[DistributedForward | None]] = ContextVar(
@@ -67,9 +80,4 @@ class DistributedForward:
 
         if not distributed.is_available() or not distributed.is_initialized():
             return
-        for child in modules:
-            validator = getattr(type(child), "VALIDATOR", None)
-            if hasattr(validator, "validate_conditional_forward"):
-                cast("_Participant", child).VALIDATOR.validate_conditional_forward(
-                    child
-                )
+        cls.VALIDATOR.validate_conditional_modules(modules)
