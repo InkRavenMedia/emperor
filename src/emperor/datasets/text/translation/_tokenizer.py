@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from emperor.datasets.text.translation._validation import Multi30kValidator
+
 if TYPE_CHECKING:
     from emperor.datasets.text._wordpiece import (
         Normalizer,
@@ -42,6 +44,8 @@ class _WordPieceRank:
 
 
 class TokenizerSupport:
+    VALIDATOR = Multi30kValidator
+
     cache_dir: Path
     corpus_dir: Path
     tokenizer_path: Path
@@ -147,14 +151,9 @@ class TokenizerSupport:
         tokenizer.pre_tokenizer = pre_tokenizer
         tokenizer.decoder = WordPieceDecoder(prefix="##", cleanup=True)
         tokenizer.add_special_tokens(list(SPECIAL_TOKENS))
-        if tokenizer.get_vocab_size() != VOCAB_SIZE:
-            raise RuntimeError(
-                f"Expected an {VOCAB_SIZE}-token vocabulary, got "
-                f"{tokenizer.get_vocab_size()}."
-            )
-        for index, token in enumerate(SPECIAL_TOKENS):
-            if tokenizer.token_to_id(token) != index:
-                raise RuntimeError(f"Tokenizer assigned an unstable ID to {token}.")
+        self.VALIDATOR.validate_tokenizer_vocabulary(
+            tokenizer, VOCAB_SIZE, SPECIAL_TOKENS
+        )
         return tokenizer
 
     def _deterministic_wordpiece_vocabulary(
@@ -192,11 +191,9 @@ class TokenizerSupport:
         vocabulary_tokens.extend(
             token for token in required_pieces if token not in SPECIAL_TOKENS
         )
-        if len(vocabulary_tokens) > VOCAB_SIZE:
-            raise RuntimeError(
-                "Multi30k contains more required WordPiece characters than the "
-                f"configured {VOCAB_SIZE}-token vocabulary can hold."
-            )
+        self.VALIDATOR.validate_required_wordpiece_capacity(
+            vocabulary_tokens, VOCAB_SIZE
+        )
 
         selected = set(vocabulary_tokens)
         ranked_candidates = sorted(
