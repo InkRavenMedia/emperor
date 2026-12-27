@@ -4,7 +4,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 if TYPE_CHECKING:
-    from emperor.attention._variants.mixer.config import MixerAttentionConfig
+    from emperor.attention._config import MixerAttentionConfig
 
 
 class MixerReshaper:

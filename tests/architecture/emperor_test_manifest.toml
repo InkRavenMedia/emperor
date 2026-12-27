@@ -753,6 +753,7 @@ modules = [
 
 [families.attention]
 status = "partial"
+pytest_mark = "not training"
 focused_tests = [
   "tests/unit/test_grouped_attention_memory.py",
   "tests/model_packages/test_mlp_mixer_source_memory.py",
@@ -834,14 +835,12 @@ modules = [
   "src/emperor/attention/_validation.py",
   "src/emperor/attention/_variants/__init__.py",
   "src/emperor/attention/_variants/independent/__init__.py",
-  "src/emperor/attention/_variants/independent/config.py",
   "src/emperor/attention/_variants/independent/layer.py",
   "src/emperor/attention/_variants/independent/processing.py",
   "src/emperor/attention/_variants/independent/projection.py",
   "src/emperor/attention/_variants/independent/validation.py",
   "src/emperor/attention/_variants/mixture/__init__.py",
   "src/emperor/attention/_variants/mixture/bias.py",
-  "src/emperor/attention/_variants/mixture/config.py",
   "src/emperor/attention/_variants/mixture/layer.py",
   "src/emperor/attention/_variants/mixture/masking.py",
   "src/emperor/attention/_variants/mixture/monitoring.py",
@@ -854,7 +853,6 @@ modules = [
   "src/emperor/attention/_variants/mixture/zero_attention.py",
   "src/emperor/attention/_variants/mixture/config_validation.py",
   "src/emperor/attention/_variants/mixer/__init__.py",
-  "src/emperor/attention/_variants/mixer/config.py",
   "src/emperor/attention/_variants/mixer/layer.py",
   "src/emperor/attention/_variants/mixer/masking.py",
   "src/emperor/attention/_variants/mixer/memory.py",
@@ -862,7 +860,6 @@ modules = [
   "src/emperor/attention/_variants/mixer/reshaping.py",
   "src/emperor/attention/_variants/mixer/validation.py",
   "src/emperor/attention/_variants/self_attention/__init__.py",
-  "src/emperor/attention/_variants/self_attention/config.py",
   "src/emperor/attention/_variants/self_attention/layer.py",
   "src/emperor/attention/_variants/self_attention/processing.py",
   "src/emperor/attention/_variants/self_attention/projection.py",

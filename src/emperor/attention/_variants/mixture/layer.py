@@ -1,12 +1,12 @@
 from typing import cast
 
 from emperor.attention._base import MultiHeadAttentionAbstract
-from emperor.attention._variants.mixture.bias import MixtureOfAttentionHeadsKeyValueBias
-from emperor.attention._variants.mixture.config import (
+from emperor.attention._config import (
     MixtureAttentionConfig,
     SoftMixtureAttentionConfig,
     SparseTopKAttentionConfig,
 )
+from emperor.attention._variants.mixture.bias import MixtureOfAttentionHeadsKeyValueBias
 from emperor.attention._variants.mixture.masking import MixtureOfAttentionHeadsMask
 from emperor.attention._variants.mixture.processing import (
     MixtureOfAttentionHeadsProcessor,

@@ -445,7 +445,7 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             fallback_description="Apply one shared configured model across every token-axis vector.",
         ),
         _semantic_type_policy(
-            "emperor.attention._variants.mixture.config.MixtureAttentionConfig",
+            "emperor.attention._config.MixtureAttentionConfig",
             fallback_description="Geometry shared by attention over several expert branches.",
         ),
         _semantic_type_policy(

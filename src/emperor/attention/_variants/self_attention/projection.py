@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 import torch.nn as nn
 from torch import Tensor
 
-from emperor.attention._ops.projection import ProjectorBase
-from emperor.attention._variants.self_attention.config import (
+from emperor.attention._config import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
+from emperor.attention._ops.projection import ProjectorBase
 from emperor.attention._variants.self_attention.validation import SelfAttentionValidator
 
 if TYPE_CHECKING:

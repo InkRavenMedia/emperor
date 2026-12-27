@@ -750,7 +750,7 @@ class TestProjectionBoundaries(unittest.TestCase):
 
     def test_branch_count_requires_a_concrete_mixture_and_experts(self):
         from emperor.attention import SoftMixtureAttentionConfig
-        from emperor.attention._variants.mixture.config import MixtureAttentionConfig
+        from emperor.attention._config import MixtureAttentionConfig
 
         with self.assertRaises(NotImplementedError):
             _ = MixtureAttentionConfig().expert_branch_count
