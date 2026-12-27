@@ -279,6 +279,28 @@ class _CausalAttentionDetailsAdapter:
         causal = getattr(context.module, "causal_attention_mask_flag", None)
         if causal is not None:
             context.details["causalAttention"] = causal
+            from emperor.attention import (
+                AttentionNormalizerOptions,
+                AttentionScoreOptions,
+                SelfAttentionConfig,
+            )
+
+            config = getattr(context.module, "cfg", None)
+            if (
+                type(config) is SelfAttentionConfig
+                and type(context.module) is config.registry_owner()
+            ):
+                context.details["scoreMode"] = (
+                    config.score_mode or AttentionScoreOptions.DOT_PRODUCT
+                ).name
+                context.details["attentionNormalizer"] = (
+                    config.normalizer or AttentionNormalizerOptions.SOFTMAX
+                ).name
+                context.details["numKeyValueHeads"] = (
+                    config.num_key_value_heads or config.num_heads
+                )
+                if config.window_radius is not None:
+                    context.details["windowRadius"] = config.window_radius
 
 
 @dataclass(frozen=True, slots=True)

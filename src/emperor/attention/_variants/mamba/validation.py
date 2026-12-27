@@ -6,8 +6,7 @@ from torch import Tensor
 from emperor.attention._token_validation import LearnedTokenMixerValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._config import MambaMixerConfig
-    from emperor.attention._token_mixer import TokenMixer
+    from emperor.attention._config import MambaMixerConfig, TokenMixerConfig
     from emperor.attention._variants.mamba.layer import MambaMixer
 
 
@@ -24,8 +23,8 @@ class MambaMixerValidator(LearnedTokenMixerValidator):
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        cfg = cast("MambaMixerConfig", model.cfg)
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        cfg = cast("MambaMixerConfig", config)
         for name, value in (
             ("embedding_dim", cfg.embedding_dim),
             ("hidden_dim", cfg.hidden_dim),
@@ -38,8 +37,8 @@ class MambaMixerValidator(LearnedTokenMixerValidator):
                 type(value) is not int or value < 1
             ):
                 raise ValueError(f"{name} must be a positive integer.")
-        super().validate(model)
-        if not model.causal_attention_mask_flag:
+        super().validate_config(config)
+        if not config.causal_attention_mask_flag:
             raise ValueError("Mamba requires causal_attention_mask_flag=True.")
 
     @classmethod

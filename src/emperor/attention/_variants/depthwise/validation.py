@@ -4,6 +4,7 @@ from emperor.attention._config import DepthwiseMixerConfig
 from emperor.attention._token_validation import TokenMixerValidator
 
 if TYPE_CHECKING:
+    from emperor.attention._config import TokenMixerConfig
     from emperor.attention._token_mixer import TokenMixer
     from emperor.attention._variants.depthwise.layer import DepthwiseMixer
 
@@ -20,12 +21,12 @@ class DepthwiseMixerValidator(TokenMixerValidator):
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        super().validate(model)
-        cfg = cast(DepthwiseMixerConfig, model.cfg)
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        super().validate_config(config)
+        cfg = cast(DepthwiseMixerConfig, config)
         cls.validate_kernel(cfg)
         cls.validate_grid_and_prefix(cfg)
-        if model.causal_attention_mask_flag and (
+        if config.causal_attention_mask_flag and (
             cfg.grid_shape is not None
             or cfg.padding_mode not in (None, "zeros")
             or cfg.special_token_pool_flag

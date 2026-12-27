@@ -4,6 +4,7 @@ from emperor.attention._config import FourierMixerConfig
 from emperor.attention._token_validation import TokenMixerValidator
 
 if TYPE_CHECKING:
+    from emperor.attention._config import TokenMixerConfig
     from emperor.attention._token_mixer import TokenMixer
 
 
@@ -11,13 +12,13 @@ class FourierMixerValidator(TokenMixerValidator):
     OPTIONAL_FIELDS = TokenMixerValidator.OPTIONAL_FIELDS | {"fft_norm"}
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        super().validate(model)
-        if model.causal_attention_mask_flag:
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        super().validate_config(config)
+        if config.causal_attention_mask_flag:
             raise ValueError(
                 "A global Fourier transform cannot provide causal attention."
             )
-        norm = cast(FourierMixerConfig, model.cfg).fft_norm
+        norm = cast(FourierMixerConfig, config).fft_norm
         if norm is not None and (
             type(norm) is not str or norm not in ("backward", "ortho", "forward")
         ):

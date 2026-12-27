@@ -29,6 +29,7 @@ from models import _sequence_expansion
 from models._cluster_config import ClusterOptions
 from models._image_patches import ImagePatchEmbedding
 from models._recurrent_compression import SequenceRecurrentOptions
+from models.mlp_mixer._attention import TokenMixerOptions
 from models.mlp_mixer._settings import ImageReadout
 from models.mlp_mixer._source_memory import TokenMixerSourceMemoryOptions
 from models.mlp_mixer.expert_linear import SETTINGS_VALIDATION
@@ -39,6 +40,7 @@ class RuntimeOptions(
     _sequence_expansion.SequenceExpansionOptions,
     SequenceRecurrentOptions,
     TokenMixerSourceMemoryOptions,
+    TokenMixerOptions,
 ):
     cluster_options: ClusterOptions | None = field(default=None, kw_only=True)
     residual_coefficient_activation: ActivationOptions = field(

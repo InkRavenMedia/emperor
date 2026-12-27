@@ -6,6 +6,7 @@ from emperor.attention import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
+    SynthesizerAttentionConfig,
 )
 from emperor.config import ConfigBase
 from emperor.transformer._config import (
@@ -55,7 +56,7 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             cfg.self_attention_config, "self_attention_config", width
         )
         cross = cfg.cross_attention_config
-        cls._validate_decoder_cross_attention_config(cross)
+        cls.validate_cross_attention_config(cross)
         if cross is not None:
             attention = cast("DecoderSelfAttentionConfig", cfg.self_attention_config)
             cls._validate_decoder_layouts(
@@ -65,7 +66,7 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 raise ValueError(
                     "cross_attention_config.embedding_dim must match the Transformer embedding_dim."
                 )
-            cls.validate_cross_template(cross)
+            cls.validate_attention_template(cross)
 
     @classmethod
     def _validate_layer_config(
@@ -85,6 +86,7 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 f"{name} must be a supported self-attention or token mixer configuration, got "
                 f"{type(config).__name__}."
             )
+        cls.validate_aligned_positions(config)
         if config.embedding_dim != width:
             raise ValueError(
                 f"{name}.embedding_dim must match the Transformer embedding_dim."
@@ -92,8 +94,17 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
         if isinstance(config, MultiHeadAttentionConfig):
             cls.validate_attention_geometry(config)
 
+    @staticmethod
+    def validate_aligned_positions(config: DecoderSelfAttentionConfig) -> None:
+        if isinstance(
+            config, SynthesizerAttentionConfig
+        ) and config.query_offset not in (None, 0):
+            raise ValueError(
+                "Transformer self-attention requires query_offset=0 because query and source positions are aligned."
+            )
+
     @classmethod
-    def _validate_decoder_cross_attention_config(cls, attention_config: object) -> None:
+    def validate_cross_attention_config(cls, attention_config: object) -> None:
         if attention_config is None:
             return
         if (

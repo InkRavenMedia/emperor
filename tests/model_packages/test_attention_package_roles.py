@@ -135,3 +135,167 @@ def test_real_bert_projection_losses_are_preserved_exactly_once():
     torch.testing.assert_close(loss, sum(terms))
     derivatives = torch.autograd.grad(loss, terms)
     assert all(t.item() == 1 for t in derivatives)
+
+
+@pytest.mark.parametrize("name", ["bert/linear", "vit/linear", "gpt/linear"])
+@pytest.mark.parametrize(
+    "choices,reason",
+    [
+        ({"attn_variant_config": A.LinearAttentionConfig(epsilon=-1.0)}, "epsilon"),
+        (
+            {
+                "attention_option": A.LinearAttentionConfig,
+                "attn_weight_dropout_probability": 0.2,
+            },
+            "dropout",
+        ),
+        ({"attn_num_key_value_heads": -1}, "num_key_value_heads"),
+        ({"attn_output_model_config": LinearLayerConfig()}, "bias_flag"),
+        (
+            {
+                "attn_projection_strategy": A.SelfAttentionProjectionStrategy.FUSED,
+                "attn_value_model_config": LinearLayerConfig(bias_flag=False),
+            },
+            "value_model_config",
+        ),
+        (
+            {
+                "attention_option": A.SynthesizerAttentionConfig,
+                "attn_query_model_config": LinearLayerConfig(bias_flag=False),
+            },
+            "query_model_config",
+        ),
+        ({"attn_variant_config": A.GMLPMixerConfig(hidden_dim=-1)}, "hidden_dim"),
+        (
+            {"attn_variant_config": A.DepthwiseMixerConfig(kernel_size=-1)},
+            "kernel_size",
+        ),
+        (
+            {
+                "attn_variant_config": A.LinearAttentionConfig(),
+                "attn_source_memory_flag": True,
+                "attn_source_memory_chunk_size": 2,
+            },
+            "memory",
+        ),
+    ],
+)
+def test_invalid_selection_rejected_before_embedding_initialization(
+    name, choices, reason
+):
+    settings = dict(attn_source_memory_flag=False, attn_source_memory_chunk_size=None)
+    settings.update(choices)
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=reason):
+        configuration(name, **settings)
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "name,choices,reason",
+    [
+        (
+            "gpt/linear",
+            {"attn_variant_config": A.MambaMixerConfig(state_dim=-1)},
+            "state_dim",
+        ),
+        (
+            "bert/expert_linear",
+            {"attn_query_model_config": LinearLayerConfig(bias_flag=False)},
+            "query_model_config",
+        ),
+        (
+            "vit/linear",
+            {
+                "attn_variant_config": A.MixerAttentionConfig(
+                    mixing_model_config=LinearLayerConfig(bias_flag=True)
+                )
+            },
+            "mixing_model_config",
+        ),
+    ],
+)
+def test_preflight_dispatches_to_the_effective_owner(name, choices, reason):
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=reason):
+        configuration(
+            name,
+            attn_source_memory_flag=False,
+            attn_source_memory_chunk_size=None,
+            **choices,
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("name", ["gpt/linear", "bert/linear", "vit/linear"])
+def test_query_offset_cannot_shift_a_transformers_aligned_self_positions(name):
+    template = A.SynthesizerAttentionConfig(query_offset=1)
+    args = parse_overrides(
+        name, "--attn-variant-config", serialize_config_value(template)
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="query_offset"):
+        configuration(name, attn_source_memory_flag=False, **args)
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("family", [A.SelfAttentionConfig, A.LinearAttentionConfig])
+def test_nested_switch_cannot_silently_discard_requested_source_memory(family):
+    with pytest.raises(ValueError, match="source_memory_flag"):
+        configuration(
+            "vit/linear",
+            attn_source_memory_flag=True,
+            attn_source_memory_chunk_size=2,
+            attn_variant_config=family(source_memory_flag=False),
+        )
+
+
+@pytest.mark.parametrize(
+    "family", [A.PerformerAttentionConfig, A.DifferentialAttentionConfig]
+)
+def test_serialized_shared_expert_reaches_each_projection(family):
+    from tests.unit.test_attention_projection_roles import _penalized_expert
+
+    template, _ = _penalized_expert()
+    name = "bert/linear"
+    args = parse_overrides(
+        name,
+        "--attention-option",
+        family.__name__,
+        "--attn-projection-model-config",
+        serialize_config_value(template),
+    )
+    model = (
+        model_package(name)
+        .build_model(configuration(name, attn_source_memory_flag=False, **args))
+        .eval()
+    )
+    (layer,) = (m for m in model.modules() if type(m) is family().registry_owner())
+    owners = [
+        getattr(layer.projector, role + "_model")
+        for role in layer.cfg.projection_shapes()
+    ]
+    assert len(owners) == len(set(owners))
+    assert all(type(child) is template.registry_owner() for child in owners)
+    outputs = run_model(model, name)
+    loss = sum(
+        value.square().mean() for value in outputs if isinstance(value, torch.Tensor)
+    )
+    loss.backward()
+    for owner in owners:
+        assert any(
+            p.grad is not None and p.grad.count_nonzero() for p in owner.parameters()
+        )
+
+
+@pytest.mark.parametrize("name", ["bert/linear", "vit/expert_linear", "gpt/linear"])
+def test_nested_bias_cannot_discard_requested_bias(name):
+    with pytest.raises(ValueError, match="add_key_value_bias_flag"):
+        configuration(
+            name,
+            attention_option=A.LinearAttentionConfig,
+            attn_source_memory_flag=False,
+            attn_source_memory_chunk_size=None,
+            attn_add_key_value_bias_flag=True,
+            attn_variant_config=A.LinearAttentionConfig(add_key_value_bias_flag=False),
+        )

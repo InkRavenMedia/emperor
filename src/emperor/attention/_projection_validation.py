@@ -29,11 +29,25 @@ if TYPE_CHECKING:
 class ProjectionTemplateValidator:
     PROJECTION_ROLES: tuple[str, ...] = ()
 
-    @classmethod
-    def validate_projection_roles(cls, cfg: "ProjectionTemplates") -> None:
+    @staticmethod
+    def is_projection_template(value: object) -> bool:
         from emperor.experts import MixtureOfExpertsModelConfig
         from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
         from emperor.linears import LinearLayerConfig
+
+        return isinstance(
+            value,
+            (
+                LayerStackConfig,
+                RecurrentCompositionConfig,
+                LinearLayerConfig,
+                MixtureOfExpertsModelConfig,
+            ),
+        )
+
+    @classmethod
+    def validate_projection_roles(cls, cfg: "ProjectionTemplates") -> None:
+        from emperor.layers import RecurrentCompositionConfig
 
         shapes = cfg.projection_shapes()
         for role in (*cls.PROJECTION_ROLES, "projection"):
@@ -41,15 +55,7 @@ class ProjectionTemplateValidator:
             template = getattr(cfg, name)
             if template is None:
                 continue
-            if not isinstance(
-                template,
-                (
-                    LayerStackConfig,
-                    RecurrentCompositionConfig,
-                    LinearLayerConfig,
-                    MixtureOfExpertsModelConfig,
-                ),
-            ):
+            if not cls.is_projection_template(template):
                 raise TypeError(
                     f"{name} requires a linear layer, layer stack, recurrent composition or expert model config."
                 )
@@ -273,7 +279,8 @@ class ProjectionTemplateValidator:
             validator.validate_required_fields(stack)
             validator.validate_field_types(stack)
             validator.validate_dimensions(
-                num_layers=stack.num_layers, hidden_dim=stack.hidden_dim
+                num_layers=cast(int, stack.num_layers),
+                hidden_dim=cast(int, stack.hidden_dim),
             )
             for layer in owner.resolved_layer_configs(stack):
                 cast(

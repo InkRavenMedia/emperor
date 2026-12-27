@@ -30,6 +30,7 @@ from emperor.transformer import (
 from models import _sequence_expansion
 from models._cluster_config import ClusterOptions, build_position_preserving_cluster
 from models._image_patches import image_token_counts
+from models.mlp_mixer._attention import TokenMixerOptions
 from models.mlp_mixer._component_factory import BuildResidual
 from models.mlp_mixer._settings import ImageReadout
 
@@ -48,6 +49,7 @@ class _OutputSettings(Protocol):
 
 
 class _EncoderSettings(Protocol):
+    batch_size: Final[int]
     hidden_dim: Final[int]
     layer_norm_position: Final[LayerNormPositionOptions]
     mixer_residual_block_size: Final[int | None]
@@ -170,7 +172,9 @@ def build_encoder_stack(
         residual_block_size=runtime.mixer_residual_block_size,
         residual_rms_norm_epsilon=runtime.mixer_residual_rms_norm_epsilon,
     )
-    attention_config = build_attention(runtime, tokens)
+    attention_config = cast(TokenMixerOptions, runtime).select_token_mixer(
+        build_attention(runtime, tokens), runtime.batch_size
+    )
     channel_mixing_model_config = build_channel_model(runtime)
     channel_stack_config = SoftMoEStackBuilder(
         runtime.soft_moe_config,

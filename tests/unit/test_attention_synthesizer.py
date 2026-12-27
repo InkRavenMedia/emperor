@@ -226,3 +226,28 @@ def test_large_finite_half_factors_do_not_overflow_before_masking(factor_dtype):
     assert (weights[:, :, 1:, 1:] == 0.25).all()
     grads = torch.autograd.grad(out.sum(), (x, *layer.parameters()))
     assert all(g.isfinite().all() for g in grads)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_shifted_causal_self_attention_fails_before_reading_future_values(mode):
+    model = synthesizer(mode, query_offset=1, causal_attention_mask_flag=True).build()
+    x = torch.randn(2, 4, 4)
+    with pytest.raises(ValueError, match="query_offset"):
+        model.validate_attention_masks(x, x, None, None)
+    with pytest.raises(ValueError, match="query_offset"):
+        model(x, x, x)
+    with pytest.raises(ValueError, match="query_offset"):
+        model(x, x.clone(), x)
+    # Distinct query and source timelines still support offset rows.
+    output, weights, _ = model(x[:, 1:], x, x)
+    assert output.shape == (2, 3, 4)
+    assert (
+        weights[:, :, 0, 1].count_nonzero() and not weights[:, :, 0, 2:].count_nonzero()
+    )
+
+
+def test_probability_averaging_requires_probability_return():
+    with pytest.raises(ValueError, match="average_attention_weights_flag"):
+        synthesizer(
+            return_attention_weights_flag=False, average_attention_weights_flag=True
+        ).build()

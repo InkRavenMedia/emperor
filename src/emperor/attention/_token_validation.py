@@ -8,6 +8,7 @@ from emperor.attention._projection_validation import ProjectionTemplateValidator
 from emperor.attention._shape_validation import AttentionValidatorBase
 
 if TYPE_CHECKING:
+    from emperor.attention._config import TokenMixerConfig
     from emperor.attention._token_mixer import TokenMixer
 
 
@@ -20,12 +21,13 @@ class TokenMixerValidator(AttentionValidatorBase, ValidatorBase):
             raise TypeError(f"Token mixer overrides must be {type(config).__name__}.")
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        cfg = model.cfg
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        cfg = config
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         cls.validate_dimensions(
-            embedding_dim=model.embedding_dim, sequence_length=model.sequence_length
+            embedding_dim=cast(int, config.embedding_dim),
+            sequence_length=cast(int, config.sequence_length),
         )
         if (
             cfg.causal_attention_mask_flag is not None
@@ -102,11 +104,11 @@ class LearnedTokenMixerValidator(TokenMixerValidator, ProjectionTemplateValidato
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
         from emperor.attention._config import LearnedTokenMixerConfig
 
-        super().validate(model)
-        cfg = cast(LearnedTokenMixerConfig, model.cfg)
+        super().validate_config(config)
+        cfg = cast(LearnedTokenMixerConfig, config)
         cls.validate_projection_roles(cfg)
         for name, child in cfg.projection_roots().items():
             path = f"{type(cfg).__name__}.{name}"

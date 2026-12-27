@@ -31,7 +31,7 @@ class MixerAttention(Module):
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.sequence_length = cast(int, self.cfg.sequence_length)
         self.batch_first_flag = cast(bool, self.cfg.batch_first_flag)
-        self.VALIDATOR.validate(self)
+        self.VALIDATOR.validate_config(self.cfg)
 
         self.reshaper = MixerReshaper(self.cfg)
         self.masks = MixerMask(self.reshaper)

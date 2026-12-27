@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-from emperor.attention import (
-    IndependentAttentionConfig,
-    SelfAttentionConfig,
-    SelfAttentionProjectionStrategy,
-)
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
@@ -28,6 +23,7 @@ from emperor.transformer import (
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
 from models._residual_stack import residual_source_from_settings
+from models.transformer._attention import translation_attention
 from models.transformer._experiment_builder import (
     assemble_experiment,
     expanded_stacks,
@@ -84,30 +80,17 @@ def _self_attention(
     maximum_length: int,
     causal: bool,
 ):
-    target_dtype = __import__("torch").float32
     projection_model_config = _projection_stack(runtime, options)
     source_memory_config = _source_memory.build_source_memory_config(options)
-    return SelfAttentionConfig(
-        batch_size=runtime.batch_size,
-        num_heads=options.num_heads,
-        embedding_dim=runtime.model_dim,
-        query_key_projection_dim=runtime.model_dim,
-        value_projection_dim=runtime.model_dim,
-        target_sequence_length=maximum_length,
-        source_sequence_length=maximum_length,
-        target_dtype=target_dtype,
-        dropout_probability=runtime.dropout_probability,
-        zero_attention_flag=options.zero_attention_flag,
-        causal_attention_mask_flag=causal,
-        add_key_value_bias_flag=options.add_key_value_bias_flag,
-        average_attention_weights_flag=True,
-        return_attention_weights_flag=False,
-        batch_first_flag=True,
-        projection_model_config=projection_model_config,
-        relative_positional_embedding_config=None,
-        source_memory_flag=options.source_memory_flag,
-        source_memory_config=source_memory_config,
-        projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
+    return translation_attention(
+        runtime,
+        options,
+        target_length=maximum_length,
+        source_length=maximum_length,
+        causal=causal,
+        self_attention=True,
+        projection=projection_model_config,
+        source_memory=source_memory_config,
     )
 
 
@@ -119,27 +102,17 @@ def _cross_attention(
         raise ValueError(
             "Source memory is supported only for self-attention, not decoder cross-attention."
         )
-    target_dtype = __import__("torch").float32
     projection_model_config = _projection_stack(runtime, options)
     source_memory_config = _source_memory.build_source_memory_config(options)
-    return IndependentAttentionConfig(
-        batch_size=runtime.batch_size,
-        num_heads=options.num_heads,
-        embedding_dim=runtime.model_dim,
-        query_key_projection_dim=runtime.model_dim,
-        value_projection_dim=runtime.model_dim,
-        target_sequence_length=runtime.target_sequence_length,
-        source_sequence_length=runtime.source_sequence_length,
-        target_dtype=target_dtype,
-        dropout_probability=runtime.dropout_probability,
-        zero_attention_flag=options.zero_attention_flag,
-        causal_attention_mask_flag=False,
-        add_key_value_bias_flag=options.add_key_value_bias_flag,
-        batch_first_flag=True,
-        projection_model_config=projection_model_config,
-        relative_positional_embedding_config=None,
-        source_memory_flag=options.source_memory_flag,
-        source_memory_config=source_memory_config,
+    return translation_attention(
+        runtime,
+        options,
+        target_length=runtime.target_sequence_length,
+        source_length=runtime.source_sequence_length,
+        causal=False,
+        self_attention=False,
+        projection=projection_model_config,
+        source_memory=source_memory_config,
     )
 
 
