@@ -78,7 +78,6 @@ class NeuronCluster(Module):
 
         assert self.cfg.neuron_config is not None and self.cfg.max_steps is not None
         self.neuron_config = copy.deepcopy(self.cfg.neuron_config)
-        # Learning determines registered state. Inference stopping stays live on cfg.
         self.learning_config = copy.deepcopy(self.cfg.learning_config)
         self.sequence_routing_mode = self.cfg.sequence_routing_mode
         self.sequence_preserve_positions = bool(self.cfg.sequence_preserve_positions)
@@ -309,14 +308,9 @@ class NeuronCluster(Module):
             multiplier *= self.beam_width
         if multiplier == 1:
             return
-        # All live paths can converge in one receiver call. Visiting the built
-        # modules once preserves shared children and recurrent config identities.
         for child in neuron.nucleus.modules():
             if isinstance(child, NeuronCluster):
-                # Future sites need the same capacity as their existing siblings.
                 child.__inherited_batch_multiplier *= multiplier
-            # A wrapper may forward unknown attributes to its registered child.
-            # Invoke the capability only on a class that implements it.
             expand = getattr(type(child), "expand_attention_batch_capacity", None)
             if callable(expand):
                 expand(child, multiplier)
@@ -379,7 +373,6 @@ class NeuronCluster(Module):
             for neuron in self.cluster.values():
                 self.__reserve_beam_capacity(neuron)
         if "learning_config" not in state:
-            # Older whole-model saves have only the possibly reused template.
             saved: Tensor | None = getattr(self, "learning_identity", None)
             configured = self.__configured_learning_identity()
             if (saved is None) != (configured is None) or (

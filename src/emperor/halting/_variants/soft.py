@@ -171,8 +171,6 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             previous_state.raw_hidden.shape,
             "model_hidden_state",
         )
-        # A rank with no eligible rows, including an empty batch, skips the
-        # gate even when other ranks have reached the same update.
         DistributedForward.check_conditional(self._gate)
         if self.__next_step_remains_below_minimum(previous_state):
             state = self.__advance_dormant_step(
@@ -239,8 +237,6 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
         update_mask: Tensor,
     ) -> _SoftPreparedStep:
         leading_shape = raw_hidden.shape[:-1]
-        # A floating counter stops advancing at 256 in BF16 and 2,048 in
-        # FP16. Integer steps keep the gate's usual arithmetic precision.
         count_dtype = (
             torch.long
             if raw_hidden.dtype in (torch.float16, torch.bfloat16)

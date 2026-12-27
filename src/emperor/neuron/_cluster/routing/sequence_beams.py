@@ -57,7 +57,6 @@ class SequenceBeams:
             beams = beams.__advance(
                 branches, coordinates, selection, halting, hop == visits.owner.max_steps
             )
-            # Release speculative outputs before merging or visiting again.
             del branches
             if hop == visits.owner.max_steps or not beams.active.any():
                 break
@@ -134,8 +133,6 @@ class SequenceBeams:
         if self.raw is not self.tokens:
             raw = self.raw.value_rows(parents).pad_to(length)
             tokens = tokens.select_output(expanded, raw)
-        # Parent gathering owns fresh storage. Each retained expansion writes
-        # a distinct slot, even when several paths visit the same receiver.
         hidden, padding = tokens.hidden, tokens.padding
         selected_slots = expanded.nonzero(as_tuple=True)[0]
         branch_to_slot = parents.new_full(
@@ -153,7 +150,6 @@ class SequenceBeams:
             dtype = torch.promote_types(hidden.dtype, output.hidden.dtype)
             hidden = hidden.to(dtype)
             values = output.hidden.to(dtype)
-            # Only the functional write runs the native autocast dtype check.
             device = hidden.device.type
             if (
                 dtype in (torch.float16, torch.bfloat16)

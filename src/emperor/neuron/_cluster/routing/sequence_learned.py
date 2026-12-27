@@ -95,8 +95,6 @@ class LearnedSequence:
                         **masks,
                     )
                 )
-            # Release speculative outputs before collecting the next round.
-            # WinnerRouteACT also holds the entire group of branches.
             del branches, winner_act
             if final_step or not path.active.any():
                 break
@@ -125,8 +123,6 @@ class LearnedSequence:
         winner_act: WinnerRouteACT | None,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
-        # Predictions and winner-owned ACT follow a live trajectory. A shared
-        # weighted gate instead scores a mixture with any occupied branch.
         eligible = (
             branches.valid.any(dim=1)
             if halting.model is not None and halting.session is None
@@ -160,8 +156,6 @@ class LearnedSequence:
         if not branches.outputs:
             return replace(source, hidden=hidden)
 
-        # CUDA lacks boolean scatter amin. Casting the mask also gives us
-        # private storage while preserving the source in the logical AND.
         hidden = hidden.contiguous()
         padding = source.padding.to(torch.int32, memory_format=torch.contiguous_format)
         for branch in branches.outputs:

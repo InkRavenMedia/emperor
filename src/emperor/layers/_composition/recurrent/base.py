@@ -99,8 +99,6 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         self.input_dim = cast(int, self.cfg.input_dim)
         self.output_dim = cast(int, self.cfg.output_dim)
         hooks = cast("_CheckpointHooks", self)
-        # This migration only fills missing keys. A parent can still check
-        # tensors supplied at their registered paths before changing topology.
         migration = hooks.register_load_state_dict_pre_hook(
             self.__load_step_checkpoint_keys
         )

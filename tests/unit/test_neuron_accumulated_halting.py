@@ -105,8 +105,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
             second, _ = model.update_halting_state(first, source * 4)
             _, direct_loss = model.finalize_weighted_accumulation(second, source * 4)
 
-        # Neuron expands the initial float32 cost across rows. The direct
-        # gate starts with a scalar and keeps the logits' lower precision.
         self.assertEqual(loss.dtype, torch.float32)
         self.assertEqual(second.raw_ponder_loss.dtype, torch.float16)
         self.assertEqual(direct_loss.dtype, torch.float16)
@@ -153,8 +151,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
                 _, loss = cluster(source)
                 (gradient,) = torch.autograd.grad(loss, gate)
                 torch.testing.assert_close(loss, unit_loss * weight)
-                # The small gradient is a difference of gate contributions.
-                # Allow one rounding unit per visit at the original scale.
                 torch.testing.assert_close(
                     gradient / weight,
                     unit_gradient,
@@ -204,8 +200,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
         return cluster
 
     def test_extreme_ponder_gradients_match_double_precision(self):
-        # Compare with double precision. Even at unit weight the two
-        # log-softmax gradients can lose their symmetry after rounding.
         cases = (
             (False, 5, -1.0, 3.75, 0.47, (torch.float16, torch.bfloat16)),
             (True, 5, -1.5, 2.0, 0.216, (torch.float16, torch.bfloat16)),
@@ -226,8 +220,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
                     model.halting_model.ponder_cost_weight = weight
                     _, loss = model(source)
                     gradients = torch.autograd.grad(loss, (source, *model.parameters()))
-                    # The first two bounds cover up to eight rounded
-                    # visits. The full-precision cases accumulate up to 48.
                     tolerance = {
                         torch.float16: 0.005,
                         torch.bfloat16: 0.03,
@@ -268,7 +260,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
         config.ponder_cost_weight = weight
         if soft:
             config = self.soft_config(config)
-        # Soft halting scores the previous hidden state one visit later.
         cluster = self.halting_cluster(config, max_steps=1 + soft + halted).to(dtype)
         source = torch.full((rows, 1), 0.25, dtype=dtype)
         output, loss = cluster(source)
@@ -276,8 +267,6 @@ class TestNeuronAccumulatedHalting(NeuronTestCase):
         gate = next(cluster.halting_model.parameters())
         (gradient,) = torch.autograd.grad(loss, gate)
 
-        # Zero logits spend 1/2, 1/4, 1/8 at inputs 1/2, 1 and 2. At
-        # threshold the third break replaces the second step's remainder.
         expected_loss = (0.5 if halted else 0.75) * weight
         derivative = (-0.125 if halted else 0.3125) * weight
         torch.testing.assert_close(loss, source.new_tensor(expected_loss))

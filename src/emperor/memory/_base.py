@@ -170,8 +170,6 @@ class DynamicMemoryAbstract(Module):
         memory_model: "Layer | LayerStack",
         decoder: "Layer | LayerStack",
     ) -> Tensor:
-        # Both modules run per sample, so ranks can enter them different
-        # numbers of times even with the same adaptation step count.
         DistributedForward.check_conditional(memory_model, decoder)
         with torch.inference_mode(False), torch.enable_grad():
             adaptation_logits = logits

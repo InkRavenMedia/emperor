@@ -28,8 +28,6 @@ class LocalProducers:
             real[:, None], current.coordinates[rows, selected], self.coordinates
         )
         self.rounds = self.rounds.masked_fill(real, current.number)
-        # A sampler may route several slots of one row to the same receiver.
-        # Record each slot once, then retain only the selected real producer.
         locations = rows.new_zeros((*current.valid.shape, 2))
         for branch in current.branches:
             locations[branch.rows, branch.slots, 0] = len(self.outputs)

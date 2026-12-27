@@ -46,11 +46,7 @@ class VisitFeedback:
 
     @staticmethod
     def square_scale(peak: Tensor, elements: int) -> Tensor | None:
-        # A difference can be twice the peak, or a squared residual weighted
-        # by up to four. Leave a factor of two for rounding in the reduction.
         limit = math.sqrt(torch.finfo(peak.dtype).max / (8 * max(1, elements)))
-        # Skip the scaling kernels for ordinary CPU values. On accelerators,
-        # keep the entire decision on-device to avoid a synchronization.
         if peak.device.type == "cpu" and float(peak.amax()) <= limit:
             return None
         _, exponent = torch.frexp(peak / limit)
@@ -71,9 +67,6 @@ class VisitFeedback:
         prediction = prediction.to(dtype).masked_fill(invalid, 0)
         peak = torch.maximum(target.abs().amax((1, 2)), prediction.abs().amax((1, 2)))
         elements = target.size(1) * target.size(2)
-        # Scale epsilon above the number of terms in the sum. Otherwise every
-        # square can round to zero even when their normalized sum is nonzero.
-        # 2**14 covers 1/sqrt(1e-8), then round sqrt(elements) up to a power of two.
         factor = 1 << (14 + ((elements - 1).bit_length() + 1) // 2)
         scale = VisitFeedback.square_scale(peak, elements * factor**2)
         epsilon: float | Tensor = 1e-8 * factor**2

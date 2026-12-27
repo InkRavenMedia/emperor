@@ -92,7 +92,6 @@ class RoutingTreeDelegate(Module):
     ) -> tuple[Tensor, Tensor, None, Tensor]:
         self.VALIDATOR.validate_forward_inputs(self, input_matrix, skip_mask)
 
-        # The root sampler is unconditional. A rank can skip any subtree.
         DistributedForward.check_conditional(self.root.branches)
         self.__reset_runtime_observations()
         probabilities, connection_indices, auxiliary_loss = self.root.route(

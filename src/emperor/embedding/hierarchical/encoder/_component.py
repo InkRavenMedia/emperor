@@ -77,7 +77,6 @@ class HierarchicalByteEmbedding(Module):
         batch_size, token_count, valid_token_indices, token_groups = (
             self.prepare_tokens(token_texts, attention_mask)
         )
-        # Byte lengths determine encoder calls. An empty mask skips projection too.
         DistributedForward.check_conditional(self)
         auxiliary_loss = self.byte_embedding.weight.new_zeros(())
         if not valid_token_indices:

@@ -318,8 +318,6 @@ def test_learned_padding_merges_repeated_rows_and_preserves_escapes(device):
     cluster.to(device)
 
     def expand_receiver(module, inputs, output):
-        # The two arrivals for image 0 each uncover a different token.
-        # Image 1 escapes. Image 2 also has a shorter branch at the first site.
         padding = torch.tensor(
             [
                 [True, False, True, True, True],

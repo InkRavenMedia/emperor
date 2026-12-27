@@ -47,8 +47,6 @@ class LocalLearningBatch:
     def finish_forward(cls, previous: VisitBatchToken | None) -> VisitBatchToken:
         batch = cls._active.get()
         assert batch is not None
-        # A later route can skip every previously supervised receiver. Expire
-        # the previous capture without retaining its gradients or model graph.
         if previous is not None and previous is not batch._token:
             previous.superseded = True
         return batch._token

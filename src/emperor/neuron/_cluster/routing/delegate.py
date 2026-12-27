@@ -396,7 +396,6 @@ class ClusterRoutingDelegate:
             trace=route_state.trace,
         )
         if collection.probabilities is None or collection.coordinates is None:
-            # A normal hop replaces all three fields with fresh tensors.
             next_state.hidden = route_state.hidden.clone()
             next_state.positions = route_state.positions.clone()
             next_state.escaped_mask = route_state.escaped_mask.clone()
@@ -498,7 +497,6 @@ class ClusterRoutingDelegate:
         weighted_candidate = self.__state.weighted_branch_candidate(
             branch_outputs, probabilities
         )
-        # Uncalled rows have all-zero probabilities, so their chosen slot is 0.
         chosen_branch_indices = probabilities.argmax(dim=1)
         self.__update_selected_route_state(
             next_state,
@@ -582,8 +580,6 @@ class ClusterRoutingDelegate:
     ) -> None:
         if route_state.trace is None:
             return
-        # A weighted halt counts the visit that produced it. Later steps only
-        # carry that row's state while the remaining rows keep routing.
         active = self.__state.detach_trace_tensor(next_state.active_mask)
         previously_halted = self.__state.get_halt_mask(route_state.halting_state)
         if previously_halted is not None:

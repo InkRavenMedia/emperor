@@ -139,9 +139,6 @@ class SequenceHalting:
         assert isinstance(
             self.state, (StickBreakingState, AdaptiveComputationTimeState)
         )
-        # A small probability can vanish in the cumulative total and still
-        # contribute substantially to an individual token. Use the gate's
-        # actual mass. Custom gates may provide only the cumulative value.
         mass = self.state.step_mass
         if mass is None:
             mass = self.state.accumulated_halt_probabilities
@@ -170,8 +167,6 @@ class SequenceHalting:
             accumulating = active
             minimum = getattr(self.model, "min_steps", None)
             if minimum is not None and minimum > 1:
-                # Dormant steps pass raw input. An eligible gate can still
-                # spend zero when its probability rounds down.
                 accumulating = active & (self.state.step_indices >= minimum - 1)
             dtype = self.state.output_hidden.dtype
             hidden = weighted.to(dtype).where(
@@ -185,8 +180,6 @@ class SequenceHalting:
     ) -> SequenceTokens:
         if self._soft_raw is None:
             self._soft_raw = tokens.hidden
-            # Only the readout and its padding freeze. The route already
-            # owns and gathers attention masks and additive key biases.
             self._soft_output = SequenceTokens(tokens.hidden, tokens.padding)
             self.accumulated = torch.zeros_like(tokens.hidden)
             return tokens
@@ -249,8 +242,6 @@ class SequenceHalting:
             )
         if isinstance(self.state, SoftHaltingState):
             assert self._soft_output is not None
-            # A discarded branch can expand while every selected beam
-            # escapes, skipping the usual alignment in _update_soft.
             output = self._soft_output.pad_to(tokens.hidden.size(1))
             return tokens.select_output(escaped, output), ponder
         assert isinstance(

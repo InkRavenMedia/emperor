@@ -71,8 +71,6 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         self.VALIDATOR.validate_block_layout(self.block_model, block_input)
         causal = self.__requires_prefix_selection(state, block_input)
         if self.requires_sequence_input and recurrent_state.transition_index > 0:
-            # A peer can skip padded prefixes while this rank processes
-            # the full sequence. The surrounding gate still runs once.
             DistributedForward.check_modules(
                 self.__prefix_modules(recurrent_state.transition_index)
             )

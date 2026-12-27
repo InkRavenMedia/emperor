@@ -75,7 +75,6 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         final_step: bool = False,
         valid: Tensor | None = None,
     ) -> tuple[AdaptiveComputationTimeState, Tensor]:
-        # A rank with no eligible positions skips prediction entirely.
         if not final_step and (previous_state is not None or self.min_steps == 1):
             DistributedForward.check_conditional(self.halting_gate_model)
         return self.transition(

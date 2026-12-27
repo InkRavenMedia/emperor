@@ -188,8 +188,6 @@ class NeuronDiagnostics:
         trace: "NeuronClusterTrace",
     ) -> EntryRoutingMetrics | None:
         gates = trace.entry_probabilities.detach()
-        # Signed centroid gates are valid routing weights but cannot define a
-        # probability distribution. Omit only the probability metrics.
         if not gates.numel() or not (torch.isfinite(gates) & (gates >= 0)).all():
             return None
         if gates.size(-1) == 1:
@@ -198,8 +196,6 @@ class NeuronDiagnostics:
         else:
             if gates.dtype != torch.float64:
                 gates = gates.float()
-            # Bound the sum before normalizing and retain tiny positive masses.
-            # Ordinary probabilities already fit in [0, 1].
             scaled = gates / gates.amax(dim=-1, keepdim=True).clamp_min(1)
             mass = scaled.sum(dim=-1, keepdim=True)
             normalized = (scaled / mass.masked_fill(mass == 0, 1)).float()
@@ -237,9 +233,6 @@ class NeuronDiagnostics:
 
     @staticmethod
     def _coordinate_groups(coordinates: Tensor) -> tuple[int, Tensor]:
-        # Sorting row tensors dominates larger CPU traces. Pack three offsets
-        # into one signed int64 when each fits in 21 bits. Compute the span in
-        # Python so even the full int64 range cannot overflow the guard.
         if (
             coordinates.device.type == "cpu"
             and coordinates.dtype == torch.int64
@@ -275,8 +268,6 @@ class NeuronDiagnostics:
         stages = tuple(cls.valid_coordinates(trace))
         if len(stages) == 1:
             return stages[0]
-        # Stages can have different widths. Flatten before joining to select
-        # valid rows once, avoiding a device synchronization for every stage.
         coordinates = torch.cat([rows.reshape(-1, 3) for rows, _ in stages])
         valid = torch.cat([mask.flatten() for _, mask in stages])
         return coordinates, valid
@@ -285,8 +276,6 @@ class NeuronDiagnostics:
     def neuron_utilization(
         cls, trace: "NeuronClusterTrace", width: int, height: int
     ) -> Tensor:
-        # Grid capacity can dwarf the occupied sites. Keep it on the host and
-        # transfer only the projected destinations for this observation.
         grid = torch.zeros(width, height, device="cpu")
         coordinates, valid = cls._selected_coordinates(trace)
         cls.accumulate_coordinate_counts(grid, coordinates, valid)
@@ -311,7 +300,6 @@ class NeuronDiagnostics:
         )
         indices = ((x - 1) * height + y - 1).masked_fill_(~included, -1)
         flat = indices.flatten().to(utilization_grid.device)
-        # Masked slots contribute zero at a safe index.
         hits = (flat >= 0).to(utilization_grid.dtype)
         utilization_grid.view(-1).index_add_(0, flat.clamp_min_(0), hits)
 

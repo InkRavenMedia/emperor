@@ -59,7 +59,6 @@ class MixtureOfExpertsModel(Module):
             return LayerState(hidden=sequence_state.hidden, loss=sequence_state.loss)
         if self.expert_stack.requires_sequence_input:
             Layer.VALIDATOR.validate_sequence_input(hidden)
-            # Different image counts also change how often the gates run.
             DistributedForward.check_conditional(self)
             results: list[LayerState] = []
             for image in hidden:

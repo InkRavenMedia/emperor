@@ -196,8 +196,6 @@ def test_every_shared_gpt_adaptive_control_is_available_in_bert(variant):
         # Causal GPT keeps attention uncapped when limiting only feed-forward experts.
         and name != "FEED_FORWARD_CAPACITY_FACTOR"
     }
-    # Token convergence belongs to decoders. Causal GPT also hides advanced
-    # Terminal overrides, while BERT exposes both PRICE and SINKHORN.
     decoder_only = "DECODER_TOKEN_KL_THRESHOLD"
     assert gpt_settings - bert_types.keys() == {decoder_only}
     assert gpt_types[decoder_only] == float | None

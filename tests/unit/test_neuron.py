@@ -881,8 +881,6 @@ class TestSequenceNeuronCluster(NeuronTestCase):
             self.assertTrue(torch.isfinite(result.hidden).all())
             for option in ("growth_threshold", "pruning_threshold"):
                 with self.subTest(option=option):
-                    # The first site is static. A replacement behind a wrapper
-                    # at an unselected site is enough to diverge across ranks.
                     dynamic = replace(fixed, **{option: 99}).build()
                     model.cluster["neuron_2_1_1"].nucleus.model = nn.Sequential(dynamic)
                     model.entry_sampler = ScriptedSampler([0], [1.0])
@@ -959,7 +957,6 @@ class TestSequenceNeuronCluster(NeuronTestCase):
                 model_config=EncoderFactory()
             ),
         )
-        # Older whole-model saves predate both the capacity hook and its multiplier.
         with patch.object(
             MultiHeadAttentionAbstract,
             "expand_attention_batch_capacity",

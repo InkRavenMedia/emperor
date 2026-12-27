@@ -129,7 +129,6 @@ class AdaptiveParameterAugmentation(Module):
     ) -> Tensor:
         self.VALIDATOR.validate_grouped_forward_inputs(weight_params, bias_params)
         if self.grouping_config.chunk_size is not None:
-            # A rank with no chunks skips both the scorer and the generators.
             DistributedForward.check_conditional(self)
             if input.size(0) == 0:
                 return input[:, :1].expand(0, self.output_dim)

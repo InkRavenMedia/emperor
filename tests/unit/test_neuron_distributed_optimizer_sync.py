@@ -410,7 +410,6 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
                 self.assertEqual(tensor.tolist(), [[0, 1, 1]])
                 tensor.mul_(2)
             else:
-                # The two-rank path divides after summing the bounded values.
                 tensor.add_(4.0)
 
         with patch("torch.distributed.all_reduce", side_effect=collective):
@@ -475,8 +474,6 @@ def _distributed_grown_gradient_worker(
             raise AssertionError("grown gradient is non-finite")
         optimizer.step()
         updated = parameter.detach().clone()
-        # Release the DDP reducer and cyclic cluster references while both
-        # ranks still own the process group, as in the counter-history probes.
         callback.on_fit_end(trainer, module)
         del distributed_module, module, optimizer, trainer, parameter
         gc.collect()
@@ -654,8 +651,6 @@ def _distributed_amp_accumulation_worker(rank, world_size, init_file, config):
 def _assert_same_parameters_on_all_ranks(
     parameters: tuple[torch.Tensor, ...], world_size: int
 ) -> None:
-    # Call after releasing DDP. Its reducer must be gone before the last
-    # collective completes and a peer can destroy the process group.
     gc.collect()
     for parameter in parameters:
         gathered = [torch.zeros_like(parameter) for _ in range(world_size)]
@@ -799,8 +794,6 @@ def _distributed_pruning_optimizer_worker(
             optimizer.step()
             callback.on_train_batch_end(trainer, module, None, None, 0)
 
-        # A site born after wrapping can also lend a weight to another
-        # component. Pruning the site must not end cross-rank averaging.
         cluster.cluster[pruned_name] = cluster.initialize_neuron(2, 1, 1)
         shared = cluster.cluster[pruned_name].nucleus.model.weight
         module.register_parameter("shared", shared)
