@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, cast
 
-from emperor._validation import RecurrentSlotLayout
+from emperor._validation import ConfigurationVisit, RecurrentSlotLayout
 from emperor.compression import CompressionConfig
 from emperor.layers._composition.recurrent.runtime.runtime_state import (
     RecurrentRuntimeStateGuard,
@@ -52,9 +52,7 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
     def __init__(self, cfg: RecurrentCompositionConfig) -> None:
         super().__init__()
         self.cfg = cfg
-        self.__batch_first, self.__layout_path = (
-            self.VALIDATOR.validate_transition_layout(cfg)
-        )
+        self.__batch_first, self.__layout_path = self.__resolve_transition_layout(cfg)
         self.pipeline = LayerProcessingPipeline(self.cfg)
         self.stopping_config = cfg.stopping_config
         compression = cfg.resolve_compression_config()
@@ -66,6 +64,26 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         self.requires_sequence_input = self.compressor is not None
         self.diagnostic_observer: Callable[[Tensor, Tensor], None] | None = None
         self.__diagnostic_suppression_depth = 0
+
+    @classmethod
+    def __resolve_transition_layout(
+        cls, config: RecurrentCompositionConfig
+    ) -> tuple[bool | None, str | None]:
+        axes: dict[bool, str] = {}
+        for field_name, block in config.transition_config_items():
+            path = f"{type(config).__name__}.{field_name}"
+            declares_layout = False
+            for visit in ConfigurationVisit.walk(block, path):
+                if not hasattr(visit.config, "batch_first_flag"):
+                    continue
+                declares_layout = True
+                axis = getattr(visit.config, "batch_first_flag", None)
+                if isinstance(axis, bool):
+                    axes.setdefault(axis, visit.path)
+            if config.compression_config is not None and not declares_layout:
+                axes.setdefault(True, path)
+        cls.VALIDATOR.validate_transition_layout(axes)
+        return next(iter(axes.items()), (None, None))
 
     def has_conditional_transitions(self, schedule: RecurrentIterationSchedule) -> bool:
         can_halt = self.pipeline.halting.model is not None or (

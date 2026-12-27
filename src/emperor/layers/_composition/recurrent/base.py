@@ -11,6 +11,12 @@ import torch
 from torch import Tensor, nn
 
 from emperor.layers._composition.recurrent.state import RecurrentState
+from emperor.layers._composition.recurrent.validation.common import (
+    RecurrentCompositionValidator,
+)
+from emperor.layers._composition.recurrent.validation.runtime import (
+    RecurrentRuntimeValidator,
+)
 from emperor.layers._state import LayerState
 from emperor.layers._support import LayerModuleBase
 
@@ -32,6 +38,8 @@ if TYPE_CHECKING:
 
 
 class _RecurrentCheckpointIdentity:
+    VALIDATOR = RecurrentRuntimeValidator
+
     """Keep resume semantics separate from the tensor keys used for transfer."""
 
     @classmethod
@@ -57,11 +65,8 @@ class _RecurrentCheckpointIdentity:
             return {key: cls._value(mapping[key]) for key in sorted(mapping)}
         if isinstance(value, (torch.dtype, torch.device)):
             return str(value)
-        if value is None or isinstance(value, (str, int, float, bool)):
-            return value
-        raise TypeError(
-            f"Unsupported recurrent checkpoint setting {type(value).__name__}."
-        )
+        cls.VALIDATOR.validate_checkpoint_scalar(value)
+        return value
 
     def __call__(
         self,
@@ -77,6 +82,8 @@ class _RecurrentCheckpointIdentity:
 
 
 class RecurrentCompositionAbstract(LayerModuleBase, ABC):
+    VALIDATOR = RecurrentCompositionValidator
+
     supports_recurrent_diagnostics = False
     _STEP_OWNED_NAMES: ClassVar[tuple[str, ...]] = ()
 
@@ -142,8 +149,9 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         return RecurrentState.new_initial_buffer(self.output_dim, standard_deviation)
 
     def validate_stopping_input(self, state: LayerState) -> None:
-        if self.stopping_config is not None:
-            self.stopping_config.validate_input(state, self.training)
+        self.VALIDATOR.validate_stopping_input(
+            self.stopping_config, state, self.training
+        )
 
     @abstractmethod
     def forward(self, state: LayerState) -> LayerState:
