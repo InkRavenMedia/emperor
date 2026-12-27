@@ -30,6 +30,34 @@ from tests.support.hierarchical_embedding import (
 
 
 class TestHierarchicalByteEmbedding(unittest.TestCase):
+    def test_encoded_tokens_are_checked_once_after_conversion(self):
+        from emperor.embedding.hierarchical.encoder._component import (
+            HierarchicalByteEmbedding,
+        )
+
+        encoded = []
+
+        class RecordingValidator(HierarchicalByteEmbedding.VALIDATOR):
+            @classmethod
+            def validate_token_bytes(cls, token_bytes, location, max_token_bytes):
+                encoded.append(token_bytes)
+                super().validate_token_bytes(token_bytes, location, max_token_bytes)
+
+        class RecordingEmbedding(HierarchicalByteEmbedding):
+            VALIDATOR = RecordingValidator
+
+        model = RecordingEmbedding(embedding_config())
+        rows = [["é", b"b"]]
+        self.assertIsNone(model.VALIDATOR.validate_forward_inputs(rows, None))
+        model.prepare_tokens(rows)
+        self.assertEqual(encoded, ["é".encode(), b"b"])
+        with self.assertRaisesRegex(
+            ValueError, r"token_texts\[0\]\[0\] is not a valid UTF-8 string"
+        ) as exc:
+            model.prepare_tokens([[chr(0xD800)]])
+        self.assertIsInstance(exc.exception.__cause__, UnicodeEncodeError)
+        self.assertEqual(len(encoded), 2)
+
     def setUp(self):
         torch.manual_seed(73)
 
