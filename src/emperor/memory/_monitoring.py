@@ -10,6 +10,7 @@ import torch
 from lightning.pytorch.callbacks import Callback
 
 from emperor.memory._capture import MemoryForwardCapture
+from emperor.monitoring import MonitorSettings
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -118,20 +119,13 @@ class _MemoryDiagnostics:
 
 
 class MemoryMonitorCallback(Callback):
+    VALIDATOR = MonitorSettings.VALIDATOR
+
     _GATE_SUBMODULE_NAMES = ("memory_gate_model", "memory_weight_model")
 
     def __init__(self, log_every_n_steps: int = 100) -> None:
         super().__init__()
-        if not isinstance(log_every_n_steps, int) or isinstance(
-            log_every_n_steps,
-            bool,
-        ):
-            raise TypeError(
-                "log_every_n_steps must be a positive integer, "
-                f"received {type(log_every_n_steps).__name__}."
-            )
-        if log_every_n_steps <= 0:
-            raise ValueError("log_every_n_steps must be greater than 0.")
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
         self.log_every_n_steps = log_every_n_steps
         self._hooks: list[RemovableHandle] = []
         self._captures: dict[str, MemoryForwardCapture] = {}

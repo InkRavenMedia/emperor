@@ -6,8 +6,10 @@ from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
+    AdaptiveParameterMonitorCallback,
     AdditiveDynamicBiasConfig,
     MatrixBiasMixture,
+    WeightBankUtilizationMonitorCallback,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -137,6 +139,19 @@ class TestAdaptiveParameterAugmentationValidatorAdapter(unittest.TestCase):
             TypeError, "^gate_activation must be ActivationOptions[.]$"
         ):
             AdditiveDynamicBiasConfig(gate_activation=False)
+
+    def test_adaptive_monitors_check_step_interval_before_history(self):
+        validator = WeightBankUtilizationMonitorCallback.VALIDATOR
+        self.assertIs(validator, AdaptiveParameterMonitorCallback.VALIDATOR)
+        self.assertIsNone(validator.validate_positive_interval("history_size", 1))
+        with self.assertRaisesRegex(
+            ValueError, "^log_every_n_steps must be greater than 0[.]$"
+        ):
+            WeightBankUtilizationMonitorCallback(log_every_n_steps=0, history_size=0)
+        with self.assertRaisesRegex(
+            ValueError, "^history_size must be greater than 0[.]$"
+        ):
+            WeightBankUtilizationMonitorCallback(history_size=0)
 
     def test_legacy_sampler_checkpoint_rejection_is_prefix_specific(self):
         state = {"bias.sampler.weights": torch.ones(3)}

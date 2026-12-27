@@ -9,6 +9,7 @@ from lightning.pytorch.callbacks import Callback
 
 from emperor.monitoring import (
     MonitorEmissionPolicy,
+    MonitorSettings,
     MonitorTensorHistory,
 )
 
@@ -38,6 +39,8 @@ class BankLogitsCapture:
 
 
 class WeightBankUtilizationMonitorCallback(Callback):
+    VALIDATOR = MonitorSettings.VALIDATOR
+
     DEAD_SLOT_UTILIZATION_FLOOR = 1e-4
 
     def __init__(
@@ -47,8 +50,10 @@ class WeightBankUtilizationMonitorCallback(Callback):
         log_per_slot_scalars: bool = False,
     ) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive("history_size", history_size)
+        self.VALIDATOR.validate_positive_interval(
+            "log_every_n_steps", log_every_n_steps
+        )
+        self.VALIDATOR.validate_positive_interval("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_slot_scalars = log_per_slot_scalars
@@ -57,11 +62,6 @@ class WeightBankUtilizationMonitorCallback(Callback):
         self._utilization_history: dict[str, MonitorTensorHistory] = {}
         self._last_bank_logits: dict[str, Tensor] = {}
         self._emission_policy = MonitorEmissionPolicy()
-
-    @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.__cleanup()

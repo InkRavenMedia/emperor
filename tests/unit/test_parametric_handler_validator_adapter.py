@@ -22,6 +22,7 @@ from emperor.parametric._handlers import (
     ParameterHandlerBase,
     VectorParameterHandler,
 )
+from emperor.parametric._monitoring import ParametricLayerMonitorCallback
 from emperor.parametric._validation import (
     ParametricHandlerValidator,
     ParametricLayerHandlerValidator,
@@ -54,6 +55,22 @@ class TestParametricHandlerValidatorAdapter(unittest.TestCase):
             RuntimeError, "layer_model_config must build a model"
         ):
             ParametricLayerHandlerValidator.validate_layer_model(None)
+
+    def test_unique_monitor_check_runs_before_cleanup(self):
+        class RejectingValidator(ParametricLayerMonitorCallback.VALIDATOR):
+            @staticmethod
+            def validate_unique_registration(trainer):
+                raise RuntimeError("rejected registration")
+
+        class RejectingMonitor(ParametricLayerMonitorCallback):
+            VALIDATOR = RejectingValidator
+
+        monitor = RejectingMonitor()
+        registration = object()
+        monitor._captures.append(registration)
+        with self.assertRaisesRegex(RuntimeError, "rejected registration"):
+            monitor.on_fit_start(None, None)
+        self.assertEqual(monitor._captures, [registration])
 
     def test_parameter_handlers_expose_the_parametric_validator(self):
         module_types = (

@@ -6,6 +6,7 @@ from lightning.pytorch.callbacks import Callback
 
 from emperor.linears._monitoring.capture import _LinearCaptureLifecycle
 from emperor.linears._monitoring.emitter import _LinearMetricEmitter
+from emperor.linears._monitoring.validation import LinearMonitorValidator
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
 
 
 class LinearMonitorCallback(Callback):
+    VALIDATOR = LinearMonitorValidator
+
     DEAD_FEATURE_RELATIVE_FLOOR = _LinearMetricEmitter.DEAD_FEATURE_RELATIVE_FLOOR
 
     def __init__(
@@ -21,14 +24,8 @@ class LinearMonitorCallback(Callback):
         log_weight_conditioning: bool = False,
     ) -> None:
         super().__init__()
-        if isinstance(log_every_n_steps, bool) or not isinstance(
-            log_every_n_steps, int
-        ):
-            raise TypeError("log_every_n_steps must be an int.")
-        if log_every_n_steps <= 0:
-            raise ValueError("log_every_n_steps must be greater than 0.")
-        if not isinstance(log_weight_conditioning, bool):
-            raise TypeError("log_weight_conditioning must be a bool.")
+        self.VALIDATOR.validate_log_interval(log_every_n_steps)
+        self.VALIDATOR.validate_weight_conditioning(log_weight_conditioning)
 
         self._emitter = _LinearMetricEmitter(self.DEAD_FEATURE_RELATIVE_FLOOR)
         self._capture = _LinearCaptureLifecycle(
@@ -43,10 +40,7 @@ class LinearMonitorCallback(Callback):
 
     @log_every_n_steps.setter
     def log_every_n_steps(self, value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError("log_every_n_steps must be an int.")
-        if value <= 0:
-            raise ValueError("log_every_n_steps must be greater than 0.")
+        self.VALIDATOR.validate_log_interval(value)
         self._capture.log_every_n_steps = value
 
     @property
@@ -55,8 +49,7 @@ class LinearMonitorCallback(Callback):
 
     @log_weight_conditioning.setter
     def log_weight_conditioning(self, value: bool) -> None:
-        if not isinstance(value, bool):
-            raise TypeError("log_weight_conditioning must be a bool.")
+        self.VALIDATOR.validate_weight_conditioning(value)
         self._capture.log_weight_conditioning = value
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:

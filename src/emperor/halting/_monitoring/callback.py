@@ -12,6 +12,7 @@ from emperor.halting._monitoring.diagnostics import (
 )
 from emperor.monitoring import (
     MonitorEmissionPolicy,
+    MonitorSettings,
     MonitorTensorHistory,
 )
 
@@ -36,30 +37,22 @@ class _HaltingTrackingContext:
 
 
 class HaltingMonitorCallback(Callback):
+    VALIDATOR = MonitorSettings.VALIDATOR
+
     def __init__(
         self,
         log_every_n_steps: int = 100,
         history_size: int = 128,
     ) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self._halting_layers: list[tuple[str, HaltingBase[Any]]] = []
         self._survival_history: dict[str, MonitorTensorHistory] = {}
         self._tracker_manager: HaltingUsageTrackerManager | None = None
         self._emission_policy = MonitorEmissionPolicy()
-
-    @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def setup(
         self,
