@@ -1148,6 +1148,7 @@ modules = [
   "src/emperor/datasets/multimodal/vqa/__init__.py",
   "src/emperor/datasets/multimodal/vqa/_adapter.py",
   "src/emperor/datasets/multimodal/vqa/_gqa.py",
+  "src/emperor/datasets/multimodal/vqa/_validation.py",
   "src/emperor/datasets/multimodal/vqa/_vqa_v2.py",
   "src/emperor/datasets/rl/__init__.py",
   "src/emperor/datasets/rl/_acrobot.py",
