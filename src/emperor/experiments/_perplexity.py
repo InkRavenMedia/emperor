@@ -1,19 +1,16 @@
 import torch
 from torch import Tensor
 
+from emperor.experiments._validation import ExperimentLossValidator
+
 
 class Perplexity:
+    VALIDATOR = ExperimentLossValidator
+
     __MAXIMUM_TOKEN_LOSS = 20.0
 
     def from_token_loss(self, token_loss: Tensor) -> Tensor:
-        if (
-            not isinstance(token_loss, Tensor)
-            or token_loss.numel() != 1
-            or not token_loss.is_floating_point()
-        ):
-            raise ValueError(
-                "Perplexity token loss must be a scalar floating-point tensor."
-            )
+        self.VALIDATOR.validate_perplexity_token_loss(token_loss)
         detached_loss = token_loss.detach().reshape(())
         if detached_loss.dtype in (torch.float16, torch.bfloat16):
             detached_loss = detached_loss.float()

@@ -6,9 +6,12 @@ from torch import Tensor
 from emperor.experiments._perplexity import Perplexity
 
 from ._records import BertPretrainingStepOutput
+from ._validation import BertPretrainingMetricsValidator
 
 
 class BertPretrainingMetricsLogger(nn.Module):
+    VALIDATOR = BertPretrainingMetricsValidator
+
     def __init__(self):
         super().__init__()
         self._perplexity = Perplexity()
@@ -55,11 +58,7 @@ class BertPretrainingMetricsLogger(nn.Module):
     ) -> BertPretrainingStepOutput:
         if isinstance(step_output, BertPretrainingStepOutput):
             return step_output
-        if len(legacy_outputs) not in (6, 7):
-            raise TypeError(
-                "BertPretrainingMetricsLogger expected a "
-                "BertPretrainingStepOutput or the legacy positional metrics."
-            )
+        self.VALIDATOR.validate_legacy_output_count(len(legacy_outputs))
         auxiliary_loss = legacy_outputs[6] if len(legacy_outputs) == 7 else None
         return BertPretrainingStepOutput(
             total_loss=step_output,

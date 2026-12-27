@@ -1276,6 +1276,9 @@ mutation_evidence = ""
 review_evidence = ""
 blocked_reason = ""
 modules = [
+  "src/emperor/experiments/_classification_validation.py",
+  "src/emperor/experiments/_validation.py",
+  "src/emperor/experiments/bert_pretraining/_validation.py",
   "src/emperor/experiments/language_model/_config.py",
   "src/emperor/experiments/language_model/_hierarchical.py",
   "src/emperor/experiments/__init__.py",
@@ -1306,10 +1309,12 @@ modules = [
   "src/emperor/experiments/language_model/_experiment.py",
   "src/emperor/experiments/language_model/_metrics.py",
   "src/emperor/experiments/language_model/_records.py",
+  "src/emperor/experiments/language_model/_validation.py",
   "src/emperor/experiments/masked_language_model/__init__.py",
   "src/emperor/experiments/masked_language_model/_experiment.py",
   "src/emperor/experiments/masked_language_model/_metrics.py",
   "src/emperor/experiments/masked_language_model/_records.py",
+  "src/emperor/experiments/masked_language_model/_validation.py",
   "src/emperor/experiments/sequence_classifier/__init__.py",
   "src/emperor/experiments/sequence_classifier/_experiment.py",
   "src/emperor/experiments/sequence_classifier/_metrics.py",
@@ -1318,4 +1323,5 @@ modules = [
   "src/emperor/experiments/translation/_config_validation.py",
   "src/emperor/experiments/translation/_experiment.py",
   "src/emperor/experiments/translation/_records.py",
+  "src/emperor/experiments/translation/_validation.py",
 ]

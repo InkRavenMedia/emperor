@@ -1,15 +1,20 @@
 import copy
 import math
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import nn
 from torchmetrics import Metric, SumMetric
 
-from emperor.embedding.hierarchical import END_OF_DOCUMENT, END_OF_TOKEN, OUTPUT_SYMBOLS
 from emperor.embedding.hierarchical.decoder import HierarchicalByteDecoderOutput
+from emperor.transformer.hierarchical import HierarchicalLanguageModelBatch
 
 from ._config import HierarchicalObjectiveConfig
 from ._records import HierarchicalLanguageModelStepOutput
+from ._validation import HierarchicalObjectiveValidator
+
+if TYPE_CHECKING:
+    from ._experiment import LanguageModelExperiment
 
 
 class _AccumulatedRatio(Metric):
@@ -40,20 +45,18 @@ class _AccumulatedRatio(Metric):
 
 
 class HierarchicalLanguageModelHandler(nn.Module):
-    def __init__(self, cfg=None, overrides=None):
+    VALIDATOR = HierarchicalObjectiveValidator
+
+    def __init__(
+        self,
+        cfg: HierarchicalObjectiveConfig | None = None,
+        overrides: HierarchicalObjectiveConfig | None = None,
+    ) -> None:
         super().__init__()
         self.cfg = copy.deepcopy(cfg or HierarchicalObjectiveConfig())
         if overrides is not None:
             self.cfg.update(overrides)
-        if self.cfg.reduction not in ("sum", "mean"):
-            raise ValueError("hierarchical objective reduction must be sum or mean")
-        if (
-            not math.isfinite(self.cfg.auxiliary_weight)
-            or self.cfg.auxiliary_weight < 0
-        ):
-            raise ValueError(
-                "hierarchical auxiliary_weight must be finite and nonnegative"
-            )
+        self.VALIDATOR.validate_objective(self.cfg)
         self.metrics = nn.ModuleDict(
             {
                 f"{stage}_stage": nn.ModuleDict(
@@ -75,25 +78,13 @@ class HierarchicalLanguageModelHandler(nn.Module):
             metrics["symbol_nll"] = SumMetric()
             metrics["control_nll"] = SumMetric()
 
-    def step(self, model, batch):
+    def step(
+        self, model: "LanguageModelExperiment", batch: HierarchicalLanguageModelBatch
+    ) -> HierarchicalLanguageModelStepOutput:
         batch = batch.to(model.device)
         output = model(batch)
-        if not isinstance(output, HierarchicalByteDecoderOutput):
-            raise TypeError(
-                "hierarchical batches require HierarchicalByteDecoderOutput"
-            )
-        if output.logits.shape != (batch.labels.numel(), OUTPUT_SYMBOLS):
-            raise ValueError(
-                "packed hierarchical logits must align with all byte/control labels"
-            )
-        if (
-            batch.labels.dtype != torch.long
-            or batch.labels.ndim != 1
-            or bool(((batch.labels < 0) | (batch.labels >= OUTPUT_SYMBOLS)).any())
-        ):
-            raise ValueError(
-                "packed labels must be a rank-1 long tensor of byte/control IDs"
-            )
+        self.VALIDATOR.validate_packed_output(output, batch)
+        output = cast(HierarchicalByteDecoderOutput, output)
         expected_offsets = torch.cat(
             (
                 batch.byte_lengths.new_zeros(1),
@@ -102,10 +93,7 @@ class HierarchicalLanguageModelHandler(nn.Module):
                 .cumsum(0),
             )
         )
-        if not torch.equal(output.token_offsets, expected_offsets):
-            raise ValueError(
-                "decoder offsets must match the batch's valid prediction positions"
-            )
+        self.VALIDATOR.validate_token_offsets(output.token_offsets, expected_offsets)
         lengths = batch.byte_lengths.flatten()
         valid = batch.attention_mask.flatten()
         prefixes = batch.byte_prefix_ids.reshape(
@@ -114,33 +102,21 @@ class HierarchicalLanguageModelHandler(nn.Module):
         byte_positions = torch.arange(prefixes.shape[-1], device=prefixes.device)
         byte_mask = valid[:, None] & (byte_positions < lengths[:, None])
         packed_positions = expected_offsets[:-1, None] + byte_positions
-        if not torch.equal(
-            batch.labels[packed_positions[byte_mask]], prefixes[byte_mask]
-        ):
-            raise ValueError(
-                "packed labels must align with the teacher-forced byte prefixes"
-            )
-        controls = batch.labels[expected_offsets[1:][valid] - 1]
-        if bool(
-            (
-                (controls != END_OF_TOKEN)
-                & ((controls != END_OF_DOCUMENT) | (lengths[valid] != 0))
-            ).any()
-        ):
-            raise ValueError(
-                "labels must end each token with EOW, or encode EOS as a single prediction"
-            )
-        if type(batch.byte_count) is not int or batch.byte_count != int(
-            batch.byte_lengths[batch.attention_mask].sum()
-        ):
-            raise ValueError("byte_count must equal the number of target bytes")
+        byte_indices = packed_positions[byte_mask]
+        self.VALIDATOR.validate_byte_prefixes(
+            batch.labels, byte_indices, prefixes, byte_mask
+        )
+        control_indices = expected_offsets[1:][valid] - 1
+        controls = batch.labels[control_indices]
+        self.VALIDATOR.validate_token_endings(controls, lengths, valid)
+        self.VALIDATOR.validate_byte_count(batch)
         if batch.labels.numel():
             position_nll = nn.functional.cross_entropy(
                 output.logits, batch.labels, reduction="none"
             )
             nll = position_nll.sum()
-            byte_nll = position_nll[packed_positions[byte_mask]].sum()
-            control_nll = position_nll[expected_offsets[1:][valid] - 1].sum()
+            byte_nll = position_nll[byte_indices].sum()
+            control_nll = position_nll[control_indices].sum()
             cross_entropy = (
                 nll if self.cfg.reduction == "sum" else nll / batch.labels.numel()
             )
@@ -148,7 +124,7 @@ class HierarchicalLanguageModelHandler(nn.Module):
             nll = next(model.parameters()).sum() * 0
             cross_entropy = nll
             byte_nll = control_nll = nll
-        auxiliary_loss = model._auxiliary_loss.resolve(
+        auxiliary_loss = model.auxiliary_loss.resolve(
             output.loss, reference=output.logits
         )
         return HierarchicalLanguageModelStepOutput(

@@ -1,11 +1,10 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
-from emperor.experiments._config_validation import _ExperimentConfigValidator
 from emperor.experiments._optimization import ExperimentModule
 from emperor.transformer.hierarchical import HierarchicalLanguageModelBatch
 
@@ -16,20 +15,21 @@ from ._records import (
     LanguageModelBatch,
     LanguageModelStepOutput,
 )
+from ._validation import LanguageModelExperimentValidator
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
 class LanguageModelExperiment(ExperimentModule):
-    VALIDATOR = _ExperimentConfigValidator
+    VALIDATOR = LanguageModelExperimentValidator
 
     def __init__(self, cfg: "ModelConfig") -> None:
         super().__init__()
         self.cfg = cfg
-        resolved_config = self.VALIDATOR.resolve(cfg, "Language-model")
-        self.learning_rate = resolved_config.learning_rate
-        self.vocab_size = resolved_config.output_dim
+        self.VALIDATOR.validate_config(cfg, "Language-model")
+        self.learning_rate = cast(float, cfg.learning_rate)
+        self.vocab_size = cast(int, cfg.output_dim)
         self.loss_fn = nn.CrossEntropyLoss()
         self.metrics = LanguageModelMetricsLogger()
         self._auxiliary_loss = AuxiliaryLoss("Language-model")
@@ -37,6 +37,10 @@ class LanguageModelExperiment(ExperimentModule):
             cfg.experiment_config, "hierarchical_objective_config", None
         )
         self.hierarchical_handler = (objective or HierarchicalObjectiveConfig()).build()
+
+    @property
+    def auxiliary_loss(self) -> AuxiliaryLoss:
+        return self._auxiliary_loss
 
     def training_step(self, batch: LanguageModelBatch, batch_idx: int) -> Tensor:
         output = self._model_step_outputs(batch)
@@ -76,32 +80,12 @@ class LanguageModelExperiment(ExperimentModule):
         targets = targets.to(self.device)
         output = self.forward_for_input_tokens(tokens)
         if isinstance(output, tuple):
-            if len(output) != 2:
-                raise ValueError(
-                    "Language-model tuple outputs must contain "
-                    "(logits, auxiliary_loss)."
-                )
+            self.VALIDATOR.validate_output_pair(output)
             logits, auxiliary_loss = output
         else:
             logits = output
             auxiliary_loss = None
-        if not isinstance(logits, Tensor) or logits.ndim != 3:
-            raise ValueError(
-                "Language-model logits must be a rank-3 tensor with shape "
-                "[batch, sequence, vocabulary]."
-            )
-        if logits.shape[:2] != targets.shape:
-            raise ValueError(
-                "Language-model logits and labels must share batch and sequence "
-                f"dimensions, received {tuple(logits.shape)} and "
-                f"{tuple(targets.shape)}."
-            )
-        if logits.size(-1) != self.vocab_size:
-            raise ValueError(
-                "Language-model logits vocabulary dimension must equal "
-                f"config.output_dim ({self.vocab_size}), received "
-                f"{logits.size(-1)}."
-            )
+        self.VALIDATOR.validate_logits(logits, targets, self.vocab_size)
         auxiliary_loss = self._auxiliary_loss.resolve(
             auxiliary_loss,
             reference=logits,
@@ -120,27 +104,11 @@ class LanguageModelExperiment(ExperimentModule):
     ) -> Tensor | tuple[Tensor, Tensor | None]:
         return self(tokens)
 
-    @staticmethod
-    def _unpack_batch(batch: LanguageModelBatch) -> LanguageModelBatch:
-        if len(batch) != 2:
-            raise ValueError(
-                "LanguageModelExperiment batches must contain (input_ids, labels)."
-            )
+    @classmethod
+    def _unpack_batch(cls, batch: LanguageModelBatch) -> LanguageModelBatch:
+        cls.VALIDATOR.validate_batch_fields(batch)
         tokens, targets = batch
-        if (
-            not isinstance(tokens, Tensor)
-            or not isinstance(targets, Tensor)
-            or tokens.ndim != 2
-            or targets.ndim != 2
-        ):
-            raise ValueError(
-                "Language-model input IDs and labels must be rank-2 tensors."
-            )
-        if tokens.shape != targets.shape:
-            raise ValueError(
-                "Language-model input IDs and labels must have equal shapes, "
-                f"received {tuple(tokens.shape)} and {tuple(targets.shape)}."
-            )
+        cls.VALIDATOR.validate_batch_dimensions(tokens, targets)
         return tokens, targets
 
     def configure_optimizers(self):

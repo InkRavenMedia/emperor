@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
@@ -10,27 +10,53 @@ from torchmetrics.text import SacreBLEUScore
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._cluster import ClusterExperiment
 
-from ._config_validation import _TranslationConfigValidator
 from ._records import TranslationBatch, TranslationStepOutput
+from ._validation import TranslationExperimentValidator
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
+_DEFAULT_PAD_TOKEN_ID = 0
+_DEFAULT_LABEL_SMOOTHING = 0.1
+_DEFAULT_WARMUP_STEPS = 4_000
+_DEFAULT_GENERATION_METRICS_FLAG = True
+
+
 class TranslationExperiment(ClusterExperiment):
-    VALIDATOR = _TranslationConfigValidator
+    VALIDATOR = TranslationExperimentValidator
 
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__(cfg)
         self.cfg = cfg
-        resolved_config = self.VALIDATOR.resolve(cfg)
-        self.learning_rate = resolved_config.learning_rate
-        self.vocab_size = resolved_config.vocab_size
-        self.model_dim = resolved_config.model_dim
-        self.pad_token_id = resolved_config.pad_token_id
-        self.label_smoothing = resolved_config.label_smoothing
-        self.warmup_steps = resolved_config.warmup_steps
-        self.generation_metrics_flag = resolved_config.generation_metrics_flag
+        self.VALIDATOR.validate_config(cfg, "Translation")
+        experiment_config = cfg.experiment_config
+        learning_rate = float(cast(float, cfg.learning_rate))
+        vocab_size = cast(int, cfg.output_dim)
+        model_dim = cfg.hidden_dim
+        self.VALIDATOR.validate_positive_integer(model_dim, "hidden_dim")
+        pad_token_id = getattr(experiment_config, "pad_token_id", _DEFAULT_PAD_TOKEN_ID)
+        self.VALIDATOR.validate_integer(pad_token_id, "pad_token_id")
+        label_smoothing = getattr(
+            experiment_config, "label_smoothing", _DEFAULT_LABEL_SMOOTHING
+        )
+        self.VALIDATOR.validate_label_smoothing(label_smoothing)
+        label_smoothing = float(label_smoothing)
+        warmup_steps = getattr(experiment_config, "warmup_steps", _DEFAULT_WARMUP_STEPS)
+        self.VALIDATOR.validate_positive_integer(warmup_steps, "warmup_steps")
+        generation_metrics_flag = getattr(
+            experiment_config,
+            "generation_metrics_flag",
+            _DEFAULT_GENERATION_METRICS_FLAG,
+        )
+        self.VALIDATOR.validate_generation_metrics_flag(generation_metrics_flag)
+        self.learning_rate = learning_rate
+        self.vocab_size = vocab_size
+        self.model_dim = cast(int, model_dim)
+        self.pad_token_id = cast(int, pad_token_id)
+        self.label_smoothing = label_smoothing
+        self.warmup_steps = cast(int, warmup_steps)
+        self.generation_metrics_flag = cast(bool, generation_metrics_flag)
         self.loss_fn = nn.CrossEntropyLoss(
             ignore_index=self.pad_token_id,
             label_smoothing=self.label_smoothing,
@@ -90,7 +116,7 @@ class TranslationExperiment(ClusterExperiment):
         target_ids = target_ids.to(self.device)
         target_input_ids = target_ids[:, :-1]
         labels = target_ids[:, 1:]
-        logits, auxiliary_loss = self._validate_model_output(
+        logits, auxiliary_loss = self._resolve_model_output(
             self.forward_for_input_tokens(source_ids, target_input_ids),
             labels,
         )
@@ -113,57 +139,19 @@ class TranslationExperiment(ClusterExperiment):
         return self(source_ids, target_input_ids)
 
     def _unpack_batch(self, batch: TranslationBatch) -> TranslationBatch:
-        if len(batch) != 2:
-            raise ValueError(
-                "TranslationExperiment batches must contain (source_ids, target_ids)."
-            )
+        self.VALIDATOR.validate_batch_fields(batch)
         source_ids, target_ids = batch
-        if (
-            not isinstance(source_ids, Tensor)
-            or not isinstance(target_ids, Tensor)
-            or source_ids.ndim != 2
-            or target_ids.ndim != 2
-        ):
-            raise ValueError(
-                "Translation source and target IDs must be rank-2 tensors."
-            )
-        if target_ids.size(1) < 2:
-            raise ValueError(
-                "Translation target sequences must contain at least 2 IDs."
-            )
-        if source_ids.size(0) != target_ids.size(0):
-            raise ValueError(
-                "Translation source and target IDs must share the batch dimension."
-            )
+        self.VALIDATOR.validate_batch_dimensions(source_ids, target_ids)
         return source_ids, target_ids
 
-    def _validate_model_output(
+    def _resolve_model_output(
         self,
         output: object,
         labels: Tensor,
     ) -> tuple[Tensor, Tensor]:
-        if not isinstance(output, tuple) or len(output) != 2:
-            raise ValueError(
-                "Translation outputs must be a two-item tuple containing "
-                "(logits, auxiliary_loss)."
-            )
-        logits, auxiliary_loss = output
-        if not isinstance(logits, Tensor) or logits.ndim != 3:
-            raise ValueError(
-                "Translation logits must be a rank-3 tensor with shape "
-                "[batch, target sequence, vocabulary]."
-            )
-        if logits.shape[:2] != labels.shape:
-            raise ValueError(
-                "Translation logits and labels must share batch and target "
-                "sequence dimensions."
-            )
-        if logits.size(-1) != self.vocab_size:
-            raise ValueError(
-                "Translation logits vocabulary dimension must equal "
-                f"config.output_dim ({self.vocab_size}), received "
-                f"{logits.size(-1)}."
-            )
+        self.VALIDATOR.validate_output_pair(output)
+        logits, auxiliary_loss = cast(tuple[Tensor, object], output)
+        self.VALIDATOR.validate_logits(logits, labels, self.vocab_size)
         resolved_auxiliary_loss = self._auxiliary_loss.resolve(
             auxiliary_loss,
             reference=logits,

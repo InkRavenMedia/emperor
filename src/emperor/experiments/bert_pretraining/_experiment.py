@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 import torch.nn as nn
@@ -12,35 +12,44 @@ from emperor.embedding.hierarchical.decoder import (
 )
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
 from emperor.experiments._cluster import ClusterExperiment
-from emperor.experiments._config_validation import _ExperimentConfigValidator
 from emperor.layers import LayerState
 
 from ._embedding import BertTextTokenEmbedding
 from ._metrics import BertPretrainingMetricsLogger
 from ._records import BertPretrainingBatch, BertPretrainingStepOutput
+from ._validation import BertPretrainingExperimentValidator
 
 if TYPE_CHECKING:
-    from emperor.config import ModelConfig
+    from emperor.config import ConfigBase, ModelConfig
     from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
     from emperor.embedding.contextual import ByteContextualEmbeddingConfig
     from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 
+    class _TextEmbeddingOptions(Protocol):
+        hierarchical_embedding_config: HierarchicalByteEmbeddingConfig | None
+        contextual_embedding_config: ByteContextualEmbeddingConfig | None
 
-_INTEGER_DTYPES = {
-    torch.int32,
-    torch.int64,
-}
+    class _MaskedHeadOptions(Protocol):
+        decoder_weight_tying_flag: bool
+
+    class _BoundaryOptions(Protocol):
+        embedding_options: _TextEmbeddingOptions
+        mlm_head_options: _MaskedHeadOptions
+
+    class _ExperimentOptions(Protocol):
+        boundary_config: _BoundaryOptions
+        positional_embedding_config: ConfigBase
 
 
 class BertPretrainingExperiment(ClusterExperiment):
-    VALIDATOR = _ExperimentConfigValidator
+    VALIDATOR = BertPretrainingExperimentValidator
 
     def __init__(self, cfg: "ModelConfig"):
         super().__init__(cfg)
         self.cfg = cfg
-        resolved_config = self.VALIDATOR.resolve(cfg, "BERT-pretraining")
-        self.learning_rate = resolved_config.learning_rate
-        self.vocab_size = resolved_config.output_dim
+        self.VALIDATOR.validate_config(cfg, "BERT-pretraining")
+        self.learning_rate = cast(float, cfg.learning_rate)
+        self.vocab_size = cast(int, cfg.output_dim)
         self.mlm_loss_fn = nn.CrossEntropyLoss(ignore_index=-100, reduction="sum")
         self.nsp_loss_fn = nn.CrossEntropyLoss()
         self.metrics = BertPretrainingMetricsLogger()
@@ -50,11 +59,12 @@ class BertPretrainingExperiment(ClusterExperiment):
         embedding_config = self.__resolve_text_embedding_config()
         if embedding_config is None:
             return nn.Embedding(self.cfg.input_dim, self.cfg.hidden_dim)
-        boundary_config = self.cfg.experiment_config.boundary_config
-        if boundary_config.mlm_head_options.decoder_weight_tying_flag:
-            raise ValueError(
-                "BERT text-based embedding requires MLM decoder weight tying to be disabled."
-            )
+        boundary_config = cast(
+            "_ExperimentOptions", self.cfg.experiment_config
+        ).boundary_config
+        self.VALIDATOR.validate_untied_text_decoder(
+            boundary_config.mlm_head_options.decoder_weight_tying_flag
+        )
         return BertTextTokenEmbedding(
             embedding_config, self.cfg.input_dim, self.cfg.hidden_dim
         )
@@ -62,13 +72,14 @@ class BertPretrainingExperiment(ClusterExperiment):
     def __resolve_text_embedding_config(
         self,
     ) -> "HierarchicalByteEmbeddingConfig | ByteContextualEmbeddingConfig | None":
-        embedding_options = self.cfg.experiment_config.boundary_config.embedding_options
+        embedding_options = cast(
+            "_ExperimentOptions", self.cfg.experiment_config
+        ).boundary_config.embedding_options
         hierarchical_config = embedding_options.hierarchical_embedding_config
         contextual_config = embedding_options.contextual_embedding_config
-        if hierarchical_config is not None and contextual_config is not None:
-            raise ValueError(
-                "BERT hierarchical and contextual embeddings are mutually exclusive."
-            )
+        self.VALIDATOR.validate_embedding_selection(
+            hierarchical_config, contextual_config
+        )
         if contextual_config is not None:
             return contextual_config
         return hierarchical_config
@@ -76,7 +87,9 @@ class BertPretrainingExperiment(ClusterExperiment):
     def _build_positional_embedding(self) -> nn.Module:
         if self.__uses_contextual_embeddings():
             return nn.Identity()
-        return self.cfg.experiment_config.positional_embedding_config.build()
+        return cast(
+            "_ExperimentOptions", self.cfg.experiment_config
+        ).positional_embedding_config.build()
 
     def __uses_contextual_embeddings(self) -> bool:
         token_embedding = getattr(self, "token_embedding", None)
@@ -95,11 +108,8 @@ class BertPretrainingExperiment(ClusterExperiment):
 
     def set_token_vocabulary(self, token_texts: Sequence[str]) -> None:
         token_embedding = getattr(self, "token_embedding", None)
-        if not isinstance(token_embedding, BertTextTokenEmbedding):
-            raise ValueError(
-                "Token vocabulary binding requires text-based BERT embeddings."
-            )
-        token_embedding.token_vocabulary.bind(token_texts)
+        self.VALIDATOR.validate_vocabulary_binding(token_embedding)
+        cast(BertTextTokenEmbedding, token_embedding).token_vocabulary.bind(token_texts)
 
     def setup(self, stage: str) -> None:
         token_embedding = getattr(self, "token_embedding", None)
@@ -151,13 +161,17 @@ class BertPretrainingExperiment(ClusterExperiment):
         self,
         batch: BertPretrainingBatch,
     ) -> BertPretrainingStepOutput:
+        self.VALIDATOR.validate_batch_length(len(batch))
         (
             input_ids,
             mlm_labels,
             attention_mask,
             token_type_ids,
             next_sentence_labels,
-        ) = self._unpack_batch(batch)
+        ) = batch
+        self.VALIDATOR.validate_batch_tensors(
+            input_ids, mlm_labels, attention_mask, token_type_ids, next_sentence_labels
+        )
         input_ids = input_ids.to(self.device)
         mlm_labels = mlm_labels.to(self.device)
         attention_mask = attention_mask.to(self.device)
@@ -165,7 +179,7 @@ class BertPretrainingExperiment(ClusterExperiment):
         next_sentence_labels = next_sentence_labels.to(self.device)
 
         mlm_logits, nsp_logits, auxiliary_loss, resolved_auxiliary_loss = (
-            self._validate_model_output(
+            self._resolve_model_output(
                 self.forward_for_input_tokens(
                     input_ids,
                     attention_mask=attention_mask,
@@ -202,42 +216,6 @@ class BertPretrainingExperiment(ClusterExperiment):
             input_ids, attention_mask=attention_mask, token_type_ids=token_type_ids
         )
 
-    def _unpack_batch(self, batch: BertPretrainingBatch) -> BertPretrainingBatch:
-        if len(batch) != 5:
-            raise ValueError(
-                "BertPretrainingExperiment batches must contain "
-                "(input_ids, mlm_labels, attention_mask, token_type_ids, "
-                "next_sentence_labels)."
-            )
-        input_ids, mlm_labels, attention_mask, token_type_ids, next_sentence_labels = (
-            batch
-        )
-        token_tensors = (input_ids, mlm_labels, attention_mask, token_type_ids)
-        if any(
-            not isinstance(value, Tensor) or value.ndim != 2 for value in token_tensors
-        ):
-            raise ValueError(
-                "BERT-pretraining input IDs, MLM labels, attention mask, and "
-                "token-type IDs must be rank-2 tensors."
-            )
-        if any(value.shape != input_ids.shape for value in token_tensors[1:]):
-            raise ValueError(
-                "BERT-pretraining token inputs and MLM labels must have equal shapes."
-            )
-        if (
-            not isinstance(next_sentence_labels, Tensor)
-            or next_sentence_labels.ndim != 1
-        ):
-            raise ValueError(
-                "BERT-pretraining next-sentence labels must be a rank-1 tensor."
-            )
-        if next_sentence_labels.size(0) != input_ids.size(0):
-            raise ValueError(
-                "BERT-pretraining next-sentence labels must share the input batch "
-                "dimension."
-            )
-        return batch
-
     def _prepare_model_inputs(
         self,
         input_ids: Tensor,
@@ -246,49 +224,16 @@ class BertPretrainingExperiment(ClusterExperiment):
         *,
         token_type_vocab_size: int,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if not isinstance(input_ids, Tensor) or input_ids.ndim != 2:
-            raise ValueError("input_ids must be a rank-2 tensor.")
-        expected_shape = tuple(input_ids.shape)
-        if any(dimension < 1 for dimension in expected_shape):
-            raise ValueError("input_ids must have non-empty batch and sequence axes.")
-        if input_ids.dtype not in _INTEGER_DTYPES:
-            raise ValueError("input_ids must use torch.int32 or torch.int64.")
-        if torch.any(input_ids < 0) or torch.any(input_ids >= self.cfg.input_dim):
-            raise ValueError(
-                "input_ids values must be in [0, config.input_dim), received "
-                f"config.input_dim={self.cfg.input_dim}."
-            )
+        self.VALIDATOR.validate_input_ids(input_ids, self.cfg)
 
+        expected_shape = tuple(input_ids.shape)
         if attention_mask is not None:
-            if not isinstance(attention_mask, Tensor):
-                raise ValueError("attention_mask must be a tensor when provided.")
-            if tuple(attention_mask.shape) != expected_shape:
-                raise ValueError(
-                    f"attention_mask must have shape {expected_shape}, received "
-                    f"{tuple(attention_mask.shape)}."
-                )
-            if attention_mask.is_complex():
-                raise ValueError("attention_mask must contain boolean or 0/1 values.")
-            if not torch.all((attention_mask == 0) | (attention_mask == 1)):
-                raise ValueError("attention_mask must contain only 0/1 values.")
+            self.VALIDATOR.validate_attention_mask(attention_mask, expected_shape)
 
         if token_type_ids is not None:
-            if not isinstance(token_type_ids, Tensor):
-                raise ValueError("token_type_ids must be a tensor when provided.")
-            if tuple(token_type_ids.shape) != expected_shape:
-                raise ValueError(
-                    f"token_type_ids must have shape {expected_shape}, received "
-                    f"{tuple(token_type_ids.shape)}."
-                )
-            if token_type_ids.dtype not in _INTEGER_DTYPES:
-                raise ValueError("token_type_ids must use torch.int32 or torch.int64.")
-            if torch.any(token_type_ids < 0) or torch.any(
-                token_type_ids >= token_type_vocab_size
-            ):
-                raise ValueError(
-                    "token_type_ids values must be in [0, token_type_vocab_size), "
-                    f"received token_type_vocab_size={token_type_vocab_size}."
-                )
+            self.VALIDATOR.validate_token_type_ids(
+                token_type_ids, expected_shape, token_type_vocab_size
+            )
 
         input_ids = input_ids.to(self.device)
         attention_mask = (
@@ -303,47 +248,20 @@ class BertPretrainingExperiment(ClusterExperiment):
         )
         return input_ids, attention_mask, token_type_ids
 
-    def _validate_model_output(
+    def _resolve_model_output(
         self,
         output: object,
         mlm_labels: Tensor,
         next_sentence_labels: Tensor,
     ) -> tuple[Tensor, Tensor, Tensor | None, Tensor | None]:
-        if not isinstance(output, tuple) or len(output) != 3:
-            raise ValueError(
-                "BERT-pretraining outputs must be a three-item tuple containing "
-                "(mlm_logits, nsp_logits, auxiliary_loss)."
-            )
-        mlm_logits, nsp_logits, auxiliary_loss = output
-        if not isinstance(mlm_logits, Tensor) or mlm_logits.ndim != 3:
-            raise ValueError(
-                "BERT-pretraining MLM logits must be a rank-3 tensor with shape "
-                "[batch, sequence, vocabulary]."
-            )
-        if mlm_logits.shape[:2] != mlm_labels.shape:
-            raise ValueError(
-                "BERT-pretraining MLM logits and labels must share batch and "
-                "sequence dimensions."
-            )
-        if mlm_logits.size(-1) != self.vocab_size:
-            raise ValueError(
-                "BERT-pretraining MLM logits vocabulary dimension must equal "
-                f"config.output_dim ({self.vocab_size}), received "
-                f"{mlm_logits.size(-1)}."
-            )
-        if not isinstance(nsp_logits, Tensor) or nsp_logits.ndim != 2:
-            raise ValueError(
-                "BERT-pretraining NSP logits must be a rank-2 tensor with shape "
-                "[batch, 2]."
-            )
-        if nsp_logits.size(0) != next_sentence_labels.size(0):
-            raise ValueError(
-                "BERT-pretraining NSP logits and labels must share the batch dimension."
-            )
-        if nsp_logits.size(1) != 2:
-            raise ValueError(
-                "BERT-pretraining NSP logits must contain exactly 2 classes."
-            )
+        self.VALIDATOR.validate_output_fields(output)
+        mlm_logits, nsp_logits, auxiliary_loss = cast(
+            tuple[Tensor, Tensor, Tensor | None], output
+        )
+        self.VALIDATOR.validate_masked_token_logits(
+            mlm_logits, mlm_labels, self.vocab_size
+        )
+        self.VALIDATOR.validate_next_sentence_logits(nsp_logits, next_sentence_labels)
         resolved_auxiliary_loss = None
         if auxiliary_loss is not None:
             resolved_auxiliary_loss = self._auxiliary_loss.resolve(
