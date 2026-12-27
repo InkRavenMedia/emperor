@@ -532,3 +532,60 @@ def test_memory_validity_and_chunk_indices_follow_the_input_device():
     assert valid.all() and weights.shape == (1, 1, 5, 8)
     assert weights[..., [5, 7]].gt(0).all()
     assert not weights[..., 6].any()
+
+
+def test_memory_checks_conditional_generator_even_when_all_rows_are_skipped():
+    """A single local rank is sufficient to activate distributed row checks."""
+    from datetime import timedelta
+
+    from torch import distributed
+
+    from emperor._validation import DistributedForward
+
+    if not distributed.is_available() or not distributed.is_gloo_available():
+        pytest.skip("This PyTorch build does not provide Gloo.")
+    if distributed.is_initialized():
+        pytest.skip("The caller already owns a distributed process group.")
+
+    class CompleteBatchValidator(LinearLayer.VALIDATOR):
+        @staticmethod
+        def validate_conditional_forward(module):
+            if module.training:
+                raise ValueError("Generator requires every row in distributed mode.")
+
+    class CompleteBatchLinear(LinearLayer):
+        VALIDATOR = CompleteBatchValidator
+
+    class CompleteBatchConfig(LinearLayerConfig):
+        def _registry_owner(self):
+            return CompleteBatchLinear
+
+    memory = AttentionSourceMemoryConfig(
+        embedding_dim=4,
+        grouping_config=SumGroupingConfig(chunk_size=2),
+        model_config=CompleteBatchConfig(bias_flag=False),
+    ).build()
+    DistributedForward.register(memory.model)
+    source = torch.ones(3, 1, 4)
+    no_valid_rows = torch.zeros(3, 1, dtype=torch.bool)
+    try:
+        distributed.init_process_group(
+            backend="gloo",
+            store=distributed.HashStore(),
+            rank=0,
+            world_size=1,
+            timeout=timedelta(seconds=10),
+        )
+    except RuntimeError as error:
+        if "Operation not permitted" in str(error) or "Cannot resolve 127.0.0.1" in str(
+            error
+        ):
+            pytest.skip(f"Local Gloo sockets are unavailable. {error}")
+        raise
+    try:
+        with pytest.raises(ValueError, match="requires every row"):
+            memory(source, skip_mask=no_valid_rows)
+        rows, valid, loss = memory.eval()(source, skip_mask=no_valid_rows)
+        assert not valid.any() and not rows.any() and loss is None
+    finally:
+        distributed.destroy_process_group()

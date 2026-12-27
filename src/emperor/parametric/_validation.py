@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from torch import Tensor
@@ -250,6 +251,13 @@ class ParametricLayerValidator(ParametricDimensionValidator):
                 "ParametricLayer does not support adaptive parameter grouping: "
                 "its primary parameters are already generated per input row."
             )
+        augmentation_validator.validate_generator_templates(
+            replace(
+                model.adaptive_augmentation_config,
+                input_dim=model.input_dim,
+                output_dim=model.output_dim,
+            )
+        )
         if model.bias_mixture_config is None:
             return
         if model.adaptive_augmentation_config.bias_config is not None:

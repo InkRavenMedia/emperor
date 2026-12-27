@@ -104,15 +104,19 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
 
     @staticmethod
     def __rotary_phases(query: Tensor, rotary_base: float) -> tuple[Tensor, Tensor]:
-        # Reduced-precision inputs are already promoted for score accumulation.
+        # A small base can produce large angles, and a large base can round
+        # to infinity before exponentiation. Keep the usual grid in score dtype.
+        phase_dtype = query.dtype
+        if rotary_base < 1 or rotary_base > torch.finfo(torch.float32).max:
+            phase_dtype = torch.float64
         head_dim = query.size(-1)
         pair_indices = torch.arange(
-            0, head_dim, 2, device=query.device, dtype=query.dtype
+            0, head_dim, 2, device=query.device, dtype=phase_dtype
         )
         inverse_frequencies = rotary_base ** (-pair_indices / head_dim)
-        positions = torch.arange(query.size(-2), device=query.device, dtype=query.dtype)
+        positions = torch.arange(query.size(-2), device=query.device, dtype=phase_dtype)
         angles = positions[:, None] * inverse_frequencies
-        return angles.cos(), angles.sin()
+        return angles.cos().to(query.dtype), angles.sin().to(query.dtype)
 
     @staticmethod
     def __rotate_positions(features: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:

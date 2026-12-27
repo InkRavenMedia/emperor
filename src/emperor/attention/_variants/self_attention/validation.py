@@ -1,4 +1,5 @@
 import math
+import sys
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -152,12 +153,17 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         if (
             isinstance(base, bool)
             or not isinstance(base, (int, float))
-            or not math.isfinite(base)
-            or base <= 0
+            or not 0 < base <= sys.float_info.max
         ):
             raise ValueError("rotary_base must be finite and positive")
         if head_dim % 2:
             raise ValueError("RoPE requires an even attention head dimension")
+        if base < 1 and head_dim > 2:
+            # The last pair has the highest frequency when the base is below one.
+            last_position = max(1, (config.target_sequence_length or 1) - 1)
+            log_frequency = -math.log(base) * ((head_dim - 2) / head_dim)
+            if log_frequency + math.log(last_position) >= math.log(sys.float_info.max):
+                raise ValueError("rotary_base exceeds the supported angle range.")
         if config.relative_positional_embedding_config is not None:
             raise ValueError("RoPE cannot be combined with relative positional logits")
         if config.zero_attention_flag or config.add_key_value_bias_flag:

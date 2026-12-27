@@ -117,6 +117,72 @@ def test_compact_shared_heads_match_repeated_oracle_including_all_vjps(
     )
 
 
+def test_grouped_heads_ignore_length_collisions_and_honor_weight_overrides():
+    # T equals the number of source heads, S equals the number of query
+    # heads. Neither coincidence turns the compact KV layout into MHA.
+    cfg = configured(groups=2, return_attention_weights_flag=False)
+    layer = cfg.build(
+        attention.SelfAttentionConfig(
+            return_attention_weights_flag=True, average_attention_weights_flag=True
+        )
+    ).double()
+    assert layer.return_attention_weights_flag is True
+    assert layer.average_attention_weights_flag is True
+    assert layer.processor.cfg is layer.reshaper.cfg is layer.cfg
+    assert cfg.return_attention_weights_flag is False
+    assert isinstance(layer.reshaper.head_dim, int)
+    assert layer.reshaper.head_dim == 4
+    query = torch.randn(1, 2, 24, dtype=torch.double)
+    source = torch.randn(1, 6, 24, dtype=torch.double)
+    padding = torch.tensor([[False, True, False, False, True, False]])
+    pair = query.new_zeros(6, 2, 6)
+    expected, weights = repeated(
+        layer, "SEPARATE", 2, query, source, padding, pair, False
+    )
+    result, average, _ = layer(query, source, source, padding)
+    torch.testing.assert_close(result, expected)
+    torch.testing.assert_close(average, weights.mean(1))
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float16, torch.bfloat16])
+def test_cosine_default_temperature_and_ceiling_in_score_precision(dtype):
+    layer = configured(
+        groups=6,
+        score_mode=attention.AttentionScoreOptions.COSINE,
+        query_key_projection_dim=24,
+        value_projection_dim=24,
+        target_dtype=dtype,
+    ).build()
+    for role in ("query", "key", "value", "output"):
+        torch.nn.init.eye_(_weight(getattr(layer.projector, role + "_model")))
+    scale = layer.processor.logit_scale
+    initial = torch.tensor(math.log(10.0), dtype=dtype)
+    torch.testing.assert_close(scale, initial.expand_as(scale), rtol=0, atol=0)
+    with torch.no_grad():
+        scale[1].fill_(20.0)
+    query = torch.tensor([[1.0, 0.0, 0.0, 0.0]], dtype=dtype).repeat(1, 6)
+    keys = torch.tensor(
+        [[1.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], dtype=dtype
+    ).repeat(1, 6)
+    _, weights, _ = layer(query, keys, keys)
+    # The second source has zero cosine. Promote the stored log temperature
+    # before exponentiation, then round only the final probability.
+    temperatures = torch.tensor([math.exp(initial.item()), 100.0], dtype=torch.double)
+    expected = (-temperatures / math.sqrt(2)).sigmoid().to(dtype)
+    torch.testing.assert_close(weights[:2, 0, 1], expected, atol=0, rtol=1e-12)
+
+
+def test_cosine_scale_accepts_smallest_normal_in_target_dtype():
+    cfg = configured(
+        score_mode=attention.AttentionScoreOptions.COSINE,
+        target_dtype=torch.float16,
+        cosine_scale=torch.finfo(torch.float16).tiny,
+    )
+    scale = cfg.build().processor.logit_scale
+    expected = torch.full_like(scale, math.log(cfg.cosine_scale))
+    torch.testing.assert_close(scale, expected, rtol=0, atol=0)
+
+
 def test_cosine_scale_applied_once_bias_after_score_and_zero_vector_safe():
     cfg = configured(
         groups=6,
@@ -226,10 +292,15 @@ def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores(
         def __init__(self):
             super().__init__()
             self.grids = []
+            self.empty_joins = []
 
         def __torch_dispatch__(self, func, types, args=(), kwargs=None):
             if func in (torch.ops.aten.cos.default, torch.ops.aten.sin.default):
                 self.grids.append((func, args[0].shape, args[0].dtype))
+            if func is torch.ops.aten.cat.default and any(
+                not part.numel() for part in args[0]
+            ):
+                self.empty_joins.append([part.shape for part in args[0]])
             return func(*args, **(kwargs or {}))
 
     torch.manual_seed(48)
@@ -268,6 +339,131 @@ def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores(
         (torch.ops.aten.cos.default, (5, 3), tokens.dtype),
         (torch.ops.aten.sin.default, (5, 3), tokens.dtype),
     ]
+    # No memory was requested. Joining an empty tail would copy Q or K.
+    assert not trace.empty_joins
+
+
+@pytest.mark.parametrize("base", [1e-50, 1e100])
+def test_extreme_rotary_base_preserves_finite_phase_and_gradient(base):
+    layer = configured(
+        groups=1,
+        num_heads=1,
+        embedding_dim=64,
+        query_key_projection_dim=64,
+        value_projection_dim=64,
+        rotary_base=base,
+    ).build()
+    for role in ("query", "key", "value", "output"):
+        torch.nn.init.eye_(_weight(getattr(layer.projector, role + "_model")))
+
+    # Isolate the second pair. Its angle is representable in float32 even
+    # when the base itself would round to zero or infinity in that dtype.
+    tokens = torch.zeros(1, 3, 64)
+    tokens[0, :, 2:4] = torch.tensor([[2.0, 1.0], [-1.0, 2.0], [0.25, -2.0]])
+    tokens.requires_grad_()
+    output, weights, _ = layer(tokens, tokens, tokens)
+    pair = torch.view_as_complex(tokens[0, :, 2:4].double())
+    angles = torch.arange(3, dtype=torch.double) * base ** (-1 / 32)
+    rotated = pair * torch.exp(1j * angles)
+    scores = (rotated[:, None] * rotated.conj()).real / 8
+    reference = scores.softmax(-1)
+    expected_output = reference @ tokens[0].double()
+    actual = output[0], weights[0, 0]
+    expected = expected_output.float(), reference.float()
+    torch.testing.assert_close(actual, expected, rtol=3e-6, atol=2e-7)
+    cotangent = tuple(torch.linspace(-1, 2, t.numel()).view_as(t) for t in expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, tokens, cotangent),
+        torch.autograd.grad(expected, tokens, cotangent),
+        rtol=4e-6,
+        atol=5e-7,
+    )
+
+
+def test_unrepresentable_rotary_frequency_rejected_before_projection_init():
+    # The last pair needs (2**-1074)**(-31/32), beyond float64 range.
+    cfg = configured(rotary_base=5e-324, query_key_projection_dim=6 * 64)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="rotary_base"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_rotary_head_width_validation_preserves_integer_parity():
+    # Validate metadata only. Floating-point division rounds this odd width
+    # down to an even integer and would allow an incomplete coordinate pair.
+    cfg = configured(rotary_base=2.0, query_key_projection_dim=6 * (2**53 + 1))
+    with pytest.raises(ValueError, match="even attention head dimension"):
+        cfg.registry_owner().VALIDATOR.validate_config(cfg)
+
+
+def test_rotary_range_accounts_for_the_last_position():
+    # The largest frequency is exactly 2**1023. Position one is safe,
+    # while doubling that frequency for position two overflows float64.
+    cfg = configured(
+        rotary_base=2.0**-1056,
+        query_key_projection_dim=6 * 64,
+        target_sequence_length=2,
+    )
+    layer = cfg.build()
+    tokens = torch.randn(1, 2, 24, requires_grad=True)
+    output, weights, _ = layer(tokens, tokens, tokens)
+    assert output.isfinite().all() and weights.isfinite().all()
+    (gradient,) = torch.autograd.grad(output.square().sum(), tokens)
+    assert gradient.isfinite().all()
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="rotary_base"):
+        replace(cfg, target_sequence_length=3).build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_rotary_pairs_match_unrotated_memory_when_heads_and_lengths_coincide():
+    from emperor.augmentations.adaptive_parameters import SumGroupingConfig
+    from emperor.linears import LinearLayerConfig
+
+    memory = attention.AttentionSourceMemoryConfig(
+        grouping_config=SumGroupingConfig(chunk_size=2),
+        model_config=LinearLayerConfig(bias_flag=False),
+    )
+    layer = (
+        configured(
+            groups=None,
+            num_heads=2,
+            embedding_dim=8,
+            query_key_projection_dim=8,
+            value_projection_dim=8,
+            rotary_base=1.0,
+            source_memory_flag=True,
+            source_memory_config=memory,
+        )
+        .build()
+        .double()
+    )
+    tokens = torch.randn(2, 4, 8, dtype=torch.double, requires_grad=True)
+    projector = layer.projector
+    q_weight = _weight(projector.query_model)
+    k_weight = _weight(projector.key_model)
+    m_weight = _weight(projector.source_memory)
+    # With base one, adjacent complex pairs share one phase. Permuting
+    # the pairs can preserve token-only scores but changes memory scores.
+    phase = torch.exp(1j * torch.arange(4, dtype=torch.double))[None, :, None, None]
+    query = torch.view_as_complex((tokens @ q_weight).view(2, 4, 2, 2, 2)) * phase
+    key = torch.view_as_complex((tokens @ k_weight).view(2, 4, 2, 2, 2)) * phase
+    chunks = tokens.view(2, 2, 2, 8).sum(2) @ m_weight
+    unrotated = torch.view_as_complex(chunks.view(2, 2, 2, 2, 2))
+    keys = torch.cat((key, unrotated), dim=1)
+    scores = torch.einsum("bthc,bshc->bhts", query, keys.conj()).real / 2
+    expected = scores.softmax(-1)
+    _, weights, _ = layer(tokens, tokens, tokens)
+    torch.testing.assert_close(weights, expected, rtol=1e-12, atol=1e-13)
+    cotangent = torch.randn_like(weights)
+    roots = tokens, q_weight, k_weight, m_weight
+    torch.testing.assert_close(
+        torch.autograd.grad(weights, roots, cotangent),
+        torch.autograd.grad(expected, roots, cotangent),
+        rtol=1e-11,
+        atol=1e-12,
+    )
 
 
 def test_compact_heads_full_causal_rope_with_sparse_window_reject_static_kv():
