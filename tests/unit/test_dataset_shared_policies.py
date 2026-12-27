@@ -7,6 +7,7 @@ from torch.utils.data import TensorDataset
 from emperor.datasets._base import DataModule
 from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.image.classification import Mnist
+from emperor.datasets.text._masking_randomness import MaskingRandomness
 
 
 def test_grayscale_visualization_keeps_batch_and_both_spatial_axes():
@@ -98,3 +99,24 @@ def test_reject_invalid_geometry_before_reading_sources():
             adapter(**kwargs)
     with pytest.raises(RuntimeError, match="setup"):
         Flickr8k()._text_labels([1])
+
+
+def test_masking_stream_rejection_is_atomic_and_uses_the_subclass_validator():
+    class StrictSeed(MaskingRandomness.VALIDATOR):
+        @staticmethod
+        def validate_stream_seed(name, kind, actual_seed, expected_seed):
+            if (name, kind) == ("test", "masking"):
+                raise RuntimeError("rejected last stream")
+
+    class StrictMasking(MaskingRandomness):
+        VALIDATOR = StrictSeed
+
+    target = StrictMasking(73)
+    before = target.state_dict()
+    incoming = MaskingRandomness(84).state_dict()
+    with pytest.raises(RuntimeError, match="rejected last stream"):
+        target.load_state_dict(incoming)
+    torch.testing.assert_close(target.state_dict(), before, rtol=0, atol=0)
+    torch.testing.assert_close(
+        incoming, MaskingRandomness(84).state_dict(), rtol=0, atol=0
+    )

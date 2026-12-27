@@ -1,6 +1,8 @@
-from typing import Self
+from typing import Self, cast
 
 import torch
+
+from emperor.datasets.text._masking_validation import MaskingRandomnessValidator
 
 
 class SplitRandomness:
@@ -11,6 +13,8 @@ class SplitRandomness:
 
 
 class MaskingRandomness:
+    VALIDATOR = MaskingRandomnessValidator
+
     def __init__(self, seed: int | None) -> None:
         if seed is None:
             seed = int(torch.empty((), dtype=torch.int64).random_())
@@ -29,18 +33,17 @@ class MaskingRandomness:
     @classmethod
     def from_state_dict(cls, state: dict[str, object]) -> Self:
         seed = state["seed"]
-        if type(seed) is not int:
-            raise ValueError("Masking checkpoint requires an integer seed.")
-        restored = cls(seed)
+        cls.VALIDATOR.validate_checkpoint_seed(seed)
+        restored = cls(cast(int, seed))
         for name, split in restored._splits():
             for kind, stream in (("loader", split.loader), ("masking", split.masking)):
                 value = state[f"{name}_{kind}"]
-                if not isinstance(value, torch.Tensor):
-                    raise ValueError(f"Expected a tensor for {name} {kind} state.")
+                cls.VALIDATOR.validate_stream_state(name, kind, value)
                 expected_seed = stream.initial_seed()
-                stream.set_state(value.cpu())
-                if stream.initial_seed() != expected_seed:
-                    raise ValueError(f"{name} {kind} state has a mismatched seed.")
+                stream.set_state(cast(torch.Tensor, value).cpu())
+                cls.VALIDATOR.validate_stream_seed(
+                    name, kind, stream.initial_seed(), expected_seed
+                )
         return restored
 
     def load_state_dict(self, state: dict[str, object]) -> None:

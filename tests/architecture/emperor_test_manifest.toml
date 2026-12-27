@@ -1164,6 +1164,7 @@ modules = [
   "src/emperor/datasets/text/_corpus.py",
   "src/emperor/datasets/text/_masked_token_policy.py",
   "src/emperor/datasets/text/_masking_randomness.py",
+  "src/emperor/datasets/text/_masking_validation.py",
   "src/emperor/datasets/text/_paired.py",
   "src/emperor/datasets/text/_raw_wikitext.py",
   "src/emperor/datasets/text/_rows.py",
