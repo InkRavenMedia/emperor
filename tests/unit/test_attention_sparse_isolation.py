@@ -6,12 +6,15 @@ import pytest
 import torch
 
 from emperor.attention import SparseTopKAttentionConfig
+from emperor.attention._runtime import MultiHeadAttentionInputs
+from emperor.attention._variants.mixture.validation import SparseTopKAttentionValidator
 from emperor.sampler import BranchRouterConfig, CentroidRouterConfig, SignBalanceConfig
 from tests.support.attention import (
     build_attention_config,
     make_mixture_of_experts_model_config,
     make_projection_model_config,
 )
+from tests.unit.test_attention_adaptive_grouping import grouped_projection_model_config
 from tests.unit.test_halting import soft_config as soft_halting_config
 
 
@@ -70,10 +73,117 @@ def test_root_scorer_requires_independent_nonnegative_routes(signed):
         )
     else:
         use_branch(cfg.experts_config.sampler_config)
-    reason = "nonnegative gates" if signed else "independent token routing"
+    reason = (
+        "Sparse attention requires nonnegative gates."
+        if signed
+        else "Causal attention requires independent token routing."
+    )
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match=reason):
+    with pytest.raises(ValueError) as error:
         cfg.build()
+    assert str(error.value) == reason
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_causal_capacity_reports_why_prefix_routing_is_unsafe():
+    cfg = sparse_config(causal=True)
+    configure_coupling(cfg, "capacity")
+    with pytest.raises(ValueError) as error:
+        cfg.build()
+    assert str(error.value) == (
+        "Causal sparse attention requires capacity_factor=0 because "
+        "global assignment limits can change earlier tokens."
+    )
+
+
+def test_sparse_router_infers_width_without_mutating_the_template():
+    cfg = sparse_config()
+    router = cfg.experts_config.sampler_config.router_config
+    router.input_dim = None
+    cfg.query_key_projection_dim = 6
+    model = cfg.build().eval()
+    x = torch.randn(2, 5, 4)
+    assert model(x, x, x)[0].shape == x.shape
+    assert router.input_dim is None
+
+
+@pytest.mark.parametrize("role", ["query_key_projection_dim", "value_projection_dim"])
+def test_sparse_adaptive_expert_checks_query_and_reduction_widths_before_rng(role):
+    from models._projection_model import default_adaptive_projection
+
+    cfg = sparse_config()
+    cfg.add_key_value_bias_flag = True
+    setattr(cfg, role, 6)
+    stack = cfg.experts_config.expert_model_config
+    stack.hidden_dim = 4
+    stack.layer_config.layer_model_config = default_adaptive_projection(
+        hidden_dim=4, num_layers=2, bias_flag=False
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError) as error:
+        cfg.build()
+    input_dim, output_dim = (4, 6) if role == "query_key_projection_dim" else (6, 4)
+    assert f"input_dim={input_dim}, output_dim={output_dim}" in str(error.value)
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("role", ["key", "value", "expert"])
+def test_sparse_kv_templates_require_complete_unambiguous_ownership(role):
+    cfg = sparse_config(expert_kv=role == "expert")
+    if role == "expert":
+        cfg.projection_model_config = make_projection_model_config()
+        reason = "Expert key/value projections require projection_model_config to be omitted."
+    else:
+        setattr(cfg, f"{role}_model_config", cfg.projection_model_config)
+        cfg.projection_model_config = None
+        reason = "Shared key/value projections require projection_model_config."
+    with pytest.raises(ValueError) as error:
+        cfg.build()
+    assert str(error.value) == reason
+
+
+def test_grouped_router_sees_tokens_before_unreduced_expert_rows():
+    cfg = sparse_config()
+    cfg.experts_config.compute_expert_mixture_flag = False
+    router = cfg.experts_config.sampler_config.router_config
+    router.model_config = grouped_projection_model_config()
+    model = cfg.build().eval()
+    x = torch.randn(2, 4, 4)
+    assert model(x, x, x)[0].shape == x.shape
+
+
+def test_sparse_grouping_error_identifies_the_routed_expert():
+    cfg = sparse_config()
+    cfg.experts_config.expert_model_config = grouped_projection_model_config()
+    with pytest.raises(ValueError) as error:
+        cfg.build()
+    assert str(error.value).endswith(
+        "at SparseTopKAttentionConfig.experts_config.expert_model_config."
+        "layer_config.layer_model_config.adaptive_augmentation_config."
+    )
+
+
+@pytest.mark.parametrize("scorer", [False, True])
+def test_sparse_routing_rejects_sequence_mixing_at_its_configuration_path(scorer):
+    from emperor.compression import CompressionAxisOptions, CompressionConfig
+
+    cfg = sparse_config()
+    experts = cfg.experts_config
+    if scorer:
+        stack = experts.sampler_config.router_config.model_config
+        path = "sampler_config.router_config.model_config"
+    else:
+        stack = experts.expert_model_config
+        path = "expert_model_config"
+    stack.compression_config = CompressionConfig(
+        axis=CompressionAxisOptions.SEQUENCE, max_slots=2
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError) as error:
+        cfg.build()
+    assert str(error.value).startswith(
+        f"experts_config.{path}.compression_config cannot mix sequences"
+    )
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -119,15 +229,15 @@ def test_hard_exclusions_block_global_routing_before_projection(kind, target, so
     triangle = torch.ones(target, source, dtype=torch.bool).triu(1)
     per_head = torch.zeros(4, target, source)
     per_head[1, 0, 1] = -torch.inf
+    remedy = "capacity_factor=0" if kind == "capacity" else "independent token routing"
     calls = []
     with model.projector.sampler.router.register_forward_pre_hook(
         lambda _module, args: calls.append(args[0])
     ):
         for mask in (triangle, per_head):
-            with pytest.raises(
-                ValueError, match="capacity_factor|independent token routing"
-            ):
+            with pytest.raises(ValueError) as error:
                 model.validate_attention_masks(q, kv, None, mask)
+            assert str(error.value) == f"Hard attention exclusions require {remedy}."
             with pytest.raises(
                 ValueError, match="capacity_factor|independent token routing"
             ):
@@ -140,6 +250,38 @@ def test_hard_exclusions_block_global_routing_before_projection(kind, target, so
     ):
         out, _, _ = model(q, kv, kv, attention_mask=mask)
         assert torch.isfinite(out).all()
+
+
+def test_capacity_mask_allows_total_exclusion_only_without_other_sources():
+    blocked = torch.ones(3, 3, dtype=torch.bool)
+    SparseTopKAttentionValidator.validate_masked_capacity(blocked)
+    blocked[1, 1] = False
+    with pytest.raises(ValueError, match="capacity_factor=0"):
+        SparseTopKAttentionValidator.validate_masked_capacity(blocked)
+
+
+def test_inherited_query_exclusions_leave_cross_sources_visible_to_coupled_routes():
+    cfg = sparse_config()
+    configure_coupling(cfg, "branch")
+    model = cfg.build()
+    q, source = torch.randn(2, 3, 4), torch.randn(2, 5, 4)
+    with pytest.raises(ValueError) as error:
+        model.validate_attention_masks(
+            q,
+            source,
+            None,
+            None,
+            query_attention_mask=torch.ones(3, 3, dtype=torch.bool),
+        )
+    assert (
+        str(error.value)
+        == "Hard attention exclusions require independent token routing."
+    )
+    with pytest.raises(ValueError) as error:
+        model(q, source, source, query_padding_mask=torch.ones(2, 3, dtype=torch.bool))
+    assert str(error.value) == (
+        "Padded cross-attention queries require independent token routing and capacity_factor=0."
+    )
 
 
 @pytest.mark.parametrize(
@@ -156,10 +298,11 @@ def test_coupled_self_queries_cannot_use_padded_rows(kind, expert_kv):
         padding,
         torch.zeros_like(padding, dtype=x.dtype).masked_fill(padding, -torch.inf),
     ):
-        with pytest.raises(
-            ValueError, match="capacity_factor|independent token routing"
-        ):
+        with pytest.raises(ValueError) as error:
             model.validate_attention_masks(x, x, mask, None)
+        assert str(error.value) == (
+            "Padded self-attention requires independent token routing and capacity_factor=0."
+        )
         with pytest.raises(
             ValueError, match="capacity_factor|independent token routing"
         ):
@@ -218,6 +361,94 @@ def penalized_layer(*, expert_kv=False, top_k=2):
     sampler.switch_loss_weight = 0.1
     sampler.zero_centred_loss_weight = 0.2
     return cfg.build().double()
+
+
+def project_shared_rows(model, x, **masks):
+    inputs = MultiHeadAttentionInputs(query=x, key=x, value=x, **masks)
+    prepared, _ = model.masks.prepare_masks(model.resolve_input_layout(inputs))
+    return model.projector.compute_qkv_projections(prepared)
+
+
+@pytest.mark.parametrize(
+    "expert_kv, ponder", [(True, False), (True, True), (False, True)]
+)
+def test_hidden_query_keeps_its_route_for_live_sources_or_expert_statistics(
+    expert_kv, ponder
+):
+    from tests.unit.test_halting import stick_config
+
+    cfg = sparse_config(expert_kv=expert_kv)
+    cfg.experts_config.sampler_config.router_config.model_config = (
+        make_projection_model_config()
+    )
+    if ponder:
+        stack = make_projection_model_config(4, 4)
+        stack.layer_config.halting_config = stick_config(ponder_cost_weight=0.2)
+        cfg.experts_config.expert_model_config = stack
+    model = cfg.build().half().eval()
+    weight, bias = model.projector.sampler.router.parameters()
+    with torch.no_grad():
+        weight.copy_(torch.eye(4))
+        bias.zero_()
+    x = torch.tensor([3.0, 2.0, 1.0, 0.0], dtype=torch.float16).expand(2, 5, 4)
+    mask = torch.zeros(5, 5, dtype=torch.bool)
+    mask[2] = True
+    if ponder:
+        # Neither edge is live, but the expert controller still observes this row.
+        mask[:, 2] = True
+    full = project_shared_rows(model, x).projection_state.routing
+    hidden = project_shared_rows(model, x, attention_mask=mask).projection_state.routing
+    torch.testing.assert_close(hidden.indices, full.indices)
+    torch.testing.assert_close(hidden.probabilities, full.probabilities)
+
+
+def test_sparse_source_memory_skips_wholly_padded_chunks_in_every_branch():
+    from tests.unit.test_attention_source_memory import source_memory_config
+
+    cfg = sparse_config(expert_kv=True)
+    cfg.source_memory_flag = True
+    cfg.source_memory_config = source_memory_config(2)
+    model = cfg.build().eval()
+    memory = model.projector.source_memory
+    with torch.no_grad():
+        memory.model.bias_params.fill_(2.0)
+    x = torch.randn(2, 5, 4)
+    padding = torch.tensor([[True, True, False, True, False], [False] * 4 + [True]])
+    projected = project_shared_rows(model, x, key_padding_mask=padding)
+    expected, _ = memory.generate_source_memory(x, excluded_token_mask=padding)
+    chunks = expected.transpose(0, 1).unsqueeze(2).expand(-1, -1, 2, -1)
+    torch.testing.assert_close(projected.key[5:], chunks)
+    torch.testing.assert_close(projected.value[5:], chunks)
+
+
+def test_completely_padded_sources_preserve_each_penalized_projection_backward():
+    from tests.unit.test_attention_projection_roles import _penalized_expert
+
+    cfg = sparse_config()
+    cfg.key_model_config, _ = _penalized_expert()
+    cfg.value_model_config, _ = _penalized_expert()
+    model = cfg.build()
+    x = torch.randn(2, 5, 4)
+    projected = project_shared_rows(
+        model, x, key_padding_mask=torch.ones(2, 5, dtype=torch.bool)
+    )
+    state = projected.projection_state
+    assert state.routing.probabilities.shape == state.routing.indices.shape == (0, 2)
+    assert state.routing.indices.dtype == torch.long
+    assert state.auxiliary_loss.item() == 0
+    state.auxiliary_loss.backward()
+    for projection in (model.projector.key_model, model.projector.value_model):
+        gradients = [p.grad for p in projection.parameters() if p.grad is not None]
+        assert gradients and all(not g.any() for g in gradients)
+
+
+def test_sparse_routing_distinguishes_missing_indices_from_missing_assignments():
+    with pytest.raises(RuntimeError) as error:
+        SparseTopKAttentionValidator.validate_route_indices(None)
+    assert str(error.value) == "Sparse attention requires indexed expert routes."
+    with pytest.raises(RuntimeError) as error:
+        SparseTopKAttentionValidator.validate_query_assignments(None)
+    assert str(error.value) == "Sparse attention output requires the query assignments."
 
 
 def penalty_oracle(rows, weight, bias, top_k):

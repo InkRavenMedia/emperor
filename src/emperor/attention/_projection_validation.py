@@ -10,7 +10,11 @@ if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterAugmentationConfig,
     )
-    from emperor.experts import MixtureOfExpertsModelConfig, TokenMixtureOfExpertsConfig
+    from emperor.experts import (
+        MixtureOfExpertsModelConfig,
+        SoftMixtureOfExpertsConfig,
+        TokenMixtureOfExpertsConfig,
+    )
     from emperor.halting import HaltingConfig
     from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
     from emperor.sampler import RouterConfig, SamplerConfig
@@ -198,22 +202,13 @@ class ProjectionTemplateValidator:
         )
 
         if isinstance(template, LinearLayerConfig):
-            from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
-                DepthMappingHandlerConfig,
-                DepthMappingLayerConfig,
-            )
-
-            if isinstance(
-                template, (DepthMappingLayerConfig, DepthMappingHandlerConfig)
-            ):
-                raise TypeError(
-                    "A depth mapping returns a bank of projections. "
-                    "Attention requires one output row per token."
-                )
             linear = replace(template, input_dim=input_dim, output_dim=output_dim)
-            linear_validator = cast(
-                type[LinearAbstract], linear.registry_owner()
-            ).VALIDATOR
+            owner = linear.registry_owner()
+            if not issubclass(owner, LinearAbstract):
+                raise TypeError(
+                    f"{type(linear).__name__} must build a LinearAbstract "
+                    "with one output row per token."
+                )
             if isinstance(linear, AdaptiveLinearLayerConfig):
                 linear.VALIDATOR.validate_config(
                     linear, input_dim=input_dim, output_dim=output_dim
@@ -222,8 +217,8 @@ class ProjectionTemplateValidator:
                     linear.adaptive_augmentation_config, input_dim, output_dim
                 )
             else:
-                linear_validator.validate_required_fields(linear)
-                linear_validator.validate_field_types(linear)
+                owner.VALIDATOR.validate_required_fields(linear)
+                owner.VALIDATOR.validate_field_types(linear)
         elif isinstance(template, ParametricLayerConfig):
             parametric = replace(template, input_dim=input_dim, output_dim=output_dim)
             cast(
@@ -331,6 +326,7 @@ class ProjectionTemplateValidator:
     ) -> None:
         from emperor.experts import (
             RoutingInitializationMode,
+            SoftMixtureOfExpertsConfig,
             TokenMixtureOfExpertsConfig,
         )
         from emperor.layers import LayerStack, LayerStackConfig
@@ -348,10 +344,16 @@ class ProjectionTemplateValidator:
         assert stack.layer_config is not None
         leaf = stack.layer_config.layer_model_config
         expert_validator.validate_expert_leaf_configuration(stack, leaf)
-        if not isinstance(leaf, TokenMixtureOfExpertsConfig):
+        stack_owner = cast(type[LayerStack], stack.registry_owner())
+        if isinstance(leaf, SoftMixtureOfExpertsConfig):
             # Mixer can route channel vectors through a Soft MoE stack.
             expert_validator.SOFT_MOE_VALIDATOR.validate_outer_stack(stack)
+            for child in stack_owner.resolved_layer_configs(stack):
+                cls.validate_soft_expert_projections(
+                    leaf, *cls.projection_layer_widths(child)
+                )
             return
+        assert isinstance(leaf, TokenMixtureOfExpertsConfig)
         if leaf.routing_initialization_mode is RoutingInitializationMode.SHARED:
             # The shared router precedes both kinds of feature compression.
             owner = cast("_TokenExpertOwner", leaf.registry_owner())
@@ -359,7 +361,6 @@ class ProjectionTemplateValidator:
             widths = {input_dim}
         else:
             # The expert owner has checked the sampler on each layer.
-            stack_owner = cast(type[LayerStack], stack.registry_owner())
             widths = {
                 cls.projection_layer_widths(child)[0]
                 for child in stack_owner.resolved_layer_configs(stack)
@@ -367,6 +368,23 @@ class ProjectionTemplateValidator:
         sampler = leaf.resolve_sampler_config()
         for width in widths:
             cls.validate_router_geometry(sampler, width)
+
+    @classmethod
+    def validate_soft_expert_projections(
+        cls, experts: "SoftMixtureOfExpertsConfig", input_dim: int, output_dim: int
+    ) -> None:
+        cls.validate_projection_stack(
+            experts.expert_model_config, input_dim, output_dim
+        )
+        # Soft routing reuses the expert's linear template in a separate
+        # scoring stack. Its output width is the total number of slots.
+        resolved = replace(experts, input_dim=input_dim, output_dim=output_dim)
+        router = cast("RouterConfig", resolved.resolve_router_config().router_config)
+        cls.validate_independent_rows(router, "experts_config.router_config")
+        slot_count = cast(int, experts.num_experts) * cast(
+            int, experts.slots_per_expert
+        )
+        cls.validate_projection_stack(router.model_config, input_dim, slot_count)
 
     @staticmethod
     def validate_projection_halting(

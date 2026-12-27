@@ -587,3 +587,47 @@ def test_unused_factor_generator_does_not_create_projection_statistics(
         with pytest.raises(ValueError, match="shared_halting_config"):
             cfg.build()
         assert torch.equal(state, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("inner", ["adaptive", "parametric", "rectangular_slots"])
+def test_soft_mixer_binds_expert_and_slot_generator_before_allocating(inner):
+    from tests.unit.test_attention_memory_contracts import _parametric_memory_child
+    from tests.unit.test_attention_model_mixer import _mixer_config
+    from tests.unit.test_expert_soft_moe import model_config as soft_model
+
+    template = soft_model(dimension=4, layers=1)
+    expert = template.stack_config.layer_config.layer_model_config
+    child, generator = _component_template("bias")
+    expert.expert_model_config.layer_config.layer_model_config = child
+    if inner == "adaptive":
+        generator.layer_config.layer_model_config = default_adaptive_projection(
+            hidden_dim=4,
+            num_layers=2,
+        )
+        reason = "LinearLayer"
+    elif inner == "parametric":
+        generator.layer_config = _parametric_memory_child(4, 4)
+        reason = "LinearLayer"
+    else:
+        # The expert only sees square weights. Its scorer reuses the leaf
+        # on a 4→6 projection to three experts with two slots each.
+        expert.expert_model_config.num_layers = 1
+        expert.expert_model_config.hidden_dim = 4
+        expert.num_experts = 3
+        child.adaptive_augmentation_config.mask_config = (
+            adaptive.OuterProductMaskConfig(
+                model_config=generator,
+                mask_threshold=0.3,
+                mask_floor=0.1,
+                mask_surrogate_scale=1.0,
+                share_generator_flag=True,
+            )
+        )
+        reason = "share_generator_flag"
+    cfg = _mixer_config(sequence_length=4, mixing_model_config=template)
+    original = deepcopy(cfg)
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=reason):
+        cfg.build()
+    assert cfg == original
+    assert torch.equal(before, torch.random.get_rng_state())

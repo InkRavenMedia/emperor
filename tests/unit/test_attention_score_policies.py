@@ -991,3 +991,85 @@ def test_entmax_distinguishes_exact_cutoff_from_adjacent_scores(
     gradient = torch.autograd.grad(weights[:, leading:].sum(), logits)[0]
     assert not weights[:2, leading:].any() and not gradient[:2].any()
     assert weights[2, leading:].gt(0).all() and gradient[2, leading:].gt(0).all()
+
+
+@pytest.mark.parametrize("depth, extra_power", [(53, 48), (67, 55)])
+def test_sparsemax_distinguishes_small_scores_that_tie_after_max_shift(
+    depth, extra_power
+):
+    processor = (
+        configured(normalizer=attention.AttentionNormalizerOptions.SPARSEMAX)
+        .build()
+        .processor
+    )
+    # The dyadic series including the repeated last term sums to one.
+    # Adding five terms moves the threshold between consecutive powers.
+    x = torch.tensor(
+        [2.0**-i for i in range(1, depth + 1)]
+        + [2.0**-depth]
+        + [2.0**-extra_power] * 5,
+        dtype=torch.float32,
+        requires_grad=True,
+    )
+    last = extra_power + 3
+    cutoff = (5 * 2.0**-extra_power - 2.0**-last) / (last + 5)
+    assert 2.0 ** (-last - 1) < cutoff < 2.0**-last
+    p = processor._compute_normalized_attention_weights(x[None])[0]
+    torch.testing.assert_close(
+        p, (x.double() - cutoff).clamp_min(0).float(), rtol=2e-6, atol=0
+    )
+    inactive = p[last : depth + 1].sum()
+    assert not torch.autograd.grad(inactive, x, retain_graph=True)[0].any()
+    (grad,) = torch.autograd.grad(p[last - 1], x)
+    expected = (x.double() > cutoff).float() * (-1 / (last + 5))
+    expected[last - 1] += 1
+    torch.testing.assert_close(grad, expected, rtol=2e-6, atol=0)
+
+
+@pytest.mark.parametrize("dtype,bits", [(torch.float32, 24), (torch.float64, 53)])
+@pytest.mark.parametrize("policy", ["SPARSEMAX", "ENTMAX"])
+def test_sparse_support_preserves_one_missing_bit_of_unit_mass(dtype, bits, policy):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions[policy],
+        entmax_alpha=2.0 if policy == "ENTMAX" else None,
+    ).build()
+    # The exact sum is one minus 2**(-2*bits). Each of the four positions
+    # gains one quarter of that missing mass in the simplex projection.
+    unit = 2.0 ** (-bits)
+    x = torch.tensor(
+        [[1 - 2 * unit, unit, unit - unit * unit, 0]],
+        dtype=dtype,
+        requires_grad=True,
+    )
+    p = layer.processor._compute_normalized_attention_weights(x)
+    assert p[0, -1].item() == unit * unit / 4
+    (gradient,) = torch.autograd.grad(p[0, -1], x)
+    torch.testing.assert_close(
+        gradient, x.new_tensor([[-0.25, -0.25, -0.25, 0.75]]), rtol=0, atol=0
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("policy", ["SPARSEMAX", "ENTMAX"])
+@pytest.mark.parametrize("causal", [True, False])
+def test_sparse_support_never_centers_on_an_excluded_key(dtype, policy, causal):
+    layer = (
+        configured(
+            causal_attention_mask_flag=causal,
+            normalizer=attention.AttentionNormalizerOptions[policy],
+            entmax_alpha=2.0 if policy == "ENTMAX" else None,
+        )
+        .build()
+        .to(dtype=dtype)
+    )
+    with torch.no_grad():
+        for parameter in layer.projector.qkv_model.parameters():
+            parameter.zero_()
+    tokens = torch.randn(1, 2, 4, dtype=dtype, requires_grad=True)
+    mask = tokens.new_tensor([[-0.9, 0.0 if causal else -torch.inf], [0.0, 0.0]])
+    output, weights, _ = layer(tokens, tokens, tokens, attention_mask=mask)
+    reference = mask.new_tensor([[1.0, 0.0], [0.5, 0.5]]).expand_as(weights)
+    torch.testing.assert_close(weights, reference, rtol=0, atol=0)
+    assert output.isfinite().all()
+    (gradient,) = torch.autograd.grad(output.sum() + weights[..., 0].sum(), tokens)
+    assert gradient.isfinite().all()

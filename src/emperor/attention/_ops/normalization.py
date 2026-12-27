@@ -79,12 +79,21 @@ class Entmax(torch.autograd.Function):
         del ordered, recovered
 
         # Keep the low terms separate until the unit mass has been
-        # subtracted. Reserve two bits for the integer part of each split.
-        # Even a tiny positive margin changes the support derivative.
-        accumulation = torch.float32 if scores.device.type == "mps" else torch.float64
-        bits = 53 if accumulation == torch.float64 else 24
-        prefix = Entmax.__split_prefix(difference, bits - 2, accumulation, None)
-        prefix = Entmax.__split_prefix(low, 2 * bits - 2, accumulation, prefix)
+        # subtracted. Even a tiny positive margin changes the derivative.
+        if scores.dtype == torch.float32 and scores.device.type != "mps":
+            # A double accumulator can hold two single-precision mantissas.
+            # Separate the near-zero tail before summing the leading scores.
+            high, remainder = Entmax.__split(difference, 51)
+            prefix = high.cumsum(-1, dtype=torch.float64).sub_(1)
+            prefix.add_(remainder.double().add_(low).cumsum_(-1))
+        else:
+            # Without a wider accumulator, split both sums. Reserve two
+            # bits for the integer part of each nearby prefix.
+            bits = 53 if scores.dtype == torch.float64 else 24
+            high, remainder = Entmax.__split(difference, bits - 2)
+            prefix = high.cumsum_(-1).sub_(1).add_(remainder.cumsum_(-1))
+            high, remainder = Entmax.__split(low, 2 * bits - 2)
+            prefix.add_(high.cumsum_(-1)).add_(remainder.cumsum_(-1))
         threshold = prefix.div_(rank).amax(dim=-1, keepdim=True).to(scores.dtype)
         positive = difference.sub_(threshold).add_(low).clamp_min_(0)
         return torch.empty_like(positive).scatter_(-1, permutation, positive)
@@ -95,24 +104,22 @@ class Entmax(torch.autograd.Function):
     ) -> Tensor:
         # Shift around an actual score near the provisional boundary.
         # In a nonempty row the maximum is within one of the threshold.
-        shifted = (ordered - maximum).clamp_min_(-2)
+        # A near-zero cutoff needs the original small scores. Center
+        # only large rows where the prefix sums might otherwise overflow.
+        # The cutoff is at least -2 and a finite maximum is within one
+        # of it. Keep clipped values farther away so a masked key can
+        # never be chosen as the pivot of a nonempty row.
+        origin = maximum.masked_fill(maximum.abs() <= 1, 0)
+        shifted = (ordered - origin).clamp_min_(-4)
         estimate = shifted.cumsum(-1).sub_(1).div_(rank).amax(dim=-1, keepdim=True)
         nearest = shifted.sub_(estimate).abs_().argmin(dim=-1, keepdim=True)
         return ordered.gather(-1, nearest).masked_fill_(empty, 0)
 
     @staticmethod
-    def __split_prefix(
-        values: Tensor, bits: int, accumulation: torch.dtype, prefix: Tensor | None
-    ) -> Tensor:
+    def __split(values: Tensor, bits: int) -> tuple[Tensor, Tensor]:
         scale = 2.0**bits
         high = (values * scale).round_().div_(scale)
-        remainder = values - high
-        leading = high.cumsum(-1, dtype=accumulation)
-        if prefix is None:
-            prefix = leading.sub_(1)
-        else:
-            prefix.add_(leading)
-        return prefix.add_(remainder.cumsum(-1, dtype=accumulation))
+        return high, values - high
 
     @staticmethod
     def __bisect(centered: Tensor, alpha: float) -> Tensor:

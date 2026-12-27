@@ -343,7 +343,7 @@ def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores(
     assert not trace.empty_joins
 
 
-@pytest.mark.parametrize("base", [1e-50, 1e100])
+@pytest.mark.parametrize("base", [1e-50, 1e100, 2**64])
 def test_extreme_rotary_base_preserves_finite_phase_and_gradient(base):
     layer = configured(
         groups=1,
