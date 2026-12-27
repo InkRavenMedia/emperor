@@ -4,11 +4,9 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from lightning.pytorch.callbacks import Callback
-from lightning.pytorch.strategies import DDPStrategy, SingleDeviceStrategy
 from lightning.pytorch.trainer.states import TrainerFn
 from torch import nn
-from torch.nn.parallel import DistributedDataParallel
-from torch.optim import SGD, Adam, AdamW, Optimizer
+from torch.optim import Optimizer
 from torch.utils.hooks import RemovableHandle
 
 from emperor.neuron._distributed_gradients import (
@@ -33,6 +31,7 @@ from emperor.neuron._optimizer_scheduler import (
 )
 from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
 from emperor.neuron._optimizer_transaction import NeuronOptimizerLoadTransaction
+from emperor.neuron._validation.optimizer_sync import OptimizerSyncValidator
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -41,6 +40,8 @@ if TYPE_CHECKING:
 
 
 class NeuronClusterOptimizerSyncCallback(Callback):
+    VALIDATOR = OptimizerSyncValidator
+
     def __init__(self) -> None:
         super().__init__()
         self._clusters: list[NeuronCluster] = []
@@ -66,72 +67,10 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         if stage != "fit":
             return
         self.__clear_fit_state()
-        self.__validate_dynamic_fit(trainer, pl_module)
+        self.VALIDATOR.validate_dynamic_fit(
+            self.__find_neuron_clusters, trainer, pl_module
+        )
         ConditionalDDPStrategyAdapter.configure(trainer.strategy)
-
-    def __validate_dynamic_fit(
-        self,
-        trainer: Trainer,
-        pl_module: LightningModule,
-        optimizers: list[Optimizer] | None = None,
-        clusters: list[NeuronCluster] | None = None,
-    ) -> None:
-        if not hasattr(pl_module, "automatic_optimization"):
-            return
-        if clusters is None:
-            clusters = self.__find_neuron_clusters(pl_module)
-        if not any(
-            getattr(cluster, "growth_threshold", None) is not None
-            or getattr(cluster, "pruning_threshold", None) is not None
-            for cluster in clusters
-        ):
-            return
-        if not getattr(pl_module, "automatic_optimization", True):
-            raise RuntimeError(
-                "Dynamic Neuron training requires Lightning automatic optimization."
-            )
-        strategy = getattr(trainer, "strategy", None)
-        if strategy is not None and not isinstance(
-            strategy, (SingleDeviceStrategy, DDPStrategy)
-        ):
-            raise RuntimeError(
-                "Dynamic Neuron training supports only single-device and standard DDP."
-            )
-        self.__validate_ddp_communication(strategy)
-        if optimizers is None:
-            return
-        if len(optimizers) != 1 or type(optimizers[0]) not in (SGD, Adam, AdamW):
-            raise RuntimeError(
-                "Dynamic Neuron training requires one ordinary SGD, Adam, or AdamW "
-                "optimizer; custom, multiple, and closure-replaying optimizers "
-                "require separate qualification."
-            )
-        optimizer = optimizers[0]
-        for options in (optimizer.defaults, *optimizer.param_groups):
-            for option in ("fused", "capturable", "differentiable"):
-                if options.get(option, False):
-                    raise RuntimeError(
-                        f"Dynamic Neuron training does not support {option} optimizers."
-                    )
-
-    @staticmethod
-    def __validate_ddp_communication(strategy: object) -> None:
-        if isinstance(strategy, DDPStrategy) and any(
-            getattr(strategy, field, None) is not None
-            for field in ("_ddp_comm_hook", "_ddp_comm_state", "_ddp_comm_wrapper")
-        ):
-            raise RuntimeError(
-                "Dynamic Neuron training does not support custom DDP communication."
-            )
-        distributed_model = getattr(strategy, "model", None)
-        if (
-            isinstance(distributed_model, DistributedDataParallel)
-            and getattr(distributed_model, "_comm_hooks", None) != []
-        ):
-            raise RuntimeError(
-                "Dynamic Neuron training requires a DDP wrapper with no custom "
-                "communication hooks and an inspectable hook registry."
-            )
 
     def on_load_checkpoint(
         self,
@@ -155,11 +94,7 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         optimizers = self._fit_optimizers
         if optimizers is None:
             return
-        if optimizers != list(trainer.optimizers):
-            raise RuntimeError(
-                "Trainer optimizers changed after Neuron fit binding; "
-                "begin a new fit before restoring a checkpoint."
-            )
+        self.VALIDATOR.validate_fit_optimizers(optimizers, trainer)
         self.__prepare_optimizer_checkpoint_load(
             trainer,
             pl_module,
@@ -284,7 +219,9 @@ class NeuronClusterOptimizerSyncCallback(Callback):
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         optimizers = list(trainer.optimizers)
         clusters = self.__find_neuron_clusters(pl_module)
-        self.__validate_dynamic_fit(trainer, pl_module, optimizers, clusters)
+        self.VALIDATOR.validate_dynamic_fit(
+            self.__find_neuron_clusters, trainer, pl_module, optimizers, clusters
+        )
         self.membership = OptimizerMembership.empty()
         self._fit_started = False
         self._clusters = clusters
@@ -303,10 +240,9 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         self._fit_started = True
 
     def __commit_optimizer_checkpoint_load(self) -> None:
-        if self._pending_checkpoint is not None and not self._checkpoint_load_prepared:
-            raise RuntimeError(
-                "Cannot commit a Neuron checkpoint before fit optimizers are ready."
-            )
+        self.VALIDATOR.validate_checkpoint_preparation(
+            self._pending_checkpoint, self._checkpoint_load_prepared
+        )
         self._optimizer_load_transaction.commit_loaded()
         self._scheduler_reconciler.commit_loaded()
         self._checkpoint_scheduler_transaction.commit()
@@ -315,7 +251,9 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         self._pending_checkpoint = None
 
     def on_train_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        self.__validate_dynamic_fit(trainer, pl_module, list(trainer.optimizers))
+        self.VALIDATOR.validate_dynamic_fit(
+            self.__find_neuron_clusters, trainer, pl_module, list(trainer.optimizers)
+        )
         self.__commit_optimizer_checkpoint_load()
 
     def on_train_batch_start(
@@ -346,7 +284,9 @@ class NeuronClusterOptimizerSyncCallback(Callback):
             or cluster.pruning_threshold is not None
             for cluster in self._clusters
         ):
-            self.__validate_ddp_communication(getattr(trainer, "strategy", None))
+            self.VALIDATOR.validate_ddp_communication(
+                getattr(trainer, "strategy", None)
+            )
         self.__sync_if_membership_changed(trainer, pl_module)
 
     def __sync_if_membership_changed(

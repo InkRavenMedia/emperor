@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict, cast
 from torch import nn
 from torch.optim import Optimizer
 
-from emperor.neuron._optimizer_state import OptimizerStateSchema
 from emperor.neuron._update import VisitOptimizer
+from emperor.neuron._validation.optimizer_sync import OptimizerMembershipValidator
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -120,6 +120,8 @@ class OptimizerGroupChange:
 
 
 class OptimizerMembershipChange:
+    VALIDATOR = OptimizerMembershipValidator
+
     def __init__(
         self,
         previous: OptimizerMembership,
@@ -134,10 +136,9 @@ class OptimizerMembershipChange:
         self.optimizers = optimizers
         self.registered_ids = registered_ids
         self.private_ids = VisitOptimizer.private_ids(module)
-        if self.private_ids.intersection(self.__parameter_locations()):
-            raise RuntimeError(
-                "The outer optimizer contains private Neuron parameters."
-            )
+        self.VALIDATOR.validate_private_parameter_exclusion(
+            self.private_ids, self.__parameter_locations()
+        )
         self.parameters_by_name = dict(module.named_parameters(remove_duplicate=False))
         self.names_by_id: dict[int, str] = {}
         for name, parameter in self.parameters_by_name.items():
@@ -278,11 +279,7 @@ class OptimizerMembershipChange:
                 for old_id in aliases
                 for optimizer, group in locations.get(old_id, [])
             }
-            if len(owners) > 1:
-                raise RuntimeError(
-                    "Cannot synchronize a Neuron parameter replacement with ambiguous "
-                    "optimizer group ownership across its previous aliases."
-                )
+            self.VALIDATOR.validate_replacement_owners(owners)
             if not owners:
                 continue
             old_id = min(
@@ -302,14 +299,8 @@ class OptimizerMembershipChange:
     def __retain_group(self, group: _ParameterGroup) -> _RetainedGroup:
         labels = group.get("param_names")
         parameters = group["params"]
-        if labels is not None and (
-            not OptimizerStateSchema.is_name_list(labels)
-            or len(labels) != len(parameters)
-        ):
-            raise RuntimeError(
-                "Cannot safely prune Neuron optimizer parameters because "
-                "param_names are not aligned with params."
-            )
+        self.VALIDATOR.validate_pruning_labels(labels, parameters)
+        labels = cast(list[str] | None, labels)
         canonical = labels is not None and all(
             self.previous.names_by_id.get(
                 id(parameter), self.names_by_id.get(id(parameter))
@@ -337,11 +328,7 @@ class OptimizerMembershipChange:
             retained.extend(replacements)
             if labels is None or retained_names is None:
                 continue
-            if len(replacements) > 1 and not canonical:
-                raise RuntimeError(
-                    "Cannot derive names for split Neuron optimizer parameters "
-                    "because the owning group does not use fully-qualified module names."
-                )
+            self.VALIDATOR.validate_replacement_labels(replacements, canonical)
             label = labels[index]
             retained_names.extend(
                 self.names_by_id.get(id(replacement), label) if canonical else label
@@ -474,21 +461,9 @@ class OptimizerMembershipChange:
 
         if "param_names" in group:
             labels = group["param_names"]
-            if not OptimizerStateSchema.is_name_list(labels) or len(labels) != len(
-                group["params"]
-            ):
-                raise RuntimeError(
-                    "Cannot safely synchronize Neuron optimizer param_names because "
-                    "they are not aligned with params."
-                )
-            if any(
-                self.names_by_id.get(id(existing)) != label
-                for existing, label in zip(group["params"], labels, strict=True)
-            ):
-                raise RuntimeError(
-                    "Cannot derive names for new Neuron optimizer parameters because "
-                    "the owning group does not use fully-qualified module names."
-                )
+            self.VALIDATOR.validate_insertion_labels(
+                labels, group["params"], self.names_by_id
+            )
             try:
                 name = self.names_by_id[id(parameter)]
             except KeyError as error:
@@ -497,7 +472,7 @@ class OptimizerMembershipChange:
                     "dynamic Neuron parameter that is not registered on the "
                     "Lightning module."
                 ) from error
-            labels.insert(insertion_index, name)
+            cast(list[str], labels).insert(insertion_index, name)
         group["params"].insert(insertion_index, parameter)
 
     def __warn_about_unoptimized_parameters(
