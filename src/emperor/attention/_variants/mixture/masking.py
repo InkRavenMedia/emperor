@@ -29,22 +29,12 @@ class MixtureOfAttentionHeadsMask(Mask):
         attention_mask: Tensor | None,
         runtime_layout: "AttentionRuntimeLayout",
     ) -> None:
-        batch_size = runtime_layout.batch_size
-        standard_branch_count = runtime_layout.branch_count(self.num_heads)
-        expert_branch_count = standard_branch_count * self.expert_branch_count
-        self.VALIDATOR.validate_mixture_mask_shapes(
+        self.VALIDATOR.validate_mixture_runtime_mask_shapes(
             key_padding_mask,
             attention_mask,
-            expected_key_padding_shape=(
-                batch_size,
-                runtime_layout.source_sequence_length,
-            ),
-            expected_attention_sequence_shape=(
-                runtime_layout.target_sequence_length,
-                runtime_layout.source_sequence_length,
-            ),
-            standard_branch_count=standard_branch_count,
-            expert_branch_count=expert_branch_count,
+            runtime_layout,
+            self.num_heads,
+            self.expert_branch_count,
         )
 
     def merge_padding_and_attention_mask(
@@ -94,11 +84,9 @@ class MixtureOfAttentionHeadsMask(Mask):
             target_sequence_length,
             source_sequence_length,
         )
-        if tuple(attention_mask.shape[-2:]) != expected_sequence_shape:
-            raise RuntimeError(
-                "attention_mask must have target/source dimensions "
-                f"{expected_sequence_shape}, got {tuple(attention_mask.shape[-2:])}."
-            )
+        self.VALIDATOR.validate_attention_mask_sequence_shape(
+            attention_mask, expected_sequence_shape
+        )
 
         standard_branches = batch_size * self.num_heads
         expert_branches = standard_branches * self.expert_branch_count
@@ -129,11 +117,7 @@ class MixtureOfAttentionHeadsMask(Mask):
             return None
 
         expected_shape = (batch_size, source_sequence_length)
-        if tuple(key_padding_mask.shape) != expected_shape:
-            raise RuntimeError(
-                f"key_padding_mask must have shape {expected_shape}, got "
-                f"{tuple(key_padding_mask.shape)}."
-            )
+        self.VALIDATOR.validate_key_padding_mask_shape(key_padding_mask, expected_shape)
 
         branch_count = batch_size * self.expert_branch_count * self.num_heads
         return key_padding_mask.repeat_interleave(

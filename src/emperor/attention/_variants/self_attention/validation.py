@@ -138,3 +138,19 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             raise RuntimeError(
                 "Self attention requires the key and value to be the same tensor."
             )
+
+    @staticmethod
+    def validate_separate_projection_strategy(projection_strategy: object) -> None:
+        if projection_strategy != SelfAttentionProjectionStrategy.SEPARATE:
+            raise ValueError(
+                "projection_strategy must be FUSED, FUSED_KEY_VALUE, or "
+                "SEPARATE for "
+                f"SelfAttentionProjector, got {projection_strategy!r}."
+            )
+
+    @staticmethod
+    def validate_initialized_separate_strategy(projection_strategy: object) -> None:
+        if projection_strategy != SelfAttentionProjectionStrategy.SEPARATE:
+            raise AssertionError(
+                "projection_strategy was validated during construction."
+            )

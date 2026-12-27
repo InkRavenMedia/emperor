@@ -10,7 +10,7 @@ from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
@@ -75,12 +75,8 @@ class BatchDimensionManager:
         if self.batch_first_flag is not None:
             return self.batch_first_flag
         layout = RecurrentSlotLayout.current_batch_first()
-        if layout is None:
-            raise ValueError(
-                "Batched attention requires batch_first_flag or an explicit "
-                "enclosing recurrent layout."
-            )
-        return layout
+        self.VALIDATOR.validate_batch_layout(layout)
+        return cast(bool, layout)
 
     def __maybe_transpose_batch_first_qkv(
         self,

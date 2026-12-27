@@ -315,3 +315,33 @@ class AttentionValidatorBase:
                 "masking module generates this mask from the runtime query and key "
                 "lengths before validation."
             )
+
+    @staticmethod
+    def validate_batch_layout(layout: bool | None) -> None:
+        if layout is None:
+            raise ValueError(
+                "Batched attention requires batch_first_flag or an explicit "
+                "enclosing recurrent layout."
+            )
+
+    @classmethod
+    def validate_runtime_mask_shapes(
+        cls,
+        key_padding_mask: Tensor | None,
+        attention_mask: Tensor | None,
+        runtime_layout: "AttentionRuntimeLayout",
+        num_heads: int,
+    ) -> None:
+        batch_size = runtime_layout.batch_size
+        target_length = runtime_layout.target_sequence_length
+        source_length = runtime_layout.source_sequence_length
+        standard_branch_count = runtime_layout.branch_count(num_heads)
+        expected_key_padding_shape = (batch_size, source_length)
+        expected_attention_sequence_shape = (target_length, source_length)
+        cls.validate_mask_shapes(
+            key_padding_mask,
+            attention_mask,
+            expected_key_padding_shape=expected_key_padding_shape,
+            expected_attention_sequence_shape=expected_attention_sequence_shape,
+            standard_branch_count=standard_branch_count,
+        )

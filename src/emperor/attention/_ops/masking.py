@@ -8,7 +8,7 @@ from torch import Tensor
 
 from emperor.attention._memory.masking import GroupedMemoryMask
 from emperor.attention._runtime import AttentionRuntimeLayout
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
@@ -123,18 +123,8 @@ class Mask:
         attention_mask: Tensor | None,
         runtime_layout: AttentionRuntimeLayout,
     ) -> None:
-        batch_size = runtime_layout.batch_size
-        target_length = runtime_layout.target_sequence_length
-        source_length = runtime_layout.source_sequence_length
-        standard_branch_count = runtime_layout.branch_count(self.num_heads)
-        expected_key_padding_shape = (batch_size, source_length)
-        expected_attention_sequence_shape = (target_length, source_length)
-        self.VALIDATOR.validate_mask_shapes(
-            key_padding_mask,
-            attention_mask,
-            expected_key_padding_shape=expected_key_padding_shape,
-            expected_attention_sequence_shape=expected_attention_sequence_shape,
-            standard_branch_count=standard_branch_count,
+        self.VALIDATOR.validate_runtime_mask_shapes(
+            key_padding_mask, attention_mask, runtime_layout, self.num_heads
         )
 
     def __canonical_mask(

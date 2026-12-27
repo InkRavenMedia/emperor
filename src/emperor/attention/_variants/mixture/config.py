@@ -2,6 +2,9 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 from emperor.attention._config import MultiHeadAttentionConfig
+from emperor.attention._variants.mixture.config_validation import (
+    MixtureAttentionConfigValidator,
+)
 from emperor.config import optional_field
 
 if TYPE_CHECKING:
@@ -12,6 +15,8 @@ if TYPE_CHECKING:
 
 
 class MixtureAttentionConfig(MultiHeadAttentionConfig):
+    VALIDATOR = MixtureAttentionConfigValidator
+
     @property
     def expert_branch_count(self) -> int:
         raise NotImplementedError
@@ -32,9 +37,11 @@ class SparseTopKAttentionConfig(MixtureAttentionConfig):
 
     @property
     def expert_branch_count(self) -> int:
-        if self.experts_config is None:
-            raise ValueError("Sparse attention requires experts_config.")
-        return cast(int, self.experts_config.routing_width)
+        experts = self.experts_config
+        self.VALIDATOR.validate_expert_config(experts, "Sparse")
+        return cast(
+            int, cast("SparseTopKMixtureOfExpertsConfig", experts).routing_width
+        )
 
     @property
     def kv_has_expert_axis(self) -> bool:
@@ -86,9 +93,9 @@ class SoftMixtureAttentionConfig(MixtureAttentionConfig):
 
     @property
     def expert_branch_count(self) -> int:
-        if self.experts_config is None:
-            raise ValueError("Soft attention requires experts_config.")
-        return cast(int, self.experts_config.num_experts)
+        experts = self.experts_config
+        self.VALIDATOR.validate_expert_config(experts, "Soft")
+        return cast(int, cast("SoftMixtureOfExpertsConfig", experts).num_experts)
 
     def _registry_owner(self) -> type:
         from emperor.attention._variants.mixture.layer import SoftMixtureAttention

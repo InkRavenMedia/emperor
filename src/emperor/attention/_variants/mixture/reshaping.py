@@ -3,6 +3,9 @@ from typing import TYPE_CHECKING
 from torch import Tensor
 
 from emperor.attention._ops.reshaping import AttentionReshaper
+from emperor.attention._variants.mixture.validation import (
+    MixtureOfAttentionHeadsValidator,
+)
 
 if TYPE_CHECKING:
     from emperor.attention._runtime import (
@@ -15,6 +18,8 @@ if TYPE_CHECKING:
 
 
 class MixtureOfAttentionHeadsReshaper(AttentionReshaper):
+    VALIDATOR = MixtureOfAttentionHeadsValidator
+
     def __init__(self, cfg: "MixtureAttentionConfig") -> None:
         super().__init__(cfg)
         self.expert_branch_count: int = cfg.expert_branch_count
@@ -24,14 +29,8 @@ class MixtureOfAttentionHeadsReshaper(AttentionReshaper):
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> "MultiHeadAttentionInputs":
-        if self.kv_has_expert_axis and (
-            attention_inputs.static_key is not None
-            or attention_inputs.static_value is not None
-        ):
-            raise ValueError(
-                "static key/value projections are not supported when "
-                "use_kv_expert_models_flag is True."
-            )
+        if self.kv_has_expert_axis:
+            self.VALIDATOR.validate_expert_static_inputs(attention_inputs)
         return super().reshape_qkv_for_attention(attention_inputs)
 
     def _projection_branch_counts(self, batch_size: int) -> tuple[int, int]:
