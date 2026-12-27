@@ -21,6 +21,8 @@ from emperor.compression import (
     CompressionConfig,
     CompressionOptions,
 )
+from emperor.compression._projection import TokenProjection
+from emperor.compression._variants.soft_slot import SoftSlotCompression
 from emperor.layers import LayerState, RecurrentCompressionConfig
 from emperor.linears import LinearLayerConfig
 from support.layers import linear_stack_config
@@ -333,3 +335,50 @@ def test_wrapped_grouping_binds_to_physical_positions_per_image(axis):
     torch.testing.assert_close(packed, expected)
     packed[0].sum().backward()
     assert torch.count_nonzero(values.grad[1]) == 0
+
+
+def test_fixed_layout_admission_skips_child_lookup_for_unrestricted_inputs():
+    class StrictOwner(torch.nn.Module):
+        def modules(self):
+            raise AssertionError("unexpected child walk")
+
+    validator = SoftSlotCompression.VALIDATOR
+    compression = CompressionConfig(input_dim=2, max_slots=1).build()
+    state = LayerState(hidden=torch.ones(2, 4, 2))
+    self_only = StrictOwner()
+    assert (
+        validator.validate_fixed_sequence(
+            compression, self_only, state, True, False, None
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="batch-first"):
+        validator.validate_fixed_sequence(compression, self_only, state, False, True, 3)
+    with pytest.raises(ValueError, match="sequence_length=3, got 4"):
+        validator.validate_fixed_sequence(compression, self_only, state, True, False, 3)
+
+
+def test_token_projection_template_validation_precedes_build_and_substitution():
+    class RejectingValidator(TokenProjection.VALIDATOR):
+        @staticmethod
+        def validate_projection_template(config):
+            raise RuntimeError("projection template")
+
+    class RejectingProjection(TokenProjection):
+        VALIDATOR = RejectingValidator
+
+    source = LinearLayerConfig()
+    before = deepcopy(source)
+    with pytest.raises(RuntimeError, match="projection template"):
+        RejectingProjection(2, True, False).prepare(source, 4, 2)
+    assert source == before
+
+
+def test_scorer_validation_rejects_input_before_output_without_rng_use():
+    scorer = LinearLayerConfig(input_dim=3, output_dim=5)
+    before = torch.get_rng_state().clone()
+    validator = SoftSlotCompression.VALIDATOR
+    with pytest.raises(ValueError, match="scorer input_dim must be 2, got 3"):
+        validator.validate_scorer(scorer, 2, 4)
+    assert torch.equal(before, torch.get_rng_state())
+    assert validator.validate_scorer(LinearLayerConfig(), 2, 4) is None

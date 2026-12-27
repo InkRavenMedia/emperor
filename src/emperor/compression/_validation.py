@@ -2,22 +2,25 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from torch import Tensor
+import torch
+from torch import Tensor, nn
 
-from emperor._validation import AdaptiveGroupingTraversal
+from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 from emperor.compression._options import (
     CompressionAxisOptions,
     CompressionOptions,
     RestorationOptions,
 )
+from emperor.config import ConfigBase
+from emperor.linears import LinearLayerConfig
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterAugmentationConfig,
     )
+    from emperor.compression._base import Compression
     from emperor.compression._config import CompressionConfig
-    from emperor.config import ConfigBase
-    from emperor.layers import LayerState
+    from emperor.layers import LayerStackConfig, LayerState
 
 
 class CompressionValidator:
@@ -104,24 +107,28 @@ class CompressionValidator:
         }
 
     @staticmethod
-    def direct_groupings(config: object) -> tuple[ConfigBase, ...]:
-        visits = AdaptiveGroupingTraversal(config, root="compressed block").visits()
-        direct: list[ConfigBase] = []
-        for visit in visits:
-            augmentation = cast("AdaptiveParameterAugmentationConfig", visit.config)
-            grouping = augmentation.grouping_config
-            assert grouping is not None and grouping.scope is not None
-            if (
-                (not visit.row_scope or visit.expert_path is not None)
-                and grouping.scope.name == "ROWS"
-                and grouping.chunk_size != 1
-            ):
-                raise ValueError(
-                    f"{visit.path} ROWS grouping can mix independent images."
-                )
-            if not visit.row_scope:
-                direct.append(augmentation)
-        return tuple(direct)
+    def validate_grouping_scope(visit: ConfigurationVisit) -> None:
+        augmentation = cast("AdaptiveParameterAugmentationConfig", visit.config)
+        grouping = augmentation.grouping_config
+        assert grouping is not None and grouping.scope is not None
+        if (
+            (not visit.row_scope or visit.expert_path is not None)
+            and grouping.scope.name == "ROWS"
+            and grouping.chunk_size != 1
+        ):
+            raise ValueError(f"{visit.path} ROWS grouping can mix independent images.")
+
+    @staticmethod
+    def validate_grouped_inputs(
+        direct: tuple[ConfigBase, ...], sequence_length: int, *, batch_first: bool
+    ) -> None:
+        if direct:
+            AdaptiveGroupingTraversal(
+                direct, root="compressed block"
+            ).validate_sequence_input(
+                sequence_length=sequence_length,
+                input_order="BATCH_FIRST" if batch_first else "SEQUENCE_FIRST",
+            )
 
     @staticmethod
     def validate_input(
@@ -181,29 +188,189 @@ class CompressionValidator:
             )
 
     @staticmethod
-    def fixed_sequence_error(
-        state: LayerState, batch_first: bool, implicit_causal: bool
-    ) -> str | None:
+    def validate_fixed_sequence(
+        compression: Compression,
+        owner: nn.Module,
+        state: LayerState,
+        batch_first: bool,
+        implicit_causal: bool,
+        length: int | None,
+    ) -> None:
+        error = None
         if not batch_first or state.hidden.ndim != 3:
-            return (
+            error = (
                 "Fixed sequence compression requires batch-first [B, T, D] sequences."
             )
-        if implicit_causal or getattr(state, "causal_prefix_flag", False):
-            return "Fixed sequence compression does not support causal attention."
-        if getattr(state, "sequence_expansions", ()):
-            return "Fixed sequence compression does not support sequence expansion."
-        for name in (
-            "key_padding_mask",
-            "target_key_padding_mask",
-            "attention_mask",
-            "target_attention_mask",
-            "cross_attention_mask",
-            "encoder_padding_mask",
+        elif implicit_causal or getattr(state, "causal_prefix_flag", False):
+            error = "Fixed sequence compression does not support causal attention."
+        elif getattr(state, "sequence_expansions", ()):
+            error = "Fixed sequence compression does not support sequence expansion."
+        else:
+            for name in (
+                "key_padding_mask",
+                "target_key_padding_mask",
+                "attention_mask",
+                "target_attention_mask",
+                "cross_attention_mask",
+                "encoder_padding_mask",
+            ):
+                if getattr(state, name, None) is not None:
+                    error = f"Fixed sequence compression does not support {name}."
+                    break
+            if error is None:
+                for name in ("input_mask", "skip_mask"):
+                    mask = getattr(state, name, None)
+                    if mask is not None and not mask.all():
+                        error = f"Fixed sequence compression does not support inactive rows in {name}."
+                        break
+        if error is not None and (
+            length is not None or compression.contains_fixed_sequence(owner)
         ):
-            if getattr(state, name, None) is not None:
-                return f"Fixed sequence compression does not support {name}."
-        for name in ("input_mask", "skip_mask"):
-            mask = getattr(state, name, None)
-            if mask is not None and not mask.all():
-                return f"Fixed sequence compression does not support inactive rows in {name}."
-        return None
+            raise ValueError(error)
+        if length is not None and state.hidden.size(-2) != length:
+            raise ValueError(
+                f"Fixed sequence expected sequence_length={length}, "
+                f"got {state.hidden.size(-2)}."
+            )
+
+    @staticmethod
+    def validate_block_owner(owner: object) -> None:
+        if not isinstance(owner, nn.Module):
+            raise TypeError("Compression expects a module or one of its bound methods.")
+
+    @staticmethod
+    def validate_sequence_first_rank(state: LayerState, sequence_first: bool) -> None:
+        if sequence_first and state.hidden.ndim > 3:
+            raise ValueError("Sequence-first attention expects one batch dimension.")
+
+    @staticmethod
+    def validate_shared_cross_attention_mask(
+        cross_mask: Tensor, shared_mask: Tensor
+    ) -> None:
+        if not torch.equal(cross_mask, shared_mask.expand_as(cross_mask)):
+            raise ValueError(
+                "Recurrent compression requires shared cross-attention source restrictions across target positions."
+            )
+
+    @staticmethod
+    def validate_token_mixer_option(option: object) -> None:
+        if option is not CompressionOptions.TOKEN_MIXER:
+            raise TypeError("Compression option must be a CompressionOptions member.")
+
+    @staticmethod
+    def validate_overrides(overrides: object) -> None:
+        from emperor.compression._config import CompressionConfig
+
+        if overrides is not None and not isinstance(overrides, CompressionConfig):
+            raise TypeError("Compression overrides must be a CompressionConfig.")
+
+    @staticmethod
+    def validate_scorer(
+        scorer_config: object, feature_dim: int, max_slots: int
+    ) -> None:
+        if not isinstance(scorer_config, LinearLayerConfig):
+            raise TypeError(
+                "Compression scorer_config must be a linear or adaptive linear config."
+            )
+        for name, expected in (
+            ("input_dim", feature_dim),
+            ("output_dim", max_slots),
+        ):
+            value = getattr(scorer_config, name)
+            if value is not None and value != expected:
+                raise ValueError(
+                    f"Compression scorer {name} must be {expected}, got {value}."
+                )
+
+
+class TokenProjectionValidator:
+    @classmethod
+    def validate_projection(cls, config: ConfigBase, *, rows: int) -> None:
+        for visit in ConfigurationVisit.walk(config, "TOKEN_MIXER or suffix generator"):
+            child = visit.config
+            if getattr(child, "compression_config", None) is not None:
+                raise ValueError(
+                    f"{visit.path} cannot recursively compress a projection."
+                )
+            mode = getattr(child, "routing_initialization_mode", None)
+            if getattr(mode, "name", None) == "DISABLED":
+                raise ValueError(f"{visit.path} cannot use external expert routing.")
+            if (
+                getattr(child, "compute_expert_mixture_flag", None) is False
+                and getattr(child, "routing_width", None) != 1
+            ):
+                raise ValueError(f"{visit.path} must return one row per input.")
+        stack = cast("LayerStackConfig", getattr(config, "stack_config", config))
+        layer = getattr(stack, "layer_config", None)
+        if stack is config:
+            model = getattr(
+                layer if layer is not None else config, "layer_model_config", None
+            )
+            if hasattr(model, "expert_model_config"):
+                raise ValueError(
+                    "TOKEN_MIXER and suffix generator experts require a MixtureOfExpertsModelConfig."
+                )
+            if model is not None and not isinstance(model, LinearLayerConfig):
+                raise TypeError(
+                    "TOKEN_MIXER and suffix generator layer templates require a linear projection."
+                )
+        if layer is not None:
+            has_rectangular_layer = stack.input_dim != stack.output_dim or (
+                stack.num_layers != 1 and stack.input_dim != stack.hidden_dim
+            )
+            if has_rectangular_layer and (layer.residual_config or layer.gate_config):
+                raise ValueError(
+                    "TOKEN_MIXER and suffix generation need stable dimensions for residuals and gates."
+                )
+        AdaptiveGroupingTraversal(
+            config, root="TOKEN_MIXER or suffix generator"
+        ).validate_sequence_input(sequence_length=rows, input_order="BATCH_FIRST")
+
+    @staticmethod
+    def validate_output(output: object, vectors: Tensor, width: int) -> None:
+        if (
+            not isinstance(output, Tensor)
+            or output.shape != (*vectors.shape[:2], width)
+            or output.device != vectors.device
+            or (
+                output.dtype != vectors.dtype
+                and not (
+                    vectors.dtype == torch.float32
+                    and torch.is_autocast_enabled(vectors.device.type)
+                    and output.dtype == torch.get_autocast_dtype(vectors.device.type)
+                )
+            )
+        ):
+            raise ValueError(
+                "Token-axis projections must preserve row layout, dtype and device "
+                f"and produce width {width}."
+            )
+
+    @staticmethod
+    def validate_projection_template(config: object) -> None:
+        if (
+            not isinstance(config, ConfigBase)
+            or not {"input_dim", "output_dim"}.issubset(config.__dataclass_fields__)
+            or not (
+                isinstance(config, LinearLayerConfig)
+                or callable(getattr(config.registry_owner(), "forward_sequence", None))
+            )
+        ):
+            raise TypeError(
+                "TOKEN_MIXER and suffix generation require a linear, layer stack, "
+                "expert model or recurrent composition."
+            )
+
+    @staticmethod
+    def validate_channel_sharing(shared: list[bool]) -> None:
+        if shared and not any(shared):
+            raise ValueError(
+                "share_parameters_flag needs at least one adaptive linear projection."
+            )
+
+    @staticmethod
+    def validate_shared_projection(projection: object) -> None:
+        if not isinstance(projection, LinearLayerConfig):
+            raise ValueError(
+                "Channel sharing requires linear projections or linear stacks."
+            )

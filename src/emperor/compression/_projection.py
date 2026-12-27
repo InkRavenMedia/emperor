@@ -7,83 +7,18 @@ import torch
 from torch import Tensor, nn
 
 from emperor._validation import (
-    AdaptiveGroupingTraversal,
-    ConfigurationVisit,
     RecurrentSlotLayout,
 )
+from emperor.compression._validation import TokenProjectionValidator
 from emperor.config import ConfigBase
 from emperor.linears import LinearAbstract, LinearLayer, LinearLayerConfig
 from emperor.nn import ForwardSchedule, TokenAxisModel
 
 if TYPE_CHECKING:
-    from emperor.layers import LayerStackConfig, LayerState
+    from emperor.layers import LayerState
 
     class _SequenceModel(Protocol):
         def forward_sequence(self, hidden: Tensor) -> LayerState: ...
-
-
-class TokenProjectionValidator:
-    @classmethod
-    def validate_projection(cls, config: ConfigBase, *, rows: int) -> None:
-        for visit in ConfigurationVisit.walk(config, "TOKEN_MIXER or suffix generator"):
-            child = visit.config
-            if getattr(child, "compression_config", None) is not None:
-                raise ValueError(
-                    f"{visit.path} cannot recursively compress a projection."
-                )
-            mode = getattr(child, "routing_initialization_mode", None)
-            if getattr(mode, "name", None) == "DISABLED":
-                raise ValueError(f"{visit.path} cannot use external expert routing.")
-            if (
-                getattr(child, "compute_expert_mixture_flag", None) is False
-                and getattr(child, "routing_width", None) != 1
-            ):
-                raise ValueError(f"{visit.path} must return one row per input.")
-        stack = cast("LayerStackConfig", getattr(config, "stack_config", config))
-        layer = getattr(stack, "layer_config", None)
-        if stack is config:
-            model = getattr(
-                layer if layer is not None else config, "layer_model_config", None
-            )
-            if hasattr(model, "expert_model_config"):
-                raise ValueError(
-                    "TOKEN_MIXER and suffix generator experts require a MixtureOfExpertsModelConfig."
-                )
-            if model is not None and not isinstance(model, LinearLayerConfig):
-                raise TypeError(
-                    "TOKEN_MIXER and suffix generator layer templates require a linear projection."
-                )
-        if layer is not None:
-            has_rectangular_layer = stack.input_dim != stack.output_dim or (
-                stack.num_layers != 1 and stack.input_dim != stack.hidden_dim
-            )
-            if has_rectangular_layer and (layer.residual_config or layer.gate_config):
-                raise ValueError(
-                    "TOKEN_MIXER and suffix generation need stable dimensions for residuals and gates."
-                )
-        AdaptiveGroupingTraversal(
-            config, root="TOKEN_MIXER or suffix generator"
-        ).validate_sequence_input(sequence_length=rows, input_order="BATCH_FIRST")
-
-    @staticmethod
-    def validate_output(output: object, vectors: Tensor, width: int) -> None:
-        if (
-            not isinstance(output, Tensor)
-            or output.shape != (*vectors.shape[:2], width)
-            or output.device != vectors.device
-            or (
-                output.dtype != vectors.dtype
-                and not (
-                    vectors.dtype == torch.float32
-                    and torch.is_autocast_enabled(vectors.device.type)
-                    and output.dtype == torch.get_autocast_dtype(vectors.device.type)
-                )
-            )
-        ):
-            raise ValueError(
-                "Token-axis projections must preserve row layout, dtype and device "
-                f"and produce width {width}."
-            )
 
 
 @dataclass(frozen=True)
@@ -97,19 +32,10 @@ class TokenProjection:
     def prepare(self, config: object, input_dim: int, output_dim: int) -> ConfigBase:
         if config is None:
             config = LinearLayerConfig(bias_flag=True)
-        if (
-            not isinstance(config, ConfigBase)
-            or not {"input_dim", "output_dim"}.issubset(config.__dataclass_fields__)
-            or not (
-                isinstance(config, LinearLayerConfig)
-                or callable(getattr(config.registry_owner(), "forward_sequence", None))
-            )
-        ):
-            raise TypeError(
-                "TOKEN_MIXER and suffix generation require a linear, layer stack, "
-                "expert model or recurrent composition."
-            )
-        projection = TokenAxisModel(input_dim, output_dim).prepare(config)
+        self.VALIDATOR.validate_projection_template(config)
+        projection = TokenAxisModel(input_dim, output_dim).prepare(
+            cast(ConfigBase, config)
+        )
         self.VALIDATOR.validate_projection(
             projection, rows=self.channels if self.sequence else 1
         )
@@ -121,18 +47,12 @@ class TokenProjection:
         shared = [
             self.__bind_channel_sharing(model) for model in models if model is not None
         ]
-        if shared and not any(shared):
-            raise ValueError(
-                "share_parameters_flag needs at least one adaptive linear projection."
-            )
+        self.VALIDATOR.validate_channel_sharing(shared)
 
     def __bind_channel_sharing(self, config: ConfigBase) -> bool:
         layer = getattr(config, "layer_config", None)
         projection = config if layer is None else layer.layer_model_config
-        if not isinstance(projection, LinearLayerConfig):
-            raise ValueError(
-                "Channel sharing requires linear projections or linear stacks."
-            )
+        self.VALIDATOR.validate_shared_projection(projection)
         share = getattr(projection, "share_across_channels", None)
         if share is None:
             return False
