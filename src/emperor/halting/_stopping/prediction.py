@@ -7,19 +7,24 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor
 
+from ._validation.prediction import (
+    PredictionConfigValidator,
+    PredictionHistoryValidator,
+)
+
 
 @dataclass(frozen=True, kw_only=True)
 class PredictionConfig(ABC):
+    VALIDATOR = PredictionConfigValidator
+
     min_steps: int = 1
 
     def __post_init__(self) -> None:
-        if type(self.min_steps) is not int or self.min_steps < 1:
-            raise ValueError("min_steps must be a positive integer.")
+        self.VALIDATOR.validate_minimum_steps(self.min_steps)
 
-    @staticmethod
-    def validate_threshold(value: float) -> None:
-        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-            raise ValueError("Expected a finite nonnegative threshold.")
+    @classmethod
+    def validate_threshold(cls, value: float) -> None:
+        cls.VALIDATOR.validate_threshold(value)
 
     def start(self) -> PredictionHistory:
         return PredictionHistory(self)
@@ -29,6 +34,8 @@ class PredictionConfig(ABC):
 
 
 class PredictionHistory:
+    VALIDATOR = PredictionHistoryValidator
+
     streak: Tensor
     threshold: Tensor
 
@@ -39,15 +46,9 @@ class PredictionHistory:
         self.previous: Tensor | None = None
         self.halted: Tensor | None = None
 
-    @staticmethod
-    def distribution(logits: Tensor) -> Tensor:
-        if logits.ndim < 2 or logits.size(-1) < 2 or not logits.is_floating_point():
-            raise ValueError("Expected floating logits over at least two classes.")
-        if (
-            not (logits.isfinite() | logits.isneginf()).all()
-            or not logits.isfinite().any(-1).all()
-        ):
-            raise ValueError("Each row needs finite logits or masked classes (-inf).")
+    @classmethod
+    def distribution(cls, logits: Tensor) -> Tensor:
+        cls.VALIDATOR.validate_distribution_logits(logits)
         return logits.to(
             torch.float64 if logits.dtype == torch.float64 else torch.float32
         ).log_softmax(-1)
@@ -65,19 +66,13 @@ class PredictionHistory:
 
     @torch.no_grad()
     def observe(self, logits: Tensor) -> Tensor:
-        if logits.ndim != 2:
-            raise ValueError("Expected one class vector per sample.")
+        self.VALIDATOR.validate_sample_logits(logits)
         if isinstance(self.policy, DynamicConfidenceConfig):
-            if not logits.is_floating_point():
-                raise ValueError("Expected floating logits.")
+            self.VALIDATOR.validate_dynamic_logits(logits)
             logits = logits.to(torch.float64)
             logits = (logits - logits.amax(-1, keepdim=True)) / self.policy.scale
         current = self.distribution(logits)
-        if self.previous is not None and (
-            current.shape != self.previous.shape
-            or current.device != self.previous.device
-        ):
-            raise ValueError("Incompatible prediction history.")
+        self.VALIDATOR.validate_prediction_history(self.previous, current)
         self.step += 1
         ready = self.policy.ready(self, current) & (self.step >= self.policy.min_steps)
         self.previous = current
@@ -127,12 +122,7 @@ class CATEConfig(PredictionConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if type(self.agreement_steps) is not int or self.agreement_steps < 2:
-            raise ValueError("agreement_steps must be an integer of at least two.")
-        for value in (self.initial_threshold, self.discount, self.smoothing):
-            self.validate_threshold(value)
-            if value > 1:
-                raise ValueError("CATE parameters must be in [0,1].")
+        self.VALIDATOR.validate_cate_parameters(self)
 
     def ready(self, history: PredictionHistory, current: Tensor) -> Tensor:
         confidence, label = current.exp().max(-1)
@@ -162,10 +152,7 @@ class DynamicConfidenceConfig(PredictionConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.validate_threshold(self.scale)
-        self.validate_threshold(self.threshold)
-        if self.scale == 0 or self.threshold > 1:
-            raise ValueError("Expected positive scale and threshold in [0,1].")
+        self.VALIDATOR.validate_dynamic_confidence(self)
 
     def ready(self, history: PredictionHistory, current: Tensor) -> Tensor:
         return current.amax(-1).exp() > self.threshold
@@ -179,14 +166,7 @@ class AnswerConvergenceConfig(PredictionConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.validate_threshold(self.confidence_threshold)
-        self.validate_threshold(self.js_threshold)
-        if (
-            self.confidence_threshold > 1
-            or type(self.window) is not int
-            or self.window < 2
-        ):
-            raise ValueError("Expected probability threshold and at least two answers.")
+        self.VALIDATOR.validate_answer_convergence(self)
 
     def ready(self, history: PredictionHistory, current: Tensor) -> Tensor:
         prior = history.previous

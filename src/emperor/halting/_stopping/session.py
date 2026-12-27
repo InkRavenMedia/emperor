@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import cast
 
 import torch
 from torch import Tensor, nn
@@ -10,6 +11,7 @@ from torch import Tensor, nn
 from emperor._validation import DistributedForward
 from emperor.nn import ForwardSchedule
 
+from ._validation.session import TaskReadoutValidator
 from .convergence import ContinuousHistory, ContinuousStabilityConfig
 from .prediction import PredictionConfig
 from .reference import ReferenceRun
@@ -19,6 +21,8 @@ _ReadoutModules = tuple[nn.Module | None, ...]
 
 
 class TaskReadout:
+    VALIDATOR = TaskReadoutValidator
+
     spatial_mask: ContextVar[Tensor | None] = ContextVar(
         "emperor_spatial_mask", default=None
     )
@@ -48,10 +52,9 @@ class TaskReadout:
     @classmethod
     def require(cls) -> _Readout:
         binding = cls._current.get()
-        if binding is None:
-            raise ValueError("Prediction stopping requires a bound task readout.")
+        cls.VALIDATOR.validate_readout_binding(binding)
         cls.check_bound_modules()
-        return binding[0]
+        return cast("tuple[_Readout,_ReadoutModules]", binding)[0]
 
     @classmethod
     def check_bound_modules(cls) -> None:
@@ -71,6 +74,8 @@ class TaskReadout:
 
 
 class StoppingSession:
+    VALIDATOR = TaskReadoutValidator
+
     def __init__(
         self, config: PredictionConfig | ContinuousStabilityConfig | None
     ) -> None:
@@ -79,8 +84,7 @@ class StoppingSession:
         self.history = config.start() if config is not None else None
         self.readout = TaskReadout.require()
         self.valid = TaskReadout.spatial_mask.get()
-        if isinstance(self.history, ContinuousHistory) != (self.valid is not None):
-            raise ValueError("Stopping policy does not match the task readout.")
+        self.VALIDATOR.validate_stopping_policy(self.history, self.valid)
         self.halted: Tensor | None = None
 
     @classmethod
@@ -114,8 +118,7 @@ class StoppingSession:
                     hidden.index_select(0, rows),
                     None if padding is None else padding.index_select(0, rows),
                 )
-            if prediction.size(0) != rows.numel():
-                raise ValueError("Task readout must preserve samples.")
+            self.VALIDATOR.validate_sample_count(prediction, rows)
             full = prediction.new_zeros((active.numel(), *prediction.shape[1:]))
             full.index_copy_(0, rows, prediction)
             if isinstance(self.history, ContinuousHistory):

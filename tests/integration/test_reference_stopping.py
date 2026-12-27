@@ -165,3 +165,27 @@ def test_retrieval_rejects_modified_index():
     index.keys.add_(1)
     with pytest.raises(ValueError, match="modified"):
         index.start(identity, ("x",))
+
+
+def test_reference_validation_precedes_scoring_and_preserves_input_state():
+    from emperor.halting import ExitIdentity, SpikeCPConfig
+
+    class RejectingValidator(ExitIdentity.VALIDATOR):
+        @staticmethod
+        def validate_labeled_samples(identity, ids, logits, labels):
+            raise RuntimeError("rejected calibration inputs")
+
+    class RejectingIdentity(ExitIdentity):
+        VALIDATOR = RejectingValidator
+
+    identity = RejectingIdentity("model", ("a", "b"), "normalized", 2)
+    samples = ("a", "b")
+    policy = SpikeCPConfig(target=0.5, max_size=3)
+    logits = torch.ones(2, 2, 2)
+    labels = torch.tensor([1, 0])
+    with pytest.raises(ValueError, match="unique nonempty sample identifiers"):
+        policy.calibrate(identity, ("a", "a"), logits, labels)
+    with pytest.raises(RuntimeError, match="rejected calibration inputs"):
+        policy.calibrate(identity, samples, logits, labels)
+    torch.testing.assert_close(logits, torch.ones_like(logits))
+    assert labels.tolist() == [1, 0]

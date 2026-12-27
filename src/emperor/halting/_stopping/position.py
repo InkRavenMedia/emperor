@@ -7,27 +7,27 @@ from emperor.halting._base import HaltingStateBase
 from emperor.layers import LayerState
 from emperor.nn import ForwardSchedule
 
-from .prediction import PredictionConfig, PredictionHistory
+from ._validation.position import (
+    PixelEntropyValidator,
+    TokenCommitmentValidator,
+    TokenConvergenceValidator,
+)
+from .prediction import PredictionHistory
 from .session import TaskReadout
 
 
 @dataclass(frozen=True)
 class PixelEntropyConfig:
+    VALIDATOR = PixelEntropyValidator
+
     entropy_threshold: float = 0.05
 
     def __post_init__(self) -> None:
-        PredictionConfig.validate_threshold(self.entropy_threshold)
+        self.VALIDATOR.validate_threshold(self.entropy_threshold)
 
     @torch.no_grad()
     def ready(self, pixel_logits: Tensor, valid: Tensor) -> Tensor:
-        if (
-            pixel_logits.ndim < 3
-            or valid.shape != pixel_logits.shape[:-1]
-            or valid.dtype != torch.bool
-        ):
-            raise ValueError(
-                "Expected aligned categorical pixels and a Boolean spatial mask."
-            )
+        self.VALIDATOR.validate_pixel_logits(pixel_logits, valid)
         logits = pixel_logits.masked_fill(~valid.unsqueeze(-1), 0)
         entropy = PredictionHistory.entropy(PredictionHistory.distribution(logits))
         count = valid.flatten(1).sum(-1)
@@ -44,23 +44,22 @@ class TokenConvergenceState(HaltingStateBase):
 
 @dataclass(frozen=True)
 class TokenConvergenceConfig:
+    VALIDATOR = TokenConvergenceValidator
+
     kl_threshold: float
 
     def __post_init__(self) -> None:
-        PredictionConfig.validate_threshold(self.kl_threshold)
-        if self.kl_threshold == 0:
-            raise ValueError("Token convergence requires a positive KL threshold.")
+        self.VALIDATOR.validate_kl_threshold(self.kl_threshold)
 
-    @staticmethod
-    def validate_conditional_readout() -> None:
-        TaskReadout.check_bound_modules()
+    @classmethod
+    def validate_conditional_readout(
+        cls,
+    ) -> None:
+        cls.VALIDATOR.validate_conditional_readout()
 
-    @staticmethod
-    def validate_input(state: LayerState, training: bool) -> None:
-        if not hasattr(state, "target_key_padding_mask"):
-            raise ValueError("Token convergence requires a decoder.")
-        if not training:
-            TaskReadout.require()
+    @classmethod
+    def validate_input(cls, state: LayerState, training: bool) -> None:
+        cls.VALIDATOR.validate_input(state, training)
 
     def check_answer(
         self,
@@ -74,16 +73,9 @@ class TokenConvergenceConfig:
         valid = torch.ones_like(output.hidden[..., 0], dtype=torch.bool)
         if padding is not None:
             valid = ~padding if padding.dtype == torch.bool else ~padding.isneginf()
-        if valid.shape != output.hidden.shape[:2] or output.hidden.ndim != 3:
-            raise ValueError("Expected aligned hidden rows and padding.")
+        self.VALIDATOR.validate_hidden_rows(output.hidden, valid)
         if final_step:
-            if state is not None and (
-                output.hidden.shape != state.output_hidden.shape
-                or not torch.equal(valid, state.valid_mask)
-            ):
-                raise ValueError(
-                    "Token convergence requires fixed positions and vocabulary."
-                )
+            self.VALIDATOR.validate_token_history(state, output.hidden, valid)
             if state is None:
                 selected = output.hidden
                 depths = valid.long()
@@ -115,16 +107,7 @@ class TokenConvergenceConfig:
         *,
         final_step: bool = False,
     ) -> TokenConvergenceState:
-        if (
-            hidden.ndim != 3
-            or logits.ndim != 3
-            or hidden.shape[:2] != valid.shape
-            or logits.shape[:2] != valid.shape
-            or valid.dtype != torch.bool
-        ):
-            raise ValueError(
-                "Expected aligned hidden rows, token logits and Boolean mask."
-            )
+        self.VALIDATOR.validate_token_logits(hidden, logits, valid)
         current = PredictionHistory.distribution(
             logits.detach().masked_fill(~valid.unsqueeze(-1), 0)
         )
@@ -134,14 +117,7 @@ class TokenConvergenceConfig:
             selected = hidden
             stable = torch.zeros_like(valid)
         else:
-            if (
-                current.shape != state.previous.shape
-                or hidden.shape != state.output_hidden.shape
-                or not torch.equal(valid, state.valid_mask)
-            ):
-                raise ValueError(
-                    "Token convergence requires fixed positions and vocabulary."
-                )
+            self.VALIDATOR.validate_token_history(state, hidden, valid, current)
             step = state.step + 1
             depths = state.depths
             selected = torch.where(
@@ -168,18 +144,15 @@ class TokenCommitment:
 
 @dataclass(frozen=True)
 class JustOnTimeConfig:
+    VALIDATOR = TokenCommitmentValidator
+
     radius: int = 8
     decay: float = 0.5
     minimum: float = 1.0
     maximum: float = 90.0
 
     def __post_init__(self) -> None:
-        if type(self.radius) is not int or self.radius < 1:
-            raise ValueError("radius must be a positive integer.")
-        for value in (self.minimum, self.maximum, self.decay):
-            PredictionConfig.validate_threshold(value)
-        if not 0 < self.decay <= 1 or not 1 <= self.minimum < self.maximum:
-            raise ValueError("Expected 0 < decay <= 1 and 1 <= minimum < maximum.")
+        self.VALIDATOR.validate_commitment_schedule(self)
 
     @torch.no_grad()
     def commit(
@@ -192,24 +165,14 @@ class JustOnTimeConfig:
         *,
         scheduled: Tensor | None = None,
     ) -> TokenCommitment:
-        if (
-            tokens.ndim != 2
-            or tokens.dtype != torch.long
-            or logits.ndim != 3
-            or logits.shape[:2] != tokens.shape
-            or not logits.is_floating_point()
-        ):
-            raise ValueError("Expected integer token IDs and aligned class logits.")
+        self.VALIDATOR.validate_token_scores(tokens, logits)
         if scheduled is None:
             scheduled = torch.zeros_like(valid)
-        if any(
-            mask.dtype != torch.bool or mask.shape != tokens.shape
-            for mask in (valid, resolved, eligible, scheduled)
-        ):
-            raise ValueError("Expected aligned Boolean decoding masks.")
+        self.VALIDATOR.validate_decoding_masks(
+            tokens, valid, resolved, eligible, scheduled
+        )
         candidates = valid & ~resolved & eligible
-        if (scheduled & ~candidates).any():
-            raise ValueError("Scheduled transfers must be eligible unresolved tokens.")
+        self.VALIDATOR.validate_scheduled_transfers(scheduled, candidates)
         if tokens.size(1) == 0:
             return TokenCommitment(
                 tokens.clone(), resolved.clone(), valid.logical_not().all(1)
