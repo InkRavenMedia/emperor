@@ -9,12 +9,15 @@ from emperor.attention._runtime import (
     MultiHeadAttentionInputs,
 )
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.layers import Layer
-from emperor.nn import Module
+from emperor.layers import Layer, LayerState
+from emperor.linears import LinearAbstract
+from emperor.nn import Module, TokenAxisModel
 
 if TYPE_CHECKING:
-    from emperor.attention._config import MultiHeadAttentionConfig
-    from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
+    from emperor.attention._config import (
+        MultiHeadAttentionConfig,
+        ProjectionModelConfig,
+    )
 
 
 class ProjectorBase(Module):
@@ -44,12 +47,23 @@ class ProjectorBase(Module):
         )
 
     def _build_output_model(self) -> nn.Module:
-        return self._create_model(self.value_projection_dim, self.embedding_dim)
+        return self._create_role_model("output")
 
-    def _create_model(self, input_dim: int, output_dim: int) -> nn.Module:
-        template = self.projection_model_config
+    def _create_role_model(self, role: str) -> nn.Module:
+        input_dim, output_dim = self.cfg.projection_shapes()[role]
+        template = self.cfg.projection_template(role)
         self.VALIDATOR.validate_projection_template(template)
-        template = cast("LayerStackConfig | RecurrentCompositionConfig", template)
+        assert template is not None
+        return self.build_projection(template, input_dim, output_dim)
+
+    @staticmethod
+    def build_projection(
+        template: "ProjectionModelConfig", input_dim: int, output_dim: int
+    ) -> Module:
+        from emperor.experts import MixtureOfExpertsModelConfig
+
+        if isinstance(template, MixtureOfExpertsModelConfig):
+            return TokenAxisModel(input_dim, output_dim).prepare(template).build()
         overrides = type(template)(input_dim=input_dim, output_dim=output_dim)
         return template.build(overrides)
 
@@ -86,9 +100,12 @@ class ProjectorBase(Module):
         state: AttentionProjectionState,
         input_mask: Tensor | None = None,
     ) -> Tensor:
-        projection = Layer.run_model_from_hidden(
-            cast(Module, model), tensor, input_mask=input_mask
-        )
+        if isinstance(model, LinearAbstract):
+            projection = LayerState.run_tensor_module(model, tensor)
+        else:
+            projection = Layer.run_model_from_hidden(
+                cast(Module, model), tensor, input_mask=input_mask
+            )
         state.add_loss(projection.loss)
         return projection.hidden
 

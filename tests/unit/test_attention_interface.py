@@ -71,6 +71,10 @@ BASE_CONFIG_FIELDS = (
     "relative_positional_embedding_config",
     "source_memory_flag",
     "source_memory_config",
+    "query_model_config",
+    "key_model_config",
+    "value_model_config",
+    "output_model_config",
 )
 
 

@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 from emperor.attention._variants.mixture.config_validation import (
@@ -17,7 +17,15 @@ if TYPE_CHECKING:
         SparseTopKMixtureOfExpertsConfig,
     )
     from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
+    from emperor.linears import LinearLayerConfig
     from emperor.memory import DynamicMemoryConfig
+
+    ProjectionModelConfig = (
+        LayerStackConfig
+        | RecurrentCompositionConfig
+        | LinearLayerConfig
+        | MixtureOfExpertsModelConfig
+    )
 
 
 @dataclass
@@ -83,6 +91,47 @@ class MultiHeadAttentionConfig(ConfigBase):
         "Memory generator and chunk grouping configuration; required when source_memory_flag is enabled."
     )
 
+    _: KW_ONLY
+    query_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Independent query model template. Falls back to projection_model_config."
+    )
+    key_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Independent key model template. Falls back to projection_model_config."
+    )
+    value_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Independent value model template. Falls back to projection_model_config."
+    )
+    output_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Independent output model template. Falls back to projection_model_config."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        """Active learned roles and their parent-owned (input, output) widths."""
+        width = cast(int, self.embedding_dim)
+        query = self.query_key_projection_dim or width
+        value = self.value_projection_dim or width
+        return {
+            "query": (width, query),
+            "key": (width, query),
+            "value": (width, value),
+            "output": (value, width),
+        }
+
+    def projection_field(self, role: str) -> str:
+        name = f"{role}_model_config"
+        return (
+            name if getattr(self, name, None) is not None else "projection_model_config"
+        )
+
+    def projection_template(self, role: str) -> "ProjectionModelConfig | None":
+        return getattr(self, self.projection_field(role))
+
+    def projection_roots(self) -> dict[str, object]:
+        return {
+            self.projection_field(role): self.projection_template(role)
+            for role in self.projection_shapes()
+        }
+
 
 class SelfAttentionProjectionStrategy(BaseOptions):
     FUSED = 0
@@ -106,6 +155,18 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
         "Optional RoPE frequency base for full-sequence self-attention; no KV cache offsets."
     )
 
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        if self.projection_strategy == SelfAttentionProjectionStrategy.FUSED:
+            return {"qkv": (width, 3 * width), "output": (width, width)}
+        if self.projection_strategy == SelfAttentionProjectionStrategy.FUSED_KEY_VALUE:
+            return {
+                "query": (width, width),
+                "key_value": (width, 2 * width),
+                "output": (width, width),
+            }
+        return super().projection_shapes()
+
     def _registry_owner(self) -> type:
         from emperor.attention._variants.self_attention.layer import SelfAttention
 
@@ -122,6 +183,12 @@ class IndependentAttentionConfig(MultiHeadAttentionConfig):
 
 class MixtureAttentionConfig(MultiHeadAttentionConfig):
     VALIDATOR = MixtureAttentionConfigValidator
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        if self.kv_has_expert_axis:
+            return {}
+        shapes = super().projection_shapes()
+        return {"key": shapes["key"], "value": shapes["value"]}
 
     @property
     def expert_branch_count(self) -> int:

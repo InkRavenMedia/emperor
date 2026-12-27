@@ -70,9 +70,10 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
         cls.validate_projection_stack(
             router.model_config, model.embedding_dim, slot_count
         )
-        validator.ROUTER_VALIDATOR.validate_expert_stack(
-            model.cfg.projection_model_config, input_order="SEQUENCE_FIRST"
-        )
+        for template in config.projection_roots().values():
+            validator.ROUTER_VALIDATOR.validate_expert_stack(
+                template, input_order="SEQUENCE_FIRST"
+            )
         if model.causal_attention_mask_flag and validator.ROUTER_VALIDATOR.has_grouping(
             model.cfg
         ):

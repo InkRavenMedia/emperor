@@ -28,9 +28,6 @@ class SelfAttentionProjector(ProjectorBase):
         self.value_model: nn.Module | None = None
         self.__build_projection_models()
 
-    def _build_output_model(self) -> nn.Module:
-        return self._create_model(self.embedding_dim, self.embedding_dim)
-
     def __build_projection_models(self) -> None:
         match self.projection_strategy:
             case SelfAttentionProjectionStrategy.FUSED:
@@ -44,18 +41,16 @@ class SelfAttentionProjector(ProjectorBase):
                 self.__build_separate_qkv_projection_models()
 
     def __build_fused_qkv_projection_model(self) -> None:
-        self.qkv_model = self._create_model(self.embedding_dim, self.embedding_dim * 3)
+        self.qkv_model = self._create_role_model("qkv")
 
     def __build_query_and_fused_key_value_projection_models(self) -> None:
-        self.query_model = self._create_model(self.embedding_dim, self.embedding_dim)
-        self.key_value_model = self._create_model(
-            self.embedding_dim, self.embedding_dim * 2
-        )
+        self.query_model = self._create_role_model("query")
+        self.key_value_model = self._create_role_model("key_value")
 
     def __build_separate_qkv_projection_models(self) -> None:
-        self.query_model = self._create_model(self.embedding_dim, self.embedding_dim)
-        self.key_model = self._create_model(self.embedding_dim, self.embedding_dim)
-        self.value_model = self._create_model(self.embedding_dim, self.embedding_dim)
+        self.query_model = self._create_role_model("query")
+        self.key_model = self._create_role_model("key")
+        self.value_model = self._create_role_model("value")
 
     def _compute_qkv_projections(
         self,
