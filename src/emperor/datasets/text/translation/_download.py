@@ -11,11 +11,14 @@ from pathlib import Path
 from filelock import FileLock
 
 from emperor.datasets.text.translation._manifest import Multi30kFile
+from emperor.datasets.text.translation._validation import Multi30kValidator
 
 DownloadFunction = Callable[[str, Path], object]
 
 
 class DownloadSupport:
+    VALIDATOR = Multi30kValidator
+
     archive_dir: Path
     corpus_dir: Path
     _downloader: DownloadFunction
@@ -81,11 +84,7 @@ class DownloadSupport:
             if isinstance(result, (bytes, bytearray)):
                 temporary_path.write_bytes(result)
             actual_hash = self.__sha256(temporary_path)
-            if actual_hash != file_spec.sha256:
-                raise RuntimeError(
-                    f"SHA-256 mismatch for {file_spec.filename}: expected "
-                    f"{file_spec.sha256}, got {actual_hash}."
-                )
+            self.VALIDATOR.validate_archive_hash(actual_hash, file_spec)
             os.replace(temporary_path, archive_path)
         finally:
             temporary_path.unlink(missing_ok=True)
@@ -118,11 +117,11 @@ class DownloadSupport:
                 temporary_path.open("wb") as destination,
             ):
                 shutil.copyfileobj(source, destination)
-            if not self._text_file_is_valid(temporary_path, expected_lines):
-                raise RuntimeError(
-                    f"Prepared {text_path.name} does not contain "
-                    f"{expected_lines} UTF-8 lines."
-                )
+            self.VALIDATOR.validate_prepared_text(
+                self._text_file_is_valid(temporary_path, expected_lines),
+                text_path,
+                expected_lines,
+            )
             os.replace(temporary_path, text_path)
         finally:
             temporary_path.unlink(missing_ok=True)

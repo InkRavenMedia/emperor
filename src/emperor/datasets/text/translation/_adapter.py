@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
+
+from emperor.datasets.text.translation._validation import Multi30kValidator
 
 if TYPE_CHECKING:
     from emperor.datasets.text._wordpiece import WordPieceTokenizer
@@ -61,6 +63,8 @@ class _TranslationDataset(torch.utils.data.Dataset[tuple[torch.Tensor, torch.Ten
 
 
 class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
+    VALIDATOR = Multi30kValidator
+
     _SUPPORTED_STAGES = frozenset({"fit", "validate", "test"})
 
     source_language = "de"
@@ -98,11 +102,9 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
         requested_pair = (
             type(self).language_pair if language_pair is None else language_pair
         )
-        if tuple(requested_pair) != tuple(type(self).language_pair):
-            raise ValueError(
-                f"{type(self).__name__} only supports the language pair "
-                f"{type(self).language_pair!r}; got {tuple(requested_pair)!r}."
-            )
+        self.VALIDATOR.validate_language_pair(
+            type(self).__name__, type(self).language_pair, requested_pair
+        )
         broadcast_length = (
             type(self).sequence_length if sequence_length is None else sequence_length
         )
@@ -117,10 +119,9 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
             if target_sequence_length is None
             else target_sequence_length
         )
-        if self.batch_size <= 0:
-            raise ValueError("batch_size must be positive")
-        if self.source_sequence_length < 2 or self.target_sequence_length < 2:
-            raise ValueError("source and target sequence lengths must be at least 2")
+        self.VALIDATOR.validate_translation_lengths(
+            self.batch_size, self.source_sequence_length, self.target_sequence_length
+        )
         self.sequence_length = max(
             self.source_sequence_length, self.target_sequence_length
         )
@@ -152,8 +153,8 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
     def setup(self, stage: str | None = None) -> None:
         if stage == "predict":
             stage = "test"
-        if stage is not None and stage not in self._supported_stages():
-            raise ValueError(f"Unsupported Multi30k setup stage: {stage!r}")
+        if stage is not None:
+            self.VALIDATOR.validate_translation_stage(stage, self._supported_stages())
         self.prepare_data()
         self.tokenizer = Tokenizer.from_file(str(self.tokenizer_path))
         super().setup(stage)
@@ -169,11 +170,10 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
         self.test = self._dataset_for_split("test")
 
     def _dataset_for_split(self, split: str) -> _TranslationDataset:
-        if self.tokenizer is None:
-            raise RuntimeError("Multi30k tokenizer is not prepared")
+        self.VALIDATOR.validate_tokenizer_ready(self.tokenizer)
         return _TranslationDataset(
             self._read_pairs(split),
-            self.tokenizer,
+            cast("WordPieceTokenizer", self.tokenizer),
             self.source_sequence_length,
             self.target_sequence_length,
         )
@@ -187,11 +187,7 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
         )
         source_lines = source_path.read_text(encoding="utf-8").splitlines()
         target_lines = target_path.read_text(encoding="utf-8").splitlines()
-        if len(source_lines) != len(target_lines):
-            raise RuntimeError(
-                f"Multi30k {split} source/target line counts do not match: "
-                f"{len(source_lines)} != {len(target_lines)}."
-            )
+        self.VALIDATOR.validate_parallel_line_counts(split, source_lines, target_lines)
         return list(zip(source_lines, target_lines, strict=True))
 
     def _split_filename(self, split: str) -> str:
@@ -200,10 +196,9 @@ class _Multi30k(DownloadSupport, TokenizerSupport, DataModule):
     def _loader(
         self, dataset: _TranslationDataset | None, *, train: bool
     ) -> torch.utils.data.DataLoader[object]:
-        if dataset is None:
-            raise RuntimeError("Call setup() before requesting a Multi30k data loader")
+        self.VALIDATOR.validate_loader_dataset(dataset)
         return self.standard_loader(
-            dataset,
+            cast(_TranslationDataset, dataset),
             train=train,
             seed=self.seed,
             drop_last=False,
