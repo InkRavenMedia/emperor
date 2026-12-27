@@ -12,6 +12,7 @@ from emperor_workbench.api.v1.model_packages._contracts import (
     DatasetGroupResponse,
     DatasetResponse,
     DatasetsResponse,
+    GateCompositionResponse,
     ModelIdentityResponse,
     ModelsResponse,
     MonitorOptionResponse,
@@ -170,6 +171,19 @@ def config_schema_response(schema: ConfigurationSchema) -> ConfigSchemaResponse:
         model=schema.identity.model,
         fields=[
             ConfigFieldResponse(
+                preserveExplicit=field.preserve_explicit,
+                gateParent=field.gate_parent,
+                gateActivationSource=field.gate_activation_source,
+                gateCompositions=[
+                    GateCompositionResponse(
+                        name=choice.name,
+                        parallel=choice.parallel,
+                        valueActivation=choice.value_activation,
+                        gateActivation=choice.gate_activation,
+                        operation=choice.operation,
+                    )
+                    for choice in field.gate_compositions
+                ],
                 key=field.key,
                 configKey=field.key,
                 flag=field.flag,

@@ -5,6 +5,7 @@ from typing import Any
 
 from model_runtime.inspection import SearchAxis
 from model_runtime.packages import (
+    RuntimeDefaultsSpec,
     config_key_to_model_param,
     normalize_key,
     serialize_config_value,
@@ -161,6 +162,10 @@ def adapt_search(
             )
 
         canonical_key = normalize_key(axis.key)
+        if canonical_key in selections and RuntimeDefaultsSpec.is_gate_setting(
+            canonical_key
+        ):
+            raise RunPlanFailure(f"Duplicate gate search axis '{axis.key}'.")
         if canonical_key not in selections:
             ordered_keys.append(canonical_key)
         selections[canonical_key] = SearchAxisSelection(

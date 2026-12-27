@@ -587,7 +587,7 @@ export function defaultConfigFieldValue(field: ConfigField) {
   return normalizeConfigFieldValue(field, field.default);
 }
 
-export const SCOPED_WEIGHT_NORMALIZATION_DEFAULT = "use-default";
+export const INHERITED_CONFIG_VALUE = "use-default";
 
 export function isScopedWeightNormalization(field: ConfigField) {
   return (
@@ -595,8 +595,14 @@ export function isScopedWeightNormalization(field: ConfigField) {
   );
 }
 
+export function hasInheritedSelectOption(field: ConfigField) {
+  return isScopedWeightNormalization(field) ||
+    (field.preserveExplicit === true && field.type !== "bool" && field.choices.length > 0);
+}
+
 export function isRedundantConfigOverride(field: ConfigField, value: ConfigValue | string) {
   return (
+    !field.preserveExplicit &&
     !isScopedWeightNormalization(field) &&
     normalizeConfigFieldValue(field, value) === defaultConfigFieldValue(field)
   );
@@ -719,8 +725,13 @@ export function configFieldSelectOptions(
       ? "Default (ADAM)"
       : "None";
   return [
-    ...(isScopedWeightNormalization(field)
-      ? [{ value: SCOPED_WEIGHT_NORMALIZATION_DEFAULT, label: "Default" }]
+    ...(hasInheritedSelectOption(field)
+      ? [{
+          value: INHERITED_CONFIG_VALUE,
+          label: field.preserveExplicit
+            ? `Inherited (${field.gateParent ?? field.default ?? (field.gateCompositions?.length ? "GateConfig" : "None")})`
+            : "Default",
+        }]
       : []),
     ...(includeNone ? [{ value: "", label: defaultLabel }] : []),
     ...field.choices.map((choice) => ({

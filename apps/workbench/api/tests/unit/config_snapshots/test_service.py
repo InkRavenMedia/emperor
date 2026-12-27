@@ -465,6 +465,44 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
             "02b4985c99d58484894d2029be3ff571918cb66545fedc8288176d6028fdec85",
         )
 
+    def test_snapshot_preserves_gate_intent_and_rejects_owned_edits(self) -> None:
+        def save(overrides: dict[str, str], name: str) -> ConfigSnapshotRecord:
+            return self.service.create_snapshot(
+                model="linears/linear",
+                preset="baseline",
+                name=name,
+                overrides=overrides,
+            )
+
+        gate = {
+            "STACK_GATE_FLAG": "true",
+            "GATE_COMPOSITION_OPTION": "SwiGLUGateConfig",
+        }
+        self.assertEqual(self.service.canonical_overrides(save(gate, "swiglu")), gate)
+        for key, value in (
+            ("GATE_ACTIVATION", ""),
+            ("GATE_ACTIVATION", "SIGMOID"),
+            ("GATE_OPTION", "MULTIPLIER"),
+            ("STACK_ACTIVATION", "DISABLED"),
+        ):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ConfigSnapshotFailure):
+                    save({**gate, key: value}, "invalid")
+        controller = {
+            **gate,
+            "GATE_STACK_INDEPENDENT_FLAG": "true",
+            "GATE_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG": "true",
+            "GATE_STACK_ACTIVATION": "TANH",
+        }
+        self.assertEqual(
+            self.service.canonical_overrides(save(controller, "custom controller")),
+            controller,
+        )
+        explicit = {"GATE_ACTIVATION": "SIGMOID", "GATE_COMPOSITION_OPTION": ""}
+        self.assertEqual(
+            self.service.canonical_overrides(save(explicit, "legacy")), explicit
+        )
+
     def test_snapshot_preserves_explicit_scoped_normalization_null(self) -> None:
         overrides = {
             "WEIGHT_OPTION_FLAG": "true",

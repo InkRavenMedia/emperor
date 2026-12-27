@@ -8,9 +8,9 @@ import { SelectOnlyDropdown } from "@/features/workbench/components/screen/selec
 import { HoverTooltip } from "@/features/workbench/components/shared/hover-tooltip";
 import { type RuntimeDefaultsFieldPresentation } from "@/features/workbench/state/runtime-defaults/runtime-defaults-presentation";
 import {
-  SCOPED_WEIGHT_NORMALIZATION_DEFAULT,
+  INHERITED_CONFIG_VALUE,
   isPresentConfigOptionValue,
-  isScopedWeightNormalization,
+  hasInheritedSelectOption,
 } from "@/lib/config";
 import { cn } from "@/lib/utils";
 
@@ -242,7 +242,15 @@ export function ConfigFieldValueEditor({
         className,
       )}
     >
-      {field.type === "bool" ? (
+      {field.gateState?.fixed ? (
+        <output
+          id={controlId}
+          aria-label={controlLabel ?? presentation.label}
+          className={cn("rounded-control border border-line px-3 py-2 text-sm text-ink-dim", resetPaddingClassName)}
+        >
+          {field.gateState.fixed}
+        </output>
+      ) : field.type === "bool" ? (
         <BooleanSegmentedControl
           id={controlId}
           label={controlLabel ?? presentation.label}
@@ -266,8 +274,8 @@ export function ConfigFieldValueEditor({
           disabled={isControlDisabled}
           onChange={(nextValue) => {
             if (
-              nextValue === SCOPED_WEIGHT_NORMALIZATION_DEFAULT &&
-              isScopedWeightNormalization(field)
+              nextValue === INHERITED_CONFIG_VALUE &&
+              hasInheritedSelectOption(field)
             ) {
               onReset(field.key);
             } else {
@@ -306,17 +314,31 @@ export function ConfigFieldValueEditor({
           className={inputClassName}
         />
       )}
+      {field.gateState?.summary && (
+        <p className="mt-1 text-xs leading-5 text-ink-dim">{field.gateState.summary}</p>
+      )}
+      {field.gateState?.conflicts?.map((conflict) => (
+        <div role="alert" key={conflict.key} className="mt-1 break-words text-xs leading-5 text-amber">
+          Gate conflict with {conflict.key} = {conflict.value || "None"}.{" "}
+          {conflict.locked ? "This preset fixes the setting." : (
+            <button type="button" className="underline" onClick={() => onReset(conflict.key)}>
+              Clear {conflict.key}
+            </button>
+          )}
+        </div>
+      ))}
       {showResetButton && (
         <IconButton
           label={resolvedResetLabel}
           title={resetTitle ?? resolvedResetLabel}
           size="sm"
           variant="edge"
-          disabled={isControlDisabled}
+          disabled={isLocked || (disabled && !field.preserveExplicit)}
           onClick={() => onReset(field.key)}
           icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
           className={cn(
-            "absolute top-1/2 z-40 -translate-y-1/2 rounded-control-md border-line bg-white/[0.055] text-ink-faint shadow-card-subtle hover:bg-white/[0.09] hover:text-ink",
+            "absolute z-40 rounded-control-md border-line bg-white/[0.055] text-ink-faint shadow-card-subtle hover:bg-white/[0.09] hover:text-ink",
+            field.gateState ? "top-1" : "top-1/2 -translate-y-1/2",
             resetInsetClassName,
           )}
         />

@@ -15,19 +15,31 @@ _STACK_CONTROLS = (
     "recurrent_stack_halting_flag",
     "recurrent_halting_stack_independent_flag",
 )
-_SECTION_CONTROLS = {
-    prefix + control
-    for prefix in ("", "router_", "expert_", "ff_", "attn_")
-    for control in _STACK_CONTROLS
-} | {
-    f"{prefix}{component}_{control}"
-    for prefix in ("", "router_")
-    for component in ("weight", "bias", "diagonal", "mask")
-    for control in ("option_flag", "generator_stack_independent_flag")
-} | {
-    f"{prefix}attn_source_memory_flag"
-    for prefix in ("", "encoder_", "decoder_self_", "decoder_cross_")
-}
+_SECTION_CONTROLS = (
+    {
+        prefix + control
+        for prefix in (
+            "",
+            "router_",
+            "expert_",
+            "ff_",
+            "attn_",
+            "token_mixer_",
+            "channel_mixer_",
+        )
+        for control in _STACK_CONTROLS
+    }
+    | {
+        f"{prefix}{component}_{control}"
+        for prefix in ("", "router_")
+        for component in ("weight", "bias", "diagonal", "mask")
+        for control in ("option_flag", "generator_stack_independent_flag")
+    }
+    | {
+        f"{prefix}attn_source_memory_flag"
+        for prefix in ("", "encoder_", "decoder_self_", "decoder_cross_")
+    }
+)
 
 # These canonical keys identify sections with specialized Workbench presentation.
 _SECTION_ANCHORS = (
@@ -61,6 +73,8 @@ def configuration_section_metadata(
         # Expert Transformer sections also contain router and expert overrides.
         feed_forward = next((key for key in candidates if key.startswith("ff_")), None)
         controller = candidates[0] if len(candidates) == 1 else feed_forward
+        if sum(key.endswith("stack_gate_flag") for key in keys) > 1:
+            controller = None
         controllers[path] = controller
         anchors[path] = next(
             (key for key in _SECTION_ANCHORS if key in keys),

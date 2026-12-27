@@ -43,6 +43,54 @@ from tests.unit.inspection._historical_support import (
 
 
 class HistoricalInspectionConfigurationTests(unittest.TestCase):
+    def test_historical_gate_selector_is_retained_and_conflicts_are_reported(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = write_tensorboard_run(
+                Path(tmp),
+                [
+                    "exp_linear",
+                    "linears",
+                    "linear",
+                    "BASELINE",
+                    "Mnist",
+                    "run_20260601_010203",
+                    "version_0",
+                ],
+            )
+            params = {
+                "hidden_dim": 12,
+                "stack_gate_flag": True,
+                "gate_composition_option": "SwiGLUGateConfig",
+            }
+            (run_dir / "result.json").write_text(
+                json.dumps({"params": params}), encoding="utf-8"
+            )
+            history = _run_history(tmp)
+            service = _inspection_service(history)
+            run_id = _first_run_id(history)
+            result = _http_inspection(
+                service,
+                model_type="linears",
+                model="linear",
+                preset="baseline",
+                dataset="Mnist",
+                overrides={},
+                log_run_id=run_id,
+            )
+            self.assertIn("SwiGLU", json.dumps(result))
+            with self.assertRaisesRegex(InspectionFailure, "gate_activation"):
+                _semantic_inspection(
+                    service,
+                    model_type="linears",
+                    model="linear",
+                    preset="baseline",
+                    dataset="Mnist",
+                    overrides={"gate_activation": "None"},
+                    log_run_id=run_id,
+                )
+
     def test_inspection_service_uses_saved_log_run_params(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             logs_root = os.path.join(tmp, "logs")
