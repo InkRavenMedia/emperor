@@ -1,5 +1,4 @@
 import unittest
-from types import SimpleNamespace
 from typing import Never
 
 import torch
@@ -15,16 +14,42 @@ from unit.test_transformer import decoder_stack, encoder_stack
 
 
 class TestTransformerValidatorAdapter(unittest.TestCase):
+    def test_valid_construction_checks_do_not_supply_layout_or_grouping(self) -> None:
+        config = TransformerConfig(encoder_stack_config=encoder_stack(num_layers=1))
+        model = Transformer(config)
+        layer = config.encoder_stack_config.layer_config.layer_model_config
+        before = torch.random.get_rng_state()
+        self.assertIsNone(model.VALIDATOR.validate_transformer(model))
+        self.assertIsNone(model.VALIDATOR.validate_layer_template(layer))
+        self.assertIsNone(model.VALIDATOR.validate_connected_axes({True}, {False}))
+        self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
+    def test_grouping_is_resolved_after_the_last_consumer_check(self) -> None:
+        class RejectingValidator(TransformerValidator):
+            @classmethod
+            def validate_consumer_compatibility(cls, cfg, uses_soft_moe):
+                super().validate_consumer_compatibility(cfg, uses_soft_moe)
+                raise RuntimeError("grouping cannot be selected")
+
+        class RestrictedEncoder(TransformerEncoderLayer):
+            VALIDATOR = RejectingValidator
+
+        config = encoder_stack().layer_config.layer_model_config
+        before = torch.random.get_rng_state()
+        with self.assertRaisesRegex(RuntimeError, "grouping cannot be selected"):
+            RestrictedEncoder(config)
+        self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
     def test_construction_resolves_the_layout_through_the_selected_validator(
         self,
     ) -> None:
         class RejectingLayout(TransformerValidator):
             @staticmethod
-            def _resolve_layout(
-                encoder: tuple[object, ...], decoder: tuple[object, ...]
+            def validate_connected_axes(
+                encoder: set[bool | None], decoder: set[bool | None]
             ) -> Never:
                 raise RuntimeError(
-                    f"layout received {len(encoder)} encoder and {len(decoder)} decoder layers"
+                    f"layout received {len(encoder)} encoder and {len(decoder)} decoder axes"
                 )
 
         class RestrictedTransformer(Transformer):
@@ -36,7 +61,7 @@ class TestTransformerValidatorAdapter(unittest.TestCase):
         )
         before = torch.random.get_rng_state()
         with self.assertRaisesRegex(
-            RuntimeError, "layout received 1 encoder and 1 decoder layers"
+            RuntimeError, "layout received 1 encoder and 1 decoder axes"
         ):
             RestrictedTransformer(config)
         self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
@@ -55,24 +80,26 @@ class TestTransformerValidatorAdapter(unittest.TestCase):
     def test_build_orchestration_dispatches_through_subclass(self):
         class TrackingValidator(TransformerValidator):
             @staticmethod
-            def _validate_decoder_cross_attention_has_encoder(
+            def validate_decoder_cross_attention_has_encoder(
                 encoder_stack_config,
                 decoder_stack_config,
             ):
                 raise RuntimeError("substituted structural validator was called")
 
-        model = SimpleNamespace(
-            cfg=SimpleNamespace(
-                encoder_stack_config=encoder_stack(),
-                decoder_stack_config=None,
-            )
+        class TrackingTransformer(Transformer):
+            VALIDATOR = TrackingValidator
+
+        config = TransformerConfig(
+            encoder_stack_config=encoder_stack(), decoder_stack_config=None
         )
+        before = torch.random.get_rng_state()
 
         with self.assertRaisesRegex(
             RuntimeError,
             "substituted structural validator was called",
         ):
-            TrackingValidator.validate_transformer(model)
+            TrackingTransformer(config)
+        self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
 
     def test_decoder_uses_the_same_layout_check_at_construction_and_forward(self):
         layouts = []

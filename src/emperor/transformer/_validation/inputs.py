@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Protocol, cast
 
+import torch
 from torch import Tensor
 
 from emperor._validation import RecurrentSlotLayout
@@ -25,18 +26,20 @@ if TYPE_CHECKING:
 
 class TransformerInputValidator:
     @staticmethod
-    def __batch_first(hidden: Tensor, explicit: bool | None) -> bool:
+    def __batch_first(hidden: Tensor, explicit: bool | None) -> bool | None:
         if explicit is not None:
             return explicit
         if hidden.ndim != 3:
             return False
-        layout = RecurrentSlotLayout.current_batch_first()
+        return RecurrentSlotLayout.current_batch_first()
+
+    @staticmethod
+    def validate_batch_layout(layout: bool | None) -> None:
         if layout is None:
             raise ValueError(
                 "Batched attention requires batch_first_flag or an explicit "
                 "enclosing recurrent layout."
             )
-        return layout
 
     @classmethod
     def validate_grouped_consumers(
@@ -77,7 +80,8 @@ class TransformerInputValidator:
                 hidden, encoder_output, encoder_padding_mask, cross_attention_mask
             )
         batch_first = cls.__batch_first(hidden, attention.batch_first_flag)
-        grouping.validate_sequence(hidden, batch_first=batch_first)
+        cls.validate_batch_layout(batch_first)
+        grouping.validate_sequence(hidden, batch_first=cast(bool, batch_first))
         grouping.validate_padding(padding_mask)
         if explicit_mask or model.feed_forward_layer.causal_prefix_flag:
             raise ValueError(
@@ -124,17 +128,16 @@ class TransformerInputValidator:
                 "encoder_output, received None."
             )
         if target_token_embeddings.ndim == 3:
-            cls._validate_decoder_layouts(
-                cls.__batch_first(
-                    target_token_embeddings, model.feed_forward_layer.batch_first
-                ),
-                cls.__batch_first(
-                    target_token_embeddings,
-                    cast(
-                        "_AttentionInputs", model.cross_attention_model
-                    ).batch_first_flag,
-                ),
+            target_layout = cls.__batch_first(
+                target_token_embeddings, model.feed_forward_layer.batch_first
             )
+            cls.validate_batch_layout(target_layout)
+            cross_layout = cls.__batch_first(
+                target_token_embeddings,
+                cast("_AttentionInputs", model.cross_attention_model).batch_first_flag,
+            )
+            cls.validate_batch_layout(cross_layout)
+            cls._validate_decoder_layouts(target_layout, cross_layout)
         cls._validate_last_dim(encoder_output, model.embedding_dim, "encoder_output")
 
     @staticmethod
@@ -188,6 +191,7 @@ class TransformerInputValidator:
             expected_shape = (hidden.size(0),)
         else:
             batch_first_flag = cls.__batch_first(hidden, batch_first)
+            cls.validate_batch_layout(batch_first_flag)
             batch_axis = 0 if batch_first_flag else 1
             sequence_axis = 1 if batch_first_flag else 0
             expected_shape = (
@@ -227,4 +231,21 @@ class TransformerInputValidator:
             raise ValueError(
                 "encoder_attention_mask columns must match the expanded encoder "
                 f"memory including generated tokens (expected {memory_length})."
+            )
+
+    @staticmethod
+    def validate_expanded_encoder_padding_mask(
+        padding: Tensor, hidden: Tensor, original_length: int
+    ) -> None:
+        if (
+            padding.ndim != 2
+            or padding.size(0) != hidden.size(0)
+            or padding.size(1) not in (original_length, hidden.size(1))
+        ):
+            raise ValueError(
+                "encoder_key_padding_mask must match the original or expanded encoder sequence."
+            )
+        if padding.dtype != torch.bool and not padding.is_floating_point():
+            raise ValueError(
+                "encoder_key_padding_mask must be Boolean or floating point."
             )
