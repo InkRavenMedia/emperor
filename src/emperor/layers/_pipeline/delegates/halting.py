@@ -43,7 +43,8 @@ class LayerHaltingDelegate(Module):
             self.config,
             input_dim=self.output_dim,
         )
-        return self.VALIDATOR.validate_built_halting_model_interface(model)
+        self.VALIDATOR.validate_built_halting_model_interface(model)
+        return cast("HaltingInterface[HaltingStateBase] | None", model)
 
     def bind_shared(self, model: HaltingInterface[HaltingStateBase]) -> None:
         self.model = model

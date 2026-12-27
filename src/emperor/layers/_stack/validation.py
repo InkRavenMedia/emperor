@@ -4,25 +4,23 @@ from typing import TYPE_CHECKING
 
 from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.layers._composition.gate.validation import LayerGateValidator
-from emperor.layers._config import MirroredLayerStackConfig
+from emperor.layers._config import LayerStackConfig, MirroredLayerStackConfig
+from emperor.layers._options import LastLayerBiasOptions
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
     LayerCompressionValidator,
     LayerControllerValidator,
     LayerHaltingValidator,
+    LayerSequenceValidator,
 )
 
 if TYPE_CHECKING:
-    from emperor.halting import HaltingInterface, HaltingStateBase
-    from emperor.layers._composition.gate import LayerGate
-    from emperor.layers._config import LayerStackConfig
     from emperor.layers._stack import LayerStack
-    from emperor.memory import MemoryInterface
     from emperor.nn import Module
 
 
-class LayerStackValidator(ValidatorBase):
+class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
     CONTROLLER_VALIDATOR = LayerControllerValidator
     COMPRESSION_VALIDATOR = LayerCompressionValidator
     HALTING_VALIDATOR = LayerHaltingValidator
@@ -70,32 +68,29 @@ class LayerStackValidator(ValidatorBase):
         )
 
     @staticmethod
-    def validate_shared_gate_model(model: Module | None) -> LayerGate:
+    def validate_shared_gate_model(model: Module | None) -> None:
         from emperor.layers._composition.gate import LayerGate
 
         if not isinstance(model, LayerGate):
             raise TypeError("shared_gate_config must build a LayerGate.")
-        return model
 
     @classmethod
     def validate_shared_halting_model(
         cls,
         model: Module | None,
-    ) -> HaltingInterface[HaltingStateBase]:
+    ) -> None:
         if not cls.CONTROLLER_VALIDATOR.implements_halting_interface(model):
             raise TypeError(
                 "shared_halting_config must build a model implementing "
                 "HaltingInterface."
             )
-        return model
 
     @classmethod
-    def validate_shared_memory_model(cls, model: Module | None) -> MemoryInterface:
+    def validate_shared_memory_model(cls, model: Module | None) -> None:
         if not cls.CONTROLLER_VALIDATOR.implements_memory_interface(model):
             raise TypeError(
                 "shared_memory_config must build a model implementing MemoryInterface."
             )
-        return model
 
     @staticmethod
     def _validate_residual_config(cfg: LayerStackConfig) -> None:
@@ -227,4 +222,16 @@ class LayerStackValidator(ValidatorBase):
             raise TypeError(
                 "shared_memory_config must be an instance of DynamicMemoryConfig "
                 f"for LayerStackConfig, got {type(shared_memory_config).__name__}"
+            )
+
+    @staticmethod
+    def validate_stack_config_type(cfg: object) -> None:
+        if not isinstance(cfg, LayerStackConfig):
+            raise TypeError("LayerStack requires a LayerStackConfig.")
+
+    @staticmethod
+    def validate_enabled_bias_override(option: LastLayerBiasOptions | None) -> None:
+        if option != LastLayerBiasOptions.ENABLED:
+            raise ValueError(
+                f"Unsupported last layer bias option {option} for LayerStack."
             )

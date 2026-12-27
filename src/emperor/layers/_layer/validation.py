@@ -19,7 +19,9 @@ from emperor.layers._validation.common import (
     LayerCompressionValidator,
     LayerControllerValidator,
     LayerHaltingValidator,
+    LayerSequenceValidator,
 )
+from emperor.layers._validation.state import LayerInputValidationMixin
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -28,20 +30,14 @@ if TYPE_CHECKING:
     from emperor.layers._composition.residual.config import ResidualConfig
     from emperor.layers._config import GateConfig, LayerConfig
     from emperor.layers._layer import Layer
+    from emperor.layers._state import LayerState
     from emperor.nn import Module
 
 
-class LayerValidator(ValidatorBase):
+class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, ValidatorBase):
     CONTROLLER_VALIDATOR = LayerControllerValidator
     COMPRESSION_VALIDATOR = LayerCompressionValidator
     HALTING_VALIDATOR = LayerHaltingValidator
-
-    @staticmethod
-    def validate_sequence_input(hidden: Tensor) -> None:
-        if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3:
-            raise ValueError("Sequence input must have shape [batch, rows, features].")
-        if any(dimension <= 0 for dimension in hidden.shape):
-            raise ValueError("Sequence input dimensions must be non-empty.")
 
     @staticmethod
     def validate_sequence_row_output(state: object, input_rows: Tensor) -> None:
@@ -53,14 +49,6 @@ class LayerValidator(ValidatorBase):
             raise RuntimeError("Sequence model LayerState.hidden must be a Tensor.")
         if state.hidden.ndim != 2 or state.hidden.size(0) != input_rows.size(0):
             raise RuntimeError("Sequence model must preserve the input row count.")
-
-    @staticmethod
-    def validate_input_mask(hidden: Tensor, input_mask: Tensor) -> None:
-        if not isinstance(input_mask, torch.Tensor) or input_mask.dtype != torch.bool:
-            raise TypeError("Layer input_mask must be a Boolean Tensor.")
-        expected_shape = (*hidden.shape[:-1], 1)
-        if input_mask.shape != expected_shape or input_mask.device != hidden.device:
-            raise ValueError("Layer input_mask must match the input rows and device.")
 
     GATE_VALIDATOR = LayerGateValidator
     RESIDUAL_VALIDATOR = ResidualConnectionValidator
@@ -111,10 +99,9 @@ class LayerValidator(ValidatorBase):
         )
 
     @staticmethod
-    def validate_layer_model(model: Module | None) -> Module:
+    def validate_layer_model(model: Module | None) -> None:
         if model is None:
             raise RuntimeError("layer_model_config must build a model.")
-        return model
 
     @staticmethod
     def _validate_dropout_probability(dropout_probability: float) -> None:
@@ -251,3 +238,12 @@ class LayerValidator(ValidatorBase):
                 "Halting accumulates hidden states across steps, which requires "
                 "consistent dimensions."
             )
+
+    @staticmethod
+    def validate_model_input_state(
+        state: object, required_type: type[LayerState], owner: str
+    ) -> None:
+        if not isinstance(state, required_type):
+            name = required_type.__name__
+            article = "an" if name[0] in "AEIOU" else "a"
+            raise TypeError(f"{owner} requires {article} {name}.")

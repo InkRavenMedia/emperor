@@ -4,8 +4,9 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
+from emperor.compression import Compression, CompressionConfig
 from emperor.layers._state import LayerState
+from emperor.layers._validation.common import LayerSequenceValidator
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
 
 
 class LayerModuleBase(Module):
+    VALIDATOR = LayerSequenceValidator
+
     requires_sequence_input = False
 
     def _build_compressor(
@@ -34,10 +37,7 @@ class LayerModuleBase(Module):
         block: Callable[[LayerState], LayerState],
         state: LayerState,
     ) -> LayerState:
-        if compressor.axis is CompressionAxisOptions.SEQUENCE and state.hidden.ndim < 3:
-            raise ValueError(
-                "Layer sequence compression requires separate batch and token axes."
-            )
+        self.VALIDATOR.validate_compression_input(compressor, state)
         restored = compressor(block, state)
         state.hidden, state.loss = restored.hidden, restored.loss
         if hasattr(restored, "skip_mask"):
@@ -53,7 +53,7 @@ class LayerModuleBase(Module):
         from emperor.layers._layer import Layer
 
         if self.requires_sequence_input:
-            Layer.VALIDATOR.validate_sequence_input(hidden)
+            self.VALIDATOR.validate_sequence_input(hidden)
             return self(LayerState(hidden))
         return Layer.run_model_on_sequence_rows(self, hidden)
 

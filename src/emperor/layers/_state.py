@@ -6,6 +6,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, ClassVar, cast, overload
 
+from emperor.layers._validation.state import LayerStateValidator
+
 if TYPE_CHECKING:
     from torch import Tensor
     from torch.nn import Module
@@ -16,6 +18,8 @@ if TYPE_CHECKING:
 
 @dataclass
 class LayerState:
+    VALIDATOR = LayerStateValidator
+
     hidden: Tensor
     loss: Tensor | None = None
     halting_state: HaltingStateBase | None = None
@@ -93,39 +97,10 @@ class LayerState:
         return self.hidden
 
     def validate_recurrent_shape(self, previous_hidden: Tensor) -> None:
-        if self.hidden.shape != previous_hidden.shape:
-            raise ValueError(
-                "recurrent block must preserve hidden shape, got candidate "
-                f"shape {tuple(self.hidden.shape)} and previous shape {tuple(previous_hidden.shape)}"
-            )
+        self.VALIDATOR.validate_recurrent_shape(self, previous_hidden)
 
     def validate_recurrent_context(self, output: LayerState) -> None:
-        """Check a transition against the state that supplied its context."""
-        if not isinstance(output, type(self)):
-            raise TypeError(
-                f"Expected {type(self).__name__} to preserve recurrent context, "
-                f"got {type(output).__name__}."
-            )
-        self._validate_recurrent_masks(output)
-
-    def _validate_recurrent_masks(self, output: LayerState) -> None:
-        for name in self.__dataclass_fields__:
-            if not name.endswith("_mask"):
-                continue
-            previous = getattr(self, name)
-            current = getattr(output, name)
-            if previous is current:
-                continue
-            from torch import Tensor
-
-            if not (
-                isinstance(previous, Tensor)
-                and isinstance(current, Tensor)
-                and previous.device == current.device
-                and previous.dtype == current.dtype
-                and previous.equal(current)
-            ):
-                raise ValueError(f"Recurrent transition must preserve {name}.")
+        self.VALIDATOR.validate_recurrent_context(self, output)
 
     def align_recurrent_hidden(
         self,
@@ -172,3 +147,8 @@ class LayerState:
 @dataclass(kw_only=True)
 class _MaskedInputLayerState(LayerState):
     input_mask: Tensor
+
+    @classmethod
+    def from_input(cls, hidden: Tensor, input_mask: Tensor) -> _MaskedInputLayerState:
+        cls.VALIDATOR.validate_input_mask(hidden, input_mask)
+        return cls(hidden=hidden, input_mask=input_mask)

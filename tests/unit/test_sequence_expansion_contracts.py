@@ -3,11 +3,13 @@ from dataclasses import replace
 import pytest
 import torch
 
+from emperor.layers import LayerState
 from emperor.transformer import (
     FeedForwardConfig,
     SequenceExpansion,
     SequenceExpansionConfig,
     TransformerDecoderBlockLayer,
+    TransformerDecoderLayerState,
     TransformerEncoderLayerState,
 )
 from support.attention import make_mixture_of_experts_model_config
@@ -386,3 +388,41 @@ def test_expansion_block_rejects_another_blocks_overrides_before_construction(de
     with pytest.raises(TypeError, match="overrides"):
         config.build(type(other)(dropout_probability=0.25))
     assert torch.equal(torch.random.get_rng_state(), before)
+
+
+def test_recurrent_context_validation_preserves_mask_and_decoder_error_order():
+    state = TransformerDecoderLayerState(
+        hidden=torch.randn(1, 2, 4),
+        target_key_padding_mask=torch.tensor([[False, True]]),
+        encoder_output=torch.randn(1, 2, 4),
+    )
+    clone = replace(
+        state, target_key_padding_mask=state.target_key_padding_mask.clone()
+    )
+    assert state.validate_recurrent_context(clone) is None
+    changed = replace(clone, encoder_output=state.encoder_output.clone())
+    with pytest.raises(ValueError, match="must preserve encoder_output"):
+        state.validate_recurrent_context(changed)
+    changed.target_key_padding_mask.logical_not_()
+    with pytest.raises(ValueError, match="must preserve target_key_padding_mask"):
+        state.validate_recurrent_context(changed)
+    with pytest.raises(TypeError, match="Expected TransformerDecoderLayerState"):
+        state.validate_recurrent_context(LayerState(state.hidden))
+    assert state.target_key_padding_mask.tolist() == [[False, True]]
+
+
+def test_expansion_state_can_specialize_recurrent_validation():
+    class RecordingValidator(TransformerEncoderLayerState.VALIDATOR):
+        @staticmethod
+        def validate_recurrent_masks(state, output):
+            raise RuntimeError("specialized mask check")
+
+    class RecordingState(TransformerEncoderLayerState):
+        VALIDATOR = RecordingValidator
+
+    state = RecordingState(torch.ones(1, 2, 4))
+    with pytest.raises(RuntimeError, match="specialized mask check"):
+        state.validate_recurrent_context(replace(state))
+    assert state.validate_recurrent_shape(state.hidden) is None
+    with pytest.raises(ValueError, match="preserve hidden shape"):
+        state.validate_recurrent_shape(state.hidden[..., :2])

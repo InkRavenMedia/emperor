@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import Mock
+
+import torch
 
 from emperor.config import ConfigBase
 from emperor.layers import (
@@ -42,6 +45,20 @@ def make_config(**overrides) -> LayerConfig:
 
 
 class TestLayerValidatorAdapter(unittest.TestCase):
+    def test_sequence_row_execution_dispatches_through_the_selected_layer(self):
+        class RejectingValidator(LayerValidator):
+            @staticmethod
+            def validate_sequence_input(hidden):
+                raise RuntimeError("substituted sequence validator")
+
+        class RejectingLayer(Layer):
+            VALIDATOR = RejectingValidator
+
+        with self.assertRaisesRegex(RuntimeError, "substituted sequence validator"):
+            RejectingLayer.run_model_on_sequence_rows(
+                torch.nn.Identity(), torch.ones(2, 3, 4)
+            )
+
     def test_module_exposes_validator_adapter(self):
         self.assertIs(Layer.VALIDATOR, LayerValidator)
         self.assertFalse(hasattr(Layer, "_validate_configuration"))
@@ -342,16 +359,32 @@ class TestLayerResidualDelegateValidatorAdapter(unittest.TestCase):
             LayerResidualDelegateValidator,
         )
 
+    def test_detached_state_uses_original_connection_and_schedule(self):
+        delegate = LayerResidualDelegate(make_config())
+        delegate.connection = torch.nn.Identity()
+        schedule = Mock()
+        state = object()
+        current = torch.ones(2, requires_grad=True)
+        delegate.advance_detached_state(
+            current, current, state, transition_index=2, schedule=schedule
+        )
+        schedule.advance_state.assert_called_once()
+        call = schedule.advance_state.call_args
+        self.assertIs(call.args[0], delegate.connection)
+        self.assertEqual(call.args[1], 2)
+        self.assertFalse(call.args[2].requires_grad)
+        self.assertFalse(call.args[3].requires_grad)
+        self.assertIs(call.kwargs["residual_state"], state)
+
     def test_forward_local_residual_runtime_requires_connection_and_schedule(self):
         connection = object()
         schedule = object()
 
-        self.assertEqual(
+        self.assertIsNone(
             LayerResidualDelegateValidator.validate_forward_local_residual_runtime(
                 connection,
                 schedule,
-            ),
-            (connection, schedule),
+            )
         )
         for residual_connection, residual_schedule in (
             (None, schedule),

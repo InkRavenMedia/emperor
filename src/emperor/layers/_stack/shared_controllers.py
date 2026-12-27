@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 from emperor.layers._stack.validation import LayerStackValidator
 from emperor.nn import Module
@@ -52,7 +52,8 @@ class LayerStackSharedControllers(Module):
         if config is None:
             return
         model = self._build_from_config(config, gate_dim=self.output_dim)
-        shared_model = self.VALIDATOR.validate_shared_gate_model(model)
+        self.VALIDATOR.validate_shared_gate_model(model)
+        shared_model = cast("LayerGate", model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_gate(  # pyright: ignore[reportPrivateUsage]
                 config,
@@ -67,7 +68,8 @@ class LayerStackSharedControllers(Module):
         if config is None:
             return
         model = self._build_from_config(config, input_dim=self.output_dim)
-        shared_model = self.VALIDATOR.validate_shared_halting_model(model)
+        self.VALIDATOR.validate_shared_halting_model(model)
+        shared_model = cast("HaltingInterface[HaltingStateBase]", model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_halting(  # pyright: ignore[reportPrivateUsage]
                 shared_model
@@ -85,7 +87,8 @@ class LayerStackSharedControllers(Module):
             input_dim=self.input_dim,
             output_dim=self.output_dim,
         )
-        shared_model = self.VALIDATOR.validate_shared_memory_model(model)
+        self.VALIDATOR.validate_shared_memory_model(model)
+        shared_model = cast("MemoryInterface", model)
         for stack_layer in stack_layers:
             stack_layer._bind_shared_memory(  # pyright: ignore[reportPrivateUsage]
                 shared_model
