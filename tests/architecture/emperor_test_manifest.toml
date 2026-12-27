@@ -40,6 +40,7 @@ modules = [
   "src/emperor/config/_base.py",
   "src/emperor/config/_model.py",
   "src/emperor/config/_options.py",
+  "src/emperor/config/_validation.py",
   "src/emperor/monitoring/__init__.py",
   "src/emperor/monitoring/_bindings.py",
   "src/emperor/monitoring/_emission.py",
