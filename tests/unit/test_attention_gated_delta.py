@@ -179,3 +179,80 @@ def test_raw_delta_vjps_include_write_and_forget_strengths():
     expected_vjp = torch.autograd.grad((outputs, memory), leaves, directions)
     torch.testing.assert_close(actual_vjp, expected_vjp, atol=1e-10, rtol=1e-10)
     assert all(gradient.abs().max() > 0 for gradient in actual_vjp)
+
+
+@pytest.mark.parametrize("mode", ["native", "converted", "autocast"])
+@pytest.mark.parametrize("component", [2**-13, 2**-6, 2**-4])
+def test_half_near_zero_and_unit_keys_under_exact_query_cancellation(mode, component):
+    from tests.unit.test_attention_retention import precision_layer
+
+    layer = precision_layer(attention.GatedDeltaNetConfig, mode, 1e-12)
+    with torch.no_grad():
+        layer.key_model.bias_params.copy_(torch.tensor([component, -component]))
+    x = torch.ones(
+        1, 1, 2, dtype=layer.key_model.weight_params.dtype, requires_grad=True
+    )
+    with torch.autocast("cpu", dtype=torch.float16, enabled=mode == "autocast"):
+        result, final, _ = layer.forward_chunk(x)
+    assert not result.any()
+    result[0, 0, 0].backward()
+    assert x.grad.isfinite().all() and all(
+        p.grad.isfinite().all() for p in layer.parameters()
+    )
+    # q and k are orthogonal. Their dot product vanishes, but the
+    # directional derivative in the (1,1) direction remains nonzero.
+    divisor = max(2**-5, component * 2**0.5)
+    keys = torch.tensor([component, -component]) / divisor
+    expected = 0.5 * keys.view(1, 1, 2, 1).expand_as(final)
+    torch.testing.assert_close(final, expected, rtol=2e-6, atol=0)
+    slope = 0.5 * torch.tensor(1.0).sigmoid() / (divisor * (2 * 2**-14) ** 0.5)
+    grad = layer.key_model.bias_params.grad.float()
+    torch.testing.assert_close(grad, slope.expand_as(grad), rtol=0.002, atol=0)
+
+
+@pytest.mark.parametrize("width,heads,length", [(2, 1, 1), (12, 3, 7), (17, 1, 5)])
+def test_large_finite_key_rescaling_preserves_state_and_gradients(width, heads, length):
+    from tests.unit.test_attention_retention import identity_memory
+
+    torch.manual_seed(7019)
+    layer = identity_memory(attention.GatedDeltaNetConfig, width, heads)
+    reference = identity_memory(attention.GatedDeltaNetConfig, width, heads).double()
+    scale = 1e20
+    with torch.no_grad():
+        layer.key_model.weight_params.mul_(scale)
+    x = (torch.rand(2, length, width) + 0.5).requires_grad_()
+    prior = torch.zeros(2, heads, width // heads, width // heads, requires_grad=True)
+    if length == 1:
+        with torch.no_grad():
+            x[0, 0] = torch.tensor([1.0, 2.0])
+    padding = torch.zeros(2, length, dtype=torch.bool)
+    reset = torch.zeros_like(padding)
+    if length > 1:
+        padding[0, 1] = True
+        reset[1, 3] = True
+    kwargs = dict(k_padding_mask=padding, reset_mask=reset)
+    result, final, _ = layer.forward_chunk(x, state=prior, **kwargs)
+    expected, memory, _ = reference.forward_chunk(
+        x.double(), state=prior.double(), **kwargs
+    )
+    torch.testing.assert_close(
+        (result, final), (expected.float(), memory.float()), atol=3e-6, rtol=3e-6
+    )
+    directions = (torch.randn_like(result), torch.randn_like(final))
+    actual_vjp = torch.autograd.grad(
+        (result, final), (x, prior, *layer.parameters()), directions
+    )
+    reference_vjp = torch.autograd.grad(
+        (expected, memory),
+        (x, prior, *reference.parameters()),
+        tuple(d.double() for d in directions),
+    )
+    # Scale invariance gives the inverse scale for dL/dW_key.
+    for tensor, actual, target in zip(
+        (x, prior, *layer.parameters()), actual_vjp, reference_vjp, strict=True
+    ):
+        assert actual.isfinite().all()
+        if tensor is layer.key_model.weight_params:
+            assert actual.abs().max() > 0
+            actual = actual * scale
+        torch.testing.assert_close(actual, target.float(), atol=2e-5, rtol=2e-5)

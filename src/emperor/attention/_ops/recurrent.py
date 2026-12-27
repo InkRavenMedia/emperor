@@ -46,19 +46,36 @@ class MatrixWrites:
             keys = self.key[..., block, :]
             queries = query[..., block, :]
             carry, local = self._decay_factors(log_decay[..., block])
-            writes = self._block_writes(block, keys, state, carry, local)
+            discarded = None
+            if reset is not None:
+                # Cut gradients across exact zero carries, including those from
+                # the final-state loss, before differentiating the exponential.
+                discarded = carry == 0
+                carry = carry.masked_fill(discarded, 0)
+            writes = self._block_writes(block, keys, state, carry, local, discarded)
+            inherited = self._read_memory(queries, state, carry, discarded)
             if local is None:
                 # Expanding the single read reuses the saved incoming state.
                 weight = (queries * keys).sum(-1, keepdim=True)
-                reads.append((queries @ state) * carry + weight * writes)
+                reads.append(inherited + weight * writes)
                 state = state * carry + keys.mT @ writes
                 continue
-            reads.append(
-                (queries @ state) * carry + ((queries @ keys.mT) * local) @ writes
-            )
+            reads.append(inherited + ((queries @ keys.mT) * local) @ writes)
             # Only the last row of the time weights is needed to advance the state.
             state = state * carry[..., -1:, :] + (keys.mT * local[..., -1:, :]) @ writes
         return (reads[0] if length == 1 else torch.cat(reads, dim=-2)), state
+
+    @staticmethod
+    def _read_memory(
+        rows: Tensor, state: Tensor, carry: Tensor, discarded: Tensor | None
+    ) -> Tensor:
+        # Scale before the contraction to avoid overflow in the forward pass.
+        # Mask the result so backward never multiplies a later segment's
+        # cotangent by a discarded, potentially huge incoming state.
+        reads = (rows * carry) @ state
+        if discarded is not None:
+            reads.masked_fill_(discarded, 0)
+        return reads
 
     @staticmethod
     def _decay_factors(log_decay: Tensor) -> tuple[Tensor, Tensor | None]:
@@ -78,6 +95,7 @@ class MatrixWrites:
         state: Tensor,
         carry: Tensor,
         local: Tensor | None,
+        discarded: Tensor | None,
     ) -> Tensor:
         return self.value[..., block, :]
 
@@ -110,6 +128,18 @@ class RecurrentMixer(LearnedTokenMixer):
     @staticmethod
     def state_dtype(x: Tensor) -> torch.dtype:
         return torch.float64 if x.dtype == torch.float64 else torch.float32
+
+    @staticmethod
+    def _uses_fp16(tokens: Tensor) -> bool:
+        # Determine the projection precision before disabling autocast for the
+        # scan. Construction dtype alone misses both .half() and mixed precision.
+        device = tokens.device.type
+        return tokens.dtype == torch.float16 or (
+            tokens.dtype != torch.float64
+            and not tokens.is_meta
+            and torch.is_autocast_enabled(device)
+            and torch.get_autocast_dtype(device) == torch.float16
+        )
 
     def forward_chunk(
         self,
@@ -164,12 +194,26 @@ class RecurrentMixer(LearnedTokenMixer):
             state = query.new_zeros(
                 tokens.size(0), self.num_heads, self.key_width, self.value_width
             )
+        elif reset is not None:
+            # Discard an unused stream before any contraction, including when
+            # nonfinite memory precedes padding and the first real step resets.
+            if excluded is None:
+                discard = reset[:, :1]
+            else:
+                event = (reset | ~excluded).to(torch.int8)
+                discard = reset.gather(1, event.argmax(-1, keepdim=True))
+            state = state.masked_fill(discard[..., None, None], 0)
         if excluded is not None:
             padding = excluded[:, None, :, None]
             query = query.masked_fill(padding, 0)
             key = key.masked_fill(padding, 0)
             value = value.masked_fill(padding, 0)
         writes = self._project_writes(tokens, projections, key, value)
+        # At a zero read the RMS gain is 1/sqrt(epsilon). Bound this factor
+        # by 128 when gradients return through half-precision projections.
+        epsilon = self.norm_epsilon
+        if self._uses_fp16(tokens):
+            epsilon = max(epsilon, torch.finfo(torch.float16).tiny)
         with (
             nullcontext()
             if tokens.is_meta
@@ -178,7 +222,7 @@ class RecurrentMixer(LearnedTokenMixer):
             reads, final = writes.scan(
                 query * self.key_width**-0.5, state, self.chunk_size, excluded, reset
             )
-            normalized = F.rms_norm(reads, (self.value_width,), eps=self.norm_epsilon)
+            normalized = F.rms_norm(reads, (self.value_width,), eps=epsilon)
             gated = normalized.transpose(1, 2).flatten(2) * F.silu(gate.to(dtype))
         result = self._project(gated.to(tokens.dtype), self.output_model, projections)
         return result, final, projections.auxiliary_loss

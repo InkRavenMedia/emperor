@@ -42,6 +42,8 @@ EXPECTED_EXPORTS = (
     "HyenaMixerConfig",
     "AttentionScoreOptions",
     "LinformerAttentionConfig",
+    "PerformerAttentionConfig",
+    "AttentionVariants",
     "AttentionLayerState",
     "AttentionMonitorCallback",
 )

@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from emperor.attention._base import MultiHeadAttentionAbstract
 from emperor.attention._config import LinearAttentionConfig
 from emperor.attention._ops.masking import KeyPaddingMask
@@ -16,11 +18,10 @@ class LinearAttention(MultiHeadAttentionAbstract):
 
     cfg: LinearAttentionConfig
     VALIDATOR = LinearAttentionValidator
+    PROCESSOR: ClassVar[type[LinearAttentionProcessor]] = LinearAttentionProcessor
 
     def _build_attention_components(self) -> None:
         self.projector = SeparateQKVProjector(self.cfg)
         self.reshaper = AttentionReshaper(self.cfg)
-        self.processor = LinearAttentionProcessor(
-            self.cfg, self.projector, self.reshaper
-        )
+        self.processor = self.PROCESSOR(self.cfg, self.projector, self.reshaper)
         self.masks = KeyPaddingMask(self.cfg)

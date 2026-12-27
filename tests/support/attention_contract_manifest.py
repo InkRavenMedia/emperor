@@ -135,6 +135,14 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("compressed source capacity and head sharing",),
             "tests.unit.test_attention_linformer",
         ),
+        PerformerAttentionConfig=class_contract(
+            ("orthogonal feature count, private seed and additive floor",),
+            "tests.unit.test_attention_performer",
+        ),
+        AttentionVariants=class_contract(
+            ("allowed config types for self, causal and cross roles",),
+            "tests.unit.test_attention_interface",
+        ),
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
@@ -1136,6 +1144,42 @@ ATTENTION_CONTRACT_MANIFEST = {
         DynamicConvolutionValidator=class_contract(
             ("dynamic local convolution per token and group",),
             "tests.unit.test_attention_dynamic_convolution",
+        ),
+    ),
+    "emperor.attention._variants.performer": module_contract(
+        ("positive orthogonal features and explicit reproducible redraws",),
+        "tests.unit.test_attention_performer",
+    ),
+    "emperor.attention._variants.performer.feature_map": module_contract(
+        ("positive orthogonal features and explicit reproducible redraws",),
+        "tests.unit.test_attention_performer",
+        FavorFeatureMap=class_contract(
+            ("positive orthogonal features and explicit reproducible redraws",),
+            "tests.unit.test_attention_performer",
+        ),
+    ),
+    "emperor.attention._variants.performer.layer": module_contract(
+        ("positive orthogonal features and explicit reproducible redraws",),
+        "tests.unit.test_attention_performer",
+        PerformerAttention=class_contract(
+            ("positive orthogonal features and explicit reproducible redraws",),
+            "tests.unit.test_attention_performer",
+        ),
+    ),
+    "emperor.attention._variants.performer.processing": module_contract(
+        ("positive orthogonal features and explicit reproducible redraws",),
+        "tests.unit.test_attention_performer",
+        PerformerAttentionProcessor=class_contract(
+            ("positive orthogonal features and explicit reproducible redraws",),
+            "tests.unit.test_attention_performer",
+        ),
+    ),
+    "emperor.attention._variants.performer.validation": module_contract(
+        ("positive orthogonal features and explicit reproducible redraws",),
+        "tests.unit.test_attention_performer",
+        PerformerAttentionValidator=class_contract(
+            ("positive orthogonal features and explicit reproducible redraws",),
+            "tests.unit.test_attention_performer",
         ),
     ),
 }

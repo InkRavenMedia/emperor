@@ -204,3 +204,25 @@ def test_rank_offset_static_source_and_preflight_contracts():
         synthesizer().build()(x, x, x, static_k=x)
     with pytest.raises(ValueError, match="offset"):
         synthesizer("QUERY_CONDITIONED", query_offset=1).build()
+
+
+@pytest.mark.parametrize("factor_dtype", [torch.float16, torch.float32])
+def test_large_finite_half_factors_do_not_overflow_before_masking(factor_dtype):
+    cfg = synthesizer("FACTORIZED", rank=5, target_dtype=factor_dtype)
+    layer = cfg.build()
+    with torch.no_grad():
+        layer.processor.target_factor.fill_(250)
+        layer.processor.source_factor.fill_(250)
+    x = torch.randn(2, 5, 4, dtype=factor_dtype, requires_grad=True)
+    mask = torch.zeros(5, 5, dtype=torch.bool)
+    mask[:, 0] = True
+    mask[0] = True
+    with torch.autocast(
+        "cpu", dtype=torch.float16, enabled=factor_dtype == torch.float32
+    ):
+        out, weights, _ = layer(x, x, x, attention_mask=mask)
+    assert out.isfinite().all() and weights.isfinite().all()
+    assert not weights[:, :, 0].count_nonzero() and not weights[..., 0].count_nonzero()
+    assert (weights[:, :, 1:, 1:] == 0.25).all()
+    grads = torch.autograd.grad(out.sum(), (x, *layer.parameters()))
+    assert all(g.isfinite().all() for g in grads)

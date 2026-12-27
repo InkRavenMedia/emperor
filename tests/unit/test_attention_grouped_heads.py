@@ -207,7 +207,7 @@ def test_invalid_scoring_options_rejected_before_rng(groups, options, match):
     assert torch.equal(before, torch.random.get_rng_state())
 
 
-@pytest.mark.parametrize("scale", [0.0, -2, 101.0, math.inf, math.nan, True])
+@pytest.mark.parametrize("scale", [0.0, 1e-63, -2, 101.0, math.inf, math.nan, True])
 def test_bad_initial_cosine_scale(scale):
     cfg = configured(
         score_mode=attention.AttentionScoreOptions.COSINE, cosine_scale=scale

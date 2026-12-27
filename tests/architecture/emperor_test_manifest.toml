@@ -915,12 +915,18 @@ modules = [
   "src/emperor/attention/_variants/dynamic_convolution/__init__.py",
   "src/emperor/attention/_variants/dynamic_convolution/layer.py",
   "src/emperor/attention/_variants/dynamic_convolution/validation.py",
+  "src/emperor/attention/_variants/performer/__init__.py",
+  "src/emperor/attention/_variants/performer/feature_map.py",
+  "src/emperor/attention/_variants/performer/layer.py",
+  "src/emperor/attention/_variants/performer/processing.py",
+  "src/emperor/attention/_variants/performer/validation.py",
   "src/emperor/attention/_variants/self_attention/validation.py",
 ]
 
 [families.transformer]
 status = "pending"
 focused_tests = [
+  "tests/unit/test_transformer_attention_switch.py",
   "tests/unit/test_recurrent_expansion_gradients.py",
   "tests/unit/test_expert_soft_moe.py",
   "tests/unit/test_hierarchical_transformer_contracts.py",

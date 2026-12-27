@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, Any
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from emperor.attention._ops.processing import ProcessorBase
 from emperor.attention._variants.linear_attention.feature_map import EluFeatureMap
@@ -96,13 +96,25 @@ class LinearAttentionProcessor(ProcessorBase):
         reshaper: "ReshaperBase",
     ) -> None:
         super().__init__(cfg, projector, reshaper)
-        self.feature_map = EluFeatureMap()
+        self.feature_map = self._build_feature_map(cfg)
         self.causal = bool(cfg.causal_attention_mask_flag)
         self.epsilon = 1e-6 if cfg.epsilon is None else float(cfg.epsilon)
-        # A model built in double precision can later be cast or run under AMP.
+        # A representable offset can still leave the mass product or the
+        # derivative of the quotient outside the accumulator's range. Keep
+        # extra precision for such offsets, even after casts or under AMP.
         single = torch.finfo(torch.float32)
-        self._epsilon_needs_double = not single.tiny <= self.epsilon <= single.max
+        self._epsilon_needs_double = not single.tiny**0.5 <= self.epsilon <= single.max
+        # At the FP64 floor there is no wider accumulator. Rescale small
+        # queries so a pair of features near sqrt(epsilon) stays representable.
+        self._query_scale_floor = (
+            self.epsilon**0.5
+            if self.epsilon < torch.finfo(torch.float64).tiny ** 0.5
+            else 1.0
+        )
         self.chunk_size = 64 if cfg.chunk_size is None else cfg.chunk_size
+
+    def _build_feature_map(self, cfg: "LinearAttentionConfig") -> nn.Module:
+        return EluFeatureMap()
 
     def compute_attention(
         self, attention_inputs: "MultiHeadAttentionInputs"
@@ -127,7 +139,9 @@ class LinearAttentionProcessor(ProcessorBase):
     def __read_summary(self, query: Tensor, key: Tensor, value: Tensor) -> Tensor:
         # Scale the entire ratio, including epsilon, to avoid an overflowing
         # numerator when a large query reads a large but finite KV summary.
-        scale = query.detach().amax(dim=-1, keepdim=True).clamp_min(1)
+        scale = (
+            query.detach().amax(dim=-1, keepdim=True).clamp_min(self._query_scale_floor)
+        )
         query = query / scale
         if self.causal:
             numerator = _CausalProduct.apply(query, key, value, self.chunk_size)
