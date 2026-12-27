@@ -4,6 +4,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from emperor.monitoring._validation import MonitorValidator
+
 if TYPE_CHECKING:
     from lightning.pytorch.callbacks import Callback
 
@@ -12,11 +14,12 @@ MonitorKind = str
 
 @dataclass(frozen=True)
 class MonitorSettings:
+    VALIDATOR = MonitorValidator
+
     log_every_n_steps: int = 100
 
     def __post_init__(self) -> None:
-        if self.log_every_n_steps < 1:
-            raise ValueError("monitor log cadence must be at least one step.")
+        self.VALIDATOR.validate_log_cadence(self.log_every_n_steps)
 
 
 @dataclass(frozen=True)

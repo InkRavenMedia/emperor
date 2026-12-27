@@ -46,6 +46,7 @@ modules = [
   "src/emperor/monitoring/_emission.py",
   "src/emperor/monitoring/_history.py",
   "src/emperor/monitoring/_metadata.py",
+  "src/emperor/monitoring/_validation.py",
   "src/emperor/nn/__init__.py",
   "src/emperor/nn/_module.py",
   "src/emperor/nn/_forward_schedule.py",

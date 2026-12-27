@@ -5,22 +5,21 @@ from typing import Literal
 import torch
 import torch.nn.functional as F
 
+from emperor.monitoring._validation import MonitorValidator
+
 HistoryNormalization = Literal["maximum", "unit_interval"]
 
 
 class MonitorTensorHistory:
+    VALIDATOR = MonitorValidator
+
     def __init__(
         self,
         max_entries: int,
         *,
         normalization: HistoryNormalization = "maximum",
     ) -> None:
-        if max_entries <= 0:
-            raise ValueError("max_entries must be greater than 0.")
-        if normalization not in ("maximum", "unit_interval"):
-            raise ValueError(
-                "normalization must be either 'maximum' or 'unit_interval'."
-            )
+        self.VALIDATOR.validate_history_settings(max_entries, normalization)
         self._max_entries = max_entries
         self._normalization = normalization
         self._tensors: list[torch.Tensor] = []
