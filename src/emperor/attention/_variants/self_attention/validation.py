@@ -5,6 +5,8 @@ from torch import Tensor
 
 from emperor.attention._config import (
     AttentionNormalizerOptions,
+    AttentionScoreOptions,
+    MultiHeadAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
@@ -18,6 +20,9 @@ if TYPE_CHECKING:
 
 class SelfAttentionValidator(MultiHeadAttentionValidator):
     OPTIONAL_FIELDS = MultiHeadAttentionValidator.OPTIONAL_FIELDS | {
+        "num_key_value_heads",
+        "score_mode",
+        "cosine_scale",
         "rotary_base",
         "window_radius",
         "global_positions",
@@ -28,14 +33,58 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
     @classmethod
     def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
         super().validate(model)
-        cls.validate_self_attention_dimensions_equal(model)
+        if cast(SelfAttentionConfig, model.cfg).num_key_value_heads is None:
+            cls.validate_self_attention_dimensions_equal(model)
         cls.validate_projection_strategy(model)
         config = cast(SelfAttentionConfig, model.cfg)
         cls.validate_window(config, model.target_sequence_length)
         cls.validate_normalizer(config)
         cls.validate_rotary_config(
-            cast(SelfAttentionConfig, model.cfg), model.embedding_dim // model.num_heads
+            config,
+            (model.query_key_projection_dim or model.embedding_dim) // model.num_heads,
         )
+
+    @classmethod
+    def validate_nested_configurations(cls, cfg: MultiHeadAttentionConfig) -> None:
+        super().validate_nested_configurations(cfg)
+        config = cast(SelfAttentionConfig, cfg)
+        groups = config.num_key_value_heads
+        if groups is not None:
+            if (
+                type(groups) is not int
+                or groups <= 0
+                or cast(int, cfg.num_heads) % groups
+            ):
+                raise ValueError(
+                    "num_key_value_heads must be a positive integer dividing num_heads."
+                )
+            if (
+                config.add_key_value_bias_flag
+                or config.zero_attention_flag
+                or config.source_memory_flag
+            ):
+                raise ValueError(
+                    "Explicit num_key_value_heads cannot use synthetic or memory sources."
+                )
+        mode = config.score_mode
+        if mode is not None and not isinstance(
+            cast(object, mode), AttentionScoreOptions
+        ):
+            raise TypeError("score_mode must be an AttentionScoreOptions member.")
+        if (
+            mode is AttentionScoreOptions.COSINE
+            and config.relative_positional_embedding_config is not None
+        ):
+            raise ValueError("Cosine scores cannot use relative positional logits.")
+        scale = config.cosine_scale
+        if scale is not None and (
+            mode is not AttentionScoreOptions.COSINE
+            or type(scale) not in (int, float)
+            or not 0 < scale <= 100
+        ):
+            raise ValueError(
+                "cosine_scale requires COSINE and an initial value in (0, 100]."
+            )
 
     @classmethod
     def validate_grouped_visibility(
@@ -160,6 +209,13 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
     ) -> None:
         super().validate_forward_inputs(model, attention_inputs)
         config = cast(SelfAttentionConfig, model.cfg)
+        if config.num_key_value_heads is not None and (
+            attention_inputs.static_key is not None
+            or attention_inputs.static_value is not None
+        ):
+            raise ValueError(
+                "Explicit num_key_value_heads does not support static keys or values."
+            )
         if config.window_radius is not None and (
             attention_inputs.query is not attention_inputs.key
             or attention_inputs.key is not attention_inputs.value

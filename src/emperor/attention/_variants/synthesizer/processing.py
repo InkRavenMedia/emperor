@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 
 
 class SynthesizerProcessor(MaskedAttentionProcessor):
-    projector: "SynthesizerProjector"
     table: Tensor
 
     def __init__(
@@ -54,7 +53,8 @@ class SynthesizerProcessor(MaskedAttentionProcessor):
         target, batch = attention_inputs.query.shape[:2]
         source = attention_inputs.value.size(1)
         if self.mode is SynthesizerModeOptions.QUERY_CONDITIONED:
-            query_logits = self.projector.query_logits(attention_inputs)
+            projector = cast("SynthesizerProjector", self.projector)
+            query_logits = projector.query_logits(attention_inputs)
             logits = query_logits.reshape(target, batch * self.num_heads, -1).transpose(
                 0, 1
             )[..., :source]

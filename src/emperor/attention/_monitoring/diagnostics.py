@@ -194,6 +194,14 @@ class AttentionDiagnostics:
             observation.raw_attention_logits
         )
         token_padding = self.__token_padding_fraction(observation.key_padding_mask)
+        # Processors expose a merged pair mask, including finite additive biases.
+        # Token mixers only mask whole tokens and never construct a pair mask.
+        if processor_inputs is not None:
+            mask_coverage = self.mask_coverage(processor_inputs.merged_attention_mask)
+        elif token_padding is not None:
+            mask_coverage = token_padding
+        else:
+            mask_coverage = torch.zeros(())
         weight_zeros, dropout_zeros = self.__zero_fractions(
             observation.normalized_attention_weights,
             exact_weights,
@@ -212,11 +220,7 @@ class AttentionDiagnostics:
             configured_dropout_probability=torch.tensor(
                 float(configured_dropout_probability)
             ),
-            mask_coverage=self.mask_coverage(processor_inputs.merged_attention_mask)
-            if processor_inputs is not None
-            else token_padding
-            if token_padding is not None
-            else torch.zeros(()),
+            mask_coverage=mask_coverage,
             token_padding_fraction=token_padding,
             per_head_entropy=per_head_entropy,
             per_head_max_probability=per_head_max_probability,
@@ -233,10 +237,10 @@ class AttentionDiagnostics:
     def __token_padding_fraction(mask: Tensor | None) -> Tensor | None:
         if mask is None or mask.numel() == 0:
             return None
-        excluded = (
-            mask.detach() if mask.dtype == torch.bool else mask.detach().isneginf()
-        )
-        return excluded.float().mean()
+        excluded = mask.detach()
+        if excluded.dtype != torch.bool:
+            excluded = excluded.isneginf()
+        return excluded.mean(dtype=torch.float32)
 
     @staticmethod
     def __zero_fractions(
@@ -247,7 +251,7 @@ class AttentionDiagnostics:
         if exact is None or exact.numel() == 0:
             return None, None
         zeros = exact.detach() == 0
-        weight_zeros = zeros.float().mean()
+        weight_zeros = zeros.mean(dtype=torch.float32)
         # Returned weights alone also reveal support when dropout is disabled.
         if normalized is None and dropout_probability == 0:
             normalized = exact
@@ -257,7 +261,7 @@ class AttentionDiagnostics:
         count = eligible.sum()
         if not count:
             return weight_zeros, None
-        return weight_zeros, (eligible & zeros).sum() / count
+        return weight_zeros, (eligible & zeros).sum(dtype=torch.float32) / count
 
     @staticmethod
     def finite_tensor_statistics(

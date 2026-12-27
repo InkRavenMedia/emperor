@@ -21,6 +21,7 @@ class SelfAttentionProjector(ProjectorBase):
     def __init__(self, cfg: SelfAttentionConfig) -> None:
         super().__init__(cfg)
         self.projection_strategy = cfg.projection_strategy
+        self.projection_widths = cfg.projection_widths()
         self.qkv_model: nn.Module | None = None
         self.query_model: nn.Module | None = None
         self.key_value_model: nn.Module | None = None
@@ -72,7 +73,9 @@ class SelfAttentionProjector(ProjectorBase):
                 context = self._compute_projection(
                     attention_inputs.key, self.key_value_model, state
                 )
-                key, value = context.chunk(2, dim=-1)
+                key, value = context.split_with_sizes(
+                    self.projection_widths[1:], dim=-1
+                )
             case _:
                 self.VALIDATOR.validate_initialized_separate_strategy(
                     self.projection_strategy
@@ -93,5 +96,7 @@ class SelfAttentionProjector(ProjectorBase):
     def __split_self_attention_projection(
         self, qkv_projections: Tensor
     ) -> tuple[Tensor, Tensor, Tensor]:
-        query, key, value = qkv_projections.chunk(3, dim=-1)
+        query, key, value = qkv_projections.split_with_sizes(
+            self.projection_widths, dim=-1
+        )
         return query, key, value

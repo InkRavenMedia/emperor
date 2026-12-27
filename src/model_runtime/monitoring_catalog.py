@@ -121,8 +121,8 @@ _ATTENTION = _monitor_option(
     name="attention",
     label="Attention",
     description=(
-        "Logs Q/K/V norms, attention entropy, max probability, dropout and mask "
-        "coverage, auxiliary loss, and attention head visual summaries."
+        "Logs output, padding and auxiliary loss, with projection norms, score "
+        "statistics and head visualizations where the mechanism exposes them."
     ),
     callback=AttentionMonitorCallback,
     kinds=("scalar", "histogram", "image"),
@@ -190,10 +190,9 @@ _TOKEN_MIXER = replace(
     name="mixer",
     label="Token mixer",
     description=(
-        "Logs mixer outputs and auxiliary-loss diagnostics without inventing "
-        "attention heads or Q/K/V projections."
+        "Logs token mixer output, mask coverage and auxiliary loss as scalars."
     ),
-    kinds=("scalar", "histogram"),
+    kinds=("scalar",),
 )
 _MIXER_CONTROLLER = replace(
     _LAYER_CONTROLLER,

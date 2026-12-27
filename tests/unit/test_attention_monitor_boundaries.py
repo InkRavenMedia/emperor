@@ -2,15 +2,18 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+from weakref import ref
 
 import pytest
 import torch
+from torch.nn.modules.module import register_module_forward_pre_hook
 
 from emperor import attention
 from emperor.attention._monitoring.diagnostics import (
     AttentionDiagnostics,
     AttentionObservation,
 )
+from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from tests.support.attention import build_attention_config
 from tests.support.monitor import CaptureLightningModule, TrainerStub
 from tests.unit.test_attention_model_mixer import _mixer_config
@@ -119,7 +122,7 @@ def test_observed_dropout_counts_only_eligible_probabilities_and_keeps_raw_zeros
     pair = torch.zeros(5, 5)
     pair[1, 0] = -torch.inf
     pair[1, 1] = -torch.inf
-    pair[3, 0] = 50
+    pair[3, 0] = 1_000  # Force zero softmax probabilities even on unmasked positions.
     layer.eval()
     before = layer(x, x, x, mask, pair)[1].detach()
     layer.train(training)
@@ -139,6 +142,7 @@ def test_observed_dropout_counts_only_eligible_probabilities_and_keeps_raw_zeros
             atol=0,
         )
         support = before > 0
+        assert not bool(support[:, :, 3, 2].any())
         after = measured[1].detach()
         observed_fraction = (after[support] == 0).float().mean()
         assert bool(observed_fraction > 0) == training
@@ -169,6 +173,16 @@ def test_unavailable_dropout_support_is_omitted_and_raw_zero_fraction_is_reporte
         assert "layer/attention/dropout_zero_fraction" not in host.logged_tags
         assert host.logged_value("layer/attention/weight_zero_fraction").item() == 1
         assert host.logged_value("layer/attention/mask_coverage").item() == 1
+
+
+def test_complete_dropout_still_has_measurable_support():
+    layer = _projected(dropout_probability=1.0, return_attention_weights_flag=False)
+    x = torch.randn(2, 5, 4)
+    with observed(layer) as host:
+        _, weights, _ = layer(x, x, x)
+        assert weights is None
+        assert host.logged_value("layer/attention/dropout_zero_fraction").item() == 1
+        assert host.logged_value("layer/attention/weight_zero_fraction").item() == 1
 
 
 @pytest.mark.parametrize(
@@ -229,6 +243,127 @@ def test_earlier_rejected_nested_pre_hook_preserves_both_active_observers(
     assert "forward" not in vars(layer)
 
 
+@pytest.mark.parametrize("stage", ["before", "during", "after"])
+def test_failed_calls_cannot_consume_or_orphan_an_observer(stage):
+    layer = _projected()
+    x = torch.randn(2, 5, 4)
+    padding = torch.zeros(2, 5, dtype=torch.bool)
+    reference = layer(x, x, x)[0]
+    samples = []
+    observations = []
+
+    def sample():
+        samples.append(True)
+        return True
+
+    def record(name, module, observation):
+        observations.append(observation)
+
+    def replace_arguments(module, args, kwargs):
+        return (x, x, x), {"k_padding_mask": padding}
+
+    def reject(module, args):
+        raise RuntimeError("rejected nested call")
+
+    def reject_after_replacement(*unused):
+        with (
+            layer.register_forward_pre_hook(replace_arguments, with_kwargs=True),
+            layer.register_forward_pre_hook(reject),
+            pytest.raises(RuntimeError, match="rejected nested call"),
+        ):
+            layer(x, x, x)
+
+    def reject_before_observer(module, args, output):
+        with (
+            layer.register_forward_pre_hook(reject, prepend=True),
+            pytest.raises(RuntimeError, match="rejected nested call"),
+        ):
+            layer(x, x, x)
+
+    manager = AttentionDiagnosticsTrackerManager()
+    post_hook = (
+        layer.register_forward_hook(reject_before_observer)
+        if stage == "after"
+        else None
+    )
+    try:
+        manager.attach("layer", layer, sample, record)
+        if stage == "before":
+            reject_after_replacement()
+            assert not observations
+        elif stage == "during":
+            with layer.projector.qkv_model.register_forward_pre_hook(
+                reject_after_replacement
+            ):
+                layer(x, x, x)
+        else:
+            layer(x, x, x)
+        if stage != "before":
+            assert len(observations) == 1
+            torch.testing.assert_close(observations[0].restored_output, reference)
+        sample_count = len(samples)
+        layer.forward(x, x, x)
+        assert len(samples) == sample_count
+        layer(x, x, x)
+        assert len(samples) == sample_count + 1
+        assert len(observations) == (1 if stage == "before" else 2)
+    finally:
+        if post_hook is not None:
+            post_hook.remove()
+        manager.detach()
+
+
+def test_two_nested_monitored_layers_keep_their_own_masks_and_release_all_hooks():
+    outer = _projected()
+    inner = attention.FourierMixerConfig(
+        embedding_dim=4, sequence_length=5, batch_first_flag=True
+    ).build()
+    other = torch.nn.Identity()
+    x = torch.randn(2, 5, 4)
+    outer_mask = torch.zeros(2, 5, dtype=torch.bool)
+    outer_mask[0, 0] = True
+    inner_mask = torch.logical_not(outer_mask)
+    host = CaptureLightningModule(outer=outer, inner=inner)
+    callback = attention.AttentionMonitorCallback()
+    trainer = TrainerStub()
+
+    def reject_first(module, args):
+        if module is inner:
+            raise RuntimeError("before any local hooks")
+
+    def invoke_nested(module, args):
+        other(x)
+        inner(x, x, x, inner_mask)
+
+    try:
+        with register_module_forward_pre_hook(reject_first):
+            callback.on_fit_start(trainer, host)
+            with pytest.raises(RuntimeError, match="before any local hooks"):
+                inner(x, x, x)
+        assert not host.logged_tags
+        with outer.projector.qkv_model.register_forward_pre_hook(invoke_nested):
+            outer(x, x, x, outer_mask)
+        assert [tag for tag in host.logged_tags if tag.endswith("output_norm")] == [
+            "inner/attention/output_norm",
+            "outer/attention/output_norm",
+        ]
+        torch.testing.assert_close(
+            host.logged_value("inner/attention/token_padding_fraction"),
+            torch.tensor(0.9),
+        )
+        torch.testing.assert_close(
+            host.logged_value("outer/attention/token_padding_fraction"),
+            torch.tensor(0.1),
+        )
+    finally:
+        callback.on_exception(trainer, host, RuntimeError("cleanup"))
+    manager = ref(callback._tracker_manager)
+    del callback
+    assert manager() is None
+    assert "forward" not in vars(outer)
+    assert "forward" not in vars(inner)
+
+
 @pytest.mark.parametrize("mode", list(attention.SynthesizerModeOptions))
 def test_synthesizer_reports_only_real_projectors_and_exact_score_statistics(mode):
     layer = _projected(
@@ -252,9 +387,11 @@ def test_synthesizer_reports_only_real_projectors_and_exact_score_statistics(mod
         )
 
 
-def test_zero_statistics_without_observed_probability_map_are_not_inferred():
+@pytest.mark.parametrize("before", [None, torch.ones(1, 1, 1)])
+def test_zero_statistics_without_matching_pre_dropout_map_are_not_inferred(before):
     observation = AttentionObservation(
-        exact_attention_weights=torch.tensor([[[0.0, 0.25, 0.75]]])
+        normalized_attention_weights=before,
+        exact_attention_weights=torch.tensor([[[0.0, 0.25, 0.75]]]),
     )
     metrics = AttentionDiagnostics().calculate(
         observation, num_heads=1, configured_dropout_probability=0.5
