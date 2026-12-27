@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from torch.types import Tensor
@@ -6,6 +7,7 @@ from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._validation import (
     AdaptiveGeneratorValidatorBase,
 )
+from emperor.layers import ActivationOptions
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._biases.base import (
@@ -33,6 +35,13 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
                 "bias_params must not be None. Provide a valid bias tensor for "
                 "this dynamic bias strategy."
             )
+
+    @staticmethod
+    def validate_gate_activation(gate_activation: object) -> None:
+        if gate_activation is not None and not isinstance(
+            gate_activation, ActivationOptions
+        ):
+            raise TypeError("gate_activation must be ActivationOptions.")
 
 
 class WeightedBankDynamicBiasValidator(DynamicBiasValidator):
@@ -76,3 +85,11 @@ class MatrixBiasMixtureValidator(DynamicBiasValidator):
         cls.validate_matrix_mixture_context(model, context)
         cls.ensure_parameters_exist(bias_params)
         cls.validate_bias_params(model, bias_params, context)
+
+    @staticmethod
+    def validate_checkpoint_keys(state_dict: Iterable[str], prefix: str) -> None:
+        if any(key.startswith(f"{prefix}sampler.") for key in state_dict):
+            raise RuntimeError(
+                f"Legacy MatrixBiasMixture sampler checkpoint at {prefix or '<root>'} "
+                "is incompatible with dense scorer state."
+            )

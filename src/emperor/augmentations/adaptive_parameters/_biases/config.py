@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from emperor.augmentations.adaptive_parameters._biases.validation import (
+    DynamicBiasValidator,
+)
 from emperor.augmentations.adaptive_parameters._decay.config import DecayConfig
 from emperor.augmentations.adaptive_parameters._options import (
     BankExpansionFactorOptions,
@@ -42,15 +45,14 @@ class AffineTransformDynamicBiasConfig(DynamicBiasConfig):
 
 @dataclass
 class AdditiveDynamicBiasConfig(DynamicBiasConfig):
+    VALIDATOR = DynamicBiasValidator
+
     gate_activation: ActivationOptions | None = optional_field(
         "Activation applied to the generated bias offset."
     )
 
     def __post_init__(self) -> None:
-        if self.gate_activation is not None and not isinstance(
-            self.gate_activation, ActivationOptions
-        ):
-            raise TypeError("gate_activation must be ActivationOptions.")
+        self.VALIDATOR.validate_gate_activation(self.gate_activation)
         super().__post_init__()
 
     def _registry_owner(self) -> type:
