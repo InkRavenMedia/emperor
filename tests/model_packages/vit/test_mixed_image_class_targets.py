@@ -142,3 +142,14 @@ def test_mixed_targets_require_matching_integer_vectors(
 ):
     with pytest.raises(ValueError, match="matching int64 vectors"):
         MixedImagePretrainingExtended.class_targets(sources, labels)
+
+
+def test_invalid_checkpoint_preserves_sources_and_rejects_before_reseeding():
+    data = MixedImagePretrainingExtended(2, seed=8, source_names=("mnist", "svhn"))
+    before = data.state_dict()
+    invalid = {**before, "run_seed": True, "source_names": ("svhn", "mnist")}
+    snapshot = dict(invalid)
+    with pytest.raises(ValueError, match="do not match the selected sources"):
+        data.load_state_dict(invalid)
+    assert data.state_dict() == before
+    assert invalid == snapshot

@@ -7,6 +7,8 @@ from typing import Generic, TypeVar, cast
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from emperor.datasets.image.classification._validation import MixedTrainLoaderValidator
+
 from ._sampling import MixedBatchSampler
 
 _IteratorMethod = TypeVar(
@@ -26,6 +28,8 @@ class _IteratorContract(Generic[_IteratorMethod]):
 
 
 class MixedTrainLoader(DataLoader[object]):
+    VALIDATOR = MixedTrainLoaderValidator
+
     _epoch = 0
     _delivered = 0
     _restoring = False
@@ -53,17 +57,9 @@ class MixedTrainLoader(DataLoader[object]):
         return {"epoch": self._epoch, "batches_delivered": self._delivered}
 
     def load_state_dict(self, state: dict[str, int]) -> None:
-        if state.keys() != {"epoch", "batches_delivered"}:
-            raise ValueError(
-                "A mixed loader checkpoint requires epoch and batches_delivered."
-            )
+        self.VALIDATOR.validate_checkpoint_fields(state)
         epoch, delivered = state["epoch"], state["batches_delivered"]
-        if type(epoch) is not int or epoch < 0:
-            raise ValueError("Mixed loader epoch must be a nonnegative integer.")
-        if type(delivered) is not int or not 0 <= delivered <= len(self):
-            raise ValueError(
-                "Mixed loader batches_delivered exceeds the current schedule."
-            )
+        self.VALIDATOR.validate_checkpoint_progress(epoch, delivered, self)
         self._epoch = epoch
         self._delivered = delivered
         self._restoring = True

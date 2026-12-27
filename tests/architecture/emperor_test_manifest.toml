@@ -1133,6 +1133,7 @@ modules = [
   "src/emperor/datasets/image/classification/_sampling.py",
   "src/emperor/datasets/image/classification/_stl10.py",
   "src/emperor/datasets/image/classification/_svhn.py",
+  "src/emperor/datasets/image/classification/_validation.py",
   "src/emperor/datasets/image/detection/__init__.py",
   "src/emperor/datasets/image/detection/_coco.py",
   "src/emperor/datasets/image/detection/_targets.py",
