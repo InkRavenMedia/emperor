@@ -7,6 +7,8 @@ import torch
 from torch import Tensor
 from torch.nn import Module
 
+from emperor.neuron._validation.growth import NeuronRuntimePolicyValidator
+
 if TYPE_CHECKING:
 
     class _NamedModules(Protocol):
@@ -41,6 +43,8 @@ class _BufferPolicy:
 
 @dataclass(frozen=True, eq=False)
 class NeuronRuntimePolicy:
+    VALIDATOR = NeuronRuntimePolicyValidator
+
     template: Module
     cluster_device: torch.device
     cluster_dtype: torch.dtype | None
@@ -76,14 +80,9 @@ class NeuronRuntimePolicy:
             if template_child is None:
                 continue
             existing_policy = policies.get(id(child))
-            if (
-                existing_policy is not None
-                and existing_policy.training != template_child.training
-            ):
-                raise RuntimeError(
-                    "Cannot inherit Neuron runtime policy because grown module "
-                    f"roles {existing_policy.role!r} and {role!r} are tied but their "
-                    "template training modes differ."
+            if existing_policy is not None:
+                self.VALIDATOR.validate_tied_training_mode(
+                    existing_policy.role, existing_policy.training, role, template_child
                 )
             policies[id(child)] = _ModulePolicy(
                 module=child,
@@ -140,26 +139,21 @@ class NeuronRuntimePolicy:
                 else template_parameter.requires_grad
             )
             existing_policy = policies.get(id(parameter))
-            if (
-                existing_policy is not None
-                and existing_policy.requires_grad != requires_grad
-            ):
-                raise RuntimeError(
-                    "Cannot inherit Neuron runtime policy because grown parameter "
-                    f"roles {existing_policy.role!r} and {role!r} are tied but their "
-                    "template requires_grad policies differ."
+            if existing_policy is not None:
+                self.VALIDATOR.validate_tied_gradient_policy(
+                    existing_policy.role,
+                    existing_policy.requires_grad,
+                    role,
+                    requires_grad,
                 )
-            if existing_policy is not None and (
-                existing_policy.device,
-                existing_policy.dtype,
-            ) != (
-                device,
-                dtype,
-            ):
-                raise RuntimeError(
-                    "Cannot inherit Neuron runtime policy because grown parameter "
-                    f"roles {existing_policy.role!r} and {role!r} are tied but their "
-                    "template device or dtype contexts differ."
+                self.VALIDATOR.validate_tied_tensor_context(
+                    "parameter",
+                    existing_policy.role,
+                    existing_policy.device,
+                    existing_policy.dtype,
+                    role,
+                    device,
+                    dtype,
                 )
             policies[id(parameter)] = _ParameterPolicy(
                 parameter=parameter,
@@ -185,17 +179,15 @@ class NeuronRuntimePolicy:
                 template_buffer,
             )
             existing_policy = policies.get(id(buffer))
-            if existing_policy is not None and (
-                existing_policy.device,
-                existing_policy.dtype,
-            ) != (
-                device,
-                dtype,
-            ):
-                raise RuntimeError(
-                    "Cannot inherit Neuron runtime policy because grown buffer "
-                    f"roles {existing_policy.role!r} and {role!r} are tied but their "
-                    "template device or dtype contexts differ."
+            if existing_policy is not None:
+                self.VALIDATOR.validate_tied_tensor_context(
+                    "buffer",
+                    existing_policy.role,
+                    existing_policy.device,
+                    existing_policy.dtype,
+                    role,
+                    device,
+                    dtype,
                 )
             policies[id(buffer)] = _BufferPolicy(
                 buffer=buffer,
