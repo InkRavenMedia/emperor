@@ -7,7 +7,12 @@ import torch
 from torch import Tensor
 
 from emperor._validation import AdaptiveGroupingTraversal
-from emperor.layers import LastLayerBiasOptions, LayerConfig, LayerStackConfig
+from emperor.layers import (
+    LastLayerBiasOptions,
+    LayerConfig,
+    LayerStack,
+    LayerStackConfig,
+)
 
 if TYPE_CHECKING:
     from emperor.halting._base import HaltingBase
@@ -345,7 +350,9 @@ class AdaptiveComputationTimeValidator(StickBreakingValidator):
         cls._validate_halting_gate_layer_config(template.layer_config)
         grouped = AdaptiveGroupingTraversal(template, "gate").first_path()
         if grouped is not None:
-            raise ValueError(f"Packed gate inputs do not support grouping at {grouped}.")
+            raise ValueError(
+                f"Packed gate inputs do not support grouping at {grouped}."
+            )
 
     @classmethod
     def validate(cls, model: "HaltingBase[Any] | SimpleNamespace") -> None:
@@ -368,9 +375,47 @@ class AdaptiveComputationTimeValidator(StickBreakingValidator):
         cls._validate_nested_controllers(halting_gate_config)
 
     @classmethod
-    def _validate_nested_controllers(cls, halting_gate_config: LayerStackConfig) -> None:
+    def _validate_nested_controllers(
+        cls, halting_gate_config: LayerStackConfig
+    ) -> None:
         if (
             halting_gate_config.shared_halting_config is not None
             or cls._is_gate_config_active(halting_gate_config.shared_gate_config)
         ):
             raise ValueError("Nested halting and gates are unsupported.")
+
+    @staticmethod
+    def validate_built_gate(gate: object) -> None:
+        if not isinstance(gate, LayerStack):
+            raise TypeError("ACT requires a layer stack gate.")
+
+    @staticmethod
+    def validate_transition_inputs(hidden: Tensor, final_step: object) -> None:
+        if not hidden.is_floating_point() or type(final_step) is not bool:
+            raise ValueError("Expected floating hidden states and a Boolean cap flag.")
+
+    @staticmethod
+    def validate_validity_mask(hidden: Tensor, valid: Tensor) -> None:
+        if valid.shape != hidden.shape[:-1] or valid.dtype != torch.bool:
+            raise ValueError("Expected one validity flag per position.")
+
+    @staticmethod
+    def validate_finite_active_hidden(active_hidden: Tensor) -> None:
+        if not active_hidden.isfinite().all():
+            raise ValueError("Nonfinite active ACT state.")
+
+    @staticmethod
+    def validate_finite_logits(logits: Tensor) -> None:
+        if not logits.isfinite().all():
+            raise ValueError("Nonfinite ACT logit.")
+
+
+class HaltingTrackingValidator:
+    @staticmethod
+    def validate_supported_interface(strategy_type: type, supported: bool) -> None:
+        if not supported:
+            raise TypeError(
+                f"{strategy_type.__name__} does not implement the supported halting "
+                "interface: update_halting_state and "
+                "finalize_weighted_accumulation"
+            )
