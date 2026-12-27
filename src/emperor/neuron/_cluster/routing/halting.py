@@ -11,6 +11,7 @@ from emperor.halting import (
     HaltingHiddenStateModeOptions,
     StickBreaking,
 )
+from emperor.neuron._cluster.routing.validation import HaltingRouteValidator
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase, StoppingSession
@@ -23,6 +24,8 @@ class _RouteFields(Protocol):
 
 
 class NeuronHaltingLifecycle:
+    VALIDATOR = HaltingRouteValidator
+
     @staticmethod
     def stop_tensor_routes(
         session: "StoppingSession | None",
@@ -60,13 +63,10 @@ class NeuronHaltingLifecycle:
         )
         prepared_previous_state = cls.__copy_previous_state(previous_state)
         if isinstance(halting_model, AdaptiveComputationTime):
-            if prepared_previous_state is not None and not isinstance(
-                prepared_previous_state, AdaptiveComputationTimeState
-            ):
-                raise TypeError("Expected adaptive computation time state.")
+            cls.VALIDATOR.validate_adaptive_state(prepared_previous_state)
             act = cast(AdaptiveComputationTime, halting_model)
             halting_state, continuation_hidden = act.update_halting_state(
-                prepared_previous_state,
+                cast(AdaptiveComputationTimeState | None, prepared_previous_state),
                 halting_input,
                 valid=update_mask,
                 final_step=final_step,
@@ -131,18 +131,10 @@ class NeuronHaltingLifecycle:
                 attribute_name,
             ):
                 previous_value = torch.zeros_like(updated_value)
-            if not isinstance(previous_value, Tensor):
-                raise ValueError(
-                    "Halting row-aligned state must retain its tensor schema and "
-                    "shape across sparse Neuron updates."
-                )
-            if previous_value.dim() == 0:
+            if isinstance(previous_value, Tensor) and previous_value.dim() == 0:
                 previous_value = previous_value.expand_as(updated_value)
-            if previous_value.shape != updated_value.shape:
-                raise ValueError(
-                    "Halting row-aligned state must retain its tensor schema and "
-                    "shape across sparse Neuron updates."
-                )
+            cls.VALIDATOR.validate_row_update(previous_value, updated_value)
+            previous_value = cast(Tensor, previous_value)
             expanded_update_mask = update_mask
             while expanded_update_mask.dim() < updated_value.dim():
                 expanded_update_mask = expanded_update_mask.unsqueeze(-1)
@@ -295,8 +287,9 @@ class NeuronHaltingLifecycle:
             )
         return finalized_hidden, reduced_ponder_loss
 
-    @staticmethod
+    @classmethod
     def __reduce_ponder_loss(
+        cls,
         ponder_loss: Tensor,
         beam_path_probabilities: Tensor | None,
         halting_model: "HaltingBase[HaltingStateBase]",
@@ -305,17 +298,12 @@ class NeuronHaltingLifecycle:
         if ponder_loss.dim() == 0:
             return ponder_loss
         advanced_mask = getattr(halting_state, "advanced_mask", None)
-        if advanced_mask is None or ponder_loss.shape[0] != advanced_mask.shape[0]:
-            raise ValueError(
-                "Vector Neuron ponder loss requires an aligned advanced mask."
-            )
-        valid_slot_mask = advanced_mask.bool()
+        cls.VALIDATOR.validate_ponder_loss_mask(ponder_loss, advanced_mask)
+        valid_slot_mask = cast(Tensor, advanced_mask).bool()
         if beam_path_probabilities is not None:
-            if ponder_loss.shape[0] != beam_path_probabilities.shape[0]:
-                raise ValueError(
-                    "Vector Neuron ponder loss requires aligned beam path "
-                    "probabilities."
-                )
+            cls.VALIDATOR.validate_beam_probabilities(
+                ponder_loss, beam_path_probabilities
+            )
             positive_finite_path_mask = torch.isfinite(beam_path_probabilities) & (
                 beam_path_probabilities > 0
             )

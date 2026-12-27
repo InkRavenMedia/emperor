@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from functools import cached_property, partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import torch
 from torch import Tensor
@@ -18,6 +18,7 @@ from emperor.neuron._cluster.routing.state import (
     NeuronClusterRouteState,
     RouteStateDelegate,
 )
+from emperor.neuron._cluster.routing.validation import ClusterRoutingValidator
 from emperor.neuron._terminal.core import RouteObserver, Terminal
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
 from emperor.nn import ForwardSchedule
@@ -34,6 +35,8 @@ if TYPE_CHECKING:
 
 
 class ClusterRoutingDelegate:
+    VALIDATOR = ClusterRoutingValidator
+
     def __init__(
         self,
         owner: NeuronCluster,
@@ -230,15 +233,15 @@ class ClusterRoutingDelegate:
             )
         return self.blend_warming_up_neuron_output(neuron, hidden, processed_output)
 
-    @staticmethod
+    @classmethod
     def __process_tensor(
+        cls,
         neuron: Neuron,
         hidden: Tensor,
         forward_context: NeuronClusterForwardContext | None = None,
     ) -> Tensor:
-        state = cast(object, neuron.process_signal_state(hidden))
-        if not isinstance(state, LayerState):
-            raise TypeError("process_signal_state must return LayerState")
+        state = neuron.process_signal_state(hidden)
+        cls.VALIDATOR.validate_signal_state(state)
         if forward_context is not None and state.loss is not None:
             forward_context.processing_loss = LayerState.sum_losses(
                 forward_context.processing_loss, state.loss
@@ -280,10 +283,13 @@ class ClusterRoutingDelegate:
             self.__reference_state.isolate_reference_forward(parent),
         ):
             parent_output = process_parent(parent).detach()
-        if parent_output.shape != output.shape:
-            raise ValueError(
-                "Birth parent and warming child must return matching shapes."
-            )
+        return self.__blend_parent_and_child(parent_output, output, child_weight)
+
+    @classmethod
+    def __blend_parent_and_child(
+        cls, parent_output: Tensor, output: Tensor, child_weight: float
+    ) -> Tensor:
+        cls.VALIDATOR.validate_birth_parent_output_shape(parent_output, output)
         return (1.0 - child_weight) * parent_output + child_weight * output
 
     def blend_warming_up_neuron_output(
