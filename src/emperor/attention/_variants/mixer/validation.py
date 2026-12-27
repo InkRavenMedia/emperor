@@ -28,6 +28,7 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
     MIXING_PATH = "MixerAttentionConfig.mixing_model_config"
     OPTIONAL_FIELDS = {
         "source_memory_config",
+        "per_sample_routing_flag",
     }
 
     @classmethod
@@ -42,7 +43,12 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             cls.validate_memory_config(
                 cfg.source_memory_config, embedding_dim=cfg.embedding_dim
             )
-        cls._validate_mixing_model_config(cfg.mixing_model_config)
+        per_sample = cfg.per_sample_routing_flag
+        if per_sample is not None and type(per_sample) is not bool:
+            raise TypeError("per_sample_routing_flag must be a bool or None.")
+        cls._validate_mixing_model_config(
+            cfg.mixing_model_config, per_sample=per_sample is True
+        )
         width = cast(int, cfg.sequence_length) + cfg.memory_sequence_length()
         cls.validate_projection_stack(cfg.mixing_model_config, width, width)
         AdaptiveGroupingTraversal(
@@ -75,7 +81,9 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
         owner.VALIDATOR.validate_source_memory_config(memory_config)
 
     @classmethod
-    def _validate_mixing_model_config(cls, mixing_model_config: object) -> None:
+    def _validate_mixing_model_config(
+        cls, mixing_model_config: object, *, per_sample: bool = False
+    ) -> None:
         from emperor.experts import (
             MixtureOfExpertsModelConfig,
             SoftMixtureOfExpertsConfig,
@@ -98,7 +106,8 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             )
         cls._validate_required_nested_mixing_configs(mixing_model_config)
         # Soft MoE receives a sequence per sample. Ordinary expert stacks
-        # flatten the sample and channel axes, so routing must preserve rows.
+        # flatten the sample and channel axes unless the caller isolates them.
+        coupled = False
         for visit in ConfigurationVisit.walk(mixing_model_config, cls.MIXING_PATH):
             if isinstance(visit.config, SoftMixtureOfExpertsConfig) and not isinstance(
                 mixing_model_config, MixtureOfExpertsModelConfig
@@ -106,7 +115,15 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
                 raise ValueError(
                     "Soft MoE token mixing requires a direct MixtureOfExpertsModelConfig."
                 )
-            cls.validate_independent_routing(visit.config, visit.path)
+            if per_sample:
+                cls.validate_projection_routing(visit.config, visit.path)
+                coupled |= cls.couples_projection_rows(visit.config)
+            else:
+                cls.validate_independent_routing(visit.config, visit.path)
+        if per_sample and not coupled:
+            raise ValueError(
+                "per_sample_routing_flag requires routing that couples channel rows."
+            )
         if isinstance(mixing_model_config, LayerStackConfig):
             cls.validate_projection_state(mixing_model_config, cls.MIXING_PATH)
 

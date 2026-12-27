@@ -60,7 +60,12 @@ ATTENTION_CONTRACT_MANIFEST = {
             "tests.unit.test_attention_mixture_of_attention_heads",
         ),
         MixerAttentionConfig=class_contract(
-            ("exact dimensions", "explicit layout", "nested model selection"),
+            (
+                "exact dimensions",
+                "explicit layout",
+                "nested model selection",
+                "per-sample routing",
+            ),
             "tests.unit.test_attention_model_mixer",
         ),
         AttentionNormalizerOptions=class_contract(
@@ -709,6 +714,7 @@ ATTENTION_CONTRACT_MANIFEST = {
                 "recursive dimension overrides",
                 "sequence-shaped token vectors",
                 "model-owned input layout",
+                "sample-isolated routing and mean loss",
             ),
             "tests.unit.test_attention_model_mixer",
         ),
@@ -730,6 +736,7 @@ ATTENTION_CONTRACT_MANIFEST = {
                 "padding masks",
                 "unsupported inputs",
                 "nested output contract",
+                "cross-example routing constraints",
             ),
             "tests.unit.test_attention_model_mixer",
         ),

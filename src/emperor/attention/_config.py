@@ -354,6 +354,13 @@ class MixerAttentionConfig(ConfigBase):
         "All positions are mixed, then memory output positions are discarded."
     )
 
+    _: KW_ONLY
+    per_sample_routing_flag: bool | None = optional_field(
+        "Run coupled expert routing separately on each sample's channel rows. "
+        "Required for capacity limits or selection across multiple rows. "
+        "Average the sample losses after routing."
+    )
+
     def memory_sequence_length(self) -> int:
         if self.source_memory_config is None:
             return 0
