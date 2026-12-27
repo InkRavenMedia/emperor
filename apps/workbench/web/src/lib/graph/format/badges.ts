@@ -18,6 +18,11 @@ const PREVIEW_ONLY_DETAIL_KEYS = new Set([
 
 const CONFIG_SUPPLEMENT_DETAIL_KEYS = new Set([
   "gateOption",
+  "gateProjection",
+  "gatePlacement",
+  "gateShared",
+  "gateBranches",
+  "gateCandidates",
   "recurrent",
   "childrenSummarized",
   "preservedPositions",
@@ -46,7 +51,13 @@ export function nodeBadges(details: GraphNode["details"]) {
     badges.push(["drop", details.dropout]);
   }
   if (details.gate === true) {
-    badges.push(["gate", "on"]);
+    badges.push(["gate", details.gateComposition ?? "on"]);
+    if (typeof details.gateSource === "string") {
+      badges.push(["source", details.gateSource]);
+    }
+    if (typeof details.gateActivation === "string") {
+      badges.push(["gate act", details.gateActivation]);
+    }
   }
   if (details.halting === true) {
     badges.push(["halt", "on"]);

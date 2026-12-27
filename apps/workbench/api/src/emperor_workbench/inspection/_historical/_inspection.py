@@ -217,6 +217,13 @@ class HistoricalInspection:
             saved_run_overrides=saved_run_overrides,
             request_overrides=request_overrides,
         )
+        override_candidates = {
+            key: value
+            for key, value in override_candidates.items()
+            if not (
+                RuntimeDefaultsSpec.is_gate_setting(key) and key in saved_run_overrides
+            )
+        }
         if len(override_candidates) != len(checkpoint_shapes.config_overrides):
             structural_fallback = True
 

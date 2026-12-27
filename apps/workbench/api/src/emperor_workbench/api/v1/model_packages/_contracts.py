@@ -66,7 +66,19 @@ class ConfigFieldConditionResponse(ApiResponseModel):
     values: list[ConfigValue]
 
 
+class GateCompositionResponse(ApiResponseModel):
+    name: str
+    parallel: bool
+    valueActivation: str | None
+    gateActivation: str | None
+    operation: str | None
+
+
 class ConfigFieldResponse(ApiResponseModel):
+    preserveExplicit: bool = False
+    gateParent: str | None = None
+    gateActivationSource: str | None = None
+    gateCompositions: list[GateCompositionResponse] = Field(default_factory=list)
     key: str
     configKey: str
     flag: str

@@ -1,10 +1,11 @@
 import { type ConfigField } from "@/lib/api/models";
+import { withGatePresentation } from "./gate-presentation";
 import {
   type ConfigSearchState,
   type ConfigSection,
   type InheritedStackSectionHint,
   type OverrideValues,
-  SCOPED_WEIGHT_NORMALIZATION_DEFAULT,
+  INHERITED_CONFIG_VALUE,
   boundaryModelFieldGroups,
   configFieldSelectOptions,
   configSearchOptionMatchesQuery,
@@ -27,7 +28,7 @@ import {
   inheritedStackSectionHint,
   isEnabledConfigValue,
   isPresentConfigOptionValue,
-  isScopedWeightNormalization,
+  hasInheritedSelectOption,
   overrideValue,
   sectionElementId,
 } from "@/lib/config";
@@ -142,8 +143,8 @@ function presentField(
   disabledReason?: string,
 ): RuntimeDefaultsFieldPresentation {
   const isModified = hasOverride(overrides, field.key);
-  const value = isScopedWeightNormalization(field) && !field.locked && !isModified
-    ? SCOPED_WEIGHT_NORMALIZATION_DEFAULT
+  const value = hasInheritedSelectOption(field) && !field.locked && !isModified
+    ? INHERITED_CONFIG_VALUE
     : fieldValue(field, overrides);
   return {
     schema: field,
@@ -347,7 +348,8 @@ export function presentRuntimeDefaultsSchema({
 }): RuntimeDefaultsSchemaPresentation {
   const allSchemaFields = configSectionsFields(sections);
   const schemaFields = applicableConfigFields(allSchemaFields, overrides);
-  const displayFields = schemaFields.filter((field) => shouldPresentConfigField(field, overrides));
+  const displayFields = withGatePresentation(schemaFields, overrides)
+    .filter((field) => shouldPresentConfigField(field, overrides));
   const displaySections = deriveNestedConfigSections(
     groupConfigFieldsBySectionPath(displayFields),
   );

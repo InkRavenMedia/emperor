@@ -403,7 +403,11 @@ def _validate_authoritative_metadata(
             normalize_key(str(key)): value for key, value in row_overrides.items()
         }
         for key, value in envelope_overrides.items():
-            if normalized_row_overrides.get(normalize_key(str(key))) != value:
+            normalized = normalize_key(str(key))
+            if (
+                normalized not in normalized_row_overrides
+                or normalized_row_overrides[normalized] != value
+            ):
                 raise ValueError(
                     f"Run plan overrides do not match row {index} overrides."
                 )
@@ -414,8 +418,12 @@ def _validate_authoritative_metadata(
             else {}
         )
         for key, values in search_values.items():
-            row_value = normalized_row_overrides.get(normalize_key(str(key)))
-            if not isinstance(values, list) or row_value not in values:
+            normalized = normalize_key(str(key))
+            if (
+                normalized not in normalized_row_overrides
+                or not isinstance(values, list)
+                or normalized_row_overrides[normalized] not in values
+            ):
                 raise ValueError(
                     f"Run plan search does not match row {index} overrides."
                 )
