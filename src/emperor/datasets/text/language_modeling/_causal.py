@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from array import array
 from collections.abc import Iterable, Mapping, Sequence
+from typing import cast
 
 import torch
 from torch.utils.data import DataLoader, TensorDataset
@@ -10,9 +11,14 @@ from emperor.datasets._vocabulary import (
     Vocabulary,
 )
 from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text.language_modeling._validation import (
+    CausalLanguageModelValidator,
+)
 
 
 class CausalLanguageModeling(DataModule, ABC):
+    VALIDATOR = CausalLanguageModelValidator
+
     sequence_length = 35
     _vocabulary_limit: int | None = None
 
@@ -26,10 +32,7 @@ class CausalLanguageModeling(DataModule, ABC):
         seed: int | None = None,
     ) -> None:
         super().__init__(root=root, num_workers=num_workers)
-        if batch_size <= 0:
-            raise ValueError("batch_size must be greater than 0.")
-        if sequence_length <= 0:
-            raise ValueError("sequence_length must be greater than 0.")
+        self.VALIDATOR.validate_batch_and_sequence_lengths(batch_size, sequence_length)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.drop_last = drop_last
@@ -73,8 +76,8 @@ class CausalLanguageModeling(DataModule, ABC):
 
     def _build_dataset(self, data_iter: Iterable[str]) -> TensorDataset:
         vocabulary = self.vocab
-        if vocabulary is None:
-            raise RuntimeError("Vocabulary must be built before the dataset.")
+        self.VALIDATOR.validate_dataset_vocabulary(vocabulary)
+        vocabulary = cast(Vocabulary, vocabulary)
         ids = array(
             "q",
             (vocabulary[token] for text in data_iter for token in self.tokenizer(text)),
@@ -105,8 +108,8 @@ class CausalLanguageModeling(DataModule, ABC):
 
     def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:
         vocabulary = self.vocab
-        if vocabulary is None:
-            raise RuntimeError("Vocabulary must be built before decoding IDs.")
+        self.VALIDATOR.validate_decoding_vocabulary(vocabulary)
+        vocabulary = cast(Vocabulary, vocabulary)
         return [vocabulary.lookup_token(int(index)) for index in indices]
 
     def encode_text(self, text: str) -> list[int]:

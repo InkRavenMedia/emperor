@@ -9,6 +9,9 @@ import torch
 
 from emperor.datasets._base import DataModule
 from emperor.datasets.text._raw_wikitext import WikiTextSplit
+from emperor.datasets.text.language_modeling._validation import (
+    HierarchicalWikiTextValidator,
+)
 
 if TYPE_CHECKING:
     from emperor.datasets.text._raw_wikitext import CachedRows, RawText
@@ -19,6 +22,8 @@ from emperor.transformer.hierarchical import (
 
 
 class WikiText103Hierarchical(DataModule):
+    VALIDATOR = HierarchicalWikiTextValidator
+
     flattened_input_dim = 256
     num_classes = 256
     sequence_length = 35
@@ -35,13 +40,9 @@ class WikiText103Hierarchical(DataModule):
         seed: int | None = None,
     ) -> None:
         super().__init__(root=root, num_workers=num_workers)
-        for name, value in (
-            ("batch_size", batch_size),
-            ("sequence_length", sequence_length),
-        ):
-            if type(value) is not int or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
-        HierarchicalTextCodec(max_token_bytes)
+        self.VALIDATOR.validate_window_dimensions(
+            batch_size, sequence_length, max_token_bytes
+        )
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.max_token_bytes = max_token_bytes
