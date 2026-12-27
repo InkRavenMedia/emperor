@@ -605,6 +605,31 @@ class TestRecurrentIterationSchedule(unittest.TestCase):
         self.assertEqual(restored.snapshot().forward_call_progress, 0)
         self.assertEqual(restored.active_iterations, 2)
 
+    def test_checkpoint_checks_do_not_supply_or_modify_progress(self) -> None:
+        validator = RecurrentIterationSchedule.VALIDATOR
+        key = "forward_call_progress"
+        value = torch.tensor(5)
+        self.assertIsNone(validator.validate_checkpoint_progress_tensor(value, key))
+        self.assertIsNone(validator.validate_checkpoint_progress(5, key))
+        self.assertEqual(value.item(), 5)
+
+    def test_rejected_progress_is_not_copied_into_schedule(self) -> None:
+        class RejectingValidator(RecurrentIterationScheduleValidator):
+            @staticmethod
+            def validate_checkpoint_progress(progress, checkpoint_key):
+                if progress == 5:
+                    raise RuntimeError(f"rejected {checkpoint_key}")
+
+        class RejectingSchedule(RecurrentIterationSchedule):
+            VALIDATOR = RejectingValidator
+
+        schedule = RejectingSchedule(_standard_schedule().cfg)
+        state = {"forward_call_progress": torch.tensor(5)}
+        with self.assertRaisesRegex(RuntimeError, "rejected forward_call_progress"):
+            schedule.load_state_dict(state)
+        self.assertEqual(schedule.state_dict()["forward_call_progress"].item(), 0)
+        self.assertEqual(state["forward_call_progress"].item(), 5)
+
     def test_checkpoint_progress_is_validated_and_clamped(self) -> None:
         schedule = _standard_schedule()
         malformed_progress = (

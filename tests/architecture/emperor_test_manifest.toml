@@ -426,6 +426,7 @@ modules = [
   "src/emperor/layers/_composition/gate/__init__.py",
   "src/emperor/layers/_composition/gate/core.py",
   "src/emperor/layers/_composition/gate/validation.py",
+  "src/emperor/layers/_composition/recurrent/validation/runtime.py",
   "src/emperor/layers/_composition/residual/__init__.py",
   "src/emperor/layers/_composition/residual/base.py",
   "src/emperor/layers/_composition/residual/config.py",

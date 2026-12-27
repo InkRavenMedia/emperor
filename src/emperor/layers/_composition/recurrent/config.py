@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 from emperor.compression import (
-    CompressionAxisOptions,
     CompressionConfig,
     CompressionOptions,
 )
 from emperor.config import ConfigBase, optional_field
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
+from emperor.layers._validation.common import LayerCompressionValidator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,6 +43,8 @@ class RecurrentCompressionConfig(CompressionConfig):
 
 @dataclass
 class RecurrentCompositionConfig(ConfigBase):
+    VALIDATOR = LayerCompressionValidator
+
     _TRANSITION_CONFIG_FIELDS: ClassVar[tuple[str, ...]] = ()
 
     stopping_config: AccelerationConfig | TokenConvergenceConfig | None = field(
@@ -138,14 +140,7 @@ class RecurrentCompositionConfig(ConfigBase):
         compression = self.compression_config
         if compression is None:
             return None
-        if not isinstance(cast(object, compression), CompressionConfig):
-            raise TypeError("compression_config must be a CompressionConfig.")
-        if compression.axis is CompressionAxisOptions.FEATURE:
-            raise ValueError("Recurrent transitions require SEQUENCE compression.")
-        if compression.input_dim not in (None, self.output_dim):
-            raise ValueError(
-                "Recurrent compression input_dim must match the transition width."
-            )
+        self.VALIDATOR.validate_recurrent_compression(compression, self.output_dim)
         if isinstance(compression, RecurrentCompressionConfig):
             return compression.with_processing_scorer(self, self.output_dim)
         template = LayerConfig.find_processing_linear_template(self)

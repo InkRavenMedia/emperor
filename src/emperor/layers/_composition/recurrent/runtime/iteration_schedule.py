@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from typing import cast
 
 import torch
 from torch import Tensor, nn
@@ -121,16 +122,12 @@ class RecurrentIterationSchedule(nn.Module):
                 self.cfg.latent_updates_per_answer_update + 1
             )
             self.__default_gradient_transition_count = self.transitions_per_iteration
-        elif isinstance(self.cfg, HierarchicalReasoningModelRecurrentConfig):
-            self.iteration_unit = "high_cycle"
-            self.maximum_iterations = self.cfg.high_cycles
-            self.transitions_per_iteration = self.cfg.low_cycles + 1
-            self.__default_gradient_transition_count = 2
         else:
-            raise TypeError(
-                "recurrent iteration schedules require a concrete recurrent config, "
-                f"got {type(self.cfg).__name__}."
-            )
+            hierarchical = cast(HierarchicalReasoningModelRecurrentConfig, self.cfg)
+            self.iteration_unit = "high_cycle"
+            self.maximum_iterations = hierarchical.high_cycles
+            self.transitions_per_iteration = hierarchical.low_cycles + 1
+            self.__default_gradient_transition_count = 2
         self.maximum_transition_count = (
             self.maximum_iterations * self.transitions_per_iteration
         )
@@ -397,9 +394,12 @@ class RecurrentIterationSchedule(nn.Module):
         incoming_progress = state_dict.get(checkpoint_key)
         if incoming_progress is None:
             return
-        progress = self.VALIDATOR.validate_checkpoint_progress(
-            incoming_progress,
-            checkpoint_key=checkpoint_key,
+        self.VALIDATOR.validate_checkpoint_progress_tensor(
+            incoming_progress, checkpoint_key
+        )
+        progress = int(incoming_progress.item())
+        self.VALIDATOR.validate_checkpoint_progress(
+            progress, checkpoint_key=checkpoint_key
         )
         state_dict[checkpoint_key] = incoming_progress.new_tensor(
             min(progress, self.__saturation_progress)

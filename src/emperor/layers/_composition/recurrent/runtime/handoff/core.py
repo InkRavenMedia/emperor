@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Generic
+from typing import TYPE_CHECKING, Generic, cast
 
 import torch
 
@@ -21,6 +21,9 @@ from emperor.layers._composition.recurrent.runtime.step import (
     RecurrentStateT,
     RecurrentStep,
 )
+from emperor.layers._composition.recurrent.validation.runtime import (
+    RecurrentRuntimeValidator,
+)
 from emperor.layers._state import LayerState
 from emperor.monitoring import MonitorMethodBindings
 from emperor.nn import ForwardSchedule
@@ -37,6 +40,8 @@ if TYPE_CHECKING:
 
 
 class RecurrentDepthHandoff(Generic[RecurrentStateT]):
+    VALIDATOR = RecurrentRuntimeValidator
+
     def __init__(
         self, step: RecurrentStep[RecurrentStateT], schedule: RecurrentIterationSchedule
     ) -> None:
@@ -100,9 +105,12 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
     ) -> LayerState:
         if isinstance(plan, RecurrentNestedSmoothHandoffExecutionPlan):
             return self.__run_nested_depths(recurrent_state, plan)
-        if isinstance(plan, RecurrentSmoothHandoffExecutionPlan):
-            return self.__run_branched_depths(recurrent_state, plan, runtime_modules)
-        raise ValueError("a depth handoff requires a transitioning iteration schedule")
+        self.VALIDATOR.validate_branched_handoff(plan)
+        return self.__run_branched_depths(
+            recurrent_state,
+            cast(RecurrentSmoothHandoffExecutionPlan, plan),
+            runtime_modules,
+        )
 
     def __run_steps(
         self,

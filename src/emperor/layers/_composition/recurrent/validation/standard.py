@@ -29,7 +29,8 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
     }
 
     @classmethod
-    def validate(cls, model: RecurrentLayer) -> None:
+    def validate(cls, model: object) -> None:
+        model = cast("RecurrentLayer", model)
         cfg = model.cfg
         cls.__validate_config_fields(cfg)
         cls.__validate_iteration_controls(cfg)

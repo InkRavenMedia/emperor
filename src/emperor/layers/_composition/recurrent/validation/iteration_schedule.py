@@ -46,10 +46,10 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
         )
 
     @staticmethod
-    def validate_checkpoint_progress(
+    def validate_checkpoint_progress_tensor(
         value: object,
         checkpoint_key: str,
-    ) -> int:
+    ) -> None:
         if not isinstance(value, Tensor):
             raise TypeError(
                 f"{checkpoint_key} must be a Tensor in a recurrent checkpoint."
@@ -58,10 +58,11 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
             raise ValueError(f"{checkpoint_key} must be a scalar Tensor.")
         if value.dtype != torch.long:
             raise TypeError(f"{checkpoint_key} must use torch.long dtype.")
-        progress = int(value.item())
+
+    @staticmethod
+    def validate_checkpoint_progress(progress: int, checkpoint_key: str) -> None:
         if progress < 0:
             raise ValueError(f"{checkpoint_key} must be non-negative.")
-        return progress
 
     @classmethod
     def validate_iteration_controls(
@@ -70,9 +71,9 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
         maximum_iterations: int,
         transitions_per_iteration: int,
     ) -> None:
-        initial_iterations = cls.__positive_integer(
-            "initial_iterations", config.initial_iterations
-        )
+        initial_iterations = config.initial_iterations
+        cls.validate_positive_integer("initial_iterations", initial_iterations)
+        initial_iterations = cast(int, initial_iterations)
         if initial_iterations > maximum_iterations:
             raise ValueError(
                 "initial_iterations must be less than or equal to the variant's "
@@ -83,7 +84,7 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
             "iteration_increment",
             "forward_calls_before_iteration_increment",
         ):
-            cls.__positive_integer(field_name, getattr(config, field_name))
+            cls.validate_positive_integer(field_name, getattr(config, field_name))
 
         minimum_transition_count = initial_iterations * transitions_per_iteration
         no_gradient_count = config.no_gradient_transition_count
@@ -93,7 +94,7 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
                 no_gradient_count, minimum_transition_count
             )
         if gradient_count is not None:
-            cls.__positive_integer("gradient_transition_count", gradient_count)
+            cls.validate_positive_integer("gradient_transition_count", gradient_count)
             cls.__validate_gradient_suffix(
                 gradient_count, no_gradient_count, minimum_transition_count
             )
@@ -175,10 +176,10 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
                 )
             return
 
-        cls.__positive_integer("gradient_transition_count", gradient_count)
-        initial_iterations = cls.__positive_integer(
-            "initial_iterations", config.initial_iterations
-        )
+        cls.validate_positive_integer("gradient_transition_count", gradient_count)
+        initial_iterations = config.initial_iterations
+        cls.validate_positive_integer("initial_iterations", initial_iterations)
+        initial_iterations = cast(int, initial_iterations)
         minimum_transition_count = initial_iterations * transitions_per_iteration
         cls.__validate_gradient_suffix(
             gradient_count, no_gradient_count, minimum_transition_count
@@ -212,9 +213,8 @@ class RecurrentIterationScheduleValidator(ValidatorBase):
             raise ValueError("smooth iteration growth does not support memory_config.")
 
     @staticmethod
-    def __positive_integer(field_name: str, value: object) -> int:
+    def validate_positive_integer(field_name: str, value: object) -> None:
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(f"{field_name} must be int, got {type(value).__name__}.")
         if value <= 0:
             raise ValueError(f"{field_name} must be greater than or equal to 1.")
-        return value

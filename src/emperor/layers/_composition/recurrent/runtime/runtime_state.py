@@ -9,6 +9,9 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor, nn
 
+from emperor.layers._composition.recurrent.validation.runtime import (
+    RecurrentRuntimeValidator,
+)
 from emperor.nn import ForwardSchedule
 
 if TYPE_CHECKING:
@@ -119,9 +122,13 @@ class _RecurrentRuntimeStateSnapshot:
 
 
 class RecurrentRuntimeStateGuard:
-    @staticmethod
+    VALIDATOR = RecurrentRuntimeValidator
+
+    @classmethod
     @contextmanager
-    def preserve_transition_context(state: LayerState) -> Generator[None, None, None]:
+    def preserve_transition_context(
+        cls, state: LayerState
+    ) -> Generator[None, None, None]:
         # State copies borrow masks and other tensor context (e.g. encoder
         # output). Detect writes even when a block raises before returning.
         borrowed = {
@@ -132,9 +139,7 @@ class RecurrentRuntimeStateGuard:
         }
         try:
             yield
-            for name, saved in borrowed.items():
-                if not saved.matches_saved_bytes():
-                    raise ValueError(f"Recurrent transition modified {name} in place.")
+            cls.VALIDATOR.validate_borrowed_context(borrowed)
         except BaseException:
             for saved in borrowed.values():
                 saved.restore()
