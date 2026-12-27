@@ -1,8 +1,9 @@
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.config import ConfigBase, optional_field
 from emperor.patch._geometry import PatchGeometry
+from emperor.patch._validation import Conv2dLayerValidator, PatchGeometryValidator
 
 if TYPE_CHECKING:
     from emperor.layers import LayerStackConfig
@@ -59,6 +60,8 @@ class LinearPatchEmbeddingConfig(PatchConfig):
 
 @dataclass
 class Conv2dLayerConfig(ConfigBase):
+    VALIDATOR = Conv2dLayerValidator
+
     input_dim: int | None = optional_field("Input channel count (Conv2d in_channels).")
     output_dim: int | None = optional_field(
         "Output channel count (Conv2d out_channels)."
@@ -69,9 +72,12 @@ class Conv2dLayerConfig(ConfigBase):
     bias_flag: bool | None = optional_field("Add a learnable bias to the output.")
 
     def kernel_parameters(self) -> tuple[int, int, int]:
-        from emperor.patch._conv2d import Conv2dLayer
-
-        return Conv2dLayer.VALIDATOR.kernel_parameters(self)
+        self.VALIDATOR.validate_kernel_parameters(self)
+        return (
+            cast(int, self.kernel_size),
+            cast(int, self.stride),
+            cast(int, self.padding),
+        )
 
     def _registry_owner(self) -> type:
         from emperor.patch._conv2d import Conv2dLayer
@@ -81,6 +87,8 @@ class Conv2dLayerConfig(ConfigBase):
 
 @dataclass
 class ConvPatchEmbeddingConfig(PatchConfig):
+    VALIDATOR = PatchGeometryValidator
+
     conv_stack_config: "LayerStackConfig | None" = optional_field(
         "LayerStack config used to build the Conv2d patch-extraction stack. "
         "The stack must produce embedding_dim output channels from "
@@ -95,34 +103,18 @@ class ConvPatchEmbeddingConfig(PatchConfig):
         )
 
         stack = self.conv_stack_config
-        if not isinstance(stack, LayerStackConfig):
-            raise ValueError("conv_stack_config is required for patch geometry.")
-        if not isinstance(stack.layer_config, LayerConfig):
-            if stack.layer_config is None:
-                raise ValueError("conv_stack_config.layer_config is required.")
-            raise TypeError("conv_stack_config.layer_config must be a LayerConfig.")
-        layer = stack.layer_config.layer_model_config
-        if not isinstance(layer, Conv2dLayerConfig):
-            raise TypeError(
-                "conv_stack_config.layer_config.layer_model_config must be an "
-                "instance of Conv2dLayerConfig for ConvPatchEmbeddingConfig, got "
-                f"{type(layer).__name__}"
-            )
-        depth = stack.num_layers
-        if type(depth) is not int or depth <= 0:
-            raise ValueError("conv_stack_config.num_layers must be a positive integer.")
+        self.VALIDATOR.validate_convolution_stack(stack)
+        stack = cast(LayerStackConfig, stack)
+        layer = cast(
+            Conv2dLayerConfig, cast(LayerConfig, stack.layer_config).layer_model_config
+        )
+        depth = cast(int, stack.num_layers)
         if isinstance(stack, MirroredLayerStackConfig):
             depth *= 2
         geometry = PatchGeometry.from_windows(
             *layer.kernel_parameters(), self.class_token_flag, depth=depth
         )
-        if self.patch_size != geometry.patch_size:
-            raise ValueError(
-                "patch_size must match the effective convolutional receptive field "
-                "for ConvPatchEmbeddingConfig, got "
-                f"patch_size={self.patch_size} and "
-                f"effective_patch_size={geometry.patch_size}"
-            )
+        self.VALIDATOR.validate_receptive_field(self.patch_size, geometry)
         return geometry
 
     def _registry_owner(self) -> type:

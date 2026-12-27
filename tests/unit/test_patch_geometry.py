@@ -9,6 +9,7 @@ import torch.nn.functional as F
 
 from emperor.layers import LayerStackConfig, MirroredLayerStackConfig
 from emperor.patch import PatchConfig, PatchEmbeddingConv, PatchEmbeddingLinear
+from emperor.patch._geometry import PatchGeometry
 from tests.unit.test_patch_behavior import conv_config, conv_stack_config, linear_config
 
 
@@ -154,3 +155,18 @@ def test_single_layer_sizing_agrees_with_both_projection_configs(prefix: bool) -
     )
     assert geometry.patch_count(8, 6) == 12
     assert geometry.sequence_length(8, 6) == 12 + int(prefix)
+
+
+def test_geometry_dispatches_before_computing_grid_or_coverage() -> None:
+    class RejectingValidator(PatchGeometry.VALIDATOR):
+        @staticmethod
+        def validate_spatial_extent(minimum_extent, height, width):
+            raise RuntimeError("rejected grid")
+
+    class RejectingGeometry(PatchGeometry):
+        VALIDATOR = RejectingValidator
+
+    geometry = RejectingGeometry.from_windows(3, 2, 0, False)
+    with pytest.raises(RuntimeError, match="rejected grid"):
+        geometry.validate_coverage(9, 11)
+    assert PatchGeometry.from_windows(3, 2, 0, False).validate_coverage(9, 11) is None

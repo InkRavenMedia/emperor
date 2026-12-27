@@ -19,10 +19,12 @@ class PatchBase(Module, Generic[_ConfigT]):
 
     def __init__(self, cfg: _ConfigT, overrides: _ConfigT | None = None) -> None:
         super().__init__()
-        self._check_config_type(cfg, "cfg", self.CONFIG_TYPE)
+        self.VALIDATOR.validate_config_type(type(self), cfg, "cfg", self.CONFIG_TYPE)
         if overrides is not None:
             owner = type(cfg) if self.CONFIG_TYPE is PatchConfig else self.CONFIG_TYPE
-            self._check_config_type(overrides, "overrides", owner)
+            self.VALIDATOR.validate_config_type(
+                type(self), overrides, "overrides", owner
+            )
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)
 
@@ -38,23 +40,13 @@ class PatchBase(Module, Generic[_ConfigT]):
         self.geometry = (
             self.cfg.geometry() if self.CONFIG_TYPE is not PatchConfig else None
         )
-        self._validate_projection()
+        self._configure_projection()
 
         if self.class_token_flag:
             self.class_token = self._create_class_token()
         self.dropout = nn.Dropout(self.dropout_probability)
 
-    @classmethod
-    def _check_config_type(
-        cls, value: object, field: str, expected: type[PatchConfig]
-    ) -> None:
-        if not isinstance(value, expected):
-            raise TypeError(
-                f"{field} for {cls.__name__} must be a {expected.__name__}, "
-                f"got {type(value).__name__}."
-            )
-
-    def _validate_projection(self) -> None:
+    def _configure_projection(self) -> None:
         pass
 
     def forward(self, X: Tensor) -> Tensor:
