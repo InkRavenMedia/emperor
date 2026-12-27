@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor
 from torch.nn import Parameter
 
 from emperor.experiments._optimization import ExperimentModule
+from emperor.experiments._validation import ClusterExperimentValidator
 
 if TYPE_CHECKING:
     from lightning.pytorch.core.optimizer import LightningOptimizer
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
 
 class ClusterExperiment(ExperimentModule):
+    VALIDATOR = ClusterExperimentValidator
+
     def __init__(self, config: object) -> None:
         super().__init__()
         from emperor.neuron import LocalLearningBatch, NeuronUpdateOptions
@@ -41,16 +44,8 @@ class ClusterExperiment(ExperimentModule):
         return LocalLearningBatch.outer_parameters(self)
 
     def on_train_start(self) -> None:
-        if self._local_learning and (
-            self.trainer.world_size != 1
-            or self.trainer.accumulate_grad_batches != 1
-            or self.trainer.precision not in ("32-true", 32, "32")
-            or not self.automatic_optimization
-        ):
-            raise ValueError(
-                "Local learning requires one FP32 device, automatic optimization "
-                "and one batch per optimizer step."
-            )
+        if self._local_learning:
+            self.VALIDATOR.validate_local_training_settings(self)
 
     def training_step(self, batch: Any, batch_idx: int) -> Tensor | None:
         if not self._local_learning or (
@@ -60,14 +55,7 @@ class ClusterExperiment(ExperimentModule):
         from emperor.neuron import LocalLearningBatch
 
         self.local_feedback_metrics.clear()
-        if isinstance(batch, (list, tuple)):
-            if not batch:
-                raise ValueError("Local learning requires a nonempty training batch.")
-            inputs = cast(list[object] | tuple[object, ...], batch)[0]
-        else:
-            inputs = getattr(batch, "images", batch)
-        if isinstance(inputs, Tensor) and not inputs.size(0):
-            raise ValueError("Local learning requires a nonempty training batch.")
+        self.VALIDATOR.validate_local_training_batch(batch)
         if self._pending_updates is not None:
             LocalLearningBatch.require_closed(self)
             self._pending_updates = None

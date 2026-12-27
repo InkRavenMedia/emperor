@@ -1,43 +1,27 @@
 import math
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-@dataclass(frozen=True, slots=True)
-class _ResolvedExperimentConfig:
-    learning_rate: int | float
-    output_dim: int
-
-
-class _ExperimentConfigValidator:
+class ExperimentConfigValidator:
     @classmethod
-    def resolve(
+    def validate_config(
         cls,
         config: "ModelConfig",
         experiment_name: str,
         *,
         minimum_output_dim: int = 1,
-    ) -> _ResolvedExperimentConfig:
-        return _ResolvedExperimentConfig(
-            learning_rate=cls._resolve_learning_rate(
-                config.learning_rate,
-                experiment_name,
-            ),
-            output_dim=cls._resolve_output_dim(
-                config.output_dim,
-                experiment_name,
-                minimum_output_dim,
-            ),
-        )
+    ) -> None:
+        cls.validate_learning_rate(config.learning_rate, experiment_name)
+        cls.validate_output_dim(config.output_dim, experiment_name, minimum_output_dim)
 
     @staticmethod
-    def _resolve_learning_rate(
+    def validate_learning_rate(
         value: object,
         experiment_name: str,
-    ) -> int | float:
+    ) -> None:
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
@@ -48,14 +32,13 @@ class _ExperimentConfigValidator:
                 f"{experiment_name} config.learning_rate must be a finite "
                 "real number greater than or equal to 0."
             )
-        return value
 
     @staticmethod
-    def _resolve_output_dim(
+    def validate_output_dim(
         value: object,
         experiment_name: str,
         minimum_output_dim: int,
-    ) -> int:
+    ) -> None:
         if (
             isinstance(value, bool)
             or not isinstance(value, int)
@@ -69,4 +52,3 @@ class _ExperimentConfigValidator:
             raise ValueError(
                 f"{experiment_name} config.output_dim must be {requirement}."
             )
-        return value

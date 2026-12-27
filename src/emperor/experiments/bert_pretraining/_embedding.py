@@ -5,8 +5,12 @@ from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.embedding.token_text import TokenTextAdapter
 from emperor.layers import LayerState
 
+from ._validation import BertTextEmbeddingValidator
+
 
 class BertTextTokenEmbedding(nn.Module):
+    VALIDATOR = BertTextEmbeddingValidator
+
     def __init__(
         self,
         config: HierarchicalByteEmbeddingConfig | ByteContextualEmbeddingConfig,
@@ -14,20 +18,12 @@ class BertTextTokenEmbedding(nn.Module):
         hidden_dim: int,
     ) -> None:
         super().__init__()
-        if not isinstance(
-            config, (HierarchicalByteEmbeddingConfig, ByteContextualEmbeddingConfig)
-        ):
-            raise TypeError(
-                "BERT text embeddings require HierarchicalByteEmbeddingConfig or ByteContextualEmbeddingConfig."
-            )
+        self.VALIDATOR.validate_embedding_config(config)
         self.uses_contextual_embedding = isinstance(
             config, ByteContextualEmbeddingConfig
         )
         output_dimension = self.__output_dimension(config)
-        if output_dimension != hidden_dim:
-            raise ValueError(
-                "BERT text embedding output dimension must equal hidden_dim."
-            )
+        self.VALIDATOR.validate_output_dimension(output_dimension, hidden_dim)
         maximum_token_bytes = self.__maximum_token_bytes(config)
         self.token_vocabulary = TokenTextAdapter(vocabulary_size, maximum_token_bytes)
         self.embedding = config.build()
