@@ -8,6 +8,7 @@ import torch
 from torch import Tensor, nn
 
 from emperor.layers import LayerState
+from emperor.neuron._cluster.routing.validation import LocalRoutingValidator
 from emperor.neuron._trace import NeuronClusterTraceStep
 
 from .sequence_tokens import SequenceTokens
@@ -52,6 +53,8 @@ class SenderGates:
 
 
 class ReceiverVersion(nn.Module):
+    VALIDATOR = LocalRoutingValidator
+
     def __init__(self, neuron: Neuron) -> None:
         super().__init__()
         self.neuron = neuron
@@ -82,8 +85,9 @@ class ReceiverVersion(nn.Module):
     ) -> tuple[SequenceTokens, Tensor | None]:
         return self.process(visits, self.neuron, incoming, history, rows)
 
-    @staticmethod
+    @classmethod
     def process(
+        cls,
         visits: SequenceVisits,
         neuron: Neuron,
         incoming: SequenceTokens,
@@ -93,12 +97,10 @@ class ReceiverVersion(nn.Module):
         if visits.owner.sequence_routing_mode is None:
             signal = incoming.hidden.squeeze(1)
             output = visits.routing.process_neuron(neuron, signal, visits.context)
-            if output.shape != signal.shape:
-                raise ValueError("Local routing requires unchanged signal dimensions.")
+            cls.VALIDATOR.validate_signal_dimensions(output, signal)
             return replace(incoming, hidden=output.unsqueeze(1)), None
         result = visits.process_neuron(neuron, incoming)
-        if result.sequence_expansions or result.hidden.shape != incoming.hidden.shape:
-            raise ValueError("Local routing requires unchanged token positions.")
+        cls.VALIDATOR.validate_token_positions(result, incoming.hidden)
         result = SequenceTokens.read_history(neuron, result, history, rows)
         return SequenceTokens.from_state(result, preserve_positions=True), result.loss
 
@@ -111,6 +113,8 @@ class LocalBranch(SequenceBranch):
 
 @dataclass
 class LocalRound:
+    VALIDATOR = LocalRoutingValidator
+
     number: int
     probabilities: Tensor
     coordinates: Tensor
@@ -142,8 +146,7 @@ class LocalRound:
         gates: SenderGates | None = None,
     ) -> LocalRound:
         groups = visits.routing.group_valid_process_calls(coordinates, active)
-        if number == 1 and not groups.valid.any(dim=1).all():
-            raise ValueError("Local routing requires a real entry receiver per sample.")
+        cls.VALIDATOR.validate_entry_receivers(number, groups.valid)
         if gates is not None:
             sendable = {
                 name: selections

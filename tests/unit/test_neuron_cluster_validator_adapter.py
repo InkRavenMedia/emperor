@@ -8,6 +8,7 @@ from emperor.neuron import (
     NeuronClusterConfig,
     NeuronConfig,
 )
+from emperor.neuron._cluster.routing.sequences import SequenceRouting
 from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._neuron.validation import NeuronValidator
 
@@ -80,6 +81,49 @@ class TestNeuronClusterValidatorAdapter(unittest.TestCase):
             "substituted runtime validator was called",
         ):
             model(torch.ones(1, 3))
+
+    def test_feature_validation_uses_the_cluster_validator_after_rank(self):
+        class RejectingValidator(NeuronClusterValidator):
+            @staticmethod
+            def validate_input_feature_dimension(input, input_dim):
+                raise RuntimeError(f"substituted width {input_dim}")
+
+        class RejectingCluster(NeuronCluster):
+            VALIDATOR = RejectingValidator
+
+        model = RejectingCluster.__new__(RejectingCluster)
+        torch.nn.Module.__init__(model)
+        model.sequence_routing_mode = None
+        model.input_dim = 3
+        with self.assertRaisesRegex(ValueError, "at least 2"):
+            model(torch.ones(3))
+        with self.assertRaisesRegex(RuntimeError, "substituted width 3"):
+            model(torch.ones(1, 3))
+
+    def test_sequence_mask_validation_checks_values_before_dimensions(self):
+        hidden = torch.ones(2, 3, 4)
+        padding = torch.tensor([[False, True, True], [False, False, True]])
+        mask = torch.zeros(3, 3)
+        mask[0, 2] = -torch.inf
+        original = mask.clone()
+        validator = SequenceRouting.VALIDATOR
+        self.assertIsNone(validator.validate_masks(hidden, padding, mask))
+        self.assertTrue(torch.equal(original, mask))
+        invalid = mask.clone()
+        invalid[1, 1] = torch.inf
+        with self.assertRaisesRegex(ValueError, "attention_mask may contain"):
+            validator.validate_masks(hidden, padding[:, :1], invalid)
+        with self.assertRaisesRegex(ValueError, "key_padding_mask must have shape"):
+            validator.validate_masks(hidden, padding[:, :1], mask)
+
+    def test_sequence_mask_orchestration_supports_substitution(self):
+        class RejectingValidator(SequenceRouting.VALIDATOR):
+            @staticmethod
+            def validate_mask_values(name, mask):
+                raise RuntimeError(f"substituted {name}")
+
+        with self.assertRaisesRegex(RuntimeError, "substituted key_padding_mask"):
+            RejectingValidator.validate_masks(torch.empty(0, 3, 2), None, None)
 
 
 if __name__ == "__main__":

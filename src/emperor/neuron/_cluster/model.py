@@ -362,11 +362,7 @@ class NeuronCluster(Module):
         self.__checkpointing.install_hooks()
 
     def __setstate__(self, state: dict[str, object]) -> None:
-        required = {"_NeuronCluster__routing", "neuron_config", "sequence_routing_mode"}
-        if not required.issubset(state):
-            raise RuntimeError(
-                "Unsupported NeuronCluster serialization. Use a current checkpoint."
-            )
+        self.VALIDATOR.validate_serialized_state(state)
         cast("_ModuleState", super()).__setstate__(state)
         if "_NeuronCluster__inherited_batch_multiplier" not in state:
             self.__inherited_batch_multiplier = 1
@@ -375,14 +371,7 @@ class NeuronCluster(Module):
         if "learning_config" not in state:
             saved: Tensor | None = getattr(self, "learning_identity", None)
             configured = self.__configured_learning_identity()
-            if (saved is None) != (configured is None) or (
-                saved is not None
-                and configured is not None
-                and not torch.equal(saved.cpu(), configured.cpu())
-            ):
-                raise RuntimeError(
-                    "Serialized NeuronCluster learning policy does not match its identity."
-                )
+            self.VALIDATOR.validate_serialized_learning_identity(saved, configured)
             self.learning_config = copy.deepcopy(self.cfg.learning_config)
         DistributedForward.register(self)
 
@@ -412,13 +401,7 @@ class NeuronCluster(Module):
             NeuronClusterTrace,
         ]
     ):
-        if return_trace and self.beam_width > 1:
-            raise NotImplementedError(
-                "return_trace is not supported when beam_width > 1; route "
-                "traces describe a single chosen branch per sample and beams "
-                "have no such branch."
-            )
-        self.__validate_input(input)
+        self.VALIDATOR.validate_input(self, input, return_trace)
         with self.__forward_scope(input) as training:
             context = self.__forward_context()
             baseline = (
@@ -453,25 +436,7 @@ class NeuronCluster(Module):
 
         reference = ReferenceRun.current.get()
         if reference is not None:
-            from emperor.neuron._exit import WeightedReadinessVoteConfig
-
-            if (
-                self.training
-                or self.beam_width != 1
-                or self.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL
-                or self.halting_model is not None
-                or self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
-                or self.cfg.stopping_config is not None
-                or (
-                    self.learning_config is not None
-                    and isinstance(
-                        self.learning_config.exit, WeightedReadinessVoteConfig
-                    )
-                )
-            ):
-                raise ValueError(
-                    "Reference inference requires a single route without another exit policy."
-                )
+            self.VALIDATOR.validate_reference_inference(self)
             features = self.__reference_features(input)
             reference.enter(self, features.detach(), self.max_steps + 1)
         if reference is not None or (
@@ -481,33 +446,21 @@ class NeuronCluster(Module):
 
             TaskReadout.require()
 
-    @staticmethod
+    @classmethod
     def __reference_features(
+        cls,
         input: Tensor | TransformerEncoderLayerState | TransformerDecoderLayerState,
     ) -> Tensor:
         if isinstance(input, Tensor):
-            if input.ndim != 2:
-                raise ValueError(
-                    "Reference inference requires one tensor row per sample ID."
-                )
+            cls.VALIDATOR.validate_reference_tensor_rank(input)
             return input
 
         from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
-        from emperor.transformer import TransformerEncoderLayerState
 
-        if (
-            not isinstance(input, TransformerEncoderLayerState)
-            or input.hidden.ndim != 3
-        ):
-            raise ValueError("Reference inference requires aligned encoder samples.")
-        SequenceTokens.validate_masks(
-            input.hidden, input.key_padding_mask, input.attention_mask
-        )
+        cls.VALIDATOR.validate_reference_encoder(input)
+        input = cast("TransformerEncoderLayerState", input)
         tokens = SequenceTokens.from_state(input, preserve_positions=True)
-        if tokens.padding.all(1).any():
-            raise ValueError(
-                "Reference inference requires at least one valid position per sample."
-            )
+        cls.VALIDATOR.validate_reference_padding(tokens.padding)
         return tokens.hidden
 
     @contextmanager
@@ -532,26 +485,6 @@ class NeuronCluster(Module):
                     yield False
             else:
                 yield False
-
-    def __validate_input(self, input: object) -> None:
-        if isinstance(input, Tensor):
-            if self.sequence_routing_mode is not None:
-                raise TypeError(
-                    "A whole-sequence cluster expects a TransformerEncoderLayerState "
-                    "or TransformerDecoderLayerState."
-                )
-            self.VALIDATOR.validate_forward_input(input)
-            self.__validate_feature_dimension(input)
-            if self.learning_config is not None and self.training:
-                self.VALIDATOR.validate_local_training(input)
-            return
-        self.VALIDATOR.validate_sequence_state("NeuronCluster input", input)
-        if self.learning_config is not None and self.training:
-            self.VALIDATOR.validate_local_training(input)
-        if self.sequence_routing_mode is None:
-            raise ValueError(
-                "A sequence routing mode is required for transformer states."
-            )
 
     def __route_tensor(
         self,
@@ -597,11 +530,3 @@ class NeuronCluster(Module):
         self.__plasticity.advance_grown_neuron_warmup()
         self.__plasticity.check_neuron_growth(growth_baseline, context)
         self.__plasticity.check_neuron_atrophy(context)
-
-    def __validate_feature_dimension(self, input: Tensor) -> None:
-        if input.shape[-1] != self.input_dim:
-            raise ValueError(
-                "NeuronCluster input feature dimension must match "
-                "neuron_config.terminal_config.input_dim, received "
-                f"input_dim={self.input_dim} and input shape {tuple(input.shape)}."
-            )

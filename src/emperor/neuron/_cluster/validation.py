@@ -2,16 +2,12 @@ import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-import torch
-from torch import Tensor
-
-from emperor._validation import DistributedForward, ValidatorBase
-from emperor.neuron._neuron.validation import NeuronValidator
+from emperor._validation import ValidatorBase
 from emperor.neuron._options import (
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
 )
-from emperor.neuron._validation.common import NeuronValidationMixin
+from emperor.neuron._validation.cluster_forward import ClusterForwardValidationMixin
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingConfig
@@ -19,9 +15,7 @@ if TYPE_CHECKING:
     from emperor.neuron._config import NeuronClusterConfig, NeuronConfig, TerminalConfig
 
 
-class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
-    NEURON_VALIDATOR = NeuronValidator
-
+class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
     OPTIONAL_FIELDS = {
         "learning_config",
         "stopping_config",
@@ -50,9 +44,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_required_fields(model.cfg)
         cls.validate_field_types(model.cfg)
         assert model.cfg.neuron_config is not None
-        cls.NEURON_VALIDATOR.validate(
-            cls.__neuron_config_with_validation_positions(model.cfg.neuron_config)
-        )
+        cls.validate_neuron_template(model.cfg.neuron_config)
         cls.validate_positive_integer(
             "x_axis_total_neurons",
             model.cfg.x_axis_total_neurons,
@@ -153,84 +145,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                     "Local learning requires zero routing sampler penalties."
                 )
         cfg.learning_config.validate(terminal.input_dim, cfg.max_steps)
-
-    @staticmethod
-    def validate_conditional_forward(model: "NeuronCluster") -> None:
-        if not model.training:
-            if model.cfg.stopping_config is not None:
-                from emperor.halting import TaskReadout
-
-                TaskReadout.check_bound_modules()
-            return
-        if (
-            model.growth_threshold is None
-            and model.pruning_threshold is None
-            and model.learning_config is None
-        ):
-            return
-        if torch.distributed.get_world_size() > 1:
-            raise ValueError(
-                "Conditional multi-rank routing requires nested clusters with "
-                "fixed membership and no local training, or children in eval mode. "
-                "Ranks can make different numbers of calls or mix unrelated collectives."
-            )
-
-    @classmethod
-    def validate_distributed_route(cls, model: "NeuronCluster") -> None:
-        if model.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
-            for site in model.cluster.values():
-                cls.__validate_sequential_site(site)
-            return
-
-        conditional: list[torch.nn.Module] = [model.cluster]
-        if model.halting_model is not None:
-            conditional.append(model.halting_model)
-        skips_empty_entry = model.learning_config is not None or (
-            model.sequence_routing_mode is NeuronSequenceRoutingOptions.LEARNED
-            and (
-                model.beam_width > 1
-                or model.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
-            )
-        )
-        if skips_empty_entry:
-            conditional.append(model.entry_sampler)
-        DistributedForward.check_conditional(*conditional)
-
-    @classmethod
-    def __validate_sequential_site(cls, site: torch.nn.Module) -> None:
-        from emperor.neuron._neuron.core import Neuron
-
-        if isinstance(site, Neuron):
-            cls.NEURON_VALIDATOR.validate_distributed_sequence(site)
-            return
-        for child in site.modules():
-            if isinstance(child, Neuron):
-                cls.NEURON_VALIDATOR.validate_distributed_sequence(child)
-
-    @staticmethod
-    def validate_local_training(state: object) -> None:
-        from emperor.transformer import TransformerEncoderLayerState
-
-        if isinstance(state, torch.Tensor):
-            hidden = state
-        elif isinstance(state, TransformerEncoderLayerState):
-            hidden = state.hidden
-        else:
-            raise TypeError(
-                "Local learning requires a tensor or TransformerEncoderLayerState."
-            )
-        if hidden.dtype not in (
-            torch.float32,
-            torch.float64,
-        ) or torch.is_autocast_enabled(hidden.device.type):
-            raise ValueError(
-                "Local learning requires FP32 training or FP64 gradient checks."
-            )
-        if (
-            torch.distributed.is_initialized()
-            and torch.distributed.get_world_size() > 1
-        ):
-            raise ValueError("Local learning requires single-device training.")
 
     @classmethod
     def validate_sequence_routing(cls, cfg: "NeuronClusterConfig") -> None:
@@ -340,38 +254,21 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 "Whole-sequence outer halting requires stick-breaking, soft halting or ACT."
             )
 
-    @staticmethod
-    def __neuron_config_with_validation_positions(
-        neuron_config: "NeuronConfig",
-    ) -> "NeuronConfig":
+    @classmethod
+    def validate_neuron_template(cls, neuron_config: "NeuronConfig") -> None:
         from emperor.neuron._config import TerminalConfig
 
         terminal_config = neuron_config.terminal_config
-        if not isinstance(terminal_config, TerminalConfig):
-            return neuron_config
-        if all(
-            getattr(terminal_config, field_name) is not None
-            for field_name in (
-                "x_axis_position",
-                "y_axis_position",
-                "z_axis_position",
-            )
+        positions = ("x_axis_position", "y_axis_position", "z_axis_position")
+        if isinstance(terminal_config, TerminalConfig) and not all(
+            getattr(terminal_config, field_name) is not None for field_name in positions
         ):
-            return neuron_config
-        resolved_neuron_config = copy.deepcopy(neuron_config)
-        assert resolved_neuron_config.terminal_config is not None
-        for field_name in (
-            "x_axis_position",
-            "y_axis_position",
-            "z_axis_position",
-        ):
-            if getattr(resolved_neuron_config.terminal_config, field_name) is None:
-                setattr(
-                    resolved_neuron_config.terminal_config,
-                    field_name,
-                    0,
-                )
-        return resolved_neuron_config
+            neuron_config = copy.deepcopy(neuron_config)
+            assert neuron_config.terminal_config is not None
+            for field_name in positions:
+                if getattr(neuron_config.terminal_config, field_name) is None:
+                    setattr(neuron_config.terminal_config, field_name, 0)
+        cls.NEURON_VALIDATOR.validate(neuron_config)
 
     @classmethod
     def validate_initial_grid_dimensions(cls, cfg: "NeuronClusterConfig") -> None:
@@ -521,7 +418,14 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         if halting_config is None:
             return
 
-        halting_model_type = cls.__resolve_halting_model_type(halting_config)
+        cls.validate_halting_config_type(halting_config)
+        try:
+            halting_model_type = halting_config.registry_owner()
+        except NotImplementedError as registry_error:
+            raise ValueError(
+                "halting_config must be a concrete halting config for "
+                "NeuronClusterConfig"
+            ) from registry_error
         cls.__validate_halting_lifecycle(halting_config, halting_model_type)
         cls.__validate_halting_owner_steps(
             halting_config, halting_model_type, getattr(cfg, "max_steps", None)
@@ -537,7 +441,7 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         cls.validate_child_config(halting_model_type, resolved)
 
     @staticmethod
-    def __resolve_halting_model_type(halting_config: object) -> type:
+    def validate_halting_config_type(halting_config: object) -> None:
         from emperor.halting import HaltingConfig
 
         if not isinstance(halting_config, HaltingConfig):
@@ -545,13 +449,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 "halting_config must be an instance of HaltingConfig for "
                 f"NeuronClusterConfig, got {type(halting_config).__name__}"
             )
-        try:
-            return halting_config.registry_owner()
-        except NotImplementedError as registry_error:
-            raise ValueError(
-                "halting_config must be a concrete halting config for "
-                "NeuronClusterConfig"
-            ) from registry_error
 
     @staticmethod
     def __validate_halting_lifecycle(
@@ -618,17 +515,4 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
                 "neuron_config.terminal_config.input_dim for NeuronClusterConfig, "
                 f"got halting_config.input_dim={halting_config.input_dim} and "
                 f"terminal input_dim={terminal_input_dim}."
-            )
-
-    @staticmethod
-    def validate_forward_input(input: object) -> None:
-        if not isinstance(input, Tensor):
-            raise TypeError(
-                "NeuronCluster input must be a Tensor, "
-                f"received {type(input).__name__}."
-            )
-        if input.dim() < 2:
-            raise ValueError(
-                "NeuronCluster input must be a feature-last tensor with at least "
-                f"2 dimensions, received shape {tuple(input.shape)}."
             )

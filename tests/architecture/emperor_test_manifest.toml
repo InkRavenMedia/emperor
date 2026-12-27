@@ -1041,6 +1041,7 @@ modules = [
   "src/emperor/neuron/_cluster/routing/sequence_visits.py",
   "src/emperor/neuron/_cluster/routing/sequences.py",
   "src/emperor/neuron/_cluster/routing/state.py",
+  "src/emperor/neuron/_cluster/routing/validation.py",
   "src/emperor/neuron/_cluster/runtime_policy.py",
   "src/emperor/neuron/_cluster/topology.py",
   "src/emperor/neuron/_cluster/validation.py",
@@ -1091,8 +1092,10 @@ modules = [
   "src/emperor/neuron/_update/validation.py",
   "src/emperor/neuron/_validation/__init__.py",
   "src/emperor/neuron/_validation/checkpoint.py",
+  "src/emperor/neuron/_validation/cluster_forward.py",
   "src/emperor/neuron/_validation/common.py",
   "src/emperor/neuron/_validation/configuration.py",
+  "src/emperor/neuron/_validation/entry.py",
   "src/emperor/neuron/_validation/exit.py",
   "src/emperor/neuron/_validation/growth.py",
 ]
