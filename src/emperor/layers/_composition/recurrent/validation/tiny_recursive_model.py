@@ -33,6 +33,11 @@ class TinyRecursiveModelRecurrentValidator(RecurrentCycleValidator):
     @classmethod
     def validate(cls, model: object) -> None:
         config = cast("TinyRecursiveModelRecurrentConfig", model.cfg)
+        cls.validate_config(config)
+        cls._validate_runtime_owner(model, config)
+
+    @classmethod
+    def validate_config(cls, config: TinyRecursiveModelRecurrentConfig) -> None:
         cls.__validate_config_fields(config)
         transitions_per_iteration = (
             cast(int, config.latent_updates_per_answer_update) + 1
@@ -48,7 +53,6 @@ class TinyRecursiveModelRecurrentValidator(RecurrentCycleValidator):
         cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation
         )
-        cls._validate_runtime_owner(model, config)
 
     @classmethod
     def __validate_config_fields(

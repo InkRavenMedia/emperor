@@ -20,6 +20,7 @@ EXPECTED_EXPORTS = (
     "MultiHeadAttentionConfig",
     "SelfAttentionConfig",
     "SelfAttentionProjectionStrategy",
+    "AttentionNormalizerOptions",
     "IndependentAttentionConfig",
     "SparseTopKAttentionConfig",
     "SoftMixtureAttentionConfig",

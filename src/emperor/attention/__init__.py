@@ -1,4 +1,5 @@
 from emperor.attention._config import (
+    AttentionNormalizerOptions,
     IndependentAttentionConfig,
     MixerAttentionConfig,
     MultiHeadAttentionConfig,
@@ -16,6 +17,7 @@ __all__ = (
     "MultiHeadAttentionConfig",
     "SelfAttentionConfig",
     "SelfAttentionProjectionStrategy",
+    "AttentionNormalizerOptions",
     "IndependentAttentionConfig",
     "SparseTopKAttentionConfig",
     "SoftMixtureAttentionConfig",

@@ -1,11 +1,14 @@
 from typing import TYPE_CHECKING, Protocol, cast
 
+import torch
 from torch import Tensor
 
+from emperor._validation import ConfigurationVisit
 from emperor.attention._config import SparseTopKAttentionConfig
 from emperor.attention._runtime import SparseAttentionRouting
 from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
+from emperor.halting import HaltingConfig
 from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 
 if TYPE_CHECKING:
@@ -14,6 +17,9 @@ if TYPE_CHECKING:
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
+    )
+    from emperor.attention._variants.mixture.projection import (
+        SparseTopKAttentionProjector,
     )
 
     class _SparseExpertValidator(Protocol):
@@ -241,6 +247,60 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         cls.validate_sampler(experts, sampler)
         sampler.validate_for_router_input_dim(model.embedding_dim)
         cls.validate_expert_projections(model, experts)
+        cls.validate_routing_descendants(
+            experts, causal=model.causal_attention_mask_flag
+        )
+
+    @staticmethod
+    def has_auxiliary_loss(config: object) -> bool:
+        if isinstance(config, HaltingConfig):
+            return bool(config.ponder_cost_weight)
+        return isinstance(config, SamplerConfig) and any(
+            (
+                config.coefficient_of_variation_loss_weight,
+                config.switch_loss_weight,
+                config.zero_centred_loss_weight,
+                config.mutual_information_loss_weight,
+            )
+        )
+
+    @classmethod
+    def needs_active_queries(cls, config: object) -> bool:
+        return cls.has_auxiliary_loss(config) or (
+            isinstance(config, SamplerConfig) and config.balancing_config is not None
+        )
+
+    @classmethod
+    def validate_routing_descendants(
+        cls, experts: SparseTopKMixtureOfExpertsConfig, *, causal: bool
+    ) -> None:
+        for visit in ConfigurationVisit.walk(experts, "experts_config"):
+            config = visit.config
+            cls.validate_pointwise_projection(config, visit.path)
+            if causal and cls.couples_projection_rows(config):
+                raise ValueError(
+                    f"Causal attention requires independent token routing at {visit.path}."
+                )
+            if (
+                isinstance(config, SamplerConfig)
+                and config.mutual_information_loss_weight
+            ):
+                raise ValueError(
+                    f"{visit.path}.mutual_information_loss_weight must be zero for sparse attention."
+                )
+            if isinstance(config, RouterConfig):
+                cls.validate_scoring_losses(config, visit.path)
+
+    @classmethod
+    def validate_scoring_losses(cls, router: RouterConfig, path: str) -> None:
+        # The sampler's scoring interface returns logits, without a child loss.
+        for child in ConfigurationVisit.walk(
+            router.model_config, f"{path}.model_config"
+        ):
+            if cls.has_auxiliary_loss(child.config):
+                raise ValueError(
+                    f"Sparse routing scorers cannot carry auxiliary losses at {child.path}."
+                )
 
     @classmethod
     def validate_expert_projections(
@@ -343,24 +403,39 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         super().validate_projection_inputs(
             model, attention_inputs, token_mask=token_mask
         )
-        config = cast(SparseTopKAttentionConfig, model.cfg)
-        experts = cast(SparseTopKMixtureOfExpertsConfig, config.experts_config)
-        if experts.capacity_factor:
-            cls.validate_masked_capacity(token_mask)
-        elif experts.sampler_config is not None and experts.sampler_config.couples_rows:
-            cls.validate_masked_capacity(token_mask, coupled=True)
+        projector = cast("SparseTopKAttentionProjector", model.projector)
+        if not projector.couples_rows:
+            return
+        padding = attention_inputs.key_padding_mask
+        if padding is not None and cls.uses_query_padding(attention_inputs):
+            excluded = padding if padding.dtype == torch.bool else padding.isneginf()
+            if excluded.any():
+                raise ValueError(
+                    "Padded self-attention requires independent token routing and capacity_factor=0."
+                )
+        cls.validate_masked_capacity(
+            token_mask, coupled=not projector.experts_config.capacity_factor
+        )
+
+    @staticmethod
+    def uses_query_padding(inputs: "MultiHeadAttentionInputs") -> bool:
+        return (
+            inputs.query is inputs.key is inputs.value
+            and inputs.static_key is None
+            and inputs.static_value is None
+        )
 
     @staticmethod
     def validate_masked_capacity(mask: Tensor | None, *, coupled: bool = False) -> None:
-        if mask is None or mask.size(-1) < 2 or mask.size(-2) != mask.size(-1):
+        if mask is None:
             return
-        visible = ~mask.isneginf()
-        has_visible_tokens = visible.any(dim=(-2, -1))
-        has_future_tokens = visible.triu(diagonal=1).any(dim=(-2, -1))
-        if (has_visible_tokens & ~has_future_tokens).any():
+        excluded = mask.isneginf()
+        if (excluded.any(dim=(-2, -1)) & ~excluded.all(dim=(-2, -1))).any():
             if coupled:
-                raise ValueError("Causal attention requires independent token routing.")
-            raise ValueError("An explicit causal mask requires capacity_factor=0.")
+                raise ValueError(
+                    "Hard attention exclusions require independent token routing."
+                )
+            raise ValueError("Hard attention exclusions require capacity_factor=0.")
 
     @staticmethod
     def validate_expert_key_value_inputs(

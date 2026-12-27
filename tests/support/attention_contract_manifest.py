@@ -63,6 +63,10 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("exact dimensions", "explicit layout", "nested model selection"),
             "tests.unit.test_attention_model_mixer",
         ),
+        AttentionNormalizerOptions=class_contract(
+            ("softmax, sparsemax and alpha-entmax policies",),
+            "tests.unit.test_attention_score_policies",
+        ),
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
@@ -641,6 +645,22 @@ ATTENTION_CONTRACT_MANIFEST = {
                 "nested output contract",
             ),
             "tests.unit.test_attention_model_mixer",
+        ),
+    ),
+    "emperor.attention._ops.normalization": module_contract(
+        ("masked probability simplex, stable thresholds and support derivative",),
+        "tests.unit.test_attention_score_policies",
+        Entmax=class_contract(
+            ("masked probability simplex, stable thresholds and support derivative",),
+            "tests.unit.test_attention_score_policies",
+        ),
+    ),
+    "emperor.attention._variants.self_attention.masking": module_contract(
+        ("union of local and global visibility with caller and causal exclusions",),
+        "tests.unit.test_attention_score_policies",
+        WindowMask=class_contract(
+            ("union of local and global visibility with caller and causal exclusions",),
+            "tests.unit.test_attention_score_policies",
         ),
     ),
 }

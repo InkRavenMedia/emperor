@@ -15,6 +15,7 @@ from emperor.layers._stack.validation import LayerStackValidator
 from emperor.layers._support import LayerModuleBase
 
 if TYPE_CHECKING:
+    from emperor.layers._config import LayerConfig
     from emperor.layers._state import LayerState
 
 
@@ -49,6 +50,22 @@ class LayerStack(LayerModuleBase):
         )
         self.__initialize_delegates(processing)
         self.layers = self.__build_layer_stack()
+
+    @classmethod
+    def resolved_layer_configs(cls, cfg: LayerStackConfig) -> Iterator[LayerConfig]:
+        """Resolve the same per-layer overrides for validation without constructing parameters."""
+        processing = cfg.processing_config()
+        builder = LayerStackBuilder(
+            processing, supports_rectangular_gate=cls._supports_rectangular_gate
+        )
+        dimensions = builder.topology.resolve()
+        for index, (inputs, outputs) in enumerate(dimensions):
+            yield builder.resolve_layer_config(
+                inputs,
+                outputs,
+                is_last_layer=index == len(dimensions) - 1,
+                gate_selected=index in builder.gated_indices,
+            )
 
     def __initialize_delegates(self, processing: LayerStackConfig) -> None:
         if self.compressor is not None:

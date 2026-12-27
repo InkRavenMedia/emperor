@@ -1,5 +1,5 @@
 from copy import copy
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import TYPE_CHECKING
 
 from torch.types import Tensor
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         AdaptiveParameterAugmentation,
     )
     from emperor.augmentations.adaptive_parameters._config import (
+        AdaptiveLinearLayerConfig,
         AdaptiveParameterAugmentationConfig,
     )
     from emperor.augmentations.adaptive_parameters._linear_adapter import (
@@ -33,25 +34,29 @@ class AdaptiveLinearValidator(ValidatorBase):
 
     @classmethod
     def validate(cls, model: "AdaptiveLinearLayer") -> None:
-        cfg = model.cfg
+        cls.validate_config(
+            model.cfg, input_dim=model.input_dim, output_dim=model.output_dim
+        )
+
+    @classmethod
+    def validate_config(
+        cls, cfg: "AdaptiveLinearLayerConfig", *, input_dim: int, output_dim: int
+    ) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
-        cls.validate_dimensions(
-            input_dim=model.input_dim,
-            output_dim=model.output_dim,
-        )
-        augmentation_config = model.cfg.adaptive_augmentation_config
-        augmentation_validator = augmentation_config.registry_owner().VALIDATOR
-        augmentation_validator.validate_grouping_configuration(augmentation_config)
-        cls._validate_adaptive_bias_consistency(model)
-        augmentation_validator.validate_matrix_mixture_configs(
-            model.cfg.adaptive_augmentation_config, model.input_dim, model.output_dim
+        cls.validate_dimensions(input_dim=input_dim, output_dim=output_dim)
+        augmentation = cfg.adaptive_augmentation_config
+        validator = augmentation.registry_owner().VALIDATOR
+        validator.validate_grouping_configuration(augmentation)
+        cls._validate_adaptive_bias_consistency(cfg)
+        validator.validate_generator_templates(
+            replace(augmentation, input_dim=input_dim, output_dim=output_dim)
         )
 
     @staticmethod
-    def _validate_adaptive_bias_consistency(model: "AdaptiveLinearLayer") -> None:
-        adaptive_augmentation_config = model.cfg.adaptive_augmentation_config
-        if model.bias_flag:
+    def _validate_adaptive_bias_consistency(cfg: "AdaptiveLinearLayerConfig") -> None:
+        adaptive_augmentation_config = cfg.adaptive_augmentation_config
+        if cfg.bias_flag:
             return
         if adaptive_augmentation_config.bias_config is not None:
             raise ValueError(
@@ -413,9 +418,19 @@ class AdaptiveParameterAugmentationValidator(
             )
 
     @classmethod
-    def _validate_sub_configs(cls, model: "AdaptiveParameterAugmentation") -> None:
+    def validate_generator_templates(
+        cls, config: "AdaptiveParameterAugmentationConfig"
+    ) -> None:
+        cls._validate_model_config("model_config", config.model_config)
+        cls._validate_sub_configs(config)
+
+    @classmethod
+    def _validate_sub_configs(
+        cls,
+        model: "AdaptiveParameterAugmentation | AdaptiveParameterAugmentationConfig",
+    ) -> None:
         cls.validate_matrix_mixture_configs(
-            model.cfg, model.input_dim, model.output_dim
+            getattr(model, "cfg", model), model.input_dim, model.output_dim
         )
         from emperor.augmentations.adaptive_parameters._biases.config import (
             DynamicBiasConfig,

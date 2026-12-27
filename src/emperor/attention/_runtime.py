@@ -14,6 +14,14 @@ class SparseAttentionRouting:
     probabilities: Tensor
     indices: Tensor
     skip_mask: Tensor | None
+    active_rows: Tensor | None = None
+
+    def restore_rows(self, compact: Tensor, row_count: int) -> Tensor:
+        """Restore sequence-major token rows after routing only valid queries."""
+        if self.active_rows is None:
+            return compact
+        restored = compact.new_zeros((row_count, *compact.shape[1:]))
+        return restored.index_copy_(0, self.active_rows, compact)
 
 
 @dataclass(eq=False)

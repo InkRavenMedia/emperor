@@ -863,6 +863,8 @@ modules = [
   "src/emperor/attention/_variants/self_attention/layer.py",
   "src/emperor/attention/_variants/self_attention/processing.py",
   "src/emperor/attention/_variants/self_attention/projection.py",
+  "src/emperor/attention/_ops/normalization.py",
+  "src/emperor/attention/_variants/self_attention/masking.py",
   "src/emperor/attention/_variants/self_attention/validation.py",
 ]
 

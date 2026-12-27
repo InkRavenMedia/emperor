@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from emperor.attention._config import AttentionNormalizerOptions
+from emperor.attention._ops.normalization import Entmax
 from emperor.attention._ops.processing import MaskedAttentionProcessor
 
 if TYPE_CHECKING:
@@ -27,6 +29,18 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         self.return_attention_weights_flag = bool(cfg.return_attention_weights_flag)
         self.source_memory_flag = bool(cfg.source_memory_flag)
         self.rotary_base = cfg.rotary_base
+        self.alpha = 1.0
+        if cfg.normalizer is AttentionNormalizerOptions.SPARSEMAX:
+            self.alpha = 2.0
+        elif cfg.normalizer is AttentionNormalizerOptions.ENTMAX:
+            self.alpha = 1.5 if cfg.entmax_alpha is None else cfg.entmax_alpha
+
+    def _compute_normalized_attention_weights(
+        self, raw_attention_logits: Tensor
+    ) -> Tensor:
+        if self.alpha == 1.0:
+            return super()._compute_normalized_attention_weights(raw_attention_logits)
+        return Entmax.apply(raw_attention_logits, self.alpha)
 
     def compute_attention(
         self,
