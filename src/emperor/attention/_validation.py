@@ -22,7 +22,13 @@ class MultiHeadAttentionValidator(
     AttentionValidatorBase, AttentionGroupingValidator, ValidatorBase
 ):
     MEMORY_VALIDATOR = AttentionSourceMemoryValidator
+    PROJECTION_ROLES = ("query", "key", "value", "output")
     OPTIONAL_FIELDS = {
+        "projection_model_config",
+        "query_model_config",
+        "key_model_config",
+        "value_model_config",
+        "output_model_config",
         "relative_positional_embedding_config",
         "batch_first_flag",
         "source_memory_flag",
@@ -63,22 +69,99 @@ class MultiHeadAttentionValidator(
         )
         cls.validate_head_divisibility(model)
         cls.validate_grouping_configuration(model)
-        cls.validate_projection_stack(
-            model.cfg.projection_model_config,
-            model.embedding_dim,
-            model.query_key_projection_dim or model.embedding_dim,
-        )
+        cls.validate_projection_roles(model.cfg)
 
-    @staticmethod
+    @classmethod
+    def validate_projection_roles(cls, cfg: "MultiHeadAttentionConfig") -> None:
+        from emperor.experts import MixtureOfExpertsModelConfig
+        from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
+        from emperor.linears import LinearLayerConfig
+
+        shapes = cfg.projection_shapes()
+        for role in cls.PROJECTION_ROLES:
+            name = f"{role}_model_config"
+            template = getattr(cfg, name)
+            if template is None:
+                continue
+            if not isinstance(
+                template,
+                (
+                    LayerStackConfig,
+                    RecurrentCompositionConfig,
+                    LinearLayerConfig,
+                    MixtureOfExpertsModelConfig,
+                ),
+            ):
+                raise TypeError(
+                    f"{name} requires a linear layer, layer stack, recurrent composition or expert model config."
+                )
+            if role not in shapes:
+                raise ValueError(f"{name} is unused by this projection strategy.")
+        checked: set[tuple[int, int, int]] = set()
+        for role, (inputs, outputs) in shapes.items():
+            template = cfg.projection_template(role)
+            if template is None:
+                raise ValueError(
+                    f"projection_model_config is required for the {role} projection."
+                )
+            if isinstance(template, RecurrentCompositionConfig) and role in (
+                "qkv",
+                "key_value",
+            ):
+                # The Self validator owns the existing fused-strategy error.
+                continue
+            signature = (id(template), inputs, outputs)
+            if signature not in checked:
+                cls.validate_projection_stack(template, inputs, outputs)
+                checked.add(signature)
+
+    @classmethod
     def validate_projection_stack(
-        template: object, input_dim: int, output_dim: int
+        cls, template: object, input_dim: int, output_dim: int
     ) -> None:
-        from emperor.layers import LayerStack, LayerStackConfig
+        from emperor.experts import MixtureOfExpertsModelConfig
+        from emperor.layers import (
+            LayerStack,
+            LayerStackConfig,
+            RecurrentCompositionConfig,
+        )
+        from emperor.linears import LinearAbstract, LinearLayerConfig
 
-        if isinstance(template, LayerStackConfig):
+        if isinstance(template, LinearLayerConfig):
+            linear = replace(template, input_dim=input_dim, output_dim=output_dim)
+            linear_validator = cast(
+                type[LinearAbstract], linear.registry_owner()
+            ).VALIDATOR
+            linear_validator.validate_required_fields(linear)
+            linear_validator.validate_field_types(linear)
+        elif isinstance(template, LayerStackConfig):
             stack = replace(template, input_dim=input_dim, output_dim=output_dim)
             owner = cast(type[LayerStack], stack.registry_owner())
             owner.VALIDATOR.validate_config(stack)
+        elif isinstance(template, RecurrentCompositionConfig):
+            if input_dim != output_dim:
+                raise ValueError(
+                    "Projection input_dim and output_dim must be equal for recurrent composition."
+                )
+            recurrent = replace(template, input_dim=input_dim, output_dim=output_dim)
+            recurrent.registry_owner().VALIDATOR.validate_required_fields(recurrent)
+            for block in recurrent.transition_configs():
+                cls.validate_projection_stack(block, input_dim, output_dim)
+        elif isinstance(template, MixtureOfExpertsModelConfig):
+            if not isinstance(template.stack_config, LayerStackConfig):
+                raise TypeError(
+                    "An expert projection needs a LayerStackConfig as stack_config."
+                )
+            stack = replace(
+                template.stack_config, input_dim=input_dim, output_dim=output_dim
+            )
+            cls.validate_projection_stack(stack, input_dim, output_dim)
+            expert_validator = template.registry_owner().VALIDATOR
+            expert_validator.validate_expert_template(stack)
+            assert stack.layer_config is not None
+            expert_validator.validate_expert_leaf_configuration(
+                stack, stack.layer_config.layer_model_config
+            )
 
     @staticmethod
     def validate_optional_flag(name: str, value: object) -> None:
@@ -228,6 +311,7 @@ class MultiHeadAttentionValidator(
             attention_inputs.key_padding_mask,
             attention_inputs.attention_mask,
         )
+        cls.validate_projection_isolation(model, attention_inputs)
 
     @staticmethod
     def validate_runtime_layout(
@@ -353,7 +437,11 @@ class MultiHeadAttentionValidator(
     def validate_attention_masks(
         model: "MultiHeadAttentionAbstract", inputs: "MultiHeadAttentionInputs"
     ) -> None:
-        model.masks.prepare_masks(model.resolve_input_layout(inputs))
+        resolved = model.resolve_input_layout(inputs)
+        prepared, _ = model.masks.prepare_masks(resolved)
+        model.VALIDATOR.validate_projection_inputs(
+            model, resolved, token_mask=prepared.attention_mask
+        )
 
     @staticmethod
     def validate_projection_template(template: object) -> None:

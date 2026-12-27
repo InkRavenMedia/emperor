@@ -115,10 +115,10 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
             f"{leading_dimension}."
         )
 
-    @staticmethod
-    def grouping_child_boundaries(config: object) -> dict[str, str]:
+    @classmethod
+    def grouping_child_boundaries(cls, config: object) -> dict[str, str]:
         return {
-            "projection_model_config": "branch",
+            **super().grouping_child_boundaries(config),
             "experts_config": "restored_template",
         }
 
@@ -165,7 +165,6 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
 
 class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
     OPTIONAL_FIELDS = MultiHeadAttentionValidator.OPTIONAL_FIELDS | {
-        "projection_model_config",
         "use_kv_expert_models_flag",
     }
 
@@ -184,7 +183,11 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
             raise ValueError(
                 "Expert key/value projections require projection_model_config to be omitted."
             )
-        if not flag and config.projection_model_config is None:
+        if (
+            not flag
+            and config.projection_model_config is None
+            and (config.key_model_config is None or config.value_model_config is None)
+        ):
             raise ValueError(
                 "Shared key/value projections require projection_model_config."
             )

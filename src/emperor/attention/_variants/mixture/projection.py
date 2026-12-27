@@ -30,8 +30,8 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self.query_model = self.__create_expert_projection(
             self.query_key_projection_dim
         )
-        self.key_model = self.__create_kv_model(self.query_key_projection_dim)
-        self.value_model = self.__create_kv_model(self.value_projection_dim)
+        self.key_model = self.__create_kv_model("key", self.query_key_projection_dim)
+        self.value_model = self.__create_kv_model("value", self.value_projection_dim)
         sampler_config = self.experts_config.resolve_sampler_config()
         self.sampler = sampler_config.build_with_router_input_dim(self.embedding_dim)
 
@@ -43,10 +43,10 @@ class SparseTopKAttentionProjector(ProjectorBase):
         )
         return projection.build()
 
-    def __create_kv_model(self, output_dim: int) -> nn.Module:
+    def __create_kv_model(self, role: str, output_dim: int) -> nn.Module:
         if self.use_kv_expert_models_flag:
             return self.__create_expert_projection(output_dim)
-        return self._create_model(self.embedding_dim, output_dim)
+        return self._create_role_model(role)
 
     def _build_output_model(self) -> nn.Module:
         reduction = replace(

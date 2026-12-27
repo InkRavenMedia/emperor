@@ -49,12 +49,8 @@ class SoftMixtureAttentionProjector(ProjectorBase):
             output_dim=self.query_key_projection_dim,
         )
         self.query_model = query_config.build_experts()
-        self.key_model = self._create_model(
-            self.embedding_dim, self.query_key_projection_dim
-        )
-        self.value_model = self._create_model(
-            self.embedding_dim, self.value_projection_dim
-        )
+        self.key_model = self._create_role_model("key")
+        self.value_model = self._create_role_model("value")
         self.soft_router = cast(
             "_SlotRouter", query_config.resolve_router_config().build()
         )
