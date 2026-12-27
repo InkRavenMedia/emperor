@@ -10,21 +10,25 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.nn import Module
-from emperor.transformer._config import TransformerConfig
+from emperor.transformer._config import TransformerConfig, TransformerDecoderLayerConfig
+from emperor.transformer._construction import TransformerConstructionMixin
 from emperor.transformer._state import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,
 )
-from emperor.transformer._topology import StackConfig
-from emperor.transformer._validation import TransformerValidator
+from emperor.transformer._topology import (
+    StackConfig,
+    StackLayers,
+    TransformerLayerConfig,
+    TransformerLayout,
+    TransformerStackView,
+)
 
 if TYPE_CHECKING:
     from emperor.layers import LayerState
 
 
-class Transformer(Module):
-    VALIDATOR = TransformerValidator
-
+class Transformer(TransformerConstructionMixin, Module):
     def __init__(
         self,
         cfg: TransformerConfig,
@@ -33,7 +37,8 @@ class Transformer(Module):
         super().__init__()
         self.VALIDATOR.validate_config_family(cfg, overrides, TransformerConfig)
         self.cfg = self._override_config(cfg, overrides)
-        self.__layout = self.VALIDATOR.validate_transformer(self)
+        self.VALIDATOR.validate_transformer(self)
+        self.__layout = self.__resolve_layout()
 
         self.encoder_model = self.__build_stack_if_configured(
             self.cfg.encoder_stack_config
@@ -43,6 +48,49 @@ class Transformer(Module):
         )
         self.encoder_layer_norm = self.__build_final_norm(self.cfg.encoder_stack_config)
         self.decoder_layer_norm = self.__build_final_norm(self.cfg.decoder_stack_config)
+
+    @classmethod
+    def __stack_layers(cls, stack: StackConfig | None, path: str) -> StackLayers:
+        layers: list[TransformerLayerConfig] = []
+        for location, config in TransformerStackView(stack, path).entries():
+            if isinstance(config, TransformerLayerConfig):
+                layers.append(config)
+            else:
+                cls.VALIDATOR.validate_stack_entry(location, config)
+        return tuple(layers)
+
+    def __resolve_layout(self) -> TransformerLayout:
+        encoder = self.__stack_layers(
+            self.cfg.encoder_stack_config, "TransformerConfig.encoder_stack_config"
+        )
+        decoder = self.__stack_layers(
+            self.cfg.decoder_stack_config, "TransformerConfig.decoder_stack_config"
+        )
+        cross_attention = any(
+            isinstance(layer, TransformerDecoderLayerConfig)
+            and layer.cross_attention_config is not None
+            for layer in decoder
+        )
+        self.VALIDATOR.validate_decoder_cross_attention_has_encoder(
+            self.cfg.encoder_stack_config, cross_attention
+        )
+        for layer in (*encoder, *decoder):
+            self._resolve_grouping(layer)
+
+        source_axes = TransformerLayout.batch_axes(encoder)
+        target_axes = TransformerLayout.batch_axes(decoder)
+        if cross_attention:
+            target_axes.update(source_axes)
+        self.VALIDATOR.validate_connected_axes(source_axes, target_axes)
+        return TransformerLayout.from_axes(
+            source_axes,
+            target_axes,
+            uses_cross_attention=cross_attention,
+            ignores_cross_masks=not cross_attention
+            and any(
+                isinstance(layer, TransformerDecoderLayerConfig) for layer in decoder
+            ),
+        )
 
     @staticmethod
     def __build_stack_if_configured(stack_config: StackConfig | None) -> Module | None:
@@ -155,18 +203,9 @@ class Transformer(Module):
             return expanded_padding
         original_padding = state.sequence_expansions[0].input_padding_mask
         original_length = original_padding.size(1)
-        if (
-            padding.ndim != 2
-            or padding.size(0) != state.hidden.size(0)
-            or padding.size(1) not in (original_length, state.hidden.size(1))
-        ):
-            raise ValueError(
-                "encoder_key_padding_mask must match the original or expanded encoder sequence."
-            )
-        if padding.dtype != torch.bool and not padding.is_floating_point():
-            raise ValueError(
-                "encoder_key_padding_mask must be Boolean or floating point."
-            )
+        self.VALIDATOR.validate_expanded_encoder_padding_mask(
+            padding, state.hidden, original_length
+        )
         if padding.size(1) == original_length:
             padding = self.__compact_encoder_padding_mask(
                 padding, original_padding, state.hidden.size(1)

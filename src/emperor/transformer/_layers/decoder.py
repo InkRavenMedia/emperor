@@ -5,12 +5,12 @@ from torch import Tensor
 from emperor.layers import LayerState
 from emperor.nn import Module
 from emperor.transformer._config import TransformerDecoderLayerConfig
+from emperor.transformer._construction import TransformerConstructionMixin
 from emperor.transformer._layers.sublayers import (
     FeedForwardLayer,
     TransformerSublayer,
 )
 from emperor.transformer._state import TransformerDecoderLayerState
-from emperor.transformer._validation import TransformerValidator
 
 if TYPE_CHECKING:
     from emperor.transformer._config import DecoderSelfAttentionConfig
@@ -22,10 +22,10 @@ class _DecoderSelfAttentionLayer(TransformerSublayer):
         self,
         state: LayerState,
     ) -> LayerState:
-        if not isinstance(state, TransformerDecoderLayerState):
-            raise TypeError(
-                "Decoder self-attention requires a TransformerDecoderLayerState."
-            )
+        self.VALIDATOR.validate_model_input_state(
+            state, TransformerDecoderLayerState, "Decoder self-attention"
+        )
+        state = cast(TransformerDecoderLayerState, state)
         output, _attention_weights, loss = self.model(
             q=state.hidden,
             k=state.hidden,
@@ -41,10 +41,10 @@ class _DecoderCrossAttentionLayer(TransformerSublayer):
         self,
         state: LayerState,
     ) -> LayerState:
-        if not isinstance(state, TransformerDecoderLayerState):
-            raise TypeError(
-                "Decoder cross-attention requires a TransformerDecoderLayerState."
-            )
+        self.VALIDATOR.validate_model_input_state(
+            state, TransformerDecoderLayerState, "Decoder cross-attention"
+        )
+        state = cast(TransformerDecoderLayerState, state)
         output, _attention_weights, loss = self.model(
             q=state.hidden,
             k=state.encoder_output,
@@ -55,9 +55,7 @@ class _DecoderCrossAttentionLayer(TransformerSublayer):
         return self._commit_model_output(state, output, loss)
 
 
-class TransformerDecoderLayer(Module):
-    VALIDATOR = TransformerValidator
-
+class TransformerDecoderLayer(TransformerConstructionMixin, Module):
     def __init__(
         self,
         cfg: "TransformerDecoderLayerConfig",
@@ -72,7 +70,7 @@ class TransformerDecoderLayer(Module):
         self.layer_norm_position = self.cfg.layer_norm_position
         self.dropout_probability = cast(float, self.cfg.dropout_probability)
         self.residual_config = self.cfg.residual_config
-        self.grouping = self.VALIDATOR.validate_decoder_layer(self)
+        self.grouping = self._resolve_grouping(self.cfg)
         attention_config = cast(
             "DecoderSelfAttentionConfig", self.cfg.self_attention_config
         )

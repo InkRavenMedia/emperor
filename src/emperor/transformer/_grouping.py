@@ -1,11 +1,12 @@
 from copy import copy, deepcopy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
 
 from emperor._validation import AdaptiveGroupingTraversal
+from emperor.transformer._grouping_validation import GroupedConsumersValidator
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
@@ -13,22 +14,11 @@ if TYPE_CHECKING:
         GroupingConfig,
     )
 
-    class _SequenceValidator(Protocol):
-        def validate_grouping_sequence_input(
-            self,
-            config: AdaptiveParameterAugmentationConfig,
-            *,
-            sequence_length: int,
-            input_order: str,
-            path: str,
-        ) -> None: ...
-
-    class _AdaptiveOwner(Protocol):
-        VALIDATOR: _SequenceValidator
-
 
 @dataclass(frozen=True)
 class GroupedConsumers:
+    VALIDATOR = GroupedConsumersValidator
+
     enabled: bool
     direct: tuple[tuple[str, "AdaptiveParameterAugmentationConfig"], ...]
 
@@ -47,18 +37,7 @@ class GroupedConsumers:
         return cls(enabled, tuple(direct))
 
     def validate_token_scope(self, owner_name: str) -> None:
-        from emperor.augmentations.adaptive_parameters import (
-            AdaptiveParameterGroupingScopeOptions,
-        )
-
-        for path, augmentation in self.direct:
-            grouping = cast("GroupingConfig", augmentation.grouping_config)
-            if grouping.scope is AdaptiveParameterGroupingScopeOptions.ROWS:
-                raise ValueError(
-                    f"{owner_name} feed-forward does not support ROWS adaptive parameter "
-                    "grouping; use SEQUENCE for token inputs or grouping_config=None. Found grouping "
-                    f"at {path}."
-                )
+        self.VALIDATOR.validate_token_scope(self, owner_name)
 
     @property
     def default_batch_first(self) -> bool:
@@ -70,22 +49,10 @@ class GroupedConsumers:
         )
 
     def validate_sequence(self, inputs: Tensor, *, batch_first: bool) -> None:
-        order = "BATCH_FIRST" if batch_first else "SEQUENCE_FIRST"
-        sequence_length = inputs.size(1 if inputs.ndim == 3 and batch_first else 0)
-        for path, augmentation in self.direct:
-            owner = cast("_AdaptiveOwner", augmentation.registry_owner())
-            owner.VALIDATOR.validate_grouping_sequence_input(
-                augmentation,
-                sequence_length=sequence_length,
-                input_order=order,
-                path=path,
-            )
+        self.VALIDATOR.validate_sequence(self, inputs, batch_first=batch_first)
 
     def validate_padding(self, padding: Tensor | None) -> None:
-        if self.enabled and padding is not None and self.excluded_tokens(padding).any():
-            raise ValueError(
-                "Adaptive grouping requires all-valid inputs; target padding mask excludes positions."
-            )
+        self.VALIDATOR.validate_padding(self, padding)
 
     @staticmethod
     def excluded_tokens(padding: Tensor) -> Tensor:

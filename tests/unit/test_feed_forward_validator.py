@@ -3,17 +3,43 @@ import unittest
 import torch
 
 from emperor.config import ConfigBase
-from emperor.experts import MixtureOfExpertsModelConfig
+from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.layers import (
     HierarchicalReasoningModelRecurrentConfig,
     RecurrentLayerConfig,
 )
 from emperor.transformer import FeedForward, FeedForwardConfig
+from emperor.transformer._feed_forward.soft_moe import SoftMoEStackBuilder
 from emperor.transformer._feed_forward.validation import FeedForwardValidator
 from support.layers import linear_stack_config
 
 
 class TestFeedForwardValidatorAdapter(unittest.TestCase):
+    def test_valid_soft_moe_template_stays_with_the_builder(self) -> None:
+        config = SoftMixtureOfExpertsConfig(num_experts=2)
+        self.assertIsNone(FeedForwardValidator.validate_soft_moe_template(config))
+        stack = linear_stack_config(2)
+        model = SoftMoEStackBuilder(config, hidden_dim=2).build(stack)
+        self.assertEqual(model.input_dim, 2)
+        self.assertIsNone(config.input_dim)
+        self.assertIsNone(config.expert_model_config)
+        self.assertIs(SoftMoEStackBuilder(None, hidden_dim=2).build(stack), stack)
+
+    def test_soft_moe_stack_checks_dispatch_before_binding(self) -> None:
+        class RejectingStack(FeedForwardValidator):
+            @staticmethod
+            def validate_soft_moe_stack(stack):
+                raise RuntimeError("rejected soft mixture stack")
+
+        class RestrictedBuilder(SoftMoEStackBuilder):
+            VALIDATOR = RejectingStack
+
+        template = SoftMixtureOfExpertsConfig(num_experts=2)
+        builder = RestrictedBuilder(template, hidden_dim=2)
+        with self.assertRaisesRegex(RuntimeError, "rejected soft mixture stack"):
+            builder.build(ConfigBase())
+        self.assertIsNone(template.expert_model_config)
+
     def test_module_exposes_validator_adapter(self):
         self.assertIs(FeedForward.VALIDATOR, FeedForwardValidator)
 

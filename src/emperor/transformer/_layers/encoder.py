@@ -6,12 +6,12 @@ from emperor.attention import AttentionLayerState
 from emperor.layers import LayerState
 from emperor.nn import Module
 from emperor.transformer._config import TransformerEncoderLayerConfig
+from emperor.transformer._construction import TransformerConstructionMixin
 from emperor.transformer._layers.sublayers import (
     FeedForwardLayer,
     TransformerSublayer,
 )
 from emperor.transformer._state import TransformerEncoderLayerState
-from emperor.transformer._validation import TransformerValidator
 
 if TYPE_CHECKING:
     from emperor.transformer._config import DecoderSelfAttentionConfig
@@ -23,8 +23,10 @@ class _EncoderSelfAttentionLayer(TransformerSublayer):
         self,
         state: LayerState,
     ) -> LayerState:
-        if not isinstance(state, AttentionLayerState):
-            raise TypeError("Encoder self-attention requires an AttentionLayerState.")
+        self.VALIDATOR.validate_model_input_state(
+            state, AttentionLayerState, "Encoder self-attention"
+        )
+        state = cast(AttentionLayerState, state)
         output, _attention_weights, loss = self.model(
             q=state.hidden,
             k=state.hidden,
@@ -35,9 +37,7 @@ class _EncoderSelfAttentionLayer(TransformerSublayer):
         return self._commit_model_output(state, output, loss)
 
 
-class TransformerEncoderLayer(Module):
-    VALIDATOR = TransformerValidator
-
+class TransformerEncoderLayer(TransformerConstructionMixin, Module):
     def __init__(
         self,
         cfg: "TransformerEncoderLayerConfig",
@@ -52,7 +52,7 @@ class TransformerEncoderLayer(Module):
         self.layer_norm_position = self.cfg.layer_norm_position
         self.dropout_probability = cast(float, self.cfg.dropout_probability)
         self.residual_config = self.cfg.residual_config
-        self.grouping = self.VALIDATOR.validate_encoder_layer(self)
+        self.grouping = self._resolve_grouping(self.cfg)
         attention_config = cast("DecoderSelfAttentionConfig", self.cfg.attention_config)
 
         self.self_attention_layer = _EncoderSelfAttentionLayer(

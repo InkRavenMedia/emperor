@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -16,7 +15,7 @@ from emperor.transformer._feed_forward.config import (
 )
 
 if TYPE_CHECKING:
-    from emperor.experts import SoftMixtureOfExpertsConfig
+    from emperor.layers import LayerStackConfig
     from emperor.transformer._feed_forward.variants.standard import FeedForward
 
 
@@ -43,29 +42,28 @@ class SwiGLUFeedForwardValidator:
 
 class FeedForwardValidator(ValidatorBase):
     @staticmethod
-    def validate_layer_template(config: object, *, embedding_dim: int) -> bool:
-        from emperor.transformer._feed_forward.variants.standard import FeedForward
-        from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
-
+    def validate_layer_template_type(config: object) -> None:
         if not isinstance(config, (FeedForwardConfig, SwiGLUFeedForwardConfig)):
             raise TypeError(
                 "feed_forward_config must be FeedForwardConfig or SwiGLUFeedForwardConfig."
             )
 
-        bound = replace(config, input_dim=embedding_dim, output_dim=embedding_dim)
+    @staticmethod
+    def validate_bound_template(
+        bound: FeedForwardConfig | SwiGLUFeedForwardConfig, uses_soft_moe: bool
+    ) -> None:
+        from emperor.transformer._feed_forward.variants.standard import FeedForward
+        from emperor.transformer._feed_forward.variants.swiglu import SwiGLUFeedForward
+
         if isinstance(bound, SwiGLUFeedForwardConfig):
             SwiGLUFeedForward.VALIDATOR.validate_config(bound)
-            return False
-
-        validator = FeedForward.VALIDATOR
-        uses_soft_moe = validator.uses_soft_moe(bound.stack_config)
-        validator.validate_config(bound, uses_soft_moe=uses_soft_moe)
-        return uses_soft_moe
+            return
+        FeedForward.VALIDATOR.validate_config(bound, uses_soft_moe=uses_soft_moe)
 
     @staticmethod
     def validate_soft_moe_template(
         template: object,
-    ) -> "SoftMixtureOfExpertsConfig | None":
+    ) -> None:
         from emperor.experts import SoftMixtureOfExpertsConfig
 
         if template is not None and not isinstance(
@@ -74,7 +72,6 @@ class FeedForwardValidator(ValidatorBase):
             raise TypeError(
                 "Feed-forward soft_moe_config must be a SoftMixtureOfExpertsConfig."
             )
-        return template
 
     @staticmethod
     def uses_soft_moe(config: object) -> bool:
@@ -207,3 +204,24 @@ class FeedForwardValidator(ValidatorBase):
                 raise ValueError(
                     "Feed-forward additive padding masks cannot contain NaN or positive infinity."
                 )
+
+    @staticmethod
+    def validate_soft_moe_stack(stack_config: object) -> None:
+        from emperor.layers import LayerStackConfig
+
+        if not isinstance(stack_config, LayerStackConfig):
+            raise ValueError(
+                "Soft MoE requires a direct feed-forward stack without recurrent wrappers."
+            )
+
+    @staticmethod
+    def validate_complete_expert_stack(stack: "LayerStackConfig | None") -> None:
+        if stack is None or stack.layer_config is None:
+            raise ValueError("Soft MoE requires a complete expert stack.")
+
+    @staticmethod
+    def validate_mixture_layer(experts: object) -> None:
+        from emperor.experts import MixtureOfExpertsConfig
+
+        if not isinstance(experts, MixtureOfExpertsConfig):
+            raise ValueError("Soft MoE requires a mixture of experts layer.")

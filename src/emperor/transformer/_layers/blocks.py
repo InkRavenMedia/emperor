@@ -1,3 +1,5 @@
+from typing import cast
+
 from emperor.attention import AttentionLayerState
 from emperor.layers import LayerState
 from emperor.transformer._state import (
@@ -51,10 +53,10 @@ class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
         self,
         state: LayerState,
     ) -> LayerState:
-        if not isinstance(state, TransformerDecoderLayerState):
-            raise TypeError(
-                "TransformerDecoderBlockLayer requires a TransformerDecoderLayerState."
-            )
+        self.VALIDATOR.validate_model_input_state(
+            state, TransformerDecoderLayerState, "TransformerDecoderBlockLayer"
+        )
+        state = cast(TransformerDecoderLayerState, state)
         output, loss = self.model(
             state.hidden,
             encoder_output=state.encoder_output,
