@@ -5,6 +5,9 @@ StateRecord: TypeAlias = dict[str, object]
 
 
 class OptimizerStateSchema:
+    LAYOUT_VERSION = 1
+    ROLE_SYNC_POLICY = "role"
+
     @staticmethod
     def is_state_record(value: object) -> TypeGuard[StateRecord]:
         return isinstance(value, dict) and all(

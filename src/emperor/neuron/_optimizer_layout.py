@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from torch import nn
 from torch.optim import Optimizer
 
 from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
+from emperor.neuron._validation.optimizer_layout import OptimizerLayoutValidator
 
 OPTIMIZER_LAYOUT_CHECKPOINT_KEY = "emperor_neuron_optimizer_layout"
-_OPTIMIZER_LAYOUT_VERSION = 1
-_ROLE_SYNC_POLICY = "role"
 
 
 @dataclass(frozen=True)
@@ -21,29 +21,13 @@ class _SavedGroup:
     parameter_names: list[str] | None
 
     @classmethod
-    def validate(
-        cls, payload: StateRecord, names: object, seen_ids: set[int]
-    ) -> _SavedGroup:
-        parameter_ids = payload.get("params")
-        if (
-            not OptimizerStateSchema.is_name_list(names)
-            or not OptimizerStateSchema.is_list(parameter_ids)
-            or len(names) != len(parameter_ids)
-        ):
-            raise RuntimeError("Invalid named Neuron optimizer group metadata.")
-        for parameter_id in parameter_ids:
-            if type(parameter_id) is not int or parameter_id < 0:
-                raise RuntimeError("Invalid named Neuron optimizer parameter ID.")
-            if parameter_id in seen_ids:
-                raise RuntimeError("Duplicate named Neuron optimizer parameter ID.")
-            seen_ids.add(parameter_id)
-        parameter_names = payload.get("param_names")
-        if parameter_names is not None and (
-            not OptimizerStateSchema.is_name_list(parameter_names)
-            or len(parameter_names) != len(names)
-        ):
-            raise RuntimeError("Invalid named Neuron optimizer param_names metadata.")
-        return cls(payload, names, parameter_ids, parameter_names)
+    def from_payload(cls, payload: StateRecord, names: list[str]) -> _SavedGroup:
+        return cls(
+            payload,
+            names,
+            cast(list[object], payload["params"]),
+            cast(list[str] | None, payload.get("param_names")),
+        )
 
     def refresh_canonical_labels(
         self, live_group: StateRecord, previous_names: dict[int, str]
@@ -94,6 +78,8 @@ class _NamedOptimizerMigration:
 
 
 class NeuronOptimizerNamedLayout:
+    VALIDATOR = OptimizerLayoutValidator
+
     def __init__(self) -> None:
         self._migrations: list[_NamedOptimizerMigration] = []
 
@@ -105,11 +91,7 @@ class NeuronOptimizerNamedLayout:
         saved_optimizer_states: Sequence[StateRecord],
         previous_names: dict[int, str] | None = None,
     ) -> StateRecord:
-        if len(optimizers) != len(saved_optimizer_states):
-            raise RuntimeError(
-                "Cannot save Neuron optimizer layout metadata: the live and "
-                "serialized optimizer counts differ."
-            )
+        cls.VALIDATOR.validate_capture_count(optimizers, saved_optimizer_states)
         parameter_names = {
             id(parameter): name for name, parameter in module.named_parameters()
         }
@@ -124,11 +106,11 @@ class NeuronOptimizerNamedLayout:
         layouts = [
             {
                 "parameter_names": [group.names for group in groups],
-                "sync_policy": _ROLE_SYNC_POLICY,
+                "sync_policy": OptimizerStateSchema.ROLE_SYNC_POLICY,
             }
             for groups in groups_by_optimizer
         ]
-        return {"version": _OPTIMIZER_LAYOUT_VERSION, "optimizers": layouts}
+        return {"version": OptimizerStateSchema.LAYOUT_VERSION, "optimizers": layouts}
 
     @classmethod
     def __capture_groups(
@@ -138,48 +120,18 @@ class NeuronOptimizerNamedLayout:
         parameter_names_by_id: dict[int, str],
     ) -> list[_SavedGroup]:
         saved_groups = saved_state.get("param_groups")
-        if not OptimizerStateSchema.is_record_list(saved_groups) or len(
-            saved_groups
-        ) != len(optimizer.param_groups):
-            raise RuntimeError(
-                "Cannot save Neuron optimizer layout metadata: the live and "
-                "serialized parameter-group counts differ."
-            )
+        cls.VALIDATOR.validate_capture_group_count(saved_groups, optimizer)
         names_by_group = cls.__live_group_names(
             optimizer, parameter_names_by_id, saving=True
         )
-        seen_names: set[str] = set()
-        seen_ids: set[int] = set()
-        groups: list[_SavedGroup] = []
-        for live_group, saved_group, names in zip(
-            optimizer.param_groups, saved_groups, names_by_group, strict=True
-        ):
-            saved_ids = saved_group.get("params")
-            if not OptimizerStateSchema.is_list(saved_ids) or len(saved_ids) != len(
-                names
-            ):
-                raise RuntimeError(
-                    "Cannot save Neuron optimizer layout metadata: a live and "
-                    "serialized parameter-group size differs."
-                )
-            for group, source in ((live_group, "live"), (saved_group, "serialized")):
-                labels = group.get("param_names")
-                if labels is not None and (
-                    not OptimizerStateSchema.is_name_list(labels)
-                    or len(labels) != len(names)
-                ):
-                    raise RuntimeError(
-                        "Cannot save Neuron optimizer layout metadata: "
-                        f"{source} param_names are not aligned with params."
-                    )
-            if len(set(names)) != len(names) or seen_names.intersection(names):
-                raise RuntimeError(
-                    "Cannot save Neuron optimizer layout metadata: a parameter "
-                    "appears more than once in an optimizer."
-                )
-            seen_names.update(names)
-            groups.append(_SavedGroup.validate(saved_group, names, seen_ids))
-        return groups
+        groups = cast(list[StateRecord], saved_groups)
+        cls.VALIDATOR.validate_parameter_groups(
+            groups, names_by_group, optimizer.param_groups
+        )
+        return [
+            _SavedGroup.from_payload(group, names)
+            for group, names in zip(groups, names_by_group, strict=True)
+        ]
 
     @staticmethod
     def __live_group_names(
@@ -209,11 +161,9 @@ class NeuronOptimizerNamedLayout:
         layout: object,
     ) -> None:
         self.clear()
-        layouts = self.__validated_optimizer_layouts(saved_optimizer_states, layout)
-        if len(optimizers) != len(layouts):
-            raise RuntimeError(
-                "Cannot load named Neuron optimizer state: optimizer counts differ."
-            )
+        self.VALIDATOR.validate_checkpoint(saved_optimizer_states, layout)
+        layouts = cast(list[StateRecord], cast(StateRecord, layout)["optimizers"])
+        self.VALIDATOR.validate_load_count(optimizers, layouts)
 
         parameters = dict(module.named_parameters())
         names_by_id = {id(parameter): name for name, parameter in parameters.items()}
@@ -236,30 +186,7 @@ class NeuronOptimizerNamedLayout:
     def validate_checkpoint(
         cls, saved_optimizer_states: Sequence[StateRecord], layout: object
     ) -> None:
-        cls.__validated_optimizer_layouts(saved_optimizer_states, layout)
-
-    @staticmethod
-    def __validated_optimizer_layouts(
-        saved_optimizer_states: Sequence[StateRecord], layout: object
-    ) -> list[StateRecord]:
-        if not OptimizerStateSchema.is_state_record(layout) or set(layout) != {
-            "version",
-            "optimizers",
-        }:
-            raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
-        version = layout["version"]
-        if type(version) is not int or version != _OPTIMIZER_LAYOUT_VERSION:
-            raise RuntimeError(
-                f"Unsupported named Neuron optimizer layout metadata version: {version!r}."
-            )
-        layouts = layout["optimizers"]
-        if not OptimizerStateSchema.is_record_list(layouts):
-            raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
-        if len(saved_optimizer_states) != len(layouts):
-            raise RuntimeError(
-                "Cannot load named Neuron optimizer state: optimizer counts differ."
-            )
-        return layouts
+        cls.VALIDATOR.validate_checkpoint(saved_optimizer_states, layout)
 
     @classmethod
     def __build_migration(
@@ -272,59 +199,29 @@ class NeuronOptimizerNamedLayout:
     ) -> _NamedOptimizerMigration:
         saved_groups = cls.__saved_groups(saved_state, metadata)
         saved_names = [name for group in saved_groups for name in group.names]
-        if any(name not in parameters for name in saved_names):
-            raise RuntimeError(
-                "Cannot load named Neuron optimizer state: a saved parameter "
-                "name is absent from the reconstructed model."
-            )
-        if len(saved_names) != len(set(saved_names)):
-            raise RuntimeError(
-                "Invalid named Neuron optimizer layout: duplicate parameter name."
-            )
+        cls.VALIDATOR.validate_checkpoint_parameter_names(saved_names, parameters)
 
         live_groups = cls.__live_group_names(optimizer, names_by_id, saving=False)
-        live_names = [name for group_names in live_groups for name in group_names]
-        if len(live_names) != len(set(live_names)) or set(live_names) != set(
-            saved_names
-        ):
-            raise RuntimeError(
-                "Cannot load named Neuron optimizer state: configured parameter "
-                "membership differs from the checkpoint."
-            )
-        if len(live_groups) != len(saved_groups):
-            raise RuntimeError(
-                "Cannot load named Neuron optimizer state: configured "
-                "parameter-group counts differ from the checkpoint."
-            )
-        for live_names, group in zip(live_groups, saved_groups, strict=True):
-            if set(live_names) != set(group.names):
-                raise RuntimeError(
-                    "Cannot load named Neuron optimizer state: configured "
-                    "parameter-group membership differs from the checkpoint."
-                )
+        cls.VALIDATOR.validate_live_group_membership(
+            live_groups, saved_groups, saved_names
+        )
         return _NamedOptimizerMigration(
             optimizer, tuple(optimizer.param_groups), saved_groups, live_groups
         )
 
-    @staticmethod
+    @classmethod
     def __saved_groups(
-        saved_state: StateRecord, metadata: StateRecord
+        cls, saved_state: StateRecord, metadata: StateRecord
     ) -> tuple[_SavedGroup, ...]:
-        if set(metadata) != {"parameter_names", "sync_policy"}:
-            raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
-        if metadata["sync_policy"] != _ROLE_SYNC_POLICY:
-            raise RuntimeError("Invalid named Neuron optimizer sync policy.")
+        cls.VALIDATOR.validate_sync_policy(metadata)
         groups = saved_state.get("param_groups")
         names = metadata["parameter_names"]
-        if (
-            not OptimizerStateSchema.is_record_list(groups)
-            or not OptimizerStateSchema.is_list(names)
-            or len(groups) != len(names)
-        ):
-            raise RuntimeError("Invalid named Neuron optimizer group metadata.")
-        seen_ids: set[int] = set()
+        cls.VALIDATOR.validate_group_metadata(groups, names)
+        groups = cast(list[StateRecord], groups)
+        names = cast(list[list[str]], names)
+        cls.VALIDATOR.validate_parameter_groups(groups, names)
         return tuple(
-            _SavedGroup.validate(group, group_names, seen_ids)
+            _SavedGroup.from_payload(group, group_names)
             for group, group_names in zip(groups, names, strict=True)
         )
 
@@ -349,6 +246,8 @@ class NeuronOptimizerNamedLayout:
 
 @dataclass(frozen=True)
 class OptimizerCheckpoint:
+    VALIDATOR = OptimizerLayoutValidator
+
     optimizer_states: Sequence[StateRecord]
     scheduler_states: list[StateRecord]
     layout: StateRecord | None
@@ -356,27 +255,25 @@ class OptimizerCheckpoint:
     @classmethod
     def read(cls, checkpoint: StateRecord) -> OptimizerCheckpoint | None:
         optimizer_states = checkpoint.get("optimizer_states")
-        if not OptimizerStateSchema.is_optimizer_state_sequence(optimizer_states):
-            if isinstance(optimizer_states, (list, tuple)):
-                raise RuntimeError("Invalid Neuron optimizer checkpoint states.")
+        if not isinstance(optimizer_states, (list, tuple)):
             return None
+        cls.VALIDATOR.validate_optimizer_states(
+            cast(Sequence[object], optimizer_states)
+        )
+        optimizer_states = cast(Sequence[StateRecord], optimizer_states)
         scheduler_states = checkpoint.get("lr_schedulers", [])
-        if not OptimizerStateSchema.is_record_list(scheduler_states):
-            raise RuntimeError("Invalid Neuron scheduler checkpoint states.")
+        cls.VALIDATOR.validate_scheduler_states(scheduler_states)
         layout = checkpoint.get(OPTIMIZER_LAYOUT_CHECKPOINT_KEY)
-        if layout is not None and not OptimizerStateSchema.is_state_record(layout):
-            raise RuntimeError("Invalid named Neuron optimizer layout metadata.")
-        saved = cls(optimizer_states, scheduler_states, layout)
+        cls.VALIDATOR.validate_layout_record(layout)
+        saved = cls(
+            optimizer_states,
+            cast(list[StateRecord], scheduler_states),
+            cast(StateRecord | None, layout),
+        )
         if optimizer_states or layout is not None:
-            NeuronOptimizerNamedLayout.validate_checkpoint(
-                optimizer_states, saved.require_layout()
-            )
+            cls.VALIDATOR.validate_checkpoint(optimizer_states, saved.named_layout())
         return saved
 
-    def require_layout(self) -> StateRecord:
-        if self.layout is None:
-            raise RuntimeError(
-                "Neuron optimizer checkpoints require canonical named-layout "
-                "metadata; this checkpoint uses a retired optimizer layout."
-            )
-        return self.layout
+    def named_layout(self) -> StateRecord:
+        self.VALIDATOR.validate_required_layout(self.layout)
+        return cast(StateRecord, self.layout)
