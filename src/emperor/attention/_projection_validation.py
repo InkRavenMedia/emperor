@@ -198,6 +198,18 @@ class ProjectionTemplateValidator:
         )
 
         if isinstance(template, LinearLayerConfig):
+            from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
+                DepthMappingHandlerConfig,
+                DepthMappingLayerConfig,
+            )
+
+            if isinstance(
+                template, (DepthMappingLayerConfig, DepthMappingHandlerConfig)
+            ):
+                raise TypeError(
+                    "A depth mapping returns a bank of projections. "
+                    "Attention requires one output row per token."
+                )
             linear = replace(template, input_dim=input_dim, output_dim=output_dim)
             linear_validator = cast(
                 type[LinearAbstract], linear.registry_owner()
@@ -206,8 +218,8 @@ class ProjectionTemplateValidator:
                 linear.VALIDATOR.validate_config(
                     linear, input_dim=input_dim, output_dim=output_dim
                 )
-                cls.validate_generator_losses(
-                    linear.adaptive_augmentation_config, output_dim
+                cls.validate_projection_generators(
+                    linear.adaptive_augmentation_config, input_dim, output_dim
                 )
             else:
                 linear_validator.validate_required_fields(linear)
@@ -217,6 +229,9 @@ class ProjectionTemplateValidator:
             cast(
                 type[ParametricLayer], parametric.registry_owner()
             ).VALIDATOR.validate_config(parametric)
+            cls.validate_projection_generators(
+                parametric.adaptive_augmentation_config, input_dim, output_dim
+            )
         elif type(template) is LayerConfig or isinstance(
             template, (MixtureOfExpertsLayerConfig, ParametricLayerHandlerConfig)
         ):
@@ -261,27 +276,41 @@ class ProjectionTemplateValidator:
             cls.validate_projection_experts(template, input_dim, output_dim)
 
     @classmethod
-    def validate_generator_losses(
-        cls, augmentation: "AdaptiveParameterAugmentationConfig | None", output_dim: int
+    def validate_projection_generators(
+        cls,
+        augmentation: "AdaptiveParameterAugmentationConfig | None",
+        input_dim: int,
+        output_dim: int,
     ) -> None:
         from emperor.halting import HaltingConfig
+        from emperor.linears import LinearLayer
 
-        # Dynamic biases, masks and diagonals consume only generated hidden
-        # values. The weight owner separately validates its depth mappings
-        # and matrix mixtures. An unused fallback is not an active generator.
+        # The augmentation owner checks the depth mappings and matrix mixtures.
+        # These generators consume hidden values without returning a child loss.
         assert augmentation is not None
-        for name in ("bias_config", "mask_config", "diagonal_config"):
-            component = getattr(augmentation, name)
-            if component is None:
-                continue
-            generator = component.model_config or augmentation.model_config
+        for name, generator, widths in augmentation.hidden_generator_shapes(
+            input_dim, output_dim
+        ):
+            layer = generator.layer_config
+            if (
+                layer is None
+                or layer.layer_model_config is None
+                or not issubclass(
+                    layer.layer_model_config.registry_owner(), LinearLayer
+                )
+            ):
+                raise TypeError(
+                    f"{name}.model_config requires a layer_config wrapping a LinearLayer."
+                )
             for visit in ConfigurationVisit.walk(generator, f"{name}.model_config"):
                 if isinstance(visit.config, HaltingConfig):
-                    cls.validate_projection_halting(visit.config, output_dim)
+                    cls.validate_projection_halting(visit.config, widths[0])
                 if cls.has_auxiliary_loss(visit.config):
                     raise ValueError(
                         f"{visit.path} cannot carry an auxiliary loss inside a hidden-only adaptive generator."
                     )
+            for width in widths:
+                cls.validate_projection_stack(generator, input_dim, width)
 
     @staticmethod
     def projection_layer_widths(layer: "LayerConfig") -> tuple[int, int]:

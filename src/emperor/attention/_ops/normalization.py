@@ -38,17 +38,26 @@ class Entmax(torch.autograd.Function):
         # The threshold lies in [-1, 0]. Clipping here avoids squaring infinities.
         scores = (centered * 0.5).clamp_min(-1)
         ordered = scores.sort(dim=-1, descending=True).values
-        rank = torch.arange(
-            1, scores.size(-1) + 1, device=scores.device, dtype=scores.dtype
+        # At each ordered score, accumulate the distances from the higher
+        # scores and their squared sum. Equal scores leave both unchanged.
+        previous_count = torch.arange(
+            scores.size(-1), device=scores.device, dtype=scores.dtype
         )
-        totals = ordered.cumsum(-1)
-        mean = totals / rank
-        scatter = ordered.square().cumsum(-1) - mean * totals
-        thresholds = mean - ((1 - scatter).clamp_min(0) / rank).sqrt()
-        eligible = (ordered > -1) & (ordered > thresholds)
-        index = eligible.sum(dim=-1, keepdim=True).clamp_min(1) - 1
-        threshold = thresholds.gather(-1, index).clamp(-1, 0)
-        return (scores - threshold).clamp_min(0).square()
+        gaps = -torch.diff(ordered, dim=-1, prepend=ordered[..., :1])
+        increments = previous_count * gaps
+        distances = increments.cumsum(-1)
+        squared = (gaps * (2 * distances - increments)).cumsum(-1)
+
+        # The last active score has squared distance below unit mass.
+        # Solve count * offset² + 2 * distance * offset = remaining.
+        # Rationalizing the positive root preserves small positive offsets.
+        index = (squared < 1).sum(dim=-1, keepdim=True) - 1
+        distance = distances.gather(-1, index)
+        remaining = 1 - squared.gather(-1, index)
+        offset = remaining / (
+            distance + (distance.square() + (index + 1) * remaining).sqrt()
+        )
+        return (scores - ordered.gather(-1, index) + offset).clamp_min_(0).square_()
 
     @staticmethod
     def __sparsemax(scores: Tensor, maximum: Tensor, empty: Tensor) -> Tensor:
@@ -69,13 +78,14 @@ class Entmax(torch.autograd.Function):
         low.masked_fill_(difference <= -2, 0)
         del ordered, recovered
 
-        # Sum leading and trailing halves separately before subtracting
-        # the threshold. In particular, keep the low part of a near-tie
-        # separate until after subtracting the unit mass.
-        bits = 53 if scores.dtype == torch.float64 else 24
-        prefix = Entmax.__split_prefix(difference, bits // 2, None)
-        prefix = Entmax.__split_prefix(low, bits + bits // 2, prefix)
-        threshold = prefix.div_(rank).amax(dim=-1, keepdim=True)
+        # Keep the low terms separate until the unit mass has been
+        # subtracted. Reserve two bits for the integer part of each split.
+        # Even a tiny positive margin changes the support derivative.
+        accumulation = torch.float32 if scores.device.type == "mps" else torch.float64
+        bits = 53 if accumulation == torch.float64 else 24
+        prefix = Entmax.__split_prefix(difference, bits - 2, accumulation, None)
+        prefix = Entmax.__split_prefix(low, 2 * bits - 2, accumulation, prefix)
+        threshold = prefix.div_(rank).amax(dim=-1, keepdim=True).to(scores.dtype)
         positive = difference.sub_(threshold).add_(low).clamp_min_(0)
         return torch.empty_like(positive).scatter_(-1, permutation, positive)
 
@@ -91,16 +101,18 @@ class Entmax(torch.autograd.Function):
         return ordered.gather(-1, nearest).masked_fill_(empty, 0)
 
     @staticmethod
-    def __split_prefix(values: Tensor, bits: int, prefix: Tensor | None) -> Tensor:
+    def __split_prefix(
+        values: Tensor, bits: int, accumulation: torch.dtype, prefix: Tensor | None
+    ) -> Tensor:
         scale = 2.0**bits
         high = (values * scale).round_().div_(scale)
         remainder = values - high
-        leading = high.cumsum_(-1)
+        leading = high.cumsum(-1, dtype=accumulation)
         if prefix is None:
             prefix = leading.sub_(1)
         else:
             prefix.add_(leading)
-        return prefix.add_(remainder.cumsum_(-1))
+        return prefix.add_(remainder.cumsum(-1, dtype=accumulation))
 
     @staticmethod
     def __bisect(centered: Tensor, alpha: float) -> Tensor:

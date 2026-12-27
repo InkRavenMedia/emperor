@@ -345,3 +345,14 @@ def test_probability_averaging_requires_probability_return():
     assert (
         str(raised.value) == "average_attention_weights_flag requires returned weights."
     )
+
+
+@pytest.mark.parametrize("offset", [None, 0])
+def test_unshifted_causal_synthesizer_cannot_read_the_next_value(offset):
+    model = synthesizer(query_offset=offset, causal_attention_mask_flag=True).build()
+    x = torch.randn(2, 4, 4, requires_grad=True)
+    y, weights, _ = model(x, x, x)
+    assert not weights.triu(1).any()
+    assert (weights.diagonal(dim1=-2, dim2=-1) > 0).all()
+    (grad,) = torch.autograd.grad(y[:, 1].square().sum(), x)
+    assert grad[:, :2].any() and not grad[:, 2:].any()

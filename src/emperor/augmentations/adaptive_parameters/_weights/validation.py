@@ -164,6 +164,12 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
         cls.validate_generator_config_fields(model.cfg)
         cls.validate_active_models(model.cfg)
 
+    @staticmethod
+    def grouping_child_boundaries(config) -> dict[str, str]:
+        if config.model_config is not None and not config.uses_factor_fallback():
+            return {"model_config": "inactive"}
+        return {}
+
     @classmethod
     def validate_active_models(cls, cfg, fallback=None) -> None:
         if cfg.factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
@@ -279,12 +285,17 @@ class DepthMappingValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     def validate_inner_model_is_linear_layer_config(
         model_config: "LayerStackConfig",
     ) -> None:
+        from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
+            DepthMappingLayerConfig,
+        )
         from emperor.linears import LinearLayerConfig
 
         if model_config.layer_config is None:
             raise ValueError("model_config.layer_config is required for depth mapping.")
         inner_config = model_config.layer_config.layer_model_config
-        if not isinstance(inner_config, LinearLayerConfig):
+        # Mapping copies only the base affine fields. Converting a specialized
+        # layer would silently discard its computation and child settings.
+        if type(inner_config) not in (LinearLayerConfig, DepthMappingLayerConfig):
             raise TypeError(
                 "model_config.layer_config.layer_model_config must be a "
                 "LinearLayerConfig, "

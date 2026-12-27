@@ -43,18 +43,22 @@ class FavorFeatureMap(Module):
             device="cpu",
             generator=generator,
         )
-        # Packed QR stores R's diagonal beside the reflectors for the thin Q.
-        # Correct the arbitrary column signs to obtain isotropic directions.
-        packed, reflectors = torch.geqrf(normals)
-        directions = torch.orgqr(packed, reflectors)
-        signs = packed.diagonal(dim1=-2, dim2=-1).sign()
-        directions = directions.transpose(-2, -1) * signs.unsqueeze(-1)
-        rows = directions.reshape(-1, width)[:count]
+        rows = self.orthogonal_rows(normals).reshape(-1, width)[:count]
         gaussian = torch.randn(
             count, width, dtype=torch.float64, device="cpu", generator=generator
         )
         radii = gaussian.square().sum(dim=-1, keepdim=True).sqrt()
         return rows * radii
+
+    @staticmethod
+    def orthogonal_rows(normals: Tensor) -> Tensor:
+        # Correct the arbitrary column signs of thin Q. A zero diagonal of
+        # R still needs a unit sign to retain the corresponding direction.
+        packed, reflectors = torch.geqrf(normals)
+        directions = torch.orgqr(packed, reflectors)
+        diagonal = packed.diagonal(dim1=-2, dim2=-1)
+        signs = torch.ones_like(diagonal).copysign_(diagonal)
+        return directions.transpose(-2, -1) * signs.unsqueeze(-1)
 
     def redraw(self) -> None:
         # Replace the buffers so a pending backward still sees the previous sample.
