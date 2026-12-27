@@ -1100,6 +1100,7 @@ modules = [
   "src/emperor/neuron/_validation/exit.py",
   "src/emperor/neuron/_validation/growth.py",
   "src/emperor/neuron/_validation/optimizer_layout.py",
+  "src/emperor/neuron/_validation/optimizer_sync.py",
   "src/emperor/neuron/_validation/scheduler.py",
 ]
 
