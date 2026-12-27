@@ -156,3 +156,44 @@ class TestNeuronOptimizerNamedLayout(unittest.TestCase):
         self.assertIs(saved_state["param_groups"][0]["params"], saved_parameter_ids)
         self.assertEqual(saved_parameter_ids, [0, 1, 2])
         self.assertFalse(manager.optimizer_requires_completion(target_optimizer))
+
+    def test_capture_and_restore_check_ids_before_mutating_the_payload(self):
+        class RejectingValidator(NeuronOptimizerNamedLayout.VALIDATOR):
+            @staticmethod
+            def validate_parameter_id(parameter_id, seen_ids):
+                raise RuntimeError(f"substituted ID {parameter_id}")
+
+        class RejectingLayout(NeuronOptimizerNamedLayout):
+            VALIDATOR = RejectingValidator
+
+        module = self._module()
+        optimizer = torch.optim.Adam(module.parameters())
+        saved = optimizer.state_dict()
+        group = saved["param_groups"][0]
+        ids = group["params"]
+        layout = NeuronOptimizerNamedLayout.capture(module, [optimizer], [saved])
+        with self.assertRaisesRegex(RuntimeError, "substituted ID 0"):
+            RejectingLayout.capture(module, [optimizer], [saved])
+        with self.assertRaisesRegex(RuntimeError, "substituted ID 0"):
+            RejectingLayout().prepare_for_load(module, [optimizer], [saved], layout)
+        self.assertIs(group["params"], ids)
+        self.assertEqual(ids, [0, 1, 2])
+
+    def test_cross_group_duplicate_id_precedes_bad_labels_in_the_same_group(self):
+        module = self._module()
+        optimizer = torch.optim.SGD(
+            [{"params": [module["a"]]}, {"params": [module["b"], module["c"]]}], lr=0.1
+        )
+        saved = optimizer.state_dict()
+        layout = NeuronOptimizerNamedLayout.capture(module, [optimizer], [saved])
+        second = saved["param_groups"][1]
+        second["params"][0] = 0
+        second["param_names"] = ["b"]
+        with self.assertRaisesRegex(
+            RuntimeError, "Duplicate named Neuron optimizer parameter ID"
+        ):
+            NeuronOptimizerNamedLayout().prepare_for_load(
+                module, [optimizer], [saved], layout
+            )
+        self.assertEqual(second["params"], [0, 2])
+        self.assertEqual(second["param_names"], ["b"])
