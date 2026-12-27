@@ -540,3 +540,61 @@ def test_normalized_reads_with_large_finite_query_and_summary(causal):
         g.isfinite().all()
         for g in torch.autograd.grad(out.sum(), (x, *layer.parameters()))
     )
+
+
+@pytest.mark.parametrize("causal", [False, True])
+@pytest.mark.parametrize(
+    "target_dtype,dtype,query,key,value",
+    [
+        (torch.float32, torch.float32, -44.0, -44.0, 32.0),
+        (torch.float32, torch.float32, -1.0, -89.0, 128.0),
+        (torch.float64, torch.float32, -54.0, -54.0, 1e6),
+        (torch.float64, torch.float64, -355.0, -355.0, 32.0),
+        (torch.float64, torch.float64, -375.0, -375.0, 1e20),
+    ],
+)
+def test_tiny_epsilon_nonempty_reads_and_all_gradients(
+    causal, target_dtype, dtype, query, key, value
+):
+    from math import log
+
+    epsilon = torch.finfo(dtype).tiny
+    model = (
+        _config(
+            embedding_dim=1,
+            num_heads=1,
+            query_key_projection_dim=0,
+            value_projection_dim=0,
+            epsilon=epsilon,
+            causal_attention_mask_flag=causal,
+            target_dtype=target_dtype,
+        )
+        .build()
+        .to(dtype=dtype)
+    )
+    projector = model.projector
+    with torch.no_grad():
+        for role, scalar in (
+            ("query", query),
+            ("key", key),
+            ("value", value),
+            ("output", 1.0),
+        ):
+            child = getattr(projector, f"{role}_model")
+            child.weight_params.fill_(scalar)
+            child.bias_params.zero_()
+    x = torch.ones(1, 1, 1, dtype=dtype, requires_grad=True)
+    actual = model(x, x, x)[0]
+    # One visible negative Q/K pair has log mass q + k. The logistic
+    # formula never multiplies two near-underflow feature values.
+    q = _affine(x, projector.query_model).double()
+    k = _affine(x, projector.key_model).double()
+    v = _affine(x, projector.value_model).double()
+    probability = torch.sigmoid(q + k - log(epsilon))
+    expected = _affine((probability * v).to(dtype), projector.output_model)
+    rtol = 3e-6 if dtype == torch.float32 else 2e-12
+    torch.testing.assert_close(actual, expected, rtol=rtol, atol=0)
+    wrt = (x, *model.parameters())
+    actual_gradients = torch.autograd.grad(actual.sum(), wrt)
+    expected_gradients = torch.autograd.grad(expected.sum(), wrt)
+    torch.testing.assert_close(actual_gradients, expected_gradients, rtol=rtol, atol=0)

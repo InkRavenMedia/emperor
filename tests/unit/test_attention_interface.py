@@ -54,6 +54,8 @@ EXPECTED_EXPORTS = (
     "HyenaMixerConfig",
     "AttentionScoreOptions",
     "LinformerAttentionConfig",
+    "PerformerAttentionConfig",
+    "AttentionVariants",
     "AttentionLayerState",
     "AttentionMonitorCallback",
 )
@@ -85,6 +87,8 @@ EXPECTED_OWNERS = {
     "HyenaMixerConfig": "emperor.attention._config",
     "AttentionScoreOptions": "emperor.attention._config",
     "LinformerAttentionConfig": "emperor.attention._config",
+    "PerformerAttentionConfig": "emperor.attention._config",
+    "AttentionVariants": "emperor.attention._config",
     "AttentionLayerState": "emperor.attention._state",
     "AttentionMonitorCallback": "emperor.attention._monitoring.callback",
 }

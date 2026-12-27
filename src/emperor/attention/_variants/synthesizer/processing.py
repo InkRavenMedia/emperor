@@ -61,10 +61,16 @@ class SynthesizerProcessor(MaskedAttentionProcessor):
         else:
             rows = slice(self.offset, self.offset + target)
             if self.mode is SynthesizerModeOptions.FACTORIZED:
-                table = torch.bmm(
-                    self.target_factor[:, rows],
-                    self.source_factor[:, :source].transpose(1, 2),
+                dtype = (
+                    torch.float64
+                    if self.target_factor.dtype == torch.float64
+                    else torch.float32
                 )
+                with self._accumulation_context(self.target_factor):
+                    table = torch.bmm(
+                        self.target_factor[:, rows].to(dtype),
+                        self.source_factor[:, :source].to(dtype).transpose(1, 2),
+                    )
             else:
                 table = self.table[:, rows, :source]
             logits = table.expand(batch, -1, -1, -1).reshape(

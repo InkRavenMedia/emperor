@@ -569,3 +569,184 @@ def test_shape_inspection_does_not_require_a_real_device_or_autocast(variant):
     out, final, loss = layer.forward_chunk(x, k_padding_mask=mask, reset_mask=mask)
     assert loss is None and out.is_meta and final.is_meta
     assert out.shape == x.shape and final.shape == (2, 2, 3, 4)
+
+
+def precision_layer(variant, mode, epsilon):
+    layer = (
+        variant(
+            embedding_dim=2,
+            sequence_length=8,
+            num_heads=1,
+            batch_first_flag=True,
+            causal_attention_mask_flag=True,
+            target_dtype=torch.float16 if mode == "native" else torch.float32,
+            projection_model_config=LinearLayerConfig(bias_flag=True),
+            norm_epsilon=epsilon,
+        )
+        .build()
+        .eval()
+    )
+    if mode == "converted":
+        layer.half()
+    with torch.no_grad():
+        for model in (layer.query_model, layer.gate_model, layer.key_model):
+            model.weight_params.zero_()
+            model.bias_params.fill_(float(model is not layer.key_model))
+        for model in (layer.value_model, layer.output_model):
+            torch.nn.init.eye_(model.weight_params)
+            model.bias_params.zero_()
+        if variant is attention.GatedDeltaNetConfig:
+            for model in (layer.decay_model, layer.write_model):
+                model.weight_params.zero_()
+                model.bias_params.zero_()
+    return layer
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+@pytest.mark.parametrize("mode", ["native", "converted", "autocast", "float32"])
+@pytest.mark.parametrize("epsilon", [None, 1e-12])
+def test_zero_key_learning_signal_survives_projection_precision(variant, mode, epsilon):
+    layer = precision_layer(variant, mode, epsilon)
+    x = torch.ones(
+        1, 2, 2, dtype=layer.key_model.weight_params.dtype, requires_grad=True
+    )
+    with torch.autocast("cpu", dtype=torch.float16, enabled=mode == "autocast"):
+        out, _, _ = layer(x, x, x)
+    assert not out.any()
+    out[0, 0, 0].backward()
+    assert x.grad.isfinite().all()
+    assert all(p.grad.isfinite().all() for p in layer.parameters())
+    # At zero the RMS Jacobian is I / sqrt(eps). A delta write adds the
+    # strength (one half) and the linear slope below the direction floor.
+    rms_offset = epsilon or 1e-5
+    direction_floor = 1e-6
+    if mode != "float32":
+        rms_offset = max(rms_offset, 2**-14)
+        direction_floor = 2**-5
+    weight = 1.0 if variant is attention.RetentionConfig else 0.5 / direction_floor
+    slope = weight * torch.tensor(1.0).sigmoid() / (2 * rms_offset) ** 0.5
+    for p in (layer.key_model.weight_params, layer.key_model.bias_params):
+        tolerance = 0.002 if mode != "float32" else 2e-6
+        torch.testing.assert_close(
+            p.grad.float(), slope.expand_as(p), rtol=tolerance, atol=0
+        )
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+@pytest.mark.parametrize("mode", ["native", "autocast"])
+def test_half_zero_read_multi_token_gradient_with_tiny_configured_offset(variant, mode):
+    layer = precision_layer(variant, mode, 1e-12)
+    x = torch.ones(
+        1, 8, 2, dtype=layer.key_model.weight_params.dtype, requires_grad=True
+    )
+    with torch.autocast("cpu", dtype=torch.float16, enabled=mode == "autocast"):
+        out, state, _ = layer.forward_chunk(x)
+    assert not out.any() and not state.any()
+    assert state.dtype == torch.float32
+    (out.float().sum() + state.sum()).backward()
+    assert layer.key_model.bias_params.grad.abs().min() > 0
+    assert x.grad.isfinite().all() and all(
+        p.grad.isfinite().all() for p in layer.parameters()
+    )
+
+
+def identity_memory(variant, width=2, heads=1):
+    layer = (
+        recurrent_config(
+            variant,
+            embedding_dim=width,
+            num_heads=heads,
+            query_key_projection_dim=width,
+            value_projection_dim=width,
+            target_dtype=torch.float32,
+            chunk_size=3,
+            norm_epsilon=None,
+            projection_model_config=LinearLayerConfig(bias_flag=False),
+        )
+        .build()
+        .eval()
+    )
+    with torch.no_grad():
+        for role in layer.cfg.projection_shapes():
+            weight = getattr(layer, f"{role}_model").weight_params
+            if role in ("write", "decay"):
+                weight.zero_()
+            else:
+                torch.nn.init.eye_(weight)
+    return layer
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+@pytest.mark.parametrize(
+    "length, start, skipped, poison",
+    [
+        (1, 0, 0, 1e38),
+        (5, 0, 0, 1e38),
+        (7, 0, 0, float("nan")),
+        (7, 1, 1, float("inf")),
+        (7, 2, 3, float("nan")),
+        (7, 4, 5, -float("inf")),
+    ],
+)
+def test_reset_discards_prior_before_multiplication_and_backward(
+    variant, length, start, skipped, poison
+):
+    torch.manual_seed(314)
+    layer = identity_memory(variant)
+    x = torch.full((2, length, 2), 4.0, requires_grad=True)
+    prior = torch.randn(2, 1, 2, 2)
+    prior[0].fill_(poison)
+    prior.requires_grad_()
+    resets = torch.zeros(2, length, dtype=torch.bool)
+    resets[0, start] = True
+    if length > 1:
+        resets[1, 3] = True
+    padding = None
+    if skipped:
+        padding = torch.zeros_like(resets)
+        padding[0, :skipped] = True
+    kwargs = dict(k_padding_mask=padding, reset_mask=resets)
+    out, final, _ = layer.forward_chunk(x, state=prior, **kwargs)
+    assert out.isfinite().all() and final.isfinite().all()
+    # Row one still needs its prior until its own independent packed reset.
+    clean = torch.stack((torch.zeros_like(prior[0]), prior[1]))
+    expected, memory, _ = layer.forward_chunk(x, state=clean, **kwargs)
+    torch.testing.assert_close((out, final), (expected, memory), atol=0, rtol=0)
+    directions = (torch.randn_like(out), torch.randn_like(final))
+    leaves = (x, prior, *layer.parameters())
+    vjp = torch.autograd.grad((out, final), leaves, directions)
+    reference = torch.autograd.grad((expected, memory), leaves, directions)
+    assert all(t.isfinite().all() for t in vjp)
+    assert not vjp[1][0].any() and vjp[1][1].any()
+    torch.testing.assert_close(vjp, reference, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+@pytest.mark.parametrize(
+    "length,value,scale", [(2, 0.1, 1.0), (3, 1.0, 10.0), (5, 4.0, 1.0)]
+)
+def test_packed_reset_does_not_contract_later_queries_with_large_earlier_state(
+    variant, length, value, scale
+):
+    layer = identity_memory(variant)
+    x = torch.full((1, length, 2), value)
+    x[:, 0].zero_()
+    x.requires_grad_()
+    prior = torch.full((1, 1, 2, 2), 1e38, requires_grad=True)
+    reset = torch.zeros(1, length, dtype=torch.bool)
+    reset[:, 1] = True
+    out, final, _ = layer.forward_chunk(x, state=prior, reset_mask=reset)
+    expected, memory, _ = layer.forward_chunk(x[:, 1:])
+    assert not out[:, 0].any()
+    torch.testing.assert_close(
+        (out[:, 1:], final), (expected, memory), atol=1e-5, rtol=1e-5
+    )
+    vjp = torch.autograd.grad(
+        scale * (out[:, 1:, 0].sum() + final.sum()), (x, prior, *layer.parameters())
+    )
+    expected_vjp = torch.autograd.grad(
+        scale * (expected[..., 0].sum() + memory.sum()), (x, *layer.parameters())
+    )
+    assert all(t.isfinite().all() for t in vjp)
+    assert not vjp[1].any() and not vjp[0][:, 0].any()
+    torch.testing.assert_close((vjp[0], *vjp[2:]), expected_vjp, atol=1e-4, rtol=1e-5)

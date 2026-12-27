@@ -258,18 +258,35 @@ class ProjectionTemplateValidator:
 
     @staticmethod
     def validate_descendant_template(config: object) -> None:
-        # A generator or router may fill in its own feature widths when it
-        # binds the template. Check the fields that exist before that binding.
-        from emperor.layers import LayerStack, LayerStackConfig
+        from emperor.layers import Layer, LayerStack, LayerStackConfig
         from emperor.linears import LinearAbstract, LinearLayerConfig
 
         if isinstance(config, LayerStackConfig):
-            validator = cast(type[LayerStack], config.registry_owner()).VALIDATOR
-            validator.validate_field_types(config)
-            if config.num_layers is not None:
-                validator.validate_dimensions(num_layers=config.num_layers)
-            if config.hidden_dim is not None:
-                validator.validate_dimensions(hidden_dim=config.hidden_dim)
+            # Generator, router and expert owners supply their own outer widths.
+            # Resolve the depth and final-layer overrides at the hidden width
+            # for field checks only. Leave geometry to the binding owner.
+            owner = cast(type[LayerStack], config.registry_owner())
+            stack = replace(
+                config, input_dim=config.hidden_dim, output_dim=config.hidden_dim
+            )
+            validator = owner.VALIDATOR
+            validator.validate_required_fields(stack)
+            validator.validate_field_types(stack)
+            validator.validate_dimensions(
+                num_layers=stack.num_layers, hidden_dim=stack.hidden_dim
+            )
+            for layer in owner.resolved_layer_configs(stack):
+                cast(
+                    type[Layer], layer.registry_owner()
+                ).VALIDATOR.validate_template_fields(layer)
+                leaf = layer.layer_model_config
+                if isinstance(leaf, LinearLayerConfig):
+                    linear = replace(
+                        leaf, input_dim=layer.input_dim, output_dim=layer.output_dim
+                    )
+                    cast(
+                        type[LinearAbstract], leaf.registry_owner()
+                    ).VALIDATOR.validate_required_fields(linear)
         elif isinstance(config, LinearLayerConfig):
             cast(
                 type[LinearAbstract], config.registry_owner()

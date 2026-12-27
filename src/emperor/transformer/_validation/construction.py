@@ -1,23 +1,24 @@
 from typing import TYPE_CHECKING, cast
 
 from emperor.attention import (
-    IndependentAttentionConfig,
-    MixerAttentionConfig,
+    LinearAttentionConfig,
+    MultiHeadAttentionConfig,
     SelfAttentionConfig,
-    SoftMixtureAttentionConfig,
+    SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
 )
 from emperor.config import ConfigBase
-from emperor.transformer._config import TransformerEncoderLayerConfig
+from emperor.transformer._config import (
+    DecoderCrossAttentionConfig,
+    DecoderSelfAttentionConfig,
+    TransformerEncoderLayerConfig,
+)
 from emperor.transformer._feed_forward.validation import FeedForwardValidator
 from emperor.transformer._validation.inputs import TransformerInputValidator
 from emperor.transformer._validation.topology import TransformerTopologyValidator
 
 if TYPE_CHECKING:
-    from emperor.transformer._config import (
-        DecoderSelfAttentionConfig,
-        TransformerDecoderLayerConfig,
-    )
+    from emperor.transformer._config import TransformerDecoderLayerConfig
 
 
 class TransformerValidator(TransformerTopologyValidator, TransformerInputValidator):
@@ -70,21 +71,12 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
 
     @classmethod
     def _validate_self_attention(cls, config: object, name: str) -> None:
-        if not isinstance(
-            config,
-            (
-                SelfAttentionConfig,
-                SparseTopKAttentionConfig,
-                SoftMixtureAttentionConfig,
-                MixerAttentionConfig,
-            ),
-        ):
+        if not isinstance(config, DecoderSelfAttentionConfig):
             raise TypeError(
-                f"{name} must be a SelfAttentionConfig, "
-                "SparseTopKAttentionConfig, SoftMixtureAttentionConfig, or MixerAttentionConfig, got "
+                f"{name} must be a supported self-attention or token mixer configuration, got "
                 f"{type(config).__name__}."
             )
-        if not isinstance(config, MixerAttentionConfig):
+        if isinstance(config, MultiHeadAttentionConfig):
             cls.validate_attention_geometry(config)
 
     @classmethod
@@ -98,18 +90,52 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             raise ValueError(
                 "Decoder cross-attention requires shared key/value projections."
             )
-        if not isinstance(
-            attention_config,
-            (IndependentAttentionConfig, SparseTopKAttentionConfig),
-        ):
+        if not isinstance(attention_config, DecoderCrossAttentionConfig):
             raise TypeError(
-                "cross_attention_config must be an IndependentAttentionConfig, "
-                "SparseTopKAttentionConfig, or None; MixerAttentionConfig "
-                "is self-processing only. Got "
+                "cross_attention_config must support distinct query and source tensors. "
+                "MixerAttentionConfig is self-processing only. Got "
                 f"{type(attention_config).__name__}."
             )
-
+        if isinstance(attention_config, SelfAttentionConfig) and (
+            attention_config.projection_strategy
+            is SelfAttentionProjectionStrategy.FUSED
+            or attention_config.rotary_base is not None
+            or attention_config.window_radius is not None
+            or attention_config.source_memory_flag
+        ):
+            raise ValueError(
+                "Decoder cross-attention requires independent query and context projections "
+                "without rotary positions, local windows or self memory."
+            )
+        if (
+            isinstance(attention_config, LinearAttentionConfig)
+            and attention_config.causal_attention_mask_flag
+        ):
+            raise ValueError(
+                "Kernel cross-attention requires a fixed noncausal source."
+            )
         cls.validate_attention_geometry(attention_config)
+
+    @staticmethod
+    def validate_window_consumers(
+        cfg: "TransformerDecoderLayerConfig | TransformerEncoderLayerConfig",
+        *,
+        grouped: bool,
+        uses_soft_moe: bool,
+    ) -> None:
+        attention = (
+            cfg.attention_config
+            if isinstance(cfg, TransformerEncoderLayerConfig)
+            else cfg.self_attention_config
+        )
+        if (
+            isinstance(attention, SelfAttentionConfig)
+            and attention.window_radius is not None
+            and (grouped or uses_soft_moe)
+        ):
+            raise ValueError(
+                "A local attention window cannot be combined with grouped consumers or a token-sharing Soft MoE feed-forward layer."
+            )
 
     @staticmethod
     def _validate_layer_norm_position(layer_norm_position: object) -> None:

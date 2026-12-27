@@ -420,8 +420,15 @@ def test_reduced_precision_high_scores_and_empty_rows_keep_finite_gradients(
         attention.DifferentialAttentionConfig,
     ],
 )
-@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
-def test_maximum_finite_padding_cannot_overflow_live_reads(family, dtype):
+@pytest.mark.parametrize(
+    ("dtype", "masked_value"),
+    [
+        (torch.float16, torch.finfo(torch.float16).max),
+        (torch.float32, torch.finfo(torch.float32).max),
+        (torch.float32, 1e38),
+    ],
+)
+def test_maximum_finite_padding_cannot_overflow_live_reads(family, dtype, masked_value):
     from emperor.linears import LinearLayerConfig
 
     cfg = build_attention_config(
@@ -450,7 +457,7 @@ def test_maximum_finite_padding_cannot_overflow_live_reads(family, dtype):
     x = torch.randn(2, 5, 4, dtype=dtype)
     padding = torch.tensor([[False, True, False, False, False]] * 2)
     expected = model(x, x, x, k_padding_mask=padding)[0]
-    changed = x.masked_fill(padding[..., None], torch.finfo(dtype).max).requires_grad_()
+    changed = x.masked_fill(padding[..., None], masked_value).requires_grad_()
     out = model(changed, changed, changed, k_padding_mask=padding)[0]
     torch.testing.assert_close(out[~padding], expected[~padding], rtol=0, atol=0)
     gradients = torch.autograd.grad(out[~padding].sum(), (changed, *model.parameters()))
@@ -502,3 +509,136 @@ def test_uniform_large_negative_bias_is_null_in_outputs_and_gradients():
         atol=0,
         rtol=0,
     )
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        attention.SelfAttentionConfig,
+        attention.DifferentialAttentionConfig,
+        attention.IndependentAttentionConfig,
+        attention.SynthesizerAttentionConfig,
+    ],
+)
+@pytest.mark.parametrize("per_head", [False, True])
+def test_globally_excluded_pair_columns_are_not_read_as_live_sources(family, per_head):
+    torch.manual_seed(329)
+    config = build_attention_config(
+        family,
+        embedding_dim=4,
+        num_heads=2,
+        batch_size=2,
+        target_sequence_length=3,
+        source_sequence_length=5,
+        batch_first_flag=True,
+        self_attention_projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+    )
+    layer = config.build()
+    q = torch.randn(2, 3, 4)
+    source = torch.randn(2, 5, 4)
+    mask = torch.zeros(3, 5, dtype=torch.bool)
+    mask[:, 1] = True
+    if per_head:
+        mask = mask.repeat(4, 1, 1)
+        mask[2:, :, 3] = True
+        mask[3, 0, 3] = False  # This token remains live for one query in one head.
+    reference = layer(q, source, source, attention_mask=mask)[0]
+    source[:, 1] = torch.tensor([torch.nan, torch.inf, -torch.inf, 0])
+    source.requires_grad_()
+    out = layer(q, source, source, attention_mask=mask)[0]
+    torch.testing.assert_close(out, reference, atol=0, rtol=0)
+    grads = torch.autograd.grad(
+        (out * torch.randn_like(out)).sum(), (source, *layer.parameters())
+    )
+    assert all(g.isfinite().all() for g in grads)
+    assert not grads[0][:, 1].count_nonzero()
+    if per_head:
+        assert grads[0][1, 3].count_nonzero()
+
+
+@pytest.mark.parametrize("mode", ["ordinary", "cosine", "grouped", "table"])
+@pytest.mark.parametrize("pairwise", [True, False])
+def test_large_representable_row_bias_preserves_relative_scores_and_finite_bias_gradients(
+    mode, pairwise
+):
+    torch.manual_seed(452)
+    cfg = configured()
+    if mode == "cosine":
+        cfg.score_mode = attention.AttentionScoreOptions.COSINE
+    if mode == "grouped":
+        cfg.num_key_value_heads = 1
+    if mode == "table":
+        cfg = build_attention_config(
+            attention.SynthesizerAttentionConfig,
+            embedding_dim=4,
+            num_heads=2,
+            batch_size=2,
+            target_sequence_length=7,
+            source_sequence_length=7,
+            batch_first_flag=True,
+        )
+        cfg.return_attention_weights_flag = True
+    layer = cfg.build()
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    shape = (5, 5) if pairwise else (2, 5)
+    hard = torch.zeros(shape, dtype=torch.bool)
+    hard[..., 0] = True
+    shifted = torch.full(shape, -1e20).masked_fill(hard, -torch.inf).requires_grad_()
+    centered = torch.zeros(shape).masked_fill(hard, -torch.inf).requires_grad_()
+    key = "attention_mask" if pairwise else "k_padding_mask"
+    result = layer(x, x, x, **{key: shifted})[:2]
+    reference = layer(x, x, x, **{key: centered})[:2]
+    torch.testing.assert_close(result, reference, atol=0, rtol=0)
+    vjp = tuple(torch.randn_like(item) for item in result)
+    torch.testing.assert_close(
+        torch.autograd.grad(result, (x, shifted), vjp),
+        torch.autograd.grad(reference, (x, centered), vjp),
+        atol=0,
+        rtol=0,
+    )
+
+
+@pytest.mark.parametrize("static", ["k", "v", "kv"])
+@pytest.mark.parametrize("pair", [False, True])
+def test_padded_static_heads_and_dynamic_complement_do_not_read_excluded_values(
+    static, pair
+):
+    torch.manual_seed(174)
+    layer = configured(
+        projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE
+    ).build()
+    q = torch.randn(2, 3, 4, requires_grad=True)
+    s = 5
+    context = torch.randn(2, s if static != "kv" else 4, 4)
+    pad = torch.zeros(2, s, dtype=torch.bool)
+    pad[0, -1] = True
+    pad[1, 2:4] = True
+    invalid = pad.repeat_interleave(2, dim=0).unsqueeze(-1)
+    if static != "kv":
+        context[pad] = torch.nan
+    inputs = {
+        "static_" + k: torch.randn(4, s, 2)
+        .masked_fill(invalid, torch.nan)
+        .requires_grad_()
+        for k in static
+    }
+    if pair:
+        inputs["attention_mask"] = invalid.transpose(-1, -2).expand(4, 3, s)
+    else:
+        inputs["k_padding_mask"] = pad
+    context.requires_grad_()
+    out, weights, _ = layer(q, context, context, **inputs)
+    assert out.isfinite().all() and weights.isfinite().all()
+    inputs_to_check = (q, *(inputs["static_" + k] for k in static))
+    if static != "kv":
+        inputs_to_check = (*inputs_to_check, context)
+    gradients = torch.autograd.grad(
+        (out * torch.randn_like(out)).sum(), inputs_to_check
+    )
+    assert all(grad.isfinite().all() for grad in gradients)
+    assert all(
+        not grad[invalid.squeeze(-1)].count_nonzero()
+        for grad in gradients[1 : 1 + len(static)]
+    )
+    if static != "kv":
+        assert not gradients[-1][pad].count_nonzero()

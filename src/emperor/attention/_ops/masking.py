@@ -158,20 +158,22 @@ class Mask:
             return None
         self.VALIDATOR.validate_mask_is_float_or_bool(mask, mask_name)
         if torch.is_floating_point(mask):
-            if torch.finfo(mask.dtype).max > torch.finfo(query.dtype).max and not (
+            if not (
                 self.source_memory_flag
                 or self.cfg.add_key_value_bias_flag
                 or self.cfg.zero_attention_flag
+                or mask.is_meta
             ):
-                # A finite row constant cancels under score normalization. Remove
-                # only out-of-range constants before casting, keeping the gradient.
-                first = mask[..., :1].detach()
-                shift = (
-                    first.isfinite()
-                    & (first.abs() > torch.finfo(query.dtype).max)
-                    & (mask == first).all(-1, keepdim=True)
+                # A row constant is irrelevant to normalized scores, but adding it
+                # first can erase their differences even without dtype overflow.
+                peak = mask.detach().amax(dim=-1, keepdim=True)
+                uniform = (
+                    peak.isfinite()
+                    & (peak != 0)
+                    & ((mask == peak) | mask.isneginf()).all(-1, keepdim=True)
                 )
-                mask = mask - first.masked_fill(~shift, 0)
+                if mask.device.type != "cpu" or uniform.any():
+                    mask = mask - peak.masked_fill(~uniform, 0)
             self.VALIDATOR.validate_bias_conversion(mask, query.dtype)
             return mask.to(dtype=query.dtype, device=query.device)
         boolean_mask = mask.to(device=query.device)

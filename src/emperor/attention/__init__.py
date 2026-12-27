@@ -1,6 +1,7 @@
 from emperor.attention._config import (
     AttentionNormalizerOptions,
     AttentionScoreOptions,
+    AttentionVariants,
     DepthwiseMixerConfig,
     DifferentialAttentionConfig,
     DynamicConvolutionConfig,
@@ -15,6 +16,7 @@ from emperor.attention._config import (
     MambaMixerConfig,
     MixerAttentionConfig,
     MultiHeadAttentionConfig,
+    PerformerAttentionConfig,
     RecurrentMixerConfig,
     RetentionConfig,
     SelfAttentionConfig,
@@ -56,6 +58,8 @@ __all__ = (
     "HyenaMixerConfig",
     "AttentionScoreOptions",
     "LinformerAttentionConfig",
+    "PerformerAttentionConfig",
+    "AttentionVariants",
     "AttentionLayerState",
     "AttentionMonitorCallback",
 )
