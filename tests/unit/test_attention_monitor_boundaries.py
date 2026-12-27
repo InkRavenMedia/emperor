@@ -398,3 +398,25 @@ def test_zero_statistics_without_matching_pre_dropout_map_are_not_inferred(befor
     )
     assert metrics.dropout_zero_fraction is None
     torch.testing.assert_close(metrics.weight_zero_fraction, torch.tensor(1 / 3))
+
+
+@pytest.mark.parametrize("p", [0.0, 0.4])
+def test_half_underflow_during_weight_cast_is_not_reported_as_dropout(p):
+    layer = _projected(
+        projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+        dropout_probability=p,
+        target_dtype=torch.float16,
+    ).eval()
+    with torch.no_grad():
+        for param in layer.projector.parameters():
+            if param.ndim == 2:
+                torch.nn.init.eye_(param)
+            else:
+                param.zero_()
+    q = torch.ones(1, 1, 4, dtype=torch.float16)
+    context = torch.tensor([20.0, -20.0], dtype=q.dtype).view(1, 2, 1).expand(1, 2, 4)
+    with observed(layer) as host:
+        _, w, _ = layer(q, context, context)
+        assert torch.equal(w[..., 1], torch.zeros_like(w[..., 1]))
+        assert host.logged_value("layer/attention/dropout_zero_fraction") == 0.0
+        assert host.logged_value("layer/attention/weight_zero_fraction") == 0.5

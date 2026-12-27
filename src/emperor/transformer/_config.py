@@ -1,18 +1,12 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from emperor.attention import AttentionVariants
 from emperor.config import ConfigBase, optional_field
 from emperor.layers import LayerConfig
 from emperor.transformer.sequence_expansion._config import SequenceExpansionConfig
 
 if TYPE_CHECKING:
-    from emperor.attention import (
-        IndependentAttentionConfig,
-        MixerAttentionConfig,
-        SelfAttentionConfig,
-        SoftMixtureAttentionConfig,
-        SparseTopKAttentionConfig,
-    )
     from emperor.layers import (
         LayerNormPositionOptions,
         LayerStackConfig,
@@ -25,13 +19,9 @@ if TYPE_CHECKING:
         SwiGLUFeedForwardConfig,
     )
 
-    DecoderSelfAttentionConfig = (
-        SelfAttentionConfig
-        | SparseTopKAttentionConfig
-        | SoftMixtureAttentionConfig
-        | MixerAttentionConfig
-    )
-    DecoderCrossAttentionConfig = IndependentAttentionConfig | SparseTopKAttentionConfig
+
+DecoderSelfAttentionConfig = AttentionVariants.SelfProcessing
+DecoderCrossAttentionConfig = AttentionVariants.Cross
 
 
 @dataclass
@@ -48,7 +38,7 @@ class TransformerEncoderLayerConfig(ConfigBase):
     residual_config: "ResidualConfig | None" = optional_field(
         "Optional residual connection config applied to every encoder sub-block join."
     )
-    attention_config: "SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig | MixerAttentionConfig | None" = optional_field(  # noqa: E501
+    attention_config: "DecoderSelfAttentionConfig | None" = optional_field(
         "Supported self-processing configuration for the encoder attention sub-block."
     )
     feed_forward_config: "FeedForwardConfig | SwiGLUFeedForwardConfig | None" = (

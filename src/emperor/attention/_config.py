@@ -181,7 +181,7 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
         "Scaled dot product (default) or normalized cosine with a learned per-head scale."
     )
     cosine_scale: float | None = optional_field(
-        "Initial cosine multiplier in (0, 100]. Defaults to 10 and trains in log space."
+        "Positive normal multiplier for target_dtype, at most 100. Defaults to 10 and trains in log space."
     )
     window_radius: int | None = optional_field(
         "Inclusive token radius for dense local self-attention. Zero attends to the current token."
@@ -420,6 +420,24 @@ class LinearAttentionConfig(MultiHeadAttentionConfig):
         from emperor.attention._variants.linear_attention.layer import LinearAttention
 
         return LinearAttention
+
+
+@dataclass(kw_only=True)
+class PerformerAttentionConfig(LinearAttentionConfig):
+    feature_count: int | None = optional_field(
+        "Number of positive orthogonal random features shared by Q and K. Defaults to 64."
+    )
+    feature_seed: int | None = optional_field(
+        "Seed for the private feature generator. Defaults to 0. Redraws are explicit."
+    )
+    feature_epsilon: float | None = optional_field(
+        "Additive floor on each exponential before feature scaling. Defaults to zero, independent of denominator epsilon."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.performer.layer import PerformerAttention
+
+        return PerformerAttention
 
 
 @dataclass(kw_only=True)
@@ -732,3 +750,35 @@ class HyenaMixerConfig(LearnedTokenMixerConfig):
         from emperor.attention._variants.hyena.layer import HyenaMixer
 
         return HyenaMixer
+
+
+class AttentionVariants:
+    """Concrete config types by role. Each config retains its own lazy owner."""
+
+    _Projected = (
+        SelfAttentionConfig
+        | SparseTopKAttentionConfig
+        | DifferentialAttentionConfig
+        | LinearAttentionConfig
+        | PerformerAttentionConfig
+        | SynthesizerAttentionConfig
+    )
+    _Self = (
+        _Projected
+        | SoftMixtureAttentionConfig
+        | GMLPMixerConfig
+        | DepthwiseMixerConfig
+        | DynamicConvolutionConfig
+    )
+    Bidirectional = (
+        _Self | LinformerAttentionConfig | MixerAttentionConfig | FourierMixerConfig
+    )
+    Causal = (
+        _Self
+        | RetentionConfig
+        | GatedDeltaNetConfig
+        | MambaMixerConfig
+        | HyenaMixerConfig
+    )
+    SelfProcessing = Bidirectional | Causal
+    Cross = _Projected | LinformerAttentionConfig | IndependentAttentionConfig

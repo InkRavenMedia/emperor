@@ -71,6 +71,15 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
         cls.validate_config(model.cfg)
 
     @classmethod
+    def validate_template_fields(cls, cfg: LayerConfig) -> None:
+        """Check resolved layer settings before a parent binds its feature widths."""
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
+        cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)
+        cls._validate_dropout_probability(cfg.dropout_probability)
+        cls._validate_model_config(cfg.layer_model_config)
+
+    @classmethod
     def validate_config(cls, cfg: LayerConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)

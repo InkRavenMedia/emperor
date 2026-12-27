@@ -1,6 +1,7 @@
 import math
 from typing import TYPE_CHECKING, cast
 
+import torch
 from torch import Tensor
 
 from emperor.attention._config import (
@@ -80,10 +81,13 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         if scale is not None and (
             mode is not AttentionScoreOptions.COSINE
             or type(scale) not in (int, float)
-            or not 0 < scale <= 100
+            or not torch.finfo(cast(torch.dtype, config.target_dtype)).tiny
+            <= scale
+            <= 100
         ):
             raise ValueError(
-                "cosine_scale requires COSINE and an initial value in (0, 100]."
+                "cosine_scale requires COSINE and a normal positive initial value "
+                "representable in target_dtype and no greater than 100."
             )
 
     @classmethod

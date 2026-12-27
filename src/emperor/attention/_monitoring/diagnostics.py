@@ -257,7 +257,8 @@ class AttentionDiagnostics:
             normalized = exact
         if normalized is None or normalized.shape != exact.shape:
             return weight_zeros, None
-        eligible = normalized.detach() > 0
+        # A probability that rounds to zero in the returned dtype is not observed dropout.
+        eligible = normalized.detach().to(exact.dtype) > 0
         count = eligible.sum()
         if not count:
             return weight_zeros, None

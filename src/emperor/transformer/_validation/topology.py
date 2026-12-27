@@ -70,7 +70,9 @@ class TransformerTopologyValidator(ValidatorBase):
                 attention.embedding_dim is not None and attention.num_heads is not None
             )
             validator.validate_rotary_config(
-                attention, attention.embedding_dim // attention.num_heads
+                attention,
+                (attention.query_key_projection_dim or attention.embedding_dim)
+                // attention.num_heads,
             )
 
     @staticmethod

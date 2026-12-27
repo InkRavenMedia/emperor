@@ -652,3 +652,55 @@ def test_descendant_preflight_checks_active_generator_expert_and_router_template
     with pytest.raises((ValueError, TypeError), match="bias_flag|num_layers|top_k"):
         cfg.build()
     assert torch.equal(state, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("role", ["expert", "router", "generator"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("layer_model_config", None),
+        ("bias_flag", None),
+        ("last_layer_bias_option", "invalid"),
+        ("activation", None),
+        ("activation", "invalid"),
+        ("dropout_probability", 1.3),
+        ("layer_norm_position", None),
+        ("layer_norm_position", "invalid"),
+    ],
+)
+def test_projection_descendants_use_effective_output_overrides_before_rng(
+    role, field, value
+):
+    cfg = plain_config(SelfAttentionConfig, add_key_value_bias_flag=True)
+    child, leaf = _penalized_expert()
+    if role == "expert":
+        stack = leaf.expert_model_config
+    elif role == "router":
+        stack = leaf.sampler_config.router_config.model_config
+    else:
+        child = default_adaptive_projection(hidden_dim=6, num_layers=1)
+        stack = child.adaptive_augmentation_config.bias_config.model_config
+    if field == "last_layer_bias_option":
+        stack.last_layer_bias_option = value
+    elif field == "bias_flag":
+        stack.layer_config.layer_model_config.bias_flag = value
+    else:
+        setattr(stack.layer_config, field, value)
+    cfg.key_model_config = child
+    if role != "router" and field in (
+        "activation",
+        "dropout_probability",
+        "layer_norm_position",
+    ):
+        # A single final layer explicitly suppresses these postprocessing fields.
+        before = deepcopy(child)
+        layer = cfg.build()
+        x = torch.randn(2, 5, 4)
+        assert layer(x, x, x)[0].isfinite().all()
+        assert child == before
+        # The same fields affect the hidden layer of a deeper stack.
+        stack.num_layers = 2
+    state = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=field + "|last layer bias"):
+        cfg.build()
+    assert torch.equal(state, torch.random.get_rng_state())

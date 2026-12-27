@@ -39,4 +39,7 @@ class TransformerConstructionMixin:
             (None if uses_soft_moe else template, cfg.residual_config), root=owner
         )
         consumers.validate_token_scope(owner)
+        cls.VALIDATOR.validate_window_consumers(
+            cfg, grouped=consumers.enabled, uses_soft_moe=uses_soft_moe
+        )
         return consumers
