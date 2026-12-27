@@ -1,7 +1,12 @@
-from enum import Enum
+from enum import Enum, nonmember
+from typing import cast
+
+from emperor.config._validation import OptionValidator
 
 
 class BaseOptions(Enum):
+    VALIDATOR = nonmember(OptionValidator)
+
     @classmethod
     def cli_name(cls, name: str) -> str:
         return name.lower().replace("_", "-")
@@ -19,11 +24,10 @@ class BaseOptions(Enum):
     @classmethod
     def get_member(cls, name: str | None):
         member_name = cls._member_name(name)
-        if member_name is None:
-            if name is None:
-                return None
-            raise ValueError(f"Option '{name}' does not exist in {cls.__name__}.")
-        return cls[member_name]
+        if name is None and member_name is None:
+            return None
+        cls.VALIDATOR.validate_member_name(name, member_name, cls.__name__)
+        return cls[cast(str, member_name)]
 
     @classmethod
     def cli_names(cls) -> list[str]:
