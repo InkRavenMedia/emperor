@@ -46,10 +46,14 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
         width = cast(int, cfg.embedding_dim)
         cls._validate_layer_config(cfg, width)
         if isinstance(cfg, TransformerEncoderLayerConfig):
-            cls._validate_self_attention(cfg.attention_config, "attention_config")
+            cls._validate_self_attention(
+                cfg.attention_config, "attention_config", width
+            )
             return
 
-        cls._validate_self_attention(cfg.self_attention_config, "self_attention_config")
+        cls._validate_self_attention(
+            cfg.self_attention_config, "self_attention_config", width
+        )
         cross = cfg.cross_attention_config
         cls._validate_decoder_cross_attention_config(cross)
         if cross is not None:
@@ -57,6 +61,11 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             cls._validate_decoder_layouts(
                 attention.batch_first_flag, cross.batch_first_flag
             )
+            if cross.embedding_dim != width:
+                raise ValueError(
+                    "cross_attention_config.embedding_dim must match the Transformer embedding_dim."
+                )
+            cls.validate_cross_template(cross)
 
     @classmethod
     def _validate_layer_config(
@@ -70,11 +79,15 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
         cls._validate_layer_norm_position(cfg.layer_norm_position)
 
     @classmethod
-    def _validate_self_attention(cls, config: object, name: str) -> None:
+    def _validate_self_attention(cls, config: object, name: str, width: int) -> None:
         if not isinstance(config, DecoderSelfAttentionConfig):
             raise TypeError(
                 f"{name} must be a supported self-attention or token mixer configuration, got "
                 f"{type(config).__name__}."
+            )
+        if config.embedding_dim != width:
+            raise ValueError(
+                f"{name}.embedding_dim must match the Transformer embedding_dim."
             )
         if isinstance(config, MultiHeadAttentionConfig):
             cls.validate_attention_geometry(config)

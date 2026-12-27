@@ -220,3 +220,74 @@ def test_public_attention_families_are_discoverable_per_transformer_role():
         attention.DepthwiseMixerConfig,
         attention.DynamicConvolutionConfig,
     }
+
+
+@pytest.mark.parametrize("role", ["encoder", "self", "cross"])
+@pytest.mark.parametrize(
+    "family",
+    ["DifferentialAttentionConfig", "LinearAttentionConfig", "SelfAttentionConfig"],
+)
+def test_parent_and_child_feature_widths_agree_before_layer_construction(role, family):
+    cfg = _attention(family)
+    cfg.embedding_dim = 8
+    if role == "encoder":
+        owner = replace(
+            encoder_config(grouped_feed_forward=False), attention_config=cfg
+        )
+    elif role == "self":
+        owner = replace(decoder_config(), self_attention_config=cfg)
+    else:
+        owner = decoder_config(cross_attention_config=cfg)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="embedding_dim"):
+        owner.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    ("family", "attribute", "value"),
+    [
+        ("PerformerAttentionConfig", "feature_count", 0),
+        ("SelfAttentionConfig", "num_key_value_heads", 3),
+        ("LinearAttentionConfig", "epsilon", -1.0),
+        ("DifferentialAttentionConfig", "rms_epsilon", -1.0),
+        ("LinformerAttentionConfig", "rank", 0),
+        ("SynthesizerAttentionConfig", "query_offset", -1),
+    ],
+)
+def test_bad_cross_settings_reject_before_initializing_self_sibling(
+    family, attribute, value
+):
+    cross = replace(_attention(family, length=5), **{attribute: value})
+    cfg = decoder_config(cross_attention_config=cross)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=attribute):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "family",
+    ["LinearAttentionConfig", "PerformerAttentionConfig", "LinformerAttentionConfig"],
+)
+def test_bad_cross_pair_mask_rejects_before_running_decoder_dropout(family):
+    cfg = decoder_config(cross_attention_config=_attention(family, length=5))
+    cfg.dropout_probability = 0.25
+    layer = cfg.build().train()
+    target = torch.randn(2, 4, 4)
+    source = torch.randn(2, 5, 4)
+    calls = []
+
+    def record(module, args):
+        calls.append(module)
+
+    before = torch.random.get_rng_state()
+    with layer.self_attention_model.register_forward_pre_hook(record):
+        with pytest.raises(ValueError, match="pair|attention_mask"):
+            layer(
+                target,
+                source,
+                encoder_attention_mask=torch.zeros(4, 5, dtype=torch.bool),
+            )
+    assert not calls
+    assert torch.equal(before, torch.random.get_rng_state())

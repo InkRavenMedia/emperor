@@ -4,8 +4,7 @@ from dataclasses import replace
 from types import ModuleType
 from typing import Any, Literal
 
-from models import _attention_source_memory as _source_memory
-from models import _bert_embedding, _sequence_expansion
+from models import _attention_options, _bert_embedding, _sequence_expansion
 from models._residual_stack import residual_source_from_overrides
 from models.bert.linear import _config_defaults as config_defaults
 from models.bert.linear._residual import (
@@ -359,9 +358,7 @@ def _modern_attention_options(
                 "attn_bias_flag": "bias_flag",
                 "attn_add_key_value_bias_flag": "add_key_value_bias_flag",
                 "attn_source_memory_flag": "source_memory_flag",
-                **{
-                    f"attn_{name}": name for name in _source_memory.SOURCE_MEMORY_FIELDS
-                },
+                **_attention_options.FLAT_FIELDS,
             },
         ),
     )
@@ -755,7 +752,7 @@ def _modern_supported_flat_keys() -> set[str]:
         "attn_bias_flag",
         "attn_add_key_value_bias_flag",
         "attn_source_memory_flag",
-        *(f"attn_{name}" for name in _source_memory.SOURCE_MEMORY_FIELDS),
+        *_attention_options.FLAT_FIELDS,
         "ff_num_layers",
         "soft_moe_config",
         "ff_bias_flag",

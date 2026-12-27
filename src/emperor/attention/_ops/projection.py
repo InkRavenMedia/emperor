@@ -11,7 +11,7 @@ from emperor.attention._runtime import (
     MultiHeadAttentionInputs,
 )
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.layers import Layer, LayerState
+from emperor.layers import Layer, LayerState, RecurrentCompositionConfig
 from emperor.linears import LinearAbstract
 from emperor.nn import Module, TokenAxisModel
 
@@ -82,6 +82,10 @@ class ProjectionPlan:
 
         if isinstance(template, MixtureOfExpertsModelConfig):
             return TokenAxisModel(input_dim, output_dim).prepare(template).build()
+        if isinstance(template, RecurrentCompositionConfig):
+            # Match validation. A fresh variant used as a partial override
+            # would also replace the caller's rates and initialization.
+            return replace(template, input_dim=input_dim, output_dim=output_dim).build()
         overrides = type(template)(input_dim=input_dim, output_dim=output_dim)
         return template.build(overrides)
 

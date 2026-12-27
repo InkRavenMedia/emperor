@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Final, Protocol, cast
 
-from emperor.attention import SelfAttentionConfig
+from emperor.attention import AttentionVariants
 from emperor.config import ConfigBase
 from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
@@ -173,10 +173,9 @@ class DenseTextCore(ABC):
         )
         return stage_config
 
-    def _build_attention_config(self) -> SelfAttentionConfig:
+    def _build_attention_config(self) -> AttentionVariants.SelfProcessing:
         stage_options = self._stage_options
         attention_options = self.attention_options
-        source_memory_flag = attention_options.source_memory_flag
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options
         )
@@ -190,15 +189,13 @@ class DenseTextCore(ABC):
             self.attention_projection_recurrent_controller_options,
             self.attention_projection_dynamic_memory_options,
         )
-        return _transformer_stack.separate_self_attention(
+        return _transformer_stack.self_attention_config(
+            attention_options,
             batch_size=self.batch_size,
-            num_heads=attention_options.num_heads,
             hidden_dim=self.hidden_dim,
             sequence_length=self.sequence_length,
             dropout_probability=stage_options.dropout_probability,
             causal_attention_mask_flag=self._causal_attention(stage_options),
-            add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            source_memory_flag=source_memory_flag,
             source_memory_config=source_memory_config,
             projection_model_config=projection_model_config,
         )

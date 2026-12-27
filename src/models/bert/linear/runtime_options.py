@@ -25,8 +25,7 @@ from emperor.memory import (
     DynamicMemoryConfig,
     MemoryPositionOptions,
 )
-from models import _attention_settings, _sequence_expansion
-from models import _attention_source_memory as _source_memory
+from models import _attention_options, _attention_settings, _sequence_expansion
 from models._recurrent_compression import SequenceResidualOptions
 from models._stack_options import resolve_controller_options
 from models.bert.linear._residual import ResidualStackOptions
@@ -267,7 +266,7 @@ class TransformerPositionalEmbeddingOptions:
 
 
 @dataclass(frozen=True)
-class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
+class TransformerAttentionOptions(_attention_options.AttentionPathOptions):
     num_heads: int
     num_layers: int
     bias_flag: bool

@@ -4,7 +4,7 @@ from emperor.attention._config import SynthesizerAttentionConfig, SynthesizerMod
 from emperor.attention._validation import MultiHeadAttentionValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
@@ -20,7 +20,7 @@ class SynthesizerValidator(MultiHeadAttentionValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cfg = cast(SynthesizerAttentionConfig, model.cfg)
         if cfg.mode is not None and not isinstance(

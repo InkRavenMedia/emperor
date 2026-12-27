@@ -10,7 +10,7 @@ from emperor.attention._shape_validation import AttentionValidatorBase
 if TYPE_CHECKING:
     from torch import Tensor
 
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import (
         MultiHeadAttentionInputs,
@@ -48,7 +48,13 @@ class MultiHeadAttentionValidator(
             )
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate_config(cls, cfg: "MultiHeadAttentionConfig") -> None:
+        from emperor.attention._base import AttentionSettings
+
+        cls.validate(AttentionSettings(cfg))
+
+    @classmethod
+    def validate(cls, model: "AttentionSettings") -> None:
         cls.validate_required_fields(model.cfg)
         cls.validate_field_types(model.cfg)
         cls.validate_batch_first_flag(model.batch_first_flag)
@@ -86,7 +92,7 @@ class MultiHeadAttentionValidator(
 
     @staticmethod
     def validate_integer_dimension_types(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         for name in (
             "batch_size",
@@ -103,7 +109,7 @@ class MultiHeadAttentionValidator(
 
     @staticmethod
     def validate_projection_dimensions(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         for name, value in (
             ("query_key_projection_dim", model.query_key_projection_dim),
@@ -161,7 +167,7 @@ class MultiHeadAttentionValidator(
             )
 
     @classmethod
-    def validate_source_memory(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate_source_memory(cls, model: "AttentionSettings") -> None:
         enabled = model.cfg.source_memory_flag
         config = model.cfg.source_memory_config
         cls.validate_optional_flag("source_memory_flag", enabled)
@@ -178,7 +184,7 @@ class MultiHeadAttentionValidator(
 
     @staticmethod
     def validate_relative_configuration(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         relative_config = model.cfg.relative_positional_embedding_config
         if relative_config is None:
@@ -378,7 +384,7 @@ class SummaryAttentionValidator(MultiHeadAttentionValidator):
     SUPPORTS_SLOT_DROPOUT = False
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         if not cls.SUPPORTS_SLOT_DROPOUT and model.dropout_probability != 0:
             raise ValueError(

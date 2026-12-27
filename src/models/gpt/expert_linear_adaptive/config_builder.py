@@ -7,10 +7,9 @@ import torch
 
 import models.gpt.expert_linear_adaptive.config as config
 from emperor.attention import (
+    AttentionVariants,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
-    SoftMixtureAttentionConfig,
-    SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -44,14 +43,16 @@ from emperor.transformer import (
     TransformerEncoderBlockLayerConfig,
     TransformerEncoderLayerConfig,
 )
-from models import _attention_settings
+from models import _attention_settings, _transformer_stack
 from models import _attention_source_memory as _source_memory
 from models._attention_experts import (
     adaptive_expert_controller,
+    attention_expert_option,
     attention_expert_stack,
     build_expert_attention_config,
     feed_forward_expert_stack,
 )
+from models._attention_selection import select_attention
 from models.gpt._expert_capacity import apply_feed_forward_capacity
 from models.gpt._hierarchical_config import (
     build_hierarchical_config,
@@ -315,20 +316,37 @@ class GptExpertLinearAdaptiveConfigBuilder(
 
     def _build_attention_config(
         self,
-    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig:
+    ) -> AttentionVariants.SelfProcessing:
         decoder_options = self.decoder_options
         attention_options = self.attention_options
         source_memory_flag = attention_options.source_memory_flag
+        selected = attention_expert_option(
+            attention_options, self.expert_attention_use_kv_expert_models_flag
+        )
+        if selected is None:
+            projection = self._build_attention_projection_stack_config()
+            return _transformer_stack.self_attention_config(
+                attention_options,
+                batch_size=self.batch_size,
+                hidden_dim=self.hidden_dim,
+                sequence_length=self.sequence_length,
+                dropout_probability=decoder_options.dropout_probability,
+                causal_attention_mask_flag=True,
+                projection_model_config=projection,
+                source_memory_config=_source_memory.build_source_memory_config(
+                    attention_options, projection
+                ),
+            )
         attention_experts_config = self._control_config_factory(
             self._attention_experts_stack_options(), self.grouping_config
         ).build_attention_experts(
-            attention_options.attention_option,
+            selected,
             attention_options.attention_soft_moe_config,
         )
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options, attention_experts_config
         )
-        return build_expert_attention_config(
+        default = build_expert_attention_config(
             batch_size=self.batch_size,
             num_heads=attention_options.num_heads,
             hidden_dim=self.hidden_dim,
@@ -342,6 +360,7 @@ class GptExpertLinearAdaptiveConfigBuilder(
             source_memory_flag=source_memory_flag,
             source_memory_config=source_memory_config,
         )
+        return select_attention(default, attention_options)
 
     def _feed_forward_experts_stack_options(self) -> ExpertsStackOptions:
         feed_forward_stack_options = self._effective_feed_forward_stack_options()
