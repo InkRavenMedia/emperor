@@ -98,8 +98,6 @@ class CheckpointPlanner:
         prefix: str,
         neurons: Mapping[str, nn.Module],
     ) -> None:
-        # Inspect registrations directly. Calling state_dict() would invoke
-        # save hooks, including those of an unfinished per-visit optimizer.
         loader = "_load_from_state_dict"
         default_loader = getattr(nn.Module, loader)
         grid = self.__owner.cluster
@@ -107,8 +105,6 @@ class CheckpointPlanner:
         while pending:
             module, path = pending.pop()
             registered = cast("_LoadRegistrations", vars(module))
-            # A key-only migration leaves values at registered paths intact.
-            # Any additional pre-hook may reshape its own state or a descendant's.
             hooks = registered["_load_state_dict_pre_hooks"]
             if len(hooks) > (1 if module is self.__owner else 0):
                 migration_id = getattr(module, "checkpoint_key_migration_id", None)
@@ -142,14 +138,12 @@ class CheckpointPlanner:
                 continue
             incoming = state[key]
             if not isinstance(incoming, Tensor):
-                # PyTorch accepts tensor-like objects using __torch_function__.
                 if hasattr(incoming, "__torch_function__"):
                     continue
                 raise RuntimeError(
                     f'While copying the parameter named "{key}", expected torch.Tensor '
                     f"or Tensor-like object from checkpoint but received {type(incoming)}"
                 )
-            # PyTorch accepts legacy one-element vectors for scalars.
             if expected.ndim == 0 and incoming.shape == (1,):
                 continue
             if incoming.shape != expected.shape:

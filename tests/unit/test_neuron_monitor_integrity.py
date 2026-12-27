@@ -166,7 +166,6 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         hook = site.nucleus.register_forward_pre_hook(count_visits)
         self.addCleanup(hook.remove)
         inputs = torch.tensor([1.0, 0.0625, -1.0])[:, None].expand(-1, 4)
-        # Halt at entry, halt on the second visit, use every available visit.
         single_outputs = []
         for row, depth in zip(inputs, (1, 2, 4), strict=True):
             visits.clear()

@@ -480,7 +480,6 @@ def test_inspection_reports_the_built_update_policy_after_template_reuse():
 def test_legacy_cluster_recovers_only_a_matching_learning_policy():
     cfg = _local_tensor_config()
     cluster = cfg.build().eval()
-    # Old whole-model saves have the identity buffer but no separate policy.
     vars(cluster).pop("learning_config", None)
     restored = pickle.loads(pickle.dumps(cluster))
     inputs = torch.ones(2, 4)
@@ -955,8 +954,6 @@ def test_readiness_compares_tiny_residuals_after_epsilon_normalization(
     hidden = torch.full((1, tokens, 4), signal, dtype=dtype)
     result = cluster(TransformerEncoderLayerState(hidden))
     (gradient,) = torch.autograd.grad(result.loss, neuron.readiness.bias_params)
-    # Across all tokens, 4 * tokens * signal² / 1e-8 exceeds the threshold
-    # even when one token alone would be classified as ready.
     torch.testing.assert_close(gradient, hidden.new_tensor([0.2]))
 
 
@@ -1033,8 +1030,6 @@ def test_readiness_weighted_mean_and_head_gradient_keep_representable_values(
     objective.backward()
 
     if target:
-        # At margins above 100 both the loss and the magnitude of its
-        # derivative equal exp(-margin) to double precision.
         loss = math.exp(math.log(weight) - bias)
         gradient = -loss
     else:
@@ -1155,8 +1150,6 @@ def test_feedback_means_scale_before_squaring_and_retain_disabled_head_gradients
         cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
         loss = recording.loss()
     residual = hidden.new_tensor(residual).item()
-    # For weight two the unweighted square rounds to zero. Apply the
-    # weight before rounding to the head's precision.
     expected = hidden.new_tensor(float(Fraction(weight) * Fraction(residual) ** 2))
     for metric in ("memory_loss", "reconstruction_loss"):
         torch.testing.assert_close(
@@ -1211,8 +1204,6 @@ def test_reconstruction_preserves_tiny_bias_gradients_after_normalization(
     hidden = torch.zeros(1, tokens, 4, dtype=dtype)
     result = cluster(TransformerEncoderLayerState(hidden))
     assert result.loss.item() == weight * control**2 / 2
-    # Each valid token contributes an exactly representable gradient,
-    # even when the squared residual itself rounds to zero.
     (gradient,) = torch.autograd.grad(result.loss, layer.bias_params)
     torch.testing.assert_close(gradient, bias * (weight / 2), rtol=0, atol=0)
 
@@ -1270,7 +1261,6 @@ def test_invalid_local_exit_never_reads_another_rows_producer():
     cluster.entry_sampler = ScriptedSampler([0], [1.0])
     receiver = next(iter(cluster.cluster.values()))
     candidates = receiver.terminal.neuron_connections.tolist()
-    # A nonfinite gate can leave the exit policy without a ranked candidate.
     receiver.terminal.sampler = ScriptedSampler(
         [candidates.index([0, 1, 1]), candidates.index([1, 1, 1])],
         [0.75, float("nan")],

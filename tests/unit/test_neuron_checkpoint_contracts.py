@@ -211,7 +211,6 @@ class TestNeuronCheckpointTopology(NeuronTestCase):
         self.assertEqual(tuple(target.cluster.items()), original)
         self.assertFalse(target.checkpoint_removed_parameter_ids)
 
-        # PyTorch accepts legacy one-element vectors for scalar state.
         state[key] = torch.tensor([37.0])
         target.load_state_dict(state, strict=True)
         self.assertEqual(float(target.state_dict()[key]), 37.0)

@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class DistributedForward:
-    """Track models that can synchronize across ranks inside their forward."""
-
     owner: nn.Module | None
     __instances: ClassVar[WeakValueDictionary[int, nn.Module]] = WeakValueDictionary()
     __active: ClassVar[ContextVar[DistributedForward | None]] = ContextVar(
@@ -35,8 +33,6 @@ class DistributedForward:
 
     @classmethod
     def __may_have_participants(cls) -> bool:
-        # A standalone block can call the sole live participant. Only that
-        # participant's own active forward rules out a nested one.
         if len(cls.__instances) != 1:
             return bool(cls.__instances)
         scope = cls.__active.get()
@@ -56,7 +52,6 @@ class DistributedForward:
         try:
             yield cls.__may_have_participants()
         finally:
-            # Context copies also see this scope. Expire the shortcut there.
             scope.owner = None
             cls.__active.reset(token)
 
@@ -72,9 +67,6 @@ class DistributedForward:
 
         if not distributed.is_available() or not distributed.is_initialized():
             return
-        # A stopping policy can also reach a participant outside its own
-        # subtree through the bound task readout. Inspect live owners here
-        # so replacement, copying and changes of policy all take effect.
         for child in modules:
             validator = getattr(type(child), "VALIDATOR", None)
             if hasattr(validator, "validate_conditional_forward"):

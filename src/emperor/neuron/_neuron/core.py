@@ -86,7 +86,6 @@ class Neuron(Module):
 
     def __setstate__(self, state: dict[str, object]) -> None:
         cast("_ModuleState", super()).__setstate__(state)
-        # Older whole-model saves predate the private optimizer's save hook.
         if getattr(self, "updates", None) is not None:
             VisitOptimizer.install_hooks(self)
 
@@ -115,8 +114,6 @@ class Neuron(Module):
                 self, config.optimizer_config or VisitOptimizerConfig()
             ).train(self.training)
 
-        # Assigning None to a registered child leaves its name in PyTorch's
-        # registry. Strict loading would then ignore old readiness or Adam keys.
         if self.feedback is not None:
             del self.readiness, self.updates
         self.feedback = feedback
@@ -141,9 +138,6 @@ class Neuron(Module):
     def __head_placement(
         self, previous: torch.nn.Module | None
     ) -> tuple[torch.device, torch.dtype | None]:
-        # Keep a replacement on the existing head's device and precision.
-        # A scalar gain can have a different dtype without promoting the
-        # signal. An outer module cast can also leave self.dtype stale.
         owner = self if previous is None else previous
         for tensors in (owner.parameters(), owner.buffers()):
             first = None

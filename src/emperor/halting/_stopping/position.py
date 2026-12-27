@@ -53,7 +53,6 @@ class TokenConvergenceConfig:
 
     @staticmethod
     def validate_conditional_readout() -> None:
-        # A compressed decoder can skip this policy on a fully padded rank.
         TaskReadout.check_bound_modules()
 
     @staticmethod

@@ -106,7 +106,6 @@ class InspectorSchemaTests(unittest.TestCase):
                     {
                         "encoder_output_normalization",
                         "mlm_normalization",
-                        # The causal decoder only supports sequential cluster visits.
                         "cluster_halting_option",
                         "cluster_halting_model_option",
                         "cluster_terminal_balancing_option",

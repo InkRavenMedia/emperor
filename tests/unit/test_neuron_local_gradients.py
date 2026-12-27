@@ -148,8 +148,6 @@ def test_synthetic_weights_preserve_representable_seeds_and_returns(
     assert objective.item() == 0
     objective.backward()
 
-    # One valid token and an identity Nucleus. Round the exact seed once
-    # before using it as the incoming gradient of the synthetic head.
     seed = float(Fraction(bias[0].item()) * Fraction(injection) / 4)
     expected = edge.new_tensor([seed, -seed, 0.0, 0.0])
     tolerance = 2 * torch.finfo(dtype).eps
@@ -187,7 +185,6 @@ def test_synthetic_weights_preserve_ordinary_rounding_beside_an_overflow(dtype, 
     assert objective.item() == 0
     objective.backward()
     signal = generator.bias.detach()
-    # Dividing first can still overflow on the maximum and erase the minimum.
     assert edge.grad[0, 0, 0] == signal[0]
     ordinary = signal[1:] * width / width
     torch.testing.assert_close(edge.grad[0, 0, 1:], ordinary, rtol=0, atol=0)
@@ -372,8 +369,6 @@ def test_discrete_feedback_promotes_exact_int64_products_only_at_true_division()
         learning.finish().backward()
     finally:
         torch.set_default_dtype(previous)
-    # Compute in Python integers. The first pair fits int64 and distinguishes
-    # multiplication before conversion. The second pair exceeds that range.
     expected = edge.new_tensor([int(x) * 7 / 4 for x in signal.flatten()])
     torch.testing.assert_close(edge.grad[0, 0], expected, rtol=0, atol=0)
 
@@ -448,7 +443,6 @@ def test_visit_memory_preserves_first_duplicate_across_sparse_unsorted_revisits(
     memory = VisitMemory(torch.device("cpu"))
     neuron = nn.Module()
     distant = 2**45
-    # The first occurrence from each visit wins, even for an invalid token.
     rounds = [[distant, 4, distant, 7], [4, 8, 4], [distant, 7, 4, 4, 8]]
     previous = {}
     elements = 0

@@ -42,9 +42,7 @@ class HaltingUsageTracker(Module):
         self._survival_stage: list[HaltingStateBase] = []
 
     def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> Self:
-        # A model-wide cast can round a completed count before the next forward.
         count = self.last_step_count
-        # PyTorch leaves the transform argument untyped in the base method.
         cast(Self, super())._apply(fn, recurse)
         if self.last_step_count.dtype in (torch.float16, torch.bfloat16):
             self.last_step_count = count.to(
@@ -77,7 +75,6 @@ class HaltingUsageTracker(Module):
         count_name = f"{prefix}last_step_count"
         count = state_dict.get(count_name)
         if isinstance(count, Tensor) and count.dtype in (torch.float16, torch.bfloat16):
-            # Older checkpoints saved a rounded scalar but one survival per step.
             survival = state_dict.get(f"{prefix}last_survival")
             restored = count.float()
             if count.ndim == 0 and isinstance(survival, Tensor) and survival.ndim == 1:

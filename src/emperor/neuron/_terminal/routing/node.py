@@ -225,8 +225,6 @@ class RoutingTreeNode(Module):
         ):
             return input_matrix, direction_count
 
-        # Backpropagate in the original direction order. Gathering repeated
-        # inputs directly by branch would change the reduction order.
         expanded = input_matrix.unsqueeze(1).expand(-1, direction_count, -1)
         return expanded.reshape(-1, self.input_dim), 1
 
@@ -267,13 +265,11 @@ class RoutingTreeNode(Module):
         selected_positions: Tensor,
         joint_probabilities: Tensor,
     ) -> Tensor:
-        # Each branch owns disjoint slots in fresh buffers.
         common_dtype = torch.promote_types(
             probability_paths.dtype, joint_probabilities.dtype
         )
         probability_paths = probability_paths.to(dtype=common_dtype)
         values = joint_probabilities.to(dtype=common_dtype)
-        # Only the functional write runs the native autocast dtype check.
         device = probability_paths.device.type
         if (
             common_dtype in (torch.float16, torch.bfloat16)

@@ -125,8 +125,6 @@ def test_extreme_masked_summary_retains_finite_means_and_gradients(width, dtype)
     expected = hidden.new_zeros(3, 4)
     expected[0] = hidden[0, 0].detach()
     torch.testing.assert_close(observed[0], expected, rtol=0, atol=0)
-    # A fallback that scales the incoming gradient before dividing it can
-    # overflow even when it recovers the correct forward result.
     seed = torch.full_like(expected, high * 0.625)
     (gradient,) = torch.autograd.grad(observed[0], hidden, seed)
     counts = (~padding).sum(1, keepdim=True).clamp_min(1)
@@ -242,7 +240,6 @@ class _ShiftRows(nn.Module):
         self.shift = nn.Parameter(torch.tensor(shift, dtype=dtype))
 
     def forward(self, state):
-        # A same-dtype child can update its private input and return an alias.
         hidden = state.hidden.to(self.shift.dtype)
         return replace(state, hidden=hidden.add_(self.shift))
 
@@ -277,8 +274,6 @@ def test_repeated_receivers_keep_private_rows_promotion_and_gradients(width):
     torch.testing.assert_close(state.key_padding_mask, padding)
     torch.testing.assert_close(result.key_padding_mask, padding)
 
-    # The beam discards the higher precision receiver. It still participates
-    # in dtype promotion and must receive zero gradients on that path.
     weights = cluster.entry_sampler.probabilities
     left, right = first.nucleus.model.shift, second.nucleus.model.shift
     expected = ((valid + left) * (weights[0] + weights[1])).double()
@@ -304,7 +299,6 @@ def _route_mixed_escape(cluster):
     sender.terminal.sampler = ScriptedSampler(
         [targets.index([0, 1, 1]), targets.index([2, 1, 1])], [0.75, 0.25]
     )
-    # Both samples reach the same receiver. Only the second wins that route.
     sender.terminal.sampler.probabilities = torch.tensor([[0.75, 0.25], [0.25, 0.75]])
     return receiver
 
@@ -428,8 +422,6 @@ def test_accumulated_encoder_distinguishes_dormant_and_zero_mass_steps(
     )
     cluster = _cluster(width, steps=minimum, halting_config=policy if act else None)
     if not act:
-        # Match the tensor route's live gate replacement. Only ACT declares
-        # a forced final step at cluster configuration time.
         cluster.halting_model = policy.build().eval()
     cluster.entry_sampler = ScriptedSampler([0], [1.0])
     gate = cluster.halting_model.halting_gate_model.layers[0].model
@@ -444,8 +436,6 @@ def test_accumulated_encoder_distinguishes_dormant_and_zero_mass_steps(
     hidden.requires_grad_()
     result = cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
 
-    # Dormant visits pass raw values. The first eligible gate spends 0 or
-    # 1/2. The last visit spends the remainder on that accumulated input.
     expected = hidden.detach().masked_fill(padding[..., None], 0)
     expected[0] = 0
     expected[1] *= 0.75
@@ -501,13 +491,11 @@ def test_encoder_accepts_custom_gate_with_only_cumulative_probabilities(
 
     def cumulative_state(*args, **kwargs):
         state, output = update(*args, **kwargs)
-        # A custom gate can construct its result from the public fields alone.
         return replace(state), output
 
     monkeypatch.setattr(gate, "update_halting_state", cumulative_state)
     hidden = torch.randn(3, 2, 4, requires_grad=True)
     result = cluster(TransformerEncoderLayerState(hidden))
-    # ACT spends 1/2 twice. Stick breaking spends 1/2, 1/4 and the remainder.
     torch.testing.assert_close(result.hidden, hidden + (3.0 if act else 3.5))
     result.hidden.sum().backward()
     torch.testing.assert_close(hidden.grad, torch.ones_like(hidden))
@@ -533,8 +521,6 @@ def test_small_halting_mass_still_weights_a_large_intermediate_response(act):
             parameter.zero_()
         gate.weight_params[0, -1] = -2e-8
 
-    # Responses 0, 1e9, 0 isolate the second step. Its mass is too small
-    # to change the cumulative FP32 probability of 1/2 from the first step.
     result = cluster(TransformerEncoderLayerState(torch.full((1, 2, 4), 1e9)))
     probability = torch.tensor(-20.0).sigmoid().item()
     expected = 1e9 * probability * (1 if act else 0.5)
@@ -650,8 +636,6 @@ def test_accumulated_encoder_ponder_preserves_token_gradients(
         gate[0, 1] = -3.0 if soft else -1.0
     values = [5.0] * 4 if soft else [3.75, 0.0, 0.0, 0.0]
     if shift:
-        # A near-certain continuation can carry a large token value
-        # even when every gate and token gradient fits its own dtype.
         values = [4.0 * shift] * 4
     reference = torch.tensor([[values]], dtype=torch.float64, requires_grad=True)
     unit = cluster(TransformerEncoderLayerState(reference))
@@ -784,8 +768,6 @@ def test_small_halt_probabilities_conserve_encoder_mass(soft, dtype, steps, gap)
 
     result = cluster(TransformerEncoderLayerState(hidden))
 
-    # Each gate sees the same hidden value. Expected capped depth is the sum
-    # of the probabilities of surviving at least one, two, ... steps.
     continuation = 1 / (1 + math.exp(-gap))
     expected = sum(continuation**step for step in range(1, steps + 1))
     torch.testing.assert_close(result.loss, hidden.new_tensor(expected), rtol=0, atol=0)
@@ -832,7 +814,6 @@ def test_soft_ponder_counts_every_optional_encoder_visit(dtype, steps):
     with receiver.register_forward_pre_hook(lambda *_: visits.append(1)):
         result = cluster(TransformerEncoderLayerState(hidden))
 
-    # The first visit is mandatory. The gate spends all its mass at the cap.
     assert len(visits) == steps + 1
     torch.testing.assert_close(result.hidden, hidden, atol=0, rtol=0)
     torch.testing.assert_close(result.loss, hidden.new_tensor(steps), atol=0, rtol=0)
@@ -849,7 +830,6 @@ def test_soft_halt_freezes_the_previous_expansion_and_its_layout(width, preserve
     with torch.no_grad():
         processor.expansion.new_position_vector.fill_(10)
 
-    # Packed expansion can fill existing holes without increasing the width.
     padding = torch.tensor([[False, True, False, True]])
     hidden = torch.ones(1, 4, 4, requires_grad=True)
     result = cluster(TransformerEncoderLayerState(hidden, key_padding_mask=padding))
@@ -886,8 +866,6 @@ def test_soft_halt_keeps_row_specific_lengths_across_later_visits(width, mode):
         gate.weight.zero_()
         gate.weight[0, 0] = 4
 
-    # The first row freezes immediately, the second on the next visit. The
-    # third continues. Zero values in the second row are valid generated tokens.
     hidden = torch.tensor([-1.0, 0.0, 1.0]).view(3, 1, 1).expand(3, 3, 4)
     hidden.requires_grad_()
     result = cluster(TransformerEncoderLayerState(hidden))
@@ -908,8 +886,6 @@ def test_soft_halt_gathers_the_selected_beam_parent_layout():
     first.terminal.sampler = ScriptedSampler(
         [sites.index([1, 1, 1]), sites.index([2, 1, 1])], [0.6, 0.4]
     )
-    # Both retained paths came from the shorter first visit. The other
-    # parent's extra valid token must not appear in the merged output.
     result = cluster(TransformerEncoderLayerState(torch.ones(1, 3, 4)))
     torch.testing.assert_close(
         result.key_padding_mask, torch.tensor([[False] * 4 + [True] * 3])
@@ -923,8 +899,6 @@ def test_soft_halt_preserves_escaped_beams_after_a_discarded_expansion():
     first = next(iter(cluster.cluster.values()))
     first.nucleus.model = _ExpandingProcessor(1)
     sites = first.terminal.neuron_connections.tolist()
-    # Only the unselected receiver expands. Neither retained path advances
-    # halting, so the readout still has the previous width.
     first.terminal.sampler = ScriptedSampler(
         [sites.index(site) for site in ([0, 1, 1], [1, 0, 1], [1, 1, 1])],
         [0.55, 0.35, 0.10],

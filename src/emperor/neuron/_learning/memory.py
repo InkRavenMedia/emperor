@@ -17,8 +17,6 @@ class PreviousInputs:
     valid: Tensor
 
     def match(self, rows: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-        # A stable sort and the left insertion point select the first prior
-        # occurrence of each row, even when several branches reached this site.
         previous, order = self.rows.sort(stable=True)
         positions = torch.searchsorted(previous, rows.contiguous()).clamp_max_(
             previous.numel() - 1
@@ -26,8 +24,6 @@ class PreviousInputs:
         found = previous.index_select(0, positions) == rows
         indices = order.index_select(0, positions)
 
-        # Drop all prior occurrences of a revisited row. Retain the rest in
-        # their original order, sharing one index across all stored tensors.
         current = rows.sort().values
         positions = torch.searchsorted(current, self.rows).clamp_max_(rows.numel() - 1)
         retained = current.index_select(0, positions) != self.rows

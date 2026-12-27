@@ -430,7 +430,6 @@ def test_nonfinite_supervision_aborts_every_receiver_until_restore():
     with pytest.raises(FloatingPointError, match="non-finite"):
         recording.supervise()
 
-    # Receiver order is unspecified. A completed peer must be invalidated too.
     for site in sites:
         assert all(p.grad is None for p in site.parameters())
         with pytest.raises(RuntimeError, match="Partial Neuron update"):
@@ -509,7 +508,6 @@ def test_supervised_batch_still_aborts_until_a_clean_restore():
     recording = _pending_batch(cluster)
     assert recording.supervise() == 1
     expected = deepcopy(cluster.state_dict())
-    # The outer optimizer can still fail after supervised backward completes.
     other = _private_cluster("ADAMW")
     assert _pending_batch(other).supervise() == 1
     recording.abort()
@@ -702,7 +700,6 @@ def test_private_moment_range_is_checked_at_bind_in_the_final_dtype(slot):
     with pytest.raises(RuntimeError, match="Partial Neuron update"):
         site.state_dict()
 
-    # Loading before conversion to FP64 must preserve the original finite slot.
     site.load_state_dict(checkpoint, strict=True)
     site.double()
     _visit(site, None)
@@ -721,7 +718,6 @@ def test_save_rejects_overflowed_adam_variance_only_while_active(
     site = _private_site(algorithm).to(dtype)
     weight = site.nucleus.model.weight
     feedback = next(site.feedback.parameters())
-    # Native Adam can square a finite gradient outside the slot's dtype range.
     _visit(site, weight[0, 0] * scale + feedback.sum())
     state = site.updates.optimizer.state
     assert torch.isfinite(weight).all() and torch.isinf(
@@ -878,7 +874,6 @@ def test_learning_reinitialization_stages_feedback_until_readiness_builds(monkey
 def test_visit_replacement_hooks_survive_pickle_copy_and_reinitialization(legacy):
     site = _private_site("ADAM")
     if legacy:
-        # Older whole-model pickles have a restore hook only.
         site._state_dict_hooks.clear()
     for _ in range(2):
         site = deepcopy(pickle.loads(pickle.dumps(site)))
@@ -992,7 +987,6 @@ def test_visit_replacement_ignores_empty_state_for_an_idle_parameter(algorithm):
     site = _private_site(algorithm)
     _visit(site, site.nucleus.model.weight.sum())
     feedback = next(site.feedback.parameters())
-    # Looking up an idle parameter creates an empty entry in PyTorch's state.
     assert site.updates.optimizer.state[feedback] == {}
     site.nucleus.model = torch.nn.Identity()
     checkpoint = deepcopy(site.state_dict())

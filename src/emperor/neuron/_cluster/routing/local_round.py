@@ -126,8 +126,6 @@ class LocalRound:
 
     @cached_property
     def winning_valid(self) -> Tensor:
-        # A local output can come from an occupied runner-up on escape.
-        # Only the routing winner can keep a trajectory alive.
         return self.valid.gather(1, self.winner[:, None]).squeeze(1)
 
     @classmethod

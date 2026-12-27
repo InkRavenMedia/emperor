@@ -218,8 +218,6 @@ class RoutingTreeCompiler:
         axis_spans: tuple[int, int, int],
         maximum_regions: int,
     ) -> list[AxisSubdivision]:
-        # Region count outranks every shape score. For each x/y split only the
-        # largest admissible z split can tie for the best count.
         x_span, y_span, z_span = axis_spans
         best_count = 0
         candidates: list[AxisSubdivision] = []
@@ -313,8 +311,6 @@ class RoutingTreeCompiler:
         y_ends = tuple(end for _, end in y_intervals)
         z_ends = tuple(end for _, end in z_intervals)
 
-        # Intervals include both ends. Preserve the original sampler index order
-        # inside each region and sort only occupied bounds in x/y/z order.
         regions: dict[AxisBounds, list[int]] = {}
         for index in connection_indices:
             x, y, z = self.coordinate_rows[index]

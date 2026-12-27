@@ -145,7 +145,6 @@ class ByteContextualEmbedding(Module):
         *,
         output_dim: int,
     ) -> tuple[Tensor, Tensor]:
-        # A rank with no valid tokens skips this entire mixture.
         DistributedForward.check_conditional(mixture)
         batch_size, sequence_length, input_dim = values.shape
         flat_values = values.reshape(batch_size * sequence_length, input_dim)

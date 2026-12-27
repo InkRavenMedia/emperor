@@ -196,7 +196,6 @@ class StickBreaking(HaltingBase[StickBreakingState]):
         model_hidden_state: Tensor,
         updated_step_count: Tensor,
     ) -> StickBreakingState:
-        # With one counter per row, a rank may skip the entire gate.
         DistributedForward.check_conditional(self.halting_gate_model)
         eligible_mask = updated_step_count >= self.min_steps - 1
         dormant_state = self.__dormant_state(
@@ -401,15 +400,12 @@ class StickBreaking(HaltingBase[StickBreakingState]):
             remaining_probabilities, state.log_continuation, next_optional_step_index
         )
         raw_ponder_loss = state.accumulated_ponder_cost + remaining_step_contribution
-        # With row-aligned steps the initial cost shares the hidden dtype.
-        # A scalar initial cost instead adopts the gate dtype under autocast.
         accumulation_dtype = (
             state.hidden_dtype(state.output_hidden)
             if isinstance(state.step_count, Tensor)
             else state.gate_dtype or remaining_probabilities.dtype
         )
         if isinstance(state.step_count, Tensor):
-            # Keep each row representable until the route averages live beams.
             loss = self._apply_ponder_cost_weight(state, raw_ponder_loss)
             return soft_halted_hidden, loss.to(accumulation_dtype)
         return soft_halted_hidden, self._finalize_ponder_cost(

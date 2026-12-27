@@ -122,8 +122,6 @@ def _real_post_wrap_sync_worker(
                 in (optimizer.param_groups[0]["param_names"])
             )
 
-            # Only one rank has the smallest and largest finite magnitudes.
-            # Both must select the same reduction, even on a missing peer.
             smallest = torch.nextafter(
                 torch.zeros((), dtype=dtype), torch.ones((), dtype=dtype)
             )
@@ -145,8 +143,6 @@ def _real_post_wrap_sync_worker(
                     grown_parameter.grad, expected, rtol=0, atol=0
                 )
 
-            # Stack's backward can hand the same storage to two leaves.
-            # Averaging the new leaf must leave a DDP-owned gradient alone.
             optimizer.zero_grad(set_to_none=True)
             torch.stack((old_parameter, grown_parameter)).sum(0).mul(
                 float(2 * rank + 1)
@@ -199,7 +195,6 @@ def test_post_wrap_handles_empty_and_strided_gradients(world, dtype, single_batc
         expected = expected.conj()
     original = expected.clone()
     if single_batch:
-        # Selecting one batch leaves a zero stride but no overlapping elements.
         original = original.expand(3, -1, -1)[:1]
         expected = expected.unsqueeze(0)
     parameter = nn.Parameter(torch.empty(expected.shape, dtype=dtype))
@@ -269,7 +264,7 @@ def test_post_wrap_reducer_shares_gradient_checks_across_a_parameter_group():
     for layer in module:
         assert layer.bias.grad is None
         torch.testing.assert_close(layer.weight.grad, torch.ones_like(layer.weight))
-    assert reduce.call_count == 3  # One common check, then two active weights.
+    assert reduce.call_count == 3
 
 
 @pytest.mark.parametrize("rows", [1, 4])
@@ -280,8 +275,6 @@ def test_post_wrap_mean_preserves_an_untracked_sparse_gradient(rows, stack):
     module.table = nn.Embedding(rows, 2, sparse=True)
     nn.init.ones_(module.table.weight)
     optimizer = torch.optim.SGD([module.leaf])
-    # Repeated lookups can leave the gradient uncoalesced. Stack backward
-    # can share its original values with the dense leaf.
     embedding = module.table(torch.zeros(rows, dtype=torch.long))
     inputs = (module.leaf, embedding)
     result = torch.stack(inputs).sum(0) if stack else module.leaf + embedding
@@ -407,7 +400,6 @@ class TestPostWrapGradientAveraging(unittest.TestCase):
             patch("torch.distributed.all_gather_object", side_effect=gather),
             patch("torch.distributed.all_reduce") as all_reduce,
         ):
-            # The bias can be tracked globally but outside this optimizer.
             for tracked in (set(), {id(module.bias)}):
                 with self.subTest(tracked_bias=bool(tracked)):
                     sent.clear()

@@ -135,8 +135,6 @@ def test_conditional_encoder_checks_live_children_even_outside_a_neuron(path):
                     key_padding_mask=padding if padding.any() else None,
                 )
                 if path == "shared halting" and not lengths:
-                    # Here the first layer runs uncompressed attention before
-                    # the second layer can skip a halted batch.
                     with pytest.raises(RuntimeError, match="runtime batch size"):
                         owner(state)
                     continue
