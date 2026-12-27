@@ -82,3 +82,20 @@ def test_finite_scalar_norm_can_require_unrepresentable_clip_coefficient():
     norm = GradientNorm.clip([parameter], 1e-10)
     assert norm.item() == pytest.approx(1e38)
     assert parameter.grad.item() == pytest.approx(-1e-10, abs=1e-16)
+
+
+def test_substituted_gradient_validator_rejects_before_parameter_traversal():
+    class RejectingValidator(GradientNorm.VALIDATOR):
+        @staticmethod
+        def validate_clip_limit(limit):
+            raise RuntimeError(f"rejected limit {limit}")
+
+    class RejectingGradientNorm(GradientNorm):
+        VALIDATOR = RejectingValidator
+
+    parameter = _parameter(torch.ones(3))
+    parameters = iter([parameter])
+    with pytest.raises(RuntimeError, match="rejected limit 1"):
+        RejectingGradientNorm.clip(parameters, 1)
+    assert next(parameters) is parameter
+    assert torch.equal(parameter.grad, torch.ones(3))

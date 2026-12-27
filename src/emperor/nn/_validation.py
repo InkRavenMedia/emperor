@@ -1,4 +1,5 @@
 from enum import Enum
+from math import isfinite
 
 import torch
 from torch import Tensor
@@ -94,3 +95,17 @@ class ForwardScheduleValidator:
     def validate_counter(counter: object, counter_type: type[Enum]) -> None:
         if not isinstance(counter, counter_type):
             raise TypeError("counter must be a ForwardScheduleCounterOptions member")
+
+
+class GradientNormValidator:
+    @staticmethod
+    def validate_clip_limit(limit: float) -> None:
+        if not isfinite(limit) or limit < 0:
+            raise ValueError("Gradient norm limit must be finite and non-negative.")
+
+    @staticmethod
+    def validate_finite_gradient_maximum(maximum: Tensor) -> None:
+        if not torch.isfinite(maximum):
+            raise FloatingPointError(
+                "Cannot clip gradients containing non-finite values."
+            )
