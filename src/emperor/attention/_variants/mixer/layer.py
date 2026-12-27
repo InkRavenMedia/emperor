@@ -24,8 +24,7 @@ class MixerAttention(Module):
     ) -> None:
         super().__init__()
         config = getattr(cfg, "mixer_attention_config", cfg)
-        if overrides is not None and type(overrides) is not type(config):
-            raise TypeError("Mixer attention overrides require MixerAttentionConfig.")
+        self.VALIDATOR.validate_overrides(config, overrides)
         self.cfg = cast(
             "MixerAttentionConfig", self._override_config(config, overrides)
         )
@@ -36,7 +35,7 @@ class MixerAttention(Module):
 
         self.reshaper = MixerReshaper(self.cfg)
         self.masks = MixerMask(self.reshaper)
-        self.processor = MixerProcessor(self.cfg, self.VALIDATOR)
+        self.processor = MixerProcessor(self.cfg)
         self.memory_handler = MixerSourceMemory(
             self.cfg,
             self.reshaper,
@@ -76,9 +75,9 @@ class MixerAttention(Module):
         token_axis_vectors, memory_loss = self.memory_handler.append_sources(
             self.source_memory, token_axis_vectors, source_tokens, excluded_token_mask
         )
-        mixed_token_axis_vectors, mixing_loss = self.processor.compute_mixing(
-            token_axis_vectors
-        )
+        mixing_state = self.processor.compute_mixing(token_axis_vectors)
+        self.VALIDATOR.validate_mixing_state(mixing_state, token_axis_vectors)
+        mixed_token_axis_vectors, mixing_loss = mixing_state.hidden, mixing_state.loss
         mixed_tokens = self.reshaper.restore_output_layout(
             mixed_token_axis_vectors, input_sequence_length
         )

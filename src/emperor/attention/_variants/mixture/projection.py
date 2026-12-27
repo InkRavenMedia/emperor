@@ -10,6 +10,7 @@ from emperor.attention._runtime import (
     SparseAttentionRouting,
 )
 from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
+from emperor.attention._variants.mixture.validation import SparseTopKAttentionValidator
 from emperor.experts import (
     SparseTopKMixtureOfExpertsConfig,
 )
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 
 class SparseTopKAttentionProjector(ProjectorBase):
+    VALIDATOR = SparseTopKAttentionValidator
+
     def __init__(self, cfg: SparseTopKAttentionConfig) -> None:
         self.experts_config = cast(SparseTopKMixtureOfExpertsConfig, cfg.experts_config)
         super().__init__(cfg)
@@ -91,8 +94,8 @@ class SparseTopKAttentionProjector(ProjectorBase):
         probabilities, indices, skip_mask, loss = (
             self.sampler.sample_probabilities_and_indices(query_rows, None)
         )
-        if indices is None:
-            raise RuntimeError("Sparse attention requires indexed expert routes.")
+        self.VALIDATOR.validate_route_indices(indices)
+        indices = cast(Tensor, indices)
         state.add_loss(loss)
         return SparseAttentionRouting(
             probabilities.view(-1, self.top_k), indices.view(-1, self.top_k), skip_mask
@@ -130,10 +133,8 @@ class SparseTopKAttentionProjector(ProjectorBase):
         state: AttentionProjectionState,
     ) -> Tensor:
         routing = state.routing
-        if not isinstance(routing, SparseAttentionRouting):
-            raise RuntimeError(
-                "Sparse attention output requires the query assignments."
-            )
+        self.VALIDATOR.validate_query_assignments(routing)
+        routing = cast(SparseAttentionRouting, routing)
         assignment_rows = weighted_values.contiguous().view(
             -1, self.value_projection_dim
         )

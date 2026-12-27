@@ -13,6 +13,9 @@ from emperor.attention._variants.mixture.config import SoftMixtureAttentionConfi
 from emperor.attention._variants.mixture.processing import (
     MixtureOfAttentionHeadsProcessor,
 )
+from emperor.attention._variants.mixture.soft_validation import (
+    SoftMixtureAttentionValidator,
+)
 from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.nn import SoftSlotRouting
 
@@ -34,6 +37,8 @@ if TYPE_CHECKING:
 
 
 class SoftMixtureAttentionProjector(ProjectorBase):
+    VALIDATOR = SoftMixtureAttentionValidator
+
     def __init__(self, cfg: SoftMixtureAttentionConfig) -> None:
         self.experts_config = cast(SoftMixtureOfExpertsConfig, cfg.experts_config)
         super().__init__(cfg)
@@ -66,8 +71,8 @@ class SoftMixtureAttentionProjector(ProjectorBase):
         self, attention_inputs: MultiHeadAttentionInputs
     ) -> MultiHeadAttentionInputs:
         layout = attention_inputs.runtime_layout
-        if layout is None:
-            raise RuntimeError("Soft attention requires a resolved runtime layout.")
+        self.VALIDATOR.validate_projection_layout(layout)
+        layout = cast(AttentionRuntimeLayout, layout)
         state = attention_inputs.projection_state
         token_features = attention_inputs.query.transpose(0, 1)
         active_token_mask = self.__active_token_mask(attention_inputs.key_padding_mask)
@@ -148,10 +153,8 @@ class SoftMixtureAttentionProjector(ProjectorBase):
         self, weighted_values: Tensor, state: AttentionProjectionState
     ) -> Tensor:
         routing = state.routing
-        if not isinstance(routing, SoftSlotRouting):
-            raise RuntimeError(
-                "Soft attention output requires the query routing weights."
-            )
+        self.VALIDATOR.validate_query_routing(routing)
+        routing = cast(SoftSlotRouting, routing)
         attended_slots = weighted_values.permute(1, 2, 0, 3)
         output_experts = cast("_SlotProjection", self.output_model)
         output_slots, output_loss = output_experts.forward_slots(attended_slots)

@@ -2,7 +2,6 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
-from emperor.attention._variants.mixer.validation import MixerAttentionValidator
 from emperor.config import ConfigBase
 from emperor.nn import Module, TokenAxisModel
 
@@ -18,11 +17,9 @@ class MixerProcessor(Module):
     def __init__(
         self,
         cfg: "MixerAttentionConfig",
-        validator: type[MixerAttentionValidator],
     ) -> None:
         super().__init__()
         self.cfg = cfg
-        self.VALIDATOR = validator
         self.sequence_length = cast(int, self.cfg.sequence_length)
         self.memory_sequence_length = self.__calculate_memory_sequence_length()
         self.mixing_sequence_length = self.sequence_length + self.memory_sequence_length
@@ -42,7 +39,5 @@ class MixerProcessor(Module):
     def compute_mixing(
         self,
         token_axis_vectors: Tensor,
-    ) -> tuple[Tensor, Tensor | None]:
-        mixing_state = self.mixing_model.forward_sequence(token_axis_vectors)
-        self.VALIDATOR.validate_mixing_state(mixing_state, token_axis_vectors)
-        return mixing_state.hidden, mixing_state.loss
+    ) -> "LayerState":
+        return self.mixing_model.forward_sequence(token_axis_vectors)

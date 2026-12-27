@@ -8,7 +8,7 @@ from emperor.attention._runtime import (
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 from emperor.augmentations.adaptive_parameters import SumGroupingConfig
 from support.attention import build_attention_config
 

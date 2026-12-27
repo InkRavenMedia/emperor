@@ -4,20 +4,21 @@ from typing import TYPE_CHECKING, cast
 from torch import Tensor, nn
 
 from emperor.attention._memory.model import AttentionSourceMemory
-from emperor.attention._memory.validation import AttentionSourceMemoryValidator
 from emperor.attention._runtime import (
     AttentionProjectionState,
     MultiHeadAttentionInputs,
 )
+from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.layers import Layer
 from emperor.nn import Module
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
+    from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 
 
 class ProjectorBase(Module):
-    VALIDATOR = AttentionSourceMemoryValidator
+    VALIDATOR = MultiHeadAttentionValidator
 
     def __init__(self, cfg: "MultiHeadAttentionConfig") -> None:
         super().__init__()
@@ -47,8 +48,8 @@ class ProjectorBase(Module):
 
     def _create_model(self, input_dim: int, output_dim: int) -> nn.Module:
         template = self.projection_model_config
-        if template is None:
-            raise ValueError("Shared projections require projection_model_config.")
+        self.VALIDATOR.validate_projection_template(template)
+        template = cast("LayerStackConfig | RecurrentCompositionConfig", template)
         overrides = type(template)(input_dim=input_dim, output_dim=output_dim)
         return template.build(overrides)
 
@@ -107,7 +108,7 @@ class ProjectorBase(Module):
         attention_inputs: MultiHeadAttentionInputs,
     ) -> MultiHeadAttentionInputs:
         if self.source_memory is not None:
-            self.VALIDATOR.validate_inputs(attention_inputs)
+            self.VALIDATOR.MEMORY_VALIDATOR.validate_inputs(attention_inputs)
         inputs = replace(attention_inputs, projection_state=AttentionProjectionState())
         projections = self._compute_qkv_projections(inputs)
         if self.source_memory is None:

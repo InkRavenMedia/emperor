@@ -252,3 +252,8 @@ class MixerAttentionValidator(ValidatorBase):
                 "MixerAttention mixing model must preserve device "
                 f"{mixing_input.device}, got {mixed_vectors.device}."
             )
+
+    @staticmethod
+    def validate_overrides(config: object, overrides: object) -> None:
+        if overrides is not None and type(overrides) is not type(config):
+            raise TypeError("Mixer attention overrides require MixerAttentionConfig.")

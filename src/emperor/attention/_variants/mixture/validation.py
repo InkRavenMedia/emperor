@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
+from emperor.attention._runtime import SparseAttentionRouting
 from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
@@ -10,7 +11,10 @@ from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
     from emperor.attention._config import MultiHeadAttentionConfig
-    from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.attention._runtime import (
+        AttentionRuntimeLayout,
+        MultiHeadAttentionInputs,
+    )
 
     class _SparseExpertValidator(Protocol):
         def validate_config(
@@ -117,6 +121,46 @@ class MixtureOfAttentionHeadsValidator(MultiHeadAttentionValidator):
             "projection_model_config": "branch",
             "experts_config": "restored_template",
         }
+
+    @classmethod
+    def validate_mixture_runtime_mask_shapes(
+        cls,
+        key_padding_mask: Tensor | None,
+        attention_mask: Tensor | None,
+        runtime_layout: "AttentionRuntimeLayout",
+        num_heads: int,
+        experts: int,
+    ) -> None:
+        batch_size = runtime_layout.batch_size
+        standard_branch_count = runtime_layout.branch_count(num_heads)
+        expert_branch_count = standard_branch_count * experts
+        cls.validate_mixture_mask_shapes(
+            key_padding_mask,
+            attention_mask,
+            expected_key_padding_shape=(
+                batch_size,
+                runtime_layout.source_sequence_length,
+            ),
+            expected_attention_sequence_shape=(
+                runtime_layout.target_sequence_length,
+                runtime_layout.source_sequence_length,
+            ),
+            standard_branch_count=standard_branch_count,
+            expert_branch_count=expert_branch_count,
+        )
+
+    @staticmethod
+    def validate_expert_static_inputs(
+        attention_inputs: "MultiHeadAttentionInputs",
+    ) -> None:
+        if (
+            attention_inputs.static_key is not None
+            or attention_inputs.static_value is not None
+        ):
+            raise ValueError(
+                "static key/value projections are not supported when "
+                "use_kv_expert_models_flag is True."
+            )
 
 
 class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
@@ -336,16 +380,22 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         model: "MultiHeadAttentionAbstract",
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
-        static_keys = attention_inputs.static_key
-        static_values = attention_inputs.static_value
         if cast(SparseTopKAttentionConfig, model.cfg).kv_has_expert_axis:
-            if static_keys is not None or static_values is not None:
-                raise ValueError(
-                    "static key/value projections are not supported when "
-                    "use_kv_expert_models_flag is True."
-                )
+            cls.validate_expert_static_inputs(attention_inputs)
             return
         super().validate_static_key_value_inputs(
             model,
             attention_inputs,
         )
+
+    @staticmethod
+    def validate_route_indices(indices: Tensor | None) -> None:
+        if indices is None:
+            raise RuntimeError("Sparse attention requires indexed expert routes.")
+
+    @staticmethod
+    def validate_query_assignments(routing: object) -> None:
+        if not isinstance(routing, SparseAttentionRouting):
+            raise RuntimeError(
+                "Sparse attention output requires the query assignments."
+            )

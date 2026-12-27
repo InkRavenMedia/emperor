@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from emperor.attention._config import MultiHeadAttentionConfig
