@@ -211,12 +211,23 @@ class MaskedAttentionProcessor(ProcessorBase):
 
         return attention_output, attention_weights
 
+    @staticmethod
+    def _apply_per_source_head(rows: Tensor, source: Tensor) -> Tensor:
+        """Let adjacent query heads read one physical source head without expanding it."""
+        if rows.size(0) == source.size(0):
+            return torch.bmm(rows, source)
+        heads, tokens, width = rows.shape
+        grouped = rows.reshape(source.size(0), -1, width)
+        return torch.bmm(grouped, source).view(heads, tokens, source.size(-1))
+
     def _compute_weighted_values(
         self,
         attention_inputs: "MultiHeadAttentionInputs",
         attention_weights: Tensor,
     ) -> Tensor:
-        weighted_values = torch.bmm(attention_weights, attention_inputs.value)
+        weighted_values = self._apply_per_source_head(
+            attention_weights, attention_inputs.value
+        )
         weighted_values = weighted_values.transpose(0, 1)
         weighted_values = weighted_values.contiguous()
         target_sequence_length = weighted_values.size(0)

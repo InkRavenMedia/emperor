@@ -37,6 +37,11 @@ EXPECTED_EXPORTS = (
     "GatedDeltaNetConfig",
     "SynthesizerModeOptions",
     "SynthesizerAttentionConfig",
+    "MambaMixerConfig",
+    "DynamicConvolutionConfig",
+    "HyenaMixerConfig",
+    "AttentionScoreOptions",
+    "LinformerAttentionConfig",
     "AttentionLayerState",
     "AttentionMonitorCallback",
 )

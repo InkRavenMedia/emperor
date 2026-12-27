@@ -483,3 +483,22 @@ def test_relative_logits_keep_float_accumulation_for_half_precision_attention():
     assert torch.all(out == 500)
     gradients = torch.autograd.grad(out.sum(), (x, *layer.parameters()))
     assert all(grad.isfinite().all() for grad in gradients)
+
+
+def test_uniform_large_negative_bias_is_null_in_outputs_and_gradients():
+    torch.manual_seed(283)
+    layer = configured().build()
+    x = torch.randn(2, 7, 4, requires_grad=True)
+    bias = torch.full((2, 7), -1e100, dtype=torch.float64)
+    layer.validate_attention_masks(x, x, bias, None)
+    out, weights, _ = layer(x, x, x, bias)
+    plain, probabilities, _ = layer(x, x, x)
+    vjp = (torch.randn_like(plain), torch.randn_like(probabilities))
+    inputs = (x, *layer.parameters())
+    torch.testing.assert_close((out, weights), (plain, probabilities), rtol=0, atol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad((out, weights), inputs, vjp),
+        torch.autograd.grad((plain, probabilities), inputs, vjp),
+        atol=0,
+        rtol=0,
+    )

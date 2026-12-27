@@ -375,10 +375,12 @@ class MultiHeadAttentionValidator(
 class SummaryAttentionValidator(MultiHeadAttentionValidator):
     """Restrictions shared by projected methods reading a compact source summary."""
 
+    SUPPORTS_SLOT_DROPOUT = False
+
     @classmethod
     def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
         super().validate(model)
-        if model.dropout_probability != 0:
+        if not cls.SUPPORTS_SLOT_DROPOUT and model.dropout_probability != 0:
             raise ValueError(
                 "Attention weight dropout_probability must be zero for summary attention."
             )
