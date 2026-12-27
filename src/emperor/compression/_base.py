@@ -122,7 +122,7 @@ class Compression(Module, ABC):
 
         resolved = deepcopy(config)
         if not include_row_groups:
-            direct = self.VALIDATOR.direct_groupings(resolved)
+            direct = self.__direct_groupings(resolved)
             self.__grouped_inputs = (self.__grouped_inputs or ()) + direct
             if self.axis is CompressionAxisOptions.FEATURE:
                 return resolved
@@ -137,19 +137,20 @@ class Compression(Module, ABC):
                 augmentation.grouping_config = grouping.for_recurrent_slots()
         return resolved
 
-    def __validate_grouped_inputs(
-        self, block: _Block, sequence_length: int, *, batch_first: bool
-    ) -> None:
-        direct = self.__grouped_inputs
-        if direct is None:
-            direct = self.VALIDATOR.direct_groupings(getattr(block, "cfg", None))
-        if direct:
-            AdaptiveGroupingTraversal(
-                direct, root="compressed block"
-            ).validate_sequence_input(
-                sequence_length=sequence_length,
-                input_order="BATCH_FIRST" if batch_first else "SEQUENCE_FIRST",
-            )
+    @classmethod
+    def __direct_groupings(cls, config: object) -> tuple[ConfigBase, ...]:
+        visits = AdaptiveGroupingTraversal(config, root="compressed block").visits()
+        direct: list[ConfigBase] = []
+        for visit in visits:
+            cls.VALIDATOR.validate_grouping_scope(visit)
+            if not visit.row_scope:
+                direct.append(visit.config)
+        return tuple(direct)
+
+    def __block_groupings(self, block: _Block) -> tuple[ConfigBase, ...]:
+        if self.__grouped_inputs is not None:
+            return self.__grouped_inputs
+        return self.__direct_groupings(getattr(block, "cfg", None))
 
     def forward(
         self, block: _Block, state: LayerState, *, complete_prefix: bool = False
@@ -162,15 +163,16 @@ class Compression(Module, ABC):
         if self.axis is CompressionAxisOptions.FEATURE:
             return self.__process_features(block, state)
 
-        if not isinstance(owner, nn.Module):
-            raise TypeError("Compression expects a module or one of its bound methods.")
+        self.VALIDATOR.validate_block_owner(owner)
+        owner = cast(nn.Module, owner)
         batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
             owner, state.hidden
         )
-        self.__check_fixed_sequence(owner, state, batch_first, implicit_causal)
+        self.VALIDATOR.validate_fixed_sequence(
+            self, owner, state, batch_first, implicit_causal, self.__fixed_length
+        )
         sequence_first = not batch_first and state.hidden.ndim >= 3
-        if sequence_first and state.hidden.ndim > 3:
-            raise ValueError("Sequence-first attention expects one batch dimension.")
+        self.VALIDATOR.validate_sequence_first_rank(state, sequence_first)
         batch_first_hidden = (
             state.hidden.transpose(0, 1) if sequence_first else state.hidden
         )
@@ -206,28 +208,12 @@ class Compression(Module, ABC):
             target = cast(nn.Module, resolve(owner, block))
         yield from target.modules()
 
-    def __check_fixed_sequence(
-        self,
-        owner: nn.Module,
-        state: LayerState,
-        batch_first: bool,
-        implicit_causal: bool,
-    ) -> None:
-        length = self.__fixed_length
-        error = self.VALIDATOR.fixed_sequence_error(state, batch_first, implicit_causal)
-        if error is not None and (
-            length is not None
-            or any(
-                isinstance(child, Compression) and child.__fixed_length is not None
-                for child in owner.modules()
-            )
-        ):
-            raise ValueError(error)
-        if length is not None and state.hidden.size(-2) != length:
-            raise ValueError(
-                f"Fixed sequence expected sequence_length={length}, "
-                f"got {state.hidden.size(-2)}."
-            )
+    @staticmethod
+    def contains_fixed_sequence(owner: nn.Module) -> bool:
+        return any(
+            isinstance(child, Compression) and child.__fixed_length is not None
+            for child in owner.modules()
+        )
 
     def __process_features(self, block: _Block, state: LayerState) -> LayerState:
         if state.hidden.numel() == 0:
@@ -242,8 +228,10 @@ class Compression(Module, ABC):
             else nullcontext()
         )
         with layout:
-            self.__validate_grouped_inputs(
-                block, slots.size(-2) if slots.ndim >= 3 else 1, batch_first=True
+            self.VALIDATOR.validate_grouped_inputs(
+                self.__block_groupings(block),
+                slots.size(-2) if slots.ndim >= 3 else 1,
+                batch_first=True,
             )
             result = block(inner)
         self.VALIDATOR.validate_block_output(result, slots)
@@ -367,8 +355,10 @@ class Compression(Module, ABC):
             state, slot_hidden, batch, slot_count, sequence_first
         )
         with RecurrentSlotLayout.bind(slot_count, batch_first=not sequence_first):
-            self.__validate_grouped_inputs(
-                block, slot_count, batch_first=not sequence_first
+            self.VALIDATOR.validate_grouped_inputs(
+                self.__block_groupings(block),
+                slot_count,
+                batch_first=not sequence_first,
             )
             result = block(slot_state)
         self.VALIDATOR.validate_block_output(result, slot_hidden)
@@ -431,15 +421,12 @@ class Compression(Module, ABC):
             )
         return replace(state, **updates)
 
-    @staticmethod
+    @classmethod
     def __slot_cross_attention_mask(
-        cross_mask: Tensor, batch_indices: Tensor, batch_size: int, slot_count: int
+        cls, cross_mask: Tensor, batch_indices: Tensor, batch_size: int, slot_count: int
     ) -> Tensor:
         shared_mask = cross_mask[..., :1, :]
-        if not torch.equal(cross_mask, shared_mask.expand_as(cross_mask)):
-            raise ValueError(
-                "Recurrent compression requires shared cross-attention source restrictions across target positions."
-            )
+        cls.VALIDATOR.validate_shared_cross_attention_mask(cross_mask, shared_mask)
         if shared_mask.ndim == 3 and shared_mask.size(0) != 1:
             per_head = shared_mask.reshape(batch_size, -1, 1, shared_mask.size(-1))
             shared_mask = per_head.index_select(0, batch_indices).flatten(0, 1)

@@ -36,21 +36,9 @@ class SoftSlotCompression(Compression):
     def __build_scorer(self, scorer_config: object, feature_dim: int) -> nn.Module:
         if scorer_config is None:
             scorer_config = LinearLayerConfig(bias_flag=True)
-        if not isinstance(scorer_config, LinearLayerConfig):
-            raise TypeError(
-                "Compression scorer_config must be a linear or adaptive linear config."
-            )
-        for name, expected in (
-            ("input_dim", feature_dim),
-            ("output_dim", self.max_slots),
-        ):
-            value = getattr(scorer_config, name)
-            if value is not None and value != expected:
-                raise ValueError(
-                    f"Compression scorer {name} must be {expected}, got {value}."
-                )
+        self.VALIDATOR.validate_scorer(scorer_config, feature_dim, self.max_slots)
         slot_scorer_config = self.configure_block(
-            scorer_config, include_row_groups=True
+            cast(LinearLayerConfig, scorer_config), include_row_groups=True
         )
         return slot_scorer_config.build(
             LinearLayerConfig(input_dim=feature_dim, output_dim=self.max_slots)

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 from emperor.compression._options import (
     CompressionAxisOptions,
     CompressionOptions,
     RestorationOptions,
 )
+from emperor.compression._validation import CompressionValidator
 from emperor.config import ConfigBase, optional_field
 from emperor.linears import LinearLayerConfig
 
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class CompressionConfig(ConfigBase):
+    VALIDATOR = CompressionValidator
+
     input_dim: int | None = optional_field(
         "Feature width before compression, supplied by the enclosing model."
     )
@@ -72,15 +75,14 @@ class CompressionConfig(ConfigBase):
             from emperor.compression._variants.soft_slot import SoftSlotCompression
 
             return SoftSlotCompression
-        if self.option is CompressionOptions.TOKEN_MIXER:
-            from emperor.compression._variants.token_mixer import TokenMixerCompression
+        self.VALIDATOR.validate_token_mixer_option(self.option)
+        from emperor.compression._variants.token_mixer import TokenMixerCompression
 
-            return TokenMixerCompression
-        raise TypeError("Compression option must be a CompressionOptions member.")
+        return TokenMixerCompression
 
     def build(self, overrides: ConfigBase | None = None) -> Compression:
-        if overrides is not None and not isinstance(overrides, CompressionConfig):
-            raise TypeError("Compression overrides must be a CompressionConfig.")
+        self.VALIDATOR.validate_overrides(overrides)
+        overrides = cast(CompressionConfig | None, overrides)
         selection = self
         if overrides is not None and overrides.option is not None:
             selection = replace(self, option=overrides.option)
