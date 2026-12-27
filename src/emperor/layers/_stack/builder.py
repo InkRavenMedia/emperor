@@ -12,9 +12,12 @@ from emperor.layers._options import (
     LastLayerBiasOptions,
     LayerNormPositionOptions,
 )
+from emperor.layers._stack.validation import LayerStackValidator
 
 
 class LayerStackBuilder:
+    VALIDATOR = LayerStackValidator
+
     def __init__(
         self,
         cfg: LayerStackConfig,
@@ -99,17 +102,12 @@ class LayerStackBuilder:
             return None
 
         last_layer_model_config = deepcopy(self.layer_config.layer_model_config)
-        match self.last_layer_bias_option:
-            case LastLayerBiasOptions.DISABLED:
-                self.__clear_inherited_dynamic_bias(last_layer_model_config)
-                last_layer_model_config.bias_flag = False
-            case LastLayerBiasOptions.ENABLED:
-                last_layer_model_config.bias_flag = True
-            case _:
-                raise ValueError(
-                    "Unsupported last layer bias option "
-                    f"{self.last_layer_bias_option} for LayerStack."
-                )
+        if self.last_layer_bias_option == LastLayerBiasOptions.DISABLED:
+            self.__clear_inherited_dynamic_bias(last_layer_model_config)
+            last_layer_model_config.bias_flag = False
+        else:
+            self.VALIDATOR.validate_enabled_bias_override(self.last_layer_bias_option)
+            last_layer_model_config.bias_flag = True
         return LayerConfig(
             layer_model_config=cast(ConfigBase, last_layer_model_config),
         )

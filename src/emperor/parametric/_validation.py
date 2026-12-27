@@ -18,17 +18,16 @@ from emperor.parametric._mixtures.config import (
     MatrixWeightsMixtureConfig,
     VectorWeightsMixtureConfig,
 )
+from emperor.parametric._mixtures.validation import ParametricDimensionValidator
 
 if TYPE_CHECKING:
-    from emperor.nn import Module
     from emperor.parametric._handlers import (
         ParameterHandlerBase,
-        ParametricLayerHandler,
     )
     from emperor.parametric._layer import ParametricLayer
 
 
-class ParametricLayerValidator(ValidatorBase):
+class ParametricLayerValidator(ParametricDimensionValidator):
     OPTIONAL_FIELDS = {"bias_mixture_config"}
 
     @classmethod
@@ -69,11 +68,6 @@ class ParametricLayerValidator(ValidatorBase):
                 f"received input_dim={expected_input_dim} and input shape "
                 f"{tuple(input_batch.shape)}."
             )
-
-    @staticmethod
-    def _validate_positive_integer(name: str, value: int) -> None:
-        if isinstance(value, bool) or value <= 0:
-            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
 
     @staticmethod
     def _validate_weight_mixture_config(
@@ -329,6 +323,14 @@ class ParametricLayerValidator(ValidatorBase):
                     f"SHARED_ROUTER, received {nested_mode}."
                 )
 
+    @staticmethod
+    def validate_generator_weight_config(config: object) -> None:
+        if not isinstance(config, GeneratorWeightsMixtureConfig):
+            raise TypeError(
+                "weight_mixture_config must be a supported parametric weight config, "
+                f"got {type(config).__name__}."
+            )
+
 
 class ParametricHandlerValidator(ValidatorBase):
     @classmethod
@@ -353,7 +355,7 @@ class ParametricHandlerValidator(ValidatorBase):
                 )
 
 
-class ParametricLayerHandlerValidator(ValidatorBase):
+class ParametricLayerHandlerValidator(Layer.VALIDATOR):
     @staticmethod
     def validate_compression(
         config: ParametricLayerHandlerConfig, compression: CompressionConfig
@@ -362,13 +364,9 @@ class ParametricLayerHandlerValidator(ValidatorBase):
             raise ValueError("Parametric layers require FEATURE compression.")
 
     @classmethod
-    def validate(cls, model: "ParametricLayerHandler") -> None:
-        Layer.VALIDATOR.validate(model)
+    def validate(cls, model: Layer) -> None:
+        super().validate(model)
         cls._validate_layer_handler(model)
-
-    @staticmethod
-    def validate_layer_model(model: "Module | None") -> "Module":
-        return Layer.VALIDATOR.validate_layer_model(model)
 
     @staticmethod
     def validate_state(state: LayerState) -> None:
@@ -384,7 +382,7 @@ class ParametricLayerHandlerValidator(ValidatorBase):
             )
 
     @staticmethod
-    def _validate_layer_handler(model: "ParametricLayerHandler") -> None:
+    def _validate_layer_handler(model: Layer) -> None:
         if not isinstance(model.cfg, ParametricLayerHandlerConfig):
             raise TypeError(
                 "ParametricLayerHandler cfg must be ParametricLayerHandlerConfig, "

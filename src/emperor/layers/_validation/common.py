@@ -5,6 +5,8 @@ from dataclasses import replace
 from numbers import Integral
 from typing import TYPE_CHECKING, TypeGuard, cast
 
+import torch
+
 from emperor._validation import AdaptiveGroupingTraversal
 from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
 from emperor.config import ConfigBase
@@ -12,6 +14,7 @@ from emperor.config import ConfigBase
 if TYPE_CHECKING:
     from emperor.halting import HaltingInterface, HaltingStateBase
     from emperor.layers._config import LayerConfig, LayerStackConfig
+    from emperor.layers._state import LayerState
     from emperor.memory import MemoryInterface
 
 _HALTING_CONFIG_FIELDS = (
@@ -104,6 +107,19 @@ class LayerCompressionValidator:
         if callable(validate):
             validate(layer, compression)
 
+    @staticmethod
+    def validate_recurrent_compression(
+        compression: object, output_dim: int | None
+    ) -> None:
+        if not isinstance(compression, CompressionConfig):
+            raise TypeError("compression_config must be a CompressionConfig.")
+        if compression.axis is CompressionAxisOptions.FEATURE:
+            raise ValueError("Recurrent transitions require SEQUENCE compression.")
+        if compression.input_dim not in (None, output_dim):
+            raise ValueError(
+                "Recurrent compression input_dim must match the transition width."
+            )
+
 
 class LayerControllerValidator:
     @staticmethod
@@ -158,9 +174,7 @@ class LayerHaltingValidator:
         cls.validate_lifecycle_owner(
             halting_config, field_name=field_name, owner_name=owner_name
         )
-        cls.__validate_step_limit(
-            halting_config, owner_step_limit=None, owner_name=owner_name
-        )
+        cls.validate_minimum_steps(halting_config, owner_name, enforce_step_limit=True)
 
     @classmethod
     def validate_lifecycle_owner(
@@ -178,7 +192,7 @@ class LayerHaltingValidator:
             ) from exc
 
         if cls.__implements_lifecycle(owner):
-            cls.__minimum_steps(halting_config, owner_name)
+            cls.validate_minimum_steps(halting_config, owner_name)
             return
         built_owner_name = getattr(owner, "__name__", type(owner).__name__)
         raise ValueError(
@@ -226,7 +240,31 @@ class LayerHaltingValidator:
         required_update_count: int,
         owner_name: str,
     ) -> None:
-        minimum = cls.__minimum_steps(halting_config, owner_name)
+        cls.validate_minimum_steps(
+            halting_config, owner_name, required_update_count=required_update_count
+        )
+
+    @classmethod
+    def validate_minimum_steps(
+        cls,
+        halting_config: ConfigBase,
+        owner_name: str,
+        *,
+        required_update_count: int = 1,
+        enforce_step_limit: bool = False,
+    ) -> None:
+        configured = getattr(halting_config, "min_steps", None)
+        if configured is None:
+            minimum = 1
+        else:
+            cls.validate_positive_step_count(configured, "min_steps")
+            minimum = int(configured)
+        if minimum != 1:
+            cls.validate_minimum_step_delay(halting_config, owner_name, minimum)
+        if enforce_step_limit:
+            cls.__validate_step_limit(
+                minimum, owner_step_limit=None, owner_name=owner_name
+            )
         if minimum < required_update_count:
             guidance = ""
             strategy = halting_config.registry_owner()
@@ -246,12 +284,11 @@ class LayerHaltingValidator:
     @classmethod
     def __validate_step_limit(
         cls,
-        halting_config: ConfigBase,
+        minimum: int,
         *,
         owner_step_limit: int | None,
         owner_name: str,
     ) -> None:
-        minimum = cls.__minimum_steps(halting_config, owner_name)
         if minimum == 1:
             return
         if owner_step_limit is None:
@@ -259,21 +296,17 @@ class LayerHaltingValidator:
                 f"halting_config.min_steps={minimum} is not supported for {owner_name}. "
                 "This owner has no defined owner step limit."
             )
-        if minimum > cls.__positive_step_count(owner_step_limit, "owner_step_limit"):
+        cls.validate_positive_step_count(owner_step_limit, "owner_step_limit")
+        if minimum > int(owner_step_limit):
             raise ValueError(
                 "min_steps must be less than or equal to the owner step limit, "
                 f"received min_steps={minimum} and owner_step_limit={owner_step_limit}."
             )
 
-    @classmethod
-    def __minimum_steps(cls, halting_config: ConfigBase, owner_name: str) -> int:
-        configured = getattr(halting_config, "min_steps", None)
-        if configured is None:
-            return 1
-        minimum = cls.__positive_step_count(configured, "min_steps")
-        if minimum == 1:
-            return minimum
-
+    @staticmethod
+    def validate_minimum_step_delay(
+        halting_config: ConfigBase, owner_name: str, minimum: int
+    ) -> None:
         strategy = halting_config.registry_owner()
         if getattr(strategy, "supports_minimum_step_delay", False) is not True:
             raise ValueError(
@@ -281,10 +314,9 @@ class LayerHaltingValidator:
                 f"support for {owner_name}. Strategy {strategy.__name__} can halt "
                 "on its first step."
             )
-        return minimum
 
     @staticmethod
-    def __positive_step_count(value: object, field_name: str) -> int:
+    def validate_positive_step_count(value: object, field_name: str) -> None:
         if isinstance(value, bool) or not isinstance(value, Integral):
             raise TypeError(
                 f"{field_name} must be an integer or None, received {type(value).__name__}"
@@ -293,4 +325,19 @@ class LayerHaltingValidator:
             raise ValueError(
                 f"{field_name} must be greater than or equal to 1, received {value}"
             )
-        return int(value)
+
+
+class LayerSequenceValidator:
+    @staticmethod
+    def validate_sequence_input(hidden: object) -> None:
+        if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3:
+            raise ValueError("Sequence input must have shape [batch, rows, features].")
+        if any(dimension <= 0 for dimension in hidden.shape):
+            raise ValueError("Sequence input dimensions must be non-empty.")
+
+    @staticmethod
+    def validate_compression_input(compressor: Compression, state: LayerState) -> None:
+        if compressor.axis is CompressionAxisOptions.SEQUENCE and state.hidden.ndim < 3:
+            raise ValueError(
+                "Layer sequence compression requires separate batch and token axes."
+            )

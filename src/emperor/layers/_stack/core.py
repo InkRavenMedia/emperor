@@ -28,8 +28,7 @@ class LayerStack(LayerModuleBase):
         cfg: LayerStackConfig,
         overrides: LayerStackConfig | None = None,
     ) -> None:
-        if not isinstance(cfg, LayerStackConfig):
-            raise TypeError("LayerStack requires a LayerStackConfig.")
+        self.VALIDATOR.validate_stack_config_type(cfg)
         super().__init__()
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate(self)

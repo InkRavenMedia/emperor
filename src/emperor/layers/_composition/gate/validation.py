@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 from emperor._validation import ValidatorBase
 from emperor.layers._options import ActivationOptions, LayerGateOptions
@@ -121,9 +121,9 @@ class LayerGateValidator(ValidatorBase):
                 f"{field_path} must be an instance of LayerStackConfig{owner_context}, "
                 f"got {type(gate_model_config).__name__}"
             )
-        layer_config = cls.__require_tensor_only_layer(
-            gate_model_config.layer_config, field_path, owner_context
-        )
+        layer_config = gate_model_config.layer_config
+        cls.validate_tensor_only_layer(layer_config, field_path, owner_context)
+        layer_config = cast("LayerConfig", layer_config)
         cls.__validate_nested_gate(
             layer_config.gate_config, f"{field_path}.layer_config.gate_config"
         )
@@ -153,9 +153,9 @@ class LayerGateValidator(ValidatorBase):
             )
 
     @staticmethod
-    def __require_tensor_only_layer(
+    def validate_tensor_only_layer(
         layer_config: LayerConfig | None, field_path: str, owner_context: str
-    ) -> LayerConfig:
+    ) -> None:
         from emperor.layers._config import LayerConfig
 
         if layer_config is None:
@@ -169,7 +169,6 @@ class LayerGateValidator(ValidatorBase):
                 "Configured gate stacks must be tensor-only controllers and must "
                 "not depend on caller LayerState fields."
             )
-        return layer_config
 
     @classmethod
     def validate_layer_gate_config(
@@ -213,3 +212,8 @@ class LayerGateValidator(ValidatorBase):
                 "shared_gate_config must be an instance of GateConfig "
                 f"for LayerStackConfig, got {type(shared_gate_config).__name__}"
             )
+
+    @staticmethod
+    def validate_addition_option(option: LayerGateOptions) -> None:
+        if option != LayerGateOptions.ADDITION:
+            raise ValueError(f"Unsupported gate option {option} for LayerGate.")
