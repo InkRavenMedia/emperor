@@ -218,6 +218,14 @@ review_evidence = ""
 blocked_reason = ""
 modules = [
   "src/emperor/halting/_stopping/__init__.py",
+  "src/emperor/halting/_stopping/_validation/__init__.py",
+  "src/emperor/halting/_stopping/_validation/calibration.py",
+  "src/emperor/halting/_stopping/_validation/convergence.py",
+  "src/emperor/halting/_stopping/_validation/position.py",
+  "src/emperor/halting/_stopping/_validation/prediction.py",
+  "src/emperor/halting/_stopping/_validation/reference.py",
+  "src/emperor/halting/_stopping/_validation/retrieval.py",
+  "src/emperor/halting/_stopping/_validation/session.py",
   "src/emperor/halting/_stopping/calibration.py",
   "src/emperor/halting/_stopping/convergence.py",
   "src/emperor/halting/_stopping/position.py",

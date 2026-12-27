@@ -11,49 +11,31 @@ from typing import ClassVar, Generic, TypeVar
 import torch
 from torch import Tensor, nn
 
+from ._validation.reference import (
+    ExitIdentityValidator,
+    ExitReferenceValidator,
+    ReferenceRunValidator,
+)
 from .prediction import PredictionHistory
 
 
 @dataclass(frozen=True)
 class ExitIdentity:
+    VALIDATOR = ExitIdentityValidator
+
     checkpoint: str
     classes: tuple[str, ...]
     preprocessing: str
     cap: int
 
     def __post_init__(self) -> None:
-        if (
-            not all(
-                type(s) is str and s.strip()
-                for s in (self.checkpoint, self.preprocessing)
-            )
-            or type(self.cap) is not int
-            or self.cap < 1
-        ):
-            raise ValueError(
-                "A checkpoint, preprocessing identity and positive cap are required."
-            )
-        if (
-            type(self.classes) is not tuple
-            or len(self.classes) < 2
-            or not all(type(name) is str and name.strip() for name in self.classes)
-            or len(set(self.classes)) != len(self.classes)
-        ):
-            raise ValueError("Expected distinct ordered classes.")
+        self.VALIDATOR.validate_reference_identity(self)
 
     @classmethod
     def capture(
         cls, model: nn.Module, classes: tuple[str, ...], preprocessing: str, cap: int
     ) -> ExitIdentity:
-        if any(module.training for module in model.modules()):
-            raise ValueError("Reference inference requires evaluation mode.")
-        width = getattr(
-            model,
-            "num_classes",
-            getattr(getattr(model, "cfg", None), "output_dim", None),
-        )
-        if width is not None and width != len(classes):
-            raise ValueError("Class count differs from the model output width.")
+        cls.VALIDATOR.validate_evaluation_model(model, classes)
         digest = hashlib.sha256(
             repr((type(model), getattr(model, "cfg", None))).encode()
         )
@@ -74,33 +56,19 @@ class ExitIdentity:
                 digest.update(repr(value).encode())
         return cls(digest.hexdigest(), classes, preprocessing, cap)
 
-    @staticmethod
-    def validate_ids(ids: tuple[str, ...]) -> None:
-        if (
-            not ids
-            or type(ids) is not tuple
-            or len(set(ids)) != len(ids)
-            or not all(type(item) is str and item.strip() for item in ids)
-        ):
-            raise ValueError("Expected unique nonempty sample identifiers.")
+    @classmethod
+    def validate_ids(cls, ids: tuple[str, ...]) -> None:
+        cls.VALIDATOR.validate_ids(ids)
 
     def labeled(self, ids: tuple[str, ...], logits: Tensor, labels: Tensor) -> Tensor:
         self.validate_ids(ids)
-        if (
-            logits.shape != (len(ids), self.cap, len(self.classes))
-            or labels.shape != (len(ids),)
-            or labels.dtype != torch.long
-            or labels.device != logits.device
-        ):
-            raise ValueError(
-                "Expected aligned [sample, depth, class] logits and one label per sample."
-            )
-        if (labels < 0).any() or (labels >= len(self.classes)).any():
-            raise ValueError("Labels must index the declared classes.")
+        self.VALIDATOR.validate_labeled_samples(self, ids, logits, labels)
         return PredictionHistory.distribution(logits.detach())
 
 
 class ReferenceRun(ABC):
+    VALIDATOR = ReferenceRunValidator
+
     current: ClassVar[ContextVar[ReferenceRun | None]] = ContextVar(
         "emperor_reference_run", default=None
     )
@@ -115,13 +83,7 @@ class ReferenceRun(ABC):
         self.depths = torch.zeros(size, dtype=torch.long)
 
     def enter(self, owner: nn.Module, hidden: Tensor, cap: int) -> None:
-        if (
-            id(owner) not in self.owner_ids
-            or self.entered
-            or hidden.size(0) != self.size
-            or cap != self.identity.cap
-        ):
-            raise ValueError("Incompatible reference model, batch or depth schedule.")
+        self.VALIDATOR.validate_entry(self, owner, hidden, cap)
         self.entered = True
 
     @abstractmethod
@@ -139,6 +101,8 @@ _Run = TypeVar("_Run", bound=ReferenceRun)
 
 @dataclass(frozen=True)
 class ExitReference(ABC, Generic[_Run]):
+    VALIDATOR = ExitReferenceValidator
+
     identity: ExitIdentity
     ids: tuple[str, ...]
 
@@ -146,11 +110,9 @@ class ExitReference(ABC, Generic[_Run]):
         self.identity.validate_ids(self.ids)
 
     def start(self, identity: ExitIdentity, query_ids: tuple[str, ...]) -> _Run:
-        if identity != self.identity:
-            raise ValueError("Incompatible or stale exit reference.")
-        identity.validate_ids(query_ids)
-        if not set(query_ids).isdisjoint(self.ids):
-            raise ValueError("Query and reference samples must be disjoint.")
+        self.VALIDATOR.validate_query_identity(
+            identity, self.identity, query_ids, self.ids
+        )
         return self._start(len(query_ids))
 
     @abstractmethod
@@ -160,20 +122,16 @@ class ExitReference(ABC, Generic[_Run]):
     def bind(
         self, model: nn.Module, identity: ExitIdentity, query_ids: tuple[str, ...]
     ) -> Generator[_Run, None, None]:
-        if ReferenceRun.current.get() is not None:
-            raise ValueError("Nested exit references are unsupported.")
-        if identity != ExitIdentity.capture(
+        self.VALIDATOR.validate_exclusive_binding(ReferenceRun.current.get())
+        captured = ExitIdentity.capture(
             model, identity.classes, identity.preprocessing, identity.cap
-        ):
-            raise ValueError("Incompatible or stale model checkpoint.")
+        )
+        self.VALIDATOR.validate_checkpoint_identity(identity, captured)
         run = self.start(identity, query_ids)
         run.owner_ids = {id(module) for module in model.modules()}
         token = ReferenceRun.current.set(run)
         try:
             yield run
-            if not run.entered or not run.depths.all():
-                raise ValueError(
-                    "Incomplete trajectory or escape before the selected exit."
-                )
+            self.VALIDATOR.validate_complete_trajectory(run)
         finally:
             ReferenceRun.current.reset(token)

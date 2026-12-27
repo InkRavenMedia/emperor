@@ -359,3 +359,42 @@ def test_act_checks_only_eligible_logits_and_rejects_without_advancing_state():
     assert final.accumulated_halt_probabilities.tolist() == [1, 0]
     with pytest.raises(ValueError, match="Nonfinite active ACT state"):
         policy.update_halting_state(None, hidden, valid=torch.ones_like(valid))
+
+
+def test_prediction_history_substitution_rejects_before_any_state_change():
+    from emperor.halting import ConfidenceStabilityConfig
+
+    history = ConfidenceStabilityConfig().start()
+
+    class RejectingValidator(history.VALIDATOR):
+        @staticmethod
+        def validate_prediction_history(previous, current):
+            if previous is not None:
+                raise RuntimeError("unchanged history")
+
+    class RejectingHistory(type(history)):
+        VALIDATOR = RejectingValidator
+
+    history = RejectingHistory(ConfidenceStabilityConfig())
+    logits = torch.tensor([[2.0, -torch.inf]])
+    history.observe(logits)
+    previous = history.previous
+    halted = history.halted
+    with pytest.raises(RuntimeError, match="unchanged history"):
+        history.observe(logits)
+    assert history.step == 1
+    assert history.previous is previous
+    assert history.halted is halted
+
+
+def test_acceleration_rejection_keeps_the_previous_velocity_and_validity():
+    policy = AccelerationConfig(0.1)
+    hidden = torch.tensor([[1.0], [2.0]])
+    old = policy.advance(None, hidden, hidden)
+    velocity = old.velocity.clone()
+    valid = old.valid.clone()
+    assert policy.VALIDATOR.validate_aligned_states(hidden, hidden) is None
+    with pytest.raises(ValueError, match="fixed positions and masks"):
+        policy.advance(old, hidden, hidden, ~valid)
+    torch.testing.assert_close(old.velocity, velocity)
+    torch.testing.assert_close(old.valid, valid)

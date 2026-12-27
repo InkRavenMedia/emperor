@@ -7,22 +7,19 @@ from dataclasses import dataclass, field
 import torch
 from torch import Tensor, nn
 
+from ._validation.retrieval import RetrievalIndexValidator, RetrievalRunValidator
 from .reference import ExitIdentity, ExitReference, ReferenceRun
 
 
 @dataclass(frozen=True)
 class RetrievalExitConfig:
+    VALIDATOR = RetrievalIndexValidator
+
     neighbors: int = 12
     confidence_threshold: float = 0.9
 
     def __post_init__(self) -> None:
-        if type(self.neighbors) is not int or self.neighbors < 1:
-            raise ValueError("neighbors must be a positive integer.")
-        if (
-            type(self.confidence_threshold) not in (int, float)
-            or not 0 <= self.confidence_threshold <= 1
-        ):
-            raise ValueError("confidence_threshold must be in [0,1].")
+        self.VALIDATOR.validate_retrieval_settings(self)
 
     def index(
         self,
@@ -33,15 +30,7 @@ class RetrievalExitConfig:
         labels: Tensor,
     ) -> RetrievalIndex:
         log_p = identity.labeled(ids, logits, labels)
-        if (
-            keys.ndim != 2
-            or keys.size(0) != len(ids)
-            or not keys.size(1)
-            or len(ids) < self.neighbors
-        ):
-            raise ValueError("Expected enough aligned reference embeddings.")
-        if not keys.is_floating_point() or not keys.isfinite().all():
-            raise ValueError("Invalid reference embeddings.")
+        self.VALIDATOR.validate_reference_embeddings(keys, ids, self.neighbors)
         confidence, classes = log_p.exp().max(-1)
         usable = (classes == labels[:, None]) & (
             confidence >= self.confidence_threshold
@@ -56,26 +45,20 @@ class RetrievalExitConfig:
 
 
 class RetrievalRun(ReferenceRun):
+    VALIDATOR = RetrievalRunValidator
+
     def __init__(self, index: RetrievalIndex, size: int) -> None:
         super().__init__(index.identity, size)
         self.index = index
 
     @torch.no_grad()
     def select(self, queries: Tensor) -> Tensor:
-        if (
-            queries.ndim != 2
-            or queries.size(0) != self.size
-            or queries.size(1) != self.index.keys.size(1)
-            or not queries.is_floating_point()
-            or not queries.isfinite().all()
-        ):
-            raise ValueError("Incompatible query embeddings.")
+        self.VALIDATOR.validate_query_embeddings(self, queries)
         keys = self.index.keys.to(queries.device, torch.float64)
         distances = torch.cdist(
             queries.double(), keys, compute_mode="donot_use_mm_for_euclid_dist"
         ).square()
-        if not distances.isfinite().all():
-            raise ValueError("Nonfinite retrieval distance.")
+        self.VALIDATOR.validate_finite_distances(distances)
         nearest = distances.argsort(dim=1, stable=True)[
             :, : self.index.policy.neighbors
         ]
@@ -110,6 +93,8 @@ class RetrievalRun(ReferenceRun):
 
 @dataclass(frozen=True)
 class RetrievalIndex(ExitReference[RetrievalRun]):
+    VALIDATOR = RetrievalIndexValidator
+
     policy: RetrievalExitConfig
     keys: Tensor
     votes: Tensor
@@ -117,25 +102,7 @@ class RetrievalIndex(ExitReference[RetrievalRun]):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if (
-            self.keys.ndim != 2
-            or self.keys.size(0) != len(self.ids)
-            or not self.keys.size(1)
-            or len(self.ids) < self.policy.neighbors
-            or self.votes.shape != (len(self.ids), self.identity.cap)
-        ):
-            raise ValueError("Mismatched retrieval index shapes.")
-        if (
-            any(
-                not t.is_floating_point() or t.requires_grad or not t.isfinite().all()
-                for t in (self.keys, self.votes)
-            )
-            or not (
-                (self.votes == 0)
-                | ((self.votes >= self.policy.confidence_threshold) & (self.votes <= 1))
-            ).all()
-        ):
-            raise ValueError("Invalid retrieval data.")
+        self.VALIDATOR.validate_index_data(self)
 
         object.__setattr__(self, "_digest", self._fingerprint())
 
@@ -149,6 +116,5 @@ class RetrievalIndex(ExitReference[RetrievalRun]):
         return digest.digest()
 
     def _start(self, size: int) -> RetrievalRun:
-        if self._fingerprint() != self._digest:
-            raise ValueError("Retrieval index was modified after construction.")
+        self.VALIDATOR.validate_index_fingerprint(self._fingerprint(), self._digest)
         return RetrievalRun(self, size)

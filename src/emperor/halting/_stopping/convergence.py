@@ -7,6 +7,8 @@ from torch import Tensor
 from emperor.halting._base import HaltingStateBase
 from emperor.layers import LayerState
 
+from ._validation.convergence import AccelerationValidator, ContinuousStabilityValidator
+
 
 @dataclass
 class AccelerationState(HaltingStateBase):
@@ -17,25 +19,16 @@ class AccelerationState(HaltingStateBase):
 
 @dataclass(frozen=True)
 class AccelerationConfig:
+    VALIDATOR = AccelerationValidator
+
     threshold: float
 
     def __post_init__(self) -> None:
-        if (
-            type(self.threshold) not in (int, float)
-            or not math.isfinite(self.threshold)
-            or self.threshold <= 0
-        ):
-            raise ValueError("Acceleration threshold must be positive and finite.")
+        self.VALIDATOR.validate_positive_threshold(self.threshold, "Acceleration")
 
-    @staticmethod
-    def validate_input(state: LayerState, training: bool) -> None:
-        if (
-            hasattr(state, "target_key_padding_mask")
-            or getattr(state, "attention_mask", None) is not None
-        ):
-            raise ValueError(
-                "Acceleration requires noncausal answers with fixed positions."
-            )
+    @classmethod
+    def validate_input(cls, state: LayerState, training: bool) -> None:
+        cls.VALIDATOR.validate_input(state, training)
 
     def check_answer(
         self,
@@ -63,29 +56,15 @@ class AccelerationConfig:
         current: Tensor,
         valid: Tensor | None = None,
     ) -> AccelerationState:
-        if (
-            previous.shape != current.shape
-            or current.ndim < 2
-            or not current.is_floating_point()
-            or not previous.is_floating_point()
-            or previous.device != current.device
-            or not current.size(-1)
-        ):
-            raise ValueError("Acceleration needs aligned floating states.")
+        self.VALIDATOR.validate_aligned_states(previous, current)
         if valid is None:
             valid = torch.ones_like(current[..., 0], dtype=torch.bool)
-        if valid.shape != current.shape[:-1] or valid.dtype != torch.bool:
-            raise ValueError("Expected one Boolean validity flag per position.")
-        if state is not None and (
-            state.velocity.shape != current.shape or not torch.equal(state.valid, valid)
-        ):
-            raise ValueError("Acceleration requires fixed positions and masks.")
+        self.VALIDATOR.validate_acceleration_positions(state, current, valid)
         dtype = torch.float64 if current.dtype == torch.float64 else torch.float32
         velocity = (current.to(dtype) - previous.to(dtype)).masked_fill(
             ~valid.unsqueeze(-1), 0
         )
-        if not velocity.isfinite().all():
-            raise ValueError("Nonfinite state at a valid position.")
+        self.VALIDATOR.validate_finite_velocity(velocity)
         stable = torch.zeros_like(valid)
         ready = torch.zeros_like(valid)
         if state is not None:
@@ -104,24 +83,22 @@ class AccelerationConfig:
 
 @dataclass(frozen=True)
 class ContinuousStabilityConfig:
+    VALIDATOR = ContinuousStabilityValidator
+
     distance_threshold: float = 0.001
     min_steps: int = 1
 
     def __post_init__(self) -> None:
-        if (
-            type(self.distance_threshold) not in (int, float)
-            or not math.isfinite(self.distance_threshold)
-            or self.distance_threshold <= 0
-        ):
-            raise ValueError("MSE threshold must be positive and finite.")
-        if type(self.min_steps) is not int or self.min_steps < 1:
-            raise ValueError("min_steps must be a positive integer.")
+        self.VALIDATOR.validate_positive_threshold(self.distance_threshold, "MSE")
+        self.VALIDATOR.validate_minimum_steps(self.min_steps)
 
     def start(self) -> "ContinuousHistory":
         return ContinuousHistory(self)
 
 
 class ContinuousHistory:
+    VALIDATOR = ContinuousStabilityValidator
+
     def __init__(self, policy: ContinuousStabilityConfig) -> None:
         self.policy = policy
         self.step = 0
@@ -133,39 +110,16 @@ class ContinuousHistory:
     def observe(
         self, values: Tensor, valid: Tensor, positions: Tensor | None = None
     ) -> Tensor:
-        if (
-            values.ndim != 3
-            or values.shape[:2] != valid.shape
-            or valid.dtype != torch.bool
-            or not values.is_floating_point()
-            or not values.size(-1)
-        ):
-            raise ValueError(
-                "Expected aligned [sample,position,component] predictions and Boolean mask."
-            )
-        if positions is not None and (
-            positions.shape != valid.shape or positions.dtype != torch.long
-        ):
-            raise ValueError("Position IDs must match the validity mask.")
+        self.VALIDATOR.validate_continuous_predictions(values, valid, positions)
         current = values.masked_fill(~valid.unsqueeze(-1), 0)
-        if not current.isfinite().all():
-            raise ValueError("Nonfinite continuous prediction.")
+        self.VALIDATOR.validate_finite_predictions(current)
         if values.dtype != torch.float64:
             current = current.float()
         ready = torch.zeros_like(valid.any(1))
         if self.previous is not None:
-            if (
-                current.shape != self.previous.shape
-                or self.valid is None
-                or not torch.equal(self.valid, valid)
-                or (self.positions is None) != (positions is None)
-                or (
-                    self.positions is not None
-                    and positions is not None
-                    and not torch.equal(self.positions, positions)
-                )
-            ):
-                raise ValueError("Continuous predictions must remain aligned.")
+            self.VALIDATOR.validate_history_alignment(
+                current, valid, positions, self.previous, self.valid, self.positions
+            )
             error = (current - self.previous).square().mean(-1).sum(1)
             count = valid.sum(1)
             ready = (count > 0) & (
