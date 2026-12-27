@@ -38,6 +38,32 @@ def _config(
 
 
 class TestSharedExperimentConfigValidation(unittest.TestCase):
+    def test_valid_common_checks_return_none_for_each_task(self) -> None:
+        for label, experiment_type, _ in COMMON_EXPERIMENT_CASES:
+            with self.subTest(experiment=label):
+                self.assertIsNone(
+                    experiment_type.VALIDATOR.validate_config(_config(), label)
+                )
+
+    def test_shared_config_check_dispatches_before_allocation(self) -> None:
+        for label, experiment_type, _ in COMMON_EXPERIMENT_CASES:
+            with self.subTest(experiment=label):
+
+                class RejectingWidth(experiment_type.VALIDATOR):
+                    @staticmethod
+                    def validate_output_dim(value, experiment_name, minimum_output_dim):
+                        raise RuntimeError(f"{experiment_name} rejected output")
+
+                class RestrictedTask(experiment_type):
+                    VALIDATOR = RejectingWidth
+
+                cfg = _config(output_dim=4)
+                before = torch.random.get_rng_state()
+                with self.assertRaisesRegex(RuntimeError, f"{label} rejected output"):
+                    RestrictedTask(cfg)
+                self.assertEqual(cfg.output_dim, 4)
+                self.assertTrue(torch.equal(before, torch.random.get_rng_state()))
+
     def test_all_experiments_accept_zero_learning_rate_and_resolved_output_dim(self):
         for label, experiment_type, output_attribute in COMMON_EXPERIMENT_CASES:
             with self.subTest(experiment=label):

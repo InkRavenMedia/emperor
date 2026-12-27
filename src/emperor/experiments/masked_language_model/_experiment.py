@@ -1,29 +1,29 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
-from emperor.experiments._config_validation import _ExperimentConfigValidator
 from emperor.experiments._optimization import ExperimentModule
 
 from ._metrics import MaskedLanguageModelMetricsLogger
 from ._records import MaskedLanguageModelBatch, MaskedLanguageModelStepOutput
+from ._validation import MaskedLanguageModelExperimentValidator
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
 class MaskedLanguageModelExperiment(ExperimentModule):
-    VALIDATOR = _ExperimentConfigValidator
+    VALIDATOR = MaskedLanguageModelExperimentValidator
 
     def __init__(self, cfg: "ModelConfig"):
         super().__init__()
         self.cfg = cfg
-        resolved_config = self.VALIDATOR.resolve(cfg, "Masked-language-model")
-        self.learning_rate = resolved_config.learning_rate
-        self.vocab_size = resolved_config.output_dim
+        self.VALIDATOR.validate_config(cfg, "Masked-language-model")
+        self.learning_rate = cast(float, cfg.learning_rate)
+        self.vocab_size = cast(int, cfg.output_dim)
         self.loss_fn = nn.CrossEntropyLoss(ignore_index=-100, reduction="sum")
         self.metrics = MaskedLanguageModelMetricsLogger()
         self._auxiliary_loss = AuxiliaryLoss("Masked-language-model")
@@ -61,7 +61,7 @@ class MaskedLanguageModelExperiment(ExperimentModule):
         if token_type_ids is not None:
             forward_kwargs["token_type_ids"] = token_type_ids.to(self.device)
 
-        logits, auxiliary_loss, resolved_auxiliary_loss = self._validate_model_output(
+        logits, auxiliary_loss, resolved_auxiliary_loss = self._resolve_model_output(
             self(input_ids, **forward_kwargs),
             labels,
         )
@@ -84,94 +84,32 @@ class MaskedLanguageModelExperiment(ExperimentModule):
     def _unpack_batch(
         self, batch: MaskedLanguageModelBatch
     ) -> tuple[Tensor, Tensor, Tensor | None, Tensor | None]:
+        self.VALIDATOR.validate_batch_width(len(batch))
         if len(batch) == 2:
             input_ids, labels = batch
             unpacked_batch = input_ids, labels, None, None
         elif len(batch) == 3:
             input_ids, labels, attention_mask = batch
             unpacked_batch = input_ids, labels, attention_mask, None
-        elif len(batch) == 4:
+        else:
             input_ids, labels, attention_mask, token_type_ids = batch
             unpacked_batch = input_ids, labels, attention_mask, token_type_ids
-        else:
-            raise ValueError(
-                "MaskedLanguageModelExperiment batches must contain "
-                "(input_ids, labels), (input_ids, labels, attention_mask), "
-                "or (input_ids, labels, attention_mask, token_type_ids)."
-            )
-        self._validate_batch_geometry(*unpacked_batch)
+        self.VALIDATOR.validate_batch_geometry(*unpacked_batch)
         return unpacked_batch
 
-    @staticmethod
-    def _validate_batch_geometry(
-        input_ids: Tensor,
-        labels: Tensor,
-        attention_mask: Tensor | None,
-        token_type_ids: Tensor | None,
-    ) -> None:
-        if (
-            not isinstance(input_ids, Tensor)
-            or not isinstance(labels, Tensor)
-            or input_ids.ndim != 2
-            or labels.ndim != 2
-        ):
-            raise ValueError(
-                "Masked-language-model input IDs and labels must be rank-2 tensors."
-            )
-        if input_ids.shape != labels.shape:
-            raise ValueError(
-                "Masked-language-model input IDs and labels must have equal shapes."
-            )
-        if attention_mask is not None and (
-            not isinstance(attention_mask, Tensor)
-            or attention_mask.ndim != 2
-            or attention_mask.shape != input_ids.shape
-        ):
-            raise ValueError(
-                "Masked-language-model attention mask must be a rank-2 tensor "
-                "matching the input shape."
-            )
-        if token_type_ids is not None and (
-            not isinstance(token_type_ids, Tensor)
-            or token_type_ids.ndim != 2
-            or token_type_ids.shape != input_ids.shape
-        ):
-            raise ValueError(
-                "Masked-language-model token-type IDs must be a rank-2 tensor "
-                "matching the input shape."
-            )
-
-    def _validate_model_output(
+    def _resolve_model_output(
         self,
         output: object,
         labels: Tensor,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
         if isinstance(output, tuple):
-            if len(output) != 2:
-                raise ValueError(
-                    "Masked-language-model tuple outputs must be a two-item tuple "
-                    "containing (logits, auxiliary_loss)."
-                )
-            logits, auxiliary_loss = output
+            self.VALIDATOR.validate_output_pair(cast(tuple[object, ...], output))
+            logits, auxiliary_loss = cast(tuple[Tensor, Tensor | None], output)
         else:
             logits = output
             auxiliary_loss = None
-        if not isinstance(logits, Tensor) or logits.ndim != 3:
-            raise ValueError(
-                "Masked-language-model MLM logits must be a rank-3 tensor with "
-                "shape [batch, sequence, vocabulary]."
-            )
-        if logits.shape[:2] != labels.shape:
-            raise ValueError(
-                "Masked-language-model logits and labels must share batch and "
-                "sequence dimensions."
-            )
-        if logits.size(-1) != self.vocab_size:
-            raise ValueError(
-                "Masked-language-model logits vocabulary dimension must equal "
-                f"config.output_dim ({self.vocab_size}), received "
-                f"{logits.size(-1)}."
-            )
+        self.VALIDATOR.validate_logits(logits, labels, self.vocab_size)
+        logits = cast(Tensor, logits)
         resolved_auxiliary_loss = None
         if auxiliary_loss is not None:
             resolved_auxiliary_loss = self._auxiliary_loss.resolve(

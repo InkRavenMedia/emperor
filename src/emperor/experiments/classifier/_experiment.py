@@ -1,12 +1,12 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
 from torch import Tensor
 
 from emperor.experiments._auxiliary_loss import AuxiliaryLoss
+from emperor.experiments._classification_validation import ClassifierExperimentValidator
 from emperor.experiments._cluster import ClusterExperiment
-from emperor.experiments._config_validation import _ExperimentConfigValidator
 
 from ._metrics import ClassifierMetricsLogger
 from ._records import ClassifierBatch, ClassifierStepOutput
@@ -16,18 +16,18 @@ if TYPE_CHECKING:
 
 
 class ClassifierExperiment(ClusterExperiment):
-    VALIDATOR = _ExperimentConfigValidator
+    VALIDATOR = ClassifierExperimentValidator
 
     def __init__(self, cfg: "ModelConfig"):
         super().__init__(cfg)
         self.cfg = cfg
-        resolved_config = self.VALIDATOR.resolve(
+        self.VALIDATOR.validate_config(
             cfg,
             "Classifier",
             minimum_output_dim=2,
         )
-        self.learning_rate = resolved_config.learning_rate
-        self.num_classes = resolved_config.output_dim
+        self.learning_rate = cast(float, cfg.learning_rate)
+        self.num_classes = cast(int, cfg.output_dim)
         self.loss_fn = nn.CrossEntropyLoss()
         self.metrics = ClassifierMetricsLogger(self.num_classes)
         self._auxiliary_loss = AuxiliaryLoss("Classifier")
@@ -78,7 +78,7 @@ class ClassifierExperiment(ClusterExperiment):
         batch: ClassifierBatch,
     ) -> ClassifierStepOutput:
         inputs, labels = self._unpack_batch(batch)
-        logits, resolved_auxiliary_loss = self._validate_model_output(
+        logits, resolved_auxiliary_loss = self._resolve_model_output(
             self(inputs), labels
         )
         task_loss = self.loss_fn(logits, labels) if labels.numel() else logits.sum()
@@ -87,53 +87,27 @@ class ClassifierExperiment(ClusterExperiment):
             loss = task_loss + resolved_auxiliary_loss
         return ClassifierStepOutput(loss, logits, labels)
 
-    @staticmethod
-    def _unpack_batch(batch: ClassifierBatch) -> ClassifierBatch:
-        if len(batch) != 2:
-            raise ValueError(
-                "ClassifierExperiment batches must contain (inputs, labels)."
-            )
+    @classmethod
+    def _unpack_batch(cls, batch: ClassifierBatch) -> ClassifierBatch:
+        cls.VALIDATOR.validate_batch_fields(batch)
         inputs, labels = batch
-        if not isinstance(inputs, Tensor) or inputs.ndim < 1:
-            raise ValueError(
-                "Classifier input must be a tensor with a batch dimension."
-            )
-        if not isinstance(labels, Tensor) or labels.ndim != 1:
-            raise ValueError("Classifier labels must be a rank-1 tensor.")
-        if inputs.size(0) != labels.size(0):
-            raise ValueError(
-                "Classifier inputs and labels must share the batch dimension."
-            )
+        cls.VALIDATOR.validate_batch_dimensions(inputs, labels)
         return inputs, labels
 
-    def _validate_model_output(
+    def _resolve_model_output(
         self,
         output: object,
         labels: Tensor,
     ) -> tuple[Tensor, Tensor | None]:
         if isinstance(output, tuple):
-            if len(output) != 2:
-                raise ValueError(
-                    "Classifier tuple outputs must be a two-item tuple containing "
-                    "(logits, auxiliary_loss)."
-                )
-            logits, auxiliary_loss = output
+            pair = cast(tuple[object, ...], output)
+            self.VALIDATOR.validate_output_pair(pair)
+            logits, auxiliary_loss = pair
         else:
             logits = output
             auxiliary_loss = None
-        if not isinstance(logits, Tensor) or logits.ndim != 2:
-            raise ValueError(
-                "Classifier logits must be a rank-2 tensor with shape [batch, classes]."
-            )
-        if logits.size(0) != labels.size(0):
-            raise ValueError(
-                "Classifier logits and labels must share the batch dimension."
-            )
-        if logits.size(1) != self.num_classes:
-            raise ValueError(
-                "Classifier logits class dimension must equal config.output_dim "
-                f"({self.num_classes}), received {logits.size(1)}."
-            )
+        self.VALIDATOR.validate_logits(logits, labels, self.num_classes)
+        logits = cast(Tensor, logits)
         resolved_auxiliary_loss = None
         if auxiliary_loss is not None:
             resolved_auxiliary_loss = self._auxiliary_loss.resolve(
