@@ -68,7 +68,10 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
 
     @classmethod
     def validate(cls, model: Layer) -> None:
-        cfg = model.cfg
+        cls.validate_config(model.cfg)
+
+    @classmethod
+    def validate_config(cls, cfg: LayerConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)

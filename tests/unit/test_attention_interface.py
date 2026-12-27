@@ -32,6 +32,7 @@ EXPECTED_EXPORTS = (
     "MultiHeadAttentionConfig",
     "SelfAttentionConfig",
     "SelfAttentionProjectionStrategy",
+    "AttentionNormalizerOptions",
     "IndependentAttentionConfig",
     "SparseTopKAttentionConfig",
     "SoftMixtureAttentionConfig",
@@ -44,7 +45,8 @@ EXPECTED_OWNERS = {
     "AttentionSourceMemoryConfig": "emperor.attention._memory.config",
     "MultiHeadAttentionConfig": "emperor.attention._config",
     "SelfAttentionConfig": "emperor.attention._config",
-    "SelfAttentionProjectionStrategy": ("emperor.attention._config"),
+    "SelfAttentionProjectionStrategy": "emperor.attention._config",
+    "AttentionNormalizerOptions": "emperor.attention._config",
     "IndependentAttentionConfig": ("emperor.attention._config"),
     "SoftMixtureAttentionConfig": "emperor.attention._config",
     "SparseTopKAttentionConfig": "emperor.attention._config",
@@ -499,6 +501,10 @@ print(json.dumps({
                 "return_attention_weights_flag",
                 "projection_strategy",
                 "rotary_base",
+                "window_radius",
+                "global_positions",
+                "normalizer",
+                "entmax_alpha",
             ),
         )
         self.assertEqual(

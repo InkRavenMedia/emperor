@@ -133,6 +133,12 @@ class MultiHeadAttentionConfig(ConfigBase):
         }
 
 
+class AttentionNormalizerOptions(BaseOptions):
+    SOFTMAX = 0
+    SPARSEMAX = 1
+    ENTMAX = 2
+
+
 class SelfAttentionProjectionStrategy(BaseOptions):
     FUSED = 0
     SEPARATE = 1
@@ -153,6 +159,20 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
     )
     rotary_base: float | None = optional_field(
         "Optional RoPE frequency base for full-sequence self-attention; no KV cache offsets."
+    )
+
+    _: KW_ONLY
+    window_radius: int | None = optional_field(
+        "Inclusive token radius for dense local self-attention. Zero attends to the current token."
+    )
+    global_positions: tuple[int, ...] | None = optional_field(
+        "Distinct zero-based positions visible to and from every window, subject to all exclusions."
+    )
+    normalizer: AttentionNormalizerOptions | None = optional_field(
+        "Normalize each visible score row with softmax (default), sparsemax or entmax."
+    )
+    entmax_alpha: float | None = optional_field(
+        "Entmax exponent parameter in [1, 2]. The default 1.5 has a closed-form threshold."
     )
 
     def projection_shapes(self) -> dict[str, tuple[int, int]]:

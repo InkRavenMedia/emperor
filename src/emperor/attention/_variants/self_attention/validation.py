@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, cast
 from torch import Tensor
 
 from emperor.attention._config import (
+    AttentionNormalizerOptions,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
@@ -16,16 +17,71 @@ if TYPE_CHECKING:
 
 
 class SelfAttentionValidator(MultiHeadAttentionValidator):
-    OPTIONAL_FIELDS = MultiHeadAttentionValidator.OPTIONAL_FIELDS | {"rotary_base"}
+    OPTIONAL_FIELDS = MultiHeadAttentionValidator.OPTIONAL_FIELDS | {
+        "rotary_base",
+        "window_radius",
+        "global_positions",
+        "normalizer",
+        "entmax_alpha",
+    }
 
     @classmethod
     def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
         super().validate(model)
         cls.validate_self_attention_dimensions_equal(model)
         cls.validate_projection_strategy(model)
+        config = cast(SelfAttentionConfig, model.cfg)
+        cls.validate_window(config, model.target_sequence_length)
+        cls.validate_normalizer(config)
         cls.validate_rotary_config(
             cast(SelfAttentionConfig, model.cfg), model.embedding_dim // model.num_heads
         )
+
+    @staticmethod
+    def validate_window(config: SelfAttentionConfig, capacity: int) -> None:
+        radius = config.window_radius
+        positions = config.global_positions
+        if radius is None:
+            if positions is not None:
+                raise ValueError("global_positions requires window_radius.")
+            return
+        if type(radius) is not int or radius < 0:
+            raise ValueError("window_radius must be a nonnegative integer.")
+        if (
+            config.source_memory_flag
+            or config.add_key_value_bias_flag
+            or config.zero_attention_flag
+        ):
+            raise ValueError(
+                "A local window cannot include synthetic or memory positions."
+            )
+        if positions is not None and (
+            not isinstance(positions, tuple)
+            or any(
+                type(index) is not int or not 0 <= index < capacity
+                for index in positions
+            )
+            or len(set(positions)) != len(positions)
+        ):
+            raise ValueError(
+                "global_positions must be a tuple of distinct indices within target capacity."
+            )
+
+    @staticmethod
+    def validate_normalizer(config: SelfAttentionConfig) -> None:
+        if config.normalizer is not None and not isinstance(
+            config.normalizer, AttentionNormalizerOptions
+        ):
+            raise TypeError("normalizer must be an AttentionNormalizerOptions member.")
+        alpha = config.entmax_alpha
+        if alpha is not None and (
+            config.normalizer is not AttentionNormalizerOptions.ENTMAX
+            or type(alpha) not in (int, float)
+            or not 1 <= alpha <= 2
+        ):
+            raise ValueError(
+                "entmax_alpha requires ENTMAX and a finite number in [1, 2]."
+            )
 
     @staticmethod
     def validate_rotary_config(config: SelfAttentionConfig, head_dim: int) -> None:
@@ -93,7 +149,17 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> None:
         super().validate_forward_inputs(model, attention_inputs)
-        if cast(SelfAttentionConfig, model.cfg).rotary_base is not None:
+        config = cast(SelfAttentionConfig, model.cfg)
+        if config.window_radius is not None and (
+            attention_inputs.query is not attention_inputs.key
+            or attention_inputs.key is not attention_inputs.value
+            or attention_inputs.static_key is not None
+            or attention_inputs.static_value is not None
+        ):
+            raise ValueError(
+                "A local window requires shared self-attention inputs without static keys or values."
+            )
+        if config.rotary_base is not None:
             if (
                 attention_inputs.static_key is not None
                 or attention_inputs.static_value is not None
