@@ -34,6 +34,29 @@ class CaptureExperiment:
 
 
 class TestMonitorEmissionPolicy(unittest.TestCase):
+    def test_monitor_positive_bounds_retain_distinct_type_policies(self):
+        validator = MonitorSettings.VALIDATOR
+        for value in (True, 1, 2.5):
+            with self.subTest(value=value):
+                self.assertIsNone(
+                    validator.validate_positive_interval("history_size", value)
+                )
+        self.assertIsNone(validator.validate_positive_integer("history_size", 1))
+        for value in (True, False, 2.5):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    TypeError, "history_size must be a positive integer"
+                ):
+                    validator.validate_positive_integer("history_size", value)
+        for check in (
+            validator.validate_positive_interval,
+            validator.validate_positive_integer,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "history_size must be greater than 0"
+            ):
+                check("history_size", 0)
+
     def test_monitor_settings_defaults_validation_and_immutability(self):
         settings = MonitorSettings()
 

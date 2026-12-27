@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from functools import partial, update_wrapper
 from typing import TypeVar, cast
 
+from emperor.monitoring._validation import MonitorValidator
+
 _Observation = TypeVar("_Observation", bound=Callable[[], None])
 
 
@@ -58,6 +60,8 @@ class _ObservedMethod:
 
 
 class MonitorMethodBindings:
+    VALIDATOR = MonitorValidator
+
     def __init__(self, owner: object) -> None:
         self._owner = owner
         self._methods: dict[str, _ObservedMethod] = {}
@@ -96,8 +100,7 @@ class MonitorMethodBindings:
         return cast(_Observation, scope.pending[self])
 
     def observe(self, name: str, observer: Callable[..., object]) -> None:
-        if name in self._methods:
-            raise ValueError(f"{name} already has an observer in this registration.")
+        self.VALIDATOR.validate_observer_registration(name, self._methods)
         method = vars(self._owner).get(name)
         if (
             not isinstance(method, _ObservedMethod)
