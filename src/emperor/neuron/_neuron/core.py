@@ -90,11 +90,9 @@ class Neuron(Module):
             VisitOptimizer.install_hooks(self)
 
     def initialize_route_halting(self, config: HaltingConfig, width: int) -> None:
-        from emperor.halting import AdaptiveComputationTime
-
         model = self._build_from_config(config, input_dim=width)
-        if not isinstance(model, AdaptiveComputationTime):
-            raise TypeError("A winning Neuron requires an ACT route predictor.")
+        self.VALIDATOR.validate_route_halting_model(model)
+        model = cast("AdaptiveComputationTime", model)
         self.__prepare_heads(self.route_halting_model, model)
         # Only the cluster sees the entire trajectory across changes of winner.
         model.tracks_own_trajectory = False
@@ -286,10 +284,7 @@ class Neuron(Module):
     def __signal_input(self, input: Tensor) -> Tensor:
         self.VALIDATOR.validate_forward_input(input)
         self.VALIDATOR.validate_feature_dimension(self, input)
-        if self.sequence_compressor is not None:
-            raise ValueError(
-                "Neuron sequence compression requires whole-sequence input."
-            )
+        self.VALIDATOR.validate_tensor_compression(self)
         if self.training:
             self.batch_counter += 1
         return self.__inject_coordinate_embedding(input)
