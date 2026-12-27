@@ -23,6 +23,26 @@ def constant_output(decoder, scores):
 
 
 class HierarchicalByteDecoderTests(unittest.TestCase):
+    def test_prefix_checks_are_read_only_and_preserve_conditioning_error_order(self):
+        model = decoder_config().build()
+        prefixes = torch.tensor([[[97], [98]]], dtype=torch.int16)
+        lengths = torch.tensor([[1, 1]], dtype=torch.int32)
+        mask = torch.tensor([[True, False]])
+        originals = [tensor.clone() for tensor in (prefixes, lengths, mask)]
+        self.assertIsNone(model.validate_prefixes(prefixes, lengths, mask))
+        self.assertIsNone(
+            model.VALIDATOR.validate_prefix_tensors(prefixes, lengths, mask, mask.shape)
+        )
+        with self.assertRaisesRegex(TypeError, "conditioning must be a floating"):
+            model(
+                torch.ones(1, 2, 6, dtype=torch.long), prefixes.float(), lengths, mask
+            )
+        with self.assertRaisesRegex(ValueError, "prefix must be valid UTF-8") as exc:
+            model.generate_token(torch.zeros(6), prefix=chr(0xD800), max_new_bytes=-1)
+        self.assertIsInstance(exc.exception.__cause__, UnicodeEncodeError)
+        for tensor, original in zip((prefixes, lengths, mask), originals, strict=True):
+            torch.testing.assert_close(tensor, original)
+
     def test_flat_conditioning_and_output_projections_reject_sequence_mixtures(self):
         from emperor.experts import SoftMixtureOfExpertsConfig
         from tests.support.hierarchical_embedding import moe_config
