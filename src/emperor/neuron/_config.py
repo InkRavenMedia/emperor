@@ -1,8 +1,7 @@
 import hashlib
-import math
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.compression import CompressionConfig
 from emperor.config import ConfigBase, optional_field
@@ -19,6 +18,10 @@ from emperor.neuron._options import (
     TerminalRoutingTreeDepthOptions,
 )
 from emperor.neuron._update.config import VisitOptimizerConfig
+from emperor.neuron._validation.configuration import (
+    LocalSequenceLearningValidator,
+    NeuronClusterConfigValidator,
+)
 from emperor.sampler import SamplerConfig
 
 if TYPE_CHECKING:
@@ -138,6 +141,8 @@ class NeuronConfig(ConfigBase):
 
 @dataclass(frozen=True)
 class LocalSequenceLearningConfig:
+    VALIDATOR = LocalSequenceLearningValidator
+
     feedback: NeuronFeedbackConfig
     exit: ExitConfig
     update_option: NeuronUpdateOptions = field(
@@ -146,37 +151,13 @@ class LocalSequenceLearningConfig:
     optimizer_config: VisitOptimizerConfig | None = field(default=None, repr=False)
 
     def validate(self, width: int, max_steps: int) -> None:
-        self.__validate_components(
-            self.feedback, self.exit, self.update_option, self.optimizer_config
-        )
-        self.exit.validate(max_steps, width=width)
-        self.feedback.validate(width)
-        if (
-            isinstance(self.exit, WeightedReadinessVoteConfig)
-            and self.feedback.reconstruction is None
-        ):
-            raise ValueError("Local readiness voting requires reconstruction feedback.")
-
-    @staticmethod
-    def __validate_components(
-        feedback: object, policy: object, update: object, optimizer: object
-    ) -> None:
-        if not isinstance(feedback, NeuronFeedbackConfig):
-            raise TypeError("feedback must be a NeuronFeedbackConfig.")
-        if not isinstance(policy, ExitConfig):
-            raise TypeError("exit must be a concrete ExitConfig.")
-        if not isinstance(update, NeuronUpdateOptions):
-            raise TypeError("update_option requires a NeuronUpdateOptions value.")
-        if optimizer is not None:
-            if update is not NeuronUpdateOptions.PER_VISIT:
-                raise ValueError("optimizer_config requires PER_VISIT.")
-            if not isinstance(optimizer, VisitOptimizerConfig):
-                raise TypeError("optimizer_config requires a VisitOptimizerConfig.")
-            optimizer.validate()
+        self.VALIDATOR.validate(self, width, max_steps)
 
 
 @dataclass
 class NeuronClusterConfig(ConfigBase):
+    VALIDATOR = NeuronClusterConfigValidator
+
     x_axis_total_neurons: int | None = optional_field(
         "Maximum cluster capacity along the x axis."
     )
@@ -308,28 +289,28 @@ class NeuronClusterConfig(ConfigBase):
     )
 
     def learning_identity(self) -> str:
-        if self.learning_config is None:
-            raise ValueError("A local learning identity requires learning_config.")
+        self.VALIDATOR.validate_learning_identity_config(self.learning_config)
+        learning = cast(LocalSequenceLearningConfig, self.learning_config)
         assert self.neuron_config is not None
         contract: tuple[object, ...] = (
             "restored-local-v1",
-            self.learning_config,
+            learning,
             self.neuron_config.terminal_config,
             self.entry_sampler_config,
             self.max_steps,
             self.sequence_routing_mode,
             self.sequence_preserve_positions,
         )
-        policy = self.learning_config.exit
+        policy = learning.exit
         if (
             isinstance(policy, WeightedReadinessVoteConfig)
             and policy.model_config is not None
         ):
             contract += ("readiness", policy.model_config)
-        if self.learning_config.update_option is NeuronUpdateOptions.PER_VISIT:
+        if learning.update_option is NeuronUpdateOptions.PER_VISIT:
             contract += (
-                self.learning_config.update_option,
-                self.learning_config.optimizer_config or VisitOptimizerConfig(),
+                learning.update_option,
+                learning.optimizer_config or VisitOptimizerConfig(),
             )
         terminal = self.neuron_config.terminal_config
         for role, sampler in (
@@ -342,40 +323,23 @@ class NeuronClusterConfig(ConfigBase):
         return hashlib.sha256(stable.encode()).hexdigest()
 
     def sequential_backbone_config(self) -> ConfigBase:
-        if self.sequence_routing_mode is not NeuronSequenceRoutingOptions.SEQUENTIAL:
-            raise ValueError(
-                "A hierarchical decoder cluster requires sequential routing"
-            )
+        self.VALIDATOR.validate_sequential_routing(self.sequence_routing_mode)
         neuron = self.neuron_config
         nucleus = neuron.nucleus_config if neuron is not None else None
-        if nucleus is None or nucleus.model_config is None:
-            raise ValueError("A sequential backbone requires a nucleus model_config")
-        return nucleus.model_config
+        self.VALIDATOR.validate_backbone_model(nucleus)
+        return cast(ConfigBase, cast(NucleusConfig, nucleus).model_config)
 
-    @staticmethod
+    @classmethod
     def validate_routing_balance_loss_weight(
+        cls,
         weight: object,
         mode: NeuronSequenceRoutingOptions | None,
         *,
         has_routing_tree: bool = False,
     ) -> None:
-        if weight is None:
-            return
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
-            raise TypeError("routing_balance_loss_weight must be a number.")
-        if not math.isfinite(weight) or weight < 0:
-            raise ValueError(
-                "routing_balance_loss_weight must be finite and non-negative."
-            )
-        if weight > 0 and mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
-            raise ValueError(
-                "Positive routing_balance_loss_weight requires learned routing."
-            )
-        if weight > 0 and has_routing_tree:
-            raise ValueError(
-                "Positive routing_balance_loss_weight requires a flat terminal router. "
-                "Set routing_tree_config to None or routing_balance_loss_weight to zero."
-            )
+        cls.VALIDATOR.validate_routing_balance_loss_weight(
+            weight, mode, has_routing_tree=has_routing_tree
+        )
 
     def _registry_owner(self) -> type:
         from emperor.neuron._cluster.model import NeuronCluster

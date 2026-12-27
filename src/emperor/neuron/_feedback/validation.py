@@ -150,3 +150,13 @@ class FeedbackValidator:
             memory_valid.shape != valid.shape or memory_valid.dtype != torch.bool
         ):
             raise ValueError("memory_valid must be a matching Boolean mask.")
+
+    @staticmethod
+    def validate_sequence_length(sequence_length: int | None, valid: Tensor) -> None:
+        if sequence_length != valid.size(1):
+            raise ValueError("Feedback sequence_length must match the routed sequence.")
+
+    @staticmethod
+    def validate_trailing_padding(valid: Tensor) -> None:
+        if (valid[:, 1:] & ~valid[:, :-1]).any():
+            raise ValueError("Grouped feedback requires trailing padding.")

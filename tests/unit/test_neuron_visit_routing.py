@@ -19,6 +19,7 @@ from emperor.neuron import (
     PreviousVisitSumConfig,
     VisitOptimizerConfig,
 )
+from emperor.neuron._update import VisitOptimizer
 from emperor.transformer import TransformerEncoderLayerState
 from unit.test_neuron import ScriptedSampler
 from unit.test_neuron_local_routing import (
@@ -406,3 +407,49 @@ def test_exact_packed_updates_match_independent_matrix_calculation(option, dtype
     (result.hidden.sum() + outer).backward()
     torch.testing.assert_close(values.grad, entry_gradient)
     assert recording.supervise() == 1
+
+
+def test_visit_config_dispatches_before_numeric_checks():
+    class RejectingValidator(VisitOptimizerConfig.VALIDATOR):
+        @staticmethod
+        def validate_optimizer_option(option):
+            raise RuntimeError("substituted optimizer option")
+
+    class RejectingConfig(VisitOptimizerConfig):
+        VALIDATOR = RejectingValidator
+
+    with pytest.raises(RuntimeError, match="substituted optimizer option"):
+        RejectingConfig(learning_rate=-1).validate()
+    with pytest.raises(ValueError, match="warmup_steps"):
+        VisitOptimizerConfig(learning_rate=-1, warmup_steps=-1).validate()
+    assert (
+        VisitOptimizerConfig(learning_rate=0, gradient_clip_val=None).validate() is None
+    )
+
+
+def test_visit_moment_validation_preserves_the_checkpoint_and_dispatches():
+    parameter = torch.nn.Parameter(torch.ones(2))
+    state = {
+        "step": torch.tensor(1.0),
+        "exp_avg": torch.ones(2),
+        "exp_avg_sq": torch.ones(2),
+    }
+    owned = {"signal": parameter}
+    incoming = {"signal": state}
+    validator = VisitOptimizer.VALIDATOR
+    assert validator.validate_optimizer_state(owned, incoming, 1) is None
+
+    class RejectingValidator(validator):
+        @staticmethod
+        def validate_optimizer_moments(name, mean, variance):
+            raise RuntimeError(f"substituted moments for {name}")
+
+    with pytest.raises(RuntimeError, match="substituted moments for signal"):
+        RejectingValidator.validate_optimizer_state(owned, incoming, 1)
+    state["exp_avg_sq"][0] = -1
+    original = {key: value.clone() for key, value in state.items()}
+    with pytest.raises(
+        RuntimeError, match="Incompatible Neuron optimizer checkpoint for signal"
+    ):
+        validator.validate_optimizer_state(owned, incoming, 1)
+    assert all(torch.equal(value, original[key]) for key, value in state.items())

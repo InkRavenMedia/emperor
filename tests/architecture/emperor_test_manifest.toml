@@ -1059,6 +1059,7 @@ modules = [
   "src/emperor/neuron/_learning/memory.py",
   "src/emperor/neuron/_learning/records.py",
   "src/emperor/neuron/_learning/scope.py",
+  "src/emperor/neuron/_learning/validation.py",
   "src/emperor/neuron/_monitoring/__init__.py",
   "src/emperor/neuron/_monitoring/callback.py",
   "src/emperor/neuron/_monitoring/diagnostics.py",
@@ -1087,9 +1088,12 @@ modules = [
   "src/emperor/neuron/_update/__init__.py",
   "src/emperor/neuron/_update/config.py",
   "src/emperor/neuron/_update/optimizer.py",
+  "src/emperor/neuron/_update/validation.py",
   "src/emperor/neuron/_validation/__init__.py",
   "src/emperor/neuron/_validation/checkpoint.py",
   "src/emperor/neuron/_validation/common.py",
+  "src/emperor/neuron/_validation/configuration.py",
+  "src/emperor/neuron/_validation/exit.py",
   "src/emperor/neuron/_validation/growth.py",
 ]
 
