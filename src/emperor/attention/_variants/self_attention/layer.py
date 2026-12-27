@@ -1,7 +1,7 @@
 from emperor.attention._base import MultiHeadAttentionAbstract
+from emperor.attention._config import SelfAttentionConfig
 from emperor.attention._ops.masking import Mask
 from emperor.attention._ops.reshaping import AttentionReshaper
-from emperor.attention._variants.self_attention.config import SelfAttentionConfig
 from emperor.attention._variants.self_attention.processing import (
     SelfAttentionProcessor,
 )

@@ -3,11 +3,11 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
-from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.attention._variants.self_attention.config import (
+from emperor.attention._config import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
+from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.layers import RecurrentCompositionConfig
 
 if TYPE_CHECKING:

@@ -6,13 +6,13 @@ from torch import Tensor
 from emperor.attention._ops.processing import MaskedAttentionProcessor
 
 if TYPE_CHECKING:
+    from emperor.attention._config import SelfAttentionConfig
     from emperor.attention._ops.projection import ProjectorBase
     from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
-    from emperor.attention._variants.self_attention.config import SelfAttentionConfig
 
 
 class SelfAttentionProcessor(MaskedAttentionProcessor):

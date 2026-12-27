@@ -4,7 +4,7 @@ import torch
 from torch import Tensor
 
 if TYPE_CHECKING:
-    from emperor.attention._variants.mixer.config import MixerAttentionConfig
+    from emperor.attention._config import MixerAttentionConfig
     from emperor.attention._variants.mixer.reshaping import MixerReshaper
     from emperor.memory import SourceMemoryInterface
 

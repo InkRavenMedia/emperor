@@ -3,13 +3,13 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor, nn
 
+from emperor.attention._config import SoftMixtureAttentionConfig
 from emperor.attention._ops.projection import ProjectorBase
 from emperor.attention._runtime import (
     AttentionProjectionState,
     AttentionRuntimeLayout,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._variants.mixture.config import SoftMixtureAttentionConfig
 from emperor.attention._variants.mixture.processing import (
     MixtureOfAttentionHeadsProcessor,
 )

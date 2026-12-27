@@ -61,6 +61,18 @@ class EmperorTestFamilyRunnerTests(unittest.TestCase):
         )
         self.assertEqual(mutation.pytest_add_cli_args_test_selection, files)
 
+    def test_attention_collects_pytest_contracts_and_excludes_training(self) -> None:
+        from mutmut.configuration import Config
+
+        family = load_family(PROJECT_ROOT, "attention")
+        runner = emperor_test_family._family_test_arguments(PROJECT_ROOT, family)
+        self.assertEqual(runner[:3], ("pytest", "-m", "not training"))
+        self.assertIn("tests/unit/test_attention_soft_moe.py", runner)
+        base = Config.get()
+        mutation = emperor_test_family._mutation_config(PROJECT_ROOT, family, base)
+        self.assertEqual(mutation.pytest_add_cli_args[-2:], ["-m", "not training"])
+        self.assertEqual(mutation.pytest_add_cli_args_test_selection, list(runner[3:]))
+
     def test_unmarked_families_keep_their_unittest_modules(self) -> None:
         family = load_family(PROJECT_ROOT, "linears")
         modules = emperor_test_family._family_test_modules(PROJECT_ROOT, family)

@@ -43,14 +43,12 @@ EXPECTED_EXPORTS = (
 EXPECTED_OWNERS = {
     "AttentionSourceMemoryConfig": "emperor.attention._memory.config",
     "MultiHeadAttentionConfig": "emperor.attention._config",
-    "SelfAttentionConfig": "emperor.attention._variants.self_attention.config",
-    "SelfAttentionProjectionStrategy": (
-        "emperor.attention._variants.self_attention.config"
-    ),
-    "IndependentAttentionConfig": ("emperor.attention._variants.independent.config"),
-    "SoftMixtureAttentionConfig": "emperor.attention._variants.mixture.config",
-    "SparseTopKAttentionConfig": "emperor.attention._variants.mixture.config",
-    "MixerAttentionConfig": "emperor.attention._variants.mixer.config",
+    "SelfAttentionConfig": "emperor.attention._config",
+    "SelfAttentionProjectionStrategy": ("emperor.attention._config"),
+    "IndependentAttentionConfig": ("emperor.attention._config"),
+    "SoftMixtureAttentionConfig": "emperor.attention._config",
+    "SparseTopKAttentionConfig": "emperor.attention._config",
+    "MixerAttentionConfig": "emperor.attention._config",
     "AttentionLayerState": "emperor.attention._state",
     "AttentionMonitorCallback": "emperor.attention._monitoring.callback",
 }
@@ -355,13 +353,7 @@ import sys
 
 import emperor.attention as attention
 
-expected_eager_modules = (
-    "emperor.attention._config",
-    "emperor.attention._variants.independent.config",
-    "emperor.attention._variants.self_attention.config",
-    "emperor.attention._variants.mixture.config",
-    "emperor.attention._variants.mixer.config",
-)
+expected_eager_modules = ("emperor.attention._config",)
 heavy_modules = (
     "emperor.attention._base",
     "emperor.attention._runtime",
