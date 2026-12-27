@@ -1,13 +1,17 @@
 from collections.abc import Sequence
+from typing import cast
 
 import torch
 from torch import Tensor
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
 from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
+from emperor.datasets.text.bert_pretraining._validation import BertBatchValidator
 
 
 class BertPretrainingCollator:
+    VALIDATOR = BertBatchValidator
+
     def __init__(
         self,
         special_token_ids: BertSpecialTokenIds,
@@ -45,19 +49,16 @@ class BertPretrainingCollator:
     def _stack_batch(
         self, batch: Sequence[Sequence[Tensor] | Tensor]
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if len(batch) == 0:
-            raise ValueError("BertPretrainingCollator received no samples.")
+        self.VALIDATOR.validate_nonempty_batch(batch)
 
         input_ids: list[Tensor] = []
         token_type_ids: list[Tensor] = []
         next_sentence_labels: list[Tensor] = []
         for sample in batch:
-            if not isinstance(sample, Sequence) or len(sample) != 3:
-                raise TypeError(
-                    "BertPretrainingCollator expects samples containing "
-                    "(input_ids, token_type_ids, next_sentence_label)."
-                )
-            sample_input_ids, sample_token_type_ids, sample_next_sentence_label = sample
+            self.VALIDATOR.validate_sample_fields(sample)
+            sample_input_ids, sample_token_type_ids, sample_next_sentence_label = cast(
+                Sequence[Tensor], sample
+            )
             input_ids.append(torch.as_tensor(sample_input_ids, dtype=torch.long))
             token_type_ids.append(
                 torch.as_tensor(sample_token_type_ids, dtype=torch.long)

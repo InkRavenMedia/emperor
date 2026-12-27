@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, TypeVar
 import torch
 from torch import Tensor
 
+from emperor.datasets.text.bert_pretraining._validation import BertPairValidator
+
 if TYPE_CHECKING:
     from emperor.datasets.text._wordpiece import WordPieceEncoder
 
@@ -21,6 +23,8 @@ _Token = TypeVar("_Token")
 
 @dataclass(frozen=True)
 class BertPretrainingExample:
+    VALIDATOR = BertPairValidator
+
     input_ids: Tensor
     token_type_ids: Tensor
     next_sentence_label: Tensor
@@ -75,13 +79,11 @@ class BertPretrainingExample:
         sequence_length: int,
         special_token_ids: BertSpecialTokenIds,
     ) -> tuple[Tensor, Tensor]:
-        if sequence_length < 5:
-            raise ValueError("sequence_length must be at least 5 for BERT pairs.")
+        cls.VALIDATOR.validate_pair_sequence_length(sequence_length)
 
         tokens_a = list(tokens_a)
         tokens_b = list(tokens_b)
-        if not tokens_a or not tokens_b:
-            raise ValueError("Both sentence-pair segments must contain tokens.")
+        cls.VALIDATOR.validate_nonempty_segments(tokens_a, tokens_b)
 
         cls.truncate_longest_first(tokens_a, tokens_b, sequence_length - 3)
 

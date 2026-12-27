@@ -7,10 +7,13 @@ from dataclasses import dataclass
 from emperor.datasets.text.bert_pretraining._tokenizer import (
     BertWordPieceTrainer,
 )
+from emperor.datasets.text.bert_pretraining._validation import BertPairValidator
 
 
 @dataclass(frozen=True)
 class BertNextSentencePair:
+    VALIDATOR = BertPairValidator
+
     sentence_a: str
     sentence_b: str
     next_sentence_label: int
@@ -24,8 +27,7 @@ class BertNextSentencePair:
         random_next_probability: float = 0.5,
         rng: random.Random | None = None,
     ) -> list[BertNextSentencePair]:
-        if random_next_probability < 0.0 or random_next_probability > 1.0:
-            raise ValueError("random_next_probability must be between 0.0 and 1.0.")
+        cls.VALIDATOR.validate_random_next_probability(random_next_probability)
 
         units = list(BertWordPieceTrainer.normalise_text_units(text_units))
         if len(units) < 2:
