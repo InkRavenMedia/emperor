@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,21 +9,29 @@ from typing import Self
 import torch
 from torch import Tensor, nn
 
+from emperor.sampler._balancing.validation import (
+    BalanceConfigValidator,
+    RoutingBatchValidator,
+)
+
 
 @dataclass(frozen=True)
 class GainConfig:
+    VALIDATOR = BalanceConfigValidator
+
     gain: float = 0.001
 
     def __post_init__(self) -> None:
         self.validate_gain(self.gain)
 
-    @staticmethod
-    def validate_gain(gain: float) -> None:
-        if isinstance(gain, bool) or not math.isfinite(gain) or gain < 0:
-            raise ValueError("gain must be finite and non-negative.")
+    @classmethod
+    def validate_gain(cls, gain: float) -> None:
+        cls.VALIDATOR.validate_gain(gain)
 
 
 class RoutingBatch:
+    VALIDATOR = RoutingBatchValidator
+
     _active: ContextVar[RoutingBatch | None] = ContextVar("routing_batch", default=None)
 
     def __init__(self, training: bool) -> None:
@@ -53,10 +60,7 @@ class RoutingBatch:
     def recomputing(cls) -> bool:
         if torch._C._current_graph_task_id() == -1:
             return False
-        if cls._active.get() is None:
-            raise RuntimeError(
-                "Checkpointed routing requires RoutingBatch.collect() around forward and backward."
-            )
+        cls.VALIDATOR.validate_active_batch(cls._active.get())
         return True
 
     @classmethod
@@ -64,10 +68,7 @@ class RoutingBatch:
         batch = cls._active.get()
         pending = batch.observations.get(owner) if batch is not None else None
         if cls.recomputing():
-            if pending and len(pending) > 1:
-                raise RuntimeError(
-                    "Checkpoint replay of repeated price updates is unsupported."
-                )
+            cls.VALIDATOR.validate_price_replay(pending)
             return prices
         return pending[-1][0] if pending else prices
 
@@ -77,10 +78,7 @@ class RoutingBatch:
             return
         batch = cls._active.get()
         if cls.recomputing():
-            if batch is not None and owner not in batch.observations:
-                raise RuntimeError(
-                    "Stateful routing requires non-reentrant checkpointing."
-                )
+            cls.VALIDATOR.validate_replayed_observation(batch, owner)
             return
         if batch is None:
             with torch.no_grad():

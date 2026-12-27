@@ -1,15 +1,18 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
 
 from emperor.nn import Module
+from emperor.sampler._selection.validation import AuxiliaryLossValidator
 
 if TYPE_CHECKING:
     from emperor.sampler._config import SamplerConfig
 
 
 class AuxiliaryLossBase:
+    VALIDATOR = AuxiliaryLossValidator
+
     def __init__(self, loss_weight: float = 0.0):
         self.loss_weight = loss_weight
 
@@ -27,20 +30,6 @@ class AuxiliaryLossBase:
             setattr(self, attr, value)
         else:
             setattr(self, attr, current + value)
-
-    def _is_accumulation_none(self, accumulation: Tensor | None) -> None:
-        if accumulation is None:
-            raise ValueError(
-                "`self.accumulation` is `None`. Please call "
-                "`update_accumulation` before validating accumulation."
-            )
-
-    def _is_valid_input(self, input: Tensor | None, obj: object) -> None:
-        if input is None:
-            raise ValueError(
-                "A valid input tensor is required when `loss_weight` > 0, "
-                f"for {obj.__class__.__name__} instance."
-            )
 
     def reset_loss(self) -> None:
         raise NotImplementedError(
@@ -72,7 +61,7 @@ class CoefficientOfVariationLoss(AuxiliaryLossBase):
     def update_accumulation(self, gates: Tensor | None = None) -> None:
         if self.is_loss_weight_zero():
             return
-        self._is_valid_input(gates, self)
+        self.VALIDATOR.validate_weighted_input(gates, self)
         probability = torch.sum(gates, dim=0)
         self._accumulate("gates_accumulation", probability)
 
@@ -82,7 +71,7 @@ class CoefficientOfVariationLoss(AuxiliaryLossBase):
         return self.__compute_coefficient_of_variation()
 
     def __has_single_sample(self) -> bool:
-        self._is_accumulation_none(self.gates_accumulation)
+        self.VALIDATOR.validate_accumulation(self.gates_accumulation)
         return self.gates_accumulation.shape[0] == 1
 
     def __compute_coefficient_of_variation(self) -> Tensor:
@@ -114,8 +103,8 @@ class SwitchLoss(AuxiliaryLossBase):
     ) -> None:
         if self.is_loss_weight_zero():
             return
-        self._is_valid_input(probabilities, self)
-        self._is_valid_input(gates, self)
+        self.VALIDATOR.validate_weighted_input(probabilities, self)
+        self.VALIDATOR.validate_weighted_input(gates, self)
         self.accumulate_totals(probabilities.sum(dim=0), (gates > 0).float().sum(dim=0))
 
     def accumulate_totals(self, probability_mass: Tensor, visits: Tensor) -> None:
@@ -123,8 +112,8 @@ class SwitchLoss(AuxiliaryLossBase):
         self._accumulate("frequency_accumulation", visits)
 
     def _compute_loss(self) -> Tensor:
-        self._is_accumulation_none(self.probability_accumulation)
-        self._is_accumulation_none(self.frequency_accumulation)
+        self.VALIDATOR.validate_accumulation(self.probability_accumulation)
+        self.VALIDATOR.validate_accumulation(self.frequency_accumulation)
         return self.__compute_switch_loss()
 
     def __compute_switch_loss(self) -> Tensor:
@@ -151,7 +140,7 @@ class ZeroCentredLoss(AuxiliaryLossBase):
     def update_accumulation(self, logits: Tensor | None = None) -> None:
         if self.is_loss_weight_zero():
             return
-        self._is_valid_input(logits, self)
+        self.VALIDATOR.validate_weighted_input(logits, self)
         squared_log_sum_exp = self.__compute_squared_log_sum_exp(logits)
         self._accumulate("squared_log_sum_exp_accumulation", squared_log_sum_exp)
         count = logits.new_ones((), dtype=torch.long) * logits.size(0)
@@ -163,8 +152,8 @@ class ZeroCentredLoss(AuxiliaryLossBase):
         return torch.logsumexp(logits, dim=1).square().sum()
 
     def _compute_loss(self) -> Tensor:
-        self._is_accumulation_none(self.squared_log_sum_exp_accumulation)
-        self._is_accumulation_none(self.count_accumulation)
+        self.VALIDATOR.validate_accumulation(self.squared_log_sum_exp_accumulation)
+        self.VALIDATOR.validate_accumulation(self.count_accumulation)
         return self.__compute_zero_centred_loss()
 
     def __compute_zero_centred_loss(self):
@@ -176,9 +165,9 @@ class ZeroCentredLoss(AuxiliaryLossBase):
 class MutualInformationLoss(AuxiliaryLossBase):
     def __init__(self, loss_weight: float = 0.0):
         super().__init__(loss_weight)
-        self.log_probabilities = []
-        self.probabilities = []
-        self.skip_masks = []
+        self.log_probabilities: list[Tensor] = []
+        self.probabilities: list[Tensor] = []
+        self.skip_masks: list[Tensor] = []
 
     def reset_loss(self) -> None:
         self.log_probabilities = []
@@ -194,27 +183,20 @@ class MutualInformationLoss(AuxiliaryLossBase):
         if self.is_loss_weight_zero():
             return
 
-        self._is_valid_input(logits, self)
-        self._is_valid_input(probabilities, self)
-        self._is_valid_input(skip_masks, self)
+        self.VALIDATOR.validate_weighted_input(logits, self)
+        self.VALIDATOR.validate_weighted_input(probabilities, self)
+        self.VALIDATOR.validate_weighted_input(skip_masks, self)
 
-        log_probabilities = torch.log_softmax(logits, dim=1)
+        log_probabilities = torch.log_softmax(cast(Tensor, logits), dim=1)
         self.log_probabilities.append(log_probabilities)
-        self.probabilities.append(probabilities)
-        self.skip_masks.append(skip_masks)
+        self.probabilities.append(cast(Tensor, probabilities))
+        self.skip_masks.append(cast(Tensor, skip_masks))
 
     def _compute_loss(self) -> Tensor:
-        self._is_accumulation_list_empty(self.log_probabilities)
-        self._is_accumulation_list_empty(self.probabilities)
-        self._is_accumulation_list_empty(self.skip_masks)
+        self.VALIDATOR.validate_accumulation_list(self.log_probabilities)
+        self.VALIDATOR.validate_accumulation_list(self.probabilities)
+        self.VALIDATOR.validate_accumulation_list(self.skip_masks)
         return self.__compute_mutual_information_loss()
-
-    def _is_accumulation_list_empty(self, accumulation: list) -> None:
-        if len(accumulation) == 0:
-            raise ValueError(
-                "`self.accumulation_list` is `empty`. Please call "
-                "`update_accumulation` before validating accumulation."
-            )
 
     def __compute_mutual_information_loss(self):
         probabilities = torch.vstack(self.probabilities)

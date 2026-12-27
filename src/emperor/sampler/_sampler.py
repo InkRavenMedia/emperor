@@ -86,8 +86,7 @@ class SamplerModel(Module):
         self, rows: Tensor, mask: Tensor | None
     ) -> tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]:
         if mask is not None:
-            if not isinstance(mask, Tensor) or mask.shape != (rows.shape[0], 1):
-                raise ValueError("Routing skip_mask must be [rows, 1].")
+            self.VALIDATOR.validate_routing_mask(rows, mask)
             rows = rows.masked_fill((mask == 0) & ~rows.isfinite(), 0)
         sampler = self.sampler_model
         with RoutingBatch.collect(self.training):
@@ -100,13 +99,7 @@ class SamplerModel(Module):
                     state = self.router(
                         rows, input_mask=None if mask is None else mask.bool()
                     )
-                    if state.loss is not None and (
-                        state.loss.requires_grad
-                        or bool(state.loss.detach().ne(0).any())
-                    ):
-                        raise ValueError(
-                            "Routing projections must not add an auxiliary loss."
-                        )
+                    self.VALIDATOR.validate_projection_loss(state.loss)
                     logits = state.hidden
                 output, logits = sampler.select_with_logits(logits, mask)
             SamplerUsageTrackerManager.maybe_record_sampler_output(self, output)

@@ -4,15 +4,17 @@ import torch
 from torch import Tensor
 
 from emperor.sampler._balancing.base import BiasBalance
+from emperor.sampler._balancing.validation import BalanceConfigValidator
 
 
 @dataclass(frozen=True)
 class HistogramBalanceConfig:
+    VALIDATOR = BalanceConfigValidator
+
     bins: int = 1000
 
     def __post_init__(self) -> None:
-        if type(self.bins) is not int or self.bins < 1:
-            raise ValueError("bins must be a positive integer.")
+        self.VALIDATOR.validate_histogram_bins(self.bins)
 
     def build(self, width: int, k: int) -> "HistogramBalance":
         return HistogramBalance(width, k, self)

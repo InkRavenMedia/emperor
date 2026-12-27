@@ -54,6 +54,35 @@ class NonlinearScorer(Module):
 
 
 class TestTokenSampler(unittest.TestCase):
+    def test_padding_checks_return_none_and_leave_the_mask_unchanged(self):
+        mask = torch.tensor([[0.0, -torch.inf]])
+        original = mask.clone()
+        hidden = torch.tensor([[[2.0, 1.0], [3.0, 1.0]]], requires_grad=True)
+        validator = TokenSamplerModel.VALIDATOR
+        self.assertIsNone(validator.validate_padding_mask(hidden, mask))
+        self.assertIsNone(validator.validate_unpadded_tokens(mask.isneginf()))
+        sampler = identity_score_sampler()
+        result = sampler(hidden, mask)
+        self.assertEqual(result.indices.tolist(), [[0]])
+        result.weights.sum().backward()
+        self.assertGreater(hidden.grad[0, 0, 0].item(), 0)
+        self.assertTrue(hidden.grad[0, 1].eq(0).all())
+        torch.testing.assert_close(original, mask)
+
+    def test_padding_check_can_reject_before_logits_or_mask_conversion(self):
+        class RejectingValidator(TokenSamplerModel.VALIDATOR):
+            @staticmethod
+            def validate_padding_mask(hidden, padding_mask):
+                raise RuntimeError("custom padding check")
+
+        class RejectingSampler(TokenSamplerModel):
+            VALIDATOR = RejectingValidator
+
+        sampler = RejectingSampler(sampler_config())
+        with self.assertRaisesRegex(RuntimeError, "custom padding check"):
+            sampler(torch.zeros(1, 2, 2), torch.zeros(1, 2))
+        self.assertTrue(sampler(torch.ones(1, 2, 2)).valid.all())
+
     def test_sampler_selects_per_sequence_and_ranks_logits_before_sigmoid_saturation(
         self,
     ):

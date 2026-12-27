@@ -1,5 +1,3 @@
-import math
-
 import torch
 import torch.nn.functional as F
 from torch import Tensor
@@ -8,27 +6,7 @@ from emperor.layers import LayerState
 from emperor.nn import Module
 from emperor.sampler._balancing.base import RoutingBatch, RoutingPolicy
 from emperor.sampler._config import CentroidRouterConfig
-from emperor.sampler._validation import RouterModelValidator
-
-
-class CentroidRouterValidator(RouterModelValidator):
-    OPTIONAL_FIELDS = RouterModelValidator.OPTIONAL_FIELDS | {"model_config"}
-
-    @classmethod
-    def validate(cls, model: "CentroidRouter") -> None:
-        super().validate(model)
-        cfg = model.cfg
-        if not 0 <= cfg.retention <= 1 or not math.isfinite(cfg.gain) or cfg.gain < 0:
-            raise ValueError(
-                "Centroid retention must be in [0,1] and gain finite and non-negative."
-            )
-        if cfg.output_dim is not None or cfg.noisy_topk_flag:
-            raise ValueError("Centroids require one cosine per candidate.")
-
-    @staticmethod
-    def _validate_model_config(model_config: object) -> None:
-        if model_config is not None:
-            raise ValueError("Centroid routing has no projection model.")
+from emperor.sampler._validation import CentroidRouterValidator
 
 
 class CentroidState(RoutingPolicy):
