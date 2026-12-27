@@ -1,5 +1,5 @@
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
@@ -22,10 +22,24 @@ from emperor.parametric._mixtures.config import (
 from emperor.parametric._mixtures.validation import ParametricDimensionValidator
 
 if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterAugmentationConfig,
+    )
     from emperor.parametric._handlers import (
         ParameterHandlerBase,
     )
     from emperor.parametric._layer import ParametricLayer
+
+    class _AugmentationValidation(Protocol):
+        def validate_grouping_configuration(
+            self, config: AdaptiveParameterAugmentationConfig
+        ) -> None: ...
+        def validate_generator_templates(
+            self, config: AdaptiveParameterAugmentationConfig
+        ) -> None: ...
+
+    class _AugmentationOwner(Protocol):
+        VALIDATOR: _AugmentationValidation
 
 
 class ParametricLayerValidator(ParametricDimensionValidator):
@@ -225,9 +239,10 @@ class ParametricLayerValidator(ParametricDimensionValidator):
                 "AdaptiveParameterAugmentationConfig for ParametricLayer, "
                 f"got {type(model.adaptive_augmentation_config).__name__}."
             )
-        augmentation_validator = (
-            model.adaptive_augmentation_config.registry_owner().VALIDATOR
+        owner = cast(
+            "_AugmentationOwner", model.adaptive_augmentation_config.registry_owner()
         )
+        augmentation_validator = owner.VALIDATOR
         if isinstance(
             model.adaptive_augmentation_config.weight_config,
             AdaptiveMatrixWeightsMixtureConfig,

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import partial
+from typing import Literal, overload
 
+from emperor.attention import AttentionVariants
 from emperor.experts import (
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
@@ -142,6 +144,30 @@ def _projection_stack(
     )
 
 
+@overload
+def _attention(
+    runtime: RuntimeOptions,
+    attention_options: TransformerAttentionOptions,
+    *,
+    target_length: int,
+    source_length: int,
+    causal: bool,
+    self_attention: Literal[True],
+) -> AttentionVariants.SelfProcessing: ...
+
+
+@overload
+def _attention(
+    runtime: RuntimeOptions,
+    attention_options: TransformerAttentionOptions,
+    *,
+    target_length: int,
+    source_length: int,
+    causal: bool,
+    self_attention: Literal[False],
+) -> AttentionVariants.Cross: ...
+
+
 def _attention(
     runtime: RuntimeOptions,
     attention_options: TransformerAttentionOptions,
@@ -150,7 +176,7 @@ def _attention(
     source_length: int,
     causal: bool,
     self_attention: bool,
-):
+) -> AttentionVariants.SelfProcessing | AttentionVariants.Cross:
     if attention_options.source_memory_flag and not self_attention:
         raise ValueError(
             "Source memory is supported only for self-attention, not decoder cross-attention."

@@ -76,7 +76,7 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
         cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)
-        cls._validate_dropout_probability(cfg.dropout_probability)
+        cls._validate_dropout_probability(cast(float, cfg.dropout_probability))
         cls._validate_model_config(cfg.layer_model_config)
 
     @classmethod
@@ -85,7 +85,7 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
         cls.validate_field_types(cfg)
         cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)
         cls.validate_dimensions(input_dim=cfg.input_dim, output_dim=cfg.output_dim)
-        cls._validate_dropout_probability(cfg.dropout_probability)
+        cls._validate_dropout_probability(cast(float, cfg.dropout_probability))
         cls._validate_residual_config(cfg.residual_config)
         cls._validate_residual_dimensions(
             cfg.input_dim,

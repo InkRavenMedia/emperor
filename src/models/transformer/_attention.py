@@ -1,11 +1,12 @@
 """Translation attention defaults shared by dense and expert packages."""
 
-from typing import Any, Final, Protocol, cast
+from typing import Any, Final, Literal, Protocol, cast, overload
 
 import torch
 
 from emperor.attention import (
     AttentionSourceMemoryConfig,
+    AttentionVariants,
     IndependentAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
@@ -45,6 +46,38 @@ def use_sparse_attention(
     if self_attention and use_kv_expert_models:
         raise ValueError(f"{family.__name__} cannot use expert key/value projections.")
     return False
+
+
+@overload
+def translation_attention(
+    runtime: _Runtime,
+    options: _Attention,
+    *,
+    target_length: int,
+    source_length: int,
+    causal: bool,
+    self_attention: Literal[True],
+    projection: ConfigBase | None,
+    source_memory: AttentionSourceMemoryConfig | None,
+    experts: SparseTopKMixtureOfExpertsConfig | None = None,
+    use_kv_expert_models: bool = False,
+) -> AttentionVariants.SelfProcessing: ...
+
+
+@overload
+def translation_attention(
+    runtime: _Runtime,
+    options: _Attention,
+    *,
+    target_length: int,
+    source_length: int,
+    causal: bool,
+    self_attention: Literal[False],
+    projection: ConfigBase | None,
+    source_memory: AttentionSourceMemoryConfig | None,
+    experts: SparseTopKMixtureOfExpertsConfig | None = None,
+    use_kv_expert_models: bool = False,
+) -> AttentionVariants.Cross: ...
 
 
 def translation_attention(
