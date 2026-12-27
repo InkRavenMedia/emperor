@@ -3,10 +3,12 @@ from __future__ import annotations
 import random
 from collections.abc import Iterable
 from functools import cached_property
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import torch
 from torch.utils.data import DataLoader, TensorDataset
+
+from emperor.datasets.text.bert_pretraining._validation import BertPretrainingValidator
 
 if TYPE_CHECKING:
     from emperor.datasets.text._corpus import CorpusSource
@@ -36,6 +38,8 @@ from emperor.datasets.text.bert_pretraining._tokenizer import (
 
 
 class _TorchTextBertPretraining(DataModule):
+    VALIDATOR = BertPretrainingValidator
+
     target_vocab_size: int = BERT_PRETRAINING_TARGET_VOCAB_SIZE
     vocab_size: int = target_vocab_size
     num_classes: int = target_vocab_size
@@ -58,16 +62,9 @@ class _TorchTextBertPretraining(DataModule):
         drop_last: bool | None = None,
         seed: int | None = None,
     ) -> None:
-        if sequence_length < 5:
-            raise ValueError("sequence_length must be at least 5.")
-        if batch_size <= 0:
-            raise ValueError("batch_size must be greater than 0.")
-        for name, value in (
-            ("mlm_probability", mlm_probability),
-            ("random_next_probability", random_next_probability),
-        ):
-            if not 0 <= value <= 1:
-                raise ValueError(f"{name} must be between 0.0 and 1.0.")
+        self.VALIDATOR.validate_training_settings(
+            sequence_length, batch_size, mlm_probability, random_next_probability
+        )
         super().__init__(root=root, num_workers=num_workers)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
@@ -152,13 +149,14 @@ class _TorchTextBertPretraining(DataModule):
         data_iter: Iterable[str],
         rng: random.Random | None,
     ) -> TensorDataset:
-        if self.tokenizer is None or self.special_token_ids is None:
-            raise RuntimeError("Tokenizer must be built before the dataset.")
+        self.VALIDATOR.validate_dataset_tokenizer(
+            self.tokenizer, self.special_token_ids
+        )
         examples = BertPretrainingExample.from_text(
             data_iter,
-            tokenizer=self.tokenizer,
+            tokenizer=cast("WordPieceTokenizer", self.tokenizer),
             sequence_length=self.sequence_length,
-            special_token_ids=self.special_token_ids,
+            special_token_ids=cast(BertSpecialTokenIds, self.special_token_ids),
             random_next_probability=self.random_next_probability,
             rng=rng,
         )
@@ -185,11 +183,10 @@ class _TorchTextBertPretraining(DataModule):
     def _dataloader(
         self, data: TensorDataset, stream: SplitRandomness, *, train: bool = False
     ) -> DataLoader[object]:
-        if self.special_token_ids is None:
-            raise RuntimeError("Tokenizer must be built before creating loaders.")
+        self.VALIDATOR.validate_loader_token_ids(self.special_token_ids)
         if stream not in self._collators:
             self._collators[stream] = BertPretrainingCollator(
-                special_token_ids=self.special_token_ids,
+                special_token_ids=cast(BertSpecialTokenIds, self.special_token_ids),
                 vocab_size=self.actual_vocab_size,
                 mlm_probability=self.mlm_probability,
                 generator=stream.masking,

@@ -13,8 +13,8 @@ from tokenizers import Regex
 from tokenizers.pre_tokenizers import Split
 
 from emperor.datasets._base import DataModule
-from emperor.datasets.text._bert_vocabulary import BERT_SPECIAL_TOKENS
 from emperor.datasets.text._raw_wikitext import WikiTextSplit
+from emperor.datasets.text.bert_pretraining._validation import BertPretrainingValidator
 
 if TYPE_CHECKING:
     from emperor.datasets.text._raw_wikitext import CachedRows, RawText
@@ -88,6 +88,8 @@ class _SentencePairs(torch.utils.data.Dataset[BertWordPair]):
 
 
 class _WikiTextBertHierarchical(DataModule):
+    VALIDATOR = BertPretrainingValidator
+
     flattened_input_dim = OUTPUT_SYMBOLS
     num_classes = OUTPUT_SYMBOLS
     sequence_length = 35
@@ -106,18 +108,13 @@ class _WikiTextBertHierarchical(DataModule):
         seed: int | None = None,
     ) -> None:
         super().__init__(root=root, num_workers=num_workers)
-        if type(batch_size) is not int or batch_size <= 0:
-            raise ValueError("batch_size must be a positive integer.")
-        if type(sequence_length) is not int or sequence_length < 5:
-            raise ValueError("sequence_length must be at least 5 for BERT pairs.")
-        if type(max_token_bytes) is not int or max_token_bytes < max(
-            map(len, BERT_SPECIAL_TOKENS)
-        ):
-            raise ValueError("max_token_bytes must fit all BERT control markers.")
-        if not 0.0 <= mlm_probability <= 1.0:
-            raise ValueError("mlm_probability must be between 0 and 1.")
-        if not 0.0 <= random_next_probability <= 1.0:
-            raise ValueError("random_next_probability must be between 0 and 1.")
+        self.VALIDATOR.validate_hierarchical_settings(
+            batch_size,
+            sequence_length,
+            max_token_bytes,
+            mlm_probability,
+            random_next_probability,
+        )
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.max_token_bytes = max_token_bytes

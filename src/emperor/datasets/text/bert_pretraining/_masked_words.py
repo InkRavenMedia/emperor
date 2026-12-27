@@ -15,6 +15,7 @@ from emperor.datasets.text._bert_vocabulary import (
     BERT_SPECIAL_TOKENS,
     BERT_UNK_TOKEN,
 )
+from emperor.datasets.text.bert_pretraining._validation import BertBatchValidator
 from emperor.embedding.hierarchical.decoder import END_OF_TOKEN
 
 from ._examples import BertPretrainingExample
@@ -31,6 +32,8 @@ class _TransferOptions(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class BertMaskedWordBatch:
+    VALIDATOR = BertBatchValidator
+
     input_words: tuple[tuple[str, ...], ...]
     attention_mask: Tensor
     token_type_ids: Tensor
@@ -65,10 +68,7 @@ class BertMaskedWordBatch:
         mlm_probability: float,
         generator: torch.Generator | None = None,
     ) -> BertMaskedWordBatch:
-        if not pairs or sequence_length < 5:
-            raise ValueError(
-                "Masked-word batches require sentence pairs and at least five positions."
-            )
+        cls.VALIDATOR.validate_masked_word_pairs(pairs, sequence_length)
         if torch.utils.data.get_worker_info() is not None:
             generator = None
         shape = (len(pairs), sequence_length)
