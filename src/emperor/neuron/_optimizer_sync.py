@@ -199,7 +199,7 @@ class NeuronClusterOptimizerSyncCallback(Callback):
                     pl_module,
                     optimizers,
                     saved.optimizer_states,
-                    saved.require_layout(),
+                    saved.named_layout(),
                 )
             self._scheduler_reconciler.bind_checkpoint(
                 schedulers, saved.scheduler_states, optimizers
