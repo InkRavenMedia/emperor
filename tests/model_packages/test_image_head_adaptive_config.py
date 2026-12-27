@@ -15,7 +15,12 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from emperor.datasets.image.classification import Cifar10, MixedImageClassification
 from emperor.experiments import ExperimentTask
-from emperor.experiments.classifier import ImageHeadOptions
+from emperor.experiments.classifier import (
+    ImageHeadOptions,
+    MaskedImageModelConfig,
+    MixedImageClassifierConfig,
+)
+from emperor.linears import LinearLayerConfig
 from model_runtime.runs.experiment import ExperimentBase
 from models.catalog import model_package
 from models.inspection_cli import run_inspection
@@ -237,3 +242,52 @@ def test_native_mixed_head_uses_config_through_inspection_cli_and_saved_replay(
         config_overrides=package.runtime_defaults_spec.parse_overrides(params),
     )
     package.build_model(restored).load_state_dict(model.state_dict(), strict=True)
+
+
+def test_head_options_delegate_after_linear_fast_path(monkeypatch):
+    visits = []
+
+    class Validator(ImageHeadOptions.VALIDATOR):
+        @staticmethod
+        def validate_adaptive_config(adaptive) -> None:
+            visits.append(adaptive)
+            raise ValueError("adaptive sentinel")
+
+    assert ImageHeadOptions.names() == ["LINEAR", "ADAPTIVE_LINEAR"]
+    monkeypatch.setattr(ImageHeadOptions, "VALIDATOR", Validator)
+    linear = LinearLayerConfig(input_dim=2, output_dim=3)
+    assert ImageHeadOptions.LINEAR.build_projection(linear, None) is linear
+    assert visits == []
+    with pytest.raises(ValueError, match="adaptive sentinel"):
+        ImageHeadOptions.ADAPTIVE_LINEAR.build_projection(linear, None)
+    assert visits == [None]
+
+
+def test_image_config_delegates_keep_subclass_dispatch():
+    events = []
+
+    class MixedValidator(MixedImageClassifierConfig.VALIDATOR):
+        @staticmethod
+        def validate_bank_size(num_experts) -> None:
+            events.append(("bank", num_experts))
+
+        @staticmethod
+        def validate_scorer_depth(num_layers) -> None:
+            events.append(("scorer", num_layers))
+
+    class MixedConfig(MixedImageClassifierConfig):
+        VALIDATOR = MixedValidator
+
+    class MaskedValidator(MaskedImageModelConfig.VALIDATOR):
+        @staticmethod
+        def validate_patch_reconstruction(config, output_dim) -> None:
+            events.append(("patch", config, output_dim))
+
+    class MaskedConfig(MaskedImageModelConfig):
+        VALIDATOR = MaskedValidator
+
+    assert MixedConfig.validate_bank_size(2) is None
+    assert MixedConfig.validate_scorer_depth(3) is None
+    masked = MaskedConfig()
+    assert masked.validate_patch_reconstruction(output_dim=1) is None
+    assert events == [("bank", 2), ("scorer", 3), ("patch", masked, 1)]

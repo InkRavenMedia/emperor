@@ -1,4 +1,6 @@
 from dataclasses import replace
+from enum import nonmember
+from typing import cast
 
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -8,6 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
     GroupingConfig,
 )
 from emperor.config import BaseOptions
+from emperor.experiments.classifier._image_head_validation import ImageHeadValidator
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
@@ -30,6 +33,8 @@ class ImageHeadBiasOptions(BaseOptions):
 
 
 class ImageHeadOptions(BaseOptions):
+    VALIDATOR = nonmember(ImageHeadValidator)
+
     LINEAR = 1
     ADAPTIVE_LINEAR = 2
 
@@ -43,23 +48,11 @@ class ImageHeadOptions(BaseOptions):
     ) -> LinearLayerConfig:
         if self is ImageHeadOptions.LINEAR:
             return linear
-        if adaptive is None:
-            raise ValueError(
-                "An adaptive image head requires an adaptive configuration."
-            )
+        self.VALIDATOR.validate_adaptive_config(adaptive)
 
+        adaptive = cast(AdaptiveParameterAugmentationConfig, adaptive)
         has_adaptive_bias = adaptive.bias_config is not None
-        if bias_option is ImageHeadBiasOptions.GENERATED and not has_adaptive_bias:
-            raise ValueError(
-                "GENERATED requires a bias_config in the adaptive head configuration."
-            )
-        if has_adaptive_bias and bias_option in (
-            ImageHeadBiasOptions.DISABLED,
-            ImageHeadBiasOptions.STATIC,
-        ):
-            raise ValueError(
-                "Remove bias_config to select DISABLED or STATIC head bias."
-            )
+        self.VALIDATOR.validate_bias_option(bias_option, has_adaptive_bias)
         bias_flag = (
             has_adaptive_bias
             or bias_option is ImageHeadBiasOptions.STATIC
@@ -81,9 +74,9 @@ class ImageHeadOptions(BaseOptions):
             ),
         )
 
-    @staticmethod
+    @classmethod
     def __bind_grouping(
-        grouping: GroupingConfig, reconstruction_rows_per_image: int | None
+        cls, grouping: GroupingConfig, reconstruction_rows_per_image: int | None
     ) -> GroupingConfig:
         scope = grouping.scope
         if scope is None:
@@ -93,10 +86,7 @@ class ImageHeadOptions(BaseOptions):
                 else AdaptiveParameterGroupingScopeOptions.SEQUENCE
             )
         if scope is AdaptiveParameterGroupingScopeOptions.ROWS:
-            if reconstruction_rows_per_image is not None:
-                raise ValueError(
-                    "Reconstruction head grouping requires SEQUENCE scope per image."
-                )
+            cls.VALIDATOR.validate_row_grouping(reconstruction_rows_per_image)
             return replace(grouping, scope=scope)
 
         sequence_length = (
@@ -105,12 +95,7 @@ class ImageHeadOptions(BaseOptions):
             else 1
         )
         input_order = AdaptiveParameterInputOrderOptions.BATCH_FIRST
-        if grouping.sequence_length not in (None, sequence_length):
-            raise ValueError(f"Head grouping uses {sequence_length} rows per image.")
-        if grouping.input_order not in (None, input_order):
-            raise ValueError(
-                "Image head SEQUENCE grouping requires BATCH_FIRST input order."
-            )
+        cls.VALIDATOR.validate_sequence_grouping(grouping, sequence_length, input_order)
         return replace(
             grouping,
             scope=scope,
