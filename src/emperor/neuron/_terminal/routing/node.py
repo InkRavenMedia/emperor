@@ -8,6 +8,7 @@ import torch
 from torch import Tensor, nn
 from torch.amp.autocast_mode import is_autocast_available
 
+from emperor.neuron._terminal.validation import RoutingTreeDelegateValidator
 from emperor.nn import Module
 from emperor.sampler import SamplerConfig, SamplerModel
 
@@ -16,9 +17,12 @@ if TYPE_CHECKING:
         RoutingTreeNodePlan,
         RoutingTreePlan,
     )
+    from emperor.sampler import RouterConfig
 
 
 class RoutingTreeNode(Module):
+    VALIDATOR = RoutingTreeDelegateValidator
+
     global_connection_indices: Tensor
     output_width: int
 
@@ -78,8 +82,9 @@ class RoutingTreeNode(Module):
             template, input_dim=input_dim, num_experts=num_experts, top_k=top_k
         )
 
-    @staticmethod
+    @classmethod
     def derive_sampler_config(
+        cls,
         template: SamplerConfig,
         *,
         input_dim: int,
@@ -95,14 +100,11 @@ class RoutingTreeNode(Module):
                 top_k,
             )
 
-        if derived_config.router_config is None:
-            raise ValueError(
-                "Terminal routing trees require learned router_config values for "
-                "both direction and connection sampler templates."
-            )
-        derived_config.router_config.input_dim = input_dim
-        derived_config.router_config.num_experts = num_experts
-        derived_config.router_config.noisy_topk_flag = derived_config.noisy_topk_flag
+        cls.VALIDATOR.validate_derived_router(derived_config)
+        router = cast("RouterConfig", derived_config.router_config)
+        router.input_dim = input_dim
+        router.num_experts = num_experts
+        router.noisy_topk_flag = derived_config.noisy_topk_flag
         return derived_config
 
     def __initialize_global_connection_indices(self) -> None:

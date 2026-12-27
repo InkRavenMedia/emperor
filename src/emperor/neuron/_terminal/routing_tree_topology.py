@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
+from emperor.neuron._terminal.validation import RoutingTreeDelegateValidator
+
 if TYPE_CHECKING:
     from typing import Protocol
 
@@ -60,6 +62,8 @@ class RoutingTreePlan:
 
 
 class RoutingTreeCompiler:
+    VALIDATOR = RoutingTreeDelegateValidator
+
     def __init__(
         self,
         neuron_connections: Tensor,
@@ -89,8 +93,7 @@ class RoutingTreeCompiler:
         return tuple((int(x), int(y), int(z)) for x, y, z in rows)
 
     def compile(self) -> RoutingTreePlan:
-        if not self.coordinate_rows:
-            raise ValueError("Terminal routing tree requires at least one connection.")
+        self.VALIDATOR.validate_connection_rows(self.coordinate_rows)
 
         root_node_plan = self.__compile_root_node()
         routing_tree_plan = RoutingTreePlan(
