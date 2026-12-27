@@ -140,6 +140,11 @@ class MultiHeadAttentionConfig(ConfigBase, ProjectionTemplates):
         }
 
 
+class AttentionScoreOptions(BaseOptions):
+    DOT_PRODUCT = 0
+    COSINE = 1
+
+
 class AttentionNormalizerOptions(BaseOptions):
     SOFTMAX = 0
     SPARSEMAX = 1
@@ -169,6 +174,15 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
     )
 
     _: KW_ONLY
+    num_key_value_heads: int | None = optional_field(
+        "Physical K/V heads dividing num_heads. One selects multi-query. Omission retains standard equal-width self attention."
+    )
+    score_mode: AttentionScoreOptions | None = optional_field(
+        "Scaled dot product (default) or normalized cosine with a learned per-head scale."
+    )
+    cosine_scale: float | None = optional_field(
+        "Initial cosine multiplier in (0, 100]. Defaults to 10 and trains in log space."
+    )
     window_radius: int | None = optional_field(
         "Inclusive token radius for dense local self-attention. Zero attends to the current token."
     )
@@ -182,17 +196,32 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
         "Entmax exponent parameter in [1, 2]. The default 1.5 has a closed-form threshold."
     )
 
+    def projection_widths(self) -> tuple[int, int, int]:
+        """Physical widths of the three projections, including compact source heads."""
+        heads = self.num_heads or 1
+        groups = self.num_key_value_heads or heads
+        query = self.query_key_projection_dim or self.embedding_dim or 0
+        value = self.value_projection_dim or self.embedding_dim or 0
+        return query, query * groups // heads, value * groups // heads
+
     def projection_shapes(self) -> dict[str, tuple[int, int]]:
         width = cast(int, self.embedding_dim)
+        query, key, value = self.projection_widths()
+        output = (self.value_projection_dim or width, width)
         if self.projection_strategy == SelfAttentionProjectionStrategy.FUSED:
-            return {"qkv": (width, 3 * width), "output": (width, width)}
+            return {"qkv": (width, query + key + value), "output": output}
         if self.projection_strategy == SelfAttentionProjectionStrategy.FUSED_KEY_VALUE:
             return {
-                "query": (width, width),
-                "key_value": (width, 2 * width),
-                "output": (width, width),
+                "query": (width, query),
+                "key_value": (width, key + value),
+                "output": output,
             }
-        return super().projection_shapes()
+        return {
+            "query": (width, query),
+            "key": (width, key),
+            "value": (width, value),
+            "output": output,
+        }
 
     def _registry_owner(self) -> type:
         from emperor.attention._variants.self_attention.layer import SelfAttention
@@ -393,6 +422,21 @@ class LinearAttentionConfig(MultiHeadAttentionConfig):
         return LinearAttention
 
 
+@dataclass(kw_only=True)
+class LinformerAttentionConfig(MultiHeadAttentionConfig):
+    rank: int | None = optional_field(
+        "Learned source slots per head. Defaults to the smaller of 64 and source capacity."
+    )
+    share_heads_flag: bool | None = optional_field(
+        "Use one pair of length projections across all heads. Defaults to independent heads."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.linformer.layer import LinformerAttention
+
+        return LinformerAttention
+
+
 @dataclass
 class DifferentialAttentionConfig(MultiHeadAttentionConfig):
     layer_index: int | None = optional_field(
@@ -575,3 +619,116 @@ class GatedDeltaNetConfig(RecurrentMixerConfig):
         from emperor.attention._variants.gated_delta.layer import GatedDeltaNet
 
         return GatedDeltaNet
+
+
+@dataclass(kw_only=True)
+class MambaMixerConfig(LearnedTokenMixerConfig):
+    input_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel expansion producing the signal and output gate."
+    )
+    selection_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model producing time features, input and readout coefficients."
+    )
+    step_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model mapping time features to per-channel step logits."
+    )
+    hidden_dim: int | None = optional_field(
+        "Inner signal width. Defaults to twice embedding_dim."
+    )
+    state_dim: int | None = optional_field(
+        "Selective state coordinates per signal channel. Defaults to 16."
+    )
+    kernel_size: int | None = optional_field(
+        "Width of the causal convolution before state selection. Defaults to 4."
+    )
+    time_rank: int | None = optional_field(
+        "Intermediate step width. Defaults to embedding_dim divided by 16, rounded up."
+    )
+    chunk_size: int | None = optional_field(
+        "Maximum tokens per selective scan block. Defaults to 32."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        hidden = self.hidden_dim or 2 * width
+        rank = self.time_rank or (width + 15) // 16
+        state = self.state_dim or 16
+        return {
+            "input": (width, 2 * hidden),
+            "selection": (hidden, rank + 2 * state),
+            "step": (rank, hidden),
+            "output": (hidden, width),
+        }
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.mamba.layer import MambaMixer
+
+        return MambaMixer
+
+
+@dataclass(kw_only=True)
+class DynamicConvolutionConfig(LearnedTokenMixerConfig):
+    generator_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model predicting one kernel per token and head."
+    )
+    num_heads: int | None = optional_field(
+        "Channel groups with independent token-conditioned kernels."
+    )
+    kernel_size: int | None = optional_field(
+        "Number of temporal taps. Defaults to 3. Centered kernels need an odd width."
+    )
+    valid_taps_only_flag: bool | None = optional_field(
+        "Normalize over valid neighbors only. Omission normalizes over the entire kernel."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        heads = cast(int, self.num_heads)
+        return {
+            "generator": (width, heads * (self.kernel_size or 3)),
+            "output": (width, width),
+        }
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.dynamic_convolution.layer import (
+            DynamicConvolution,
+        )
+
+        return DynamicConvolution
+
+
+@dataclass(kw_only=True)
+class HyenaMixerConfig(LearnedTokenMixerConfig):
+    input_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model producing gates and the signal for causal filtering."
+    )
+    filter_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model mapping sinusoidal lag features to long-filter coefficients."
+    )
+    hidden_dim: int | None = optional_field(
+        "Signal channels per stage. Defaults to embedding_dim."
+    )
+    order: int | None = optional_field(
+        "Number of gates, one more than the number of long filters. Defaults to 2."
+    )
+    kernel_size: int | None = optional_field(
+        "Short causal convolution width. Defaults to 3."
+    )
+    filter_dim: int | None = optional_field(
+        "Width of the sinusoidal lag representation. Defaults to 16."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        hidden = self.hidden_dim or width
+        order = self.order or 2
+        return {
+            "input": (width, (order + 1) * hidden),
+            "filter": (self.filter_dim or 16, hidden * (order - 1)),
+            "output": (hidden, width),
+        }
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.hyena.layer import HyenaMixer
+
+        return HyenaMixer

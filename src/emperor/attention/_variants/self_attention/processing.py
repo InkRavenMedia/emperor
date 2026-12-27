@@ -1,9 +1,11 @@
+import math
 from typing import TYPE_CHECKING
 
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
-from emperor.attention._config import AttentionNormalizerOptions
+from emperor.attention._config import AttentionNormalizerOptions, AttentionScoreOptions
 from emperor.attention._ops.normalization import Entmax
 from emperor.attention._ops.processing import MaskedAttentionProcessor
 
@@ -28,6 +30,15 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         self.return_attention_weights_flag = bool(cfg.return_attention_weights_flag)
         self.source_memory_flag = bool(cfg.source_memory_flag)
         self.rotary_base = cfg.rotary_base
+        self.logit_scale: torch.nn.Parameter | None = None
+        if cfg.score_mode is AttentionScoreOptions.COSINE:
+            self.logit_scale = torch.nn.Parameter(
+                torch.full(
+                    (self.num_heads, 1, 1),
+                    math.log(cfg.cosine_scale or 10.0),
+                    dtype=cfg.target_dtype,
+                )
+            )
         self.alpha = 1.0
         if cfg.normalizer is AttentionNormalizerOptions.SPARSEMAX:
             self.alpha = 2.0
@@ -63,14 +74,32 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
             )
             query = self.__rotate_positions(query, self.rotary_base)
             key = self.__rotate_positions(key, self.rotary_base, token_length)
-        scaled_query = self._scale_query(query)
-        logits = torch.bmm(scaled_query, key.transpose(-2, -1))
+        if self.logit_scale is None:
+            scaled_query = self._scale_query(query)
+        else:
+            scale = self.logit_scale.to(query.dtype).clamp(max=math.log(100.0)).exp()
+            # Limit zero-vector gradients before returning them to half precision.
+            floor = 1e-3 if attention_inputs.query.dtype == torch.float16 else 1e-6
+            normalized = self.__unit_vectors(query, floor)
+            scaled_query = (
+                normalized.reshape(-1, self.num_heads, query.size(1), query.size(2))
+                * scale
+            ).flatten(0, 1)
+            key = self.__unit_vectors(key, floor)
+        logits = self._apply_per_source_head(scaled_query, key.transpose(-2, -1))
         relative_logits = self._compute_relative_position_logits(
             scaled_query, key.size(-2), layout, query_is_scaled=True
         )
         if relative_logits is not None:
             logits = relative_logits + logits
         return self._add_attention_mask(logits, attention_inputs.merged_attention_mask)
+
+    @staticmethod
+    def __unit_vectors(tensor: Tensor, floor: float) -> Tensor:
+        # Rescale before taking the norm so finite large components cannot overflow it.
+        magnitude = tensor.detach().abs().amax(dim=-1, keepdim=True).clamp_min(1)
+        reduced = tensor / magnitude
+        return F.normalize(reduced, dim=-1, eps=floor)
 
     @staticmethod
     def __rotate_positions(

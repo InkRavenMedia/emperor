@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING
 
+from torch.nn.modules.module import register_module_forward_pre_hook
+
 from emperor.attention._monitoring.diagnostics import (
     AttentionMonitorAdapter,
 )
@@ -28,10 +30,8 @@ _SHARED_INSTRUMENTATION = AttentionMethodInstrumentation()
 
 @dataclass
 class _Capture:
-    invocation: int
     token: Token[_Capture | None] = field(init=False)
     tracker: AttentionDiagnosticsTracker | None = None
-    entered: bool = False
     in_forward: bool = False
 
 
@@ -49,26 +49,15 @@ class _ForwardScope:
             module_name, default=None
         )
 
-    def begin_forward(
-        self, _module: Module, _inputs: tuple[object, ...], kwargs: dict[str, object]
-    ) -> None:
-        capture = _Capture(id(kwargs))
+    def begin_forward(self) -> None:
+        capture = _Capture()
         capture.token = self._current.set(capture)
 
     def end_forward(
-        self,
-        module: Module,
-        _inputs: tuple[object, ...],
-        kwargs: dict[str, object],
-        output: object,
+        self, module: Module, _inputs: tuple[object, ...], output: object
     ) -> None:
         capture = self._current.get()
         if capture is None or capture.in_forward:
-            return
-        # A rejecting pre-hook can run before our own pre-hook. Its always-called
-        # finalizer must leave a pending outer invocation intact. Once forward
-        # starts, other pre-hooks may already have replaced either argument set.
-        if not capture.entered and capture.invocation != id(kwargs):
             return
         self._current.reset(capture.token)
         tracker = capture.tracker
@@ -83,12 +72,11 @@ class _ForwardScope:
         capture = self._current.get()
         if capture is None or capture.in_forward:
             return None
-        capture.entered = True
-        capture.in_forward = True
         if self._should_capture():
             capture.tracker = AttentionDiagnosticsTracker()
             padding = args[3] if len(args) > 3 else kwargs.get("k_padding_mask")
             capture.tracker.record_key_padding_mask(padding)
+        capture.in_forward = True
         return capture
 
     @staticmethod
@@ -127,6 +115,7 @@ class AttentionDiagnosticsTrackerManager:
         self._method_instrumentation = method_instrumentation
         self._attachments = ExitStack()
         self._module_names: list[str] = []
+        self._scopes: dict[int, list[_ForwardScope]] = {}
         self._hooks: list[RemovableHandle] = []
         self._subscription_count = 0
 
@@ -160,25 +149,34 @@ class AttentionDiagnosticsTrackerManager:
             subscriptions = self.__attach_stages(
                 attachment, attention_module, adapter, scope
             )
-            before = attention_module.register_forward_pre_hook(
-                scope.begin_forward, prepend=True, with_kwargs=True
-            )
-            attachment.callback(before.remove)
             after = attention_module.register_forward_hook(
-                scope.end_forward, always_call=True, with_kwargs=True
+                scope.end_forward, always_call=True
             )
             attachment.callback(after.remove)
+            # A local pre-hook can reject a nested call before any other local
+            # hook runs. Share one public pre-hook across all monitored layers
+            # so every local finalizer has its own gate even on rejection.
+            if not self._scopes:
+                before = register_module_forward_pre_hook(self.__begin_forward)
+                attachment.callback(before.remove)
+                self._hooks.append(before)
             self._attachments.enter_context(attachment.pop_all())
 
         self._module_names.append(module_name)
-        self._hooks.extend((before, after))
+        self._scopes.setdefault(id(attention_module), []).append(scope)
+        self._hooks.append(after)
         self._subscription_count += subscriptions
 
     def detach(self) -> None:
         self._attachments.close()
+        self._scopes.clear()
         self._hooks.clear()
         self._module_names.clear()
         self._subscription_count = 0
+
+    def __begin_forward(self, module: Module, _inputs: tuple[object, ...]) -> None:
+        for scope in self._scopes.get(id(module), ()):
+            scope.begin_forward()
 
     def __observe_forward_scope(
         self,

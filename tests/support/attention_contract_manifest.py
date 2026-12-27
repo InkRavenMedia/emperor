@@ -115,6 +115,26 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("position capacity, offset and active projection templates",),
             "tests.unit.test_attention_synthesizer",
         ),
+        MambaMixerConfig=class_contract(
+            ("selective scan and causal convolution settings",),
+            "tests.unit.test_attention_mamba",
+        ),
+        DynamicConvolutionConfig=class_contract(
+            ("token-dependent convolution kernel generation",),
+            "tests.unit.test_attention_dynamic_convolution",
+        ),
+        HyenaMixerConfig=class_contract(
+            ("causal long filters and gate settings",),
+            "tests.unit.test_attention_hyena",
+        ),
+        AttentionScoreOptions=class_contract(
+            ("dot product or scaled cosine scores",),
+            "tests.unit.test_attention_grouped_heads",
+        ),
+        LinformerAttentionConfig=class_contract(
+            ("compressed source capacity and head sharing",),
+            "tests.unit.test_attention_linformer",
+        ),
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
@@ -992,6 +1012,130 @@ ATTENTION_CONTRACT_MANIFEST = {
         RecurrentMixerValidator=class_contract(
             ("explicit recurrent states, reset boundaries and bounded reads",),
             "tests.unit.test_attention_retention",
+        ),
+    ),
+    "emperor.attention._variants.self_attention.reshaping": module_contract(
+        ("cosine scores and grouped source heads",),
+        "tests.unit.test_attention_grouped_heads",
+        SelfAttentionReshaper=class_contract(
+            ("cosine scores and grouped source heads",),
+            "tests.unit.test_attention_grouped_heads",
+        ),
+    ),
+    "emperor.attention._variants.linformer": module_contract(
+        ("feature-first source compression with learned slot projections",),
+        "tests.unit.test_attention_linformer",
+    ),
+    "emperor.attention._variants.linformer.layer": module_contract(
+        ("feature-first source compression with learned slot projections",),
+        "tests.unit.test_attention_linformer",
+        LinformerAttention=class_contract(
+            ("feature-first source compression with learned slot projections",),
+            "tests.unit.test_attention_linformer",
+        ),
+    ),
+    "emperor.attention._variants.linformer.processing": module_contract(
+        ("feature-first source compression with learned slot projections",),
+        "tests.unit.test_attention_linformer",
+        LinformerProcessor=class_contract(
+            ("feature-first source compression with learned slot projections",),
+            "tests.unit.test_attention_linformer",
+        ),
+    ),
+    "emperor.attention._variants.linformer.validation": module_contract(
+        ("feature-first source compression with learned slot projections",),
+        "tests.unit.test_attention_linformer",
+        LinformerValidator=class_contract(
+            ("feature-first source compression with learned slot projections",),
+            "tests.unit.test_attention_linformer",
+        ),
+    ),
+    "emperor.attention._variants.mamba": module_contract(
+        ("selective states and a streaming causal filter",),
+        "tests.unit.test_attention_mamba",
+    ),
+    "emperor.attention._variants.mamba.convolution": module_contract(
+        ("selective states and a streaming causal filter",),
+        "tests.unit.test_attention_mamba",
+        CausalConvolution=class_contract(
+            ("selective states and a streaming causal filter",),
+            "tests.unit.test_attention_mamba",
+        ),
+    ),
+    "emperor.attention._variants.mamba.layer": module_contract(
+        ("selective states and a streaming causal filter",),
+        "tests.unit.test_attention_mamba",
+        MambaState=class_contract(
+            ("selective states and a streaming causal filter",),
+            "tests.unit.test_attention_mamba",
+        ),
+        MambaMixer=class_contract(
+            ("selective states and a streaming causal filter",),
+            "tests.unit.test_attention_mamba",
+        ),
+    ),
+    "emperor.attention._variants.mamba.scan": module_contract(
+        ("selective states and a streaming causal filter",),
+        "tests.unit.test_attention_mamba",
+        SelectiveScan=class_contract(
+            ("selective states and a streaming causal filter",),
+            "tests.unit.test_attention_mamba",
+        ),
+    ),
+    "emperor.attention._variants.mamba.validation": module_contract(
+        ("selective states and a streaming causal filter",),
+        "tests.unit.test_attention_mamba",
+        MambaMixerValidator=class_contract(
+            ("selective states and a streaming causal filter",),
+            "tests.unit.test_attention_mamba",
+        ),
+    ),
+    "emperor.attention._variants.hyena": module_contract(
+        ("implicit long causal filters and channel gates",),
+        "tests.unit.test_attention_hyena",
+    ),
+    "emperor.attention._variants.hyena.layer": module_contract(
+        ("implicit long causal filters and channel gates",),
+        "tests.unit.test_attention_hyena",
+        HyenaMixer=class_contract(
+            ("implicit long causal filters and channel gates",),
+            "tests.unit.test_attention_hyena",
+        ),
+    ),
+    "emperor.attention._variants.hyena.processing": module_contract(
+        ("implicit long causal filters and channel gates",),
+        "tests.unit.test_attention_hyena",
+        HyenaRecurrence=class_contract(
+            ("implicit long causal filters and channel gates",),
+            "tests.unit.test_attention_hyena",
+        ),
+    ),
+    "emperor.attention._variants.hyena.validation": module_contract(
+        ("implicit long causal filters and channel gates",),
+        "tests.unit.test_attention_hyena",
+        HyenaMixerValidator=class_contract(
+            ("implicit long causal filters and channel gates",),
+            "tests.unit.test_attention_hyena",
+        ),
+    ),
+    "emperor.attention._variants.dynamic_convolution": module_contract(
+        ("dynamic local convolution per token and group",),
+        "tests.unit.test_attention_dynamic_convolution",
+    ),
+    "emperor.attention._variants.dynamic_convolution.layer": module_contract(
+        ("dynamic local convolution per token and group",),
+        "tests.unit.test_attention_dynamic_convolution",
+        DynamicConvolution=class_contract(
+            ("dynamic local convolution per token and group",),
+            "tests.unit.test_attention_dynamic_convolution",
+        ),
+    ),
+    "emperor.attention._variants.dynamic_convolution.validation": module_contract(
+        ("dynamic local convolution per token and group",),
+        "tests.unit.test_attention_dynamic_convolution",
+        DynamicConvolutionValidator=class_contract(
+            ("dynamic local convolution per token and group",),
+            "tests.unit.test_attention_dynamic_convolution",
         ),
     ),
 }

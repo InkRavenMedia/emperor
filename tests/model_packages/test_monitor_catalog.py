@@ -24,3 +24,13 @@ def test_monitor_metadata_and_training_share_immutable_definitions(package):
         assert option.build_callback(settings) is not callback
     catalog_options.clear()
     assert package.monitor_options() == options
+
+
+@pytest.mark.parametrize(
+    "kind", ["linear", "linear_adaptive", "expert_linear", "expert_linear_adaptive"]
+)
+def test_mixer_catalog_advertises_only_measured_scalar_diagnostics(kind):
+    options = monitors_for_model(f"mlp_mixer/{kind}")
+    (mixer,) = (option for option in options if option.name == "mixer")
+    assert mixer.kinds == ("scalar",)
+    assert mixer.to_api()["kinds"] == ["scalar"]
