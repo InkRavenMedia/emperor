@@ -1,0 +1,263 @@
+"""Public monitor behavior for real attention, token mixing and nested module calls."""
+
+from contextlib import contextmanager
+from dataclasses import replace
+
+import pytest
+import torch
+
+from emperor import attention
+from emperor.attention._monitoring.diagnostics import (
+    AttentionDiagnostics,
+    AttentionObservation,
+)
+from tests.support.attention import build_attention_config
+from tests.support.monitor import CaptureLightningModule, TrainerStub
+from tests.unit.test_attention_model_mixer import _mixer_config
+
+
+@contextmanager
+def observed(layer, **settings):
+    host = CaptureLightningModule(layer=layer)
+    monitor = attention.AttentionMonitorCallback(**settings)
+    trainer = TrainerStub()
+    monitor.on_fit_start(trainer, host)
+    try:
+        yield host
+    finally:
+        monitor.on_fit_end(trainer, host)
+        assert not monitor._tracker_manager.module_names
+        assert monitor._tracker_manager.hook_count == 0
+
+
+def _projected(kind=attention.SelfAttentionConfig, **options):
+    config = build_attention_config(
+        kind,
+        embedding_dim=4,
+        batch_size=2,
+        num_heads=2,
+        target_sequence_length=5,
+        source_sequence_length=5,
+        return_attention_weights_flag=True,
+        batch_first_flag=True,
+    )
+    return replace(config, **options).build()
+
+
+@pytest.mark.parametrize("kind", ["mixer", "fourier", "depthwise"])
+@pytest.mark.parametrize("batch_first", [False, True])
+@pytest.mark.parametrize("positional", [False, True])
+@pytest.mark.parametrize("additive", [False, True])
+def test_token_padding_is_measured_independently_of_layout_or_mask_spelling(
+    kind, batch_first, positional, additive
+):
+    options = dict(batch_first_flag=batch_first, sequence_length=5, embedding_dim=4)
+    layer = {
+        "mixer": _mixer_config,
+        "fourier": attention.FourierMixerConfig,
+        "depthwise": attention.DepthwiseMixerConfig,
+    }[kind](**options).build()
+    x = torch.randn(2, 5, 4)
+    if not batch_first:
+        x = x.transpose(0, 1)
+    padding = torch.tensor(
+        [[False, True, False, False, False], [True, False, False, False, True]]
+    )
+    mask = (
+        torch.zeros_like(padding, dtype=x.dtype).masked_fill(padding, -torch.inf)
+        if additive
+        else padding
+    )
+    with observed(layer) as host:
+        if positional:
+            layer(x, x, x, mask)
+        else:
+            layer(q=x, k=x, v=x, k_padding_mask=mask)
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/token_padding_fraction"),
+            torch.tensor(0.3),
+        )
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/mask_coverage"), torch.tensor(0.3)
+        )
+        assert not any(
+            term in tag
+            for term in ("entropy", "norm_mean", "weight_zero", "dropout_zero")
+            for tag in host.logged_tags
+        )
+        layer(x, x, x)
+        assert host.logged_value("layer/attention/mask_coverage").item() == 0
+        assert (
+            not host.logger.experiment.histograms and not host.logger.experiment.images
+        )
+
+
+@pytest.mark.parametrize("key", ["history_size", "log_every_n_steps"])
+@pytest.mark.parametrize("value", [True, False, 1.0, 1.5, -1.5, "3"])
+def test_monitor_dimensions_require_integer_counts_before_attachment(key, value):
+    with pytest.raises(TypeError, match=key):
+        attention.AttentionMonitorCallback(**{key: value})
+
+
+@pytest.mark.parametrize("training", [False, True])
+@pytest.mark.parametrize(
+    "norm",
+    [
+        attention.AttentionNormalizerOptions.SOFTMAX,
+        attention.AttentionNormalizerOptions.SPARSEMAX,
+    ],
+)
+def test_observed_dropout_counts_only_eligible_probabilities_and_keeps_raw_zeros(
+    training, norm
+):
+    torch.manual_seed(322)
+    layer = _projected(
+        causal_attention_mask_flag=True, normalizer=norm, dropout_probability=0.4
+    )
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    mask = torch.tensor([[0, -torch.inf, 0, -0.75, 0], [0, 0, 0, 0, 0]], dtype=x.dtype)
+    pair = torch.zeros(5, 5)
+    pair[1, 0] = -torch.inf
+    pair[1, 1] = -torch.inf
+    pair[3, 0] = 50
+    layer.eval()
+    before = layer(x, x, x, mask, pair)[1].detach()
+    layer.train(training)
+    torch.manual_seed(100)
+    expected = layer(x, x, x, mask, pair)
+    cotangent = torch.randn_like(x)
+    leaves = (x, *layer.parameters())
+    expected_gradient = torch.autograd.grad(expected[0], leaves, cotangent)
+    with observed(layer) as host:
+        torch.manual_seed(100)
+        measured = layer(x, x, x, mask, pair)
+        torch.testing.assert_close(measured, expected, rtol=0, atol=0)
+        torch.testing.assert_close(
+            torch.autograd.grad(measured[0], leaves, cotangent),
+            expected_gradient,
+            rtol=0,
+            atol=0,
+        )
+        support = before > 0
+        after = measured[1].detach()
+        observed_fraction = (after[support] == 0).float().mean()
+        assert bool(observed_fraction > 0) == training
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/dropout_zero_fraction"),
+            observed_fraction,
+        )
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/weight_zero_fraction"),
+            (after == 0).float().mean(),
+        )
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/token_padding_fraction"),
+            torch.tensor(0.1),
+        )
+        merged = (pair != 0) | torch.ones_like(pair, dtype=torch.bool).triu(diagonal=1)
+        affected = merged.unsqueeze(0) | (mask != 0).unsqueeze(1)
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/mask_coverage"), affected.float().mean()
+        )
+
+
+def test_unavailable_dropout_support_is_omitted_and_raw_zero_fraction_is_reported():
+    layer = _projected(dropout_probability=0.75)
+    x = torch.randn(2, 5, 4)
+    with observed(layer) as host:
+        layer(x, x, x, k_padding_mask=torch.ones(2, 5, dtype=torch.bool))
+        assert "layer/attention/dropout_zero_fraction" not in host.logged_tags
+        assert host.logged_value("layer/attention/weight_zero_fraction").item() == 1
+        assert host.logged_value("layer/attention/mask_coverage").item() == 1
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        attention.SelfAttentionConfig,
+        attention.LinearAttentionConfig,
+        attention.FourierMixerConfig,
+    ],
+)
+@pytest.mark.parametrize("positional", [False, True])
+def test_earlier_rejected_nested_pre_hook_preserves_both_active_observers(
+    kind, positional
+):
+    if kind is attention.FourierMixerConfig:
+        layer = kind(embedding_dim=4, sequence_length=5, batch_first_flag=True).build()
+    else:
+        layer = _projected(kind)
+    x = torch.randn(2, 5, 4)
+    replacement = x * 2
+    padding = torch.zeros(2, 5, dtype=torch.bool)
+    padding[1, 3] = True
+    expected = layer(replacement, replacement, replacement, padding)[0]
+
+    def reject(module, args):
+        raise RuntimeError("before nested capture")
+
+    def reenter(module, args, kwargs):
+        with module.register_forward_pre_hook(reject, prepend=True):
+            with pytest.raises(RuntimeError, match="before nested capture"):
+                module(*args, **kwargs)
+        return (replacement, replacement, replacement), {"k_padding_mask": padding}
+
+    with (
+        observed(layer, log_every_n_steps=1) as first,
+        observed(layer, log_every_n_steps=2) as second,
+    ):
+        with layer.register_forward_pre_hook(reenter, with_kwargs=True):
+            if positional:
+                output = layer(x, x, x)[0]
+            else:
+                output = layer(q=x, k=x, v=x)[0]
+        torch.testing.assert_close(output, expected, rtol=0, atol=0)
+        for host in (first, second):
+            assert host.logged_tags.count("layer/attention/output_norm") == 1
+            torch.testing.assert_close(
+                host.logged_value("layer/attention/output_norm"), expected.norm()
+            )
+            torch.testing.assert_close(
+                host.logged_value("layer/attention/token_padding_fraction"),
+                torch.tensor(0.1),
+            )
+            host.global_step = 1
+        layer.forward(x, x, x)
+        layer(x, x, x)
+        assert first.logged_tags.count("layer/attention/output_norm") == 2
+        assert second.logged_tags.count("layer/attention/output_norm") == 1
+    assert "forward" not in vars(layer)
+
+
+@pytest.mark.parametrize("mode", list(attention.SynthesizerModeOptions))
+def test_synthesizer_reports_only_real_projectors_and_exact_score_statistics(mode):
+    layer = _projected(
+        attention.SynthesizerAttentionConfig,
+        mode=mode,
+        return_attention_weights_flag=True,
+    )
+    x = torch.randn(2, 5, 4)
+    with observed(layer) as host:
+        _, weights, _ = layer(x, x, x)
+        assert ("layer/attention/q_norm_mean" in host.logged_tags) == (
+            mode is attention.SynthesizerModeOptions.QUERY_CONDITIONED
+        )
+        assert "layer/attention/k_norm_mean" not in host.logged_tags
+        assert "layer/attention/v_norm_mean" in host.logged_tags
+        assert "layer/attention/finite_raw_logit_mean" in host.logged_tags
+        assert not any("approximate" in tag for tag in host.logged_tags)
+        entropy = -(weights * weights.clamp_min(1e-12).log()).sum(-1).mean()
+        torch.testing.assert_close(
+            host.logged_value("layer/attention/entropy_mean"), entropy
+        )
+
+
+def test_zero_statistics_without_observed_probability_map_are_not_inferred():
+    observation = AttentionObservation(
+        exact_attention_weights=torch.tensor([[[0.0, 0.25, 0.75]]])
+    )
+    metrics = AttentionDiagnostics().calculate(
+        observation, num_heads=1, configured_dropout_probability=0.5
+    )
+    assert metrics.dropout_zero_fraction is None
+    torch.testing.assert_close(metrics.weight_zero_fraction, torch.tensor(1 / 3))

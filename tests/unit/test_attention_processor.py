@@ -11,6 +11,7 @@ from emperor.attention import (
     SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.processing import ProcessorBase
+from emperor.attention._ops.projection import SeparateQKVProjector
 from emperor.attention._ops.reshaping import AttentionReshaper
 from emperor.attention._runtime import (
     AttentionProjectionState,
@@ -18,7 +19,6 @@ from emperor.attention._runtime import (
     MultiHeadAttentionInputs,
 )
 from emperor.attention._variants.independent.processing import IndependentProcessor
-from emperor.attention._variants.independent.projection import IndependentProjector
 from emperor.attention._variants.mixture.processing import (
     MixtureOfAttentionHeadsProcessor,
 )
@@ -111,7 +111,7 @@ class TestProcessorBase(unittest.TestCase):
             target_sequence_length=2,
             source_sequence_length=2,
         )
-        projector = IndependentProjector(cfg)
+        projector = SeparateQKVProjector(cfg)
         return ProcessorBase(cfg, projector, AttentionReshaper(cfg))
 
     def test_single_batch_detection_uses_leading_dimension(self):
@@ -646,13 +646,26 @@ class TestSelfAttentionProcessor(unittest.TestCase):
             c.batch_size * c.num_heads, c.source_sequence_length, head_dim
         )
 
-        weighted_values = m._SelfAttentionProcessor__compute_weighted_values(
+        weighted_values = m._compute_weighted_values(
             attention_inputs(values, values, values),
             attention_weights,
         )
 
         expected_shape = (c.batch_size * c.target_sequence_length, c.embedding_dim)
         self.assertEqual(weighted_values.shape, expected_shape)
+        expected = torch.einsum(
+            "bhts,bhsd->tbhd",
+            attention_weights.reshape(
+                c.batch_size,
+                c.num_heads,
+                c.target_sequence_length,
+                c.source_sequence_length,
+            ),
+            values.reshape(
+                c.batch_size, c.num_heads, c.source_sequence_length, head_dim
+            ),
+        )
+        torch.testing.assert_close(weighted_values, expected.reshape(expected_shape))
 
     def test__compute_attention_output(self):
         c = build_attention_config(
@@ -705,10 +718,8 @@ class TestSelfAttentionProcessor(unittest.TestCase):
                     c.source_sequence_length,
                 )
 
-                output_attention_weights = (
-                    m._SelfAttentionProcessor__maybe_average_attention_weights(
-                        attention_weights
-                    )
+                output_attention_weights = m._maybe_average_attention_weights(
+                    attention_weights
                 )
 
                 if average_attention_weights_flag:
@@ -828,7 +839,7 @@ class TestIndependentProcessor(unittest.TestCase):
         )
         model = IndependentProcessor(
             cfg,
-            IndependentProjector(cfg),
+            SeparateQKVProjector(cfg),
             AttentionReshaper(cfg),
         )
         query = torch.zeros(1, 1, 2, 2)
@@ -875,10 +886,10 @@ class TestIndependentProcessor(unittest.TestCase):
                         query_key_projection_dim=20,
                         value_projection_dim=16,
                     )
-                    projector = IndependentProjector(c)
+                    projector = SeparateQKVProjector(c)
                     m = IndependentProcessor(c, projector, AttentionReshaper(c))
                     self.assertIsInstance(m, IndependentProcessor)
-                    self.assertIsInstance(m.projector, IndependentProjector)
+                    self.assertIsInstance(m.projector, SeparateQKVProjector)
                     self.assertIsNone(m.relative_positional_embedding)
 
     def test__prepare_attnetion_mask(self):
@@ -904,7 +915,7 @@ class TestIndependentProcessor(unittest.TestCase):
         for mask_name, mask_option in attention_mask_options.items():
             message = f"Testing configuration: mask_option: {mask_name}"
             with self.subTest(i=message):
-                projector = IndependentProjector(c)
+                projector = SeparateQKVProjector(c)
                 m = IndependentProcessor(c, projector, AttentionReshaper(c))
                 output_attention_mask = m._IndependentProcessor__prepare_attention_mask(
                     mask_option
@@ -949,7 +960,7 @@ class TestIndependentProcessor(unittest.TestCase):
                     mask_option=mask_name,
                 ):
                     c.causal_attention_mask_flag = causal_attention_mask_flag
-                    projector = IndependentProjector(c)
+                    projector = SeparateQKVProjector(c)
                     m = IndependentProcessor(c, projector, AttentionReshaper(c))
 
                     query = torch.randn(
@@ -1019,7 +1030,7 @@ class TestIndependentProcessor(unittest.TestCase):
                     mask_option=mask_name,
                 ):
                     c.causal_attention_mask_flag = causal_attention_mask_flag
-                    projector = IndependentProjector(c)
+                    projector = SeparateQKVProjector(c)
                     m = IndependentProcessor(c, projector, AttentionReshaper(c))
 
                     query = torch.randn(
@@ -1564,7 +1575,7 @@ class TestProcessorDispatch(unittest.TestCase):
             target_sequence_length=32,
         )
         head_dim = c.embedding_dim // c.num_heads
-        projector = IndependentProjector(c)
+        projector = SeparateQKVProjector(c)
         m = IndependentProcessor(c, projector, AttentionReshaper(c))
 
         query = torch.randn(

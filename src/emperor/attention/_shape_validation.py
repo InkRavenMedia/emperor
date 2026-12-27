@@ -14,6 +14,55 @@ if TYPE_CHECKING:
 
 class AttentionValidatorBase:
     @staticmethod
+    def validate_finite_bias(mask: Tensor | None) -> None:
+        if (
+            mask is not None
+            and not mask.is_meta
+            and (mask.isnan() | mask.isposinf()).any()
+        ):
+            raise ValueError(
+                "Attention bias must be finite or negative infinity for hard exclusions."
+            )
+
+    @staticmethod
+    def validate_bias_conversion(mask: Tensor, dtype: torch.dtype) -> None:
+        if mask.is_meta or torch.finfo(mask.dtype).max <= torch.finfo(dtype).max:
+            return
+        finite = mask.masked_fill(mask.isneginf(), 0)
+        if (finite < torch.finfo(dtype).min).any():
+            raise ValueError(
+                "A finite attention bias cannot become a hard exclusion in the query dtype."
+            )
+
+    @staticmethod
+    def validate_bias_sum(padding: Tensor, pair: Tensor) -> None:
+        if padding.is_meta:
+            return
+        # The padding bias is constant across queries. Per-source extrema avoid
+        # broadcasting a shared pair mask into another dense batch-by-head tensor.
+        batch = padding.size(0) if pair.ndim == 3 and pair.size(0) > 1 else 1
+        values = (
+            pair.detach()
+            .masked_fill(pair.isneginf(), 0)
+            .reshape(batch, -1, pair.size(-1))
+        )
+        low, high = torch.aminmax(values, dim=1)
+        bias = padding.detach().masked_fill(padding.isneginf(), 0)
+        if ((low + bias).isinf() | (high + bias).isinf()).any():
+            raise ValueError("Combined attention bias exceeds the query dtype range.")
+
+    @staticmethod
+    def validate_hard_padding(mask: Tensor | None) -> None:
+        if mask is None or mask.dtype == torch.bool:
+            return
+        if not mask.is_floating_point() or (
+            not mask.is_meta and not ((mask == 0) | mask.isneginf()).all()
+        ):
+            raise ValueError(
+                "key_padding_mask must use Boolean exclusions or additive 0/-inf values."
+            )
+
+    @staticmethod
     def validate_attention_mask_preparation_runtime_layout(
         runtime_layout: "AttentionRuntimeLayout | None",
     ) -> None:
@@ -67,8 +116,9 @@ class AttentionValidatorBase:
                 f"({expected_branch_count}), got {branch_count}."
             )
 
-    @staticmethod
+    @classmethod
     def validate_head_divisibility(
+        cls,
         model: "MultiHeadAttentionAbstract | MultiHeadAttentionConfig",
     ) -> None:
         embedding_dim, num_heads = model.embedding_dim, model.num_heads

@@ -8,12 +8,11 @@ from emperor.attention import (
     SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
 )
-from emperor.attention._ops.projection import ProjectorBase
+from emperor.attention._ops.projection import ProjectorBase, SeparateQKVProjector
 from emperor.attention._runtime import (
     AttentionProjectionState,
     MultiHeadAttentionInputs,
 )
-from emperor.attention._variants.independent.projection import IndependentProjector
 from emperor.attention._variants.mixture.projection import (
     SparseTopKAttentionProjector,
 )
@@ -458,7 +457,7 @@ class TestSelfAttentionProjector(unittest.TestCase):
                 self.assertEqual(attention_output.shape, expected_shape)
 
 
-class TestIndependentProjector(unittest.TestCase):
+class TestSeparateQKVProjector(unittest.TestCase):
     def test_init(self):
         for projection_kind in PROJECTION_KINDS:
             with self.subTest(projection_kind=projection_kind):
@@ -468,7 +467,7 @@ class TestIndependentProjector(unittest.TestCase):
                     query_key_projection_dim=16,
                     value_projection_dim=20,
                 )
-                m = IndependentProjector(c)
+                m = SeparateQKVProjector(c)
                 self.assertIsInstance(m.query_model, (Layer, LayerStack))
                 self.assertIsInstance(m.key_model, (Layer, LayerStack))
                 self.assertIsInstance(m.value_model, (Layer, LayerStack))
@@ -482,7 +481,7 @@ class TestIndependentProjector(unittest.TestCase):
                     query_key_projection_dim=16,
                     value_projection_dim=20,
                 )
-                m = IndependentProjector(c)
+                m = SeparateQKVProjector(c)
 
                 tensor = torch.randn(
                     c.target_sequence_length, c.batch_size, c.embedding_dim
@@ -509,7 +508,7 @@ class TestIndependentProjector(unittest.TestCase):
                     query_key_projection_dim=16,
                     value_projection_dim=20,
                 )
-                m = IndependentProjector(c)
+                m = SeparateQKVProjector(c)
 
                 tensor = torch.randn(
                     c.target_sequence_length, c.batch_size, c.embedding_dim
@@ -708,7 +707,7 @@ class TestProjectorDispatch(unittest.TestCase):
     def test_leaf_runtime_builds_expected_projector(self):
         expected_map = {
             SelfAttentionConfig: SelfAttentionProjector,
-            IndependentAttentionConfig: IndependentProjector,
+            IndependentAttentionConfig: SeparateQKVProjector,
             SparseTopKAttentionConfig: (SparseTopKAttentionProjector),
         }
         for config_class, expected_cls in expected_map.items():
@@ -746,7 +745,7 @@ class TestProjectionBoundaries(unittest.TestCase):
         config = build_attention_config(IndependentAttentionConfig)
         config.projection_model_config = None
         with self.assertRaisesRegex(ValueError, "projection_model_config"):
-            IndependentProjector(config)
+            SeparateQKVProjector(config)
 
     def test_branch_count_requires_a_concrete_mixture_and_experts(self):
         from emperor.attention import SoftMixtureAttentionConfig
