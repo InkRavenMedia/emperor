@@ -63,7 +63,9 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
         cls.validate_stack_configuration(model)
         cls.validate_model_dimensions(model)
         cls.validate_stack_boundary_dimensions(model)
-        leaf = cls.validate_expert_template(model.stack_config)
+        cls.validate_expert_template(model.stack_config)
+        layer = cast(MixtureOfExpertsLayerConfig, model.stack_config.layer_config)
+        leaf = cast(MixtureOfExpertsConfig, layer.layer_model_config)
         cls.validate_expert_leaf_configuration(model.stack_config, leaf)
         if (
             isinstance(leaf, TokenMixtureOfExpertsConfig)
@@ -147,7 +149,7 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
                 )
 
     @staticmethod
-    def validate_expert_template(stack: "LayerStackConfig") -> MixtureOfExpertsConfig:
+    def validate_expert_template(stack: "LayerStackConfig") -> None:
         layer_config = stack.layer_config
         if not isinstance(layer_config, MixtureOfExpertsLayerConfig):
             raise TypeError(
@@ -164,8 +166,6 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
                 "MixtureOfExpertsConfig, received type "
                 f"{type(leaf_config).__name__}"
             )
-
-        return leaf_config
 
     @classmethod
     def validate_expert_leaf_configuration(

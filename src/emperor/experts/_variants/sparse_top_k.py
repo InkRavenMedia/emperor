@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import cast
 
 import torch
 from torch import Tensor
@@ -52,10 +53,9 @@ class SparseTopKExperts(TokenExperts):
         return self.__evaluate(batches, [], probabilities)
 
     def __positions_by_expert(self, indices: Tensor | None) -> list[tuple[int, Tensor]]:
-        if indices is None:
-            raise ValueError("Sparse routing requires expert indices.")
+        self.VALIDATOR.validate_sparse_indices(indices)
         DistributedForward.check_conditional(self)
-        expert_ids = indices.flatten().long()
+        expert_ids = cast(Tensor, indices).flatten().long()
         assignments: list[tuple[int, Tensor]] = []
         for expert_index in range(self.num_experts):
             positions = (expert_ids == expert_index).nonzero().flatten()

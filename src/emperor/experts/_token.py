@@ -67,8 +67,7 @@ class TokenMixtureOfExperts(MixtureOfExperts):
         causal_prefix_flag: bool = False,
         preassigned: bool = False,
     ) -> tuple[Tensor, Tensor | None, Tensor]:
-        if causal_prefix_flag:
-            raise ValueError("Causal prefix routing requires Soft MoE.")
+        self.VALIDATOR.validate_causal_prefix_support(causal_prefix_flag)
         if preassigned:
             return self.forward_assignments(
                 input_batch, probabilities, indices, skip_mask
