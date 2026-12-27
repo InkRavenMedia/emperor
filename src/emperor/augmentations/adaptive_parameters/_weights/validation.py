@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from torch.types import Tensor
@@ -31,16 +32,21 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @classmethod
     def validate(cls, model: "DynamicWeightAbstract") -> None:
-        cls.validate_initialization_fields(model)
-        cls.validate_variant_config(model)
+        cls.validate_generator_config_fields(model.cfg)
         cls.validate_model_config(model.cfg)
 
     @classmethod
-    def validate_initialization_fields(cls, model: "DynamicWeightAbstract") -> None:
-        cls.validate_generator_config_fields(model.cfg)
-        cls.validate_generator_depth(model.cfg.generator_depth)
-        cls.validate_decay_parameters(model.cfg)
-        cls.validate_normalization_config(model.cfg)
+    def validate_generator_config_fields(cls, cfg) -> None:
+        super().validate_generator_config_fields(cfg)
+        cls.validate_generator_depth(cfg.generator_depth)
+        cls.validate_decay_parameters(cfg)
+        cls.validate_normalization_config(cfg)
+        cls.validate_variant_config(cfg)
+        if cfg.normalization_config is not None:
+            policy = replace(
+                cfg.normalization_config, generator_depth=cfg.generator_depth
+            )
+            policy.registry_owner().VALIDATOR.validate_config(policy)
 
     @staticmethod
     def validate_normalization_config(cfg) -> None:
@@ -97,44 +103,44 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
             )
 
     @classmethod
-    def validate_variant_config(cls, model: "DynamicWeightAbstract") -> None:
+    def validate_variant_config(cls, cfg) -> None:
         from .config import (
             BroadcastSumDynamicWeightConfig,
+            LayeredWeightedBankDynamicWeightConfig,
             LowRankDynamicWeightConfig,
             OuterProductDynamicWeightConfig,
+            SoftWeightedBankDynamicWeightConfig,
         )
-        from .variants.layered_weighted_bank import LayeredWeightedBankDynamicWeight
-        from .variants.soft_weighted_bank import SoftWeightedBankDynamicWeight
 
         if (
             isinstance(
-                model.cfg,
+                cfg,
                 (
                     OuterProductDynamicWeightConfig,
                     BroadcastSumDynamicWeightConfig,
                     LowRankDynamicWeightConfig,
                 ),
             )
-            and model.cfg.share_generator_flag
+            and cfg.share_generator_flag
         ):
-            cls.validate_square_dimensions(model)
+            cls.validate_square_dimensions(cfg)
         if isinstance(
-            model,
+            cfg,
             (
-                LayeredWeightedBankDynamicWeight,
-                SoftWeightedBankDynamicWeight,
+                LayeredWeightedBankDynamicWeightConfig,
+                SoftWeightedBankDynamicWeightConfig,
             ),
         ):
-            cls.validate_bank_expansion_factor(model)
+            cls.validate_bank_expansion_factor(cfg)
 
     @staticmethod
-    def validate_square_dimensions(model: "DynamicWeightAbstract") -> None:
-        if model.cfg.input_dim != model.cfg.output_dim:
+    def validate_square_dimensions(cfg) -> None:
+        if cfg.input_dim != cfg.output_dim:
             raise ValueError(
-                f"{type(model).__name__} with share_generator_flag=True "
+                f"{cfg.registry_owner().__name__} with share_generator_flag=True "
                 "requires input_dim == output_dim, "
-                f"received input_dim={model.cfg.input_dim}, "
-                f"output_dim={model.cfg.output_dim}."
+                f"received input_dim={cfg.input_dim}, "
+                f"output_dim={cfg.output_dim}."
             )
 
 
@@ -155,8 +161,7 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
     @classmethod
     def validate(cls, model) -> None:
         cls.validate_supported_fields(model.cfg)
-        cls.validate_initialization_fields(model)
-        cls.validate_variant_config(model)
+        cls.validate_generator_config_fields(model.cfg)
         cls.validate_active_models(model.cfg)
 
     @classmethod
@@ -276,6 +281,8 @@ class DepthMappingValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
     ) -> None:
         from emperor.linears import LinearLayerConfig
 
+        if model_config.layer_config is None:
+            raise ValueError("model_config.layer_config is required for depth mapping.")
         inner_config = model_config.layer_config.layer_model_config
         if not isinstance(inner_config, LinearLayerConfig):
             raise TypeError(

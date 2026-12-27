@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -8,8 +7,6 @@ from torch.nn import functional as F
 from emperor.attention._memory.config import AttentionSourceMemoryConfig
 from emperor.attention._memory.validation import AttentionSourceMemoryValidator
 from emperor.augmentations.adaptive_parameters import (
-    AdaptiveParameterGroupingScopeOptions,
-    AdaptiveParameterInputOrderOptions,
     GroupingConfig,
 )
 from emperor.nn import Module
@@ -39,13 +36,7 @@ class MemoryContext(Module):
         self.grouper = self.__build_grouper()
 
     def __build_grouper(self) -> "_MemoryGrouper":
-        grouping_config = replace(
-            self.grouping_config,
-            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
-            sequence_length=1,
-            input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
-            feature_dim=self.embedding_dim,
-        )
+        grouping_config = self.cfg.context_grouping(self.embedding_dim)
         return cast("_MemoryGrouper", grouping_config.build())
 
     def forward(

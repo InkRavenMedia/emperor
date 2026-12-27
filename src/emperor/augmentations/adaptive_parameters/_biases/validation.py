@@ -20,13 +20,13 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
 
     @classmethod
     def validate(cls, model: "DynamicBiasAbstract") -> None:
-        cls.validate_initialization_fields(model)
+        cls.validate_generator_config_fields(model.cfg)
         cls.validate_model_config(model.cfg)
 
     @classmethod
-    def validate_initialization_fields(cls, model: "DynamicBiasAbstract") -> None:
-        cls.validate_generator_config_fields(model.cfg)
-        cls.validate_decay_parameters(model.cfg)
+    def validate_generator_config_fields(cls, cfg) -> None:
+        super().validate_generator_config_fields(cfg)
+        cls.validate_decay_parameters(cfg)
 
     @staticmethod
     def ensure_parameters_exist(bias_params: Tensor | None) -> None:
@@ -48,10 +48,9 @@ class WeightedBankDynamicBiasValidator(DynamicBiasValidator):
     OPTIONAL_FIELDS = DynamicBiasValidator.OPTIONAL_FIELDS | {"bank_expansion_factor"}
 
     @classmethod
-    def validate(cls, model: "DynamicBiasAbstract") -> None:
-        cls.validate_initialization_fields(model)
-        cls.validate_bank_expansion_factor(model)
-        cls.validate_model_config(model.cfg)
+    def validate_generator_config_fields(cls, cfg) -> None:
+        super().validate_generator_config_fields(cfg)
+        cls.validate_bank_expansion_factor(cfg)
 
 
 class MatrixBiasMixtureValidator(DynamicBiasValidator):

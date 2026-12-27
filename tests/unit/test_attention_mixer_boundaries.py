@@ -7,6 +7,12 @@ import torch
 
 from emperor import attention
 from tests.support.attention import build_attention_config
+from tests.unit.test_attention_model_mixer import (
+    _mixer_config,
+    _mixture_mixing_config,
+    _recurrent_stack,
+    _set_linear_parameters,
+)
 
 
 def selected(kind):
@@ -74,19 +80,21 @@ def test_token_mixer_restores_unbatched_layout_and_masks_padding(batch_first):
 
 
 @pytest.mark.parametrize(
-    "field,bad",
+    "field,bad,exception,reason",
     [
-        ("embedding_dim", True),
-        ("sequence_length", -1),
-        ("batch_first_flag", 1),
-        ("causal_attention_mask_flag", "false"),
-        ("target_dtype", torch.int32),
+        ("embedding_dim", True, TypeError, "must be int"),
+        ("embedding_dim", 0, ValueError, "must be greater than 0"),
+        ("sequence_length", -1, ValueError, "must be greater than 0"),
+        ("batch_first_flag", 1, TypeError, "must be bool"),
+        ("causal_attention_mask_flag", "false", TypeError, "must be a bool"),
+        ("target_dtype", torch.int32, TypeError, "must be a floating torch dtype"),
+        ("target_dtype", "float32", TypeError, "must be a floating torch dtype"),
     ],
 )
-def test_token_mixer_bad_settings_rejected_early(field, bad):
+def test_token_mixer_bad_settings_rejected_early(field, bad, exception, reason):
     cfg = replace(selected("token"), **{field: bad})
     before = torch.random.get_rng_state()
-    with pytest.raises((ValueError, TypeError), match=field):
+    with pytest.raises(exception, match=f"^{field} {reason}"):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
 
@@ -219,20 +227,29 @@ def test_summary_and_signed_paths_allow_meta_shape_inspection(kind):
 @pytest.mark.parametrize(
     "data, exception, reason",
     [
-        (None, TypeError, "floating"),
-        (torch.zeros(5, 4, dtype=torch.int64), TypeError, "floating"),
-        (torch.empty(2, 0, 4), ValueError, "nonempty"),
-        (torch.empty(2, 5, 1, 4), ValueError, "rank"),
-        (torch.empty(5, 7), ValueError, "embedding_dim"),
+        (None, TypeError, "must be a floating tensor"),
+        (torch.zeros(5, 4, dtype=torch.int64), TypeError, "must be a floating tensor"),
+        (
+            torch.empty(2, 0, 4),
+            ValueError,
+            "must be a nonempty rank two or three tensor",
+        ),
+        (
+            torch.empty(2, 5, 1, 4),
+            ValueError,
+            "must be a nonempty rank two or three tensor",
+        ),
+        (torch.empty(5, 7), ValueError, "requires embedding_dim=4"),
     ],
 )
 def test_token_preflight_and_execution_reject_the_same_bad_layout(
     data, exception, reason
 ):
     mixer = selected("token").build()
-    with pytest.raises(exception, match=reason):
+    message = rf"^Token mixer input {reason}\.$"
+    with pytest.raises(exception, match=message):
         mixer.validate_attention_masks(data, data, None, None)
-    with pytest.raises(exception, match=reason):
+    with pytest.raises(exception, match=message):
         mixer(data, data, data)
 
 
@@ -258,8 +275,6 @@ def test_unimplemented_projection_and_token_operations_have_no_identity_fallback
 
 
 def test_mlp_mixer_exposes_mask_preflight_with_the_same_identity_rule():
-    from tests.unit.test_attention_model_mixer import _mixer_config
-
     model = _mixer_config().build()
     x = torch.randn(2, 3, 4)
     padding = torch.tensor([[False, True, False], [False] * 3])
@@ -268,6 +283,238 @@ def test_mlp_mixer_exposes_mask_preflight_with_the_same_identity_rule():
         model.validate_attention_masks(x, x.clone(), padding, None)
     with pytest.raises(RuntimeError, match="attention masks"):
         model.validate_attention_masks(x, x, padding, torch.eye(3, dtype=torch.bool))
+
+
+def test_mlp_mixer_uses_the_nested_template_and_explicit_layout_overrides():
+    from emperor.config import ModelConfig
+
+    template = _mixer_config()
+    parent = ModelConfig(sequence_length=19)
+    parent.mixer_attention_config = template
+    overrides = attention.MixerAttentionConfig(
+        sequence_length=5, batch_first_flag=False
+    )
+    model = template.registry_owner()(parent, overrides)
+    assert model.cfg == replace(template, sequence_length=5, batch_first_flag=False)
+    assert template.sequence_length == 3 and template.batch_first_flag is True
+    assert model.processor.mixing_model.input_dim == 5
+
+    # This layout allows a batch larger than the token capacity.
+    x = torch.randn(4, 6, 4)
+    assert model(x, x, x)[0].shape == x.shape
+    too_long = x.transpose(0, 1)
+    with pytest.raises(RuntimeError, match="at most 5, got 6"):
+        model.validate_attention_masks(too_long, too_long, None, None)
+    with pytest.raises(
+        TypeError, match="^Mixer attention overrides require MixerAttentionConfig"
+    ):
+        template.registry_owner()(parent, attention.SelfAttentionConfig())
+
+
+@pytest.mark.parametrize("batch_first", [True, False])
+def test_mlp_mixer_groups_channels_in_batch_order_for_either_token_layout(batch_first):
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterInputOrderOptions,
+    )
+    from tests.unit.test_attention_adaptive_grouping import (
+        grouped_projection_model_config,
+    )
+
+    template = grouped_projection_model_config(group_count=2)
+    cfg = _mixer_config(batch_first_flag=batch_first, mixing_model_config=template)
+    layer = template.layer_config.layer_model_config
+    grouping = layer.adaptive_augmentation_config.grouping_config
+    before = torch.random.get_rng_state()
+    with pytest.raises(
+        ValueError,
+        match=r"^MixerAttentionConfig\.mixing_model_config\..*input_order must be BATCH_FIRST",
+    ):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+    grouping.input_order = AdaptiveParameterInputOrderOptions.BATCH_FIRST
+    model = cfg.build()
+    leaf = model.processor.mixing_model[0].model
+    generator = leaf.adaptive_behaviour.bias_model.model[0].model
+    with torch.no_grad():
+        leaf.weight_params.zero_()
+        leaf.bias_params.zero_()
+        generator.weight_params.copy_(torch.eye(3))
+        generator.bias_params.zero_()
+    x = torch.arange(24, dtype=torch.float32).reshape(2, 3, 4)
+    expected = x.reshape(2, 3, 2, 2).sum(-1).repeat_interleave(2, dim=-1)
+    if not batch_first:
+        x, expected = x.transpose(0, 1), expected.transpose(0, 1)
+    torch.testing.assert_close(model(x, x, x)[0], expected)
+
+
+def test_mlp_mixer_preflight_checks_mixing_depth_memory_type_and_soft_routing():
+    from tests.unit.test_expert_soft_moe import model_config as soft_model
+
+    cfg = _mixer_config()
+    invalid = replace(cfg.mixing_model_config, num_layers=0)
+    with pytest.raises(ValueError, match="num_layers"):
+        cfg.registry_owner().VALIDATOR.validate_config(
+            replace(cfg, mixing_model_config=invalid)
+        )
+    with pytest.raises(
+        TypeError,
+        match="^source_memory_config must be a DynamicMemoryConfig or AttentionSourceMemoryConfig",
+    ):
+        replace(cfg, source_memory_config=invalid).build()
+    nested = replace(_recurrent_stack(3), block_config=soft_model())
+    with pytest.raises(
+        ValueError,
+        match="^Soft MoE token mixing requires a direct MixtureOfExpertsModelConfig",
+    ):
+        replace(cfg, mixing_model_config=nested).build()
+
+
+@pytest.mark.parametrize("problem", ["bare_stack", "external_routes", "unreduced"])
+def test_mlp_mixer_requires_owned_expert_routes_and_one_output_per_channel(problem):
+    from emperor.experts import RoutingInitializationMode
+
+    template = _mixture_mixing_config(configured_dim=3)
+    leaf = template.stack_config.layer_config.layer_model_config
+    if problem == "bare_stack":
+        template = template.stack_config
+    elif problem == "external_routes":
+        leaf.routing_initialization_mode = RoutingInitializationMode.DISABLED
+    else:
+        leaf.compute_expert_mixture_flag = False
+    reason = (
+        "requires a MixtureOfExpertsModelConfig"
+        if problem == "bare_stack"
+        else "requires internal routing and a reduced mixture"
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=f"mixing_model_config {reason}"):
+        _mixer_config(mixing_model_config=template).build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("problem", ["scorer_loss", "mutual_information"])
+def test_mlp_mixer_rejects_unavailable_expert_loss_inputs(problem):
+    from tests.unit.test_halting import stick_config
+
+    template = _mixture_mixing_config(configured_dim=3)
+    sampler = template.stack_config.layer_config.layer_model_config.sampler_config
+    if problem == "scorer_loss":
+        scorer = sampler.router_config.model_config
+        scorer.num_layers = 2
+        scorer.shared_halting_config = stick_config(ponder_cost_weight=0.1)
+        reason = (
+            "Routing scorers cannot carry auxiliary losses at .*mixing_model_config"
+        )
+    else:
+        sampler.mutual_information_loss_weight = 0.1
+        reason = "mixing_model_config.*mutual_information_loss_weight"
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=reason):
+        _mixer_config(mixing_model_config=template).build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("problem", ["capacity", "sinkhorn"])
+@pytest.mark.parametrize("recurrent", [True, False])
+def test_mlp_mixer_rejects_routing_across_flattened_examples(problem, recurrent):
+    from emperor.sampler import SinkhornSelectionConfig
+
+    template = _mixture_mixing_config(configured_dim=3)
+    leaf = template.stack_config.layer_config.layer_model_config
+    if problem == "capacity":
+        leaf.capacity_factor = 0.1
+    else:
+        leaf.sampler_config.selection_config = SinkhornSelectionConfig(probability=1.0)
+    if recurrent:
+        template = replace(_recurrent_stack(3), block_config=template)
+    before = torch.random.get_rng_state()
+    with pytest.raises(
+        ValueError, match="mixing_model_config.*independent token routing"
+    ):
+        _mixer_config(mixing_model_config=template).build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_mlp_mixer_preflight_binds_the_memory_extended_width_before_allocation():
+    from emperor.augmentations.adaptive_parameters import MeanGroupingConfig
+    from models._projection_model import (
+        default_adaptive_projection,
+        projection_stack_config,
+    )
+
+    adaptive = default_adaptive_projection(hidden_dim=3, num_layers=1, bias_flag=False)
+    stack = projection_stack_config(adaptive, num_layers=2, hidden_dim=3)
+    cfg = _mixer_config(mixing_model_config=stack)
+    memory = attention.AttentionSourceMemoryConfig(
+        grouping_config=MeanGroupingConfig(chunk_size=2)
+    )
+    extended = replace(cfg, source_memory_config=memory)
+    # Two memory slots change the first layer from 3 -> 3 to 5 -> 3.
+    before = torch.random.get_rng_state()
+    with pytest.raises(
+        ValueError, match="share_generator_flag.*input_dim=5, output_dim=3"
+    ):
+        extended.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+    plain = cfg.build()
+    adaptive.adaptive_augmentation_config.weight_config.share_generator_flag = False
+    for model in (plain, extended.build()):
+        x = torch.randn(2, 3, 4, requires_grad=True)
+        out = model(x, x, x)[0]
+        assert out.shape == x.shape
+        assert torch.autograd.grad(out.square().sum(), x)[0].isfinite().all()
+
+
+@pytest.mark.parametrize("batch_first", [True, False])
+def test_mlp_mixer_memory_averages_only_visible_tokens_and_skips_empty_chunks(
+    batch_first,
+):
+    from emperor.augmentations.adaptive_parameters import MeanGroupingConfig
+
+    cfg = replace(
+        _mixer_config(embedding_dim=3, sequence_length=7, batch_first_flag=batch_first),
+        source_memory_config=attention.AttentionSourceMemoryConfig(
+            grouping_config=MeanGroupingConfig(chunk_size=2)
+        ),
+    )
+    model = cfg.build().double()
+    # Seven token slots and four memory slots. A nonzero generator bias
+    # distinguishes an empty chunk from a chunk whose average is zero.
+    weights = torch.arange(121, dtype=torch.double).reshape(11, 11) / 19
+    _set_linear_parameters(model, weights, torch.zeros(11, dtype=torch.double))
+    with torch.no_grad():
+        model.source_memory.model.weight_params.copy_(torch.eye(3))
+        model.source_memory.model.bias_params.fill_(3)
+    padding = torch.tensor(
+        [[False, True, True, True, False], [False, False, True, False, True]]
+    )
+    x = torch.arange(30, dtype=torch.double).reshape(2, 5, 3)
+    x = x.masked_fill(padding[..., None], torch.nan).requires_grad_()
+    tokens = x if batch_first else x.transpose(0, 1)
+    actual, probabilities, loss = model(tokens, tokens, tokens, k_padding_mask=padding)
+    assert probabilities is None and loss is None
+    if not batch_first:
+        actual = actual.transpose(0, 1)
+
+    zero = x.new_zeros(3)
+    memory = torch.stack(
+        (
+            torch.stack((x[0, 0] + 3, zero, x[0, 4] + 3, zero)),
+            torch.stack((x[1, :2].mean(0) + 3, x[1, 3] + 3, zero, zero)),
+        )
+    )
+    visible = x.masked_fill(padding[..., None], 0)
+    extended = torch.cat((visible, x.new_zeros(2, 2, 3), memory), dim=1)
+    expected = (extended.transpose(1, 2) @ weights[:, :5]).transpose(1, 2)
+    expected = expected.masked_fill(padding[..., None], 0)
+    torch.testing.assert_close(actual, expected)
+    objective = torch.linspace(-1, 2, x.numel(), dtype=x.dtype).reshape_as(x)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, x, objective)[0],
+        torch.autograd.grad(expected, x, objective)[0],
+    )
 
 
 def test_summary_owners_reject_relative_logits_before_allocating_projections():

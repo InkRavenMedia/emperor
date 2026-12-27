@@ -126,19 +126,23 @@ def test_sampled_dense_reference_and_all_vjps(mode, batch_first, floor):
     assert all(g.isfinite().all() for g in actual_vjp)
 
 
-def test_redraw_restores_random_stream_and_preserves_pending_gradients():
+@pytest.mark.parametrize(
+    "device", ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]
+)
+def test_redraw_restores_random_stream_and_preserves_pending_gradients(device):
     cfg = _config(feature_count=11, feature_seed=1326)
-    layer = cfg.build()
-    other = cfg.build(attention.PerformerAttentionConfig(feature_seed=23))
+    layer = cfg.build().to(device)
+    other = cfg.build(attention.PerformerAttentionConfig(feature_seed=23)).to(device)
     fmap = layer.processor.feature_map
     first = fmap.projection_matrix.clone()
     assert not torch.equal(other.processor.feature_map.projection_matrix, first)
-    x = torch.randn(2, 5, 6, dtype=torch.float64, requires_grad=True)
+    x = torch.randn(2, 5, 6, dtype=torch.float64, device=device, requires_grad=True)
     state = torch.random.get_rng_state()
     expected = layer(x, x, x)[0]
     initial_gradient = torch.autograd.grad(expected.square().sum(), x)[0]
     pending = layer(x, x, x)[0]
     layer.redraw_features()
+    assert fmap.generator_state.device == fmap.projection_matrix.device == x.device
     assert fmap.redraw_count.item() == 1
     assert not torch.equal(fmap.projection_matrix, first)
     assert not torch.equal(layer(x, x, x)[0], expected)
@@ -155,6 +159,15 @@ def test_redraw_restores_random_stream_and_preserves_pending_gradients():
         other.redraw_features()
         layer.redraw_features()
     assert torch.equal(state, torch.random.get_rng_state())
+
+
+_INVALID_SETTINGS = {
+    "feature_count": "feature_count must be a positive integer.",
+    "feature_seed": "feature_seed must be an unsigned 32-bit integer.",
+    "feature_epsilon": "feature_epsilon must be zero or a positive normal FP32 number at most exp(40).",
+    "chunk_size": "chunk_size must be a positive integer.",
+    "epsilon": "epsilon must be a positive normal finite number in torch.float64.",
+}
 
 
 @pytest.mark.parametrize(
@@ -174,6 +187,7 @@ def test_redraw_restores_random_stream_and_preserves_pending_gradients():
         ("feature_epsilon", float("nan")),
         ("feature_epsilon", float("inf")),
         ("feature_epsilon", 1e-50),
+        ("feature_epsilon", exp(40.5)),
         ("feature_epsilon", 1e20),
         ("chunk_size", False),
         ("epsilon", 0.0),
@@ -182,9 +196,32 @@ def test_redraw_restores_random_stream_and_preserves_pending_gradients():
 def test_invalid_settings_rejected_before_projection_rng(name, bad):
     cfg = _config(**{name: bad})
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match=name):
+    with pytest.raises(ValueError) as raised:
         cfg.build()
+    assert str(raised.value) == _INVALID_SETTINGS[name]
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("floor", [torch.finfo(torch.float32).tiny, exp(40)])
+def test_feature_floor_includes_both_positive_endpoints(floor):
+    model = _config(feature_count=1, feature_epsilon=floor).build()
+    # A vanishing exponential isolates the additive floor.
+    actual = model.processor.feature_map(torch.full((1, 4), 1e5, dtype=torch.float64))
+    assert actual.item() == floor
+
+
+def test_one_complete_block_draws_cpu_double_radii_under_a_meta_default():
+    cfg = _config(feature_seed=42, feature_count=4)
+    with torch.device("meta"):
+        layer = cfg.build()
+    features = layer.processor.feature_map
+    assert all(buf.device.type == "cpu" for buf in features.buffers())
+    stream = torch.Generator(device="cpu").manual_seed(42)
+    # A single square Gaussian block supplies directions, then independent radii.
+    torch.randn(4, 4, dtype=torch.float64, generator=stream)
+    radii = torch.randn(4, 4, dtype=torch.float64, generator=stream).norm(dim=1)
+    torch.testing.assert_close(features.projection_matrix.norm(dim=1), radii)
+    assert torch.equal(features.generator_state, stream.get_state())
 
 
 @pytest.mark.parametrize("count", [1, 3, 4, 9, None])
@@ -285,14 +322,15 @@ def test_softmax_approximation_on_moderate_inputs_is_separate_from_sampled_equiv
 
 
 @pytest.mark.parametrize("dtype,maximum", [(torch.float32, 40), (torch.float64, 320)])
-def test_extreme_feature_arguments_are_bounded_per_coordinate(dtype, maximum):
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_extreme_feature_arguments_are_bounded_per_coordinate(dtype, maximum, sign):
     layer = _identity(1, feature_count=1, target_dtype=dtype)
     feature_map = layer.processor.feature_map
-    feature_map.projection_matrix.fill_(60)
+    feature_map.projection_matrix.fill_(sign * 60)
     inputs = torch.tensor(
         [[60.0], [torch.finfo(dtype).max], [-1.0]], dtype=dtype, requires_grad=True
     )
-    actual = feature_map(inputs)
+    actual = feature_map(sign * inputs)
     expected = inputs.new_tensor([[exp(maximum)], [0.0], [exp(-60.5)]])
     torch.testing.assert_close(actual, expected, rtol=2e-6, atol=0)
     gradient = torch.autograd.grad(actual.sum(), inputs)[0]

@@ -86,12 +86,18 @@ def test_projector_builds_memory_from_its_own_config_with_inferred_width():
 
 @pytest.mark.parametrize("embedding_dim", [None, 0, -1, True, 4.0])
 def test_standalone_memory_requires_a_positive_embedding_dimension(embedding_dim):
-    with pytest.raises(ValueError, match="embedding_dim.*positive integer"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Attention source memory embedding_dim must be a positive integer\.$",
+    ):
         source_memory_config(embedding_dim=embedding_dim).build()
 
 
 def test_memory_constructor_rejects_the_parent_attention_config():
-    with pytest.raises(TypeError, match="AttentionSourceMemoryConfig"):
+    with pytest.raises(
+        TypeError,
+        match=r"^source_memory_config must be an AttentionSourceMemoryConfig\.$",
+    ):
         AttentionSourceMemory(attention_config())
 
 
@@ -419,7 +425,10 @@ def test_source_memory_rejects_incompatible_projection_widths_at_construction():
         value_projection_dim=4,
     )
     config.source_memory_flag = True
-    with pytest.raises(ValueError, match="source memory.*width"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Attention source memory requires equal input, key and value widths\.$",
+    ):
         config.build()
 
 
@@ -427,14 +436,18 @@ def test_source_memory_rejects_incompatible_projection_widths_at_construction():
 def test_source_memory_rejects_cross_and_static_inputs(static):
     model = attention_config().build()
     inputs = torch.randn(2, 3, 4)
-    with pytest.raises(
-        ValueError, match="source memory.*self-attention|source memory.*static"
-    ):
+    expected = (
+        "Attention source memory does not support static key/value inputs."
+        if static
+        else "Attention source memory requires self-attention over the same input tensor."
+    )
+    with pytest.raises(ValueError) as error:
         if static:
             model(inputs, inputs, inputs, static_k=torch.randn(4, 3, 2))
         else:
             context = inputs.clone()
             model(inputs, context, context)
+    assert str(error.value) == expected
 
 
 @pytest.mark.parametrize("positions", ["rotary", "relative"])

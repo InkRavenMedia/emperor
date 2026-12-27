@@ -119,13 +119,18 @@ def test_asymmetric_grid_impulse_has_no_row_wrap_or_channel_leakage():
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("train", [False, True])
-def test_causal_sequence_uses_past_only_and_supports_shorter_lengths(train):
+@pytest.mark.parametrize(
+    "train,padding_mode", [(False, None), (True, None), (False, "zeros")]
+)
+def test_causal_sequence_uses_past_only_and_supports_shorter_lengths(
+    train, padding_mode
+):
     layer = (
         depthwise_config(
             kernel_size=4,
             dilation=2,
             causal_attention_mask_flag=True,
+            padding_mode=padding_mode,
             batch_first_flag=False,
             bias_flag=False,
         )
@@ -152,6 +157,17 @@ def test_causal_sequence_uses_past_only_and_supports_shorter_lengths(train):
     assert gradient[0, 0, 1] != 0
     singleton = x[:1]
     torch.testing.assert_close(layer(singleton, singleton, singleton)[0], actual[:1])
+
+
+def test_circular_padding_may_wrap_a_short_sequence_exactly_once():
+    layer = depthwise_config(
+        kernel_size=5, padding_mode="circular", bias_flag=False
+    ).build()
+    with torch.no_grad():
+        layer.convolution.weight.fill_(1)
+    tokens = torch.arange(6.0).reshape(2, 3)
+    expected = 3 * tokens + 2 * tokens.flip(0)
+    torch.testing.assert_close(layer(tokens, tokens, tokens)[0], expected)
 
 
 @pytest.mark.parametrize("grid", [None, (2, 3)])
@@ -182,6 +198,50 @@ def test_special_tokens_can_read_the_mean_of_valid_convolved_patches(grid):
     assert not gradients[padding].any() and not gradients[:, 0].any()
 
 
+def test_single_valid_patch_is_copied_exactly_to_the_pooled_prefix():
+    layer = (
+        depthwise_config(
+            kernel_size=1,
+            special_tokens=1,
+            special_token_pool_flag=True,
+            bias_flag=False,
+        )
+        .build()
+        .double()
+    )
+    with torch.no_grad():
+        layer.convolution.weight.fill_(1)
+    values = torch.full((3, 3), 1 + 2**-31, dtype=torch.float64, requires_grad=True)
+    padding = torch.tensor([False, True, False])
+    pooled = layer(values, values, values, k_padding_mask=padding)[0][0]
+    torch.testing.assert_close(pooled, values[2], atol=0, rtol=0)
+    gradient = torch.autograd.grad(pooled.sum(), values)[0]
+    assert not gradient[:2].any() and gradient[2].eq(1).all()
+
+
+def test_half_precision_shared_prefix_gradients_match_with_all_valid_mask():
+    layer = depthwise_config(
+        kernel_size=1,
+        special_tokens=2,
+        special_token_pool_flag=True,
+        bias_flag=False,
+        target_dtype=torch.float16,
+    ).build()
+    with torch.no_grad():
+        layer.convolution.weight.fill_(1)
+    values = torch.ones(5, 3, dtype=torch.float16, requires_grad=True)
+    # A half-ULP contribution tests whether both paths share a half-precision
+    # prefix before broadcasting its gradient across three valid patches.
+    upstream = values.new_tensor([1, 2**-11])[:, None].expand(2, 3)
+    mask = torch.zeros(5, dtype=torch.bool)
+    unmasked = layer(values, values, values)[0][:2]
+    masked = layer(values, values, values, k_padding_mask=mask)[0][:2]
+    expected = torch.autograd.grad(unmasked, values, upstream)[0]
+    actual = torch.autograd.grad(masked, values, upstream)[0]
+    assert expected[2:].ne(0).all()
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
 def test_compatible_template_overrides_and_checkpoint_restore_invoke_the_child_once():
     from emperor.attention import DepthwiseMixerConfig
 
@@ -204,22 +264,40 @@ def test_compatible_template_overrides_and_checkpoint_restore_invoke_the_child_o
     torch.testing.assert_close(actual, restored(x, x, x)[0], atol=0, rtol=0)
 
 
+_ERRORS = {
+    "kernel_size": "kernel_size must be a positive integer.",
+    "centered": "A centered kernel_size must be odd.",
+    "dilation": "dilation must be a positive integer.",
+    "special_tokens": "special_tokens must be a nonnegative integer.",
+    "empty": "special_tokens must leave at least one token to convolve.",
+    "grid_shape": "grid_shape requires a tuple of two positive integers.",
+    "coverage": "grid_shape must cover every token after the special_tokens prefix.",
+    "causal": "A causal depthwise mixer requires a 1-D sequence, zero padding and no prefix pooling.",
+    "padding_mode": "padding_mode must be zeros, replicate, reflect or circular.",
+    "reflect": "reflect padding must be smaller than each spatial dimension.",
+    "circular": "circular padding may wrap each spatial dimension at most once.",
+    "bias_flag": "bias_flag must be a bool.",
+    "special_token_pool_flag": "special_token_pool_flag must be a bool.",
+    "pool_without_prefix": "special_token_pool_flag requires special_tokens > 0.",
+}
+
+
 @pytest.mark.parametrize(
-    "settings,field",
+    "settings,reason",
     [
         ({"kernel_size": 0}, "kernel_size"),
         ({"kernel_size": True}, "kernel_size"),
-        ({"kernel_size": 2}, "kernel_size"),
+        ({"kernel_size": 2}, "centered"),
         ({"dilation": 0}, "dilation"),
         ({"dilation": False}, "dilation"),
         ({"special_tokens": -1}, "special_tokens"),
-        ({"special_tokens": 7}, "special_tokens"),
+        ({"special_tokens": 7}, "empty"),
         ({"special_tokens": True}, "special_tokens"),
         ({"grid_shape": (1, 2, 3)}, "grid_shape"),
         ({"grid_shape": (2, 0)}, "grid_shape"),
         ({"grid_shape": (True, 7)}, "grid_shape"),
         ({"grid_shape": [1, 7]}, "grid_shape"),
-        ({"grid_shape": (2, 3)}, "grid_shape"),
+        ({"grid_shape": (2, 3)}, "coverage"),
         ({"grid_shape": (1, 7), "causal_attention_mask_flag": True}, "causal"),
         ({"padding_mode": "replicate", "causal_attention_mask_flag": True}, "causal"),
         ({"padding_mode": "other"}, "padding_mode"),
@@ -231,7 +309,7 @@ def test_compatible_template_overrides_and_checkpoint_restore_invoke_the_child_o
         ),
         ({"bias_flag": 1}, "bias_flag"),
         ({"special_token_pool_flag": 1}, "special_token_pool_flag"),
-        ({"special_token_pool_flag": True}, "special_tokens"),
+        ({"special_token_pool_flag": True}, "pool_without_prefix"),
         (
             {
                 "special_token_pool_flag": True,
@@ -242,30 +320,32 @@ def test_compatible_template_overrides_and_checkpoint_restore_invoke_the_child_o
         ),
     ],
 )
-def test_invalid_depthwise_options_fail_before_initialization(settings, field):
+def test_invalid_depthwise_options_fail_before_initialization(settings, reason):
     cfg = depthwise_config(**settings)
     before = torch.random.get_rng_state()
-    with pytest.raises((TypeError, ValueError), match=field):
+    with pytest.raises((TypeError, ValueError)) as error:
         cfg.build()
+    assert str(error.value) == _ERRORS[reason]
     assert torch.equal(before, torch.random.get_rng_state())
 
 
 @pytest.mark.parametrize(
-    "options,field",
+    "options,reason",
     [
-        ({"grid_shape": (1, 7)}, "grid_shape"),
-        ({"special_tokens": 2}, "special_tokens"),
+        ({"grid_shape": (1, 7)}, "coverage"),
+        ({"special_tokens": 2}, "empty"),
         ({"kernel_size": 5, "padding_mode": "reflect"}, "reflect"),
         ({"kernel_size": 7, "padding_mode": "circular"}, "circular"),
     ],
 )
-def test_short_physical_lengths_are_checked_before_convolution(options, field):
+def test_short_physical_lengths_are_checked_before_convolution(options, reason):
     layer = depthwise_config(**options).build()
     x = torch.zeros(2, 2, 3)
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(ValueError) as validation:
         layer.validate_attention_masks(x, x, None, None)
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(ValueError) as forward:
         layer(x, x, x)
+    assert str(validation.value) == str(forward.value) == _ERRORS[reason]
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])

@@ -343,6 +343,28 @@ def test_state_accumulation_and_autocast(variant, dtype):
 
 
 @pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+def test_three_independent_streams_with_two_heads_start_at_zero(variant):
+    layer = recurrent_config(variant, target_dtype=None).build()
+    tokens = torch.randn(3, 5, 7)
+    zeros = tokens.new_zeros(3, 2, 3, 4)
+    output, state, _ = layer.forward_chunk(tokens)
+    reference, final, _ = layer.forward_chunk(tokens, state=zeros)
+    assert state.shape == zeros.shape and state.dtype == tokens.dtype
+    torch.testing.assert_close((output, state), (reference, final), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+@pytest.mark.parametrize(
+    "epsilon", [torch.finfo(torch.float32).tiny, torch.finfo(torch.float32).max]
+)
+def test_recurrent_normalization_accepts_both_finite_float32_bounds(variant, epsilon):
+    layer = recurrent_config(variant, norm_epsilon=epsilon).build()
+    assert layer.norm_epsilon == epsilon
+    x = torch.ones(1, 7, dtype=torch.float64)
+    assert layer.forward_chunk(x)[0].isfinite().all()
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
 @pytest.mark.parametrize(
     "field,bad",
     [
@@ -370,8 +392,25 @@ def test_state_accumulation_and_autocast(variant, dtype):
 def test_recurrence_validation_before_child_initialization(variant, field, bad):
     cfg = recurrent_config(variant, **{field: bad})
     before = torch.random.get_rng_state()
-    with pytest.raises((TypeError, ValueError), match=field):
+    with pytest.raises((TypeError, ValueError), match=field) as error:
         cfg.build()
+    if field in ("num_heads", "chunk_size"):
+        assert str(error.value) == f"{field} must be a positive integer."
+    elif field in ("query_key_projection_dim", "value_projection_dim"):
+        assert (
+            str(error.value)
+            == f"{field} must be a positive integer divisible by num_heads."
+        )
+    elif field == "causal_attention_mask_flag":
+        assert (
+            str(error.value)
+            == "Recurrent mixers require causal_attention_mask_flag=True."
+        )
+    elif field == "norm_epsilon":
+        assert (
+            str(error.value)
+            == "norm_epsilon must be a finite positive normal number in float32."
+        )
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -389,8 +428,9 @@ def test_recurrence_validation_before_child_initialization(variant, field, bad):
 )
 def test_invalid_rates_before_parameter_initialization(rates):
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match="decays"):
+    with pytest.raises(ValueError, match="decays") as error:
         recurrent_config(attention.RetentionConfig, decays=rates).build()
+    assert str(error.value) == "decays must be a tuple of one value in [0, 1] per head."
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -600,6 +640,20 @@ def precision_layer(variant, mode, epsilon):
                 model.weight_params.zero_()
                 model.bias_params.zero_()
     return layer
+
+
+@pytest.mark.parametrize("variant", RECURRENT_VARIANTS)
+def test_padding_does_not_read_an_extreme_but_finite_memory(variant):
+    layer = precision_layer(variant, "float32", None)
+    x = torch.ones(1, 1, 2, requires_grad=True)
+    prior = torch.full((1, 1, 2, 2), torch.finfo(torch.float32).max, requires_grad=True)
+    padding = torch.ones(1, 1, dtype=torch.bool)
+    out, final, _ = layer.forward_chunk(x, state=prior, k_padding_mask=padding)
+    assert not out.any()
+    torch.testing.assert_close(final, prior, atol=0, rtol=0)
+    # An unmasked read would overflow even if the final padded output were cleared.
+    gradients = torch.autograd.grad(out.sum(), (x, prior, *layer.parameters()))
+    assert all(gradient.eq(0).all() for gradient in gradients)
 
 
 @pytest.mark.parametrize("variant", RECURRENT_VARIANTS)

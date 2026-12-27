@@ -147,6 +147,18 @@ def test_locality_future_padding_and_sample_isolation(training, causal):
         assert not torch.allclose(other[0, 3], out[0, 3])
 
 
+def test_single_head_uniform_five_tap_kernel_is_centered_at_every_position():
+    layer = config(num_heads=1, kernel_size=5, valid_taps_only_flag=True).build()
+    with torch.no_grad():
+        layer.generator_model.weight_params.zero_()
+        layer.generator_model.bias_params.zero_()
+        layer.output_model.weight_params.copy_(torch.eye(4))
+        layer.output_model.bias_params.zero_()
+    x = torch.arange(6.0)[:, None].expand(-1, 4)
+    expected = torch.tensor([1, 1.5, 2, 3, 3.5, 4])[:, None].expand_as(x)
+    torch.testing.assert_close(layer(x, x, x)[0], expected)
+
+
 def test_excluded_taps_take_no_mass_even_with_extreme_valid_logit():
     layer = config(valid_taps_only_flag=True).build()
     with torch.no_grad():
@@ -159,12 +171,30 @@ def test_excluded_taps_take_no_mass_even_with_extreme_valid_logit():
     x = torch.tensor([[[1.0, -2.0, 3.0, 4.0]], [[0.0] * 4]], requires_grad=True)
     mask = torch.tensor([[False], [True]])
     hidden = []
+    saved_taps = []
 
     def observe(module, args):
         hidden.append(args[0])
 
-    with layer.output_model.register_forward_pre_hook(observe):
+    def save(tensor):
+        # A final mask can hide NaNs from an empty softmax row. Check the
+        # probabilities retained for backward, including the empty example.
+        if tensor.is_floating_point() and tensor.shape in (
+            (2, 1, 2, 3),
+            (2, 1, 2, 1, 3),
+        ):
+            saved_taps.append(tensor.detach().reshape(2, 2, 3))
+        return tensor.detach()
+
+    with (
+        layer.output_model.register_forward_pre_hook(observe),
+        torch.autograd.graph.saved_tensors_hooks(save, lambda tensor: tensor),
+    ):
         y = layer(x, x, x, mask)[0]
+    assert saved_taps
+    for probabilities in saved_taps:
+        assert probabilities.isfinite().all()
+        assert (probabilities.sum(-1) <= 1).all()
     torch.testing.assert_close(hidden[0], x[:, 0], atol=0, rtol=0)
     torch.testing.assert_close(y[0], x[0] + 3, atol=0, rtol=0)
     assert not y[1].any()
@@ -191,8 +221,16 @@ def test_excluded_taps_take_no_mass_even_with_extreme_valid_logit():
 )
 def test_invalid_dynamic_geometry_and_templates_are_rejected_before_rng(field, invalid):
     before = torch.random.get_rng_state()
-    with pytest.raises((ValueError, TypeError), match=field):
+    with pytest.raises((ValueError, TypeError), match=field) as error:
         config(**{field: invalid}).build()
+    if field == "num_heads" and invalid == 3:
+        assert str(error.value) == "embedding_dim must be divisible by num_heads."
+    elif field == "kernel_size" and invalid == 4:
+        assert str(error.value) == "A centered kernel_size must be odd."
+    elif field == "valid_taps_only_flag":
+        assert str(error.value) == "valid_taps_only_flag must be a bool."
+    elif field != "generator_model_config":
+        assert str(error.value) == f"{field} must be a positive integer."
     assert torch.equal(before, torch.random.get_rng_state())
 
 

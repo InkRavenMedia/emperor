@@ -463,3 +463,41 @@ def test_switched_attn_halting_respects_inherited_and_independent_stacks(name):
         terms[0], tuple(layer.parameters()), allow_unused=True
     )
     assert any(g is not None and g.isfinite().all() and g.any() for g in gradients)
+
+
+@pytest.mark.parametrize("site", ["image", "translation"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_adaptive_generator_penalty_must_have_a_loss_path_in_real_models(site, shared):
+    from models._projection_model import default_adaptive_projection
+    from tests.model_packages.test_grouped_attention_memory import build_config
+    from tests.model_packages.test_mlp_mixer_source_memory import (
+        configuration as mixer_config,
+    )
+    from tests.unit.test_halting import stick_config
+
+    key = default_adaptive_projection(hidden_dim=8, num_layers=3)
+    generator = key.adaptive_augmentation_config.bias_config.model_config
+    controller = stick_config(input_dim=8, ponder_cost_weight=0.2)
+    if shared:
+        generator.shared_halting_config = controller
+    else:
+        generator.layer_config.halting_config = controller
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="bias_config.*auxiliary loss"):
+        if site == "image":
+            mixer_config(
+                "mlp_mixer/linear",
+                token_mixer_option=A.LinearAttentionConfig,
+                token_mixer_num_heads=2,
+                token_mixer_key_model_config=key,
+            )
+        else:
+            build_config(
+                "transformer/linear",
+                dict(
+                    attn_source_memory_flag=False,
+                    decoder_cross_attn_option=A.LinearAttentionConfig,
+                    decoder_cross_attn_key_model_config=key,
+                ),
+            )
+    assert torch.equal(before, torch.random.get_rng_state())

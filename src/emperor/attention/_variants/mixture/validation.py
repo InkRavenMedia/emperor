@@ -385,9 +385,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
             token_mask,
             coupled=coupled,
             other_sources=bool(
-                model.zero_attention_flag
-                or model.add_key_value_bias_flag
-                or model.cfg.source_memory_flag
+                model.zero_attention_flag or model.add_key_value_bias_flag
             ),
         )
         cls.validate_masked_capacity(
@@ -401,7 +399,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         if mask is None:
             return
         excluded = mask if mask.dtype == torch.bool else mask.isneginf()
-        # Masked token edges can leave memory, bias or zero slots visible.
+        # Masked token edges can leave bias or zero slots visible.
         # An inherited self mask also leaves the cross source intact.
         restricted = excluded.any()
         if not other_sources:

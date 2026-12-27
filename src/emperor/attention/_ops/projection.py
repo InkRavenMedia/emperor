@@ -5,6 +5,7 @@ import torch
 from torch import Tensor, nn
 
 from emperor._validation import ConfigurationVisit
+from emperor.attention._memory.masking import GroupedMemoryMask
 from emperor.attention._memory.model import AttentionSourceMemory
 from emperor.attention._ops.projection_mask import ProjectionMask
 from emperor.attention._runtime import (
@@ -40,6 +41,7 @@ class ProjectionPlan:
                 )
             ):
                 self.widths[role] = width
+        self.statistic_roles = set(self.widths)
 
     @staticmethod
     def uses_fp16(tokens: Tensor) -> bool:
@@ -230,8 +232,10 @@ class ProjectorBase(Module):
     def compute_qkv_projections(
         self,
         attention_inputs: MultiHeadAttentionInputs,
+        *,
+        memory_masks: MultiHeadAttentionInputs | None = None,
     ) -> MultiHeadAttentionInputs:
-        if self.source_memory is not None:
+        if self.source_memory is not None and memory_masks is None:
             self.VALIDATOR.MEMORY_VALIDATOR.validate_inputs(attention_inputs)
         shared = self.VALIDATOR.uses_query_padding(attention_inputs)
         inputs = attention_inputs
@@ -244,7 +248,7 @@ class ProjectorBase(Module):
             masks = ProjectionMask(
                 inputs,
                 shared_queries=shared,
-                source_memory=self.source_memory is not None,
+                statistic_roles=self.projections.statistic_roles,
                 extra_slots=bool(
                     self.cfg.zero_attention_flag or self.cfg.add_key_value_bias_flag
                 ),
@@ -260,16 +264,31 @@ class ProjectorBase(Module):
             state = AttentionProjectionState()
         # Sanitization can split an aliased input into independent row tensors.
         state.shared_queries = shared
-        inputs = replace(inputs, projection_state=state)
+        inputs = replace(
+            inputs,
+            projection_state=state,
+            # Soft routing expands the query axis of the entire score mask.
+            attention_mask=inputs.attention_mask
+            if memory_masks is None
+            else memory_masks.attention_mask,
+        )
         projections = self._compute_qkv_projections(inputs)
         if masks is not None:
             projections = masks.after(projections, token_queries=self.token_queries)
         if self.source_memory is None:
             return projections
+        generator_padding = inputs.key_padding_mask
+        if memory_masks is not None:
+            generator_padding = GroupedMemoryMask.generator_padding(
+                memory_masks, self.source_memory.context.chunk_size
+            )
+            projections = replace(
+                projections, key_padding_mask=memory_masks.key_padding_mask
+            )
         memory_projection = self._compute_memory_projection(
             self.source_memory,
             inputs.key,
-            inputs.key_padding_mask,
+            generator_padding,
             projections.projection_state,
         )
         return self.source_memory.append_to_projections(

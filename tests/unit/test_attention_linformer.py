@@ -123,23 +123,78 @@ def test_feature_projection_before_compression_preserves_bias_and_padded_index()
     )
 
 
+@pytest.mark.parametrize("rank,expected", [(None, 64), (73, 73)])
+def test_long_source_rank_cap_and_headwise_xavier_scale(rank, expected):
+    torch.manual_seed(841)
+    model = configured(source_sequence_length=73, rank=rank).build()
+    assert model.processor.reshaper is model.reshaper
+    limit = math.sqrt(6 / (73 + expected))
+    for matrix in (model.processor.key_compression, model.processor.value_compression):
+        assert matrix.shape == (2, expected, 73)
+        # Both endpoints of the per-head uniform interval should be populated.
+        for head in matrix.detach():
+            assert -limit <= head.min().item() < -0.99 * limit
+            assert 0.99 * limit < head.max().item() <= limit
+
+
+def test_half_precision_compression_can_exceed_half_range_before_the_read():
+    model = configured(
+        rank=2,
+        target_dtype=torch.float16,
+        embedding_dim=1,
+        num_heads=1,
+        query_key_projection_dim=0,
+        value_projection_dim=0,
+    ).build()
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.zero_()
+        model.projector.value_model.weight_params.fill_(1)
+        model.projector.output_model.weight_params.fill_(1)
+        model.processor.value_compression[0, :, :2] = torch.tensor([[1, 1], [-1, 0]])
+    query = torch.zeros(1, 1, dtype=torch.float16)
+    source = torch.full((2, 1), 40000.0, dtype=query.dtype, requires_grad=True)
+    result = model(query, source, source)[0]
+    # Uniform slot probabilities average 80,000 and -40,000 into a finite read.
+    torch.testing.assert_close(result, torch.full_like(query, 20000.0), atol=0, rtol=0)
+    (gradient,) = torch.autograd.grad(result.sum(), source)
+    torch.testing.assert_close(
+        gradient, source.new_tensor([[0.0], [0.5]]), atol=0, rtol=0
+    )
+
+
+_RANK_ERROR = "rank must be a positive integer within the configured source capacity."
+_EXTRA_SOURCES = "Summary attention does not support source memory, zero attention or key/value bias."
+
+
 @pytest.mark.parametrize(
-    "name,value",
+    "name,value,error,message",
     [
-        ("rank", 0),
-        ("rank", 10),
-        ("rank", 1.5),
-        ("rank", True),
-        ("share_heads_flag", 1),
-        ("causal_attention_mask_flag", True),
-        ("zero_attention_flag", True),
-        ("add_key_value_bias_flag", True),
+        ("rank", 0, ValueError, _RANK_ERROR),
+        ("rank", 10, ValueError, _RANK_ERROR),
+        ("rank", 1.5, ValueError, _RANK_ERROR),
+        ("rank", True, ValueError, _RANK_ERROR),
+        (
+            "share_heads_flag",
+            1,
+            TypeError,
+            "share_heads_flag must be a bool when supplied.",
+        ),
+        (
+            "causal_attention_mask_flag",
+            True,
+            ValueError,
+            "Global source compression cannot enforce causal visibility.",
+        ),
+        ("zero_attention_flag", True, ValueError, _EXTRA_SOURCES),
+        ("add_key_value_bias_flag", True, ValueError, _EXTRA_SOURCES),
     ],
 )
-def test_linformer_invalid_early(name, value):
+def test_linformer_invalid_early(name, value, error, message):
     before = torch.random.get_rng_state()
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises(error) as raised:
         configured(**{name: value}).build()
+    assert str(raised.value) == message
     assert torch.equal(before, torch.random.get_rng_state())
 
 

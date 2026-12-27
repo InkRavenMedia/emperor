@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 import torch
@@ -301,15 +302,34 @@ def test_composed_finite_additive_bias_overflow_fails_preflight_before_projectio
     padding[1, -1] = bias
     pair = torch.zeros((4, 7, 7) if heads else (7, 7))
     pair[..., 0, -1] = bias
-    with pytest.raises(ValueError, match="bias"):
+    reason = r"^Combined attention bias exceeds the query dtype range\.$"
+    with pytest.raises(ValueError, match=reason):
         layer.validate_attention_masks(x, x, padding, pair)
-    with pytest.raises(ValueError, match="bias"):
+    with pytest.raises(ValueError, match=reason):
         layer(x, x, x, k_padding_mask=padding, attention_mask=pair)
     # Large finite biases in different positions do not overflow.
     padding[1, -1] = 0
     padding[1, -2] = bias
     out = layer(x, x, x, k_padding_mask=padding, attention_mask=pair)[0]
     assert out.isfinite().all()
+
+
+def test_bias_overflow_checks_distinguish_samples_and_broadcast_shared_masks():
+    # A synthetic slot makes the one real key's bias observable.
+    layer = configured(num_heads=1, zero_attention_flag=True).build()
+    tokens = torch.randn(2, 1, 4)
+    limit = torch.finfo(tokens.dtype).max
+    # Each example independently receives a single extreme additive bias.
+    padding = torch.tensor([[limit], [0.0]])
+    pair = torch.tensor([[[0.0]], [[limit]]])
+    for edges in (pair, pair[:1]):
+        layer.validate_attention_masks(tokens, tokens, padding, edges)
+        out, weights, _ = layer(tokens, tokens, tokens, padding, edges)
+        assert out.isfinite().all()
+        torch.testing.assert_close(weights.sum(-1), torch.ones_like(weights[..., 0]))
+        assert weights[0, 0, 0, 0] == 1
+    with pytest.raises(ValueError, match="Combined attention bias"):
+        layer.validate_attention_masks(tokens, tokens, padding, pair[1:])
 
 
 @pytest.mark.parametrize(
@@ -679,9 +699,17 @@ def test_rectangular_and_singleton_probabilities_normalize_only_over_keys(
     )
 
 
-@pytest.mark.parametrize("alpha", [1.5, 2.0])
-def test_closed_form_attention_avoids_iterative_key_scans_and_respects_data_device(
-    alpha,
+@pytest.mark.parametrize(
+    "alpha,dtype,iterations",
+    [
+        (1.5, torch.float32, 0),
+        (2.0, torch.float32, 0),
+        (1.23, torch.float32, 26),
+        (1.23, torch.float64, 55),
+    ],
+)
+def test_normalization_key_scans_and_device_follow_the_requested_algorithm(
+    alpha, dtype, iterations
 ):
     from torch.utils._python_dispatch import TorchDispatchMode
 
@@ -695,19 +723,27 @@ def test_closed_form_attention_avoids_iterative_key_scans_and_respects_data_devi
                 self.scans.append(func)
             return func(*args, **(kwargs or {}))
 
-    layer = configured(
-        normalizer=attention.AttentionNormalizerOptions.ENTMAX,
-        entmax_alpha=alpha,
-        window_radius=1,
-        global_positions=(0,),
-    ).build()
-    tokens = torch.randn(2, 5, 4)
+    layer = (
+        configured(
+            normalizer=attention.AttentionNormalizerOptions.ENTMAX,
+            entmax_alpha=alpha,
+            window_radius=1,
+            global_positions=(0,),
+        )
+        .build()
+        .to(dtype=dtype)
+    )
+    tokens = torch.randn(2, 5, 4, dtype=dtype)
     # Runtime allocations must follow existing tensors even if the default changes.
     with torch.device("meta"), ScanTrace() as trace:
         output, probabilities, _ = layer(tokens, tokens, tokens)
-    assert trace.scans == [torch.ops.aten.sort.default]
+    if iterations:
+        # Bisection also evaluates the probabilities at the final threshold.
+        assert trace.scans == [torch.ops.aten.log1p.default] * (iterations + 1)
+    else:
+        assert trace.scans == [torch.ops.aten.sort.default]
     assert output.device == probabilities.device == tokens.device
-    torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 2, 5))
+    torch.testing.assert_close(probabilities.sum(-1), tokens.new_ones(2, 2, 5))
 
 
 @pytest.mark.parametrize("top,tail", [(9, 2), (5, 11), (7, 35), (3, 1)])
@@ -756,3 +792,104 @@ def test_entmax_nearby_support_is_independent_of_long_inactive_tails(
     assert weights[1 : active + 1].gt(0).all() and not weights[-inactive:].any()
     gradient = torch.autograd.grad(weights[1:].sum(), logits)[0]
     assert gradient[1 : active + 1].gt(0).all() and not gradient[-inactive:].any()
+
+
+@pytest.mark.parametrize("top, tail", [(4, 11), (1, 255), (1, 1023), (25, 15), (9, 2)])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("side", [-1, 0, 1])
+def test_sparsemax_detects_one_ulp_across_the_support_boundary(top, tail, dtype, side):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    # With top equal maxima, -1/top is the exact boundary. The near-tie
+    # probability above it is the excess divided among all active entries.
+    boundary = torch.tensor(-1 / top, dtype=dtype)
+    near = boundary
+    if side:
+        near = torch.nextafter(
+            boundary, torch.tensor(float(side) * torch.inf, dtype=dtype)
+        )
+    x = torch.cat((torch.zeros(top, dtype=dtype), near.expand(tail))).requires_grad_()
+    weights = layer.processor._compute_normalized_attention_weights(x.unsqueeze(0))[0]
+    grad = torch.autograd.grad(weights[top:].sum(), x)[0]
+    gap = Fraction.from_float(near.item()) + Fraction(1, top)
+    expected = float(max(0, gap) * top / (top + tail))
+    torch.testing.assert_close(
+        weights[top:], torch.full_like(weights[top:], expected), atol=0, rtol=2e-6
+    )
+    if gap <= 0:
+        assert not grad.any()
+    else:
+        torch.testing.assert_close(
+            grad[:top], torch.full_like(grad[:top], -tail / (top + tail))
+        )
+        torch.testing.assert_close(
+            grad[top:], torch.full_like(grad[top:], top / (top + tail))
+        )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("top", [1, 2])
+@pytest.mark.parametrize("offset", [0.125, -0.125])
+def test_shifted_sparsemax_preserves_active_bias_and_its_gradient(dtype, top, offset):
+    model = (
+        configured(normalizer=attention.AttentionNormalizerOptions.SPARSEMAX)
+        .build()
+        .to(dtype=dtype)
+    )
+    with torch.no_grad():
+        for parameter in model.projector.qkv_model.parameters():
+            parameter.zero_()
+    # Subtracting the row maximum in this dtype can round the last
+    # difference to exactly -1/top, even though its probability is positive.
+    threshold = torch.tensor(offset, dtype=dtype)
+    active = torch.nextafter(threshold, threshold.new_tensor(torch.inf))
+    logits = [offset + 1 / top] * top + [active.item()]
+    bias = torch.tensor([logits] * (top + 1), dtype=dtype, requires_grad=True)
+    x = torch.zeros(1, top + 1, 4, dtype=dtype)
+    _, weights, _ = model(x, x, x, attention_mask=bias)
+    prob = weights[0, 0, 0, -1]
+    expected = (active - threshold) * top / (top + 1)
+    torch.testing.assert_close(prob, expected, rtol=1e-6, atol=0)
+    gradient = torch.autograd.grad(prob, bias)[0]
+    torch.testing.assert_close(
+        gradient[0], x.new_tensor([-1 / (top + 1)] * top + [top / (top + 1)])
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_sparsemax_keeps_the_small_residual_after_subtracting_one_third(dtype):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    top = torch.tensor(1 / 3, dtype=dtype)
+    cutoff = Fraction(top.item()) - Fraction(1, 3)
+    tail = top.new_tensor(float(cutoff))
+    if Fraction(tail.item()) <= cutoff:
+        tail = torch.nextafter(tail, top)
+    # The exact gap at the rounded one-third is itself about eps squared.
+    logits = torch.cat((top.expand(3), tail.expand(11))).requires_grad_()
+    weights = layer.processor._compute_normalized_attention_weights(logits[None])[0]
+    expected = float((Fraction(tail.item()) - cutoff) * 3 / 14)
+    torch.testing.assert_close(
+        weights[3:], tail.new_full((11,), expected), atol=0, rtol=2e-6
+    )
+    gradient = torch.autograd.grad(weights[3:].sum(), logits)[0]
+    torch.testing.assert_close(gradient, top.new_tensor([-11 / 14] * 3 + [3 / 14] * 11))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_sparsemax_uses_strict_support_for_unequal_scores_and_tied_tails(dtype):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    # The leading scores sum to 3.5. Subtracting 0.625 from each gives unit mass.
+    logits = torch.tensor(
+        [1.125, 0.875, 0.75, 0.75] + [0.625] * 11 + [-torch.inf],
+        dtype=dtype,
+        requires_grad=True,
+    )
+    weights = layer.processor._compute_normalized_attention_weights(logits[None])[0]
+    expected = logits.new_tensor([0.5, 0.25, 0.125, 0.125] + [0.0] * 12)
+    torch.testing.assert_close(weights, expected, rtol=0, atol=0)
+    assert not torch.autograd.grad(weights[4:].sum(), logits)[0].any()

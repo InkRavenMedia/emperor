@@ -41,7 +41,6 @@ class AttentionSourceMemory(Module):
         generator_config = self.model_config
         if generator_config is None:
             generator_config = LinearLayerConfig(bias_flag=True)
-        self.VALIDATOR.validate_generator_config(generator_config)
         return generator_config
 
     def _build_memory_model(self) -> Module:

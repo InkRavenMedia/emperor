@@ -35,21 +35,24 @@ def _config(**options):
     return replace(config, **options)
 
 
-def _identity_scalar(causal=False, epsilon=None, chunk_size=None):
+def _identity(
+    *, width=1, causal=False, epsilon=None, chunk_size=None, target_dtype=torch.float64
+):
     cfg = _config(
-        embedding_dim=1,
+        embedding_dim=width,
         num_heads=1,
         query_key_projection_dim=0,
         value_projection_dim=0,
         epsilon=epsilon,
         chunk_size=chunk_size,
+        target_dtype=target_dtype,
         causal_attention_mask_flag=causal,
     )
     layer = cfg.build()
     with torch.no_grad():
         for role in ("query", "key", "value", "output"):
             model = getattr(layer.projector, f"{role}_model")
-            model.weight_params.fill_(1)
+            torch.nn.init.eye_(model.weight_params)
             model.bias_params.zero_()
     return layer
 
@@ -79,7 +82,7 @@ def _dense_reference(layer, q, k, v, padding, *, causal, epsilon):
 
 
 def test_padded_zero_key_contributes_no_normalization_mass():
-    layer = _identity_scalar()
+    layer = _identity()
     q = torch.zeros(1, 1, dtype=torch.float64)
     k = torch.zeros(2, 1, dtype=q.dtype)
     v = torch.tensor([[2.0], [0.0]], dtype=q.dtype)
@@ -92,9 +95,21 @@ def test_padded_zero_key_contributes_no_normalization_mass():
     torch.testing.assert_close(layer(q, k, v, k_padding_mask=excluded)[0], y)
 
 
+def test_zero_query_takes_the_linear_elu_branch_for_higher_derivatives():
+    layer = _identity(epsilon=1.0)
+    query = torch.zeros(1, 1, dtype=torch.float64, requires_grad=True)
+    key = torch.zeros_like(query)
+    output = layer(query, key, torch.full_like(query, 2.0))[0]
+    # At zero the nonnegative branch gives 2(q + 1)/(q + 2).
+    first = torch.autograd.grad(output, query, create_graph=True)[0]
+    second = torch.autograd.grad(first, query)[0]
+    assert first.item() == 0.5
+    assert second.item() == -0.5
+
+
 @pytest.mark.parametrize("epsilon", [0.25, 1e-10])
 def test_additive_epsilon_at_the_kernel_mass_and_empty_support(epsilon):
-    layer = _identity_scalar(epsilon=epsilon)
+    layer = _identity(epsilon=epsilon)
     q = torch.zeros(1, 1, dtype=torch.float64)
     k = torch.full_like(q, epsilon).log()
     v = torch.full_like(q, 2.0)
@@ -166,6 +181,7 @@ def test_chunk_boundaries_reset_and_checkpoint(length):
     torch.manual_seed(221)
     cfg = _config(causal_attention_mask_flag=True)
     model = cfg.build()
+    assert model.processor.reshaper is model.reshaper
     alternate = cfg.build(attention.LinearAttentionConfig(chunk_size=7))
     alternate.load_state_dict(model.state_dict(), strict=True)
     x = torch.randn(2, length, 4, dtype=torch.float64)
@@ -276,7 +292,7 @@ def test_unsupported_inputs_fail_before_projection_in_both_entry_points(bad):
 @pytest.mark.parametrize("causal", [True, False])
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
 def test_accumulate_at_least_float32_and_restore_dtype(causal, dtype):
-    layer = _identity_scalar(causal=causal).to(dtype=dtype)
+    layer = _identity(causal=causal).to(dtype=dtype)
     values = torch.tensor(
         [[[300.0], [240.0], [210.0]]], dtype=dtype, requires_grad=True
     )
@@ -303,7 +319,7 @@ def test_epsilon_must_fit_the_accumulation_precision(epsilon):
 
 
 def test_negative_feature_avoids_cancellation_and_positive_feature_avoids_overflow():
-    layer = _identity_scalar(epsilon=1e-10).float()
+    layer = _identity(epsilon=1e-10).float()
     q = torch.tensor([[0.0]], requires_grad=True)
     k = torch.tensor([[1e-10]]).log().requires_grad_()
     v = torch.tensor([[2.0]], requires_grad=True)
@@ -395,8 +411,13 @@ def test_causal_numerator_custom_adjoint_and_saved_storage():
     assert retained == [x.data_ptr() for x in vectors]
 
 
-@pytest.mark.parametrize("chunk_size", [11, 127])
-def test_causal_execution_avoids_dense_masks_and_full_matrix_history(chunk_size):
+@pytest.mark.parametrize(
+    "length,chunk_size,largest_tile",
+    [(73, 11, 11), (73, 127, 37), (72, 72, 36), (73, None, 64)],
+)
+def test_causal_execution_avoids_dense_masks_and_full_matrix_history(
+    length, chunk_size, largest_tile
+):
     from torch.utils._python_dispatch import TorchDispatchMode
 
     class AllocationTrace(TorchDispatchMode):
@@ -411,25 +432,25 @@ def test_causal_execution_avoids_dense_masks_and_full_matrix_history(chunk_size)
             return result
 
     model = _config(causal_attention_mask_flag=True, chunk_size=chunk_size).build()
-    tokens = torch.randn(2, 73, 4, dtype=torch.float64, requires_grad=True)
-    padding = torch.zeros(2, 73, dtype=torch.bool)
+    tokens = torch.randn(2, length, 4, dtype=torch.float64, requires_grad=True)
+    padding = torch.zeros(2, length, dtype=torch.bool)
     with AllocationTrace() as trace:
         out, _, _ = model(tokens, tokens, tokens, k_padding_mask=padding)
         out.sum().backward()
-    assert not any(shape.count(73) > 1 for shape in trace.shapes)
-    assert (4, 73, 3, 4) not in trace.shapes
-    assert (4, 73, 4, 3) not in trace.shapes
+    assert not any(shape.count(length) > 1 for shape in trace.shapes)
+    assert (4, length, 3, 4) not in trace.shapes
+    assert (4, length, 4, 3) not in trace.shapes
     sizes = [
         shape[1]
         for shape in trace.shapes
         if len(shape) == 4 and shape[0] == 4 and shape[-2:] == (3, 4)
     ]
-    assert 1 < max(sizes) <= chunk_size
+    assert max(sizes) == largest_tile
 
 
 @pytest.mark.parametrize("epsilon", [1e-80, 10**100])
 def test_double_precision_epsilon_survives_module_cast(epsilon):
-    layer = _identity_scalar(epsilon=epsilon)
+    layer = _identity(epsilon=epsilon)
     x = torch.ones(1, 1, dtype=torch.float64)
     expected = torch.full_like(x, 4 / (4 + float(epsilon)))
     torch.testing.assert_close(layer(x, x, x)[0], expected, atol=0, rtol=2e-15)
@@ -491,11 +512,12 @@ def test_adaptive_query_and_value_stacks_preserve_causal_isolation():
     assert all(g.isfinite().all() and g.abs().sum() > 0 for g in gradients)
 
 
-def test_causal_reads_carry_a_nonempty_prefix_across_chunks():
+@pytest.mark.parametrize("chunk_size", [1, 2])
+def test_causal_reads_carry_a_nonempty_prefix_across_chunks(chunk_size):
     import math
 
-    layer = _identity_scalar(causal=True, epsilon=0.25, chunk_size=2)
-    # The first chunk writes total mass 5 and a weighted value sum of 8.
+    layer = _identity(causal=True, epsilon=0.25, chunk_size=chunk_size)
+    # The first two tokens write total mass 5 and a weighted value sum of 8.
     values = [1.0, 2.0, -2.0, -1.0, 0.25]
     tokens = torch.tensor(values, dtype=torch.float64).unsqueeze(1)
     padding = torch.tensor([False, False, True, False, False])
@@ -514,12 +536,63 @@ def test_causal_reads_carry_a_nonempty_prefix_across_chunks():
     )
 
 
+@pytest.mark.parametrize(
+    "dtype,epsilon",
+    [
+        (torch.float32, torch.finfo(torch.float32).tiny ** 0.5),
+        (torch.float32, torch.finfo(torch.float32).max),
+        (torch.float64, torch.finfo(torch.float64).max),
+    ],
+)
+def test_accumulation_precision_includes_representable_epsilon_endpoints(
+    dtype, epsilon
+):
+    layer = _identity(epsilon=epsilon, target_dtype=dtype)
+    x = torch.ones(1, 1, dtype=dtype)
+    observed = []
+    with layer.processor.feature_map.register_forward_pre_hook(
+        lambda module, args: observed.append(args[0].dtype)
+    ):
+        actual = layer(x, x, x)[0]
+    assert observed and set(observed) == {dtype}
+    expected = torch.full_like(x, 4 / (4 + epsilon))
+    torch.testing.assert_close(actual, expected, atol=0, rtol=2e-7)
+
+
+@pytest.mark.parametrize(
+    "epsilon,query",
+    [
+        (torch.finfo(torch.float64).tiny, -400.0),
+        (torch.finfo(torch.float64).tiny ** 0.5, -100.0),
+    ],
+)
+def test_small_query_features_keep_a_two_channel_mass_representable(epsilon, query):
+    layer = _identity(width=2, epsilon=epsilon)
+    q = torch.full((1, 2), query, dtype=torch.float64)
+    # Each channel is finite. Summing the keys before weighting would overflow.
+    k = torch.full_like(q, torch.finfo(q.dtype).max * 0.75)
+    v = torch.ones_like(q)
+    actual = layer(q, k, v)[0]
+    torch.testing.assert_close(actual, v, rtol=2e-15, atol=0)
+
+
+def test_unit_query_keeps_large_value_gradients_in_float32_range():
+    layer = _identity(epsilon=0.125, target_dtype=torch.float32)
+    query = torch.zeros(1, 1, dtype=torch.float32, requires_grad=True)
+    key = torch.full_like(query, 0.25).log().requires_grad_()
+    value = torch.full_like(query, 1.1e38, requires_grad=True)
+    output = layer(query, key, value)[0]
+    # With kernel mass 1/4 and epsilon 1/8 the weight is 2/3.
+    dq, dk, dv = torch.autograd.grad(output, (query, key, value))
+    for grad in (dq, dk):
+        torch.testing.assert_close(grad, value * (2 / 9), rtol=1e-6, atol=0)
+    torch.testing.assert_close(dv, torch.full_like(value, 2 / 3))
+
+
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("causal", [False, True])
 def test_minimum_epsilon_keeps_empty_support_backward_finite(dtype, causal):
-    layer = _identity_scalar(causal=causal, epsilon=torch.finfo(dtype).tiny).to(
-        dtype=dtype
-    )
+    layer = _identity(causal=causal, epsilon=torch.finfo(dtype).tiny).to(dtype=dtype)
     x = torch.ones(2, 5, 1, dtype=dtype, requires_grad=True)
     mask = torch.tensor([[True, True, False, False, False], [True] * 5])
     out = layer(x, x, x, k_padding_mask=mask)[0]
@@ -532,7 +605,7 @@ def test_minimum_epsilon_keeps_empty_support_backward_finite(dtype, causal):
 
 @pytest.mark.parametrize("causal", [True, False])
 def test_normalized_reads_with_large_finite_query_and_summary(causal):
-    layer = _identity_scalar(causal=causal).float()
+    layer = _identity(causal=causal).float()
     x = torch.full((2, 5, 1), 1e13, requires_grad=True)
     out = layer(x, x, x)[0]
     torch.testing.assert_close(out, x, rtol=3e-7, atol=0)

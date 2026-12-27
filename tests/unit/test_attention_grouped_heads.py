@@ -157,7 +157,8 @@ def test_cosine_scale_applied_once_bias_after_score_and_zero_vector_safe():
     torch.testing.assert_close(
         weights, expected.expand(6, -1, -1), rtol=3e-7, atol=1e-8
     )
-    scaled_keys = keys * torch.tensor([[1.1], [0.5], [1e5], [2.0]])
+    # One extreme key must not rescale another below the normalization floor.
+    scaled_keys = keys * torch.tensor([[1.1], [0.5], [1e20], [2.0]])
     other = layer(q * 7, scaled_keys, scaled_keys, attention_mask=additive)[1]
     torch.testing.assert_close(weights, other, rtol=1e-12, atol=1e-12)
     grads = torch.autograd.grad(
@@ -216,6 +217,57 @@ def test_bad_initial_cosine_scale(scale):
     with pytest.raises((TypeError, ValueError), match="cosine_scale"):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores():
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class PhaseTrace(TorchDispatchMode):
+        def __init__(self):
+            super().__init__()
+            self.grids = []
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func in (torch.ops.aten.cos.default, torch.ops.aten.sin.default):
+                self.grids.append((func, args[0].shape, args[0].dtype))
+            return func(*args, **(kwargs or {}))
+
+    torch.manual_seed(48)
+    layer = (
+        configured(groups=2, rotary_base=7.0, query_key_projection_dim=36)
+        .build()
+        .double()
+    )
+    tokens = torch.randn(2, 5, 24, dtype=torch.float64, requires_grad=True)
+    with torch.device("meta"), PhaseTrace() as trace:
+        _, weights, _ = layer(tokens, tokens, tokens)
+    q_weight = _weight(layer.projector.query_model)
+    k_weight = _weight(layer.projector.key_model)
+    # Multiplying q by conjugate(k) uses only the relative angle, so this
+    # oracle does not rotate either operand individually.
+    q = torch.view_as_complex((tokens @ q_weight).view(2, 5, 6, 3, 2))
+    k = torch.view_as_complex((tokens @ k_weight).view(2, 5, 2, 3, 2))
+    positions = torch.arange(5, dtype=torch.float64)
+    frequency = tokens.new_tensor([7.0 ** (-j / 3) for j in range(3)])
+    relative = (positions[:, None] - positions)[..., None] * frequency
+    phase = torch.exp(1j * relative)
+    scores = torch.einsum(
+        "bthc,bshc,tsc->bhts", q, k.conj().repeat_interleave(3, 2), phase
+    )
+    reference = (scores.real / math.sqrt(6)).softmax(-1)
+    torch.testing.assert_close(weights, reference, atol=1e-13, rtol=1e-12)
+    cotangent = torch.randn_like(reference)
+    args = (tokens, q_weight, k_weight)
+    torch.testing.assert_close(
+        torch.autograd.grad(weights, args, cotangent),
+        torch.autograd.grad(reference, args, cotangent),
+        atol=1e-12,
+        rtol=1e-11,
+    )
+    assert sorted(trace.grids, key=lambda event: str(event[0])) == [
+        (torch.ops.aten.cos.default, (5, 3), tokens.dtype),
+        (torch.ops.aten.sin.default, (5, 3), tokens.dtype),
+    ]
 
 
 def test_compact_heads_full_causal_rope_with_sparse_window_reject_static_kv():

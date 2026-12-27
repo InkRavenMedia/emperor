@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 from emperor.config import ConfigBase, optional_field
@@ -19,6 +19,44 @@ class AttentionSourceMemoryConfig(ConfigBase):
     embedding_dim: int | None = optional_field(
         "Memory input and output width; inferred by the attention projector."
     )
+
+    def context_grouping(self, embedding_dim: int) -> "GroupingConfig":
+        from emperor.augmentations.adaptive_parameters import (
+            AdaptiveParameterGroupingScopeOptions,
+            AdaptiveParameterInputOrderOptions,
+            AttentionGroupingConfig,
+            GroupingConfig,
+            MeanStdGroupingConfig,
+        )
+        from emperor.layers import (
+            ActivationOptions,
+            LayerConfig,
+            LayerNormPositionOptions,
+        )
+        from emperor.linears import LinearLayerConfig
+
+        grouping = cast(GroupingConfig, self.grouping_config)
+        if isinstance(
+            grouping, (AttentionGroupingConfig, MeanStdGroupingConfig)
+        ) and isinstance(grouping.model_config, LinearLayerConfig):
+            # A learned grouper passes LayerState. Lift a bare tensor
+            # projection into a layer with no postprocessing.
+            grouping = replace(
+                grouping,
+                model_config=LayerConfig(
+                    activation=ActivationOptions.DISABLED,
+                    dropout_probability=0.0,
+                    layer_norm_position=LayerNormPositionOptions.DISABLED,
+                    layer_model_config=grouping.model_config,
+                ),
+            )
+        return replace(
+            grouping,
+            scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+            sequence_length=1,
+            input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
+            feature_dim=embedding_dim,
+        )
 
     def source_memory_length(self, sequence_length: int) -> int:
         grouping = cast("GroupingConfig", self.grouping_config)
