@@ -7,6 +7,7 @@ from torch import Tensor
 from torch.optim import Optimizer
 
 from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
+from emperor.neuron._validation.optimizer_sync import OptimizerSyncValidator
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,8 @@ class _OptimizerLoadSnapshot:
 
 
 class NeuronOptimizerLoadTransaction:
+    VALIDATOR = OptimizerSyncValidator
+
     def __init__(self) -> None:
         self._snapshots: list[_OptimizerLoadSnapshot] = []
 
@@ -90,11 +93,9 @@ class NeuronOptimizerLoadTransaction:
                 snapshot.optimizer_loaded = True
 
     def commit_loaded(self) -> None:
-        if self._snapshots and not all(
-            snapshot.optimizer_loaded for snapshot in self._snapshots
-        ):
-            raise RuntimeError(
-                "Cannot commit a partial Neuron optimizer checkpoint load."
+        if self._snapshots:
+            self.VALIDATOR.validate_loaded_optimizers(
+                snapshot.optimizer_loaded for snapshot in self._snapshots
             )
         self._snapshots.clear()
 
