@@ -10,11 +10,14 @@ from emperor.datasets.image._spatial import (
     datasets,
 )
 from emperor.datasets.image._transforms import ImageNetNormalization
+from emperor.datasets.image._validation import SegmentationMaskValidator
 
 from ._geometry import Segmentation, SegmentationGeometry
 
 
 class _SegmentationDataset(Dataset[Segmentation]):
+    VALIDATOR = SegmentationMaskValidator
+
     def __init__(self, dataset: CocoSource, geometry: SegmentationGeometry) -> None:
         self.dataset = dataset
         self.geometry = geometry
@@ -46,10 +49,7 @@ class _SegmentationDataset(Dataset[Segmentation]):
                 continue
             cat_label = self.cat_id_to_label.get(ann["category_id"], 0)
             seg_mask = np.asarray(self.dataset.coco.annToMask(ann), dtype=np.uint8)
-            if seg_mask.shape != mask.shape:
-                raise ValueError(
-                    "COCO segmentation mask dimensions must match the source image"
-                )
+            self.VALIDATOR.validate_annotation_shape(seg_mask.shape, mask.shape)
             mask[seg_mask > 0] = cat_label
         return Image.fromarray(mask)
 
