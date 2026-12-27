@@ -12,6 +12,9 @@ from emperor.nn import Module
 from emperor.sampler import RoutingBatch, SamplerModel
 
 RouteObserver = Callable[[Tensor, Tensor, Tensor], None]
+_SampleWithLogits = Callable[
+    [Tensor], tuple[tuple[Tensor, Tensor | None, Tensor | None, Tensor], Tensor]
+]
 
 
 class Terminal(Module):
@@ -56,8 +59,9 @@ class Terminal(Module):
             return cast(SamplerModel, self.sampler_config.build())
         return self.sampler_config.build_with_router_input_dim(self.input_dim)
 
-    @staticmethod
+    @classmethod
     def sample_coordinate_routes(
+        cls,
         sampler: SamplerModel | RoutingTreeDelegate,
         input: Tensor,
         candidates: Tensor,
@@ -68,11 +72,8 @@ class Terminal(Module):
             selection = sampler.sample_probabilities_and_indices(input)
         else:
             sample_with_logits = getattr(sampler, "sample_with_routing_logits", None)
-            if sample_with_logits is None:
-                raise ValueError(
-                    "Physical routing observations require a sampler with dense routing logits."
-                )
-            selection, logits = sample_with_logits(input)
+            cls.VALIDATOR.validate_routing_logits_support(sample_with_logits)
+            selection, logits = cast(_SampleWithLogits, sample_with_logits)(input)
 
         probabilities, indices, _, auxiliary_loss = selection
         if indices is None:

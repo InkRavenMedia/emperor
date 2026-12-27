@@ -6,12 +6,15 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._options import TerminalConnectionShapeOptions
+from emperor.neuron._terminal.validation import Validator
 
 if TYPE_CHECKING:
     from emperor.neuron._config import TerminalConfig
 
 
 class TargetCoordinateBuilder:
+    VALIDATOR = Validator
+
     def __init__(self, cfg: "TerminalConfig") -> None:
         assert cfg.connection_shape is not None
         assert cfg.x_axis_position is not None and cfg.y_axis_position is not None
@@ -43,6 +46,7 @@ class TargetCoordinateBuilder:
             xy_axis_width = 2 * self.xy_axis_range + 1
             z_axis_width = 2 * self.z_axis_range + 1
             return xy_axis_width**2 * z_axis_width
+        self.VALIDATOR.validate_offset_shape(self.connection_shape)
         if self.connection_shape is TerminalConnectionShapeOptions.CROSS:
             return 4 * self.xy_axis_range + 2 * self.z_axis_range + 1
         if self.connection_shape is TerminalConnectionShapeOptions.SPHERE:
@@ -51,15 +55,11 @@ class TargetCoordinateBuilder:
         shared_yz_axis_steps = gcd(self.xy_axis_range, self.z_axis_range)
         if self.connection_shape is TerminalConnectionShapeOptions.DIAGONAL:
             return 4 * self.xy_axis_range + 4 * shared_yz_axis_steps + 1
-        if self.connection_shape is TerminalConnectionShapeOptions.CROSS_DIAGONAL:
-            return (
-                8 * self.xy_axis_range
-                + 2 * self.z_axis_range
-                + 4 * shared_yz_axis_steps
-                + 1
-            )
-        raise ValueError(
-            f"Unsupported terminal connection shape: {self.connection_shape!r}"
+        return (
+            8 * self.xy_axis_range
+            + 2 * self.z_axis_range
+            + 4 * shared_yz_axis_steps
+            + 1
         )
 
     def __x_axis_coordinates(self) -> Tensor:
@@ -101,17 +101,14 @@ class TargetCoordinateBuilder:
         )
 
     def __connection_offsets(self) -> list[tuple[int, int, int]]:
+        self.VALIDATOR.validate_offset_shape(self.connection_shape)
         if self.connection_shape is TerminalConnectionShapeOptions.CROSS:
             return self.__cross_offsets()
         if self.connection_shape is TerminalConnectionShapeOptions.SPHERE:
             return self.__ellipsoid_offsets()
         if self.connection_shape is TerminalConnectionShapeOptions.DIAGONAL:
             return self.__diagonal_offsets()
-        if self.connection_shape is TerminalConnectionShapeOptions.CROSS_DIAGONAL:
-            return self.__cross_diagonal_offsets()
-        raise ValueError(
-            f"Unsupported terminal connection shape: {self.connection_shape!r}"
-        )
+        return self.__cross_diagonal_offsets()
 
     def __cross_offsets(self) -> list[tuple[int, int, int]]:
         x_axis_line_offsets = self.__x_axis_line_offsets()
