@@ -7,6 +7,7 @@ from torch.utils.data import RandomSampler, SequentialSampler
 
 import emperor.datasets as datasets
 from emperor.datasets._base import DataModule
+from emperor.datasets._vocabulary import Vocabulary
 
 
 class _ExampleDataModule(DataModule):
@@ -64,6 +65,45 @@ class _TestOnlyDataModule(DataModule):
 
 
 class DatasetFoundationTests(unittest.TestCase):
+    def test_stage_checks_dispatch_before_setup_and_loader_access(self) -> None:
+        class StageValidator(DataModule.VALIDATOR):
+            @staticmethod
+            def validate_stage_support(module, stage, supported_stages):
+                raise RuntimeError(f"rejected {stage}")
+
+        class RestrictedDataset(_ExampleDataModule):
+            VALIDATOR = StageValidator
+
+        data = RestrictedDataset()
+        with self.assertRaisesRegex(ValueError, "Unsupported dataset setup stage"):
+            data.setup("invalid")
+        for operation in (data.setup, data.train_dataloader):
+            with self.assertRaisesRegex(RuntimeError, "rejected fit"):
+                operation()
+        self.assertEqual(data.setup_calls, [])
+        self.assertFalse(hasattr(data, "train"))
+
+    def test_dimensions_are_checked_before_a_new_snapshot_is_returned(self) -> None:
+        metadata = _ExampleDataModule().resolved_metadata
+        self.assertIsNone(metadata.VALIDATOR.validate_dimension("num_classes", 0))
+        with self.assertRaisesRegex(ValueError, "vocab_size must be a positive"):
+            metadata.resolve(vocab_size=False, num_classes=-5)
+        self.assertIsNone(metadata.num_classes)
+
+    def test_vocabulary_checks_run_before_consuming_the_tokens(self) -> None:
+        class RejectingVocabularyValidator(Vocabulary.VALIDATOR):
+            @staticmethod
+            def validate_special_tokens(specials, unknown_token, max_tokens):
+                raise RuntimeError("rejected special tokens")
+
+        class RestrictedVocabulary(Vocabulary):
+            VALIDATOR = RejectingVocabularyValidator
+
+        samples = iter([["token"]])
+        with self.assertRaisesRegex(RuntimeError, "rejected special tokens"):
+            RestrictedVocabulary.from_tokens(samples, specials=["<unk>"])
+        self.assertEqual(next(samples), ["token"])
+
     def test_dataset_foundations_are_not_public_exports(self) -> None:
         self.assertFalse(hasattr(datasets, "DataModule"))
         self.assertFalse(hasattr(datasets, "show_images"))
