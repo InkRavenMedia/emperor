@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     from emperor.config import ConfigBase
 
 
-from emperor.augmentations.adaptive_parameters._biases.config import (
-    MatrixBiasMixtureConfig,
-)
 from emperor.augmentations.adaptive_parameters._weights.config import (
     MatrixWeightsMixtureConfig,
 )
@@ -94,6 +91,24 @@ class AdaptiveLinearValidator(ValidatorBase):
                 f"received {bias.shape[0]} and {input_batch.shape[0]}."
             )
 
+    @staticmethod
+    def validate_channel_sharing(
+        augmentation: "AdaptiveParameterAugmentationConfig | None",
+    ) -> None:
+        if augmentation is None or not any(
+            (
+                augmentation.weight_config,
+                augmentation.bias_config,
+                augmentation.diagonal_config,
+                augmentation.mask_config,
+            )
+        ):
+            raise ValueError("Channel sharing requires adaptive parameter generation.")
+        if augmentation.grouping_config is not None:
+            raise ValueError(
+                "Channel sharing conflicts with an explicit grouping_config."
+            )
+
 
 class AdaptiveGeneratorValidatorBase:
     @staticmethod
@@ -126,7 +141,7 @@ class AdaptiveGeneratorValidatorBase:
             )
 
     @classmethod
-    def validate_generator_stack(cls, config):
+    def validate_generator_stack(cls, config) -> None:
         from emperor.layers import Layer, LayerStack, LayerStackConfig
         from emperor.linears import LinearLayer
 
@@ -377,7 +392,11 @@ class AdaptiveParameterAugmentationValidator(
                 )
 
     @staticmethod
-    def validate_matrix_mixture_configs(config, input_dim, output_dim):
+    def validate_matrix_mixture_configs(config, input_dim, output_dim) -> None:
+        from emperor.augmentations.adaptive_parameters._biases.config import (
+            MatrixBiasMixtureConfig,
+        )
+
         for variant in (config.weight_config, config.bias_config):
             if not isinstance(
                 variant, (MatrixWeightsMixtureConfig, MatrixBiasMixtureConfig)
@@ -400,6 +419,7 @@ class AdaptiveParameterAugmentationValidator(
         )
         from emperor.augmentations.adaptive_parameters._biases.config import (
             DynamicBiasConfig,
+            MatrixBiasMixtureConfig,
         )
         from emperor.augmentations.adaptive_parameters._diagonals.config import (
             DynamicDiagonalConfig,

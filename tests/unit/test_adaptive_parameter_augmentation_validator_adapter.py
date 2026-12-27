@@ -3,8 +3,11 @@ import unittest
 import torch
 
 from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
     AdaptiveParameterAugmentationConfig,
     AdaptiveParameterGroupingScopeOptions,
+    AdditiveDynamicBiasConfig,
+    MatrixBiasMixture,
 )
 from emperor.augmentations.adaptive_parameters._augmentation import (
     AdaptiveParameterAugmentation,
@@ -96,6 +99,54 @@ class TestAdaptiveParameterAugmentationValidatorAdapter(unittest.TestCase):
                 None,
                 torch.ones(1, 3),
             )
+
+    def test_channel_sharing_rejection_precedes_mutation(self):
+        class RejectingValidator(AdaptiveLinearLayerConfig.VALIDATOR):
+            @staticmethod
+            def validate_channel_sharing(augmentation):
+                raise RuntimeError("rejected grouping")
+
+        class RejectingLinearConfig(AdaptiveLinearLayerConfig):
+            VALIDATOR = RejectingValidator
+
+        source = AdaptiveParameterAugmentationConfig(
+            bias_config=AdditiveDynamicBiasConfig()
+        )
+        cfg = RejectingLinearConfig(adaptive_augmentation_config=source)
+        with self.assertRaisesRegex(RuntimeError, "rejected grouping"):
+            cfg.share_across_channels(2)
+        self.assertIsNone(source.grouping_config)
+        self.assertIsNone(
+            AdaptiveLinearLayerConfig.VALIDATOR.validate_channel_sharing(source)
+        )
+        with self.assertRaisesRegex(ValueError, "requires adaptive"):
+            AdaptiveLinearLayerConfig().share_across_channels(2)
+
+    def test_additive_bias_dispatches_before_capturing_config(self):
+        class RejectingValidator(AdditiveDynamicBiasConfig.VALIDATOR):
+            @staticmethod
+            def validate_gate_activation(gate_activation):
+                raise RuntimeError("rejected activation")
+
+        class RejectingConfig(AdditiveDynamicBiasConfig):
+            VALIDATOR = RejectingValidator
+
+        with self.assertRaisesRegex(RuntimeError, "rejected activation"):
+            RejectingConfig()
+        with self.assertRaisesRegex(
+            TypeError, "^gate_activation must be ActivationOptions[.]$"
+        ):
+            AdditiveDynamicBiasConfig(gate_activation=False)
+
+    def test_legacy_sampler_checkpoint_rejection_is_prefix_specific(self):
+        state = {"bias.sampler.weights": torch.ones(3)}
+        validator = MatrixBiasMixture.VALIDATOR
+        self.assertIsNone(validator.validate_checkpoint_keys(state, "other."))
+        with self.assertRaisesRegex(
+            RuntimeError, "Legacy MatrixBiasMixture sampler checkpoint at bias[.]"
+        ):
+            validator.validate_checkpoint_keys(state, "bias.")
+        self.assertEqual(list(state), ["bias.sampler.weights"])
 
 
 if __name__ == "__main__":

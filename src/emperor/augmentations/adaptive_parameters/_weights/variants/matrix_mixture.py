@@ -49,8 +49,9 @@ class MatrixWeightsMixture(DynamicWeightAbstract):
         cls.VALIDATOR.validate_matrix_mixture_owner_dimensions(
             cfg, input_dim=input_dim, output_dim=output_dim
         )
-        owner_config = replace(cfg, input_dim=input_dim, output_dim=output_dim)
-        cls.VALIDATOR.validate_initialization_config(owner_config)
+        cls.VALIDATOR.validate_initialization_config(
+            replace(cfg, input_dim=input_dim, output_dim=output_dim)
+        )
 
     def forward(
         self,

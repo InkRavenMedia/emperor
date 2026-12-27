@@ -38,15 +38,14 @@ class MatrixBiasMixture(DynamicBiasAbstract):
         cls.VALIDATOR.validate_matrix_mixture_owner_dimensions(
             cfg, input_dim=input_dim, output_dim=output_dim
         )
-        owner_config = replace(cfg, input_dim=input_dim, output_dim=output_dim)
-        cls.VALIDATOR.validate_initialization_config(owner_config)
+        cls.VALIDATOR.validate_initialization_config(
+            replace(cfg, input_dim=input_dim, output_dim=output_dim)
+        )
 
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs) -> None:
-        if any(key.startswith(f"{prefix}sampler.") for key in state_dict):
-            raise RuntimeError(
-                f"Legacy MatrixBiasMixture sampler checkpoint at {prefix or '<root>'} "
-                "is incompatible with dense scorer state."
-            )
+    def _load_from_state_dict(
+        self, state_dict: dict[str, Tensor], prefix: str, *args, **kwargs
+    ) -> None:
+        self.VALIDATOR.validate_checkpoint_keys(state_dict, prefix)
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(
