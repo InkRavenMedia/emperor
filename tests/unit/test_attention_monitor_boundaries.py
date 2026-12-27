@@ -420,3 +420,49 @@ def test_half_underflow_during_weight_cast_is_not_reported_as_dropout(p):
         assert torch.equal(w[..., 1], torch.zeros_like(w[..., 1]))
         assert host.logged_value("layer/attention/dropout_zero_fraction") == 0.0
         assert host.logged_value("layer/attention/weight_zero_fraction") == 0.5
+
+
+@pytest.mark.parametrize("view", ["detached", "different_stride", "cast", "dropped"])
+def test_monitor_reuses_entropy_only_for_identical_weight_views(view):
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class EntropyTrace(TorchDispatchMode):
+        def __init__(self):
+            super().__init__()
+            self.shapes = []
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func is torch.ops.aten.log.default:
+                self.shapes.append(tuple(args[0].shape))
+            return func(*args, **(kwargs or {}))
+
+    before = torch.tensor([[[0.8, 0.2], [0.35, 0.65]]], requires_grad=True)
+    after = before.detach()
+    if view == "different_stride":
+        after = after.transpose(-1, -2)
+    elif view == "cast":
+        after = after.bfloat16()
+    elif view == "dropped":
+        after = after * torch.tensor([[2.0, 0.0], [0.0, 2.0]])
+    observation = AttentionObservation(
+        normalized_attention_weights=before, exact_attention_weights=after
+    )
+    with EntropyTrace() as trace:
+        metrics = AttentionDiagnostics().calculate(
+            observation, num_heads=1, configured_dropout_probability=0.5
+        )
+    assert len(trace.shapes) == (1 if view == "detached" else 2)
+    for weights, entropy, maxima in (
+        (
+            before,
+            metrics.pre_dropout_per_head_entropy,
+            metrics.pre_dropout_per_head_max_probability,
+        ),
+        (after, metrics.per_head_entropy, metrics.per_head_max_probability),
+    ):
+        probabilities = weights.detach().float()
+        probabilities = probabilities / probabilities.sum(-1, keepdim=True)
+        reference = torch.special.entr(probabilities).sum(-1).mean(-1)
+        torch.testing.assert_close(entropy, reference)
+        torch.testing.assert_close(maxima, probabilities.amax(-1).mean(-1))
+        assert not entropy.requires_grad and not maxima.requires_grad

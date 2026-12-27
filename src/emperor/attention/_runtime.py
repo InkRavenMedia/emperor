@@ -29,6 +29,7 @@ class AttentionProjectionState:
     routing: SparseAttentionRouting | SoftSlotRouting | None = None
     auxiliary_loss: Tensor | None = None
     active_rows: dict[nn.Module, tuple[Tensor, int]] | None = None
+    shared_queries: bool = False
 
     def add_loss(self, loss: Tensor | None) -> None:
         if loss is None:

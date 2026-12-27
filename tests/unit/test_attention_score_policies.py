@@ -642,3 +642,117 @@ def test_padded_static_heads_and_dynamic_complement_do_not_read_excluded_values(
     )
     if static != "kv":
         assert not gradients[-1][pad].count_nonzero()
+
+
+@pytest.mark.parametrize("alpha", [1.3, 1.5, 2.0])
+@pytest.mark.parametrize("source_length", [1, 7])
+def test_rectangular_and_singleton_probabilities_normalize_only_over_keys(
+    alpha, source_length
+):
+    """Distinguish query rows, keys and flattened heads, including empty support."""
+    layer = (
+        configured(
+            normalizer=attention.AttentionNormalizerOptions.ENTMAX, entmax_alpha=alpha
+        )
+        .build()
+        .double()
+    )
+    raw = torch.arange(4 * 2 * source_length, dtype=torch.float64)
+    logits = (0.25 * raw.cos()).reshape(4, 2, source_length)
+    logits[1, 0] = -torch.inf
+    logits[2, 1, 1::2] = -torch.inf
+    logits.requires_grad_()
+    actual = layer.processor._compute_normalized_attention_weights(logits)
+    reference = torch.tensor(
+        [[solve_row(row, alpha) for row in head] for head in logits.tolist()],
+        dtype=raw.dtype,
+    )
+    torch.testing.assert_close(actual, reference, rtol=2e-12, atol=2e-12)
+    sensitivity = raw.sin().reshape_as(logits)
+    slopes = torch.where(reference > 0, reference.pow(2 - alpha), 0)
+    mean = (sensitivity * slopes).sum(-1, keepdim=True) / slopes.sum(
+        -1, keepdim=True
+    ).clamp_min(1.0)
+    vjp = torch.autograd.grad(actual, logits, sensitivity)[0]
+    torch.testing.assert_close(
+        vjp, (sensitivity - mean) * slopes, rtol=3e-12, atol=3e-12
+    )
+
+
+@pytest.mark.parametrize("alpha", [1.5, 2.0])
+def test_closed_form_attention_avoids_iterative_key_scans_and_respects_data_device(
+    alpha,
+):
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class ScanTrace(TorchDispatchMode):
+        def __init__(self):
+            super().__init__()
+            self.scans = []
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func in (torch.ops.aten.log1p.default, torch.ops.aten.sort.default):
+                self.scans.append(func)
+            return func(*args, **(kwargs or {}))
+
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.ENTMAX,
+        entmax_alpha=alpha,
+        window_radius=1,
+        global_positions=(0,),
+    ).build()
+    tokens = torch.randn(2, 5, 4)
+    # Runtime allocations must follow existing tensors even if the default changes.
+    with torch.device("meta"), ScanTrace() as trace:
+        output, probabilities, _ = layer(tokens, tokens, tokens)
+    assert trace.scans == [torch.ops.aten.sort.default]
+    assert output.device == probabilities.device == tokens.device
+    torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 2, 5))
+
+
+@pytest.mark.parametrize("top,tail", [(9, 2), (5, 11), (7, 35), (3, 1)])
+def test_sparsemax_roundoff_cannot_give_excluded_ties_a_full_derivative(top, tail):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    # These float32 tails round below the exact threshold -1/top.
+    boundary = torch.tensor(-1 / top)
+    assert boundary.item() <= -1 / top
+    logits = torch.cat((torch.zeros(top), boundary.expand(tail))).requires_grad_()
+    weights = layer.processor._compute_normalized_attention_weights(
+        logits.unsqueeze(0)
+    )[0]
+    torch.testing.assert_close(weights[:top], torch.full((top,), 1 / top))
+    assert not weights[top:].any()
+    assert not torch.autograd.grad(weights[top:].sum(), logits)[0].any()
+
+
+def test_sparsemax_reduced_precision_backward_accumulates_the_support_mean_in_float():
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    logits = torch.zeros(1, 2, dtype=torch.float16, requires_grad=True)
+    weights = layer.processor._compute_normalized_attention_weights(logits)
+    cotangent = logits.new_tensor([[60000.0, 20000.0]])
+    gradient = torch.autograd.grad(weights, logits, cotangent)[0]
+    torch.testing.assert_close(
+        gradient, logits.new_tensor([[20000.0, -20000.0]]), rtol=0, atol=0
+    )
+
+
+@pytest.mark.parametrize(
+    "margin,active,inactive", [(2**-22, 1, 11), (6 * 2**-23, 3, 1)]
+)
+def test_entmax_nearby_support_is_independent_of_long_inactive_tails(
+    margin, active, inactive
+):
+    layer = configured(normalizer=attention.AttentionNormalizerOptions.ENTMAX).build()
+    logits = torch.tensor(
+        [0.0] + [-2.0 + margin] * active + [-4.0] * inactive, requires_grad=True
+    )
+    weights = layer.processor._compute_normalized_attention_weights(
+        logits.unsqueeze(0)
+    )[0]
+    assert weights[1 : active + 1].gt(0).all() and not weights[-inactive:].any()
+    gradient = torch.autograd.grad(weights[1:].sum(), logits)[0]
+    assert gradient[1 : active + 1].gt(0).all() and not gradient[-inactive:].any()

@@ -7,6 +7,7 @@ from emperor._validation import ConfigurationVisit
 
 if TYPE_CHECKING:
     from emperor.attention._config import ProjectionTemplates
+    from emperor.halting import HaltingConfig
     from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
     from emperor.sampler import RouterConfig, SamplerConfig
 
@@ -18,6 +19,15 @@ if TYPE_CHECKING:
 
     class _RecurrentValidation(Protocol):
         def validate_config(self, cfg: RecurrentCompositionConfig) -> None: ...
+
+    class _HaltingValidation(Protocol):
+        def validate_config(self, cfg: HaltingConfig) -> None: ...
+
+    class _HaltingOwner(Protocol):
+        VALIDATOR: _HaltingValidation
+
+    class _RouterDimensions(Protocol):
+        output_dim: int
 
     class _ExpertOwner(Protocol):
         VALIDATOR: _ExpertValidation
@@ -117,7 +127,9 @@ class ProjectionTemplateValidator:
         cls, template: object, input_dim: int, output_dim: int
     ) -> None:
         from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
+        from emperor.compression import CompressionAxisOptions
         from emperor.experts import (
+            MixtureOfExpertsLayerConfig,
             MixtureOfExpertsModelConfig,
             RoutingInitializationMode,
             TokenMixtureOfExpertsConfig,
@@ -154,11 +166,18 @@ class ProjectionTemplateValidator:
                 type[ParametricLayer], parametric.registry_owner()
             ).VALIDATOR.validate_config(parametric)
         elif type(template) is LayerConfig or isinstance(
-            template, ParametricLayerHandlerConfig
+            template, (MixtureOfExpertsLayerConfig, ParametricLayerHandlerConfig)
         ):
             layer = replace(template, input_dim=input_dim, output_dim=output_dim)
             layer_owner = cast(type[Layer], layer.registry_owner())
             layer_owner.VALIDATOR.validate_config(layer)
+            cls.validate_projection_halting(layer.halting_config, output_dim)
+            compression = layer.compression_config
+            if (
+                compression is not None
+                and compression.axis is CompressionAxisOptions.FEATURE
+            ):
+                input_dim = output_dim = cast(int, compression.max_slots)
             cls.validate_projection_stack(
                 layer.layer_model_config, input_dim, output_dim
             )
@@ -166,6 +185,10 @@ class ProjectionTemplateValidator:
             stack = replace(template, input_dim=input_dim, output_dim=output_dim)
             owner = cast(type[LayerStack], stack.registry_owner())
             owner.VALIDATOR.validate_config(stack)
+            cls.validate_projection_halting(
+                stack.shared_halting_config,
+                cast(int, stack.processing_config().output_dim),
+            )
             for child in owner.resolved_layer_configs(stack):
                 cls.validate_projection_stack(
                     child, cast(int, child.input_dim), cast(int, child.output_dim)
@@ -182,6 +205,10 @@ class ProjectionTemplateValidator:
             for block in recurrent.transition_configs():
                 cls.validate_projection_state(block, "recurrent transition")
                 cls.validate_projection_stack(block, input_dim, output_dim)
+        elif isinstance(template, TokenMixtureOfExpertsConfig):
+            cls.validate_projection_stack(
+                template.expert_model_config, input_dim, output_dim
+            )
         elif isinstance(template, MixtureOfExpertsModelConfig):
             if not isinstance(template.stack_config, LayerStackConfig):
                 raise TypeError(
@@ -209,17 +236,28 @@ class ProjectionTemplateValidator:
                 for width in widths:
                     cls.validate_router_geometry(leaf.sampler_config, width)
 
+    @staticmethod
+    def validate_projection_halting(
+        controller: "HaltingConfig | None", output_dim: int
+    ) -> None:
+        if controller is None:
+            return
+        owner = cast("_HaltingOwner", controller.registry_owner())
+        owner.VALIDATOR.validate_config(replace(controller, input_dim=output_dim))
+
     @classmethod
     def validate_router_geometry(cls, sampler: "SamplerConfig", input_dim: int) -> None:
         from emperor.experts import MixtureOfExpertsModelConfig
         from emperor.layers import LayerStackConfig
 
         router = sampler.router_config
-        if router is None:
-            return
+        # The sampler owner checks its router before binding the scoring model.
+        assert router is not None
         model = router.model_config
-        dimensions = router.model_dimension_overrides(input_dim)
-        output_dim = cast(int, dimensions.output_dim)
+        dimensions = cast(
+            "_RouterDimensions", router.model_dimension_overrides(input_dim)
+        )
+        output_dim = dimensions.output_dim
         if isinstance(model, MixtureOfExpertsModelConfig) and isinstance(
             model.stack_config, LayerStackConfig
         ):

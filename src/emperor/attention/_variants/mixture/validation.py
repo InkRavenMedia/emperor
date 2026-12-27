@@ -381,17 +381,32 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
                     "Padded self-attention requires independent token routing and capacity_factor=0."
                 )
         coupled = not projector.experts_config.capacity_factor
-        cls.validate_masked_capacity(token_mask, coupled=coupled)
         cls.validate_masked_capacity(
-            attention_inputs.query_attention_mask, coupled=coupled
+            token_mask,
+            coupled=coupled,
+            other_sources=bool(
+                model.zero_attention_flag
+                or model.add_key_value_bias_flag
+                or model.cfg.source_memory_flag
+            ),
+        )
+        cls.validate_masked_capacity(
+            attention_inputs.query_attention_mask, coupled=coupled, other_sources=True
         )
 
     @staticmethod
-    def validate_masked_capacity(mask: Tensor | None, *, coupled: bool = False) -> None:
+    def validate_masked_capacity(
+        mask: Tensor | None, *, coupled: bool = False, other_sources: bool = False
+    ) -> None:
         if mask is None:
             return
         excluded = mask if mask.dtype == torch.bool else mask.isneginf()
-        if (excluded.any(dim=(-2, -1)) & ~excluded.all(dim=(-2, -1))).any():
+        # Masked token edges can leave memory, bias or zero slots visible.
+        # An inherited self mask also leaves the cross source intact.
+        restricted = excluded.any()
+        if not other_sources:
+            restricted = restricted & ~excluded.all()
+        if restricted:
             if coupled:
                 raise ValueError(
                     "Hard attention exclusions require independent token routing."

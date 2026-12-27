@@ -6,12 +6,13 @@ from torch import Tensor, nn
 
 from emperor._validation import ConfigurationVisit
 from emperor.attention._memory.model import AttentionSourceMemory
+from emperor.attention._ops.projection_mask import ProjectionMask
 from emperor.attention._runtime import (
     AttentionProjectionState,
     MultiHeadAttentionInputs,
 )
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.layers import Layer, LayerState, RecurrentCompositionConfig
+from emperor.layers import Layer, LayerState
 from emperor.linears import LinearAbstract
 from emperor.nn import Module, TokenAxisModel
 
@@ -39,6 +40,17 @@ class ProjectionPlan:
                 )
             ):
                 self.widths[role] = width
+
+    @staticmethod
+    def uses_fp16(tokens: Tensor) -> bool:
+        # Construction dtype alone misses both .half() and mixed precision.
+        device = tokens.device.type
+        return tokens.dtype == torch.float16 or (
+            tokens.dtype != torch.float64
+            and not tokens.is_meta
+            and torch.is_autocast_enabled(device)
+            and torch.get_autocast_dtype(device) == torch.float16
+        )
 
     @property
     def has_source_penalty(self) -> bool:
@@ -94,10 +106,6 @@ class ProjectionPlan:
 
         if isinstance(template, MixtureOfExpertsModelConfig):
             return TokenAxisModel(input_dim, output_dim).prepare(template).build()
-        if isinstance(template, RecurrentCompositionConfig):
-            # Match validation. A fresh variant used as a partial override
-            # would also replace the caller's rates and initialization.
-            return replace(template, input_dim=input_dim, output_dim=output_dim).build()
         overrides = type(template)(input_dim=input_dim, output_dim=output_dim)
         return template.build(overrides)
 
@@ -136,6 +144,8 @@ class ProjectionPlan:
 
 class ProjectorBase(Module):
     VALIDATOR = MultiHeadAttentionValidator
+    query_supplies_source = False
+    token_queries = True
 
     def __init__(self, cfg: "MultiHeadAttentionConfig") -> None:
         super().__init__()
@@ -217,140 +227,43 @@ class ProjectorBase(Module):
             self.output_model, weighted_values, state
         )
 
-    @staticmethod
-    def _sanitize_excluded_sources(
-        inputs: MultiHeadAttentionInputs, excluded: Tensor
-    ) -> MultiHeadAttentionInputs:
-        # A query may still read other keys even when its own key is hidden.
-        # Preserve its finite content except at magnitudes unsafe for a dot product.
-        mask = excluded.unsqueeze(-1)
-        query = inputs.query
-        key = ProjectorBase.__clean_source(inputs.key, mask, query is inputs.key)
-        value = (
-            key
-            if inputs.key is inputs.value
-            else ProjectorBase.__clean_source(inputs.value, mask, query is inputs.value)
-        )
-        if query is inputs.key:
-            query = key
-        elif query is inputs.value:
-            query = value
-        return replace(inputs, query=query, key=key, value=value)
-
-    @staticmethod
-    def __clean_source(tensor: Tensor, mask: Tensor, shared: bool) -> Tensor:
-        if shared:
-            limit = (torch.finfo(tensor.dtype).max / tensor.size(-1)) ** 0.5
-            mask = mask & ~(tensor.abs() <= limit)
-        return tensor.masked_fill(mask, 0)
-
-    @staticmethod
-    def __excluded_columns(
-        inputs: MultiHeadAttentionInputs, padding: Tensor | None
-    ) -> Tensor | None:
-        pair = inputs.attention_mask
-        if pair is None:
-            return padding
-        # Reduce queries first, then heads (and expert branches). A partially
-        # visible source can still be needed by another query or another head.
-        batch = inputs.query.size(1)
-        columns = pair.detach().amax(dim=-2)
-        if columns.ndim == 1 or columns.size(0) == 1:
-            columns = columns.expand(batch, -1)
-        else:
-            columns = columns.reshape(batch, -1, pair.size(-1)).amax(dim=1)
-        hidden = columns.isneginf().transpose(0, 1)
-        return hidden if padding is None else hidden | padding
-
-    @staticmethod
-    def __clean_static_sources(
-        inputs: MultiHeadAttentionInputs, excluded: Tensor
-    ) -> MultiHeadAttentionInputs:
-        key, value = inputs.static_key, inputs.static_value
-        selected = key if key is not None else value
-        assert selected is not None
-        heads = selected.size(0) // excluded.size(1)
-        mask = excluded.transpose(0, 1).repeat_interleave(heads, dim=0).unsqueeze(-1)
-        return replace(
-            inputs,
-            static_key=None if key is None else key.masked_fill(mask, 0),
-            static_value=None if value is None else value.masked_fill(mask, 0),
-        )
-
-    @staticmethod
-    def _exclude_projected_sources(
-        inputs: MultiHeadAttentionInputs, excluded: Tensor, *, shared_queries: bool
-    ) -> MultiHeadAttentionInputs:
-        # Valid finite inputs can overflow during a low-precision projection.
-        # Hard-excluded K and V must never reach dot products or summary updates.
-        key_mask = excluded.view(*excluded.shape, *([1] * (inputs.key.ndim - 2)))
-        query = inputs.query
-        if shared_queries and query.shape[:2] == excluded.shape:
-            query_mask = excluded.view(*excluded.shape, *([1] * (query.ndim - 2)))
-            query = query.masked_fill(query_mask & ~query.isfinite(), 0)
-        return replace(
-            inputs,
-            query=query,
-            key=inputs.key.masked_fill(key_mask, 0),
-            value=inputs.value.masked_fill(key_mask, 0),
-        )
-
     def compute_qkv_projections(
         self,
         attention_inputs: MultiHeadAttentionInputs,
     ) -> MultiHeadAttentionInputs:
         if self.source_memory is not None:
             self.VALIDATOR.MEMORY_VALIDATOR.validate_inputs(attention_inputs)
-        padding = attention_inputs.key_padding_mask
-        padded = None if padding is None else padding.isneginf().transpose(0, 1)
-        # Memory may still consume a token hidden by the direct pair mask.
-        excluded = (
-            padded
-            if self.source_memory is not None
-            else self.__excluded_columns(attention_inputs, padded)
-        )
-        shared_queries = self.VALIDATOR.uses_query_padding(attention_inputs)
-        if excluded is not None:
-            if (
-                attention_inputs.static_key is not None
-                or attention_inputs.static_value is not None
-            ):
-                attention_inputs = self.__clean_static_sources(
-                    attention_inputs, excluded
-                )
-                if (
-                    attention_inputs.static_key is not None
-                    and attention_inputs.static_value is not None
-                ):
-                    # Static context may have a different length to the placeholder inputs.
-                    excluded = None
-            if excluded is not None:
-                attention_inputs = self._sanitize_excluded_sources(
-                    attention_inputs, excluded
-                )
-        query_padding = padded if shared_queries else None
-        if attention_inputs.query_padding_mask is not None:
-            query_padding = attention_inputs.query_padding_mask.transpose(0, 1)
-            # Padded queries can still participate in the residual stream.
-            # Preserve ordinary finite values when a role has no routing loss.
-            query = self.__clean_source(
-                attention_inputs.query, query_padding[..., None], True
+        shared = self.VALIDATOR.uses_query_padding(attention_inputs)
+        inputs = attention_inputs
+        masks = None
+        if (
+            inputs.key_padding_mask is not None
+            or inputs.query_padding_mask is not None
+            or inputs.attention_mask is not None
+        ):
+            masks = ProjectionMask(
+                inputs,
+                shared_queries=shared,
+                source_memory=self.source_memory is not None,
+                extra_slots=bool(
+                    self.cfg.zero_attention_flag or self.cfg.add_key_value_bias_flag
+                ),
+                narrow=self.projections.uses_fp16(inputs.query),
             )
-            attention_inputs = replace(attention_inputs, query=query)
-        state = self.projections.state(self, padded, query_padding=query_padding)
-        inputs = replace(attention_inputs, projection_state=state)
+            state = self.projections.state(
+                self, masks.source_padding, query_padding=masks.query_padding
+            )
+            inputs = masks.before(
+                inputs, query_supplies_source=self.query_supplies_source
+            )
+        else:
+            state = AttentionProjectionState()
+        # Sanitization can split an aliased input into independent row tensors.
+        state.shared_queries = shared
+        inputs = replace(inputs, projection_state=state)
         projections = self._compute_qkv_projections(inputs)
-        if attention_inputs.query_padding_mask is not None:
-            assert query_padding is not None
-            query = projections.query
-            mask = query_padding.view(*query_padding.shape, *([1] * (query.ndim - 2)))
-            projections = replace(
-                projections, query=self.__clean_source(query, mask, True)
-            )
-        if excluded is not None:
-            projections = self._exclude_projected_sources(
-                projections, excluded, shared_queries=shared_queries
-            )
+        if masks is not None:
+            projections = masks.after(projections, token_queries=self.token_queries)
         if self.source_memory is None:
             return projections
         memory_projection = self._compute_memory_projection(

@@ -67,6 +67,23 @@ class ControlOverrides(Generic[_Role, _Stack, _Layer, _Memory, _Recurrent]):
 
     def __stack_defaults(self, role: _Role, stack_key: str) -> _Stack:
         defaults = self.default_stack(role)
+        if stack_key == "attention_projection_stack_options":
+            # A single stack override should retain the attention and encoder
+            # options that would otherwise supply the projection defaults.
+            attention = self.resolved.get("attention_options")
+            encoder = self.resolved.get("encoder_options")
+            if attention is not None:
+                defaults = replace(
+                    defaults,
+                    num_layers=attention.num_layers,
+                    bias_flag=attention.bias_flag,
+                )
+            if encoder is not None:
+                defaults = replace(
+                    defaults,
+                    hidden_dim=encoder.hidden_dim,
+                    activation=encoder.activation,
+                )
         if (
             stack_key == "feed_forward_stack_options"
             and "ff_num_layers" in self.supplied
