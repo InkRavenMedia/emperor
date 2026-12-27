@@ -5,6 +5,7 @@ from types import ModuleType
 from typing import Any, Final
 
 import models.vit.linear.config as config
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models.vit._residual_query import resolve_encoder_options
 from models.vit._role_models import bind_role_options
@@ -56,6 +57,7 @@ def _runtime_with_fields(
     return replace(runtime, **builder_options)
 
 
+@bind_gate_composition(config)
 @bind_role_options(config)
 def runtime_from_flat(
     flat_kwargs: dict[str, Any] | None = None,

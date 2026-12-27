@@ -5,6 +5,7 @@ from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     GateConfig,
     LastLayerBiasOptions,
     LayerConfig,
@@ -43,6 +44,7 @@ class ControlledStackSettings(Protocol):
     recurrent_residual_model_flag: Final[bool]
     recurrent_residual_rms_norm_epsilon: Final[float | None]
     recurrent_stack_gate_flag: Final[bool]
+    recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     recurrent_stack_halting_flag: Final[bool]
     stack_halting_flag: Final[bool]
     recurrent_max_steps: Final[int]
@@ -96,12 +98,13 @@ def build_gate(
     model_dim: int,
     enabled: bool,
     *,
+    composition_option: type[GateCompositionConfig] | None = None,
     activation: ActivationOptions = ActivationOptions.RELU,
-) -> GateConfig | None:
+) -> GateCompositionConfig | None:
     if not enabled:
         return None
     model_config = linear_stack(hidden_dim=model_dim, activation=activation)
-    return GateConfig(
+    return (composition_option or GateConfig).from_defaults(
         option=LayerGateOptions.MULTIPLIER,
         activation=ActivationOptions.SIGMOID,
         model_config=model_config,
@@ -157,7 +160,7 @@ def build_controlled_stack(
     wrap_recurrent: Callable[
         [
             LayerStackConfig,
-            GateConfig | None,
+            GateCompositionConfig | None,
             ResidualConfig | None,
             HaltingConfig | None,
         ],
@@ -188,7 +191,10 @@ def build_controlled_stack(
     if not options.recurrent_flag:
         return stack
     gate_config = build_gate(
-        runtime.model_dim, options.recurrent_stack_gate_flag, activation=gate_activation
+        runtime.model_dim,
+        options.recurrent_stack_gate_flag,
+        composition_option=options.recurrent_gate_composition_option,
+        activation=gate_activation,
     )
     residual_stack_options = resolve_residual_stack(runtime)
     residual_config = build_residual_config(
@@ -212,7 +218,7 @@ def wrap_recurrent_stack(
     runtime: _ModelWidth,
     options: ControlledStackSettings,
     stack: LayerStackConfig,
-    gate_config: GateConfig | None,
+    gate_config: GateCompositionConfig | None,
     residual_config: ResidualConfig | None,
     halting_config: HaltingConfig | None,
 ) -> RecurrentLayerConfig:

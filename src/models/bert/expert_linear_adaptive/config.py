@@ -105,6 +105,7 @@ from emperor.memory import (
 )
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.metric_direction import MetricDirection
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
@@ -2833,3 +2834,7 @@ HIERARCHICAL_MASKED_WORD_FLAG: Annotated[bool, _sequence_expansion] = False
 _recurrent_compression.declare_sequence_options(globals())
 
 declare_cluster_defaults(globals(), adaptive_router=True)
+
+declare_gate_composition(
+    globals(), inherit_activation=("attn_",), main_gates_feed_forward=True
+)

@@ -4,7 +4,7 @@ from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
@@ -14,6 +14,12 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from models._residual_stack import ResidualStackSettings, build_residual_config
+
+
+def gate_output_postprocessing(source: object) -> bool | None:
+    if not getattr(source, "independent_flag", False):
+        return None
+    return getattr(source, "apply_output_postprocessing_flag", None)
 
 
 class ControllerLayerSettings(Protocol):
@@ -140,7 +146,7 @@ def build_controller_layer(
     layer_model_config: ConfigBase,
     residual_config: ResidualConfig | None,
     *,
-    gate_config: GateConfig | None = None,
+    gate_config: GateCompositionConfig | None = None,
     halting_config: HaltingConfig | None = None,
 ) -> LayerConfig:
     return LayerConfig(
@@ -153,4 +159,4 @@ def build_controller_layer(
         halting_config=halting_config,
         memory_config=None,
         layer_model_config=layer_model_config,
-    )
+    ).use_gate_defaults()

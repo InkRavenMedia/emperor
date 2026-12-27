@@ -199,7 +199,9 @@ class _LayerBehaviorDetailsAdapter:
         if dropout is not None:
             context.details["dropout"] = dropout
         gate_present, gate = _optional_model(postprocessing, "gate")
-        gate_option = getattr(gate, "option", None)
+        gate_option = getattr(gate, "composition_label", None)
+        if gate_option is None:
+            gate_option = getattr(gate, "option", None)
         option_name = (
             display_graph_value(gate_option) if gate_option is not None else None
         )
@@ -207,6 +209,8 @@ class _LayerBehaviorDetailsAdapter:
             context.details["gateOption"] = option_name
         if gate_present:
             context.details["gate"] = gate is not None
+        if gate is not None and hasattr(gate, "uses_source"):
+            self._append_gate_details(context, gate)
         halting_present, halting = _optional_model(
             getattr(pipeline, "halting", None), "model"
         )
@@ -225,6 +229,34 @@ class _LayerBehaviorDetailsAdapter:
             halting_model=halting,
             layer_norm=layer_norm,
         )
+
+    @staticmethod
+    def _append_gate_details(context: _SemanticDetailContext, gate: Any) -> None:
+        projection = gate.uses_source
+        context.details.update(
+            gateComposition=type(gate).__name__,
+            gateSource="model input" if projection else "activated value",
+            gateActivation=display_graph_value(gate.activation)
+            if gate.activation is not None
+            else "DISABLED",
+            gateShared=gate.shared,
+            gatePlacement=display_graph_value(gate.placement)
+            if gate.placement is not None
+            else "LAYER",
+        )
+        if projection:
+            context.details["gateProjection"] = (
+                f"{gate.input_dim} → {gate.projection_dim}"
+            )
+            context.details["gateBranches"] = [
+                "model input → value",
+                "model input → gate",
+            ]
+            if hasattr(gate, "first") and hasattr(gate, "second"):
+                context.details["gateCandidates"] = [
+                    display_graph_value(gate.first),
+                    display_graph_value(gate.second),
+                ]
 
     @staticmethod
     def _append_module_options(context: _SemanticDetailContext) -> None:

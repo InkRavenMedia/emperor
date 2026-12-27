@@ -123,7 +123,7 @@ def add_config_override_arguments(
         parser.add_argument(
             _config_key_to_flag(key),
             action=_SingleOverride
-            if role or defaults.is_feedback_key(key)
+            if role or defaults.is_feedback_key(key) or defaults.is_gate_setting(key)
             else "store",
             dest=dest,
             default=None,
@@ -140,7 +140,10 @@ def add_config_override_arguments(
                     nullable=package.runtime_defaults_spec.current_value(key) is None,
                     default=package.runtime_defaults_spec.current_value(key),
                 )
-                if role or is_decay_control or "SEQUENCE_EXPANSION_" in key
+                if role
+                or is_decay_control
+                or "SEQUENCE_EXPANSION_" in key
+                or key.endswith("GATE_COMPOSITION_OPTION")
                 else argparse.SUPPRESS
             ),
         )
@@ -178,7 +181,9 @@ def extract_config_overrides(
     for raw_search_set in getattr(args, "search_set", []) or []:
         key, values = parse_search_set(package, raw_search_set)
         if key in search_overrides and (
-            runtime_defaults.is_feedback_key(key) or _is_route_model_control(key)
+            runtime_defaults.is_feedback_key(key)
+            or _is_route_model_control(key)
+            or runtime_defaults.is_gate_setting(key)
         ):
             raise ValueError(f"Duplicate search axis '{key}'.")
         search_overrides[key] = values

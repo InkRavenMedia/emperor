@@ -427,7 +427,7 @@ class RunsPlanningTests(unittest.TestCase):
     ) -> None:
         with self.assertRaisesRegex(
             PlanTooLarge,
-            "requested 123 axes; limit 16.*--search-keys",
+            "requested 126 axes; limit 16.*--search-keys",
         ):
             plan_runs(
                 _gpt_linear_adaptive(),
@@ -558,8 +558,15 @@ class RunsPlanningTests(unittest.TestCase):
         self.assertIsNotNone(post_norm_search)
         assert baseline_search is not None
         assert post_norm_search is not None
-        self.assertEqual(len(baseline_search.axes or ()), 33)
-        self.assertEqual(len(post_norm_search.axes or ()), 32)
+        self.assertEqual(len(baseline_search.axes or ()), 34)
+        self.assertEqual(len(post_norm_search.axes or ()), 33)
+        for search in (baseline_search, post_norm_search):
+            self.assertFalse(
+                any(
+                    axis.key.endswith("GATE_COMPOSITION_OPTION")
+                    for axis in search.axes or ()
+                )
+            )
         self.assertIn(
             "LAYER_NORM_POSITION",
             {axis.key for axis in baseline_search.axes or ()},

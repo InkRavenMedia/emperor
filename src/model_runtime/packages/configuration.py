@@ -242,6 +242,10 @@ def parse_config_value(
     raw_value: str,
 ) -> Any:
     annotation = resolved_annotations(config_module).get(key)
+    if key.endswith("GATE_COMPOSITION_OPTION"):
+        from model_runtime.packages._gate_fields import parse_gate_selector
+
+        return parse_gate_selector(config_module, key, raw_value)
     bias_selector = (
         key.endswith("BIAS_OPTION")
         and not key.endswith("LAST_LAYER_BIAS_OPTION")
@@ -348,6 +352,32 @@ def _decode_tag(namespace: Mapping[str, Any], value: dict[str, _ConfigJson]) -> 
     raise ConfigValueError("Configuration objects require a string 'type' field.")
 
 
+def _config_arguments(
+    namespace: Mapping[str, Any],
+    value: dict[str, _ConfigJson],
+    config_type: type[ConfigBase],
+) -> dict[str, Any]:
+    supplied = value.keys() - {"type"}
+    declared = {field.name: field.type for field in fields(config_type) if field.init}
+    unknown = supplied - declared.keys()
+    if unknown:
+        raise ConfigValueError(f"Unknown {value['type']} fields: {sorted(unknown)}")
+    arguments = {
+        key: _parse_field(namespace, value[key], declared[key]) for key in supplied
+    }
+    model = arguments.get("model_config")
+    if model is not None and config_type.__name__.endswith("GateConfig"):
+        from emperor.layers import GateCompositionConfig
+
+        if issubclass(config_type, GateCompositionConfig) and not isinstance(
+            model, ConfigBase
+        ):
+            raise ConfigValueError(
+                f"{config_type.__name__}.model_config requires a ConfigBase instance."
+            )
+    return arguments
+
+
 def _construct_config(
     namespace: Mapping[str, Any], value: dict[str, _ConfigJson]
 ) -> ConfigBase:
@@ -367,6 +397,9 @@ def _construct_config(
         "DiagonallyModulatedLowRankDynamicWeightConfig",
     ):
         legacy_share_flag = False
+    from model_runtime.packages._gate_fields import gate_json_namespace
+
+    namespace = gate_json_namespace(namespace, type_name)
     config_type = _object_type(namespace, type_name)
     if not inspect.isclass(config_type):
         raise ConfigValueError(f"unknown config class '{name}'")
@@ -374,14 +407,7 @@ def _construct_config(
         raise ConfigValueError(f"{name} is not a configuration class.")
     if type_name == "DiagonallyModulatedLowRankDynamicWeightConfig":
         value = _migrate_legacy_config_factor_sources(value)
-    supplied = value.keys() - {"type"}
-    declared = {field.name: field.type for field in fields(config_type) if field.init}
-    unknown = supplied - declared.keys()
-    if unknown:
-        raise ConfigValueError(f"Unknown {name} fields: {sorted(unknown)}")
-    arguments = {
-        key: _parse_field(namespace, value[key], declared[key]) for key in supplied
-    }
+    arguments = _config_arguments(namespace, value, config_type)
     if legacy_share_flag is not None:
         arguments.setdefault("share_generator_flag", legacy_share_flag)
     if (legacy_gate is not None or type_name in _GATED_BIAS_CONFIG_NAMES) and (
@@ -418,14 +444,39 @@ def _migrate_legacy_config_factor_sources(
     return migrated
 
 
-def _config_json_value(value: object) -> object:
+def _owns_activation(value: ConfigBase, shared: object) -> bool:
+    from emperor.layers import ActivationOptions, GateCompositionConfig, LayerConfig
+
+    if not isinstance(value, LayerConfig):
+        return False
+    gate = value.gate_config if value.gate_config is not None else shared
+    if not isinstance(gate, GateCompositionConfig) or not gate.owns_value_activation():
+        return False
+    ungated = value.resolved_for_gate(gate, selected=False)
+    if ungated.activation is not ActivationOptions.DISABLED:
+        raise ConfigValueError(
+            f"{type(gate).__name__} has a derived activation for ungated layers "
+            "that cannot round-trip in config JSON. Serialize the sparse Runtime "
+            "Defaults overrides instead."
+        )
+    return True
+
+
+def _config_json_value(value: object, shared: object = None) -> object:
     if isinstance(value, ConfigBase):
+        inherited_activation = _owns_activation(value, shared)
         return {
             "type": type(value).__name__,
             **{
-                field.name: _config_json_value(getattr(value, field.name))
+                field.name: _config_json_value(
+                    getattr(value, field.name),
+                    getattr(value, "shared_gate_config", None)
+                    if field.name == "layer_config"
+                    else None,
+                )
                 for field in fields(value)
                 if field.init
+                and not (inherited_activation and field.name == "activation")
                 and (
                     getattr(value, field.name) is not None or field.default is not None
                 )

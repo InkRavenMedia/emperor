@@ -4,6 +4,7 @@ import sys
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from model_runtime.inspection._gate_descriptions import gate_descriptions
 from model_runtime.inspection.records import GraphRole
 
 
@@ -349,14 +350,7 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "emperor.experts._config.MixtureOfExpertsModelConfig",
             "Builds a model around a mixture-of-experts layer stack.",
         ),
-        _semantic_type_policy(
-            "emperor.layers._composition.gate.core.LayerGate",
-            "Combines a learned gate output with the current layer value by scaling or addition.",
-        ),
-        _semantic_type_policy(
-            "emperor.layers._config.GateConfig",
-            "Configures a layer gate network and how its output is composed with the current value.",
-        ),
+        *(_semantic_type_policy(path, text) for path, text in gate_descriptions()),
         _semantic_type_policy(
             "emperor.layers._composition.residual.variants.additive.AdditiveResidual",
             "Adds the current and previous hidden values.",

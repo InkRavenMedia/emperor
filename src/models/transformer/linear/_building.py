@@ -9,7 +9,7 @@ from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
-    GateConfig,
+    GateCompositionConfig,
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
@@ -55,10 +55,6 @@ from .runtime_options import (
     TransformerFeedForwardOptions,
     TransformerStackOptions,
 )
-
-
-def _gate(model_dim: int, enabled: bool):
-    return build_gate(model_dim, enabled, activation=ActivationOptions.SIGMOID)
 
 
 def _residual_stack(runtime: RuntimeOptions):
@@ -202,7 +198,7 @@ def _controlled_stack(
 ):
     def wrap_recurrent(
         stack: LayerStackConfig,
-        gate_config: GateConfig | None,
+        gate_config: GateCompositionConfig | None,
         residual_config: ResidualConfig | None,
         halting_config: HaltingConfig | None,
     ) -> RecurrentCompositionConfig:
@@ -283,7 +279,12 @@ def _encoder(runtime: RuntimeOptions):
         residual_block_size=options.stack_residual_block_size,
         residual_rms_norm_epsilon=options.stack_residual_rms_norm_epsilon,
     )
-    gate_config = _gate(runtime.model_dim, options.stack_gate_flag)
+    gate_config = build_gate(
+        runtime.model_dim,
+        options.stack_gate_flag,
+        composition_option=options.gate_composition_option,
+        activation=ActivationOptions.SIGMOID,
+    )
     sequence_expansion_config = _sequence_expansion.build_sequence_expansion_config(
         options, runtime.model_dim
     )
@@ -299,7 +300,7 @@ def _encoder(runtime: RuntimeOptions):
         memory_config=None,
         layer_model_config=transformer_layer,
         sequence_expansion_config=sequence_expansion_config,
-    )
+    ).use_gate_defaults()
     return _controlled_stack(runtime, options, layer)
 
 
@@ -334,7 +335,12 @@ def _decoder(runtime: RuntimeOptions):
         residual_block_size=options.stack_residual_block_size,
         residual_rms_norm_epsilon=options.stack_residual_rms_norm_epsilon,
     )
-    gate_config = _gate(runtime.model_dim, options.stack_gate_flag)
+    gate_config = build_gate(
+        runtime.model_dim,
+        options.stack_gate_flag,
+        composition_option=options.gate_composition_option,
+        activation=ActivationOptions.SIGMOID,
+    )
     sequence_expansion_config = _sequence_expansion.build_sequence_expansion_config(
         options, runtime.model_dim
     )
@@ -350,7 +356,7 @@ def _decoder(runtime: RuntimeOptions):
         memory_config=None,
         layer_model_config=transformer_layer,
         sequence_expansion_config=sequence_expansion_config,
-    )
+    ).use_gate_defaults()
     return _controlled_stack(runtime, options, layer)
 
 

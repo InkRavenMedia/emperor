@@ -31,7 +31,7 @@ from emperor.halting import (
 )
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -219,6 +219,9 @@ class ExpertsRouterOptions:
 class ExpertsLayerControllerOptions:
     stack_gate_flag: bool
     gate_option: LayerGateOptions | None
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None
     gate_stack_source: ExpertsSubmoduleStackSource
     stack_halting_flag: bool
@@ -227,7 +230,7 @@ class ExpertsLayerControllerOptions:
     halting_hidden_state_mode: HaltingHiddenStateModeOptions
     halting_stack_source: ExpertsSubmoduleStackSource
     halting_output_dim: int
-    shared_gate_config: GateConfig | None = None
+    shared_gate_config: GateCompositionConfig | None = None
     halting_option: type[HaltingConfig] = StickBreakingConfig
 
     def __post_init__(self) -> None:
@@ -287,6 +290,9 @@ class ExpertsRecurrentControllerOptions:
     )
     recurrent_stack_gate_flag: bool
     recurrent_gate_option: LayerGateOptions | None
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None
     recurrent_gate_stack_source: ExpertsSubmoduleStackSource
     recurrent_min_steps: int = field(default=1, kw_only=True)
@@ -527,6 +533,9 @@ class MainLayerStackOptions:
 class LayerControllerOptions:
     stack_gate_flag: bool
     gate_option: LayerGateOptions | None
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None
     gate_stack_source: SubmoduleStackSource
     stack_halting_flag: bool
@@ -534,7 +543,7 @@ class LayerControllerOptions:
     halting_dropout: float
     halting_hidden_state_mode: HaltingHiddenStateModeOptions
     halting_stack_source: SubmoduleStackSource
-    shared_gate_config: GateConfig | None = None
+    shared_gate_config: GateCompositionConfig | None = None
     halting_option: type[HaltingConfig] = StickBreakingConfig
 
     def __post_init__(self) -> None:
@@ -577,6 +586,9 @@ class RecurrentControllerOptions:
     )
     recurrent_stack_gate_flag: bool
     recurrent_gate_option: LayerGateOptions | None
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None
     recurrent_gate_stack_source: SubmoduleStackSource
     recurrent_stack_halting_flag: bool

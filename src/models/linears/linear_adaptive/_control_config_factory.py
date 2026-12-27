@@ -2,6 +2,7 @@ from typing import ClassVar
 
 from emperor.halting import HaltingConfig
 from emperor.layers import (
+    GateCompositionConfig,
     GateConfig,
     LayerStackConfig,
     RecurrentLayerConfig,
@@ -29,17 +30,20 @@ class ControlConfigFactory:
     def __init__(self, runtime: RuntimeOptions) -> None:
         self._runtime = runtime
 
-    def build_gate_config(self, *, recurrent: bool = False) -> GateConfig | None:
+    def build_gate_config(
+        self, *, recurrent: bool = False
+    ) -> GateCompositionConfig | None:
         options = self._runtime.gate
         if recurrent:
             options = self._runtime.recurrence.gate
         if not options.enabled:
             return None
         gate_model_config = self.__controller_stack(options)
-        return GateConfig(
+        return (options.composition_option or GateConfig).from_defaults(
             model_config=gate_model_config,
             option=options.option,
             activation=options.activation,
+            apply_output_postprocessing_flag=options.output_postprocessing_flag,
         )
 
     def build_halting_config(

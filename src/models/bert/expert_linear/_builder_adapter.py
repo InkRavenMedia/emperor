@@ -653,6 +653,7 @@ def _modern_layer_controller_options(
         field_map = {
             f"{flat_lead}stack_gate_flag": "stack_gate_flag",
             f"{flat_lead}gate_option": "gate_option",
+            f"{flat_lead}gate_composition_option": "gate_composition_option",
             f"{flat_lead}gate_activation": "gate_activation",
             f"{flat_lead}stack_halting_flag": "stack_halting_flag",
             f"{flat_lead}halting_option": "halting_option",
@@ -664,6 +665,7 @@ def _modern_layer_controller_options(
         field_map = {
             "stack_gate_flag": "stack_gate_flag",
             "gate_option": "gate_option",
+            "gate_composition_option": "gate_composition_option",
             "gate_activation": "gate_activation",
             "stack_halting_flag": "stack_halting_flag",
             "halting_option": "halting_option",
@@ -755,6 +757,7 @@ def _modern_recurrent_controller_options(
             f"{flat_lead}normalization": "recurrent_normalization",
             f"{flat_lead}stack_gate_flag": "recurrent_stack_gate_flag",
             f"{flat_lead}gate_option": "recurrent_gate_option",
+            f"{flat_lead}gate_composition_option": "recurrent_gate_composition_option",
             f"{flat_lead}gate_activation": "recurrent_gate_activation",
             f"{flat_lead}stack_halting_flag": "recurrent_stack_halting_flag",
             f"{flat_lead}halting_option": "recurrent_halting_option",
@@ -895,6 +898,7 @@ def _modern_role_control_flat_keys(prefix: str) -> set[str]:
     keys = {
         f"{lead}stack_gate_flag",
         f"{lead}gate_option",
+        f"{lead}gate_composition_option",
         f"{lead}gate_activation",
         f"{lead}stack_halting_flag",
         f"{lead}halting_option",
@@ -929,6 +933,7 @@ def _modern_recurrent_flat_keys(prefix: str) -> set[str]:
         f"{prefix}_normalization",
         f"{prefix}_stack_gate_flag",
         f"{prefix}_gate_option",
+        f"{prefix}_gate_composition_option",
         f"{prefix}_gate_activation",
         f"{prefix}_stack_halting_flag",
         f"{prefix}_halting_option",

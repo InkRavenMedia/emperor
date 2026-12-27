@@ -8,7 +8,10 @@ from typing import Any, cast
 
 from emperor.config import ConfigBase
 from model_runtime.inspection.errors import InspectionError
-from model_runtime.inspection.field_descriptions import config_field_description
+from model_runtime.inspection.field_descriptions import (
+    config_field_description,
+    gate_field_metadata,
+)
 from model_runtime.inspection.records import (
     ConfigurationField,
     ConfigurationFieldCondition,
@@ -475,12 +478,12 @@ def _configuration_schema(
     spec: RuntimeDefaultsSpec,
     preset: str | None,
 ) -> ConfigurationSchema:
-    package = spec.package
     locks = spec.preset_locks(preset)
     metadata = spec.configuration_metadata
     supported_keys, applicability = _supported_configuration_keys(spec, metadata)
 
     choice_resolver = _ChoiceResolver(spec)
+    gate_sources = spec.current_value_or("_GATE_ACTIVATION_SOURCES", {})
     fields: list[ConfigurationField] = []
     for key in supported_keys:
         value = spec.current_value(key)
@@ -489,9 +492,13 @@ def _configuration_schema(
         section_path = _field_section_path(key, metadata.get(key, {}))
         nullable = value is None or annotation_is_nullable(annotation)
         lock = locks.get(spec.model_parameter(key))
-        locked_value = lock.value if lock is not None else None
+        locked_value = spec.serialize_value(lock.value) if lock else None
+        gates = gate_field_metadata(key, gate_sources)
+        names = [choice.name for choice in gates["gate_compositions"]]
+        choices = names or choice_resolver.choices_for(value, annotation, kind, key)
         fields.append(
             ConfigurationField(
+                **gates,
                 key=key,
                 flag=config_key_to_flag(key),
                 section_path=section_path,
@@ -505,25 +512,15 @@ def _configuration_schema(
                 value_type=kind,
                 default=spec.serialize_value(value),
                 nullable=nullable,
-                choices=tuple(
-                    spec.serialize_value(choice)
-                    for choice in choice_resolver.choices_for(
-                        value,
-                        annotation,
-                        kind,
-                        key,
-                    )
-                ),
+                choices=tuple(map(spec.serialize_value, choices)),
                 applicable_when=applicability.get(key, ()),
                 maximum=spec.maximum_for(key),
                 locked=lock is not None,
-                locked_value=(
-                    spec.serialize_value(locked_value) if lock is not None else None
-                ),
+                locked_value=locked_value,
                 locked_reason=(lock.reason if lock is not None else ""),
             )
         )
-    return ConfigurationSchema(identity=package.identity, fields=tuple(fields))
+    return ConfigurationSchema(identity=spec.package.identity, fields=tuple(fields))
 
 
 def _search_axis_kind(

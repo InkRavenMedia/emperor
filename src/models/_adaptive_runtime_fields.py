@@ -24,7 +24,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -473,8 +473,9 @@ class OptionalStackFields:
 class ControlValues:
     stack_gate_flag: bool
     gate_option: LayerGateOptions | None
+    gate_composition_option: type[GateCompositionConfig] | None
     gate_activation: ActivationOptions | None
-    shared_gate_config: GateConfig | None
+    shared_gate_config: GateCompositionConfig | None
     stack_halting_flag: bool
     halting_option: type[HaltingConfig]
     halting_threshold: float
@@ -499,6 +500,7 @@ class ControlValues:
     )
     recurrent_stack_gate_flag: bool
     recurrent_gate_option: LayerGateOptions | None
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None
     recurrent_gate_activation: ActivationOptions | None
     recurrent_stack_halting_flag: bool
     recurrent_halting_option: type[HaltingConfig]
@@ -511,8 +513,9 @@ class ControlValues:
 class ControlFields:
     stack_gate_flag: RuntimeField[bool]
     gate_option: RuntimeField[LayerGateOptions | None]
+    gate_composition_option: RuntimeField[type[GateCompositionConfig] | None]
     gate_activation: RuntimeField[ActivationOptions | None]
-    shared_gate_config: RuntimeField[GateConfig | None]
+    shared_gate_config: RuntimeField[GateCompositionConfig | None]
     stack_halting_flag: RuntimeField[bool]
     halting_option: RuntimeField[type[HaltingConfig]]
     halting_threshold: RuntimeField[float]
@@ -540,6 +543,7 @@ class ControlFields:
     )
     recurrent_stack_gate_flag: RuntimeField[bool]
     recurrent_gate_option: RuntimeField[LayerGateOptions | None]
+    recurrent_gate_composition_option: RuntimeField[type[GateCompositionConfig] | None]
     recurrent_gate_activation: RuntimeField[ActivationOptions | None]
     recurrent_stack_halting_flag: RuntimeField[bool]
     recurrent_halting_option: RuntimeField[type[HaltingConfig]]

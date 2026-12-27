@@ -52,7 +52,7 @@ class HiddenModelConfigFactory:
             gate_config=gate_config,
             halting_config=halting_config,
             layer_model_config=adaptive_linear_config,
-        )
+        ).use_gate_defaults()
         block_config = LayerStackConfig(
             hidden_dim=runtime.hidden_dim,
             num_layers=runtime.stack.num_layers,

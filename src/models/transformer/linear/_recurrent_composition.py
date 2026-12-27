@@ -3,7 +3,7 @@ from __future__ import annotations
 from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig
 from emperor.layers import (
-    GateConfig,
+    GateCompositionConfig,
     LayerNormPositionOptions,
     NormalizationOptions,
     RecurrentCompositionConfig,
@@ -23,7 +23,7 @@ def build_recurrent_composition(
     max_steps: int,
     recurrent_layer_norm_position: LayerNormPositionOptions,
     recurrent_normalization: NormalizationOptions = NormalizationOptions.LAYER_NORM,
-    gate_config: GateConfig | None,
+    gate_config: GateCompositionConfig | None,
     residual_config: ResidualConfig | None,
     halting_config: HaltingConfig | None,
     memory_config: DynamicMemoryConfig | None,

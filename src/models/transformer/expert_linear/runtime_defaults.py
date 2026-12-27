@@ -6,6 +6,7 @@ from types import ModuleType
 from typing import Any, Final
 
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models import _attention_settings, _sequence_expansion
 from models import _attention_source_memory as _source_memory
@@ -14,6 +15,7 @@ from models._recurrent_compression import (
     bind_sequence_options,
     sequence_options_from_config,
 )
+from models.transformer._gate_defaults import resolve_gate_assignments
 
 from . import config
 from ._validation import validate_runtime
@@ -77,6 +79,9 @@ def _layer_controller_from_config(
     return LayerControllerOptions(
         stack_gate_flag=getattr(config_module, f"{prefix}_STACK_GATE_FLAG"),
         gate_option=getattr(config_module, f"{prefix}_GATE_OPTION"),
+        gate_composition_option=getattr(
+            config_module, f"{prefix}_GATE_COMPOSITION_OPTION"
+        ),
         gate_activation=getattr(config_module, f"{prefix}_GATE_ACTIVATION"),
         gate_stack_options=_controller_stack_from_config(
             config_module, f"{prefix}_GATE_STACK"
@@ -136,6 +141,9 @@ def _recurrent_from_config(
             config_module, f"{prefix}_RECURRENT_STACK_GATE_FLAG"
         ),
         recurrent_gate_option=getattr(config_module, f"{prefix}_RECURRENT_GATE_OPTION"),
+        recurrent_gate_composition_option=getattr(
+            config_module, f"{prefix}_RECURRENT_GATE_COMPOSITION_OPTION"
+        ),
         recurrent_gate_activation=getattr(
             config_module, f"{prefix}_RECURRENT_GATE_ACTIVATION"
         ),
@@ -332,6 +340,7 @@ def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
             (
                 "stack_gate_flag",
                 "gate_option",
+                "gate_composition_option",
                 "gate_activation",
                 "stack_halting_flag",
                 "halting_option",
@@ -360,6 +369,7 @@ def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
                 "recurrent_normalization",
                 "recurrent_stack_gate_flag",
                 "recurrent_gate_option",
+                "recurrent_gate_composition_option",
                 "recurrent_gate_activation",
                 "recurrent_stack_halting_flag",
                 "recurrent_halting_option",
@@ -496,12 +506,16 @@ def runtime_from_config() -> RuntimeOptions:
         layer_norm_position=config.ENCODER_LAYER_NORM_POSITION,
         normalization=config.ENCODER_NORMALIZATION,
         stack_gate_flag=config.STACK_GATE_FLAG,
+        gate_composition_option=getattr(config, "GATE_COMPOSITION_OPTION", None),
         stack_halting_flag=config.STACK_HALTING_FLAG,
         halting_option=config.HALTING_OPTION,
         halting_threshold=config.HALTING_THRESHOLD,
         memory_flag=config.MEMORY_FLAG,
         recurrent_flag=config.RECURRENT_FLAG,
         recurrent_stack_gate_flag=config.RECURRENT_STACK_GATE_FLAG,
+        recurrent_gate_composition_option=getattr(
+            config, "RECURRENT_GATE_COMPOSITION_OPTION", None
+        ),
         recurrent_stack_halting_flag=config.RECURRENT_STACK_HALTING_FLAG,
         recurrent_halting_option=config.RECURRENT_HALTING_OPTION,
         recurrent_halting_threshold=config.RECURRENT_HALTING_THRESHOLD,
@@ -620,7 +634,9 @@ def runtime_from_config() -> RuntimeOptions:
     )
 
 
-_TOP_LEVEL_FIELDS = {item.name for item in fields(RuntimeOptions)}
+_TOP_LEVEL_FIELDS = {
+    item.name for item in fields(RuntimeOptions) if not item.name.startswith("_")
+}
 _STACK_FIELDS = {item.name for item in fields(TransformerStackOptions)}
 _PATH_FIELDS = {
     "encoder_attention_options",
@@ -786,6 +802,7 @@ def _reject_unknown_runtime_default(values: MutableMapping[str, Any]) -> None:
         )
 
 
+@bind_gate_composition(config)
 @bind_sequence_options(config)
 def runtime_from_flat(
     values: dict[str, Any] | None = None,
@@ -796,6 +813,7 @@ def runtime_from_flat(
         package="models.transformer.expert_linear",
         config_module=config,
     )
+    assignments = resolve_gate_assignments(config, base, values)
     if base is None:
         base = DEFAULT_RUNTIME
     runtime = _resolve_top_level_runtime(values, base)
@@ -808,6 +826,7 @@ def runtime_from_flat(
     _reject_unknown_runtime_default(values)
     resolved = replace(
         runtime,
+        _gate_assignments=assignments,
         encoder_options=stacks.encoder,
         decoder_options=stacks.decoder,
         encoder_attention_options=paths.encoder_attention_options,

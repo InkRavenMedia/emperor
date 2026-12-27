@@ -9,7 +9,7 @@ from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
@@ -62,11 +62,11 @@ class _MainStack(Protocol):
 
 
 class _LayerControls(Protocol):
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
 
 
 class _Gate(Protocol):
-    def build_gate_config(self) -> GateConfig | None: ...
+    def build_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class _Halting(Protocol):
@@ -150,7 +150,7 @@ class DenseTextCore(ABC):
             halting_config=None,
             layer_model_config=stage_layer_config,
             sequence_expansion_config=sequence_expansion_config,
-        )
+        ).use_gate_defaults()
         shared_memory_config = memory_factory.build_memory_config()
         stack_config = LayerStackConfig(
             input_dim=self.hidden_dim,
@@ -254,6 +254,7 @@ class DenseTextCore(ABC):
         )
         layer_config = cast(LayerConfig, stack_config.layer_config)
         layer_config.gate_config = gate.build_gate_config()
+        layer_config.use_gate_defaults()
         layer_config.halting_config = halting.build_halting_config()
         stack_config.shared_gate_config = layer_controls.shared_gate_config
         stack_config.shared_memory_config = memory_factory.build_memory_config()

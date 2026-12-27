@@ -515,6 +515,8 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                     "SOFTSIGN",
                     "SILU",
                     "MISH",
+                    "SIN",
+                    "SQUARED_RELU",
                 ),
             ),
             "STACK_RESIDUAL_CONNECTION_OPTION": (
@@ -545,6 +547,8 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                     "SOFTSIGN",
                     "SILU",
                     "MISH",
+                    "SIN",
+                    "SQUARED_RELU",
                 ),
             ),
         }

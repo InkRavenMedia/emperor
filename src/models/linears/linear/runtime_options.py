@@ -8,7 +8,7 @@ from emperor.halting import (
 )
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -81,9 +81,13 @@ class ControllerStackOptions:
 class GateOptions:
     enabled: bool
     option: LayerGateOptions | None
+    composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
+    output_postprocessing_flag: bool | None = field(default=None, kw_only=True)
     activation: ActivationOptions | None
     stack: ControllerStackOptions
-    shared_config: GateConfig | None = None
+    shared_config: GateCompositionConfig | None = None
 
     def __post_init__(self) -> None:
         SETTINGS_VALIDATION.gate(self.enabled, self.option)

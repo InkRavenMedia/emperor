@@ -11,6 +11,62 @@ from model_runtime.runs.checkpoints import CheckpointContinuationLifecycle
 from models.catalog import model_package
 
 
+def test_gate_continuation_preserves_legacy_and_rejects_same_shape_change(tmp_path):
+    from emperor.layers import GEGLUGateConfig, SwiGLUGateConfig
+
+    package = model_package("linears/linear")
+
+    def build(**extra):
+        config = package.build_configuration(
+            config_overrides=dict(
+                input_dim=4,
+                hidden_dim=4,
+                output_dim=2,
+                stack_num_layers=1,
+                recurrent_flag=True,
+                recurrent_max_steps=2,
+                recurrent_initial_iterations=2,
+                recurrent_stack_gate_flag=True,
+                **extra,
+            )
+        )
+        return package.build_model(config).eval()
+
+    legacy = build().state_dict()._metadata["main_model"]
+    assert legacy["emperor_recurrent_v1"] == (
+        "7e28d8818463550681fa82d03b1efb588fc542baafe4e9685ba14a000b9c161f"
+    )
+    source = build(recurrent_gate_composition_option=SwiGLUGateConfig)
+    target = build(recurrent_gate_composition_option=GEGLUGateConfig)
+    state = source.state_dict()
+    before = {name: t.clone() for name, t in target.state_dict().items()}
+    assert {k: v.shape for k, v in state.items()} == {
+        k: v.shape for k, v in before.items()
+    }
+    path = tmp_path / "synthetic-gate.ckpt"
+    torch.save(
+        {
+            "pytorch-lightning_version": version("lightning"),
+            "epoch": 0,
+            "global_step": 1,
+            "optimizer_states": [{}],
+            "state_dict": state,
+        },
+        path,
+    )
+    with CheckpointContinuationLifecycle.admit(
+        CheckpointContinuation(path), SimpleNamespace(runs=(object(),))
+    ) as lifecycle:
+        preload = lifecycle.bind_training_runs(
+            [SimpleNamespace(num_epochs=2)]
+        ).strict_model_preloader
+        assert preload is not None
+        with pytest.raises(InvalidCheckpointContinuation, match="recurrent"):
+            preload(target)
+    for key, tensor in target.state_dict().items():
+        assert torch.equal(tensor, before[key])
+
+
 @pytest.mark.parametrize(
     "controller_path", ["step.pipeline", "pipeline", "utilities", "utilities.pipeline"]
 )

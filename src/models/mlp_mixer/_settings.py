@@ -4,6 +4,7 @@ from typing import Final, Protocol
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -21,6 +22,7 @@ class ImageReadout(StrEnum):
 class ControlSettings(Protocol):
     channel_mixer_gate_activation: Final[ActivationOptions | None]
     channel_mixer_gate_option: Final[LayerGateOptions | None]
+    channel_mixer_gate_composition_option: Final[type[GateCompositionConfig] | None]
     channel_mixer_halting_dropout: Final[float]
     channel_mixer_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     channel_mixer_halting_option: Final[type[HaltingConfig]]
@@ -35,6 +37,9 @@ class ControlSettings(Protocol):
     channel_mixer_recurrent_flag: Final[bool]
     channel_mixer_recurrent_gate_activation: Final[ActivationOptions | None]
     channel_mixer_recurrent_gate_option: Final[LayerGateOptions | None]
+    channel_mixer_recurrent_gate_composition_option: Final[
+        type[GateCompositionConfig] | None
+    ]
     channel_mixer_recurrent_halting_dropout: Final[float]
     channel_mixer_recurrent_halting_hidden_state_mode: Final[
         HaltingHiddenStateModeOptions
@@ -67,6 +72,7 @@ class ControlSettings(Protocol):
     channel_mixer_stack_residual_rms_norm_epsilon: Final[float | None]
     gate_activation: Final[ActivationOptions | None]
     gate_option: Final[LayerGateOptions | None]
+    gate_composition_option: Final[type[GateCompositionConfig] | None]
     halting_dropout: Final[float]
     halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     halting_option: Final[type[HaltingConfig]]
@@ -81,6 +87,7 @@ class ControlSettings(Protocol):
     recurrent_forward_calls_before_iteration_increment: Final[int]
     recurrent_gate_activation: Final[ActivationOptions | None]
     recurrent_gate_option: Final[LayerGateOptions | None]
+    recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     recurrent_gradient_transition_count: Final[int | None]
     recurrent_halting_dropout: Final[float]
     recurrent_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
@@ -117,6 +124,7 @@ class ControlSettings(Protocol):
     submodule_stack_residual_rms_norm_epsilon: Final[float | None]
     token_mixer_gate_activation: Final[ActivationOptions | None]
     token_mixer_gate_option: Final[LayerGateOptions | None]
+    token_mixer_gate_composition_option: Final[type[GateCompositionConfig] | None]
     token_mixer_halting_dropout: Final[float]
     token_mixer_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     token_mixer_halting_option: Final[type[HaltingConfig]]
@@ -131,6 +139,9 @@ class ControlSettings(Protocol):
     token_mixer_recurrent_flag: Final[bool]
     token_mixer_recurrent_gate_activation: Final[ActivationOptions | None]
     token_mixer_recurrent_gate_option: Final[LayerGateOptions | None]
+    token_mixer_recurrent_gate_composition_option: Final[
+        type[GateCompositionConfig] | None
+    ]
     token_mixer_recurrent_halting_dropout: Final[float]
     token_mixer_recurrent_halting_hidden_state_mode: Final[
         HaltingHiddenStateModeOptions
@@ -164,6 +175,7 @@ class ControlSettings(Protocol):
 class ExpertControlSettings(ControlSettings, Protocol):
     expert_gate_activation: Final[ActivationOptions | None]
     expert_gate_option: Final[LayerGateOptions | None]
+    expert_gate_composition_option: Final[type[GateCompositionConfig] | None]
     expert_halting_dropout: Final[float]
     expert_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     expert_halting_option: Final[type[HaltingConfig]]
@@ -177,6 +189,7 @@ class ExpertControlSettings(ControlSettings, Protocol):
     expert_recurrent_flag: Final[bool]
     expert_recurrent_gate_activation: Final[ActivationOptions | None]
     expert_recurrent_gate_option: Final[LayerGateOptions | None]
+    expert_recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     expert_recurrent_halting_dropout: Final[float]
     expert_recurrent_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     expert_recurrent_halting_option: Final[type[HaltingConfig]]
