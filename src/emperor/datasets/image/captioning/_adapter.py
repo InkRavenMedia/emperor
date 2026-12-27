@@ -1,12 +1,13 @@
 import random
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
-from typing import Protocol
+from typing import Protocol, cast
 
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets._validation import TokenSequenceValidator
 from emperor.datasets._vocabulary import (
     Tokenizer,
     Vocabulary,
@@ -53,6 +54,8 @@ class _CaptionDataset(Dataset[tuple[Tensor, Tensor]]):
 
 
 class CaptionAdapter(DataModule, ABC):
+    VALIDATOR = TokenSequenceValidator
+
     default_width: int = 224
     default_height: int = 224
     num_channels: int = 3
@@ -69,8 +72,7 @@ class CaptionAdapter(DataModule, ABC):
         root: str = "data",
     ) -> None:
         super().__init__(root=root)
-        if batch_size <= 0 or sequence_length <= 0:
-            raise ValueError("batch_size and sequence_length must be positive.")
+        self.VALIDATOR.validate_batch_and_sequence_lengths(batch_size, sequence_length)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.resize = resize
@@ -128,6 +130,6 @@ class CaptionAdapter(DataModule, ABC):
         )
 
     def _text_labels(self, indices: Iterable[int | Tensor]) -> list[str]:
-        if self.vocab is None:
-            raise RuntimeError("Call setup before decoding token labels.")
-        return [self.vocab.lookup_token(int(index)) for index in indices]
+        self.VALIDATOR.validate_label_vocabulary(self.vocab)
+        vocabulary = cast(Vocabulary, self.vocab)
+        return [vocabulary.lookup_token(int(index)) for index in indices]
