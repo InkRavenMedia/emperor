@@ -178,8 +178,63 @@ class SoftMoEValidator(ValidatorBase):
             sequence_length=inputs.size(1), input_order="BATCH_FIRST"
         )
 
+    @classmethod
+    def validate_outer_stack(cls, stack: "LayerStackConfig") -> None:
+        from emperor.layers import (
+            GatePlacementOptions,
+            MirroredLayerStackConfig,
+            ParallelGateCompositionConfig,
+        )
+
+        layer = cast("LayerConfig", stack.layer_config)
+        gate = stack.shared_gate_config or layer.gate_config
+        allowed_path = None
+        if (
+            isinstance(stack, MirroredLayerStackConfig)
+            and isinstance(gate, ParallelGateCompositionConfig)
+            and gate.placement in (None, GatePlacementOptions.EXPANSION)
+        ):
+            cls.validate_expansion_projection(gate.model_config)
+            allowed_path = (
+                "SoftMoE.shared_gate_config"
+                if stack.shared_gate_config is not None
+                else "SoftMoE.layer_config.gate_config"
+            )
+        cls.validate_no_controllers(stack, expansion_path=allowed_path)
+
+    @classmethod
+    def validate_expansion_projection(cls, projection: object) -> None:
+        from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
+        from emperor.config import ConfigBase
+        from emperor.layers import (
+            LayerConfig,
+            LayerStackConfig,
+            MirroredLayerStackConfig,
+        )
+        from emperor.linears import LinearLayerConfig
+
+        if cls.has_grouping(projection):
+            raise ValueError("A Soft MoE expansion gate must be pointwise.")
+        if type(projection) in (LayerStackConfig, MirroredLayerStackConfig):
+            projection = cast(LayerStackConfig, projection).layer_config
+        if type(projection) is LayerConfig:
+            projection = projection.layer_model_config
+        if type(projection) in (LinearLayerConfig, AdaptiveLinearLayerConfig):
+            return
+        if (
+            isinstance(projection, ConfigBase)
+            and getattr(projection, "row_independent", None) is True
+        ):
+            return
+        raise ValueError(
+            "A Soft MoE expansion gate must be pointwise. Custom projection "
+            "configs must declare row_independent=True to preserve causal prefixes."
+        )
+
     @staticmethod
-    def validate_no_controllers(config: object) -> None:
+    def validate_no_controllers(
+        config: object, *, expansion_path: str | None = None
+    ) -> None:
         for visit in ConfigurationVisit.walk(config, "SoftMoE"):
             for name in (
                 "gate_config",
@@ -189,6 +244,8 @@ class SoftMoEValidator(ValidatorBase):
                 "shared_halting_config",
                 "shared_memory_config",
             ):
+                if f"{visit.path}.{name}" == expansion_path:
+                    continue
                 if getattr(visit.config, name, None) is not None:
                     raise ValueError(
                         f"Soft MoE does not support context controllers at {visit.path}.{name}."

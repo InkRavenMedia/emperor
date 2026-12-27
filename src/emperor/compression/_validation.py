@@ -318,9 +318,11 @@ class TokenProjectionValidator:
             has_rectangular_layer = stack.input_dim != stack.output_dim or (
                 stack.num_layers != 1 and stack.input_dim != stack.hidden_dim
             )
-            if has_rectangular_layer and (layer.residual_config or layer.gate_config):
+            gate = layer.gate_config
+            needs_stable_width = gate is not None and not gate.parallel()
+            if has_rectangular_layer and (layer.residual_config or needs_stable_width):
                 raise ValueError(
-                    "TOKEN_MIXER and suffix generation need stable dimensions for residuals and gates."
+                    "TOKEN_MIXER and suffix generation need stable dimensions for residuals and sequential gates."
                 )
         AdaptiveGroupingTraversal(
             config, root="TOKEN_MIXER or suffix generator"

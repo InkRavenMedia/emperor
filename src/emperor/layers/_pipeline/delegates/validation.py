@@ -170,9 +170,9 @@ class LayerPostprocessingDelegateValidator(ValidatorBase):
     def validate_built_gate_type(gate: Module | None) -> None:
         if gate is None:
             return
-        from emperor.layers._composition.gate import LayerGate
+        from emperor.layers._composition.gate import GateCompositionAbstract
 
-        if not isinstance(gate, LayerGate):
+        if not isinstance(gate, GateCompositionAbstract):
             raise TypeError("gate_config must build a LayerGate.")
 
 

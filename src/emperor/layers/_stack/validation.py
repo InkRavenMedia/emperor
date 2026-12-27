@@ -3,9 +3,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
+from emperor.layers._composition.gate.config import (
+    GatePlacementOptions,
+    ParallelGateCompositionConfig,
+)
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._config import LayerStackConfig, MirroredLayerStackConfig
+from emperor.layers._layer.validation import LayerValidator
 from emperor.layers._options import LastLayerBiasOptions
+from emperor.layers._stack.topology import LayerStackTopology
 from emperor.layers._validation.common import (
     _HALTING_CONFIG_FIELDS,
     _MEMORY_CONFIG_FIELDS,
@@ -24,6 +30,7 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
     CONTROLLER_VALIDATOR = LayerControllerValidator
     COMPRESSION_VALIDATOR = LayerCompressionValidator
     HALTING_VALIDATOR = LayerHaltingValidator
+    LAYER_VALIDATOR = LayerValidator
 
     GATE_VALIDATOR = LayerGateValidator
 
@@ -69,9 +76,9 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
 
     @staticmethod
     def validate_shared_gate_model(model: Module | None) -> None:
-        from emperor.layers._composition.gate import LayerGate
+        from emperor.layers._composition.gate import GateCompositionAbstract
 
-        if not isinstance(model, LayerGate):
+        if not isinstance(model, GateCompositionAbstract):
             raise TypeError("shared_gate_config must build a LayerGate.")
 
     @classmethod
@@ -102,6 +109,7 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
 
     @classmethod
     def _validate_gate_config(cls, cfg: LayerStackConfig) -> None:
+        assert cfg.layer_config is not None
         cls.GATE_VALIDATOR.validate_shared_gate_config_type(cfg.shared_gate_config)
         if cls.GATE_VALIDATOR.is_gate_config_active(
             cfg.shared_gate_config
@@ -119,8 +127,35 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
             cfg.shared_gate_config,
             owner_name="LayerStackConfig.shared_gate_config",
         )
-        if cls.GATE_VALIDATOR.is_gate_config_active(cfg.shared_gate_config):
+        gate = cfg.shared_gate_config or cfg.layer_config.gate_config
+        if isinstance(gate, ParallelGateCompositionConfig):
+            cls._validate_parallel_gate(cfg, gate)
+        elif cls.GATE_VALIDATOR.is_gate_config_active(cfg.shared_gate_config):
             cls._validate_shared_gate_dimensions(cfg)
+
+    @classmethod
+    def _validate_parallel_gate(
+        cls, cfg: LayerStackConfig, gate: ParallelGateCompositionConfig
+    ) -> None:
+        assert cfg.layer_config is not None
+        if gate.placement is GatePlacementOptions.EXPANSION and not isinstance(
+            cfg, MirroredLayerStackConfig
+        ):
+            raise ValueError("EXPANSION gate placement requires a mirrored stack.")
+        cls.LAYER_VALIDATOR.validate_gate_layout(cfg.layer_config.layer_model_config)
+        cfg.layer_config.resolved_for_gate(gate)
+        topology = LayerStackTopology(cfg.processing_config())
+        dimensions = topology.resolve()
+        indices = topology.gate_indices(gate)
+        first = dimensions[indices.start]
+        for index in indices:
+            pair = dimensions[index]
+            if cfg.shared_gate_config is not None and pair != first:
+                raise ValueError(
+                    "shared_gate_config requires identical input and output "
+                    f"dimensions at each selected site, got {first} and {pair}."
+                )
+            gate.validate_binding(*pair)
 
     @classmethod
     def _validate_halting_config(cls, cfg: LayerStackConfig) -> None:

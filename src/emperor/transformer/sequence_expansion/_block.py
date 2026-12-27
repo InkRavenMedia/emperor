@@ -12,7 +12,7 @@ from emperor.transformer.sequence_expansion._validation import (
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingInterface, HaltingStateBase
-    from emperor.layers import GateConfig
+    from emperor.layers import GateCompositionConfig
     from emperor.memory import MemoryInterface
     from emperor.nn import Module
     from emperor.transformer.sequence_expansion._config import SequenceExpansionConfig
@@ -61,7 +61,7 @@ class SequenceExpansionBlockLayer(Layer):
             )
         return expanding
 
-    def _bind_shared_gate(self, config: GateConfig, model: Module) -> None:
+    def _bind_shared_gate(self, config: GateCompositionConfig, model: Module) -> None:
         self.VALIDATOR.validate_shared_gate(self.sequence_expansion, model)
         super()._bind_shared_gate(config, model)
 

@@ -74,7 +74,7 @@ class MixtureOfExpertsModelValidator(ValidatorBase):
             owner = cast("type[TokenMixtureOfExperts]", leaf.registry_owner())
             owner.VALIDATOR.validate_sampler(leaf, input_dim=model.input_dim)
         if isinstance(leaf, SoftMixtureOfExpertsConfig):
-            cls.SOFT_MOE_VALIDATOR.validate_no_controllers(model.stack_config)
+            cls.SOFT_MOE_VALIDATOR.validate_outer_stack(model.stack_config)
 
     @classmethod
     def validate_cfg_type(cls, model: "MixtureOfExpertsModel") -> None:

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 class MixtureOfExpertsModel(Module):
     VALIDATOR = MixtureOfExpertsModelValidator
+    requires_state_input = True
 
     def __init__(
         self,
