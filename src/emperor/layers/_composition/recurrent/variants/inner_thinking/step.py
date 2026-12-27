@@ -104,10 +104,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
         batch_first, implicit_causal = RecurrentSequenceLayout.block_layout(
             self.block_model, block_input
         )
-        if block_input.ndim > 2 and not batch_first:
-            raise ValueError(
-                "Inner thinking requires batch-first blocks for batched token states."
-            )
+        self.VALIDATOR.validate_prefix_layout(block_input, batch_first)
         return RecurrentSequenceLayout(state).requires_prefixes(implicit_causal)
 
     def __run_initial_thinking_transition(self, state: LayerState) -> LayerState:

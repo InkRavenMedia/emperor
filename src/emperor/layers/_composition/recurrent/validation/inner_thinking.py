@@ -92,3 +92,10 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
             raise ValueError(
                 "Attention mask leading dimension must be 1 or batch * heads."
             )
+
+    @staticmethod
+    def validate_prefix_layout(block_input: Tensor, batch_first: bool) -> None:
+        if block_input.ndim > 2 and not batch_first:
+            raise ValueError(
+                "Inner thinking requires batch-first blocks for batched token states."
+            )

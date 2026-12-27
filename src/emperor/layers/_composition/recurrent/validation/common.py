@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from abc import ABC, abstractmethod
 from numbers import Real
 from typing import TYPE_CHECKING
 
@@ -35,6 +36,7 @@ from emperor.layers._validation.common import (
     _MEMORY_CONFIG_FIELDS,
     LayerControllerValidator,
     LayerHaltingValidator,
+    LayerSequenceValidator,
 )
 
 RECURRENT_SHARED_OPTIONAL_FIELDS = {
@@ -48,18 +50,34 @@ RECURRENT_SHARED_OPTIONAL_FIELDS = {
 }
 
 if TYPE_CHECKING:
+    from emperor.halting import AccelerationConfig, TokenConvergenceConfig
     from emperor.layers._composition.recurrent.config import (
         RecurrentCompositionConfig,
     )
+    from emperor.layers._state import LayerState
 
 
-class RecurrentCompositionValidator(ValidatorBase):
+class RecurrentCompositionValidator(LayerSequenceValidator, ValidatorBase, ABC):
     CONTROLLER_VALIDATOR = LayerControllerValidator
     HALTING_VALIDATOR = LayerHaltingValidator
 
     GATE_VALIDATOR = LayerGateValidator
     ITERATION_VALIDATOR = RecurrentIterationScheduleValidator
     RESIDUAL_VALIDATOR = ResidualConnectionValidator
+
+    @classmethod
+    @abstractmethod
+    def validate(cls, model: object) -> None:
+        pass
+
+    @staticmethod
+    def validate_stopping_input(
+        stopping_config: AccelerationConfig | TokenConvergenceConfig | None,
+        state: LayerState,
+        training: bool,
+    ) -> None:
+        if stopping_config is not None:
+            stopping_config.validate_input(state, training)
 
     @staticmethod
     def validate_built_block(model: object) -> None:
@@ -76,28 +94,10 @@ class RecurrentCompositionValidator(ValidatorBase):
             check_readout()
 
     @staticmethod
-    def validate_transition_layout(
-        config: RecurrentCompositionConfig,
-    ) -> tuple[bool | None, str | None]:
-        """Resolve the shared batch axis without inferring it from tensor sizes."""
-        axes: dict[bool, str] = {}
-        for field_name, block in config.transition_config_items():
-            path = f"{type(config).__name__}.{field_name}"
-            declares_layout = False
-            for visit in ConfigurationVisit.walk(block, path):
-                if not hasattr(visit.config, "batch_first_flag"):
-                    continue
-                declares_layout = True
-                axis = getattr(visit.config, "batch_first_flag", None)
-                if isinstance(axis, bool):
-                    axes.setdefault(axis, visit.path)
-            # Sequence compression treats axis-neutral blocks as batch-first.
-            if config.compression_config is not None and not declares_layout:
-                axes.setdefault(True, path)
+    def validate_transition_layout(axes: dict[bool, str]) -> None:
         if len(axes) > 1:
             first, second = axes.values()
             raise ValueError(f"{first} and {second} must agree on batch_first_flag.")
-        return next(iter(axes.items()), (None, None))
 
     @staticmethod
     def validate_enclosing_layout(
