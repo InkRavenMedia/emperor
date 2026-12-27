@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from typing import cast
 
 from emperor.config import ConfigBase
 from emperor.experts import (
@@ -11,6 +12,7 @@ from emperor.experts import (
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
+    LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
 )
@@ -25,15 +27,13 @@ class SoftMoEStackBuilder:
     hidden_dim: int
 
     def build(self, stack_config: ConfigBase) -> ConfigBase:
-        template = self.VALIDATOR.validate_soft_moe_template(self.soft_moe_config)
+        template = self.soft_moe_config
+        self.VALIDATOR.validate_soft_moe_template(template)
         if template is None:
             return stack_config
         if isinstance(stack_config, MixtureOfExpertsModelConfig):
             return self.__bind_expert_body(stack_config, template)
-        if not isinstance(stack_config, LayerStackConfig):
-            raise ValueError(
-                "Soft MoE requires a direct feed-forward stack without recurrent wrappers."
-            )
+        self.VALIDATOR.validate_soft_moe_stack(stack_config)
         mixture = replace(
             deepcopy(template),
             input_dim=self.hidden_dim,
@@ -46,18 +46,19 @@ class SoftMoEStackBuilder:
             stack_config=self.__outer_stack(mixture),
         )
 
-    @staticmethod
+    @classmethod
     def __bind_expert_body(
-        stack_config: MixtureOfExpertsModelConfig, template: SoftMixtureOfExpertsConfig
+        cls,
+        stack_config: MixtureOfExpertsModelConfig,
+        template: SoftMixtureOfExpertsConfig,
     ) -> MixtureOfExpertsModelConfig:
         model = deepcopy(stack_config)
         stack = model.stack_config
-        if stack is None or stack.layer_config is None:
-            raise ValueError("Soft MoE requires a complete expert stack.")
-        layer = stack.layer_config
+        cls.VALIDATOR.validate_complete_expert_stack(stack)
+        layer = cast(LayerConfig, cast(LayerStackConfig, stack).layer_config)
         experts = layer.layer_model_config
-        if not isinstance(experts, MixtureOfExpertsConfig):
-            raise ValueError("Soft MoE requires a mixture of experts layer.")
+        cls.VALIDATOR.validate_mixture_layer(experts)
+        experts = cast(MixtureOfExpertsConfig, experts)
         layer.layer_model_config = replace(
             deepcopy(template),
             input_dim=experts.input_dim,

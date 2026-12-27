@@ -888,6 +888,7 @@ blocked_reason = ""
 modules = [
   "src/emperor/transformer/__init__.py",
   "src/emperor/transformer/_config.py",
+  "src/emperor/transformer/_construction.py",
   "src/emperor/transformer/_feed_forward/__init__.py",
   "src/emperor/transformer/_feed_forward/config.py",
   "src/emperor/transformer/_feed_forward/soft_moe.py",
@@ -896,6 +897,7 @@ modules = [
   "src/emperor/transformer/_feed_forward/variants/standard.py",
   "src/emperor/transformer/_feed_forward/variants/swiglu.py",
   "src/emperor/transformer/_grouping.py",
+  "src/emperor/transformer/_grouping_validation.py",
   "src/emperor/transformer/_layers/__init__.py",
   "src/emperor/transformer/_layers/blocks.py",
   "src/emperor/transformer/_layers/decoder.py",
@@ -907,6 +909,7 @@ modules = [
   "src/emperor/transformer/_validation/__init__.py",
   "src/emperor/transformer/_validation/construction.py",
   "src/emperor/transformer/_validation/inputs.py",
+  "src/emperor/transformer/_validation/topology.py",
   "src/emperor/transformer/hierarchical/__init__.py",
   "src/emperor/transformer/hierarchical/_batch.py",
   "src/emperor/transformer/hierarchical/_config.py",
