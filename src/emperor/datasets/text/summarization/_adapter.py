@@ -6,6 +6,7 @@ from torch.utils.data import Dataset
 from emperor.datasets._vocabulary import Tokenizer, Vocabulary
 from emperor.datasets.text._paired import PairedTextAdapter
 from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text._validation import SummarizationValidator
 
 SummaryRow = Mapping[str, str]
 _SummaryItem = tuple[torch.Tensor, torch.Tensor]
@@ -45,6 +46,8 @@ class _SummarizationDataset(Dataset[_SummaryItem]):
 
 
 class SummarizationAdapter(PairedTextAdapter[SummaryRow]):
+    VALIDATOR = SummarizationValidator
+
     vocab_size: int = 50000
     num_classes: int = vocab_size
     _max_tokens = vocab_size
@@ -57,10 +60,7 @@ class SummarizationAdapter(PairedTextAdapter[SummaryRow]):
         input_length: int,
         summary_length: int,
     ) -> None:
-        if input_length < 2 or summary_length < 2:
-            raise ValueError(
-                "Documents and summaries require room for both <bos> and <eos>."
-            )
+        self.VALIDATOR.validate_token_boundaries(input_length, summary_length)
         super().__init__(batch_size, provider)
         self._input_length = input_length
         self.summary_length = summary_length

@@ -1168,6 +1168,7 @@ modules = [
   "src/emperor/datasets/text/_paired.py",
   "src/emperor/datasets/text/_raw_wikitext.py",
   "src/emperor/datasets/text/_rows.py",
+  "src/emperor/datasets/text/_validation.py",
   "src/emperor/datasets/text/_wordpiece.py",
   "src/emperor/datasets/text/bert_pretraining/__init__.py",
   "src/emperor/datasets/text/bert_pretraining/_collation.py",

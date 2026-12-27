@@ -6,6 +6,7 @@ import torch
 from emperor.datasets._vocabulary import Vocabulary
 from emperor.datasets.text._paired import PairedTextAdapter, SentencePairDataset
 from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text._validation import NaturalLanguageInferenceValidator
 
 _LABEL_NAMES = ("entailment", "neutral", "contradiction")
 
@@ -17,13 +18,14 @@ class _NLIRow(TypedDict):
 
 
 class NLIAdapter(PairedTextAdapter[_NLIRow]):
+    VALIDATOR = NaturalLanguageInferenceValidator
+
     num_classes = len(_LABEL_NAMES)
     sequence_length: int = 64
     _source_name: str
 
     def __init__(self, batch_size: int = 64, sequence_length: int = 64) -> None:
-        if sequence_length <= 0:
-            raise ValueError("sequence_length must be positive.")
+        self.VALIDATOR.validate_sequence_length(sequence_length)
         super().__init__(batch_size, RowProvider(self._source_name))
         self.sequence_length = sequence_length
 
@@ -31,11 +33,10 @@ class NLIAdapter(PairedTextAdapter[_NLIRow]):
     def _texts(row: _NLIRow) -> tuple[str, str]:
         return row["premise"], row["hypothesis"]
 
-    @staticmethod
-    def _label(row: _NLIRow) -> torch.Tensor:
+    @classmethod
+    def _label(cls, row: _NLIRow) -> torch.Tensor:
         label = row["label"]
-        if not 0 <= label < len(_LABEL_NAMES):
-            raise KeyError(label)
+        cls.VALIDATOR.validate_class_index(label, len(_LABEL_NAMES))
         return torch.tensor(label, dtype=torch.long)
 
     def _build_dataset(

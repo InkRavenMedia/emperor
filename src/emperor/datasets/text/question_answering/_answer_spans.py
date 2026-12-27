@@ -1,6 +1,8 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from emperor.datasets.text._validation import QuestionAnsweringValidator
+
 
 @dataclass(frozen=True)
 class TokenSpan:
@@ -9,6 +11,8 @@ class TokenSpan:
 
 
 class AnswerSpanAligner:
+    VALIDATOR = QuestionAnsweringValidator
+
     def __init__(
         self,
         tokenizer: Callable[[str], list[str]],
@@ -23,10 +27,7 @@ class AnswerSpanAligner:
         answer_starts: Sequence[int],
         answer_texts: Sequence[str],
     ) -> TokenSpan | None:
-        if len(answer_starts) != len(answer_texts):
-            raise ValueError(
-                "answer_start and text must contain the same number of answers"
-            )
+        self.VALIDATOR.validate_answer_counts(answer_starts, answer_texts)
 
         context_tokens = self._tokenizer(context)
         for answer_start, answer_text in zip(

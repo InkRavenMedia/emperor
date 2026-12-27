@@ -20,8 +20,7 @@ class STSb(PairedTextAdapter[_SimilarityRow]):
     sequence_length: int = 64
 
     def __init__(self, batch_size: int = 64, sequence_length: int = 64) -> None:
-        if sequence_length <= 0:
-            raise ValueError("sequence_length must be positive.")
+        self.VALIDATOR.validate_sequence_length(sequence_length)
         super().__init__(batch_size, RowProvider("glue", "stsb"))
         self.sequence_length = sequence_length
 
