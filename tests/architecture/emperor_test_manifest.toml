@@ -1190,6 +1190,7 @@ modules = [
   "src/emperor/datasets/text/language_modeling/_causal.py",
   "src/emperor/datasets/text/language_modeling/_open_web_text.py",
   "src/emperor/datasets/text/language_modeling/_penn_treebank.py",
+  "src/emperor/datasets/text/language_modeling/_validation.py",
   "src/emperor/datasets/text/language_modeling/_wiki_text_103.py",
   "src/emperor/datasets/text/language_modeling/_wiki_text_103_hierarchical.py",
   "src/emperor/datasets/text/language_modeling/_wiki_text_2.py",
