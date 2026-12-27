@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, TypedDict
 
 from model_runtime.inspection._field_help import (
     EXPLICIT_FIELD_DESCRIPTIONS,
@@ -10,6 +10,8 @@ from model_runtime.inspection._field_help import (
     INHERITED_STACK_SECTIONS,
     SECTION_CONTEXT,
 )
+from model_runtime.inspection.records import GateCompositionChoice
+from model_runtime.packages._gate_fields import SELECTOR, gate_parent, gate_setting
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +204,15 @@ def config_field_description(
     nullable: bool,
     default: Any,
 ) -> str:
+    if key.endswith("GATE_COMPOSITION_OPTION"):
+        return (
+            "Select the composition for an enabled gate. None inherits the parent or "
+            "uses the sequential GateConfig. ParallelGateConfig shares the value input. "
+            "Fixed GLUs such as SwiGLUGateConfig own both activations and the operation. "
+            "Clear explicit assignments to these settings before using a fixed gate. "
+            "An independent controller stack can apply its own output activation "
+            "before the selected gate function."
+        )
     description_key = key
     for prefix in ("ENCODER_", "DECODER_", "DECODER_SELF_", "DECODER_CROSS_"):
         unscoped_key = key.removeprefix(prefix)
@@ -273,3 +284,58 @@ def _with_caveat(description: str, caveat: str) -> str:
     if not caveat:
         return description
     return f"{description} {caveat}"
+
+
+class _GateFieldMetadata(TypedDict):
+    preserve_explicit: bool
+    gate_compositions: tuple[GateCompositionChoice, ...]
+    gate_activation_source: str | None
+    gate_parent: str | None
+
+
+def gate_field_metadata(key: str, sources: dict[str, str]) -> _GateFieldMetadata:
+    token = key.lower()
+    parent = (
+        gate_parent(token.removesuffix(SELECTOR)) if token.endswith(SELECTOR) else None
+    )
+    return {
+        "preserve_explicit": gate_setting(key)
+        or token.endswith(("gate_stack_activation", "gate_stack_independent_flag")),
+        "gate_compositions": _gate_choices(token),
+        "gate_activation_source": sources[token].upper() if token in sources else None,
+        "gate_parent": (parent + SELECTOR).upper() if parent else None,
+    }
+
+
+def _gate_choices(key: str) -> tuple[GateCompositionChoice, ...]:
+    if not key.endswith(SELECTOR):
+        return ()
+    from emperor.layers import (
+        AdaptiveActivationGateConfig,
+        PartialGateConfig,
+        ResidualMultiplicativeGateConfig,
+    )
+    from model_runtime.packages.gate_composition import GATE_COMPOSITIONS
+
+    operations: dict[type, str] = {
+        AdaptiveActivationGateConfig: "Blend GELU and squared ReLU",
+        PartialGateConfig: "Partial multiplication",
+        ResidualMultiplicativeGateConfig: "Residual multiplication",
+    }
+    recurrent = key.endswith("recurrent_" + SELECTOR)
+    return tuple(
+        GateCompositionChoice(
+            name=choice.__name__,
+            parallel=choice.parallel(),
+            value_activation="DISABLED"
+            if choice.owns_value_activation() and not recurrent
+            else None,
+            gate_activation=activation.name
+            if (activation := choice.fixed_activation()) is not None
+            else None,
+            operation=operations.get(choice, "MULTIPLIER")
+            if choice.owns_operation()
+            else None,
+        )
+        for choice in GATE_COMPOSITIONS
+    )

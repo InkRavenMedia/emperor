@@ -5,7 +5,7 @@ from typing import Final, Generic, Protocol, TypeVar
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -22,6 +22,7 @@ _Result = TypeVar("_Result")
 class ControlSettings(Protocol):
     expert_stack_gate_flag: Final[bool]
     expert_gate_option: Final[LayerGateOptions | None]
+    expert_gate_composition_option: Final[type[GateCompositionConfig] | None]
     expert_gate_activation: Final[ActivationOptions | None]
     expert_stack_halting_flag: Final[bool]
     expert_halting_threshold: Final[float]
@@ -39,6 +40,7 @@ class ControlSettings(Protocol):
     expert_recurrent_normalization: Final[NormalizationOptions]
     expert_recurrent_stack_gate_flag: Final[bool]
     expert_recurrent_gate_option: Final[LayerGateOptions | None]
+    expert_recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     expert_recurrent_gate_activation: Final[ActivationOptions | None]
     expert_recurrent_stack_halting_flag: Final[bool]
     expert_recurrent_halting_threshold: Final[float]
@@ -60,6 +62,7 @@ class ControlSettings(Protocol):
     router_bias_flag: Final[bool]
     router_stack_gate_flag: Final[bool]
     router_gate_option: Final[LayerGateOptions | None]
+    router_gate_composition_option: Final[type[GateCompositionConfig] | None]
     router_gate_activation: Final[ActivationOptions | None]
     router_stack_halting_flag: Final[bool]
     router_halting_threshold: Final[float]
@@ -77,6 +80,7 @@ class ControlSettings(Protocol):
     router_recurrent_normalization: Final[NormalizationOptions]
     router_recurrent_stack_gate_flag: Final[bool]
     router_recurrent_gate_option: Final[LayerGateOptions | None]
+    router_recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     router_recurrent_gate_activation: Final[ActivationOptions | None]
     router_recurrent_stack_halting_flag: Final[bool]
     router_recurrent_halting_threshold: Final[float]
@@ -84,6 +88,7 @@ class ControlSettings(Protocol):
     router_recurrent_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     stack_gate_flag: Final[bool]
     gate_option: Final[LayerGateOptions | None]
+    gate_composition_option: Final[type[GateCompositionConfig] | None]
     gate_activation: Final[ActivationOptions | None]
     stack_halting_flag: Final[bool]
     halting_threshold: Final[float]
@@ -107,12 +112,13 @@ class ControlSettings(Protocol):
     recurrent_normalization: Final[NormalizationOptions]
     recurrent_stack_gate_flag: Final[bool]
     recurrent_gate_option: Final[LayerGateOptions | None]
+    recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     recurrent_gate_activation: Final[ActivationOptions | None]
     recurrent_stack_halting_flag: Final[bool]
     recurrent_halting_threshold: Final[float]
     recurrent_halting_dropout: Final[float]
     recurrent_halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
     router_options: Final[object]
     router_stack_options: Final[object]
     router_layer_controller_options: Final[object]
@@ -198,6 +204,7 @@ class ExpertControlDefaults(Generic[_Result]):
             or self.layer_type(
                 stack_gate_flag=values.expert_stack_gate_flag,
                 gate_option=values.expert_gate_option,
+                gate_composition_option=values.expert_gate_composition_option,
                 gate_activation=values.expert_gate_activation,
                 gate_stack_source=read_optional_stack(
                     self.source_type, values, "expert_gate_stack"
@@ -235,6 +242,7 @@ class ExpertControlDefaults(Generic[_Result]):
                 recurrent_normalization=values.expert_recurrent_normalization,
                 recurrent_stack_gate_flag=values.expert_recurrent_stack_gate_flag,
                 recurrent_gate_option=values.expert_recurrent_gate_option,
+                recurrent_gate_composition_option=values.expert_recurrent_gate_composition_option,
                 recurrent_gate_activation=values.expert_recurrent_gate_activation,
                 recurrent_gate_stack_source=read_optional_stack(
                     self.source_type, values, "expert_recurrent_gate_stack"
@@ -295,6 +303,7 @@ class ExpertControlDefaults(Generic[_Result]):
         return provided or self.layer_type(
             stack_gate_flag=values.router_stack_gate_flag,
             gate_option=values.router_gate_option,
+            gate_composition_option=values.router_gate_composition_option,
             gate_activation=values.router_gate_activation,
             gate_stack_source=read_optional_stack(
                 self.source_type, values, "router_gate_stack"
@@ -332,6 +341,7 @@ class ExpertControlDefaults(Generic[_Result]):
             recurrent_normalization=values.router_recurrent_normalization,
             recurrent_stack_gate_flag=values.router_recurrent_stack_gate_flag,
             recurrent_gate_option=values.router_recurrent_gate_option,
+            recurrent_gate_composition_option=values.router_recurrent_gate_composition_option,
             recurrent_gate_activation=values.router_recurrent_gate_activation,
             recurrent_gate_stack_source=read_optional_stack(
                 self.source_type, values, "router_recurrent_gate_stack"
@@ -352,6 +362,7 @@ class ExpertControlDefaults(Generic[_Result]):
         layer_controller_options = layer_controller_options or self.layer_type(
             stack_gate_flag=values.stack_gate_flag,
             gate_option=values.gate_option,
+            gate_composition_option=values.gate_composition_option,
             gate_activation=values.gate_activation,
             gate_stack_source=read_optional_stack(
                 self.source_type, values, "gate_stack"
@@ -400,6 +411,7 @@ class ExpertControlDefaults(Generic[_Result]):
                 recurrent_normalization=values.recurrent_normalization,
                 recurrent_stack_gate_flag=values.recurrent_stack_gate_flag,
                 recurrent_gate_option=values.recurrent_gate_option,
+                recurrent_gate_composition_option=values.recurrent_gate_composition_option,
                 recurrent_gate_activation=values.recurrent_gate_activation,
                 recurrent_gate_stack_source=read_optional_stack(
                     self.source_type, values, "recurrent_gate_stack"

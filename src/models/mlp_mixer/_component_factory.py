@@ -5,6 +5,7 @@ from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     GateConfig,
     LastLayerBiasOptions,
     LayerConfig,
@@ -21,6 +22,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from emperor.patch import LinearPatchEmbeddingConfig, PatchConfig
+from models._controller_stack import gate_output_postprocessing
 from models._halting import build_weighted_halting
 from models._image_patches import (
     ImagePatchEmbedding,
@@ -244,7 +246,7 @@ class MixerComponentFactory(Generic[_Settings]):
         options: GateOptions,
         defaults: StackOptions,
         model_dim: int | None,
-    ) -> GateConfig | None:
+    ) -> GateCompositionConfig | None:
         if not options.enabled:
             return None
         gate_model_config = self.build_controller_stack(
@@ -252,10 +254,11 @@ class MixerComponentFactory(Generic[_Settings]):
             controller=options,
             defaults=defaults,
         )
-        return GateConfig(
+        return (options.composition_option or GateConfig).from_defaults(
             gate_dim=model_dim,
             option=options.option,
             activation=options.activation,
+            apply_output_postprocessing_flag=gate_output_postprocessing(options.stack),
             model_config=gate_model_config,
         )
 
@@ -355,6 +358,7 @@ class MixerComponentFactory(Generic[_Settings]):
             defaults=defaults,
             model_dim=model_dim,
         )
+        cast(LayerConfig, control_stack.layer_config).use_gate_defaults()
         halting_config = self.build_halting(
             runtime,
             options=options.halting,

@@ -507,6 +507,89 @@ def test_pointwise_adaptive_projection_supports_sequences(direct):
     assert all(p.grad is not None for p in gate.parameters())
 
 
+@pytest.mark.parametrize(
+    "config,metric",
+    [
+        (layers.SwiGLUGateConfig(), "negative_fraction"),
+        (layers.PartialGateConfig(), "modulated_fraction"),
+        (layers.PartialGateConfig(), "multiplier_sign_reversal"),
+        (layers.ResidualMultiplicativeGateConfig(), "multiplier_sign_reversal"),
+        (layers.AdaptiveActivationGateConfig(), "second_activation_probability"),
+        (layers.TanhGLUGateConfig(), "effective_saturation_fraction"),
+    ],
+)
+def test_parallel_gate_monitor_and_graph(config, metric):
+    from model_runtime.inspection._graph_semantics import ModuleSemanticAdapter
+    from model_runtime.inspection.capture_limits import InspectionCaptureLimits
+    from support.monitor import CaptureLightningModule, TrainerStub
+
+    kwargs = {} if config.owns_value_activation() else {"activation": A.GELU}
+    layer = layers.LayerConfig(
+        gate_config=replace(config, model_config=stack()),
+        layer_model_config=LinearLayerConfig(bias_flag=False),
+        input_dim=3,
+        output_dim=5,
+        layer_norm_position=layers.LayerNormPositionOptions.DISABLED,
+        dropout_probability=0.0,
+        **kwargs,
+    ).build()
+    module = CaptureLightningModule(layer=layer)
+    cb = layers.LayerControllerMonitorCallback(log_every_n_steps=1)
+    trainer = TrainerStub()
+    cb.on_fit_start(trainer, module)
+    observed = []
+    layer.pipeline.postprocessing.gate.model.register_forward_hook(
+        lambda *_: observed.append(1)
+    )
+    layer(layers.LayerState(torch.randn(2, 3)))
+    assert len(observed) == 1
+    assert "layer/gate/" + metric in module.logged_tags
+    assert "layer/gate/output_to_value_norm" in module.logged_tags
+    if isinstance(config, layers.SwiGLUGateConfig):
+        assert "layer/gate/effective_saturation_fraction" not in module.logged_tags
+    cb.on_fit_end(trainer, module)
+    details = ModuleSemanticAdapter(layer, limits=InspectionCaptureLimits()).details()
+    assert details["gateComposition"] == type(config).__name__.removesuffix("Config")
+    assert details["gateSource"] == "model input"
+
+
+def test_recurrent_graph_shows_adaptive_candidates_and_actual_operation():
+    from model_runtime.inspection.model_graph import inspect_model_graph
+    from support.monitor import CaptureLightningModule, TrainerStub
+
+    recurrent = layers.RecurrentLayerConfig(
+        input_dim=4,
+        output_dim=4,
+        recurrent_layer_norm_position=layers.LayerNormPositionOptions.DISABLED,
+        recurrent_normalization=layers.NormalizationOptions.LAYER_NORM,
+        block_config=replace(stack(), input_dim=4, output_dim=4),
+        gate_config=layers.AdaptiveActivationGateConfig(model_config=stack()),
+        max_steps=2,
+        initial_iterations=2,
+        iteration_increment=1,
+        forward_calls_before_iteration_increment=1,
+    ).build()
+    details = inspect_model_graph(recurrent).nodes[0].details
+    assert details["gate_option"] == "ACTIVATION_BLEND"
+    assert details["recurrent"]["gate_option"] == "ACTIVATION_BLEND"
+    assert details["gate_candidates"] == ("GELU", "SQUARED_RELU")
+    assert details["gate_projection"] == "4 → 1"
+    module = CaptureLightningModule(recurrent=recurrent)
+    trainer = TrainerStub()
+    monitor = layers.RecurrentLayerMonitorCallback(log_every_n_steps=1)
+    monitor.on_fit_start(trainer, module)
+    observed = []
+    recurrent.pipeline.postprocessing.gate.register_forward_hook(
+        lambda *_: observed.append(1)
+    )
+    recurrent(layers.LayerState(hidden=torch.randn(2, 4)))
+    assert len(observed) == 2
+    prefix = "recurrent/recurrent/gate/"
+    assert prefix + "second_activation_probability" in module.logged_tags
+    assert prefix + "open_fraction" not in module.logged_tags
+    monitor.on_fit_end(trainer, module)
+
+
 @pytest.mark.parametrize("shared", [False, True])
 def test_template_replacement_preserves_omission_including_shared_gate(shared):
     gate = layers.SwiGLUGateConfig(model_config=stack())

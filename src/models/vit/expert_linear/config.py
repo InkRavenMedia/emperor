@@ -69,6 +69,7 @@ from emperor.memory import (
 )
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.metric_direction import MetricDirection
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
@@ -1583,3 +1584,5 @@ OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: Annotated[int, _mixed_output] = 12
 declare_mixed_image_head_defaults(globals(), _mixed_output)
 
 declare_vit_image_task_defaults(globals())
+
+declare_gate_composition(globals(), inherit_activation=("attn_", "ff_"))

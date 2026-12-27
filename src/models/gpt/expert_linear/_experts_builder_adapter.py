@@ -155,6 +155,7 @@ def _expert_layer_controller_options_from_kwargs(
         {
             "expert_stack_gate_flag": "stack_gate_flag",
             "expert_gate_option": "gate_option",
+            "expert_gate_composition_option": "gate_composition_option",
             "expert_gate_activation": "gate_activation",
             "expert_stack_halting_flag": "stack_halting_flag",
             "expert_halting_option": "halting_option",
@@ -238,6 +239,7 @@ def _expert_recurrent_controller_options_from_kwargs(
             "expert_recurrent_normalization": "recurrent_normalization",
             "expert_recurrent_stack_gate_flag": "recurrent_stack_gate_flag",
             "expert_recurrent_gate_option": "recurrent_gate_option",
+            "expert_recurrent_gate_composition_option": "recurrent_gate_composition_option",
             "expert_recurrent_gate_activation": "recurrent_gate_activation",
             "expert_recurrent_stack_halting_flag": "recurrent_stack_halting_flag",
             "expert_recurrent_halting_option": "recurrent_halting_option",
@@ -282,6 +284,7 @@ def _router_layer_controller_options_from_kwargs(
         {
             "router_stack_gate_flag": "stack_gate_flag",
             "router_gate_option": "gate_option",
+            "router_gate_composition_option": "gate_composition_option",
             "router_gate_activation": "gate_activation",
             "router_stack_halting_flag": "stack_halting_flag",
             "router_halting_threshold": "halting_threshold",
@@ -364,6 +367,7 @@ def _router_recurrent_controller_options_from_kwargs(
             "router_recurrent_normalization": "recurrent_normalization",
             "router_recurrent_stack_gate_flag": "recurrent_stack_gate_flag",
             "router_recurrent_gate_option": "recurrent_gate_option",
+            "router_recurrent_gate_composition_option": "recurrent_gate_composition_option",
             "router_recurrent_gate_activation": "recurrent_gate_activation",
             "router_recurrent_stack_halting_flag": "recurrent_stack_halting_flag",
             "router_recurrent_halting_threshold": "recurrent_halting_threshold",

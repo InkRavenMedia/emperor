@@ -526,8 +526,9 @@ def test_top_k_expansion_and_residual_merge_uses_only_valid_slots():
 
 
 @pytest.mark.parametrize("dataset", [Mnist, JointImageClassificationWithSVHN])
+@pytest.mark.parametrize("gated", [False, True])
 def test_learned_growth_and_pruning_sync_the_optimizer_in_each_task(
-    dataset, monkeypatch
+    dataset, monkeypatch, gated
 ):
     joint = dataset is JointImageClassificationWithSVHN
     patch = 16 if joint else 14
@@ -535,6 +536,14 @@ def test_learned_growth_and_pruning_sync_the_optimizer_in_each_task(
         {
             "cluster_flag": True,
             "image_patch_size": patch,
+            **(
+                {
+                    "ff_stack_gate_flag": True,
+                    "ff_gate_composition_option": "SwiGLUGateConfig",
+                }
+                if gated
+                else {}
+            ),
             "stack_num_layers": 1,
             "cluster_routing_mode": "LEARNED",
             "cluster_terminal_top_k": 2,
@@ -567,6 +576,17 @@ def test_learned_growth_and_pruning_sync_the_optimizer_in_each_task(
     grown_parameters = {
         id(parameter) for parameter in cluster.cluster[grown].parameters()
     }
+    if gated:
+        from emperor.layers import SwiGLUGateConfig
+
+        new_site = cluster.cluster[grown]
+        assert any(
+            isinstance(getattr(m, "cfg", None), SwiGLUGateConfig)
+            for m in new_site.modules()
+        )
+        assert grown_parameters.isdisjoint(
+            id(p) for p in cluster.cluster[next(iter(old_names))].parameters()
+        )
     assert grown_parameters.isdisjoint(
         {id(p) for group in optimizer.param_groups for p in group["params"]}
     )
@@ -728,3 +748,63 @@ def test_documented_cli_runs_checkpoint_the_cluster(tmp_path, monkeypatch, datas
             f"test/{name}/accuracy" in result["metrics"]
             for name in JointImageClassificationWithSVHN.sources
         )
+
+
+def test_adaptive_cluster_swiglu_one_projection_per_encoder_layer():
+    from emperor.layers import SwiGLUGateConfig
+
+    options = cli_values(
+        PACKAGE,
+        """
+        --cluster-flag true --image-patch-size 4 --stack-num-layers 2 --num-experts 4
+        --attention-option SoftMixtureAttentionConfig --expert-option SoftMixtureOfExpertsConfig
+        --soft-moe-num-experts 4 --soft-moe-slots-per-expert 4 --soft-moe-scoring-num-layers 2
+        --attention-soft-moe-num-experts 4
+        --attn-chunk-size 3 --attn-grouping-input-order SEQUENCE_FIRST
+        --attn-grouping-method SumGroupingConfig --attn-grouping-scope SEQUENCE
+        --attn-grouping-sequence-length 12 --ff-num-layers 1 --ff-stack-hidden-dim 32
+        --ff-stack-apply-output-postprocessing-flag false
+        --ff-stack-gate-flag true --ff-gate-composition-option SwiGLUGateConfig
+        --ff-gate-stack-independent-flag true --ff-gate-stack-num-layers 1 --ff-gate-stack-bias-flag false
+        --weight-option-flag true --weight-option MatrixWeightsMixtureConfig
+        --weight-mixture-num-experts 8
+        --cluster-nucleus-compression-flag true --cluster-nucleus-compression-slots 32
+        --recurrent-flag true --recurrent-compression-slots 12
+        --recurrent-composition-option TinyRecursiveModelRecurrentConfig
+        --recurrent-answer-update-count 2 --recurrent-initial-iterations 2
+        --recurrent-latent-updates-per-answer-update 2 --recurrent-no-gradient-transition-count 0
+        """.split(),
+    )
+    cfg = PACKAGE.build_configuration(dataset=Mnist, config_overrides=options)
+    model = PACKAGE.build_model(cfg).eval()
+    gates = [
+        mod
+        for mod in model.modules()
+        if isinstance(getattr(mod, "cfg", None), SwiGLUGateConfig)
+    ]
+    assert len(gates) == 2
+    assert [sum(p.numel() for p in gate.parameters()) for gate in gates] == [1024, 1024]
+    assert set(gates[0].parameters()).isdisjoint(gates[1].parameters())
+    visits = []
+    for gate in gates:
+        gate.register_forward_hook(
+            lambda m, args, result: visits.append(tuple(result.shape))
+        )
+    tokens = torch.randn(2, 101, 32, requires_grad=True)
+    result = model.transformer(TransformerEncoderLayerState(hidden=tokens))
+    assert result.hidden.shape == tokens.shape
+    assert len(visits) == 12
+    assert all(shape[-2:] == (12, 32) for shape in visits)
+    result.hidden.square().mean().backward()
+    assert torch.isfinite(tokens.grad).all()
+    for gate in gates:
+        assert all(
+            p.grad is not None and torch.isfinite(p.grad).all()
+            for p in gate.parameters()
+        )
+    restored = PACKAGE.build_model(cfg).eval()
+    restored.load_state_dict(model.state_dict(), strict=True)
+    restored_output = restored.transformer(
+        TransformerEncoderLayerState(hidden=tokens.detach())
+    )
+    torch.testing.assert_close(result.hidden, restored_output.hidden)

@@ -29,6 +29,7 @@ from model_runtime.inspection import (
     SearchAxis,
     SearchSpace,
 )
+from model_runtime.inspection.records import GateCompositionChoice
 from model_runtime.packages import serialize_config_value
 
 _INSPECTION_WIRE_LIMITS = InspectionWireLimits()
@@ -129,6 +130,29 @@ def _configuration_field_to_wire(field: ConfigurationField) -> dict[str, Any]:
             "$.fields[].locked_value",
         ),
         "locked_reason": field.locked_reason,
+        **({"preserve_explicit": True} if field.preserve_explicit else {}),
+        **({"gate_parent": field.gate_parent} if field.gate_parent else {}),
+        **(
+            {"gate_activation_source": field.gate_activation_source}
+            if field.gate_activation_source
+            else {}
+        ),
+        **(
+            {
+                "gate_compositions": [
+                    {
+                        "name": choice.name,
+                        "parallel": choice.parallel,
+                        "value_activation": choice.value_activation,
+                        "gate_activation": choice.gate_activation,
+                        "operation": choice.operation,
+                    }
+                    for choice in field.gate_compositions
+                ]
+            }
+            if field.gate_compositions
+            else {}
+        ),
     }
 
 
@@ -168,17 +192,69 @@ def _configuration_conditions_from_wire(
     )
 
 
+def _gate_choice_from_wire(item: object, path: str) -> GateCompositionChoice:
+    choice = wire_fields(
+        item,
+        path=path,
+        required=(
+            "name",
+            "parallel",
+            "value_activation",
+            "gate_activation",
+            "operation",
+        ),
+    )
+    return GateCompositionChoice(
+        name=wire_string(choice["name"], f"{path}.name"),
+        parallel=wire_bool(choice["parallel"], f"{path}.parallel"),
+        value_activation=wire_optional_string(
+            choice["value_activation"], f"{path}.value_activation"
+        ),
+        gate_activation=wire_optional_string(
+            choice["gate_activation"], f"{path}.gate_activation"
+        ),
+        operation=wire_optional_string(choice["operation"], f"{path}.operation"),
+    )
+
+
 def _configuration_field_from_wire(
     item: object,
     index: int,
 ) -> ConfigurationField:
     path = f"$.fields[{index}]"
-    field = wire_fields(item, path=path, required=_CONFIGURATION_FIELD_FIELDS)
+    field = wire_fields(
+        item,
+        path=path,
+        required=_CONFIGURATION_FIELD_FIELDS,
+        optional=(
+            "gate_compositions",
+            "gate_parent",
+            "preserve_explicit",
+            "gate_activation_source",
+        ),
+    )
     applicable_when = _configuration_conditions_from_wire(
         field["applicableWhen"],
         path,
     )
     return ConfigurationField(
+        gate_compositions=tuple(
+            _gate_choice_from_wire(choice, f"{path}.gate_compositions[{i}]")
+            for i, choice in enumerate(
+                wire_list(
+                    field.get("gate_compositions", []), f"{path}.gate_compositions"
+                )
+            )
+        ),
+        gate_activation_source=wire_optional_string(
+            field.get("gate_activation_source"), f"{path}.gate_activation_source"
+        ),
+        gate_parent=wire_optional_string(
+            field.get("gate_parent"), f"{path}.gate_parent"
+        ),
+        preserve_explicit=wire_bool(
+            field.get("preserve_explicit", False), f"{path}.preserve_explicit"
+        ),
         key=wire_string(field["key"], f"{path}.key"),
         flag=wire_string(field["flag"], f"{path}.flag"),
         section_path=wire_string_list(field["section_path"], f"{path}.section_path"),

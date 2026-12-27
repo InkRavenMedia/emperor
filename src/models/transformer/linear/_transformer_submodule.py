@@ -3,7 +3,7 @@ from typing import TypeVar
 from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig
 from emperor.layers import (
-    GateConfig,
+    GateCompositionConfig,
     HierarchicalReasoningModelRecurrentConfig,
     LayerStackConfig,
     RecurrentCompositionConfig,
@@ -31,7 +31,7 @@ def configure_transformer_submodule(
     residual_stack_options: ResidualStackOptions,
 ) -> _Model | RecurrentCompositionConfig:
     def wrap_recurrent(
-        recurrent_gate_config: GateConfig | None,
+        recurrent_gate_config: GateCompositionConfig | None,
         recurrent_halting_config: HaltingConfig | None,
     ) -> RecurrentCompositionConfig:
         recurrent = path_options.recurrent_controller_options

@@ -15,7 +15,7 @@ from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerNormPositionOptions,
     LayerStackConfig,
@@ -68,7 +68,7 @@ class _EncoderStackSettings(Protocol):
 class _LayerControls(Protocol):
     stack_gate_flag: Final[bool]
     stack_halting_flag: Final[bool]
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
 
 
 class _MemorySettings(Protocol):
@@ -94,7 +94,7 @@ class _ScopedControl(Protocol[_Control]):
 
 
 class _Gate(Protocol):
-    def build_gate_config(self) -> GateConfig | None: ...
+    def build_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class _Halting(Protocol):
@@ -350,7 +350,7 @@ class VisionEncoderBuilder(
             halting_config=None,
             layer_model_config=layer_model_config,
             sequence_expansion_config=sequence_expansion_config,
-        )
+        ).use_gate_defaults()
         last_layer_bias_option = self._stack_last_layer_bias_option()
         apply_output_postprocessing_flag = (
             self._stack_apply_output_postprocessing_flag()

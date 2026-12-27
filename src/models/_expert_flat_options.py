@@ -403,6 +403,7 @@ class ExpertFlatOptions:
         field_names = {
             f"{flat_prefix}stack_gate_flag": "stack_gate_flag",
             f"{flat_prefix}gate_option": "gate_option",
+            f"{flat_prefix}gate_composition_option": "gate_composition_option",
             f"{flat_prefix}gate_activation": "gate_activation",
             f"{flat_prefix}stack_halting_flag": "stack_halting_flag",
             f"{flat_prefix}halting_option": "halting_option",
@@ -479,6 +480,7 @@ class ExpertFlatOptions:
                 f"{recurrent_flat}normalization": "recurrent_normalization",
                 f"{recurrent_flat}stack_gate_flag": "recurrent_stack_gate_flag",
                 f"{recurrent_flat}gate_option": "recurrent_gate_option",
+                f"{recurrent_flat}gate_composition_option": "recurrent_gate_composition_option",
                 f"{recurrent_flat}gate_activation": "recurrent_gate_activation",
                 f"{recurrent_flat}stack_halting_flag": "recurrent_stack_halting_flag",
                 f"{recurrent_flat}halting_option": "recurrent_halting_option",

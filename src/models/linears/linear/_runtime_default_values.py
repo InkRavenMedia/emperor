@@ -9,6 +9,7 @@ import models.linears.linear.config as config
 from emperor.halting import HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -131,6 +132,15 @@ class RuntimeOverrideReader:
             lambda value: _is_implementation(value, base_type),
         )
         return self._required(key, implementation_type)
+
+    def gate_composition(self, key: str) -> type[GateCompositionConfig] | None:
+        return self._optional(
+            key,
+            _ValueType(
+                "type[GateCompositionConfig]",
+                lambda value: _is_implementation(value, GateCompositionConfig),
+            ),
+        )
 
     def optional_residual(self, key: str) -> type[ResidualConfig] | None:
         return self._optional(key, _RESIDUAL)
@@ -434,6 +444,11 @@ def read_gate_options(
     return GateOptions(
         enabled=enabled,
         option=option,
+        composition_option=reader.gate_composition("gate_composition_option"),
+        output_postprocessing_flag=cast(
+            bool | None,
+            reader.supplied.get("gate_stack_apply_output_postprocessing_flag"),
+        ),
         activation=reader.optional_enum("gate_activation", ActivationOptions),
         stack=stack,
     )
@@ -496,6 +511,15 @@ def read_recurrence_options(
         gate=GateOptions(
             enabled=gate_enabled,
             option=gate_option,
+            output_postprocessing_flag=cast(
+                bool | None,
+                reader.supplied.get(
+                    "recurrent_gate_stack_apply_output_postprocessing_flag"
+                ),
+            ),
+            composition_option=reader.gate_composition(
+                "recurrent_gate_composition_option"
+            ),
             activation=reader.optional_enum(
                 "recurrent_gate_activation", ActivationOptions
             ),

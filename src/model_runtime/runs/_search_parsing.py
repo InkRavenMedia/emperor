@@ -366,6 +366,10 @@ def _parse_axes(
         existing_position = positions.get(definition.semantic_key)
         if existing_position is not None and implicit_full_search:
             continue
+        if existing_position is not None and context.runtime_defaults.is_gate_setting(
+            definition.key
+        ):
+            raise InvalidRunRequest(f"Duplicate gate search axis '{definition.key}'.")
         parsed_selection = _parse_axis_selection(context, selection, definition)
         if existing_position is None:
             positions[parsed_selection.semantic_key] = len(parsed)

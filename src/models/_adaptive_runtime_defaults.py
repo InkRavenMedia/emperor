@@ -23,7 +23,7 @@ from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -330,11 +330,16 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             gate_option=self._optional_enum_field(
                 "gate_option", self.config.GATE_OPTION, LayerGateOptions
             ),
+            gate_composition_option=self._optional_implementation_field(
+                "gate_composition_option",
+                self.config.GATE_COMPOSITION_OPTION,
+                GateCompositionConfig,
+            ),
             gate_activation=self._optional_enum_field(
                 "gate_activation", self.config.GATE_ACTIVATION, ActivationOptions
             ),
             shared_gate_config=self._optional_instance_field(
-                "shared_gate_config", None, GateConfig
+                "shared_gate_config", None, GateCompositionConfig
             ),
             stack_halting_flag=self._boolean_field(
                 "stack_halting_flag", self.config.STACK_HALTING_FLAG
@@ -416,6 +421,11 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
                 "recurrent_gate_option",
                 self.config.RECURRENT_GATE_OPTION,
                 LayerGateOptions,
+            ),
+            recurrent_gate_composition_option=self._optional_implementation_field(
+                "recurrent_gate_composition_option",
+                self.config.RECURRENT_GATE_COMPOSITION_OPTION,
+                GateCompositionConfig,
             ),
             recurrent_gate_activation=self._optional_enum_field(
                 "recurrent_gate_activation",
@@ -822,6 +832,7 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
         return self.control_values_type(
             stack_gate_flag=reader.read(fields.stack_gate_flag),
             gate_option=reader.read(fields.gate_option),
+            gate_composition_option=reader.read(fields.gate_composition_option),
             gate_activation=reader.read(fields.gate_activation),
             shared_gate_config=reader.read(fields.shared_gate_config),
             stack_halting_flag=reader.read(fields.stack_halting_flag),
@@ -860,6 +871,9 @@ class AdaptiveRuntimeDefaults(RuntimeFieldFactory, Generic[_Values]):
             recurrent_normalization=reader.read(fields.recurrent_normalization),
             recurrent_stack_gate_flag=reader.read(fields.recurrent_stack_gate_flag),
             recurrent_gate_option=reader.read(fields.recurrent_gate_option),
+            recurrent_gate_composition_option=reader.read(
+                fields.recurrent_gate_composition_option
+            ),
             recurrent_gate_activation=reader.read(fields.recurrent_gate_activation),
             recurrent_stack_halting_flag=reader.read(
                 fields.recurrent_stack_halting_flag

@@ -5,6 +5,7 @@ from types import ModuleType
 from typing import Any, Final
 
 import models.bert.linear.config as config
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from model_runtime.packages.soft_moe import resolve_soft_moe_runtime_defaults
 from models._recurrent_compression import (
@@ -62,6 +63,7 @@ def _runtime_with_fields(
     return replace(runtime, **builder_options)
 
 
+@bind_gate_composition(config)
 @bind_sequence_options(config)
 def runtime_from_flat(
     flat_kwargs: dict[str, Any] | None = None,

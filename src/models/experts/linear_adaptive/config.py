@@ -84,6 +84,7 @@ from emperor.memory import (
     WeightedDynamicMemoryConfig,  # noqa: F401
 )
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.metric_direction import MetricDirection
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
@@ -2671,3 +2672,5 @@ MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
 declare_reconstruction_head_defaults(globals(), _masked_image)
 
 declare_cluster_defaults(globals(), tensor=True)
+
+declare_gate_composition(globals())

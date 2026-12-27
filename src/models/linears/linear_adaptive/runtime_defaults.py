@@ -5,6 +5,8 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from emperor.layers import LastLayerBiasOptions
+from model_runtime.packages.gate_composition import bind_gate_composition
+from models._controller_stack import gate_output_postprocessing
 from models._recurrent_variants import variant_updates
 from models._runtime_binding import bind_runtime_options
 from models.linears.linear_adaptive import SETTINGS_VALIDATION
@@ -187,6 +189,8 @@ def _resolve_control_defaults(
         gate=GateOptions(
             enabled=control.stack_gate_flag,
             option=control.gate_option,
+            composition_option=control.gate_composition_option,
+            output_postprocessing_flag=gate_output_postprocessing(values.gate_stack),
             activation=control.gate_activation,
             stack=stacks.gate,
             shared_config=control.shared_gate_config,
@@ -224,6 +228,10 @@ def _resolve_control_defaults(
             gate=GateOptions(
                 enabled=control.recurrent_stack_gate_flag,
                 option=control.recurrent_gate_option,
+                composition_option=control.recurrent_gate_composition_option,
+                output_postprocessing_flag=gate_output_postprocessing(
+                    values.recurrent_gate_stack
+                ),
                 activation=control.recurrent_gate_activation,
                 stack=stacks.recurrent_gate,
             ),
@@ -440,6 +448,7 @@ def _runtime(values: RuntimeDefaultValues) -> RuntimeOptions:
     )
 
 
+@bind_gate_composition(config)
 @bind_runtime_options(config, variant_updates)
 def runtime_from_flat(
     overrides: Mapping[str, object] | None = None,

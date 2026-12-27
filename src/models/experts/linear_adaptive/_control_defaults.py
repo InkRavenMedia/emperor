@@ -4,7 +4,7 @@ import models.experts.linear_adaptive.config as config
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -67,6 +67,9 @@ class ControlDefaultValues:
     residual_stack_bias_flag: bool | None = config.RESIDUAL_STACK_BIAS_FLAG
     expert_stack_gate_flag: bool = config.EXPERT_STACK_GATE_FLAG
     expert_gate_option: LayerGateOptions | None = config.EXPERT_GATE_OPTION
+    expert_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     expert_gate_activation: ActivationOptions | None = config.EXPERT_GATE_ACTIVATION
     expert_gate_stack_independent_flag: bool = config.EXPERT_GATE_STACK_INDEPENDENT_FLAG
     expert_gate_stack_hidden_dim: int | None = config.EXPERT_GATE_STACK_HIDDEN_DIM
@@ -204,6 +207,9 @@ class ControlDefaultValues:
     expert_recurrent_gate_option: LayerGateOptions | None = (
         config.EXPERT_RECURRENT_GATE_OPTION
     )
+    expert_recurrent_gate_composition_option: type[GateCompositionConfig] | None = (
+        field(default=None, kw_only=True)
+    )
     expert_recurrent_gate_activation: ActivationOptions | None = (
         config.EXPERT_RECURRENT_GATE_ACTIVATION
     )
@@ -331,6 +337,9 @@ class ControlDefaultValues:
     router_bias_flag: bool = config.ROUTER_BIAS_FLAG
     router_stack_gate_flag: bool = config.ROUTER_STACK_GATE_FLAG
     router_gate_option: LayerGateOptions | None = config.ROUTER_GATE_OPTION
+    router_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     router_gate_activation: ActivationOptions | None = config.ROUTER_GATE_ACTIVATION
     router_gate_stack_independent_flag: bool = config.ROUTER_GATE_STACK_INDEPENDENT_FLAG
     router_gate_stack_hidden_dim: int | None = config.ROUTER_GATE_STACK_HIDDEN_DIM
@@ -468,6 +477,9 @@ class ControlDefaultValues:
     router_recurrent_gate_option: LayerGateOptions | None = (
         config.ROUTER_RECURRENT_GATE_OPTION
     )
+    router_recurrent_gate_composition_option: type[GateCompositionConfig] | None = (
+        field(default=None, kw_only=True)
+    )
     router_recurrent_gate_activation: ActivationOptions | None = (
         config.ROUTER_RECURRENT_GATE_ACTIVATION
     )
@@ -567,6 +579,9 @@ class ControlDefaultValues:
     )
     stack_gate_flag: bool = config.STACK_GATE_FLAG
     gate_option: LayerGateOptions | None = config.GATE_OPTION
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None = config.GATE_ACTIVATION
     gate_stack_independent_flag: bool = config.GATE_STACK_INDEPENDENT_FLAG
     gate_stack_hidden_dim: int | None = config.GATE_STACK_HIDDEN_DIM
@@ -694,6 +709,9 @@ class ControlDefaultValues:
     )
     recurrent_stack_gate_flag: bool = config.RECURRENT_STACK_GATE_FLAG
     recurrent_gate_option: LayerGateOptions | None = config.RECURRENT_GATE_OPTION
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None = (
         config.RECURRENT_GATE_ACTIVATION
     )
@@ -781,7 +799,7 @@ class ControlDefaultValues:
     recurrent_halting_stack_bias_flag: bool | None = (
         config.RECURRENT_HALTING_STACK_BIAS_FLAG
     )
-    shared_gate_config: GateConfig | None = None
+    shared_gate_config: GateCompositionConfig | None = None
     router_options: ExpertsRouterOptions | None = None
     router_stack_options: ExpertsSubmoduleStackOptions | None = None
     router_layer_controller_options: ExpertsLayerControllerOptions | None = None

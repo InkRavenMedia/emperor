@@ -187,7 +187,7 @@ class GptCoreConfigFactory:
             halting_config=None,
             layer_model_config=layer_model_config,
             sequence_expansion_config=sequence_expansion_config,
-        )
+        ).use_gate_defaults()
         last_layer_bias_option = self._stack_last_layer_bias_option()
         apply_output_postprocessing_flag = (
             self._stack_apply_output_postprocessing_flag()

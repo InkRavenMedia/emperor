@@ -6,6 +6,7 @@ from typing import Final
 
 from emperor.halting import HaltingConfig
 from emperor.layers import LastLayerBiasOptions
+from model_runtime.packages.gate_composition import bind_gate_composition
 from models._recurrent_variants import variant_updates
 from models._runtime_binding import bind_runtime_options
 from models.linears.linear._residual import ResidualStackOptions
@@ -35,6 +36,7 @@ from models.linears.linear.runtime_options import (
 from . import config
 
 
+@bind_gate_composition(config)
 @bind_runtime_options(config, variant_updates)
 def build_settings_from_flat(
     overrides: Mapping[str, object] | None = None,

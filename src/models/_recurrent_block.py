@@ -6,7 +6,7 @@ from typing import Generic, Protocol, TypeVar
 from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig
 from emperor.layers import (
-    GateConfig,
+    GateCompositionConfig,
     LayerNormPositionOptions,
     NormalizationOptions,
     RecurrentLayerConfig,
@@ -78,7 +78,7 @@ _ControllerT = TypeVar("_ControllerT", bound=_ControllerOptions)
 
 
 class _RecurrentGateFactory(Protocol):
-    def build_recurrent_gate_config(self) -> GateConfig | None: ...
+    def build_recurrent_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class _RecurrentHaltingFactory(Protocol):
@@ -126,7 +126,7 @@ def build_recurrent_block(
     smooth_iteration_growth_flag: bool | None = None,
     input_dim: int | None = None,
     output_dim: int | None = None,
-    gate_config: GateConfig | None = None,
+    gate_config: GateCompositionConfig | None = None,
     halting_config: HaltingConfig | None = None,
     residual_config: ResidualConfig | None = None,
     memory_config: DynamicMemoryConfig | None = None,

@@ -60,6 +60,7 @@ from emperor.memory import (
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages.annotations import inherit_alias_annotations
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
     positive_runtime_fields,
@@ -1065,3 +1066,5 @@ _recurrent_variants.RecurrentHaltingModelOptions.declare(globals())
 _recurrent_roles.declare_role_options(globals(), translation=True)
 
 declare_cluster_defaults(globals())
+
+declare_gate_composition(globals())

@@ -25,6 +25,29 @@ if TYPE_CHECKING:
     from model_runtime.runs.artifacts import RunArtifacts
 
 
+_ROUTING_FIELDS = (
+    "decoder_token_kl_threshold",
+    "cluster_nucleus_acceleration_threshold",
+    "cluster_halting_",
+    "cluster_residual_query_",
+    "recurrent_halting_",
+    "residual_query_",
+    "cluster_stopping_",
+    "cluster_entry_top_k",
+    "cluster_entry_router_model_config",
+    "cluster_terminal_router_model_config",
+    "cluster_terminal_centroid_",
+    "cluster_terminal_router_option",
+    "cluster_terminal_transport_",
+    "cluster_terminal_selection_",
+    "cluster_terminal_price_",
+    "cluster_terminal_balancing_",
+    "cluster_terminal_derivative_gain",
+    "cluster_terminal_histogram_bins",
+    "cluster_terminal_square_root",
+)
+
+
 def _runtime_default_values(
     value: object,
 ) -> Mapping[str, object] | None:
@@ -341,10 +364,7 @@ class ModelPackage:
                 **(kwargs.get("config_overrides") or {}),
             }
         return self._adapter.build_configuration(
-            self.presets,
-            selected_preset,
-            selected_dataset,
-            **kwargs,
+            self.presets, selected_preset, selected_dataset, **kwargs
         )
 
     def build_model(self, configuration: ModelConfig) -> Any:
@@ -373,37 +393,15 @@ class ModelPackage:
         validate = self.presets.dataset_validator
         defaults = self.runtime_defaults_spec
         local = any(map(defaults.is_feedback_key, overrides))
-        routing = any(
-            key.lower().startswith(
-                (
-                    "decoder_token_kl_threshold",
-                    "cluster_nucleus_acceleration_threshold",
-                    "cluster_halting_",
-                    "cluster_residual_query_",
-                    "recurrent_halting_",
-                    "residual_query_",
-                    "cluster_stopping_",
-                    "cluster_entry_top_k",
-                    "cluster_entry_router_model_config",
-                    "cluster_terminal_router_model_config",
-                    "cluster_terminal_centroid_",
-                    "cluster_terminal_router_option",
-                    "cluster_terminal_transport_",
-                    "cluster_terminal_selection_",
-                    "cluster_terminal_price_",
-                    "cluster_terminal_balancing_",
-                    "cluster_terminal_derivative_gain",
-                    "cluster_terminal_histogram_bins",
-                    "cluster_terminal_square_root",
-                )
-            )
+        needs_build = any(
+            key.lower().startswith(_ROUTING_FIELDS)
+            or key.lower().endswith(("halting_option", "gate_composition_option"))
             for key in overrides
         )
-        weighted = any(key.lower().endswith("halting_option") for key in overrides)
-        if validate is None and not local and not routing and not weighted:
+        if validate is None and not local and not needs_build:
             return
         parsed = defaults.parse_overrides(overrides)
-        if routing or weighted:
+        if needs_build:
             self.build_configuration(
                 self.resolve_preset(preset_name),
                 dataset,

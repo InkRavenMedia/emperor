@@ -29,6 +29,7 @@ class _AttentionPath(PathSettings[_OptionalDimensions, StackSettings], Protocol)
 
 
 class _Experts(Protocol):
+    use_kv_expert_models_flag: Final[bool | None]
     expert_option: Final[type[MixtureOfExpertsConfig]]
     slots_per_expert: Final[int]
     num_experts: Final[int]
@@ -205,6 +206,22 @@ def validate_runtime(runtime: ExpertSettings) -> None:
         if runtime.model_dim % options.num_heads:
             raise ValueError(f"{name}_num_heads must divide model_dim.")
         _validate_path(name, options)
+        if (
+            name != "decoder_cross_attn"
+            and runtime.attention_expert_options.use_kv_expert_models_flag is not False
+        ):
+            layer = options.layer_controller_options
+            recurrent = options.recurrent_controller_options
+            if (
+                layer.stack_gate_flag and layer.gate_composition_option is not None
+            ) or (
+                recurrent.recurrent_flag
+                and recurrent.recurrent_stack_gate_flag
+                and recurrent.recurrent_gate_composition_option is not None
+            ):
+                raise ValueError(
+                    f"{name} gate composition requires expert_attention_use_kv_expert_models_flag=False."
+                )
 
     for name, options in (
         ("encoder_ff", runtime.encoder_feed_forward_options),

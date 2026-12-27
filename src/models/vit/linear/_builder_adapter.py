@@ -394,6 +394,7 @@ def _layer_controller_options_from_kwargs(
         for field in (
             "stack_gate_flag",
             "gate_option",
+            "gate_composition_option",
             "gate_activation",
             "stack_halting_flag",
             "halting_option",
@@ -467,6 +468,7 @@ def _recurrent_controller_options_from_kwargs(
             f"{prefix}normalization": "recurrent_normalization",
             f"{prefix}stack_gate_flag": "recurrent_stack_gate_flag",
             f"{prefix}gate_option": "recurrent_gate_option",
+            f"{prefix}gate_composition_option": "recurrent_gate_composition_option",
             f"{prefix}gate_activation": "recurrent_gate_activation",
             f"{prefix}stack_halting_flag": "recurrent_stack_halting_flag",
             f"{prefix}halting_option": "recurrent_halting_option",
@@ -870,6 +872,7 @@ def _layer_controller_relevant_keys(
         base = {
             f"{flat_prefix}_stack_gate_flag",
             f"{flat_prefix}_gate_option",
+            f"{flat_prefix}_gate_composition_option",
             f"{flat_prefix}_gate_activation",
             f"{flat_prefix}_stack_halting_flag",
             f"{flat_prefix}_halting_option",
@@ -881,6 +884,7 @@ def _layer_controller_relevant_keys(
         base = {
             "stack_gate_flag",
             "gate_option",
+            "gate_composition_option",
             "gate_activation",
             "stack_halting_flag",
             "halting_option",
@@ -931,6 +935,7 @@ def _recurrent_controller_relevant_keys(
             f"{flat_prefix}_normalization",
             f"{flat_prefix}_stack_gate_flag",
             f"{flat_prefix}_gate_option",
+            f"{flat_prefix}_gate_composition_option",
             f"{flat_prefix}_gate_activation",
             f"{flat_prefix}_stack_halting_flag",
             f"{flat_prefix}_halting_option",

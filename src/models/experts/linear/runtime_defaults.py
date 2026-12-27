@@ -3,6 +3,7 @@ from types import ModuleType
 from typing import Any, Final
 
 import models.experts.linear.config as config
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models._expert_flat_options import ExpertFlatOptions
 from models._recurrent_variants import variant_updates
@@ -40,6 +41,7 @@ def builder_kwargs_from_flat(
     return _ExpertOptions().builder_kwargs_from_flat(flat_kwargs, config_module)
 
 
+@bind_gate_composition(config)
 @bind_runtime_options(config, variant_updates)
 def runtime_from_flat(
     flat_kwargs: dict[str, Any] | None = None,

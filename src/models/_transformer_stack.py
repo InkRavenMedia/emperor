@@ -11,7 +11,7 @@ from emperor.config import ConfigBase
 from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.halting import HaltingConfig
 from emperor.layers import (
-    GateConfig,
+    GateCompositionConfig,
     LayerConfig,
     LayerNormPositionOptions,
     LayerStackConfig,
@@ -39,7 +39,7 @@ def encoder_output_position(
 
 
 class _Gating(Protocol):
-    def build_gate_config(self) -> GateConfig | None: ...
+    def build_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class _Halting(Protocol):
@@ -51,7 +51,7 @@ class _Memory(Protocol):
 
 
 class _LayerOptions(Protocol):
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
     stack_gate_flag: Final[bool]
     stack_halting_flag: Final[bool]
 
@@ -134,6 +134,7 @@ def apply_selected_controls(
 ) -> None:
     if gate is not None:
         cast(LayerConfig, stack.layer_config).gate_config = gate.build_gate_config()
+        cast(LayerConfig, stack.layer_config).use_gate_defaults()
     if halting is not None:
         cast(
             LayerConfig, stack.layer_config
@@ -155,6 +156,7 @@ def apply_enabled_controls(
     if gate_factory is not None and options is not None and options.stack_gate_flag:
         gate = gate_factory.build_gate_config()
         cast(LayerConfig, stack.layer_config).gate_config = gate
+        cast(LayerConfig, stack.layer_config).use_gate_defaults()
     if (
         halting_factory is not None
         and options is not None

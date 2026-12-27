@@ -102,6 +102,7 @@ from emperor.memory import (
 )
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.metric_direction import MetricDirection
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
@@ -2917,3 +2918,7 @@ _recurrent_compression.declare_sequence_options(globals())
 
 _residual_query_defaults.declare_query_controls(globals())
 _role_models.declare_role_models(globals())
+
+declare_gate_composition(
+    globals(), inherit_activation=("attn_", "ff_"), main_gates_feed_forward=True
+)

@@ -14,7 +14,7 @@ from emperor.halting import (
 )
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -48,12 +48,18 @@ class TransformerStackOptions(
         default=NormalizationOptions.RMS_NORM, kw_only=True
     )
     stack_gate_flag: bool = False
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     stack_halting_flag: bool = False
     halting_option: type[HaltingConfig] = StickBreakingConfig
     halting_threshold: float | None = None
     memory_flag: bool = False
     recurrent_flag: bool = False
     recurrent_stack_gate_flag: bool = False
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_stack_halting_flag: bool = False
     recurrent_halting_option: type[HaltingConfig] = StickBreakingConfig
     recurrent_halting_threshold: float | None = None
@@ -161,6 +167,9 @@ def resolve_controller_stack_options(
 class LayerControllerOptions:
     stack_gate_flag: bool = False
     gate_option: LayerGateOptions | None = LayerGateOptions.MULTIPLIER
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None = ActivationOptions.SIGMOID
     gate_stack_options: ControllerStackOptions = ControllerStackOptions()
     stack_halting_flag: bool = False
@@ -171,7 +180,7 @@ class LayerControllerOptions:
         HaltingHiddenStateModeOptions.RAW
     )
     halting_stack_options: ControllerStackOptions = ControllerStackOptions()
-    shared_gate_config: GateConfig | None = None
+    shared_gate_config: GateCompositionConfig | None = None
 
     def __post_init__(self) -> None:
         validation = _attention_settings.integer_compatible_validation(__package__)
@@ -217,6 +226,9 @@ class RecurrentControllerOptions(RecurrentRoleOptions):
     )
     recurrent_stack_gate_flag: bool = False
     recurrent_gate_option: LayerGateOptions | None = LayerGateOptions.MULTIPLIER
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None = ActivationOptions.SIGMOID
     recurrent_gate_stack_options: ControllerStackOptions = ControllerStackOptions()
     recurrent_stack_halting_flag: bool = False
@@ -270,6 +282,9 @@ class TransformerFeedForwardOptions:
 
 @dataclass(frozen=True)
 class RuntimeOptions(RecurrentCompressionOptions, RecurrentHaltingModelOptions):
+    _gate_assignments: tuple[tuple[str, object], ...] = field(
+        default=(), kw_only=True, repr=False, compare=False
+    )
     residual_coefficient_activation: ActivationOptions = field(
         default=ActivationOptions.SIGMOID, kw_only=True
     )

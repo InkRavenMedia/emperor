@@ -100,6 +100,7 @@ from model_runtime.packages.annotations import (
     without_inspection_section,
 )
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
     positive_runtime_fields,
@@ -1344,3 +1345,5 @@ _component_defaults.declare_component_defaults(globals())
 _recurrent_compression.declare_sequence_options(globals(), translation=True)
 
 declare_cluster_defaults(globals(), adaptive_router=True)
+
+declare_gate_composition(globals())

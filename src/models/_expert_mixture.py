@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import replace
-from types import EllipsisType
+from types import EllipsisType, ModuleType
 from typing import Final, Protocol, TypedDict, TypeVar
 
 from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
@@ -19,7 +20,7 @@ from emperor.experts import (
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
@@ -39,6 +40,37 @@ from models._stack_controllers import (
     HaltingConstructor,
     RecurrentConstructor,
 )
+
+
+def validate_expert_gate_targets(
+    values: Mapping[str, object] | None, config: ModuleType
+) -> None:
+    if not values:
+        return
+
+    def setting(key: str) -> object:
+        return values.get(key, getattr(config, key.upper(), None))
+
+    for prefix in ("", "recurrent_"):
+        projection = f"attn_{prefix}gate_composition_option"
+        if values.get(projection) is not None and setting(
+            "expert_attention_use_kv_expert_models_flag"
+        ):
+            raise ValueError(
+                f"{projection} requires expert_attention_use_kv_expert_models_flag=False."
+            )
+        router = f"router_{prefix}gate_composition_option"
+        if (
+            values.get(router) is not None
+            and setting("attention_option") is not SparseTopKAttentionConfig
+            and (
+                setting("expert_option") is SoftMixtureOfExpertsConfig
+                or setting("soft_moe_config") is not None
+            )
+        ):
+            raise ValueError(
+                f"{router} requires a sampler. Soft MoE uses its own router."
+            )
 
 
 class _ExpertCounts(Protocol):
@@ -261,7 +293,7 @@ class _RecurrentSettings(Protocol):
 class _SharedGate(Protocol):
     stack_gate_flag: Final[bool]
     stack_halting_flag: Final[bool]
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
 
 
 class ExpertRouterOptions(Protocol):
@@ -286,8 +318,8 @@ class ExpertSettings(Protocol):
 
 
 class GateBuilder(Protocol):
-    def build_gate_config(self) -> GateConfig | None: ...
-    def build_recurrent_gate_config(self) -> GateConfig | None: ...
+    def build_gate_config(self) -> GateCompositionConfig | None: ...
+    def build_recurrent_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class HaltingBuilder(Protocol):
@@ -421,7 +453,9 @@ class ExpertStackFactory(ABC):
         )
 
     def __build_mixture_layer(
-        self, gate_config: GateConfig | None, halting_config: HaltingConfig | None
+        self,
+        gate_config: GateCompositionConfig | None,
+        halting_config: HaltingConfig | None,
     ) -> MixtureOfExpertsLayerConfig:
         options = self._expert_settings.stack_options
         residual_config = build_controller_residual(options)
@@ -435,7 +469,7 @@ class ExpertStackFactory(ABC):
             gate_config=gate_config,
             halting_config=halting_config,
             layer_model_config=mixture_config,
-        )
+        ).use_gate_defaults()
 
     def __build_mixture(self) -> MixtureOfExpertsConfig:
         options = self._expert_settings.mixture_options

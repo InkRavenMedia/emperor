@@ -5,6 +5,7 @@ from emperor.config import ConfigBase
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     GateConfig,
     LastLayerBiasOptions,
     LayerConfig,
@@ -76,6 +77,7 @@ class DynamicMemorySettings(Protocol[_SourceCo]):
 class LayerControllerSettings(Protocol[_SourceCo]):
     stack_gate_flag: Final[bool]
     gate_option: Final[LayerGateOptions | None]
+    gate_composition_option: Final[type[GateCompositionConfig] | None]
     gate_activation: Final[ActivationOptions | None]
     gate_stack_options: Final[_SourceCo]
     stack_halting_flag: Final[bool]
@@ -84,7 +86,7 @@ class LayerControllerSettings(Protocol[_SourceCo]):
     halting_dropout: Final[float]
     halting_hidden_state_mode: Final[HaltingHiddenStateModeOptions]
     halting_stack_options: Final[_SourceCo]
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
 
 
 class RecurrentControllerSettings(Protocol[_SourceCo]):
@@ -94,6 +96,7 @@ class RecurrentControllerSettings(Protocol[_SourceCo]):
     recurrent_normalization: Final[NormalizationOptions]
     recurrent_stack_gate_flag: Final[bool]
     recurrent_gate_option: Final[LayerGateOptions | None]
+    recurrent_gate_composition_option: Final[type[GateCompositionConfig] | None]
     recurrent_gate_activation: Final[ActivationOptions | None]
     recurrent_gate_stack_options: Final[_SourceCo]
     recurrent_stack_halting_flag: Final[bool]
@@ -188,13 +191,17 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
             gate_model_config = self.__controller_stack(
                 options.gate_stack_options, stack_defaults, residual_stack_options
             )
-            gate_config = GateConfig(
+            gate_config = (options.gate_composition_option or GateConfig).from_defaults(
                 option=options.gate_option,
                 activation=options.gate_activation,
+                apply_output_postprocessing_flag=_controller_stack.gate_output_postprocessing(
+                    options.gate_stack_options
+                ),
                 model_config=gate_model_config,
             )
         layer = cast(LayerConfig, control_stack.layer_config)
         layer.gate_config = gate_config
+        layer.use_gate_defaults()
         layer.halting_config = None
 
         halting_config = None
@@ -216,7 +223,7 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
         options: RecurrentControllerSettings[_Source],
         stack_defaults: _Defaults,
         residual_stack_options: _ResidualOptions,
-    ) -> tuple[GateConfig | None, HaltingConfig | None]:
+    ) -> tuple[GateCompositionConfig | None, HaltingConfig | None]:
         gate_config = None
         if options.recurrent_stack_gate_flag:
             gate_model_config = self.__controller_stack(
@@ -224,9 +231,14 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
                 stack_defaults,
                 residual_stack_options,
             )
-            gate_config = GateConfig(
+            gate_config = (
+                options.recurrent_gate_composition_option or GateConfig
+            ).from_defaults(
                 option=options.recurrent_gate_option,
                 activation=options.recurrent_gate_activation,
+                apply_output_postprocessing_flag=_controller_stack.gate_output_postprocessing(
+                    options.recurrent_gate_stack_options
+                ),
                 model_config=gate_model_config,
             )
         halting_config = None
@@ -295,7 +307,8 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
         model_dim: int,
         residual_stack_options: _ResidualOptions,
         wrap_recurrent: Callable[
-            [GateConfig | None, HaltingConfig | None], RecurrentCompositionConfig
+            [GateCompositionConfig | None, HaltingConfig | None],
+            RecurrentCompositionConfig,
         ],
     ) -> _Model | RecurrentCompositionConfig: ...
 
@@ -308,7 +321,8 @@ class TransformerSubmoduleFactory(Generic[_Source, _Defaults, _ResidualOptions])
         model_dim: int,
         residual_stack_options: _ResidualOptions,
         wrap_recurrent: Callable[
-            [GateConfig | None, HaltingConfig | None], RecurrentCompositionConfig
+            [GateCompositionConfig | None, HaltingConfig | None],
+            RecurrentCompositionConfig,
         ]
         | None = None,
     ) -> _Model | RecurrentCompositionConfig:

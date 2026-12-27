@@ -65,6 +65,7 @@ from emperor.memory import (
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages.annotations import inherit_alias_annotations
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.runtime_values import (
     RuntimeValueConstraints,
     positive_runtime_fields,
@@ -1050,3 +1051,5 @@ _component_defaults.declare_component_defaults(globals())
 _recurrent_compression.declare_sequence_options(globals(), translation=True)
 
 declare_cluster_defaults(globals())
+
+declare_gate_composition(globals())

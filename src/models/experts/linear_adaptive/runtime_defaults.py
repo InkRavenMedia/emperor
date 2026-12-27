@@ -5,8 +5,10 @@ from typing import Final
 
 import models.experts.linear_adaptive.config as config
 from model_runtime.packages._runtime_default_fields import apply_runtime_default_fields
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import runtime_default_mapping
 from models import _learned_grouping
+from models._expert_mixture import validate_expert_gate_targets
 from models._recurrent_variants import variant_updates
 from models._runtime_binding import bind_runtime_options
 from models.experts.linear_adaptive._config_implementation import (
@@ -68,6 +70,7 @@ def _runtime_options_from_defaults(
     )
 
 
+@bind_gate_composition(config)
 @bind_runtime_options(config, variant_updates)
 def runtime_from_flat(
     flat_kwargs: Mapping[str, object] | None = None,
@@ -75,6 +78,7 @@ def runtime_from_flat(
 ) -> RuntimeOptions:
     package = "models.experts.linear_adaptive"
     generation_values = runtime_default_mapping(flat_kwargs, package=package)
+    validate_expert_gate_targets(generation_values, config_module)
     values = apply_runtime_default_fields(
         _DEFAULT_VALUES,
         generation_values,
