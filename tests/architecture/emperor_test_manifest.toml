@@ -1222,6 +1222,7 @@ modules = [
   "src/emperor/datasets/text/translation/_download.py",
   "src/emperor/datasets/text/translation/_manifest.py",
   "src/emperor/datasets/text/translation/_tokenizer.py",
+  "src/emperor/datasets/text/translation/_validation.py",
 ]
 
 [families.experiments]
