@@ -100,8 +100,39 @@ class ConfigurationVisit:
         return {}
 
 
+class GroupingTraversalValidator:
+    @staticmethod
+    def validate_sequence_input(
+        traversal: AdaptiveGroupingTraversal, *, sequence_length: int, input_order: str
+    ) -> None:
+        for path, augmentation in traversal.configs(direct_only=True):
+            owner = cast("_GroupingOwner", augmentation.registry_owner())
+            owner.VALIDATOR.validate_grouping_sequence_input(
+                augmentation,
+                sequence_length=sequence_length,
+                input_order=input_order,
+                path=path,
+            )
+
+    @staticmethod
+    def validate_row_preservation(traversal: AdaptiveGroupingTraversal) -> None:
+        scopes = {visit.row_scope for visit in traversal.visits()}
+        if not scopes:
+            return
+        for visit in ConfigurationVisit.walk(traversal.config, traversal.root):
+            if visit.row_scope not in scopes or visit.restored_template:
+                continue
+            validate = getattr(
+                visit.validator, "validate_grouped_row_preservation", None
+            )
+            if callable(validate):
+                validate(visit.config, path=visit.path)
+
+
 @dataclass(frozen=True, slots=True)
 class AdaptiveGroupingTraversal:
+    VALIDATOR = GroupingTraversalValidator
+
     config: object
     root: str
 
@@ -151,14 +182,9 @@ class AdaptiveGroupingTraversal:
     def validate_sequence_input(
         self, *, sequence_length: int, input_order: str
     ) -> None:
-        for path, augmentation in self.configs(direct_only=True):
-            owner = cast("_GroupingOwner", augmentation.registry_owner())
-            owner.VALIDATOR.validate_grouping_sequence_input(
-                augmentation,
-                sequence_length=sequence_length,
-                input_order=input_order,
-                path=path,
-            )
+        self.VALIDATOR.validate_sequence_input(
+            self, sequence_length=sequence_length, input_order=input_order
+        )
 
     @contextmanager
     def bind_sequence_input(self, hidden: Tensor) -> Generator[None, None, None]:
@@ -172,14 +198,4 @@ class AdaptiveGroupingTraversal:
             yield
 
     def validate_row_preservation(self) -> None:
-        scopes = {visit.row_scope for visit in self.visits()}
-        if not scopes:
-            return
-        for visit in ConfigurationVisit.walk(self.config, self.root):
-            if visit.row_scope not in scopes or visit.restored_template:
-                continue
-            validate = getattr(
-                visit.validator, "validate_grouped_row_preservation", None
-            )
-            if callable(validate):
-                validate(visit.config, path=visit.path)
+        self.VALIDATOR.validate_row_preservation(self)
