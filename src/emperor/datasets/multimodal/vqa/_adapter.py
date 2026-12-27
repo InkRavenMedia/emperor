@@ -17,6 +17,7 @@ from emperor.datasets.image._transforms import (
     ImageNetNormalization,
     ImageTransform,
 )
+from emperor.datasets.multimodal.vqa._validation import QuestionAdapterValidator
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class QuestionDataset(Dataset[tuple[Tensor, Tensor, Tensor]]):
 
 
 class QuestionAdapter(DataModule, ABC):
+    VALIDATOR = QuestionAdapterValidator
+
     default_width: int = 224
     default_height: int = 224
     num_channels: int = 3
@@ -63,10 +66,9 @@ class QuestionAdapter(DataModule, ABC):
         num_answer_classes: int,
     ) -> None:
         super().__init__()
-        if batch_size <= 0 or question_length <= 0 or num_answer_classes < 0:
-            raise ValueError(
-                "Batch and question lengths must be positive and the answer cap non-negative."
-            )
+        self.VALIDATOR.validate_question_batch_dimensions(
+            batch_size, question_length, num_answer_classes
+        )
         self.batch_size = batch_size
         self.question_length = question_length
         self.resize = resize
