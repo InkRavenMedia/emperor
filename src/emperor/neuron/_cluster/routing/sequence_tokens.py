@@ -8,6 +8,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from emperor.neuron._cluster.routing.validation import SequenceRoutingValidator
+
 if TYPE_CHECKING:
     from emperor.neuron._neuron.core import Neuron
     from emperor.transformer import TransformerEncoderLayerState
@@ -15,50 +17,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SequenceTokens:
+    VALIDATOR = SequenceRoutingValidator
+
     hidden: Tensor
     padding: Tensor
     attention_mask: Tensor | None = None
     preserve_positions: bool = False
     key_bias: Tensor | None = None
-
-    @classmethod
-    def validate_masks(
-        cls, hidden: Tensor, padding_mask: Tensor | None, attention_mask: Tensor | None
-    ) -> None:
-        batch, length = hidden.shape[:2]
-        cls.__validate_mask_values("key_padding_mask", padding_mask)
-        cls.__validate_mask_values("attention_mask", attention_mask)
-        if padding_mask is not None and padding_mask.shape != (batch, length):
-            raise ValueError(f"key_padding_mask must have shape {(batch, length)}.")
-        if attention_mask is None:
-            return
-        if attention_mask.ndim not in (2, 3) or attention_mask.shape[-2:] != (
-            length,
-            length,
-        ):
-            raise ValueError(
-                "attention_mask must be square over the sequence, with rank 2 or 3."
-            )
-        if attention_mask.ndim == 3:
-            leading = attention_mask.size(0)
-            if leading != 1 and not (
-                (batch == 0 and leading == 0)
-                or (batch > 0 and leading > 0 and leading % batch == 0)
-            ):
-                raise ValueError(
-                    "attention_mask leading size must be 1 or batch × heads."
-                )
-
-    @staticmethod
-    def __validate_mask_values(name: str, mask: object) -> None:
-        if mask is None:
-            return
-        if not isinstance(mask, Tensor) or not (
-            mask.dtype == torch.bool or mask.is_floating_point()
-        ):
-            raise TypeError(f"{name} must be a Boolean or floating tensor.")
-        if mask.is_floating_point() and not (mask.isfinite() | mask.isneginf()).all():
-            raise ValueError(f"{name} may contain only finite values or -inf.")
 
     @classmethod
     def from_state(
@@ -172,8 +137,7 @@ class SequenceTokens:
     ) -> TransformerEncoderLayerState:
         if not self.preserve_positions or not result.sequence_expansions:
             return result
-        if self.attention_mask is not None:
-            raise ValueError("Sequence expansion cannot resize an attention_mask.")
+        self.VALIDATOR.validate_expansion_attention_mask(self.attention_mask)
         generated_counts = sum(
             (event.selected_counts for event in result.sequence_expansions),
             self.padding.new_zeros(self.padding.size(0), dtype=torch.long),

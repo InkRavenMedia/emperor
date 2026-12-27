@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from emperor.layers import LayerState
+from emperor.neuron._cluster.routing.validation import LocalRoutingValidator
 from emperor.neuron._learning import LocalLearningPass
 from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._options import NeuronFeedbackOptions, NeuronUpdateOptions
@@ -48,6 +49,8 @@ class LocalTraversal:
 
 
 class LocalSequence:
+    VALIDATOR = LocalRoutingValidator
+
     def __init__(self, visits: SequenceVisits, policy: LocalExit) -> None:
         self.visits = visits
         self.policy = policy
@@ -66,11 +69,7 @@ class LocalSequence:
             loss = LayerState.sum_losses(tokens.hidden.sum(), initial_loss)
             steps = [self.__empty_entry(tokens.hidden)] if return_trace else []
             return tokens.hidden, loss, steps
-        if (
-            self.visits.owner.sequence_routing_mode is not None
-            and tokens.padding.all(dim=1).any()
-        ):
-            raise ValueError("Local routing requires a valid token for each sample.")
+        self.VALIDATOR.validate_sample_padding(self.visits.owner, tokens.padding)
         learning = LocalLearningPass()
         loss = LayerState.sum_losses(tokens.hidden.new_zeros(()), initial_loss)
         try:

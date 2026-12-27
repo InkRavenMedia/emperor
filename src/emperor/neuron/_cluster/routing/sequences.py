@@ -9,6 +9,7 @@ from emperor.neuron._cluster.routing.sequence_beams import SequenceBeams
 from emperor.neuron._cluster.routing.sequence_learned import LearnedSequence
 from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 from emperor.neuron._cluster.routing.sequence_visits import SequenceVisits
+from emperor.neuron._cluster.routing.validation import SequenceRoutingValidator
 from emperor.neuron._options import NeuronSequenceRoutingOptions
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
 
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
 
 class SequenceRouting:
+    VALIDATOR = SequenceRoutingValidator
+
     def __init__(
         self,
         owner: NeuronCluster,
@@ -60,15 +63,12 @@ class SequenceRouting:
     ) -> tuple[SequenceState, list[NeuronClusterTraceStep]]:
         from emperor.transformer import TransformerDecoderLayerState
 
-        if state.hidden.ndim != 3 or state.hidden.shape[-1] != self.owner.input_dim:
-            raise ValueError(
-                "Sequence routing requires [batch, tokens, cluster input_dim]."
-            )
+        self.VALIDATOR.validate_hidden_dimensions(state.hidden, self.owner)
         if isinstance(state, TransformerDecoderLayerState):
-            self.__validate_decoder(state)
+            self.VALIDATOR.validate_decoder(self.owner, state)
             return self.__sequential(state, return_trace, context)
 
-        SequenceTokens.validate_masks(
+        self.VALIDATOR.validate_masks(
             state.hidden, state.key_padding_mask, state.attention_mask
         )
         if self.owner.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
@@ -114,24 +114,6 @@ class SequenceRouting:
             self.exit_coordinates = local.producers.coordinates
             self.exit_rounds = local.producers.rounds
         return result
-
-    def __validate_decoder(self, state: TransformerDecoderLayerState) -> None:
-        neuron = self.owner.neuron_config
-        assert neuron.axons_config is not None
-        if (
-            self.owner.sequence_routing_mode
-            is not NeuronSequenceRoutingOptions.SEQUENTIAL
-            or neuron.sequence_compression_config is not None
-            or neuron.sequence_residual_config is not None
-            or neuron.axons_config.memory_config is not None
-        ):
-            raise ValueError(
-                "Decoder cluster routing requires fixed sequential visits with "
-                "whole-sequence compression, residuals and axon memory disabled."
-            )
-        SequenceTokens.validate_masks(
-            state.hidden, state.target_key_padding_mask, state.target_attention_mask
-        )
 
     def __sequential(
         self,
