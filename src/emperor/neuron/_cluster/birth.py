@@ -8,6 +8,7 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.counters import GrowthCounters
+from emperor.neuron._validation.growth import NeuronBirthValidator
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 
 class NeuronBirth:
+    VALIDATOR = NeuronBirthValidator
+
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
 
@@ -72,11 +75,7 @@ class NeuronBirth:
     ) -> Neuron:
         grown_parameters = dict(grown_neuron.named_parameters(remove_duplicate=False))
         parent_parameters = dict(parent_neuron.named_parameters(remove_duplicate=False))
-        if grown_parameters.keys() != parent_parameters.keys():
-            raise RuntimeError(
-                "Mitosis initialization requires the grown and parent neurons "
-                "to expose the same parameter roles."
-            )
+        self.VALIDATOR.validate_parameter_roles(grown_parameters, parent_parameters)
 
         copied_sources_by_grown_parameter_id: dict[int, int] = {}
         with torch.no_grad():
@@ -87,11 +86,9 @@ class NeuronBirth:
                     grown_parameter_id
                 )
                 if existing_source_parameter_id is not None:
-                    if existing_source_parameter_id != id(parent_parameter):
-                        raise RuntimeError(
-                            "Mitosis initialization cannot copy distinct parent "
-                            "parameter roles into one tied grown parameter."
-                        )
+                    self.VALIDATOR.validate_tied_parent_parameter(
+                        existing_source_parameter_id, parent_parameter
+                    )
                     continue
                 grown_parameter.copy_(parent_parameter)
                 self.__perturb_copied_parameter(grown_parameter, parent_parameter)
