@@ -245,3 +245,32 @@ def test_expanding_stages_check_the_selected_path_at_configuration(
     with pytest.raises(ValueError, match="SequenceExpansion"):
         package_config(name, settings | {option: family})
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("name", [name for name in PACKAGES if "expert" in name])
+def test_legacy_capacity_is_preserved_and_local_to_each_token_mixer_input(name):
+    config = configuration(
+        name,
+        capacity_factor=0.5,
+        token_mixer_stack_hidden_dim=4,
+        channel_mixer_stack_hidden_dim=8,
+    )
+    model = model_package(name).build_model(config).eval()
+    (layer,) = (
+        m
+        for m in model.modules()
+        if type(m) is A.MixerAttentionConfig().registry_owner()
+    )
+    assert layer.cfg.per_sample_routing_flag is True
+    assert layer.processor.mixing_model.expert_config.capacity_factor == 0.5
+    x = torch.randn(2, 4, 8)
+    baseline = layer(x, x, x)[0]
+    changed = x.clone()
+    changed[0] *= -4.0
+    other = layer(changed, changed, changed)[0]
+    torch.testing.assert_close(other[1], baseline[1])
+    second = x[1:]
+    torch.testing.assert_close(baseline[1:], layer(second, second, second)[0])
+    output = model(torch.randn(2, 1, 8, 8))
+    logits = output[0] if isinstance(output, tuple) else output
+    assert logits.shape == (2, 3) and logits.isfinite().all()
