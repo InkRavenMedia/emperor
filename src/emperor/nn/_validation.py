@@ -109,3 +109,14 @@ class GradientNormValidator:
             raise FloatingPointError(
                 "Cannot clip gradients containing non-finite values."
             )
+
+
+class ModuleValidator:
+    @staticmethod
+    def validate_forward_network(model: object) -> None:
+        assert hasattr(model, "net"), "Neural network is defined"
+
+    @staticmethod
+    def validate_plot_training_mode(train: object) -> None:
+        if not isinstance(train, bool):
+            raise TypeError(f"train must be bool, got {type(train).__name__}")
