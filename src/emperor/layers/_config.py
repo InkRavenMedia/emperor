@@ -34,6 +34,10 @@ _TOKEN_PROCESSING_MODEL_FIELDS = (
     "self_attention_config",
     "cross_attention_config",
     "projection_model_config",
+    "query_model_config",
+    "key_model_config",
+    "value_model_config",
+    "output_model_config",
     "mixing_model_config",
     "model_config",
 )

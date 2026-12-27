@@ -2,10 +2,11 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 
-from emperor._validation import AdaptiveGroupingTraversal
+from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterAugmentationConfig,
@@ -26,18 +27,78 @@ if TYPE_CHECKING:
 class AttentionGroupingValidator:
     @staticmethod
     def grouping_child_boundaries(config: object) -> dict[str, str]:
-        return {"projection_model_config": "branch"}
+        cfg = cast("MultiHeadAttentionConfig", config)
+        return {name: "branch" for name in cfg.projection_roots()}
 
     @classmethod
     def grouping_configuration_roots(
         cls, model: "MultiHeadAttentionAbstract"
     ) -> tuple[tuple[str, object], ...]:
-        return (
-            (
-                f"{type(model.cfg).__name__}.projection_model_config",
-                model.cfg.projection_model_config,
-            ),
+        return tuple(
+            (f"{type(model.cfg).__name__}.{name}", child)
+            for name, child in model.cfg.projection_roots().items()
         )
+
+    @staticmethod
+    def resolve_coupled_projection(cfg: "MultiHeadAttentionConfig") -> str | None:
+        """Locate a descendant whose routing can mix token or sample rows."""
+        from emperor.attention._config import (
+            MixerAttentionConfig,
+            MultiHeadAttentionConfig,
+        )
+        from emperor.compression import CompressionAxisOptions, CompressionConfig
+        from emperor.experts import (
+            SoftMixtureOfExpertsConfig,
+            SparseTopKMixtureOfExpertsConfig,
+        )
+        from emperor.sampler import SamplerConfig
+
+        roots = cfg.projection_roots()
+        if cfg.source_memory_flag:
+            roots["source_memory_config"] = cfg.source_memory_config
+        for name, child in roots.items():
+            for visit in ConfigurationVisit.walk(child, f"{type(cfg).__name__}.{name}"):
+                config = visit.config
+                if isinstance(
+                    config,
+                    (
+                        MultiHeadAttentionConfig,
+                        MixerAttentionConfig,
+                        SoftMixtureOfExpertsConfig,
+                    ),
+                ) or (
+                    isinstance(config, CompressionConfig)
+                    and config.axis is not CompressionAxisOptions.FEATURE
+                ):
+                    raise ValueError(
+                        f"{visit.path} cannot mix sequences on flattened attention projection rows."
+                    )
+                if isinstance(config, SamplerConfig) and config.couples_rows:
+                    return visit.path
+                if (
+                    isinstance(config, SparseTopKMixtureOfExpertsConfig)
+                    and config.capacity_factor
+                ):
+                    return visit.path
+        return None
+
+    @staticmethod
+    def validate_projection_isolation(
+        model: "MultiHeadAttentionAbstract",
+        inputs: "MultiHeadAttentionInputs | None" = None,
+    ) -> None:
+        path = model.coupled_projection_path
+        if path is None:
+            return
+        if model.causal_attention_mask_flag or (
+            inputs is not None
+            and (
+                inputs.attention_mask is not None or inputs.key_padding_mask is not None
+            )
+        ):
+            raise ValueError(
+                f"Row-coupled routing at {path} is unsafe for masked or causal attention."
+            )
 
     @classmethod
     def validate_grouping_configuration(

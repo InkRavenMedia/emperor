@@ -13,15 +13,9 @@ if TYPE_CHECKING:
 class IndependentProjector(ProjectorBase):
     def __init__(self, cfg: "IndependentAttentionConfig") -> None:
         super().__init__(cfg)
-        self.query_model = self._create_model(
-            self.embedding_dim, self.query_key_projection_dim
-        )
-        self.key_model = self._create_model(
-            self.embedding_dim, self.query_key_projection_dim
-        )
-        self.value_model = self._create_model(
-            self.embedding_dim, self.value_projection_dim
-        )
+        self.query_model = self._create_role_model("query")
+        self.key_model = self._create_role_model("key")
+        self.value_model = self._create_role_model("value")
 
     def _compute_qkv_projections(
         self,

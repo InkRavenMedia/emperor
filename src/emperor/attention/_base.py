@@ -57,6 +57,10 @@ class MultiHeadAttentionAbstract(Module):
         self.batch_first_flag = self.cfg.batch_first_flag
 
         self.VALIDATOR.validate(self)
+        self.coupled_projection_path = self.VALIDATOR.resolve_coupled_projection(
+            self.cfg
+        )
+        self.VALIDATOR.validate_projection_isolation(self)
         self.head_dim = self.embedding_dim // self.num_heads
         self.grouped_projection_roots = self.VALIDATOR.resolve_grouped_projection_roots(
             self
