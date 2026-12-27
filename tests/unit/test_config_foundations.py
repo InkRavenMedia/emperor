@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import dataclass, field, fields
+from enum import nonmember
 
 import torch
 
@@ -47,6 +48,23 @@ class _ExampleOptions(BaseOptions):
 
 
 class ConfigFoundationTests(unittest.TestCase):
+    def test_option_validation_can_be_substituted_without_registering_a_member(
+        self,
+    ) -> None:
+        class RejectingValidator(BaseOptions.VALIDATOR):
+            @staticmethod
+            def validate_member_name(name, member_name, owner_name):
+                raise RuntimeError(f"rejected {name} on {owner_name}")
+
+        class Options(BaseOptions):
+            VALIDATOR = nonmember(RejectingValidator)
+            SMALL = 1
+
+        self.assertEqual(list(Options.__members__), ["SMALL"])
+        self.assertIsNone(Options.get_member(None))
+        with self.assertRaisesRegex(RuntimeError, "rejected small on Options"):
+            Options.get_member("small")
+
     def test_optional_field_has_none_default_and_help_metadata(self) -> None:
         generated_field = optional_field("Generated help.")
         config_fields = {
