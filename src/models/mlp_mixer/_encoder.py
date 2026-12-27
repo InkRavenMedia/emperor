@@ -154,6 +154,12 @@ def build_token_attention(
         batch_first_flag=True,
         mixing_model_config=token_mixing_config,
         source_memory_config=source_memory_config,
+        per_sample_routing_flag=(
+            True
+            if runtime.token_mixer_soft_moe_config is None
+            and getattr(runtime, "capacity_factor", 0)
+            else None
+        ),
     )
 
 

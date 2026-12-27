@@ -569,3 +569,84 @@ def test_larger_effective_batch_in_a_parent_expands_only_the_runtime_limit():
     torch.testing.assert_close(
         output, torch.cat([model(t, t, t)[0] for t in x.chunk(2)])
     )
+
+
+@pytest.mark.parametrize("kind", ["capacity", "sinkhorn"])
+@pytest.mark.parametrize("batch_first", [False, True])
+@pytest.mark.parametrize("recurrent", [False, True])
+def test_mixer_routes_coupled_experts_with_independent_sample_losses(
+    kind, batch_first, recurrent
+):
+    from emperor.sampler import SinkhornSelectionConfig
+
+    torch.manual_seed(840)
+    experts = _mixture_mixing_config(
+        configured_dim=3, auxiliary_loss_weight=0.25 if kind == "capacity" else 0.0
+    )
+    leaf = experts.stack_config.layer_config.layer_model_config
+    if kind == "capacity":
+        leaf.capacity_factor = 0.1
+    else:
+        leaf.sampler_config.selection_config = SinkhornSelectionConfig(probability=1.0)
+    model = replace(_recurrent_stack(3), block_config=experts) if recurrent else experts
+    template = _mixer_config(batch_first_flag=batch_first, mixing_model_config=model)
+    layer = (
+        template.build(attention.MixerAttentionConfig(per_sample_routing_flag=True))
+        .double()
+        .eval()
+    )
+    assert template.per_sample_routing_flag is None
+    with pytest.raises(ValueError, match="independent token routing"):
+        layer.cfg.build(attention.MixerAttentionConfig(per_sample_routing_flag=False))
+
+    samples = torch.arange(24, dtype=torch.double).reshape(2, 3, 4)
+    padding = torch.tensor([[False, True, False], [False] * 3])
+    hidden = samples if batch_first else samples.transpose(0, 1)
+    hidden = hidden.requires_grad_()
+    axis = 0 if batch_first else 1
+    observed = []
+
+    def record(module, inputs, output):
+        observed.append(inputs[0].hidden.size(0))
+
+    with layer.processor.mixing_model.register_forward_hook(record):
+        actual, weights, loss = layer(hidden, hidden, hidden, k_padding_mask=padding)
+    assert observed == [4, 4] and weights is None
+    if kind == "capacity":
+        assert loss.item() > 0
+    else:
+        assert loss.item() == 0
+    separate = [
+        layer(x, x, x, k_padding_mask=mask)
+        for x, mask in zip(hidden.split(1, axis), padding.split(1), strict=True)
+    ]
+    reference = torch.cat([y for y, _, _ in separate], dim=axis)
+    expected_loss = torch.stack([aux for _, _, aux in separate]).mean()
+    torch.testing.assert_close(actual, reference)
+    torch.testing.assert_close(loss, expected_loss)
+    probe = torch.linspace(-1, 0.7, actual.numel(), dtype=actual.dtype).reshape_as(
+        actual
+    )
+    inputs = (hidden, *layer.parameters())
+    direct = torch.autograd.grad(
+        (actual * probe).sum() + loss, inputs, allow_unused=True
+    )
+    expected = torch.autograd.grad(
+        (reference * probe).sum() + expected_loss, inputs, allow_unused=True
+    )
+    torch.testing.assert_close(direct, expected)
+
+    altered = hidden.detach().clone()
+    altered.select(axis, 0).mul_(-2)
+    result = layer(altered, altered, altered, k_padding_mask=padding)[0]
+    torch.testing.assert_close(result.select(axis, 1), actual.select(axis, 1))
+    assert not torch.equal(result.select(axis, 0), actual.select(axis, 0))
+
+
+def test_mixer_rejects_mistyped_and_unused_per_sample_routing_before_build():
+    before = torch.random.get_rng_state()
+    with pytest.raises(TypeError, match="per_sample_routing_flag"):
+        replace(_mixer_config(), per_sample_routing_flag=1).build()
+    with pytest.raises(ValueError, match="per_sample_routing_flag"):
+        replace(_mixer_config(), per_sample_routing_flag=True).build()
+    assert torch.equal(before, torch.random.get_rng_state())

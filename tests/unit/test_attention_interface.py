@@ -563,6 +563,7 @@ print(json.dumps({
                 "batch_first_flag",
                 "mixing_model_config",
                 "source_memory_config",
+                "per_sample_routing_flag",
             ),
         )
         self.assertEqual(
