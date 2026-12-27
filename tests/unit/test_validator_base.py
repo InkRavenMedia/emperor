@@ -1,12 +1,14 @@
 import unittest
 from contextvars import Context
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Literal
 
 import torch
 
 from emperor._validation import (
     AdaptiveGroupingTraversal,
+    RecurrentSequenceLayout,
     RecurrentSlotLayout,
     ValidatorBase,
 )
@@ -14,6 +16,36 @@ from emperor.config import ConfigBase
 
 
 class RecurrentSlotLayoutTests(unittest.TestCase):
+    def test_ambiguous_layout_uses_the_substituted_validator(self):
+        class RejectingValidator(RecurrentSlotLayout.VALIDATOR):
+            @staticmethod
+            def validate_batch_axis(batch_first):
+                raise RuntimeError("batch axis")
+
+        class RejectingLayout(RecurrentSlotLayout):
+            VALIDATOR = RejectingValidator
+
+        hidden = torch.empty(3, 3, 2)
+        self.assertFalse(RejectingLayout.resolve_batch_first(hidden, False, 3))
+        with self.assertRaisesRegex(RuntimeError, "batch axis"):
+            RejectingLayout.resolve_batch_first(hidden, None, 3)
+
+    def test_recurrent_mask_checks_preserve_input_and_accept_only_zero_and_negative_infinity(
+        self,
+    ):
+        mask = torch.tensor([[0.0, -torch.inf], [0.0, 0.0]])
+        original = mask.clone()
+        validator = RecurrentSequenceLayout.VALIDATOR
+        self.assertIsNone(validator.validate_attention_mask_shape(mask, 2))
+        self.assertIsNone(validator.validate_mask_values(mask, mask.isneginf()))
+        state = SimpleNamespace(hidden=torch.empty(2, 2, 1), key_padding_mask=mask)
+        padding = RecurrentSequenceLayout(state).token_padding_mask()
+        self.assertTrue(torch.equal(padding, mask.isneginf()))
+        self.assertTrue(torch.equal(mask, original))
+        invalid = mask + 1
+        with self.assertRaisesRegex(ValueError, "boolean or zero"):
+            validator.validate_mask_values(invalid, invalid.isneginf())
+
     def test_scopes_restore_both_axes_after_failures_and_isolate_contexts(self):
         ambiguous = torch.empty(3, 3, 2)
         with RecurrentSlotLayout.bind(3, batch_first=False):

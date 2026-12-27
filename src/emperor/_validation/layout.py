@@ -4,14 +4,26 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 if TYPE_CHECKING:
     from torch import Tensor
 
 
+class RecurrentSlotLayoutValidator:
+    @staticmethod
+    def validate_batch_axis(batch_first: bool | None) -> None:
+        if batch_first is None:
+            raise ValueError(
+                "Recurrent compression requires batch_first_flag or an explicit "
+                "enclosing layout when the batch axis cannot be determined."
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class RecurrentSlotLayout:
+    VALIDATOR = RecurrentSlotLayoutValidator
+
     length: int
     batch_first: bool | None
 
@@ -55,8 +67,6 @@ class RecurrentSlotLayout:
             rows_fit = hidden.size(0) <= batch_size
             columns_fit = hidden.size(1) <= batch_size
             if rows_fit != columns_fit:
-                return rows_fit
-        raise ValueError(
-            "Recurrent compression requires batch_first_flag or an explicit "
-            "enclosing layout when the batch axis cannot be determined."
-        )
+                batch_first = rows_fit
+        cls.VALIDATOR.validate_batch_axis(batch_first)
+        return cast(bool, batch_first)
