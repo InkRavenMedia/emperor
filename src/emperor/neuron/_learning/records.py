@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
+
+from .validation import LocalVisitValidator
 
 if TYPE_CHECKING:
     from emperor.neuron._feedback import FeedbackOutput, NeuronFeedbackConfig
@@ -14,6 +16,8 @@ if TYPE_CHECKING:
 
 @dataclass
 class ActiveVisit:
+    VALIDATOR = LocalVisitValidator
+
     neuron: Neuron
     updating: bool
     restored: Tensor | None = None
@@ -24,8 +28,7 @@ class ActiveVisit:
     ) -> Tensor | None:
         if neuron is not self.neuron:
             return loss
-        if self.restored is not None:
-            raise RuntimeError("The same visit produced two Nucleus responses.")
+        self.VALIDATOR.validate_single_response(self.restored)
         self.restored = output
         if self.updating and loss is not None:
             self.private_loss = loss
@@ -35,6 +38,8 @@ class ActiveVisit:
 
 @dataclass(frozen=True)
 class VisitFeedback:
+    VALIDATOR = LocalVisitValidator
+
     config: NeuronFeedbackConfig
     edge: Tensor
     input: Tensor
@@ -55,8 +60,8 @@ class VisitFeedback:
     @torch.no_grad()
     def relative_error(self) -> Tensor:
         prediction = self.predictions.reconstruction
-        if prediction is None:
-            raise RuntimeError("Readiness requires a reconstruction prediction.")
+        self.VALIDATOR.validate_readiness_prediction(prediction)
+        prediction = cast(Tensor, prediction)
         if not self.input.numel():
             return self.input.new_zeros(self.input.size(0))
 

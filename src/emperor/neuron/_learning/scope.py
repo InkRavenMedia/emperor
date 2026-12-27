@@ -15,12 +15,16 @@ from .batch import LocalLearningBatch
 from .gradients import LocalGradientCoordinator
 from .memory import VisitMemory
 from .records import ActiveVisit, VisitFeedback
+from .validation import LocalVisitValidator
 
 if TYPE_CHECKING:
+    from emperor.neuron._feedback import NeuronFeedback
     from emperor.neuron._neuron.core import Neuron
 
 
 class LocalLearningPass:
+    VALIDATOR = LocalVisitValidator
+
     _active: ContextVar[ActiveVisit | None] = ContextVar(
         "active_neuron_visit", default=None
     )
@@ -80,10 +84,8 @@ class LocalLearningPass:
             finally:
                 self._active.reset(token)
             restored = active.restored
-            if restored is None or restored.shape != incoming.shape:
-                raise RuntimeError(
-                    "Local feedback requires an aligned restored Nucleus output."
-                )
+            self.VALIDATOR.validate_restored_output(restored, incoming)
+            restored = cast(Tensor, restored)
             feedback = self.__feedback(neuron, rows, edge, valid, incoming, restored)
             if active.updating:
                 self.__update(active, feedback, incoming)
@@ -119,8 +121,8 @@ class LocalLearningPass:
         restored: Tensor,
     ) -> VisitFeedback | None:
         feedback = neuron.feedback
-        if feedback is None:
-            raise RuntimeError("A local visit requires a registered feedback module.")
+        self.VALIDATOR.validate_feedback_module(feedback)
+        feedback = cast("NeuronFeedback", feedback)
         config = feedback.cfg
         memory_input = memory_valid = None
         if config.memory is not None:

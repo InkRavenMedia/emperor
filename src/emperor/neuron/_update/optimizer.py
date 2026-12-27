@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import math
-from typing import TYPE_CHECKING, TypeGuard, cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor, nn
@@ -10,6 +9,7 @@ from torch.optim import Optimizer
 from emperor.nn import GradientNorm
 
 from .config import NeuronOptimizerOptions, VisitOptimizerConfig
+from .validation import VisitOptimizerValidator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 
 class VisitOptimizer(nn.Module):
+    VALIDATOR = VisitOptimizerValidator
+
     _PRIVATE = ("nucleus.", "sequence_compressor.", "feedback.")
     _completed_batch: object | None = None
 
@@ -78,26 +80,19 @@ class VisitOptimizer(nn.Module):
             for name, parameter in child.named_parameters(remove_duplicate=False):
                 if not name.startswith(cls._PRIVATE):
                     continue
-                if owners.setdefault(id(parameter), child) is not child:
-                    raise ValueError(
-                        "A private parameter cannot belong to two Neurons."
-                    )
+                cls.VALIDATOR.validate_private_owner(
+                    owners.setdefault(id(parameter), child), child
+                )
                 private_names.add(prefix + name)
         if not owners:
             return set()
-        for name, parameter in module.named_parameters(remove_duplicate=False):
-            if id(parameter) in owners and name not in private_names:
-                raise ValueError("A private parameter cannot also have an outer role.")
+        cls.VALIDATOR.validate_private_roles(module, owners, private_names)
         return set(owners)
 
     def require_closed(self) -> None:
-        if self._failed or self._load_errors:
-            raise RuntimeError("Partial Neuron update. Restore a clean checkpoint.")
-        if self._batch is not None:
-            raise RuntimeError(
-                "Unfinished Neuron update. Complete supervised backward or "
-                "restore a clean checkpoint before continuing."
-            )
+        self.VALIDATOR.validate_closed_update(
+            self._failed, self._load_errors, self._batch
+        )
 
     def belongs_to(self, batch: object) -> bool:
         return self._batch is batch or self._completed_batch is batch
@@ -135,8 +130,7 @@ class VisitOptimizer(nn.Module):
             self.require_closed()
         if self._batch is None:
             return False
-        if neuron.updates is not self:
-            raise RuntimeError("Cannot supervise another Neuron's parameters.")
+        self.VALIDATOR.validate_supervision_owner(neuron, self)
         try:
             stepped = self.__step() is not None
             if stepped:
@@ -197,7 +191,7 @@ class VisitOptimizer(nn.Module):
                 mean = moments["exp_avg"].to(parameter, copy=True)
                 variance = moments["exp_avg_sq"].to(parameter, copy=True)
                 if mean.dtype != moments["exp_avg"].dtype:
-                    self.__check_moments(name, mean, variance)
+                    self.VALIDATOR.validate_optimizer_moments(name, mean, variance)
                 optimizer.state[parameter] = {
                     "step": moments["step"].cpu().clone(),
                     "exp_avg": mean,
@@ -242,7 +236,9 @@ class VisitOptimizer(nn.Module):
         retired = updates.__retired(moments, updates.owned(neuron))
         for name, state in moments.items():
             if name not in retired:
-                updates.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
+                updates.VALIDATOR.validate_optimizer_moments(
+                    name, state["exp_avg"], state["exp_avg_sq"]
+                )
         if retired:
             prefix += "updates."
             for name in retired:
@@ -287,54 +283,30 @@ class VisitOptimizer(nn.Module):
         self._load_errors = error_msgs
         self._failed = True
         counts = state_dict.get(prefix + "counts")
-        if (
-            not self.__materialized(counts)
-            or counts.dtype != torch.long
-            or counts.shape != (4,)
-        ):
-            raise RuntimeError(
-                f"Missing or invalid Neuron update counters at {prefix}."
-            )
+        self.VALIDATOR.validate_checkpoint_counts(counts, prefix)
         visits, local, supervised, size = (
-            int(value) for value in counts.cpu().unbind()
+            int(value) for value in cast(Tensor, counts).cpu().unbind()
         )
         retired = False
         moments: dict[str, dict[str, Tensor]] = {}
         for key, value in state_dict.items():
             if key == prefix + "counts":
                 continue
-            if not self.__materialized(value):
-                raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
+            self.VALIDATOR.validate_checkpoint_tensor(value, key)
             if key == prefix + "moments_retired":
-                if value.dtype != torch.bool or value.ndim or not bool(value):
-                    raise RuntimeError(f"Invalid Neuron optimizer checkpoint at {key}.")
+                self.VALIDATOR.validate_retirement_marker(value, key)
                 retired = True
                 continue
             name, _, slot = key[len(prefix) :].rpartition(".")
             moments.setdefault(name, {})[slot] = value.detach()
         adam = self.cfg.optimizer_option is not NeuronOptimizerOptions.SGD
-        if (
-            min(visits, local, supervised, size) < 0
-            or max(local, supervised) > visits
-            or len(moments) != size
-            or (retired and size != 0)
-            or (bool(moments) or retired) != (adam and local + supervised > 0)
-        ):
-            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint at {prefix}.")
+        self.VALIDATOR.validate_checkpoint_totals(
+            prefix, visits, local, supervised, size, moments, retired, adam
+        )
         self.visits, self.local_steps, self.supervised_steps = visits, local, supervised
         self.optimizer = None
         self._owned = {}
         self._restored = moments
-
-    @staticmethod
-    def __materialized(value: object) -> TypeGuard[Tensor]:
-        return (
-            isinstance(value, Tensor)
-            and not nn.parameter.is_lazy(value)
-            and value.layout is torch.strided
-            and not value.is_meta
-            and not value.is_nested
-        )
 
     @staticmethod
     def restore(neuron: Neuron, result: object) -> None:
@@ -345,18 +317,9 @@ class VisitOptimizer(nn.Module):
         owned = self.owned(neuron)
         incoming = self._restored
         self._restored = {}
-        for name, state in incoming.items():
-            if (
-                name not in owned
-                or state.keys() != {"step", "exp_avg", "exp_avg_sq"}
-                or not self.__valid_step(state["step"])
-                or state["exp_avg"].shape != owned[name].shape
-                or state["exp_avg_sq"].shape != owned[name].shape
-            ):
-                raise RuntimeError(
-                    f"Incompatible Neuron optimizer checkpoint for {name}."
-                )
-            self.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
+        self.VALIDATOR.validate_optimizer_state(
+            owned, incoming, self.local_steps + self.supervised_steps
+        )
         self._restored = {
             name: {slot: value.clone() for slot, value in state.items()}
             for name, state in incoming.items()
@@ -366,31 +329,3 @@ class VisitOptimizer(nn.Module):
         self._completed_batch = None
         self._batch = None
         self._failed = False
-
-    @staticmethod
-    def __check_moments(name: str, mean: Tensor, variance: Tensor) -> None:
-        if (
-            mean.dtype
-            not in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
-            or variance.dtype != mean.dtype
-        ):
-            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint for {name}.")
-        if not mean.numel():
-            return
-        lowest_mean, highest_mean = mean.aminmax()
-        lowest_variance, highest_variance = variance.aminmax()
-        if not (
-            math.isfinite(lowest_mean.item())
-            and math.isfinite(highest_mean.item())
-            and lowest_variance.item() >= 0
-            and math.isfinite(highest_variance.item())
-        ):
-            raise RuntimeError(f"Incompatible Neuron optimizer checkpoint for {name}.")
-
-    def __valid_step(self, step: Tensor) -> bool:
-        if step.ndim or step.dtype not in (torch.float32, torch.float64):
-            return False
-        value = float(step)
-        return (
-            value.is_integer() and 0 < value <= self.local_steps + self.supervised_steps
-        )

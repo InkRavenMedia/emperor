@@ -6,9 +6,13 @@ from functools import cached_property
 import torch
 from torch import Tensor
 
+from .validation import FeedbackValidator
+
 
 @dataclass(frozen=True)
 class FeedbackRows:
+    VALIDATOR = FeedbackValidator
+
     valid: Tensor
 
     @cached_property
@@ -17,8 +21,7 @@ class FeedbackRows:
 
     @cached_property
     def by_length(self) -> list[tuple[int, Tensor]]:
-        if (self.valid[:, 1:] & ~self.valid[:, :-1]).any():
-            raise ValueError("Grouped feedback requires trailing padding.")
+        self.VALIDATOR.validate_trailing_padding(self.valid)
         lengths = self.valid.sum(dim=1)
         buckets: list[tuple[int, Tensor]] = []
         for value in lengths.bincount().nonzero().flatten().cpu().unbind():
