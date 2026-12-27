@@ -8,6 +8,9 @@ from torch import Tensor
 from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 from emperor.datasets.image._transforms import transforms
+from emperor.datasets.image.classification._validation import (
+    MixedImageClassificationValidator,
+)
 
 from ._delivery import MixedTrainLoader
 from ._imagenet32 import ImageNet32
@@ -20,6 +23,7 @@ from ._joint import (
 from ._mixed_class_targets import CLASS_COUNTS, CLASS_OFFSETS
 from ._sampling import MixedBatchSampler
 from ._stl10 import STL10, STL10Unlabeled
+from ._validation import MixedImageTargetValidator
 
 _MixedSample = tuple[Tensor, int, int]
 _MixedBatch = tuple[Tensor, Tensor, Tensor]
@@ -98,6 +102,8 @@ class _MixedImages(Dataset[_MixedSample | _MixedBatch]):
 
 
 class MixedImageClassification(JointImageClassificationWithSVHN):
+    VALIDATOR = MixedImageClassificationValidator
+
     _checkpoint_fields = JointImageClassificationWithSVHN._checkpoint_fields | {
         "source_names"
     }
@@ -128,17 +134,9 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
     ) -> dict[str, type[ImageSource]]:
         if source_names is None:
             return dict(cls.sources)
-        if not source_names:
-            raise ValueError("Select at least one mixed image source.")
+        cls.VALIDATOR.validate_nonempty_selection(source_names)
         requested = set(source_names)
-        if len(requested) != len(source_names):
-            raise ValueError("Mixed image source names must not contain duplicates.")
-        unknown = requested.difference(cls.sources)
-        if unknown:
-            raise ValueError(
-                f"Unknown mixed image sources {', '.join(sorted(unknown))}. "
-                f"Choose from {', '.join(cls.sources)}."
-            )
+        cls.VALIDATOR.validate_selected_sources(source_names, requested, cls.sources)
         return {
             name: source for name, source in cls.sources.items() if name in requested
         }
@@ -151,16 +149,7 @@ class MixedImageClassification(JointImageClassificationWithSVHN):
         return {**super().state_dict(), "source_names": tuple(self.sources)}
 
     def load_state_dict(self, state_dict: dict[str, object]) -> None:
-        if state_dict:
-            if "source_names" not in state_dict:
-                raise ValueError("Mixed image checkpoint sources require source_names.")
-            saved_sources = state_dict["source_names"]
-            active_sources = tuple(self.sources)
-            if saved_sources != active_sources:
-                raise ValueError(
-                    f"Mixed image checkpoint sources {saved_sources!r} do not match "
-                    f"the selected sources {active_sources!r}."
-                )
+        self.VALIDATOR.validate_checkpoint_sources(state_dict, self.sources)
         super().load_state_dict(state_dict)
 
     @staticmethod
@@ -194,6 +183,19 @@ class MixedImageClassificationExtended(MixedImageClassification):
     num_classes = len(sources) + max(source.num_classes for source in sources.values())
 
 
+class _MixedImageTargets:
+    VALIDATOR = MixedImageTargetValidator
+
+    @classmethod
+    def from_ids(cls, source_ids: Tensor, local_class_ids: Tensor) -> Tensor:
+        cls.VALIDATOR.validate_source_ids(source_ids, local_class_ids)
+        class_counts = local_class_ids.new_tensor(CLASS_COUNTS)[source_ids]
+        unlabeled = class_counts == 0
+        cls.VALIDATOR.validate_local_class_ids(local_class_ids, class_counts, unlabeled)
+        class_offsets = local_class_ids.new_tensor(CLASS_OFFSETS)[source_ids]
+        return torch.where(unlabeled, -1, local_class_ids + class_offsets)
+
+
 class MixedImagePretrainingExtended(MixedImageClassificationExtended):
     sources = {**MixedImageClassificationExtended.sources, "stl10": STL10Unlabeled}
     test_sources = ()
@@ -210,42 +212,12 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
         labeled_only: bool = False,
     ) -> None:
         super().__init__(batch_size, seed, source_names=source_names)
-        if labeled_only and self.sources.keys() == {"stl10"}:
-            raise ValueError("A labeled-only image mix requires a labeled source.")
+        self.VALIDATOR.validate_labeled_sources(labeled_only, self.sources)
         self.labeled_only = labeled_only
 
     @staticmethod
     def class_targets(source_ids: Tensor, local_class_ids: Tensor) -> Tensor:
-        if (
-            source_ids.ndim != 1
-            or source_ids.shape != local_class_ids.shape
-            or source_ids.device != local_class_ids.device
-            or source_ids.dtype != torch.long
-            or local_class_ids.dtype != torch.long
-        ):
-            raise ValueError(
-                "Mixed image source and local class IDs must be matching int64 vectors "
-                "on the same device."
-            )
-        if ((source_ids < 0) | (source_ids >= len(CLASS_COUNTS))).any():
-            raise ValueError(
-                "Mixed image source IDs are outside the canonical source tuple."
-            )
-
-        class_counts = local_class_ids.new_tensor(CLASS_COUNTS)[source_ids]
-        unlabeled = class_counts == 0
-        invalid_labels = torch.where(
-            unlabeled,
-            local_class_ids != -1,
-            (local_class_ids < 0) | (local_class_ids >= class_counts),
-        )
-        if invalid_labels.any():
-            raise ValueError(
-                "Mixed image local class IDs are invalid for their sources."
-            )
-
-        class_offsets = local_class_ids.new_tensor(CLASS_OFFSETS)[source_ids]
-        return torch.where(unlabeled, -1, local_class_ids + class_offsets)
+        return _MixedImageTargets.from_ids(source_ids, local_class_ids)
 
     def _batches(
         self, splits: Mapping[str, ImageSplit], *, train: bool
@@ -261,9 +233,5 @@ class MixedImagePretrainingExtended(MixedImageClassificationExtended):
         return state
 
     def load_state_dict(self, state_dict: dict[str, object]) -> None:
-        if (
-            state_dict
-            and state_dict.get("labeled_only", False) is not self.labeled_only
-        ):
-            raise ValueError("Mixed image checkpoint labeled-only fit setting differs.")
+        self.VALIDATOR.validate_checkpoint_labeled_only(state_dict, self.labeled_only)
         super().load_state_dict(state_dict)
