@@ -1088,6 +1088,7 @@ modules = [
   "src/emperor/neuron/_update/config.py",
   "src/emperor/neuron/_update/optimizer.py",
   "src/emperor/neuron/_validation/__init__.py",
+  "src/emperor/neuron/_validation/checkpoint.py",
   "src/emperor/neuron/_validation/common.py",
   "src/emperor/neuron/_validation/growth.py",
 ]
