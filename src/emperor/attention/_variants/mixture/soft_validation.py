@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -16,7 +15,6 @@ if TYPE_CHECKING:
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
-    from emperor.sampler import RouterConfig
 
     class _SlotValidator(Protocol):
         def validate_expert_stack(
@@ -62,23 +60,10 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
             input_dim=model.embedding_dim,
             output_dim=model.embedding_dim,
         )
-        cls.validate_projection_stack(
-            experts.expert_model_config,
+        cls.validate_soft_expert_projections(
+            experts,
             model.embedding_dim,
             model.query_key_projection_dim or model.embedding_dim,
-        )
-        resolved = replace(
-            experts,
-            input_dim=model.embedding_dim,
-            output_dim=model.query_key_projection_dim or model.embedding_dim,
-        )
-        router = cast("RouterConfig", resolved.resolve_router_config().router_config)
-        cls.validate_independent_rows(router, "experts_config.router_config")
-        slot_count = cast(int, experts.num_experts) * cast(
-            int, experts.slots_per_expert
-        )
-        cls.validate_projection_stack(
-            router.model_config, model.embedding_dim, slot_count
         )
         for template in config.projection_roots().values():
             validator.ROUTER_VALIDATOR.validate_expert_stack(
