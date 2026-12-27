@@ -8,11 +8,18 @@ import torch
 from torch import nn
 from torch.optim import Optimizer
 
+from emperor.neuron._validation.distributed import (
+    ConditionalDDPValidator,
+    GradientReductionValidator,
+)
+
 if TYPE_CHECKING:
     from emperor.neuron._cluster.routing.state import IndexRows
 
 
 class ConditionalDDPStrategyAdapter:
+    VALIDATOR = ConditionalDDPValidator
+
     @classmethod
     def configure(cls, strategy: object) -> None:
         from lightning.pytorch.strategies import DDPStrategy
@@ -20,46 +27,15 @@ class ConditionalDDPStrategyAdapter:
         if not isinstance(strategy, DDPStrategy):
             return
         ddp_options = cls.__ddp_options(strategy)
-        cls.__validate_options(ddp_options)
+        cls.VALIDATOR.validate_routing_options(ddp_options)
         ddp_options["find_unused_parameters"] = True
 
-    @staticmethod
-    def __ddp_options(strategy: object) -> MutableMapping[str, object]:
+    @classmethod
+    def __ddp_options(cls, strategy: object) -> MutableMapping[str, object]:
         missing = object()
         ddp_options: object = getattr(strategy, "_ddp_kwargs", missing)
-        if ddp_options is missing:
-            raise RuntimeError(
-                "The installed Lightning DDPStrategy does not expose the DDP "
-                "configuration required by NeuronCluster conditional routing."
-            )
-        if not isinstance(ddp_options, MutableMapping):
-            raise RuntimeError(
-                "The installed Lightning DDPStrategy does not expose the DDP "
-                "configuration as a mutable mapping required by NeuronCluster "
-                "conditional routing."
-            )
+        cls.VALIDATOR.validate_options_mapping(ddp_options, missing)
         return cast(MutableMapping[str, object], ddp_options)
-
-    @staticmethod
-    def __validate_options(ddp_options: MutableMapping[str, object]) -> None:
-        if ddp_options.get("static_graph") is True:
-            raise RuntimeError(
-                "NeuronCluster conditional routing, growth, and pruning require "
-                "static_graph=False under DDP because the set of used parameters "
-                "can change between batches."
-            )
-        if ddp_options.get("skip_all_reduce_unused_params") is True:
-            raise RuntimeError(
-                "NeuronCluster conditional routing requires "
-                "skip_all_reduce_unused_params=False under DDP because unused "
-                "parameters can differ between batches and ranks."
-            )
-        if ddp_options.get("find_unused_parameters") is False:
-            raise RuntimeError(
-                "NeuronCluster conditional routing requires "
-                "find_unused_parameters=True under DDP; explicitly disabling it "
-                "causes repeated backward passes to fail when routes skip neurons."
-            )
 
 
 class _GradientCollectives(Protocol):
@@ -73,6 +49,8 @@ _collectives = cast(_GradientCollectives, torch.distributed)
 
 @dataclass(frozen=True)
 class PostWrapGradientReducer:
+    VALIDATOR = GradientReductionValidator
+
     world_size: int
 
     @classmethod
@@ -92,7 +70,7 @@ class PostWrapGradientReducer:
             return
         reducer = cls(world_size)
         if not parameter_ids:
-            reducer.__validate_manifest([])
+            reducer.__gather_manifest([])
             return
         optimizer_parameter_ids = {
             id(parameter)
@@ -114,12 +92,12 @@ class PostWrapGradientReducer:
                 gradients.extend((gradient.indices(), gradient.values()))
             else:
                 gradients = None
-        reducer.__validate_manifest(named_parameters)
+        reducer.__gather_manifest(named_parameters)
         if named_parameters:
             parameters = [parameter for _, parameter in named_parameters]
             reducer.__average_parameters(parameters, gradients)
 
-    def __validate_manifest(
+    def __gather_manifest(
         self, named_parameters: list[tuple[str, nn.Parameter]]
     ) -> None:
         manifest = [
@@ -134,11 +112,7 @@ class PostWrapGradientReducer:
         ]
         rank_manifests: list[object] = [None] * self.world_size
         _collectives.all_gather_object(rank_manifests, manifest)
-        if any(rank_manifest != manifest for rank_manifest in rank_manifests):
-            raise RuntimeError(
-                "Distributed Neuron post-wrap parameter manifests differ across ranks; "
-                "ordered roles, shapes, dtypes and trainability must agree."
-            )
+        self.VALIDATOR.validate_rank_manifests(manifest, rank_manifests)
 
     def average_gradient(self, parameter: nn.Parameter) -> None:
         gradient = parameter.grad
@@ -195,10 +169,7 @@ class PostWrapGradientReducer:
                 counts[index, 2] = self.__fits_native_mean(gradient.detach())
         _collectives.all_reduce(counts)
         contributions = cast("IndexRows[list[list[int]]]", counts).tolist()
-        if any(sparse for sparse, _, _ in contributions):
-            raise RuntimeError(
-                "Distributed Neuron growth does not support sparse gradients."
-            )
+        self.VALIDATOR.validate_gradient_layouts(contributions)
         independent: set[int] = (
             self.__overlapping_gradients(gradients)
             if has_local_gradient and gradients is not None

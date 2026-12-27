@@ -1095,6 +1095,7 @@ modules = [
   "src/emperor/neuron/_validation/cluster_forward.py",
   "src/emperor/neuron/_validation/common.py",
   "src/emperor/neuron/_validation/configuration.py",
+  "src/emperor/neuron/_validation/distributed.py",
   "src/emperor/neuron/_validation/entry.py",
   "src/emperor/neuron/_validation/exit.py",
   "src/emperor/neuron/_validation/growth.py",
