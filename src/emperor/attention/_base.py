@@ -154,9 +154,14 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         self.VALIDATOR.validate_projection_inputs(
             self, attention_inputs, token_mask=prepared_inputs.attention_mask
         )
-        attention_inputs = self.projector.compute_qkv_projections(prepared_inputs)
-        attention_inputs = self.masks.extend_source_memory_masks(
-            attention_inputs, memory_mask
+        # Decide which chunks can be read before reducing their members.
+        # The projector still needs token-only padding for routing and losses.
+        memory_masks = self.masks.extend_source_memory_masks(
+            prepared_inputs, memory_mask
+        )
+        attention_inputs = self.projector.compute_qkv_projections(
+            prepared_inputs,
+            memory_masks=memory_masks if self.cfg.source_memory_flag else None,
         )
         attention_inputs = self.reshaper.reshape_qkv_for_attention(attention_inputs)
         attention_inputs = self.bias.add_kv_learnable_bias_vectors(attention_inputs)

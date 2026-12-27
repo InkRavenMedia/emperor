@@ -196,7 +196,17 @@ def _validate_projection_controls(
 
 
 def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> Variant:
-    if all(getattr(options, name) is None for name in SELECTION_FIELDS):
+    # Expert presets already choose a mixture class before this adapter.
+    # A legacy selection alone keeps the original build and validation order.
+    legacy_choice = options.attention_option is None or (
+        isinstance(default, (SparseTopKAttentionConfig, SoftMixtureAttentionConfig))
+        and options.attention_option is type(default)
+    )
+    if legacy_choice and all(
+        getattr(options, name) is None
+        for name in SELECTION_FIELDS
+        if name != "attention_option"
+    ):
         if cross and isinstance(default, SparseTopKAttentionConfig):
             TransformerDecoderLayer.VALIDATOR.validate_cross_attention_config(
                 default, causal_queries=True

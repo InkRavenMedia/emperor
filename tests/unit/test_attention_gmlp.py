@@ -1,6 +1,7 @@
 """Spatial gate reference calculations and boundary conditions for gMLP."""
 
 from dataclasses import replace
+from math import sqrt
 
 import pytest
 import torch
@@ -166,8 +167,16 @@ def test_future_padding_and_batch_isolation_with_positive_controls(causal, train
 )
 def test_invalid_settings_rejected_before_projection_initialization(field, invalid):
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(ValueError, match=field) as error:
         config(**{field: invalid}).build()
+    assert (
+        str(error.value)
+        == {
+            "hidden_dim": "hidden_dim must be a positive integer.",
+            "gate_init_std": "gate_init_std must be nonnegative with representable initial variance.",
+            "norm_epsilon": "norm_epsilon must be positive and finite with representable inverse deviation.",
+        }[field]
+    )
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -262,7 +271,10 @@ def test_causal_gating_rejects_projection_grouping_that_would_mix_future_rows(ro
         causal_attention_mask_flag=True, **{field: grouped_projection_model_config()}
     )
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(
+        ValueError,
+        match=rf"^GMLPMixerConfig\.{field} requires ungrouped token projections\.$",
+    ):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
 
@@ -336,6 +348,31 @@ def test_unrepresentable_initial_variance_or_inverse_deviation_fails_before_allo
     with pytest.raises(ValueError, match=field):
         config(target_dtype=dtype, **{field: invalid}).build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "epsilon",
+    [(1 / torch.finfo(torch.float16).max) ** 2, torch.finfo(torch.float32).max],
+)
+def test_half_precision_accepts_representable_gate_limits_and_single_channel(epsilon):
+    layer = config(
+        target_dtype=torch.float16,
+        hidden_dim=1,
+        norm_epsilon=epsilon,
+        gate_init_std=sqrt(torch.finfo(torch.float16).max),
+    ).build()
+    assert layer.gate_weight.isfinite().all()
+    assert layer.gate_norm.eps == epsilon
+    gate = torch.ones(2, 1, dtype=torch.float16)
+    torch.testing.assert_close(layer.gate_norm(gate), torch.zeros_like(gate))
+
+
+def test_half_precision_gate_normalization_respects_custom_epsilon():
+    layer = config(target_dtype=torch.float16, norm_epsilon=0.25).build()
+    gate = torch.tensor([[0.5, 0.75, 1, 1.25, 1.5]], dtype=torch.float16)
+    # Mean 1 and population variance 1/8.
+    expected = ((gate.float() - 1) / sqrt(0.125 + 0.25)).half()
+    torch.testing.assert_close(layer.gate_norm(gate), expected)
 
 
 def test_half_precision_constant_tokens_keep_finite_gradients_with_small_epsilon():

@@ -11,7 +11,12 @@ from torch.nn.modules.module import register_module_forward_pre_hook
 from emperor import attention
 from emperor.attention._monitoring.diagnostics import (
     AttentionDiagnostics,
+    AttentionMonitorAdapter,
     AttentionObservation,
+)
+from emperor.attention._monitoring.instrumentation import (
+    AttentionMethodInstrumentation,
+    AttentionMethodObserver,
 )
 from emperor.attention._monitoring.manager import AttentionDiagnosticsTrackerManager
 from tests.support.attention import build_attention_config
@@ -83,6 +88,7 @@ def test_token_padding_is_measured_independently_of_layout_or_mask_spelling(
         torch.testing.assert_close(
             host.logged_value("layer/attention/mask_coverage"), torch.tensor(0.3)
         )
+        assert host.logged_value("layer/attention/configured_dropout_probability") == 0
         assert not any(
             term in tag
             for term in ("entropy", "norm_mean", "weight_zero", "dropout_zero")
@@ -100,6 +106,50 @@ def test_token_padding_is_measured_independently_of_layout_or_mask_spelling(
 def test_monitor_dimensions_require_integer_counts_before_attachment(key, value):
     with pytest.raises(TypeError, match=key):
         attention.AttentionMonitorCallback(**{key: value})
+
+
+def test_missing_step_defaults_to_zero_and_missing_logger_keeps_scalars():
+    layer = _projected(dropout_probability=0.25).eval()
+    x = torch.randn(2, 5, 4)
+    with observed(layer) as host:
+        del host.global_step
+        layer(x, x, x)
+        experiment = host.logger.experiment
+        assert experiment.histograms and experiment.images
+        assert {entry[2] for entry in experiment.histograms + experiment.images} == {0}
+        del host.logger
+        layer(x, x, x)
+        tag = "layer/attention/configured_dropout_probability"
+        assert host.logged_tags.count(tag) == 2
+        assert host.logged_value(tag) == 0.25
+
+
+def test_one_token_observation_keeps_single_logit_and_padding_statistics():
+    layer = _projected(num_heads=1).eval()
+    x = torch.ones(1, 1, 4)
+    with observed(layer) as host:
+        layer(x, x, x, k_padding_mask=torch.tensor([[False]]))
+        assert host.logged_value("layer/attention/token_padding_fraction") == 0
+        assert host.logged_value("layer/attention/finite_raw_logit_mean").isfinite()
+        assert host.logged_value("layer/attention/finite_raw_logit_std") == 0
+
+
+def test_dropout_statistics_stay_float32_under_double_default():
+    observation = AttentionObservation(
+        normalized_attention_weights=torch.tensor([[[0.25, 0.25, 0.5]]]),
+        exact_attention_weights=torch.tensor([[[0.0, 0.5, 1.0]]]),
+    )
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        metrics = AttentionDiagnostics().calculate(
+            observation, num_heads=1, configured_dropout_probability=0.5
+        )
+    finally:
+        torch.set_default_dtype(previous)
+    torch.testing.assert_close(
+        metrics.dropout_zero_fraction, torch.tensor(1 / 3, dtype=torch.float32)
+    )
 
 
 @pytest.mark.parametrize("training", [False, True])
@@ -313,6 +363,101 @@ def test_failed_calls_cannot_consume_or_orphan_an_observer(stage):
         manager.detach()
 
 
+def test_rejection_before_global_capture_preserves_in_progress_forward():
+    layer = _projected()
+    manager = AttentionDiagnosticsTrackerManager()
+    x = torch.randn(2, 5, 4)
+    padding = torch.zeros(2, 5, dtype=torch.bool)
+    padding[1, 0] = True
+    expected = layer(x, x, x, padding)[0]
+    observations = []
+    nested = x.clone()
+
+    def reject_nested(module, args):
+        if module is layer and args[0] is nested:
+            raise RuntimeError("before nested global capture")
+
+    def call_again(module, args):
+        with pytest.raises(RuntimeError, match="before nested global capture"):
+            layer(nested, nested, nested)
+
+    try:
+        # This global hook predates the monitor, so a failed nested invocation
+        # reaches its finalizer without getting a fresh capture.
+        with register_module_forward_pre_hook(reject_nested):
+            manager.attach(
+                "layer",
+                layer,
+                lambda: True,
+                lambda name, module, observation: observations.append(observation),
+            )
+            with layer.projector.qkv_model.register_forward_pre_hook(call_again):
+                actual = layer(x, x, x, padding)[0]
+        torch.testing.assert_close(actual, expected)
+        assert len(observations) == 1
+        torch.testing.assert_close(observations[0].restored_output, expected)
+        torch.testing.assert_close(observations[0].key_padding_mask, padding)
+    finally:
+        manager.detach()
+
+
+def test_three_shared_observers_keep_distinct_stage_subscriptions_and_cleanup():
+    layer = _projected()
+    linear = _projected(attention.LinearAttentionConfig)
+    instrumentation = AttentionMethodInstrumentation()
+    manager = AttentionDiagnosticsTrackerManager(instrumentation)
+    x = torch.randn(2, 5, 4)
+    records = {}
+
+    def record(name, module, observation):
+        records[name] = observation
+
+    try:
+        for name in ("first", "second", "third"):
+            manager.attach(name, layer, lambda: True, record)
+        # The same projection, processor and three weight stages serve each
+        # observer. Linear attention has just the projection and processor.
+        assert manager.subscription_count == 3 * 5
+        manager.attach("linear", linear, lambda: True, record)
+        assert manager.subscription_count == 3 * 5 + 2
+        assert manager.hook_count == 5
+        expected = layer(x, x, x)[0]
+        linear(x, x, x)
+        assert set(records) == {"first", "second", "third", "linear"}
+        for name in ("first", "second", "third"):
+            torch.testing.assert_close(records[name].restored_output, expected)
+            assert records[name].raw_attention_logits is not None
+            assert records[name].normalized_attention_weights is not None
+            assert records[name].exact_attention_weights is not None
+        adapter = AttentionMonitorAdapter.for_module(linear)
+        assert adapter.allow_approximation is False
+        metrics = AttentionDiagnostics(adapter).calculate(
+            records["linear"], num_heads=2, configured_dropout_probability=0.0
+        )
+        assert metrics.weight_source is None and metrics.per_head_entropy is None
+    finally:
+        manager.detach()
+    assert (
+        manager.subscription_count
+        == manager.hook_count
+        == instrumentation.probe_count
+        == 0
+    )
+
+
+def test_noncallable_observation_target_reports_owner_and_leaves_no_probe():
+    layer = _projected()
+    instrumentation = AttentionMethodInstrumentation()
+    observer = AttentionMethodObserver(before_call=lambda args, kwargs: None)
+    with pytest.raises(AttributeError) as error:
+        instrumentation.subscribe(layer, "num_heads", observer)
+    assert (
+        str(error.value)
+        == "SelfAttention.num_heads must be callable for attention monitoring."
+    )
+    assert instrumentation.probe_count == 0
+
+
 def test_two_nested_monitored_layers_keep_their_own_masks_and_release_all_hooks():
     outer = _projected()
     inner = attention.FourierMixerConfig(
@@ -372,6 +517,7 @@ def test_synthesizer_reports_only_real_projectors_and_exact_score_statistics(mod
         return_attention_weights_flag=True,
     )
     x = torch.randn(2, 5, 4)
+    assert AttentionMonitorAdapter.for_module(layer).allow_approximation is False
     with observed(layer) as host:
         _, weights, _ = layer(x, x, x)
         assert ("layer/attention/q_norm_mean" in host.logged_tags) == (

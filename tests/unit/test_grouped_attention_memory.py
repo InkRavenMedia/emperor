@@ -40,7 +40,10 @@ def test_memory_config_roundtrips_with_its_current_owner():
 
 
 def test_standalone_memory_requires_explicit_context_configuration():
-    with pytest.raises(ValueError, match="source_memory_config.*chunk_size"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Attention source memory requires source_memory_config with chunk_size grouping\.$",
+    ):
         AttentionSourceMemory(None)
 
 
@@ -162,11 +165,20 @@ def test_attention_memory_resolves_each_runtime_layout_independently(causal):
         assert actual[1].shape[-1] == sequence_length + memory_length
 
 
-def test_generator_output_width_is_validated_before_restoring_memory_rows(monkeypatch):
+def test_generator_output_width_is_validated_before_restoring_memory_rows():
     memory = memory_config().build()
-    monkeypatch.setattr(memory.model, "forward", lambda inputs: inputs[:, :3])
-    with pytest.raises(ValueError, match="must preserve row count and embedding width"):
-        memory(torch.ones(5, 2, 4))
+    source = torch.ones(5, 2, 4)
+
+    def drop_feature(module, inputs, output):
+        return output[:, :3]
+
+    with memory.model.register_forward_hook(drop_feature):
+        with pytest.raises(
+            ValueError,
+            match=r"^Attention memory generator must preserve row count and embedding width\.$",
+        ):
+            memory(source)
+    assert memory(source)[0].shape == (6, 4)
 
 
 @pytest.mark.parametrize("causal", [False, True])
@@ -366,16 +378,24 @@ def test_attention_paths_shapes_gradients_batch_independence_and_checkpoints(
 
 @pytest.mark.parametrize("chunk", [0, True, -1, 2.5])
 def test_invalid_chunk_sizes(chunk):
-    with pytest.raises((TypeError, ValueError), match="positive"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Attention source memory chunk_size must be a positive integer\.$",
+    ):
         memory_config(chunk=chunk).build()
 
 
 def test_group_count_and_context_mixing_models_are_rejected():
     config = memory_config()
     config.grouping_config.group_count = 3
-    with pytest.raises(ValueError, match="chunk_size only"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Attention memory supports chunk_size only, not group_count\.$",
+    ):
         config.build()
     config.grouping_config.group_count = None
     config.model_config = attention_config()
-    with pytest.raises(ValueError, match="independent rows"):
+    with pytest.raises(
+        ValueError, match=r"^Attention memory models must preserve independent rows;"
+    ):
         config.build()

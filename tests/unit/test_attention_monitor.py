@@ -704,6 +704,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
 
     def test_standard_monitor_adapter_supports_rank_three_and_four_only(self):
         adapter = AttentionMonitorAdapter()
+        self.assertIs(adapter.allow_approximation, True)
         batch_head_weights = torch.arange(24, dtype=torch.float32).view(3, 2, 2, 2)
         head_first_weights = batch_head_weights.permute(1, 0, 2, 3)
         expert_weights = torch.ones(1, 3, 2, 1, 2)
@@ -735,6 +736,10 @@ class TestAttentionDiagnostics(unittest.TestCase):
         torch.testing.assert_close(canonical, weights.reshape(6, 2, 2, 4))
         self.assertIsNone(adapter.canonicalize(weights, 0))
         self.assertIsNone(adapter.canonicalize(weights, 3))
+        self.assertIsNone(adapter.canonicalize(weights[:, :, :0], 0))
+        torch.testing.assert_close(
+            adapter.canonicalize(weights[:, :, :1], 1), canonical[:, :1]
+        )
 
         flattened = torch.arange(24, dtype=torch.float32).view(4, 2, 3)
         torch.testing.assert_close(
@@ -758,6 +763,7 @@ class TestAttentionDiagnostics(unittest.TestCase):
 
         self.assertIs(type(default_adapter), AttentionMonitorAdapter)
         self.assertIsInstance(self_adapter, ExactAttentionMonitorAdapter)
+        self.assertIs(self_adapter.allow_approximation, True)
         self.assertFalse(hasattr(self_attention, "_MONITOR_ADAPTER"))
 
     def test_diagnostics_use_the_selected_mixture_adapter(self):
@@ -765,8 +771,12 @@ class TestAttentionDiagnostics(unittest.TestCase):
             1, 2, 2, 1, 2
         )
 
+        normalized = torch.full_like(weights, 0.5)
         metrics = self.diagnostics().calculate(
-            AttentionObservation(exact_attention_weights=weights),
+            AttentionObservation(
+                exact_attention_weights=weights,
+                normalized_attention_weights=normalized,
+            ),
             num_heads=2,
             configured_dropout_probability=0.0,
             monitor_adapter=MixtureAttentionMonitorAdapter(),
@@ -775,6 +785,12 @@ class TestAttentionDiagnostics(unittest.TestCase):
         self.assertEqual(metrics.weight_source, "exact")
         self.assertEqual(metrics.per_head_entropy.shape, (2,))
         self.assertEqual(metrics.per_head_max_probability.shape, (2,))
+        torch.testing.assert_close(
+            metrics.pre_dropout_per_head_max_probability, torch.full((2,), 0.5)
+        )
+        torch.testing.assert_close(
+            metrics.pre_dropout_per_head_entropy, torch.tensor([2.0, 2.0]).log()
+        )
 
     def test_per_head_statistics_match_manual_probability_equations(self):
         weights = torch.tensor(

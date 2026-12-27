@@ -546,9 +546,17 @@ class TestMixerAttention(unittest.TestCase):
         ).build()
         values = torch.randn(2, 3, 2, requires_grad=True)
 
-        output, weights, loss = model(values, values, values)
+        routed_rows = []
+
+        def capture_rows(_module, args):
+            routed_rows.append(args[0].hidden.detach().clone())
+
+        with model.processor.mixing_model.register_forward_pre_hook(capture_rows):
+            output, weights, loss = model(values, values, values)
         output.square().mean().backward()
 
+        self.assertEqual(len(routed_rows), 1)
+        torch.testing.assert_close(routed_rows[0], values.transpose(1, 2).reshape(4, 3))
         self.assertEqual(output.shape, values.shape)
         self.assertIsNone(weights)
         torch.testing.assert_close(loss, torch.zeros_like(loss))
@@ -604,7 +612,17 @@ class TestMixerAttention(unittest.TestCase):
         invalid = _mixture_mixing_config()
         invalid.stack_config = None
 
-        with self.assertRaisesRegex(ValueError, "stack_config is required"):
+        with self.assertRaisesRegex(
+            ValueError,
+            r"^stack_config is required for a MixerAttention MixtureOfExpertsModelConfig\.",
+        ):
+            _mixer_config(mixing_model_config=invalid).build()
+
+        invalid.stack_config = HierarchicalReasoningModelRecurrentConfig()
+        with self.assertRaisesRegex(
+            ValueError,
+            r"^high_block_config and low_block_config .*HierarchicalReasoningModelRecurrentConfig\.",
+        ):
             _mixer_config(mixing_model_config=invalid).build()
 
         invalid_recurrent = _recurrent_stack(3)
@@ -696,7 +714,8 @@ class TestMixerAttention(unittest.TestCase):
                 ),
                 TypeError,
                 "mixing_model_config must be a LayerStackConfig or "
-                "RecurrentCompositionConfig",
+                "RecurrentCompositionConfig, or a MixtureOfExpertsModelConfig for "
+                "MixerAttention, got LinearLayerConfig",
             ),
         )
 
@@ -708,24 +727,43 @@ class TestMixerAttention(unittest.TestCase):
     def test_rejects_wrong_runtime_shape_type_and_empty_dimensions(self):
         model = _mixer_config(embedding_dim=2).build()
         cases = (
-            (torch.randn(2, 4, 2), RuntimeError, "sequence length"),
-            (torch.randn(2, 3, 4), RuntimeError, "embedding width"),
-            (torch.randn(3, 2), RuntimeError, "rank three"),
-            (torch.ones(2, 3, 2, dtype=torch.int64), RuntimeError, "floating point"),
-            (torch.empty(0, 3, 2), RuntimeError, "must be non-empty"),
-            (object(), TypeError, "must be a Tensor"),
+            (
+                torch.randn(2, 4, 2),
+                RuntimeError,
+                "sequence length must be at most 3, got 4",
+            ),
+            (
+                torch.randn(2, 3, 4),
+                RuntimeError,
+                "embedding width must be exactly 2, got 4",
+            ),
+            (torch.randn(3, 2), RuntimeError, "input must be rank three, got rank 2"),
+            (
+                torch.ones(2, 3, 2, dtype=torch.int64),
+                RuntimeError,
+                "input must be floating point",
+            ),
+            (
+                torch.empty(0, 3, 2),
+                RuntimeError,
+                "batch, sequence, and embedding dimensions must be non-empty",
+            ),
+            (object(), TypeError, "input must be a Tensor, got object"),
         )
 
         for values, error_type, message in cases:
             with self.subTest(message=message):
-                with self.assertRaisesRegex(error_type, message):
+                with self.assertRaisesRegex(error_type, f"^MixerAttention {message}"):
                     model(values, values, values)
 
     def test_rejects_non_self_masks_and_static_inputs(self):
         model = _mixer_config(embedding_dim=2).build()
         values = torch.randn(2, 3, 2)
         clone = values.clone()
-        with self.assertRaisesRegex(RuntimeError, "same tensor object"):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "^MixerAttention requires q, k, and v to be the same tensor object",
+        ):
             model(values, clone, values)
 
         unsupported_cases = (
@@ -735,20 +773,31 @@ class TestMixerAttention(unittest.TestCase):
         )
         for argument, unsupported_value, message in unsupported_cases:
             with self.subTest(argument=argument):
-                with self.assertRaisesRegex(RuntimeError, message):
+                with self.assertRaisesRegex(
+                    RuntimeError, f"^MixerAttention does not support {message}"
+                ):
                     model(values, values, values, **{argument: unsupported_value})
 
     def test_rejects_invalid_padding_masks(self):
         model = _mixer_config(embedding_dim=2).build()
         values = torch.randn(2, 3, 2)
         cases = (
-            (torch.zeros(2, 2, dtype=torch.bool), "batch and sequence dimensions"),
-            (torch.zeros(2, 3, dtype=torch.int64), "Boolean or additive"),
-            (torch.full((2, 3), 0.5), "Boolean or additive"),
+            (
+                torch.zeros(2, 2, dtype=torch.bool),
+                "match batch and sequence dimensions",
+            ),
+            (
+                torch.zeros(2, 3, device="meta", dtype=torch.bool),
+                "match the input device",
+            ),
+            (torch.zeros(2, 3, dtype=torch.int64), "be Boolean or additive 0/-inf"),
+            (torch.full((2, 3), 0.5), "be Boolean or additive 0/-inf"),
         )
         for padding_mask, message in cases:
             with self.subTest(message=message):
-                with self.assertRaisesRegex(ValueError, message):
+                with self.assertRaisesRegex(
+                    ValueError, f"^MixerAttention key padding mask must {message}"
+                ):
                     model(values, values, values, k_padding_mask=padding_mask)
 
     def test_rejects_non_shape_preserving_nested_output(self):
@@ -756,13 +805,15 @@ class TestMixerAttention(unittest.TestCase):
         model.processor.mixing_model = _WrongShapeModel()
         values = torch.randn(2, 3, 2)
 
-        with self.assertRaisesRegex(RuntimeError, "preserve input shape"):
+        with self.assertRaisesRegex(
+            RuntimeError, "^MixerAttention mixing model must preserve input shape"
+        ):
             model(values, values, values)
 
     def test_rejects_invalid_nested_state_hidden_dtype_and_device(self):
         values = torch.randn(2, 3, 2)
         cases = (
-            ("state", "must return a LayerState"),
+            ("state", "must return a LayerState, got Tensor"),
             ("hidden", "LayerState.hidden must be a Tensor"),
             ("dtype", "must preserve dtype"),
             ("device", "must preserve device"),
@@ -772,7 +823,9 @@ class TestMixerAttention(unittest.TestCase):
             with self.subTest(failure=failure):
                 model = _mixer_config(embedding_dim=2).build()
                 model.processor.mixing_model = _InvalidNestedResultModel(failure)
-                with self.assertRaisesRegex(RuntimeError, message):
+                with self.assertRaisesRegex(
+                    RuntimeError, f"^MixerAttention mixing model {message}"
+                ):
                     model(values, values, values)
 
     def test_attention_monitor_handles_no_projectors_or_weights(self):

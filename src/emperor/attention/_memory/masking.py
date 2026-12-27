@@ -63,6 +63,25 @@ class GroupedMemoryMask:
             attention_mask=extended_attention_mask,
         )
 
+    @staticmethod
+    def generator_padding(
+        extended: MultiHeadAttentionInputs, chunk_size: int
+    ) -> Tensor:
+        """Skip every member of chunks that no query in any head can read."""
+        source = extended.key.size(0)
+        padding = extended.key_padding_mask
+        assert padding is not None
+        padding = padding[:, :source]
+        pair = extended.attention_mask
+        if pair is None:
+            return padding
+        # The extended score mask already includes hard member exclusions
+        # and any user-supplied memory bias. Keep finite biases visible.
+        slots = pair.detach()[..., source:].amax(dim=-2)
+        hidden = slots.reshape(padding.size(0), -1, slots.size(-1)).amax(1).isneginf()
+        members = torch.arange(source, device=padding.device) // chunk_size
+        return padding.masked_fill(hidden.index_select(1, members), -torch.inf)
+
     def __group_valid_context_members(self, key_padding_mask: Tensor) -> Tensor:
         batch_size, source_length = key_padding_mask.shape
         num_context_chunks = (source_length + self.chunk_size - 1) // self.chunk_size

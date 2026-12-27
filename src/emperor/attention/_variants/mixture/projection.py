@@ -36,11 +36,22 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self.value_model = self.__create_kv_model("value", self.value_projection_dim)
         sampler_config = self.experts_config.resolve_sampler_config()
         self.sampler = sampler_config.build_with_router_input_dim(self.embedding_dim)
-        self.couples_rows = False
+        self.couples_rows = self.VALIDATOR.couples_projection_rows(self.experts_config)
         self.compact_padding = self.projections.has_source_penalty
-        for visit in ConfigurationVisit.walk(self.experts_config, "experts_config"):
+        self.__track_statistics(sampler_config, ("query",))
+        expert_roles = (
+            ("query", "key", "value") if self.use_kv_expert_models_flag else ("query",)
+        )
+        self.__track_statistics(self.experts_config.expert_model_config, expert_roles)
+
+    def __track_statistics(self, template: object, roles: tuple[str, ...]) -> None:
+        # The sampler sees only Q. Per-expert controllers can also observe
+        # shared-input K/V, even when a score column has no visible edge.
+        for visit in ConfigurationVisit.walk(template, "experts_config"):
             self.couples_rows |= self.VALIDATOR.couples_projection_rows(visit.config)
-            self.compact_padding |= self.VALIDATOR.needs_active_queries(visit.config)
+            if self.VALIDATOR.needs_active_queries(visit.config):
+                self.compact_padding = True
+                self.projections.statistic_roles.update(roles)
 
     def __create_expert_projection(self, output_dim: int) -> nn.Module:
         projection = replace(
@@ -97,15 +108,19 @@ class SparseTopKAttentionProjector(ProjectorBase):
         query = projected.view(
             *query.shape[:2], self.top_k, self.query_key_projection_dim
         )
-        compact_source = None
+        compact_key = compact_value = None
         if active is not None and state.shared_queries:
-            # K/V share positions with Q, but their hidden columns may differ.
-            compact_source = (
-                query_rows
-                if attention_inputs.key is attention_inputs.query
-                else attention_inputs.key.reshape(-1, self.embedding_dim).index_select(
-                    0, active
-                )
+            # Masked sources can differ even when the original rows were
+            # shared, for example when only K carries a routing penalty.
+            compact_key = attention_inputs.key.reshape(
+                -1, self.embedding_dim
+            ).index_select(0, active)
+            compact_value = (
+                compact_key
+                if attention_inputs.key is attention_inputs.value
+                else attention_inputs.value.reshape(
+                    -1, self.embedding_dim
+                ).index_select(0, active)
             )
         key = self.__compute_kv_projection(
             attention_inputs.key,
@@ -113,7 +128,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
             routing,
             state,
             self.query_key_projection_dim,
-            compact_source,
+            compact_key,
         )
         value = self.__compute_kv_projection(
             attention_inputs.value,
@@ -121,7 +136,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
             routing,
             state,
             self.value_projection_dim,
-            compact_source,
+            compact_value,
         )
         return replace(attention_inputs, query=query, key=key, value=value)
 

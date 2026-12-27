@@ -1,16 +1,24 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
 from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
+from emperor.attention._projection_validation import ProjectionTemplateValidator
 
 if TYPE_CHECKING:
     from emperor.attention._memory.config import AttentionSourceMemoryConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.augmentations.adaptive_parameters import GroupingConfig
     from emperor.config import ConfigBase
 
+    class _GroupingValidation(Protocol):
+        def validate_grouping_value(self, grouping: GroupingConfig) -> None: ...
 
-class AttentionSourceMemoryValidator:
+    class _GroupingOwner(Protocol):
+        VALIDATOR: _GroupingValidation
+
+
+class AttentionSourceMemoryValidator(ProjectionTemplateValidator):
     @classmethod
     def validate_config(cls, cfg: "AttentionSourceMemoryConfig") -> None:
         cls.validate_config_type(cfg)
@@ -18,6 +26,7 @@ class AttentionSourceMemoryValidator:
             raise ValueError(
                 "Attention source memory embedding_dim must be a positive integer."
             )
+        cls.validate_source_memory_config(cfg, embedding_dim=cfg.embedding_dim)
 
     @staticmethod
     def validate_config_type(config: object) -> None:
@@ -68,17 +77,64 @@ class AttentionSourceMemoryValidator:
             AdaptiveParameterGroupingScopeOptions.SEQUENCE,
         ):
             raise ValueError("Attention memory grouping must use SEQUENCE scope.")
-        cls.validate_context_model(getattr(grouping_config, "model_config", None))
+        cls.validate_context_model(
+            getattr(grouping_config, "model_config", None),
+            "source_memory_config.grouping_config.model_config",
+        )
 
     @classmethod
-    def validate_source_memory_config(cls, config: object) -> None:
+    def validate_source_memory_config(
+        cls, config: object, *, embedding_dim: int | None = None
+    ) -> None:
         cls.validate_context_config(config)
-        generator = cast("AttentionSourceMemoryConfig", config).model_config
-        if generator is not None:
-            cls.validate_generator_config(generator)
+        memory = cast("AttentionSourceMemoryConfig", config)
+        if memory.model_config is not None:
+            cls.validate_generator_config(memory.model_config)
+        if embedding_dim is None:
+            return
+        cls.validate_grouping_projection(
+            memory.context_grouping(embedding_dim), embedding_dim
+        )
+        if memory.model_config is not None:
+            cls.validate_projection_stack(
+                memory.model_config, embedding_dim, embedding_dim
+            )
 
-    @staticmethod
-    def validate_context_model(config: "ConfigBase | None") -> None:
+    @classmethod
+    def validate_grouping_projection(
+        cls, grouping: "GroupingConfig", width: int
+    ) -> None:
+        from emperor.augmentations.adaptive_parameters import (
+            AttentionGroupingConfig,
+            MeanStdGroupingConfig,
+        )
+        from emperor.halting import HaltingConfig
+        from emperor.sampler import SamplerConfig
+
+        owner = cast("_GroupingOwner", grouping.registry_owner())
+        owner.VALIDATOR.validate_grouping_value(grouping)
+        if isinstance(grouping, AttentionGroupingConfig):
+            inputs, outputs = width, 1
+        elif isinstance(grouping, MeanStdGroupingConfig):
+            inputs, outputs = 2 * width, width
+        else:
+            return
+        # The grouping interface returns only the summary, whereas the
+        # subsequent memory generator propagates its own auxiliary loss.
+        scorer = grouping.model_config
+        for visit in ConfigurationVisit.walk(
+            scorer, "source_memory_config.grouping_config.model_config"
+        ):
+            # Halting and parametric sampling both return loss tensors at
+            # zero penalty. Grouping requires a state whose loss is absent.
+            if isinstance(visit.config, (HaltingConfig, SamplerConfig)):
+                raise ValueError(
+                    f"{visit.path} cannot carry an auxiliary loss in a grouping model."
+                )
+        cls.validate_projection_stack(scorer, inputs, outputs)
+
+    @classmethod
+    def validate_context_model(cls, config: "ConfigBase | None", path: str) -> None:
         from emperor.attention import MixerAttentionConfig, MultiHeadAttentionConfig
         from emperor.experts import MixtureOfExpertsConfig
         from emperor.layers import (
@@ -100,15 +156,11 @@ class AttentionSourceMemoryValidator:
             raise ValueError(
                 "Attention memory models must preserve independent rows; use a linear, layer, layer-stack, or recurrent-layer configuration."
             )
-        if any(
-            AdaptiveGroupingTraversal(
-                config, root="source_memory.model_config"
-            ).configs()
-        ):
+        if any(AdaptiveGroupingTraversal(config, root=path).configs()):
             raise ValueError(
                 "Attention memory models require independent rows; adaptive parameter grouping is unsupported inside their generators or scorers."
             )
-        for visit in ConfigurationVisit.walk(config, "source_memory.model_config"):
+        for visit in ConfigurationVisit.walk(config, path):
             if isinstance(
                 visit.config,
                 (
@@ -120,6 +172,7 @@ class AttentionSourceMemoryValidator:
                 raise ValueError(
                     "Attention memory generators and grouping models must preserve independent rows; attention and expert routing can mix contexts."
                 )
+        cls.validate_independent_rows(config, path)
 
     @classmethod
     def validate_generator_config(cls, config: object) -> None:
@@ -127,7 +180,7 @@ class AttentionSourceMemoryValidator:
 
         if not isinstance(config, ConfigBase):
             raise TypeError("Attention memory model_config must be a ConfigBase.")
-        cls.validate_context_model(config)
+        cls.validate_context_model(config, "source_memory_config.model_config")
 
     @staticmethod
     def validate_generator_output(
