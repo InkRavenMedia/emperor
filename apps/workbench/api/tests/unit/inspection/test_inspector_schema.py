@@ -8,11 +8,13 @@ import os
 import sys
 import tempfile
 import unittest
+from typing import get_args
 from pathlib import Path
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib")
 
 import models.linears.linear.config as linear_config
+from emperor.attention import AttentionVariants
 from emperor.layers import LayerGateOptions, WeightedResidualConfig
 from emperor.layers import ActivationOptions
 from emperor.memory import WeightedDynamicMemoryConfig
@@ -476,9 +478,12 @@ class InspectorSchemaTests(unittest.TestCase):
             with self.subTest(model_name=model_name):
                 fields = _fields_by_key(self.config_schema(model_name))
                 selector = fields["attention_option"]
-                choices = {"SparseTopKAttentionConfig", "SoftMixtureAttentionConfig"}
-                if model_name == "vit/expert_linear_adaptive":
-                    choices.add("SelfAttentionConfig")
+                variants = {
+                    "bert": AttentionVariants.SelfProcessing,
+                    "gpt": AttentionVariants.Causal,
+                    "vit": AttentionVariants.Bidirectional,
+                }[model_name.split("/")[0]]
+                choices = {choice.__name__ for choice in get_args(variants)}
                 self.assertEqual(selector["default"], "SparseTopKAttentionConfig")
                 self.assertEqual(set(selector["choices"]), choices)
                 self.assertEqual(
@@ -502,6 +507,32 @@ class InspectorSchemaTests(unittest.TestCase):
                             }
                         ],
                     )
+
+    def test_attention_paths_expose_compatible_choices_and_projector_help(self) -> None:
+        for name, key, prefix, excluded in (
+            ("vit/linear", "attention_option", "attn", "MambaMixerConfig"),
+            ("gpt/linear", "attention_option", "attn", "FourierMixerConfig"),
+            (
+                "mlp_mixer/linear",
+                "token_mixer_option",
+                "token_mixer",
+                "HyenaMixerConfig",
+            ),
+            (
+                "transformer/linear",
+                "decoder_cross_attn_option",
+                "decoder_cross_attn",
+                "DepthwiseMixerConfig",
+            ),
+        ):
+            with self.subTest(name=name):
+                fields = _fields_by_key(self.config_schema(name))
+                self.assertIn("PerformerAttentionConfig", fields[key]["choices"])
+                self.assertNotIn(excluded, fields[key]["choices"])
+                self.assertIn("type", fields[f"{prefix}_variant_config"]["description"])
+                self.assertIn(
+                    "shared", fields[f"{prefix}_query_model_config"]["description"]
+                )
 
     def test_grouped_bert_schemas_hide_builder_internals(self) -> None:
         common_public_fields = {

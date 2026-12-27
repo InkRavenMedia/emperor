@@ -96,11 +96,9 @@ class MultiHeadAttentionConfig(ConfigBase, ProjectionTemplates):
         "embedding], False selects [sequence, batch, embedding], and None requires "
         "an enclosing recurrent layout for batched inputs."
     )
-    projection_model_config: "LayerStackConfig | RecurrentCompositionConfig | None" = (
-        optional_field(
-            "Projection-model configuration used to build the query/key/value/output "
-            "projections."
-        )
+    projection_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Shared linear, stack, recurrent or independently routed expert template. "
+        "Each active role without an override builds its own model."
     )
     relative_positional_embedding_config: "RelativePositionalEmbeddingConfig | None" = (
         optional_field("Configuration for the relative positional embedding module.")

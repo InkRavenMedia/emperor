@@ -143,16 +143,12 @@ class MultiHeadAttentionValidator(
         from emperor.embedding.relative import (
             RelativePositionalEmbeddingConfig,
         )
-        from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 
         projection = cast(object, cfg.projection_model_config)
-        if projection is not None and not isinstance(
-            projection,
-            (LayerStackConfig, RecurrentCompositionConfig),
-        ):
+        if projection is not None and not cls.is_projection_template(projection):
             raise TypeError(
-                "projection model configuration must be a LayerStackConfig or "
-                "RecurrentCompositionConfig, received "
+                "projection model configuration must be a LayerStackConfig, "
+                "RecurrentCompositionConfig, LinearLayerConfig or MixtureOfExpertsModelConfig, received "
                 f"{type(cfg.projection_model_config).__name__}."
             )
         relative_config = cast(object, cfg.relative_positional_embedding_config)

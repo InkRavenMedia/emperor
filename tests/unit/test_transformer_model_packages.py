@@ -294,7 +294,7 @@ class TestTransformerModelPackages(unittest.TestCase):
             for key in iter_supported_config_keys(gpt_config)
             if key.startswith(("ATTN_", "FF_"))
         }
-        expected.add("ATTN_ZERO_ATTENTION_FLAG")
+        expected.update({"ATTN_ZERO_ATTENTION_FLAG", "ATTN_OPTION"})
         recurrent_variant_fields = {
             f"{prefix}_RECURRENT_{suffix}"
             for prefix in ("ATTN", "FF")
@@ -367,6 +367,19 @@ class TestTransformerModelPackages(unittest.TestCase):
                         "zero_attention_flag",
                         "source_memory_flag",
                         *SOURCE_MEMORY_FIELDS,
+                        "attention_option",
+                        "variant_config",
+                        "weight_dropout_probability",
+                        "projection_model_config",
+                        "query_model_config",
+                        "key_model_config",
+                        "value_model_config",
+                        "output_model_config",
+                        "projection_strategy",
+                        "score_mode",
+                        "normalizer",
+                        "window_radius",
+                        "num_key_value_heads",
                         "stack_options",
                         "layer_controller_options",
                         "dynamic_memory_options",

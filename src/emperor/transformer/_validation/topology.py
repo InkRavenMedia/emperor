@@ -1,7 +1,11 @@
 from typing import TYPE_CHECKING, Protocol, cast
 
 from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
-from emperor.attention import MultiHeadAttentionConfig, SelfAttentionConfig
+from emperor.attention import (
+    AttentionVariants,
+    MultiHeadAttentionConfig,
+    SelfAttentionConfig,
+)
 from emperor.layers import (
     LayerConfig,
     LayerStackConfig,
@@ -18,7 +22,9 @@ if TYPE_CHECKING:
     from emperor.transformer._model import Transformer
 
     class _AttentionChecks(Protocol):
-        def validate_config(self, config: MultiHeadAttentionConfig) -> None: ...
+        def validate_config(
+            self, config: AttentionVariants.SelfProcessing | AttentionVariants.Cross
+        ) -> None: ...
         def validate_head_divisibility(
             self, config: MultiHeadAttentionConfig
         ) -> None: ...
@@ -63,7 +69,9 @@ class TransformerTopologyValidator(ValidatorBase):
                 )
 
     @staticmethod
-    def validate_cross_template(config: MultiHeadAttentionConfig) -> None:
+    def validate_attention_template(
+        config: AttentionVariants.SelfProcessing | AttentionVariants.Cross,
+    ) -> None:
         cast("_AttentionOwner", config.registry_owner()).VALIDATOR.validate_config(
             config
         )

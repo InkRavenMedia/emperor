@@ -31,7 +31,7 @@ class TokenMixer(Module):
         self.sequence_length = cast(int, self.cfg.sequence_length)
         self.batch_first_flag = cast(bool, self.cfg.batch_first_flag)
         self.causal_attention_mask_flag = self.cfg.causal_attention_mask_flag is True
-        self.VALIDATOR.validate(self)
+        self.VALIDATOR.validate_config(self.cfg)
         self._build_mixer()
         if self.cfg.target_dtype is not None:
             self.to(dtype=self.cfg.target_dtype)

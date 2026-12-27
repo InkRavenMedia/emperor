@@ -3,9 +3,6 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import partial
 
-import torch
-
-from emperor.attention import SparseTopKAttentionConfig
 from emperor.experts import (
     MixtureOfExpertsLayerConfig,
     MixtureOfExpertsModelConfig,
@@ -32,6 +29,7 @@ from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
 from models._expert_mixture import build_expert_mixture, token_routing_width
 from models._residual_stack import residual_source_from_settings
+from models.transformer._attention import translation_attention, use_sparse_attention
 from models.transformer._experiment_builder import (
     assemble_experiment,
     expanded_stacks,
@@ -158,41 +156,43 @@ def _attention(
             "Source memory is supported only for self-attention, not decoder cross-attention."
         )
     experts = runtime.attention_expert_options
+    use_experts = use_sparse_attention(
+        attention_options, self_attention, experts.use_kv_expert_models_flag
+    )
     source_memory_config = _source_memory.build_source_memory_config(attention_options)
-    experts_config = _experts_config(
-        runtime,
-        runtime.model_dim,
-        runtime.model_dim,
-        experts,
+    experts_config = (
+        _experts_config(
+            runtime,
+            runtime.model_dim,
+            runtime.model_dim,
+            experts,
+        )
+        if use_experts
+        else None
     )
     use_kv_expert_models = (
-        self_attention and experts.use_kv_expert_models_flag is not False
+        use_experts
+        and self_attention
+        and experts.use_kv_expert_models_flag is not False
     )
-    if not isinstance(experts_config, SparseTopKMixtureOfExpertsConfig):
+    if experts_config is not None and not isinstance(
+        experts_config, SparseTopKMixtureOfExpertsConfig
+    ):
         raise ValueError("Transformer attention requires sparse Top-K experts.")
     projection_model_config = None
     if not use_kv_expert_models:
         projection_model_config = _projection_stack(runtime, attention_options)
-    return SparseTopKAttentionConfig(
-        batch_size=runtime.batch_size,
-        num_heads=attention_options.num_heads,
-        embedding_dim=runtime.model_dim,
-        query_key_projection_dim=runtime.model_dim,
-        value_projection_dim=runtime.model_dim,
-        target_sequence_length=target_length,
-        source_sequence_length=source_length,
-        target_dtype=torch.float32,
-        dropout_probability=runtime.dropout_probability,
-        zero_attention_flag=attention_options.zero_attention_flag,
-        causal_attention_mask_flag=causal,
-        add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-        batch_first_flag=True,
-        projection_model_config=projection_model_config,
-        relative_positional_embedding_config=None,
-        source_memory_flag=attention_options.source_memory_flag,
-        source_memory_config=source_memory_config,
-        experts_config=experts_config,
-        use_kv_expert_models_flag=use_kv_expert_models,
+    return translation_attention(
+        runtime,
+        attention_options,
+        target_length=target_length,
+        source_length=source_length,
+        causal=causal,
+        self_attention=self_attention,
+        projection=projection_model_config,
+        source_memory=source_memory_config,
+        experts=experts_config,
+        use_kv_expert_models=use_kv_expert_models,
     )
 
 

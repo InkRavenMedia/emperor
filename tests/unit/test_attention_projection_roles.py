@@ -704,3 +704,61 @@ def test_projection_descendants_use_effective_output_overrides_before_rng(
     with pytest.raises((TypeError, ValueError), match=field + "|last layer bias"):
         cfg.build()
     assert torch.equal(state, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("kind", ["linear", "adaptive", "expert"])
+@pytest.mark.parametrize("strategy", list(SelfAttentionProjectionStrategy))
+def test_shared_template_accepts_the_same_models_as_individual_roles(kind, strategy):
+    from emperor.linears import LinearLayerConfig
+
+    if kind == "expert":
+        template, _ = _penalized_expert()
+    elif kind == "adaptive":
+        template = default_adaptive_projection(hidden_dim=6, num_layers=1)
+    else:
+        template = LinearLayerConfig(bias_flag=False)
+    initial = deepcopy(template)
+    config = replace(
+        plain_config(SelfAttentionConfig),
+        projection_strategy=strategy,
+        projection_model_config=template,
+    )
+    torch.manual_seed(207)
+    first = config.build()
+    second = config.build()
+    assert template == initial
+    models = [
+        getattr(first.projector, name + "_model") for name in config.projection_shapes()
+    ]
+    assert len(set(map(id, models))) == len(models)
+    assert all(type(m) is template.registry_owner() for m in models)
+    assert set(first.parameters()).isdisjoint(second.parameters())
+    data = torch.randn(2, 4, 4, requires_grad=True)
+    mask = torch.tensor([[False, True, False, False], [False] * 4])
+    # Top-k routing may leave individual experts unused. Check every
+    # parameter of every active child, including the routers.
+    active = set()
+
+    def record(module, args, result):
+        active.update(module.parameters(recurse=False))
+
+    handles = [
+        module.register_forward_hook(record)
+        for module in first.modules()
+        if list(module.parameters(recurse=False))
+    ]
+    try:
+        result, _, aux = first(data, data, data, k_padding_mask=mask)
+    finally:
+        for handle in handles:
+            handle.remove()
+    objective = (result * torch.randn_like(result)).sum()
+    if kind == "expert":
+        assert aux is not None and aux.requires_grad and aux > 0
+        objective = objective + aux
+        assert all(active.intersection(model.parameters()) for model in models)
+    else:
+        assert active == set(first.parameters())
+    gradients = torch.autograd.grad(objective, [data, *active])
+    assert all(grad.isfinite().all() for grad in gradients)
+    assert gradients[0].count_nonzero()

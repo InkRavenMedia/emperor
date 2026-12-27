@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import fields
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 from emperor.attention import (
     AttentionVariants,
@@ -17,19 +17,77 @@ from emperor.attention import (
     SynthesizerAttentionConfig,
     SynthesizerModeOptions,
 )
+from emperor.transformer import TransformerDecoderLayer
 from models._attention_options import SELECTION_FIELDS, AttentionPathOptions, Variant
 
 
-def _family(options: AttentionPathOptions, default: type[Variant]) -> type[Variant]:
+def attention_family(
+    options: AttentionPathOptions, default: type[Variant]
+) -> type[Variant]:
     choice = options.attention_option
     template = options.variant_config
     if template is None:
-        return choice or default
+        return default if choice is None else choice
     if choice is not None and type(template) is not choice:
         raise ValueError(
             "attn_variant_config must match the selected attention_option."
         )
     return type(template)
+
+
+def _geometry(
+    default: MultiHeadAttentionConfig,
+    available: set[str],
+    explicit: dict[str, Any],
+) -> dict[str, Any]:
+    resolved: dict[str, Any] = {}
+    geometry = {
+        "batch_size": default.batch_size,
+        "embedding_dim": default.embedding_dim,
+        "batch_first_flag": True,
+        "target_sequence_length": default.target_sequence_length,
+        "source_sequence_length": default.source_sequence_length,
+        "sequence_length": default.target_sequence_length,
+        "causal_attention_mask_flag": default.causal_attention_mask_flag,
+        "target_dtype": default.target_dtype,
+        "num_heads": default.num_heads,
+    }
+    for key, value in geometry.items():
+        if key in available:
+            if key in explicit and (
+                type(explicit[key]) is not type(value) or explicit[key] != value
+            ):
+                raise ValueError(
+                    f"{key} in attn_variant_config conflicts with the model's {key}."
+                )
+            resolved[key] = value
+    return resolved
+
+
+def _projection_defaults(
+    default: MultiHeadAttentionConfig,
+    family: type[Variant],
+    available: set[str],
+    explicit: dict[str, Any],
+) -> dict[str, Any]:
+    resolved = {
+        item.name: getattr(default, item.name)
+        for item in fields(default)
+        if item.name in available
+    }
+    if family is SelfAttentionConfig and not isinstance(default, SelfAttentionConfig):
+        resolved.update(
+            projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
+            average_attention_weights_flag=False,
+            return_attention_weights_flag=False,
+        )
+    if family is SynthesizerAttentionConfig:
+        resolved["average_attention_weights_flag"] = False
+        if explicit.get("mode") is not SynthesizerModeOptions.QUERY_CONDITIONED:
+            resolved["query_key_projection_dim"] = 0
+    if issubclass(family, (DifferentialAttentionConfig, LinearAttentionConfig)):
+        resolved["dropout_probability"] = 0.0
+    return resolved
 
 
 def _fill_template(
@@ -48,52 +106,29 @@ def _fill_template(
             if (value := getattr(template, item.name)) is not None
         }
     )
-    projected = issubclass(family, MultiHeadAttentionConfig)
-    available = {item.name for item in fields(family)}
-    geometry = {
-        "batch_size": default.batch_size,
-        "embedding_dim": default.embedding_dim,
-        "batch_first_flag": True,
-        "target_sequence_length": default.target_sequence_length,
-        "source_sequence_length": default.source_sequence_length,
-        "sequence_length": default.target_sequence_length,
-        "causal_attention_mask_flag": default.causal_attention_mask_flag,
-        "target_dtype": default.target_dtype,
-        "num_heads": default.num_heads,
-    }
-    resolved: dict[str, Any] = {}
-    for key, value in geometry.items():
-        if key in available:
-            if key in explicit and (
-                type(explicit[key]) is not type(value) or explicit[key] != value
-            ):
-                raise ValueError(
-                    f"{key} in attn_variant_config conflicts with the model's {key}."
-                )
-            resolved[key] = value
-    if projected:
-        resolved.update(
-            {
-                item.name: getattr(default, item.name)
-                for item in fields(default)
-                if item.name in available
-            }
-        )
-        if family is SelfAttentionConfig and not isinstance(
-            default, SelfAttentionConfig
-        ):
-            resolved.update(
-                projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
-                average_attention_weights_flag=False,
-                return_attention_weights_flag=False,
+    for flag in (
+        "source_memory_flag",
+        "add_key_value_bias_flag",
+        "zero_attention_flag",
+        "use_kv_expert_models_flag",
+    ):
+        if flag in explicit and explicit[flag] is not getattr(default, flag, None):
+            raise ValueError(
+                f"attn_variant_config.{flag} conflicts with the package {flag}."
             )
-        if (
-            family is SynthesizerAttentionConfig
-            and explicit.get("mode") is not SynthesizerModeOptions.QUERY_CONDITIONED
-        ):
-            resolved["query_key_projection_dim"] = 0
-        if issubclass(family, (DifferentialAttentionConfig, LinearAttentionConfig)):
-            resolved["dropout_probability"] = 0.0
+    if "source_memory_config" in explicit:
+        if not default.source_memory_flag:
+            raise ValueError(
+                "attn_variant_config.source_memory_config requires the package source_memory_flag."
+            )
+        if explicit["source_memory_config"] != default.source_memory_config:
+            raise ValueError(
+                "Conflicting source_memory_config. Configure source memory on the package path."
+            )
+    available = {item.name for item in fields(family)}
+    resolved = _geometry(default, available, explicit)
+    if issubclass(family, MultiHeadAttentionConfig):
+        resolved.update(_projection_defaults(default, family, available, explicit))
     else:
         if default.add_key_value_bias_flag or default.zero_attention_flag:
             raise ValueError("Token mixers cannot use synthetic attention sources.")
@@ -120,11 +155,7 @@ def _fill_template(
     return family(**resolved)
 
 
-def select_attention(
-    default: AttentionVariants.SelfProcessing,
-    options: AttentionPathOptions,
-) -> AttentionVariants.SelfProcessing:
-    """Keep the original builder's defaults for unchanged package configurations."""
+def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> Variant:
     if type(default) is options.attention_option or options.attention_option is None:
         if all(
             getattr(options, name) is None
@@ -132,17 +163,24 @@ def select_attention(
             if name != "attention_option"
         ):
             return default
-    assert isinstance(default, MultiHeadAttentionConfig)
-    family = _family(options, type(default))
-    allowed = (
-        AttentionVariants.Causal
-        if default.causal_attention_mask_flag
-        else AttentionVariants.Bidirectional
-    )
-    if not isinstance(cast(object, family), type) or not issubclass(family, allowed):
-        raise ValueError(
-            f"attention_option {family!r} is incompatible with causal_attention_mask_flag={default.causal_attention_mask_flag}."
+    if not isinstance(default, MultiHeadAttentionConfig):
+        raise TypeError("Expected a projected package attention default.")
+    family = attention_family(options, type(default))
+    if cross:
+        if family not in get_args(AttentionVariants.Cross):
+            raise ValueError(
+                f"attention_option {family!r} cannot be used for cross-attention."
+            )
+    else:
+        allowed = (
+            AttentionVariants.Causal
+            if default.causal_attention_mask_flag
+            else AttentionVariants.Bidirectional
         )
+        if family not in get_args(allowed):
+            raise ValueError(
+                f"attention_option {family!r} is incompatible with causal_attention_mask_flag={default.causal_attention_mask_flag}."
+            )
     if (
         issubclass(family, (SparseTopKAttentionConfig, SoftMixtureAttentionConfig))
         and type(default) is not family
@@ -150,6 +188,30 @@ def select_attention(
         raise ValueError(
             "Mixture attention requires a matching expert package and routing settings."
         )
+    selected = _fill_template(default, family, options)
+    validator = TransformerDecoderLayer.VALIDATOR
+    validator.validate_attention_template(selected)
+    if cross:
+        validator.validate_cross_attention_config(selected)
+    else:
+        validator.validate_aligned_positions(
+            cast(AttentionVariants.SelfProcessing, selected)
+        )
+    return selected
+
+
+def select_attention(
+    default: AttentionVariants.SelfProcessing,
+    options: AttentionPathOptions,
+) -> AttentionVariants.SelfProcessing:
+    """Keep the original builder's defaults for unchanged package configurations."""
     return cast(
-        AttentionVariants.SelfProcessing, _fill_template(default, family, options)
+        AttentionVariants.SelfProcessing, _select(default, options, cross=False)
     )
+
+
+def select_cross_attention(
+    default: AttentionVariants.Cross,
+    options: AttentionPathOptions,
+) -> AttentionVariants.Cross:
+    return cast(AttentionVariants.Cross, _select(default, options, cross=True))

@@ -291,3 +291,17 @@ def test_bad_cross_pair_mask_rejects_before_running_decoder_dropout(family):
             )
     assert not calls
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("causal", [True, False])
+def test_synthesizer_must_not_advance_the_causal_frontier_at_aligned_positions(causal):
+    cfg = _attention("SynthesizerAttentionConfig", causal=causal)
+    cfg.query_offset = 1
+    base = decoder_config() if causal else encoder_config(grouped_feed_forward=False)
+    layer = replace(
+        base, **{"self_attention_config" if causal else "attention_config": cfg}
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="query_offset"):
+        layer.build()
+    assert torch.equal(before, torch.random.get_rng_state())

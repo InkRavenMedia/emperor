@@ -28,8 +28,7 @@ from emperor.memory import (
     GatedResidualDynamicMemoryConfig,
     MemoryPositionOptions,
 )
-from models import _attention_settings, _sequence_expansion
-from models import _attention_source_memory as _source_memory
+from models import _attention_options, _attention_settings, _sequence_expansion
 from models._recurrent_compression import RecurrentCompressionOptions
 from models._recurrent_roles import RecurrentRoleOptions
 from models._recurrent_variants import RecurrentHaltingModelOptions
@@ -248,7 +247,7 @@ class RecurrentControllerOptions(RecurrentRoleOptions):
 
 
 @dataclass(frozen=True)
-class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
+class TransformerAttentionOptions(_attention_options.AttentionPathOptions):
     num_heads: int = 4
     add_key_value_bias_flag: bool = False
     zero_attention_flag: bool = False

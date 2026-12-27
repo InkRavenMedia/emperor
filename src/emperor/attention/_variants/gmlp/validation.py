@@ -6,8 +6,7 @@ import torch
 from emperor.attention._token_validation import LearnedTokenMixerValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._config import GMLPMixerConfig
-    from emperor.attention._token_mixer import TokenMixer
+    from emperor.attention._config import GMLPMixerConfig, TokenMixerConfig
 
 
 class GMLPMixerValidator(LearnedTokenMixerValidator):
@@ -18,13 +17,13 @@ class GMLPMixerValidator(LearnedTokenMixerValidator):
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        cfg = cast("GMLPMixerConfig", model.cfg)
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        cfg = cast("GMLPMixerConfig", config)
         if cfg.hidden_dim is not None and (
             type(cfg.hidden_dim) is not int or cfg.hidden_dim <= 0
         ):
             raise ValueError("hidden_dim must be a positive integer.")
-        super().validate(model)
+        super().validate_config(config)
 
         initial = torch.get_default_dtype()
         dtype = cfg.target_dtype or initial

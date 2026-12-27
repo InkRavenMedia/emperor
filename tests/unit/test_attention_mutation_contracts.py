@@ -510,8 +510,8 @@ class TestMultiHeadAttentionValidatorMutationContracts(
                     projection_model_config=object(),
                     relative_positional_embedding_config=None,
                 ),
-                "projection model configuration must be a LayerStackConfig or "
-                "RecurrentCompositionConfig, received object.",
+                "projection model configuration must be a LayerStackConfig, "
+                "RecurrentCompositionConfig, LinearLayerConfig or MixtureOfExpertsModelConfig, received object.",
             ),
             (
                 SimpleNamespace(

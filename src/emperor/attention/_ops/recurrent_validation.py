@@ -6,9 +6,8 @@ from torch import Tensor
 from emperor.attention._token_validation import LearnedTokenMixerValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._config import RecurrentMixerConfig
+    from emperor.attention._config import RecurrentMixerConfig, TokenMixerConfig
     from emperor.attention._ops.recurrent import RecurrentMixer
-    from emperor.attention._token_mixer import TokenMixer
 
 
 class RecurrentMixerValidator(LearnedTokenMixerValidator):
@@ -25,11 +24,11 @@ class RecurrentMixerValidator(LearnedTokenMixerValidator):
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        cfg = cast("RecurrentMixerConfig", model.cfg)
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        cfg = cast("RecurrentMixerConfig", config)
         cls.validate_geometry(cfg)
-        super().validate(model)
-        if not model.causal_attention_mask_flag:
+        super().validate_config(config)
+        if not config.causal_attention_mask_flag:
             raise ValueError(
                 "Recurrent mixers require causal_attention_mask_flag=True."
             )

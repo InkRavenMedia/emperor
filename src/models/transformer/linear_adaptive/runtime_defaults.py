@@ -12,7 +12,12 @@ from emperor.augmentations.adaptive_parameters import (
 )
 from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_values
-from models import _attention_settings, _learned_grouping, _sequence_expansion
+from models import (
+    _attention_options,
+    _attention_settings,
+    _learned_grouping,
+    _sequence_expansion,
+)
 from models import _attention_source_memory as _source_memory
 from models._flat_updates import pop_prefixed_updates as _pop_updates
 from models._recurrent_compression import (
@@ -188,6 +193,7 @@ def attention_options_from_config(
         zero_attention_flag=getattr(config_module, f"{prefix}_ZERO_ATTENTION_FLAG"),
         source_memory_flag=getattr(config_module, f"{prefix}_SOURCE_MEMORY_FLAG"),
         **_source_memory.source_memory_defaults(config_module, prefix=prefix),
+        **_attention_options.path_defaults(config_module, prefix),
         stack_options=SubmoduleStackOptions(
             hidden_dim=getattr(config_module, f"{prefix}_STACK_HIDDEN_DIM"),
             num_layers=getattr(config_module, f"{prefix}_NUM_LAYERS"),
@@ -523,6 +529,7 @@ def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
         "stack_bias_flag": ("stack_options", "bias_flag"),
     }
     if attention:
+        mapping.update(_attention_options.PATH_FIELDS)
         for name in (
             "num_heads",
             "add_key_value_bias_flag",
@@ -749,7 +756,7 @@ def resolve_transformer_path_options(
     cross_attention_updates = {
         key: value
         for key, value in attention_updates.items()
-        if not key.startswith("source_memory_")
+        if not key.startswith("source_memory_") and key != "window_radius"
     }
     encoder_attention = _apply_path_updates(
         encoder_attention,
