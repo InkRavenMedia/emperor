@@ -170,3 +170,21 @@ def test_causal_prefix_dispatch_preserves_large_common_offsets(leading_padding, 
     (actual_grad,) = torch.autograd.grad(result.sum(), logits)
     (reference_grad,) = torch.autograd.grad(reference.sum(), logits)
     torch.testing.assert_close(actual_grad, reference_grad)
+
+
+def test_decompression_validates_without_returning_or_replacing_weights():
+    class RejectingValidator(SoftSlotRouting.VALIDATOR):
+        @staticmethod
+        def validate_combine_weights(weights):
+            raise RuntimeError("rejected combine weights")
+
+    class RejectingRouting(SoftSlotRouting):
+        VALIDATOR = RejectingValidator
+
+    routing = RejectingRouting()
+    slots = routing.compress_tokens(torch.ones(2, 3, 4), torch.ones(2, 3, 2))
+    weights = routing.combine_weights
+    assert SoftSlotRouting.VALIDATOR.validate_combine_weights(weights) is None
+    with pytest.raises(RuntimeError, match="rejected combine weights"):
+        routing.decompress_slots(slots)
+    assert routing.combine_weights is weights

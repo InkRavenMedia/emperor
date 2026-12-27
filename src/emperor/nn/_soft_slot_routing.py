@@ -1,3 +1,5 @@
+from typing import cast
+
 import torch
 from torch import Tensor
 
@@ -36,7 +38,9 @@ class SoftSlotRouting:
         return slots
 
     def decompress_slots(self, slots: Tensor) -> Tensor:
-        combine_weights = self.VALIDATOR.require_combine_weights(self.combine_weights)
+        combine_weights = self.combine_weights
+        self.VALIDATOR.validate_combine_weights(combine_weights)
+        combine_weights = cast(Tensor, combine_weights)
         self.VALIDATOR.validate_processed_slots(
             slots, combine_weights, self.causal_prefix_flag
         )

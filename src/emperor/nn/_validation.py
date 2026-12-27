@@ -65,10 +65,9 @@ class SoftSlotRoutingValidator:
             )
 
     @staticmethod
-    def require_combine_weights(weights: Tensor | None) -> Tensor:
+    def validate_combine_weights(weights: Tensor | None) -> None:
         if weights is None:
             raise RuntimeError("Compress tokens before decompressing slots.")
-        return weights
 
     @staticmethod
     def validate_processed_slots(
