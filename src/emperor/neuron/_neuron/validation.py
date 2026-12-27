@@ -181,3 +181,17 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
                 "Neuron input feature dimension must match terminal_config.input_dim, "
                 f"received input_dim={input_dim} and input shape {tuple(input.shape)}."
             )
+
+    @staticmethod
+    def validate_route_halting_model(model: object) -> None:
+        from emperor.halting import AdaptiveComputationTime
+
+        if not isinstance(model, AdaptiveComputationTime):
+            raise TypeError("A winning Neuron requires an ACT route predictor.")
+
+    @staticmethod
+    def validate_tensor_compression(model: Neuron) -> None:
+        if model.sequence_compressor is not None:
+            raise ValueError(
+                "Neuron sequence compression requires whole-sequence input."
+            )

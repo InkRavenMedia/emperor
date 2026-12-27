@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -61,6 +61,5 @@ class Nucleus(Module):
         if not callable(run_with_state):
             return LayerState.run_tensor_module(self.model, input)
         state = run_with_state(input)
-        if not isinstance(state, LayerState):
-            raise TypeError("The nucleus model's forward_state must return LayerState")
-        return state
+        self.VALIDATOR.validate_forward_state_result(state)
+        return cast(LayerState, state)
