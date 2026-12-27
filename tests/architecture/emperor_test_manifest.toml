@@ -1197,6 +1197,7 @@ modules = [
   "src/emperor/datasets/text/masked_language_modeling/__init__.py",
   "src/emperor/datasets/text/masked_language_modeling/_collation.py",
   "src/emperor/datasets/text/masked_language_modeling/_datasets.py",
+  "src/emperor/datasets/text/masked_language_modeling/_validation.py",
   "src/emperor/datasets/text/masked_language_modeling/_windows.py",
   "src/emperor/datasets/text/ner/__init__.py",
   "src/emperor/datasets/text/ner/_conll2003.py",

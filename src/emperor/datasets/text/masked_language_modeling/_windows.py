@@ -5,21 +5,23 @@ import torch
 from torch import Tensor
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
+from emperor.datasets.text.masked_language_modeling._validation import (
+    MaskedTokenBatchValidator,
+)
 
 
 @dataclass(frozen=True)
 class MaskedTokenWindows:
+    VALIDATOR = MaskedTokenBatchValidator
+
     sequence_length: int
     special_token_ids: BertSpecialTokenIds
     add_special_tokens: bool = True
 
     def __post_init__(self) -> None:
-        if self.sequence_length <= 0:
-            raise ValueError("sequence_length must be positive.")
-        if self.add_special_tokens and self.sequence_length < 3:
-            raise ValueError(
-                "sequence_length must be at least 3 when adding [CLS] and [SEP]."
-            )
+        self.VALIDATOR.validate_window_capacity(
+            self.sequence_length, self.add_special_tokens
+        )
 
     def pack(self, token_ids: Sequence[int] | Tensor) -> Tensor:
         tokens: Sequence[int] = (
