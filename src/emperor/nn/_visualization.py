@@ -1,6 +1,9 @@
 import collections
 import inspect
-from typing import Any, NamedTuple
+from types import FrameType
+from typing import Any, NamedTuple, cast
+
+from emperor.nn._validation import HyperParametersValidator
 
 
 class Point(NamedTuple):
@@ -9,6 +12,8 @@ class Point(NamedTuple):
 
 
 class HyperParameters:
+    VALIDATOR = HyperParametersValidator
+
     def save_hyperparameters(self, ignore=None):
         ignored_parameter_names = ignore or []
         instance_method_frame = inspect.currentframe()
@@ -19,11 +24,8 @@ class HyperParameters:
                 and instance_method_frame.f_locals.get("self") is self
             ):
                 break
-        if instance_method_frame is None:
-            raise RuntimeError(
-                "save_hyperparameters must be called from an instance method."
-            )
-        caller_arguments = inspect.getargvalues(instance_method_frame)
+        self.VALIDATOR.validate_instance_method_frame(instance_method_frame)
+        caller_arguments = inspect.getargvalues(cast(FrameType, instance_method_frame))
         captured_argument_names = list(caller_arguments.args)
         if caller_arguments.varargs is not None:
             captured_argument_names.append(caller_arguments.varargs)

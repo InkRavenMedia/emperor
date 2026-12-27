@@ -1,5 +1,6 @@
 from enum import Enum
 from math import isfinite
+from types import FrameType
 
 import torch
 from torch import Tensor
@@ -120,3 +121,12 @@ class ModuleValidator:
     def validate_plot_training_mode(train: object) -> None:
         if not isinstance(train, bool):
             raise TypeError(f"train must be bool, got {type(train).__name__}")
+
+
+class HyperParametersValidator:
+    @staticmethod
+    def validate_instance_method_frame(instance_method_frame: FrameType | None) -> None:
+        if instance_method_frame is None:
+            raise RuntimeError(
+                "save_hyperparameters must be called from an instance method."
+            )
