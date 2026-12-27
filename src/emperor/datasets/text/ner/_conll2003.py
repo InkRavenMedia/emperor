@@ -4,6 +4,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets._validation import TokenSequenceValidator
 from emperor.datasets.text._rows import RowProvider
 from emperor.datasets.text.ner._schema import NERSample, NERSchema
 
@@ -48,6 +49,8 @@ class _NERDataset(Dataset[_NERItem]):
 
 
 class CoNLL2003(DataModule):
+    VALIDATOR = TokenSequenceValidator
+
     vocab_size: int = 23624
     num_classes: int = 9
     sequence_length: int = 128
@@ -58,8 +61,7 @@ class CoNLL2003(DataModule):
         sequence_length: int = 128,
     ) -> None:
         super().__init__()
-        if batch_size <= 0 or sequence_length <= 0:
-            raise ValueError("batch_size and sequence_length must be positive.")
+        self.VALIDATOR.validate_batch_and_sequence_lengths(batch_size, sequence_length)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.schema: NERSchema | None = None

@@ -7,19 +7,21 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets._validation import TokenSequenceValidator
 from emperor.datasets._vocabulary import (
     Vocabulary,
 )
 
 
 class ClassificationAdapter(DataModule, ABC):
+    VALIDATOR = TokenSequenceValidator
+
     num_classes: int
     _labels: tuple[str, ...]
 
     def __init__(self, batch_size: int, sequence_length: int) -> None:
         super().__init__()
-        if batch_size <= 0 or sequence_length <= 0:
-            raise ValueError("batch_size and sequence_length must be positive.")
+        self.VALIDATOR.validate_batch_and_sequence_lengths(batch_size, sequence_length)
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.tokenizer = Vocabulary.basic_english_tokenizer()

@@ -6,6 +6,8 @@ from typing import Protocol
 
 import torch
 
+from emperor.datasets._validation import VocabularyValidator
+
 Tokenizer = Callable[[str], list[str]]
 
 
@@ -22,6 +24,8 @@ class _VocabFactory(Protocol):
 
 
 class Vocabulary:
+    VALIDATOR = VocabularyValidator
+
     def __init__(self, tokens: Sequence[str], unknown_token: str) -> None:
         self._tokens = tuple(tokens)
         self._indices = {token: index for index, token in enumerate(tokens)}
@@ -40,12 +44,7 @@ class Vocabulary:
         max_tokens: int | None = None,
         unknown_token: str = "<unk>",
     ) -> "Vocabulary":
-        if unknown_token not in specials or len(set(specials)) != len(specials):
-            raise ValueError(
-                "Special tokens must be unique and include the unknown token."
-            )
-        if max_tokens is not None and max_tokens < len(specials):
-            raise ValueError("max_tokens must accommodate every special token.")
+        cls.VALIDATOR.validate_special_tokens(specials, unknown_token, max_tokens)
         counts: Counter[str] = Counter()
         for tokens in token_sequences:
             counts.update(tokens)

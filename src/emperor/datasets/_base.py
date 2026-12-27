@@ -7,12 +7,15 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset, TensorDataset
 
 from emperor.datasets._metadata import ResolvedDatasetMetadata
+from emperor.datasets._validation import DataModuleValidator
 from emperor.datasets._visualization import ImageGrid
 
 _Sample = TypeVar("_Sample")
 
 
 class DataModule(LightningDataModule):
+    VALIDATOR = DataModuleValidator
+
     batch_size: int
 
     _SETUP_HOOKS = {
@@ -57,8 +60,7 @@ class DataModule(LightningDataModule):
         if stage is None:
             self._setup_all_supported_stages()
             return
-        if stage not in self._SETUP_HOOKS:
-            raise ValueError(f"Unsupported dataset setup stage: {stage!r}")
+        self.VALIDATOR.validate_setup_stage(stage, self._SETUP_HOOKS)
         self._setup_stage(stage)
 
     def _setup_all_supported_stages(self) -> None:
@@ -69,16 +71,10 @@ class DataModule(LightningDataModule):
             self._setup_stage("validate")
         if "test" in supported_stages:
             self._setup_stage("test")
-        if not supported_stages:
-            raise NotImplementedError(
-                f"{type(self).__name__} does not implement a dataset setup stage"
-            )
+        self.VALIDATOR.validate_available_stages(self, supported_stages)
 
     def _setup_stage(self, stage: str) -> None:
-        if stage not in self._supported_stages():
-            raise NotImplementedError(
-                f"{type(self).__name__} does not support the {stage!r} stage"
-            )
+        self.VALIDATOR.validate_stage_support(self, stage, self._supported_stages())
         getattr(self, self._SETUP_HOOKS[stage])()
 
     def _supported_stages(self) -> frozenset[str]:
@@ -110,43 +106,28 @@ class DataModule(LightningDataModule):
         raise NotImplementedError
 
     def train_dataloader(self) -> DataLoader[object]:
-        self._require_stage_support("fit")
-        self._require_dataset("train", "call setup('fit')")
+        self.VALIDATOR.validate_stage_support(self, "fit", self._supported_stages())
+        self.VALIDATOR.validate_dataset_ready(self, "train", "call setup('fit')")
         return self.get_dataloader(train=True)
 
     def val_dataloader(self) -> DataLoader[object]:
-        if not self._supported_stages().intersection({"fit", "validate"}):
-            raise NotImplementedError(
-                f"{type(self).__name__} does not support validation data"
-            )
-        self._require_dataset(
+        self.VALIDATOR.validate_validation_stage_support(self, self._supported_stages())
+        self.VALIDATOR.validate_dataset_ready(
+            self,
             "val",
             "call setup('fit') or setup('validate')",
         )
         return self.get_dataloader(train=False)
 
     def test_dataloader(self) -> DataLoader[object]:
-        self._require_stage_support("test")
-        self._require_dataset("test", "call setup('test')")
+        self.VALIDATOR.validate_stage_support(self, "test", self._supported_stages())
+        self.VALIDATOR.validate_dataset_ready(self, "test", "call setup('test')")
         return self._get_test_dataloader()
 
     def _get_test_dataloader(self) -> DataLoader[object]:
         raise NotImplementedError(
             f"{type(self).__name__} must implement '_get_test_dataloader'"
         )
-
-    def _require_stage_support(self, stage: str) -> None:
-        if stage not in self._supported_stages():
-            raise NotImplementedError(
-                f"{type(self).__name__} does not support the {stage!r} stage"
-            )
-
-    def _require_dataset(self, attribute: str, setup_hint: str) -> None:
-        if not hasattr(self, attribute) or getattr(self, attribute) is None:
-            raise RuntimeError(
-                f"{type(self).__name__} {attribute} data is not ready; "
-                f"{setup_hint} before requesting its loader"
-            )
 
     def standard_loader(
         self,
