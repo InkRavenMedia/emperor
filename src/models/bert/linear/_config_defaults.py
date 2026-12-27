@@ -137,7 +137,7 @@ def bert_encoder_options(config: _ConfigDefaults) -> TransformerEncoderOptions:
     )
 
 
-def bert_attention_options(config: _ConfigDefaults) -> TransformerAttentionOptions:
+def bert_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,

@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._biases.base import (
         DynamicBiasAbstract,
     )
+    from emperor.augmentations.adaptive_parameters._biases.config import (
+        DynamicBiasConfig,
+    )
 
 
 class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
@@ -24,7 +27,7 @@ class DynamicBiasValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         cls.validate_model_config(model.cfg)
 
     @classmethod
-    def validate_generator_config_fields(cls, cfg) -> None:
+    def validate_generator_config_fields(cls, cfg: "DynamicBiasConfig") -> None:
         super().validate_generator_config_fields(cfg)
         cls.validate_decay_parameters(cfg)
 
@@ -48,7 +51,7 @@ class WeightedBankDynamicBiasValidator(DynamicBiasValidator):
     OPTIONAL_FIELDS = DynamicBiasValidator.OPTIONAL_FIELDS | {"bank_expansion_factor"}
 
     @classmethod
-    def validate_generator_config_fields(cls, cfg) -> None:
+    def validate_generator_config_fields(cls, cfg: "DynamicBiasConfig") -> None:
         super().validate_generator_config_fields(cfg)
         cls.validate_bank_expansion_factor(cfg)
 

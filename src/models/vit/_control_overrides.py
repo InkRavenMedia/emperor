@@ -1,7 +1,7 @@
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import Field, dataclass, replace
 from functools import partial
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, ClassVar, Generic, Protocol, TypeVar
 
 _Value = TypeVar("_Value")
 _Role = TypeVar("_Role")
@@ -43,7 +43,11 @@ class _MemoryReader(Protocol[_Value]):
     ) -> _Value | None: ...
 
 
-_Stack = TypeVar("_Stack")
+class _StackRecord(Protocol):
+    __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
+
+
+_Stack = TypeVar("_Stack", bound=_StackRecord)
 
 _Layer = TypeVar("_Layer")
 
