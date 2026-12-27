@@ -58,7 +58,9 @@ class HierarchicalLanguageModelBatch:
     def collate(
         cls, examples: Sequence[TokenExample]
     ) -> HierarchicalLanguageModelBatch:
-        maximum_tokens = cls.VALIDATOR.validate_examples(examples)
+        cls.VALIDATOR.validate_examples(examples)
+        maximum_tokens = max(len(example["context_texts"]) for example in examples)
+        cls.VALIDATOR.validate_maximum_tokens(maximum_tokens)
         encoded_targets, maximum_bytes = cls.__encode_target_rows(examples)
         return cls.__assemble_batch(
             examples, encoded_targets, maximum_tokens, maximum_bytes
@@ -75,9 +77,7 @@ class HierarchicalLanguageModelBatch:
             target_texts = example["target_texts"]
             beginning_mask = example["bos_mask"]
             cls.VALIDATOR.validate_example(context_texts, target_texts, beginning_mask)
-            encoded_targets = cls.VALIDATOR.validate_and_encode_targets(
-                context_texts, target_texts
-            )
+            encoded_targets = cls.__encode_targets(context_texts, target_texts)
             encoded_target_rows.append(encoded_targets)
             target_byte_lengths = (
                 len(target_bytes)
@@ -87,6 +87,32 @@ class HierarchicalLanguageModelBatch:
             maximum_row_bytes = max(target_byte_lengths, default=0)
             maximum_bytes = max(maximum_bytes, maximum_row_bytes)
         return encoded_target_rows, maximum_bytes
+
+    @classmethod
+    def __encode_targets(
+        cls,
+        context_texts: Sequence[str | bytes],
+        target_texts: Sequence[str | bytes | None],
+    ) -> list[bytes | None]:
+        try:
+            encoded_targets = [
+                None
+                if text is None
+                else text
+                if isinstance(text, bytes)
+                else text.encode("utf-8")
+                for text in target_texts
+            ]
+            encoded_contexts = [
+                text if isinstance(text, bytes) else text.encode("utf-8")
+                for text in context_texts
+            ]
+        except (AttributeError, UnicodeEncodeError) as error:
+            raise ValueError(
+                "contexts and targets must be valid UTF-8 strings (None targets mean EOS)"
+            ) from error
+        cls.VALIDATOR.validate_encoded_tokens(encoded_contexts, encoded_targets)
+        return encoded_targets
 
     @classmethod
     def __assemble_batch(

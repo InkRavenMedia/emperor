@@ -12,7 +12,6 @@ from ._records import HierarchicalTextGenerationOutput
 from ._text import HierarchicalTextCodec
 
 if TYPE_CHECKING:
-    from ._validation import HierarchicalLanguageModelValidator
 
     class _GenerateToken(Protocol):
         def __call__(
@@ -34,10 +33,8 @@ class TextGeneration:
         prompt_is_complete: bool,
         max_token_bytes: int,
         options: ByteGenerationOptions,
-        validator: type["HierarchicalLanguageModelValidator"],
     ) -> None:
         if isinstance(prompt, HierarchicalTextGenerationOutput):
-            validator.validate_continuation(prompt, prompt_is_complete)
             self._completed_tokens = list(prompt.completed_tokens)
             self._partial_token = prompt.partial_token
             self._prompt_bytes = prompt.data

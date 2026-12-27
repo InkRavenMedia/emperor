@@ -22,6 +22,7 @@ from emperor.transformer.hierarchical import (
     HierarchicalTextCodec,
     HierarchicalTextGenerationOutput,
 )
+from emperor.transformer.hierarchical._language_model import HierarchicalLanguageModel
 
 
 def reference(**overrides: int):
@@ -422,3 +423,55 @@ def test_group_loss_weights_use_valid_tokens_including_groups_without_loss(model
     output = model(batch_for("", "b"))
     # One row contributes no loss. The two valid tokens in the other contribute 2/3.
     torch.testing.assert_close(output.loss, output.loss.new_tensor(2.0))
+
+
+def test_batch_and_text_checks_receive_lengths_and_encoded_bytes() -> None:
+    examples = [next(HierarchicalTextCodec(8).training_windows("é", 2))]
+    validator = HierarchicalLanguageModelBatch.VALIDATOR
+    assert validator.validate_examples(examples) is None
+    assert validator.validate_encoded_tokens([b""], ["é".encode()]) is None
+    assert HierarchicalTextCodec.VALIDATOR.validate_character_byte_count(2, 2) is None
+    events = []
+
+    class TrackingValidator(HierarchicalLanguageModelBatch.VALIDATOR):
+        @staticmethod
+        def validate_encoded_tokens(contexts, targets):
+            events.append((contexts, targets))
+            validator.validate_encoded_tokens(contexts, targets)
+
+    class TrackingBatch(HierarchicalLanguageModelBatch):
+        VALIDATOR = TrackingValidator
+
+    batch = TrackingBatch.collate(examples)
+    assert events == [([b"", "é".encode()], ["é".encode(), None])]
+    assert batch.byte_count == 2
+    assert examples[0]["target_texts"] == ["é", None]
+
+
+def test_invalid_context_utf8_preserves_encoding_failure() -> None:
+    with pytest.raises(ValueError, match="valid UTF-8 strings") as failure:
+        HierarchicalLanguageModelBatch.collate(
+            [dict(context_texts=["\ud800"], target_texts=[None], bos_mask=[False])]
+        )
+    assert isinstance(failure.value.__cause__, UnicodeEncodeError)
+
+
+def test_validation_rejects_before_resolved_dimensions_escape_or_allocation() -> None:
+    class RejectingAttention(HierarchicalLanguageModel.VALIDATOR):
+        @classmethod
+        def validate_attention_capacity(cls, attention, path, length):
+            super().validate_attention_capacity(attention, path, length)
+            raise RuntimeError("rejected resolved attention")
+
+    class RejectingModel(HierarchicalLanguageModel):
+        VALIDATOR = RejectingAttention
+
+    config = reference()
+    config.backbone_config.input_dim = None
+    config.decoding_config.conditioning_dim = None
+    before = torch.random.get_rng_state()
+    with pytest.raises(RuntimeError, match="rejected resolved attention"):
+        RejectingModel(config)
+    assert config.backbone_config.input_dim is None
+    assert config.decoding_config.conditioning_dim is None
+    assert torch.equal(before, torch.random.get_rng_state())

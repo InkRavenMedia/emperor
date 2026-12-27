@@ -1,5 +1,7 @@
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from emperor.transformer.hierarchical._validation import HatV2ReferenceValidator
 
 if TYPE_CHECKING:
     from typing import TypedDict
@@ -26,6 +28,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class HatV2Reference:
+    VALIDATOR = HatV2ReferenceValidator
+
     byte_dim: int
     backbone_dim: int
     byte_heads: int
@@ -52,11 +56,7 @@ class HatV2Reference:
 
         from ._config import HierarchicalLanguageModelConfig
 
-        for dimension in fields(HatV2Reference):
-            name = dimension.name
-            value = getattr(self, name)
-            if type(value) is not int or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
+        self.VALIDATOR.validate_dimensions(self)
 
         maximum_words = self.batch_size * self.sequence_length
         backbone = self.__stack(
