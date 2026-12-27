@@ -6,7 +6,7 @@ from emperor.neuron import (
     TerminalConnectionShapeOptions,
     TerminalRangeOptions,
 )
-from emperor.sampler import SignBalanceConfig
+from emperor.sampler import RoutingBatch, SignBalanceConfig
 from support.sampler import sampler_config
 
 
@@ -398,3 +398,27 @@ def test_causal_attention_rejects_batch_coupled_routes(policy):
         )
     with pytest.raises(ValueError, match="independent token"):
         cfg.build()
+
+
+def test_price_replay_check_is_substitutable_and_preserves_pending_prices():
+    class RejectingValidator(RoutingBatch.VALIDATOR):
+        @staticmethod
+        def validate_price_replay(pending):
+            raise RuntimeError("replay check")
+
+    class Replay(RoutingBatch):
+        VALIDATOR = RejectingValidator
+
+        @classmethod
+        def recomputing(cls):
+            return True
+
+    prices = torch.ones(3)
+    with pytest.raises(RuntimeError, match="replay check"):
+        Replay.starting_prices(object(), prices)
+    assert prices.tolist() == [1, 1, 1]
+    pending = [prices, prices]
+    with pytest.raises(RuntimeError, match="repeated price updates"):
+        RoutingBatch.VALIDATOR.validate_price_replay(pending)
+    assert len(pending) == 2
+    assert RoutingBatch.VALIDATOR.validate_price_replay([prices]) is None

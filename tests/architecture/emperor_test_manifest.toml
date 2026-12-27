@@ -333,6 +333,7 @@ modules = [
   "src/emperor/sampler/__init__.py",
   "src/emperor/sampler/_balancing/__init__.py",
   "src/emperor/sampler/_balancing/base.py",
+  "src/emperor/sampler/_balancing/validation.py",
   "src/emperor/sampler/_balancing/variants/__init__.py",
   "src/emperor/sampler/_balancing/variants/decay.py",
   "src/emperor/sampler/_balancing/variants/exact.py",

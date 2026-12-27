@@ -1,17 +1,27 @@
 import copy
+import math
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
 from emperor._validation import ValidatorBase
 
 if TYPE_CHECKING:
+    from emperor.sampler._config import CentroidRouterConfig
     from emperor.sampler._router import RouterModel
+    from emperor.sampler._routers.centroid import CentroidRouter
     from emperor.sampler._sampler import SamplerModel
 
 
-class SamplerModelValidator(ValidatorBase):
+class SamplerDimensionValidationMixin:
+    @staticmethod
+    def _validate_positive_integer(name: str, value: int) -> None:
+        if value <= 0:
+            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
+
+
+class SamplerModelValidator(SamplerDimensionValidationMixin, ValidatorBase):
     OPTIONAL_FIELDS = {"router_config", "balancing_config", "selection_config"}
 
     @classmethod
@@ -67,11 +77,6 @@ class SamplerModelValidator(ValidatorBase):
             )
 
     @staticmethod
-    def _validate_positive_integer(name: str, value: int) -> None:
-        if value <= 0:
-            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
-
-    @staticmethod
     def _validate_router_config(model: "SamplerModel") -> None:
         router_config = model.router_config
         if router_config is None:
@@ -119,17 +124,34 @@ class SamplerModelValidator(ValidatorBase):
                 f"{tuple(input_matrix.shape)}."
             )
 
+    @staticmethod
+    def validate_router_override(router_config: object) -> None:
+        if router_config is None:
+            raise ValueError(
+                "SamplerConfig.router_config must be set before overriding."
+            )
 
-class RouterModelValidator(ValidatorBase):
+    @staticmethod
+    def validate_routing_mask(rows: Tensor, mask: object) -> None:
+        if not isinstance(mask, Tensor) or mask.shape != (rows.shape[0], 1):
+            raise ValueError("Routing skip_mask must be [rows, 1].")
+
+    @staticmethod
+    def validate_projection_loss(loss: Tensor | None) -> None:
+        if loss is not None and (loss.requires_grad or bool(loss.detach().ne(0).any())):
+            raise ValueError("Routing projections must not add an auxiliary loss.")
+
+
+class RouterModelValidator(SamplerDimensionValidationMixin, ValidatorBase):
     OPTIONAL_FIELDS = {"input_dim", "output_dim"}
 
     @classmethod
-    def validate(cls, model: "RouterModel") -> None:
+    def validate(cls, model: "RouterModel | CentroidRouter | SimpleNamespace") -> None:
         cls.validate_required_fields(model.cfg)
         cls.validate_field_types(model.cfg)
         cls._validate_input_dimension(model.input_dim)
         cls._validate_positive_integer("input_dim", model.input_dim)
-        cls._validate_positive_integer("num_experts", model.num_experts)
+        cls._validate_positive_integer("num_experts", cast(int, model.num_experts))
         if model.cfg.output_dim is not None:
             cls._validate_positive_integer("output_dim", model.cfg.output_dim)
         cls._validate_model_config(model.cfg.model_config)
@@ -168,11 +190,6 @@ class RouterModelValidator(ValidatorBase):
             )
 
     @staticmethod
-    def _validate_positive_integer(name: str, value: int) -> None:
-        if value <= 0:
-            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
-
-    @staticmethod
     def _validate_model_config(model_config: object) -> None:
         from emperor.config import ConfigBase
 
@@ -183,7 +200,9 @@ class RouterModelValidator(ValidatorBase):
             )
 
     @staticmethod
-    def validate_forward_inputs(model: "RouterModel", input_batch) -> None:
+    def validate_forward_inputs(
+        model: "RouterModel | CentroidRouter", input_batch: object
+    ) -> None:
         if not isinstance(input_batch, Tensor):
             raise TypeError(
                 "RouterModel input_batch must be a Tensor, "
@@ -200,4 +219,54 @@ class RouterModelValidator(ValidatorBase):
                 "RouterModel input feature dimension must match input_dim, "
                 f"received input_dim={model.input_dim} and input shape "
                 f"{tuple(input_batch.shape)}."
+            )
+
+
+class BranchRouterValidator(RouterModelValidator):
+    @staticmethod
+    def validate_branch_destination_count(num_experts: int | None) -> None:
+        if num_experts is None or num_experts < 2:
+            raise ValueError("BRANCH requires at least two destinations.")
+
+    @staticmethod
+    def validate_branch_scores(
+        scores: Tensor, input_batch: Tensor, router_output_dim: int
+    ) -> None:
+        if scores.shape != (input_batch.size(0), router_output_dim):
+            raise ValueError(
+                "BRANCH projection must return one score per internal node."
+            )
+
+
+class CentroidRouterValidator(RouterModelValidator):
+    OPTIONAL_FIELDS = RouterModelValidator.OPTIONAL_FIELDS | {"model_config"}
+
+    @classmethod
+    def validate(cls, model: "RouterModel | CentroidRouter | SimpleNamespace") -> None:
+        super().validate(model)
+        cfg = cast("CentroidRouterConfig", model.cfg)
+        if not 0 <= cfg.retention <= 1 or not math.isfinite(cfg.gain) or cfg.gain < 0:
+            raise ValueError(
+                "Centroid retention must be in [0,1] and gain finite and non-negative."
+            )
+        if cfg.output_dim is not None or cfg.noisy_topk_flag:
+            raise ValueError("Centroids require one cosine per candidate.")
+
+    @staticmethod
+    def _validate_model_config(model_config: object) -> None:
+        if model_config is not None:
+            raise ValueError("Centroid routing has no projection model.")
+
+
+class SamplerMonitorValidator:
+    @staticmethod
+    def validate_positive_integer(option_name: str, option_value: object) -> None:
+        if not isinstance(option_value, int):
+            raise TypeError(
+                f"{option_name} must be an integer, "
+                f"received {type(option_value).__name__}."
+            )
+        if isinstance(option_value, bool) or option_value <= 0:
+            raise ValueError(
+                f"{option_name} must be a positive integer, received {option_value!r}."
             )

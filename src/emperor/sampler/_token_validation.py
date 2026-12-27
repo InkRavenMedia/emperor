@@ -62,29 +62,19 @@ class TokenSamplerValidator(ValidatorBase):
             raise ValueError("Token router must preserve hidden device and dtype.")
 
     @staticmethod
-    def padding(
-        hidden: Tensor, padding_mask: Tensor | None, *, allow_empty: bool = False
-    ) -> Tensor:
-        padding = torch.zeros(hidden.shape[:-1], dtype=torch.bool, device=hidden.device)
-        if padding_mask is not None:
-            if not isinstance(padding_mask, Tensor):
-                raise TypeError("Token padding mask must be a Tensor.")
-            if padding_mask.shape != padding.shape:
-                raise ValueError("Token padding mask must match hidden.shape[:-1].")
-            if padding_mask.device != hidden.device:
-                raise ValueError("Token padding mask must be on the hidden device.")
-            if (
-                padding_mask.dtype != torch.bool
-                and not padding_mask.is_floating_point()
-            ):
-                raise TypeError("Token padding mask must be boolean or floating-point.")
-            padding = (
-                padding_mask
-                if padding_mask.dtype == torch.bool
-                else padding_mask.isneginf()
-            )
-        if not allow_empty and padding.all(dim=-1).any():
+    def validate_padding_mask(hidden: Tensor, padding_mask: object) -> None:
+        if not isinstance(padding_mask, Tensor):
+            raise TypeError("Token padding mask must be a Tensor.")
+        if padding_mask.shape != hidden.shape[:-1]:
+            raise ValueError("Token padding mask must match hidden.shape[:-1].")
+        if padding_mask.device != hidden.device:
+            raise ValueError("Token padding mask must be on the hidden device.")
+        if padding_mask.dtype != torch.bool and not padding_mask.is_floating_point():
+            raise TypeError("Token padding mask must be boolean or floating-point.")
+
+    @staticmethod
+    def validate_unpadded_tokens(padding: Tensor) -> None:
+        if padding.all(dim=-1).any():
             raise ValueError(
                 "Token sampling requires at least one unpadded token per sequence."
             )
-        return padding

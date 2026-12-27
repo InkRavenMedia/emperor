@@ -1,6 +1,6 @@
 import copy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.config import ConfigBase, optional_field
 from emperor.sampler._balancing.variants.decay import DecayBalanceConfig
@@ -11,6 +11,7 @@ from emperor.sampler._balancing.variants.integral import IntegralBalanceConfig
 from emperor.sampler._balancing.variants.sign import SignBalanceConfig
 from emperor.sampler._selection.price import PriceSelectionConfig
 from emperor.sampler._selection.sinkhorn import SinkhornSelectionConfig
+from emperor.sampler._validation import BranchRouterValidator, SamplerModelValidator
 
 SelectionConfig = PriceSelectionConfig | SinkhornSelectionConfig
 BalanceConfig = (
@@ -69,6 +70,8 @@ class RouterConfig(ConfigBase):
 
 @dataclass
 class BranchRouterConfig(RouterConfig):
+    VALIDATOR = BranchRouterValidator
+
     def _registry_owner(self) -> type:
         from emperor.sampler._routers.branch import BranchRouter
 
@@ -76,9 +79,10 @@ class BranchRouterConfig(RouterConfig):
 
     def model_dimension_overrides(self, input_dim: int | None = None) -> ConfigBase:
         dimensions = super().model_dimension_overrides(input_dim)
-        if self.num_experts is None or self.num_experts < 2:
-            raise ValueError("BRANCH requires at least two destinations.")
-        dimensions.output_dim = (1 << (self.num_experts - 1).bit_length()) - 1
+        self.VALIDATOR.validate_branch_destination_count(self.num_experts)
+        dimensions.output_dim = (
+            1 << (cast(int, self.num_experts) - 1).bit_length()
+        ) - 1
         return dimensions
 
 
@@ -95,6 +99,8 @@ class CentroidRouterConfig(RouterConfig):
 
 @dataclass
 class SamplerConfig(ConfigBase):
+    VALIDATOR = SamplerModelValidator
+
     top_k: int | None = optional_field("Number of top probabilities to select.")
     threshold: float | None = optional_field(
         "Probability threshold for skip-mask updates."
@@ -163,8 +169,9 @@ class SamplerConfig(ConfigBase):
         )
 
     def validate_for_router_input_dim(self, input_dim: int | None = None) -> None:
-        sampler_owner = self._registry_owner()
-        sampler_owner.VALIDATOR.validate_config(self, router_input_dim=input_dim)
+        self._registry_owner().VALIDATOR.validate_config(
+            self, router_input_dim=input_dim
+        )
 
     def required_logit_width(self) -> int:
         return self.num_experts * (2 if self.noisy_topk_flag else 1)
@@ -173,11 +180,8 @@ class SamplerConfig(ConfigBase):
         self,
         router_config_overrides: "RouterConfig",
     ) -> "RouterConfig":
-        if self.router_config is None:
-            raise ValueError(
-                "SamplerConfig.router_config must be set before overriding."
-            )
-        overridden_router_config = copy.deepcopy(self.router_config)
+        self.VALIDATOR.validate_router_override(self.router_config)
+        overridden_router_config = copy.deepcopy(cast(RouterConfig, self.router_config))
         for router_field_name in router_config_overrides.__dataclass_fields__:
             router_override_value = getattr(
                 router_config_overrides,
