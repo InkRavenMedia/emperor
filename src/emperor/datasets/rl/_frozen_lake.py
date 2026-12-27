@@ -1,9 +1,12 @@
-import numpy as np
+from typing import SupportsIndex, cast
 
 from emperor.datasets.rl._base import GymEnvironment, Observation
+from emperor.datasets.rl._validation import FrozenLakeValidator
 
 
 class FrozenLake(GymEnvironment):
+    VALIDATOR = FrozenLakeValidator
+
     env_id: str = "FrozenLake-v1"
     observation_dim: int = 16
     num_actions: int = 4
@@ -28,8 +31,7 @@ class FrozenLake(GymEnvironment):
         return {"is_slippery": self.is_slippery}
 
     def _encode_state(self, state: Observation) -> list[float]:
-        if isinstance(state, np.ndarray):
-            raise TypeError("FrozenLake requires a discrete tile index.")
+        self.VALIDATOR.validate_tile_index(state)
         encoded = [0.0] * self.observation_dim
-        encoded[state] = 1.0
+        encoded[cast(SupportsIndex, state)] = 1.0
         return encoded

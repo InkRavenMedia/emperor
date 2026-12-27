@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from importlib import import_module
-from typing import TYPE_CHECKING, Protocol, SupportsIndex
+from typing import TYPE_CHECKING, Protocol, SupportsIndex, cast
 
 import numpy as np
 import torch
@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets.rl._validation import GymEnvironmentValidator
 
 Observation = SupportsIndex | NDArray[np.float32]
 _Action = SupportsIndex | NDArray[np.float32]
@@ -53,6 +54,8 @@ class _TransitionDataset(Dataset[_Transition]):
 
 
 class GymEnvironment(DataModule):
+    VALIDATOR = GymEnvironmentValidator
+
     env_id: str = ""
     observation_dim: int = 0
     num_actions: int = 0
@@ -130,8 +133,8 @@ class GymEnvironment(DataModule):
         seed: int | None,
     ) -> _TransitionDataset:
         environment = self.env
-        if environment is None:
-            raise RuntimeError("Gym environment must be created before collection.")
+        self.VALIDATOR.validate_environment_ready(environment)
+        environment = cast(_Environment, environment)
         states: list[Observation | list[float]] = []
         actions: list[_Action] = []
         rewards: list[float] = []
