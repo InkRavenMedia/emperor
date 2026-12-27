@@ -41,7 +41,19 @@ class TokenSamplerModel(Module):
         allow_empty: bool = False,
     ) -> TokenSamplingResult:
         self.VALIDATOR.validate_hidden(hidden, self.cfg.input_dim)
-        padding = self.VALIDATOR.padding(hidden, padding_mask, allow_empty=allow_empty)
+        if padding_mask is None:
+            padding = torch.zeros(
+                hidden.shape[:-1], dtype=torch.bool, device=hidden.device
+            )
+        else:
+            self.VALIDATOR.validate_padding_mask(hidden, padding_mask)
+            padding = (
+                padding_mask
+                if padding_mask.dtype == torch.bool
+                else padding_mask.isneginf()
+            )
+            if not allow_empty:
+                self.VALIDATOR.validate_unpadded_tokens(padding)
         if allow_empty and padding_mask is not None:
             hidden = hidden.masked_fill(padding.unsqueeze(-1), 0)
         flattened = hidden.reshape(-1, hidden.shape[-1])

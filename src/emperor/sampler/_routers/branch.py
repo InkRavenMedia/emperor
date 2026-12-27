@@ -6,6 +6,7 @@ from emperor.layers import LayerState
 from emperor.sampler._balancing.base import RoutingBatch, RoutingPolicy
 from emperor.sampler._config import BranchRouterConfig
 from emperor.sampler._router import RouterModel
+from emperor.sampler._validation import BranchRouterValidator
 
 
 class ArrivalAnchors(RoutingPolicy):
@@ -27,6 +28,8 @@ class ArrivalAnchors(RoutingPolicy):
 
 
 class BranchRouter(RouterModel):
+    VALIDATOR = BranchRouterValidator
+
     def __init__(
         self, cfg: BranchRouterConfig, overrides: BranchRouterConfig | None = None
     ) -> None:
@@ -40,10 +43,9 @@ class BranchRouter(RouterModel):
             RoutingBatch.recomputing()
         state = super().forward(input_batch, input_mask=input_mask)
         scores = state.hidden.to(self.anchors.mean_scores.dtype)
-        if scores.shape != (input_batch.size(0), self.router_output_dim):
-            raise ValueError(
-                "BRANCH projection must return one score per internal node."
-            )
+        self.VALIDATOR.validate_branch_scores(
+            scores, input_batch, self.router_output_dim
+        )
         paths = scores.new_zeros((scores.size(0), 1))
         observations: list[Tensor] = []
         start = 0

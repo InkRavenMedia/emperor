@@ -4,24 +4,21 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor, nn
 
+from emperor.sampler._selection.validation import SelectionConfigValidator
+
 
 @dataclass(frozen=True)
 class SinkhornSelectionConfig:
+    VALIDATOR = SelectionConfigValidator
+
     probability: float = 0.001
     temperature: float = 0.5
     softmax: bool = False
 
     def __post_init__(self) -> None:
-        if isinstance(self.probability, bool) or not 0 <= self.probability <= 1:
-            raise ValueError("probability must be in [0,1].")
-        if (
-            isinstance(self.temperature, bool)
-            or not math.isfinite(self.temperature)
-            or self.temperature <= 0
-        ):
-            raise ValueError("temperature must be finite and positive.")
-        if type(self.softmax) is not bool:
-            raise TypeError("softmax must be a bool.")
+        self.VALIDATOR.validate_sinkhorn_options(
+            self.probability, self.temperature, self.softmax
+        )
 
     def build(self, width: int) -> "SinkhornSelection":
         return SinkhornSelection(self)

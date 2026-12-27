@@ -4,15 +4,17 @@ import torch
 from torch import Tensor
 
 from emperor.sampler._balancing.base import RoutingBatch, RoutingPolicy
+from emperor.sampler._selection.validation import SelectionConfigValidator
 
 
 @dataclass(frozen=True)
 class PriceSelectionConfig:
+    VALIDATOR = SelectionConfigValidator
+
     iterations: int = 14
 
     def __post_init__(self) -> None:
-        if type(self.iterations) is not int or self.iterations <= 0:
-            raise ValueError("iterations must be a positive integer.")
+        self.VALIDATOR.validate_price_iterations(self.iterations)
 
     def build(self, width: int) -> "PriceSelection":
         return PriceSelection(width, self)

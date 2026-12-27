@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -10,6 +10,7 @@ from emperor.sampler._selection.validation import SamplerBaseValidator
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
+    from emperor.sampler._balancing.base import BiasBalance
 
 
 class SamplerBase(Module):
@@ -118,10 +119,10 @@ class SamplerBase(Module):
             return self.selection(
                 logits, self.top_k, mask, self.normalize_probabilities_flag
             )
-        if self.balance is None:
-            raise ValueError("Centroid selection requires the original input rows.")
-        values, indices = self.balance(logits, self.top_k, mask)
-        if self.balance.live_normalization and self.normalize_probabilities_flag:
+        self.VALIDATOR.validate_balance_available(self.balance)
+        balance = cast("BiasBalance", self.balance)
+        values, indices = balance(logits, self.top_k, mask)
+        if balance.live_normalization and self.normalize_probabilities_flag:
             selected = logits if indices is None else logits.gather(1, indices)
             return torch.nn.functional.logsigmoid(selected).softmax(dim=1), indices
         return self._normalize_probabilities(values), indices

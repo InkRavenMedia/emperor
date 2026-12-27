@@ -13,8 +13,7 @@ class DecayBalanceConfig(GainConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if type(self.square_root) is not bool:
-            raise TypeError("square_root must be a bool.")
+        self.VALIDATOR.validate_square_root(self.square_root)
 
     def build(self, width: int, k: int) -> "DecayBalance":
         return DecayBalance(width, self)

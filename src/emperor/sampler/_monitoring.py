@@ -9,6 +9,7 @@ from emperor.monitoring import (
     MonitorEmissionPolicy,
     MonitorTensorHistory,
 )
+from emperor.sampler._validation import SamplerMonitorValidator
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -73,6 +74,8 @@ class _SamplerDiagnostics:
 
 
 class SamplerMonitorCallback(Callback):
+    VALIDATOR = SamplerMonitorValidator
+
     def __init__(
         self,
         log_every_n_steps: int = 100,
@@ -80,8 +83,8 @@ class SamplerMonitorCallback(Callback):
         log_per_expert_scalars: bool = False,
     ) -> None:
         super().__init__()
-        self.__validate_positive_integer("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive_integer("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_expert_scalars = log_per_expert_scalars
@@ -90,18 +93,6 @@ class SamplerMonitorCallback(Callback):
         self._mass_history: dict[str, MonitorTensorHistory] = {}
         self._tracker_manager: SamplerUsageTrackerManager | None = None
         self._emission_policy = MonitorEmissionPolicy()
-
-    @staticmethod
-    def __validate_positive_integer(option_name: str, option_value: int) -> None:
-        if not isinstance(option_value, int):
-            raise TypeError(
-                f"{option_name} must be an integer, "
-                f"received {type(option_value).__name__}."
-            )
-        if isinstance(option_value, bool) or option_value <= 0:
-            raise ValueError(
-                f"{option_name} must be a positive integer, received {option_value!r}."
-            )
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.sampler._sampler import SamplerModel

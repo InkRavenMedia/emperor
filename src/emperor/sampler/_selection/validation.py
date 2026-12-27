@@ -217,6 +217,11 @@ class SamplerBaseValidator(ValidatorBase):
                 f"{tuple(skip_mask.shape)} for num_experts={model.num_experts}."
             )
 
+    @staticmethod
+    def validate_balance_available(balance: object) -> None:
+        if balance is None:
+            raise ValueError("Centroid selection requires the original input rows.")
+
 
 class SamplerSparseValidator(SamplerBaseValidator):
     @classmethod
@@ -300,4 +305,52 @@ class SamplerFullValidator(SamplerBaseValidator):
             raise ValueError(
                 "top_k must be equal to num_experts when using SamplerFull, "
                 f"received top_k={model.top_k}, num_experts={model.num_experts}."
+            )
+
+
+class SelectionConfigValidator:
+    @staticmethod
+    def validate_price_iterations(iterations: int) -> None:
+        if type(iterations) is not int or iterations <= 0:
+            raise ValueError("iterations must be a positive integer.")
+
+    @staticmethod
+    def validate_sinkhorn_options(
+        probability: float, temperature: float, softmax: bool
+    ) -> None:
+        if isinstance(probability, bool) or not 0 <= probability <= 1:
+            raise ValueError("probability must be in [0,1].")
+        if (
+            isinstance(temperature, bool)
+            or not math.isfinite(temperature)
+            or temperature <= 0
+        ):
+            raise ValueError("temperature must be finite and positive.")
+        if type(softmax) is not bool:
+            raise TypeError("softmax must be a bool.")
+
+
+class AuxiliaryLossValidator:
+    @staticmethod
+    def validate_accumulation(accumulation: Tensor | None) -> None:
+        if accumulation is None:
+            raise ValueError(
+                "`self.accumulation` is `None`. Please call "
+                "`update_accumulation` before validating accumulation."
+            )
+
+    @staticmethod
+    def validate_weighted_input(input: Tensor | None, owner: object) -> None:
+        if input is None:
+            raise ValueError(
+                "A valid input tensor is required when `loss_weight` > 0, "
+                f"for {owner.__class__.__name__} instance."
+            )
+
+    @staticmethod
+    def validate_accumulation_list(accumulation: list[Tensor]) -> None:
+        if len(accumulation) == 0:
+            raise ValueError(
+                "`self.accumulation_list` is `empty`. Please call "
+                "`update_accumulation` before validating accumulation."
             )
