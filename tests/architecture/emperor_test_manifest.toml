@@ -1114,6 +1114,7 @@ modules = [
   "src/emperor/datasets/image/__init__.py",
   "src/emperor/datasets/image/_spatial.py",
   "src/emperor/datasets/image/_transforms.py",
+  "src/emperor/datasets/image/_validation.py",
   "src/emperor/datasets/image/captioning/__init__.py",
   "src/emperor/datasets/image/captioning/_adapter.py",
   "src/emperor/datasets/image/captioning/_coco_captions.py",
