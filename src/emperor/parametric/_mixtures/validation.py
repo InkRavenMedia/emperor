@@ -17,7 +17,14 @@ if TYPE_CHECKING:
     from emperor.parametric._mixtures.base import AdaptiveMixtureBase
 
 
-class AdaptiveMixtureValidator(ValidatorBase):
+class ParametricDimensionValidator(ValidatorBase):
+    @staticmethod
+    def _validate_positive_integer(name: str, value: int) -> None:
+        if isinstance(value, bool) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
+
+
+class AdaptiveMixtureValidator(ParametricDimensionValidator):
     @classmethod
     def validate(cls, model: "AdaptiveMixtureBase") -> None:
         cls.validate_required_fields(model.cfg)
@@ -58,11 +65,6 @@ class AdaptiveMixtureValidator(ValidatorBase):
             raise ValueError(
                 "Probabilities must be provided when weighted_parameters_flag is True."
             )
-
-    @staticmethod
-    def _validate_positive_integer(name: str, value: int) -> None:
-        if isinstance(value, bool) or value <= 0:
-            raise ValueError(f"{name} must be a positive integer, received {value!r}.")
 
     @staticmethod
     def _validate_top_k(cfg: AdaptiveMixtureConfig) -> None:
@@ -134,10 +136,18 @@ class AdaptiveMixtureValidator(ValidatorBase):
                 f"{cfg.num_experts}."
             )
 
+    @staticmethod
+    def validate_weighting_probabilities(probabilities: Tensor | None) -> None:
+        if probabilities is None:
+            raise ValueError(
+                "Probabilities must be provided when 'weighted_parameters_flag' "
+                "is set to True."
+            )
+
 
 class MatrixMixtureValidator(ValidatorBase):
     @staticmethod
-    def validate_configuration(cfg):
+    def validate_configuration(cfg) -> None:
         if vars(cfg).keys() - {field.name for field in fields(cfg)} - {"_passed_args"}:
             raise ValueError(
                 "Complete parameter bank config contains unsupported fields."
@@ -152,7 +162,7 @@ class MatrixMixtureValidator(ValidatorBase):
             raise ValueError("top_k cannot exceed num_experts.")
 
     @staticmethod
-    def validate_route(model, probabilities, indices):
+    def validate_route(model, probabilities, indices) -> None:
         if indices is None:
             if model.top_k != model.num_experts:
                 raise ValueError(
