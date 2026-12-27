@@ -20,27 +20,12 @@ if TYPE_CHECKING:
     from emperor.config import ModelConfig
 
 
-class MultiHeadAttentionAbstract(Module):
-    projector: "ProjectorBase"
-    processor: "ProcessorBase"
-    reshaper: "ReshaperBase"
-    masks: "Mask"
-    VALIDATOR = MultiHeadAttentionValidator
-    RESTORE_QUERY_DTYPE = True
-    BIAS_HANDLER = KeyValueBias
-    ZERO_ATTENTION_HANDLER = ZeroAttention
+class AttentionSettings:
+    """The constructor fields needed to validate a projection before allocating modules."""
 
-    def __init__(
-        self,
-        cfg: "MultiHeadAttentionConfig | ModelConfig",
-        overrides: "MultiHeadAttentionConfig | None" = None,
-    ) -> None:
+    def __init__(self, cfg: MultiHeadAttentionConfig) -> None:
         super().__init__()
-        config = getattr(cfg, "multi_head_attention_model_config", cfg)
-        self.VALIDATOR.validate_overrides(config, overrides)
-        effective_config = self._override_config(config, overrides)
-        self.cfg = cast(MultiHeadAttentionConfig, deepcopy(effective_config))
-
+        self.cfg = cfg
         self.num_heads = cast(int, self.cfg.num_heads)
         self.batch_size = cast(int, self.cfg.batch_size)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
@@ -56,6 +41,27 @@ class MultiHeadAttentionAbstract(Module):
             bool, self.cfg.causal_attention_mask_flag
         )
         self.batch_first_flag = self.cfg.batch_first_flag
+
+
+class MultiHeadAttentionAbstract(AttentionSettings, Module):
+    projector: "ProjectorBase"
+    processor: "ProcessorBase"
+    reshaper: "ReshaperBase"
+    masks: "Mask"
+    VALIDATOR = MultiHeadAttentionValidator
+    RESTORE_QUERY_DTYPE = True
+    BIAS_HANDLER = KeyValueBias
+    ZERO_ATTENTION_HANDLER = ZeroAttention
+
+    def __init__(
+        self,
+        cfg: "MultiHeadAttentionConfig | ModelConfig",
+        overrides: "MultiHeadAttentionConfig | None" = None,
+    ) -> None:
+        config = getattr(cfg, "multi_head_attention_model_config", cfg)
+        self.VALIDATOR.validate_overrides(config, overrides)
+        effective_config = self._override_config(config, overrides)
+        super().__init__(cast(MultiHeadAttentionConfig, deepcopy(effective_config)))
 
         self.VALIDATOR.validate(self)
         self.head_dim = self.embedding_dim // self.num_heads

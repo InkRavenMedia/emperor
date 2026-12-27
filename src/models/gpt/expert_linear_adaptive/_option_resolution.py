@@ -9,8 +9,7 @@ from emperor.layers import (
     ActivationOptions,
 )
 from model_runtime.packages.runtime_values import validate_runtime_default_values
-from models import _attention_source_memory as _source_memory
-from models import _sequence_expansion
+from models import _attention_options, _sequence_expansion
 from models._adaptive_grouping import (
     apply_declared_grouping_options,
     grouping_keys,
@@ -654,26 +653,24 @@ def _attention_options_from_kwargs(
     provided: TransformerAttentionOptions | None,
 ) -> TransformerAttentionOptions:
     options = provided or TransformerAttentionOptions(
-        attention_option=config_module.ATTENTION_OPTION,
         attention_soft_moe_config=config_module.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config_module.ATTN_NUM_HEADS,
         num_layers=config_module.ATTN_NUM_LAYERS,
         bias_flag=config_module.ATTN_BIAS_FLAG,
         add_key_value_bias_flag=config_module.ATTN_ADD_KEY_VALUE_BIAS_FLAG,
         source_memory_flag=config_module.ATTN_SOURCE_MEMORY_FLAG,
-        **_source_memory.source_memory_defaults(config_module),
+        **_attention_options.attention_defaults(config_module),
     )
     updates = _pop_updates(
         kwargs,
         {
             "attn_num_heads": "num_heads",
-            "attention_option": "attention_option",
             "attention_soft_moe_config": "attention_soft_moe_config",
             "attn_num_layers": "num_layers",
             "attn_bias_flag": "bias_flag",
             "attn_add_key_value_bias_flag": "add_key_value_bias_flag",
             "attn_source_memory_flag": "source_memory_flag",
-            **{f"attn_{name}": name for name in _source_memory.SOURCE_MEMORY_FIELDS},
+            **_attention_options.FLAT_FIELDS,
         },
     )
     if updates:

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Final, Generic, Protocol, Self, TypeVar, cast
 
 from emperor.attention import (
-    SelfAttentionConfig,
+    AttentionVariants,
     SoftMixtureAttentionConfig,
     SparseTopKAttentionConfig,
 )
@@ -33,6 +33,8 @@ from emperor.transformer import (
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
 from models._attention_experts import ProjectionFactory
+from models._attention_options import AttentionPathOptions
+from models._attention_selection import select_attention
 from models._linear_stack import LayerStackSettings, LinearStackFactory
 from models._residual_stack import ResidualStackSettings, build_residual_config
 
@@ -398,7 +400,7 @@ class VisionEncoderBuilder(
 
     def _build_attention_config(
         self,
-    ) -> SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig:
+    ) -> AttentionVariants.SelfProcessing:
         encoder_options = self.encoder_options
         attention_options = self.attention_options
         source_memory_flag = attention_options.source_memory_flag
@@ -416,20 +418,20 @@ class VisionEncoderBuilder(
                         attention_options, attention_config.experts_config
                     )
                 )
-                return attention_config
+                return select_attention(
+                    attention_config, cast(AttentionPathOptions, attention_options)
+                )
         projection_model_config = self._build_attention_projection_stack_config()
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options, projection_model_config
         )
-        return _transformer_stack.separate_self_attention(
+        return _transformer_stack.self_attention_config(
+            attention_options,
             batch_size=self.batch_size,
-            num_heads=attention_options.num_heads,
             hidden_dim=self.hidden_dim,
             sequence_length=self.sequence_length,
             dropout_probability=encoder_options.dropout_probability,
             causal_attention_mask_flag=False,
-            add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            source_memory_flag=source_memory_flag,
             source_memory_config=source_memory_config,
             projection_model_config=projection_model_config,
         )

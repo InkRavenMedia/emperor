@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TypedDict, cast
 
-from emperor.attention import SoftMixtureAttentionConfig, SparseTopKAttentionConfig
+from emperor.attention import SparseTopKAttentionConfig
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
@@ -34,8 +34,7 @@ from emperor.memory import (
     MemoryPositionOptions,
 )
 from model_runtime.packages.runtime_values import ResolvedRuntimeOptions
-from models import _attention_settings, _sequence_expansion
-from models import _attention_source_memory as _source_memory
+from models import _attention_options, _attention_settings, _sequence_expansion
 from models._recurrent_compression import SequenceResidualOptions
 from models._stack_options import (
     resolve_controller_options,
@@ -235,10 +234,10 @@ class TransformerPositionalEmbeddingOptions:
 
 
 @dataclass(frozen=True)
-class TransformerAttentionOptions(_source_memory.AttentionSourceMemoryOptions):
-    attention_option: (
-        type[SparseTopKAttentionConfig] | type[SoftMixtureAttentionConfig]
-    ) = field(default=SparseTopKAttentionConfig, kw_only=True)
+class TransformerAttentionOptions(_attention_options.AttentionPathOptions):
+    attention_option: type[_attention_options.Variant] = field(
+        default=SparseTopKAttentionConfig, kw_only=True
+    )
     attention_soft_moe_config: SoftMixtureOfExpertsConfig | None = field(
         default=None, kw_only=True
     )

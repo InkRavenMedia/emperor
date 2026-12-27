@@ -395,9 +395,11 @@ class SynthesizerAttentionConfig(MultiHeadAttentionConfig):
         active = {"value": shapes["value"], "output": shapes["output"]}
         if self.mode is SynthesizerModeOptions.QUERY_CONDITIONED:
             active["query"] = shapes["query"]
+            # Grouping discovers projection roles on unbound templates. Leave
+            # the score width unresolved until the parent supplies both sizes.
             active["score"] = (
                 shapes["query"][1],
-                cast(int, self.num_heads) * cast(int, self.source_sequence_length),
+                (self.num_heads or 0) * (self.source_sequence_length or 0),
             )
         return active
 

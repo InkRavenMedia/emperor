@@ -5,7 +5,7 @@ import torch
 from emperor.attention._validation import SummaryAttentionValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings
     from emperor.attention._config import LinearAttentionConfig
 
 
@@ -16,7 +16,7 @@ class LinearAttentionValidator(SummaryAttentionValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cfg = cast("LinearAttentionConfig", model.cfg)
         epsilon = cfg.epsilon

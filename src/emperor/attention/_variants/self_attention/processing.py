@@ -79,7 +79,11 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         else:
             scale = self.logit_scale.to(query.dtype).clamp(max=math.log(100.0)).exp()
             # Limit zero-vector gradients before returning them to half precision.
-            floor = 1e-3 if attention_inputs.query.dtype == torch.float16 else 1e-6
+            floor = (
+                math.sqrt(torch.finfo(torch.float16).eps)
+                if attention_inputs.query.dtype == torch.float16
+                else 1e-6
+            )
             normalized = self.__unit_vectors(query, floor)
             scaled_query = (
                 normalized.reshape(-1, self.num_heads, query.size(1), query.size(2))

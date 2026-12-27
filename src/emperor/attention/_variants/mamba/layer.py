@@ -6,7 +6,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
-from emperor.attention._token_mixer import LearnedTokenMixer
+from emperor.attention._ops.recurrent import StreamingMixer
 from emperor.attention._variants.mamba.convolution import CausalConvolution
 from emperor.attention._variants.mamba.scan import SelectiveScan
 from emperor.attention._variants.mamba.validation import MambaMixerValidator
@@ -20,7 +20,7 @@ class MambaState(NamedTuple):
     scan: Tensor
 
 
-class MambaMixer(LearnedTokenMixer):
+class MambaMixer(StreamingMixer):
     """Mamba-1 selective state-space token mixing with caller-owned caches."""
 
     VALIDATOR = MambaMixerValidator
@@ -50,10 +50,6 @@ class MambaMixer(LearnedTokenMixer):
         rates = torch.arange(1, self.state_dim + 1, dtype=precision)
         self.transition_log = nn.Parameter(rates.log().repeat(self.hidden_dim, 1))
         self.skip = nn.Parameter(torch.ones(self.hidden_dim, dtype=precision))
-
-    @staticmethod
-    def state_dtype(x: Tensor) -> torch.dtype:
-        return torch.float64 if x.dtype == torch.float64 else torch.float32
 
     def forward_chunk(
         self,
@@ -97,6 +93,13 @@ class MambaMixer(LearnedTokenMixer):
             state = MambaState(
                 tokens.new_zeros(*shape, self.kernel_size - 1, dtype=dtype),
                 tokens.new_zeros(*shape, self.state_dim, dtype=dtype),
+            )
+        elif reset is not None:
+            # Zero both discarded caches before any arithmetic. A zero scan
+            # multiplier alone cannot cancel a nonfinite incoming state.
+            discard = self._initial_reset_rows(reset, excluded).unsqueeze(-1)
+            state = MambaState(
+                state[0].masked_fill(discard, 0), state[1].masked_fill(discard, 0)
             )
         projections = self._projection_state(excluded)
         current, gate = self._project(tokens, self.input_model, projections).chunk(

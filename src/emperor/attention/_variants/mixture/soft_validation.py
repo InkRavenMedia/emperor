@@ -11,7 +11,7 @@ from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.nn import SoftSlotRouting
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
@@ -41,7 +41,7 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
         return True
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         config = cast(SoftMixtureAttentionConfig, model.cfg)
         experts = config.experts_config

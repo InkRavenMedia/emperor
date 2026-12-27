@@ -6,7 +6,7 @@ from emperor._validation import AdaptiveGroupingTraversal
 from emperor.attention._projection_validation import ProjectionTemplateValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import MultiHeadAttentionInputs
     from emperor.augmentations.adaptive_parameters import (
@@ -33,7 +33,7 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
 
     @classmethod
     def grouping_configuration_roots(
-        cls, model: "MultiHeadAttentionAbstract"
+        cls, model: "AttentionSettings"
     ) -> tuple[tuple[str, object], ...]:
         return tuple(
             (f"{type(model.cfg).__name__}.{name}", child)
@@ -49,9 +49,7 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
             cls.validate_independent_rows(child, f"{type(cfg).__name__}.{name}")
 
     @classmethod
-    def validate_grouping_configuration(
-        cls, model: "MultiHeadAttentionAbstract"
-    ) -> None:
+    def validate_grouping_configuration(cls, model: "AttentionSettings") -> None:
         for root, config in cls.grouping_configuration_roots(model):
             for visit in AdaptiveGroupingTraversal(config, root=root).visits():
                 path = visit.path
@@ -83,9 +81,7 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
         ).validate_row_preservation()
 
     @classmethod
-    def validate_grouped_visibility(
-        cls, model: "MultiHeadAttentionAbstract", path: str
-    ) -> None:
+    def validate_grouped_visibility(cls, model: "AttentionSettings", path: str) -> None:
         if model.causal_attention_mask_flag:
             raise ValueError(
                 f"Adaptive grouping context sharing is restricted by causal attention at {path}."
@@ -93,7 +89,7 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
 
     @classmethod
     def resolve_grouped_projection_roots(
-        cls, model: "MultiHeadAttentionAbstract"
+        cls, model: "AttentionSettings"
     ) -> tuple[tuple[str, object], ...]:
         return tuple(
             (root, config)

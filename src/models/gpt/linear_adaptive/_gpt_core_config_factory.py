@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from emperor.attention import (
-    SelfAttentionConfig,
+    AttentionVariants,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -200,23 +200,20 @@ class GptCoreConfigFactory:
             feed_forward_config=feed_forward_config,
         )
 
-    def _build_attention_config(self) -> SelfAttentionConfig:
+    def _build_attention_config(self) -> AttentionVariants.SelfProcessing:
         decoder_options = self.decoder_options
         attention_options = self.attention_options
-        source_memory_flag = attention_options.source_memory_flag
         projection_model_config = self._build_attention_projection_stack_config()
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options, projection_model_config
         )
-        return _transformer_stack.separate_self_attention(
+        return _transformer_stack.self_attention_config(
+            attention_options,
             batch_size=self.batch_size,
-            num_heads=attention_options.num_heads,
             hidden_dim=self.hidden_dim,
             sequence_length=self.sequence_length,
             dropout_probability=decoder_options.dropout_probability,
             causal_attention_mask_flag=True,
-            add_key_value_bias_flag=attention_options.add_key_value_bias_flag,
-            source_memory_flag=source_memory_flag,
             source_memory_config=source_memory_config,
             projection_model_config=projection_model_config,
         )

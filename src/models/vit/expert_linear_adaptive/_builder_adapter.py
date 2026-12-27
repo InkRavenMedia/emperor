@@ -9,8 +9,7 @@ from functools import partial
 from types import ModuleType
 from typing import Any, TypeVar
 
-from models import _attention_source_memory as _source_memory
-from models import _sequence_expansion
+from models import _attention_options, _sequence_expansion
 from models._adaptive_grouping import (
     apply_declared_grouping_options,
     grouping_keys,
@@ -1337,16 +1336,13 @@ def _attention_options_from_kwargs(
         **_updates(
             kwargs,
             {
-                "attention_option": "attention_option",
                 "attention_soft_moe_config": "attention_soft_moe_config",
                 "attn_num_heads": "num_heads",
                 "attn_num_layers": "num_layers",
                 "attn_bias_flag": "bias_flag",
                 "attn_add_key_value_bias_flag": "add_key_value_bias_flag",
                 "attn_source_memory_flag": "source_memory_flag",
-                **{
-                    f"attn_{name}": name for name in _source_memory.SOURCE_MEMORY_FIELDS
-                },
+                **_attention_options.FLAT_FIELDS,
             },
         ),
     )
@@ -1578,14 +1574,13 @@ _POSITIONAL_EMBEDDING_FLAT_KEYS = frozenset(
 )
 _ATTENTION_FLAT_KEYS = frozenset(
     {
-        "attention_option",
         "attention_soft_moe_config",
         "attn_num_heads",
         "attn_num_layers",
         "attn_bias_flag",
         "attn_add_key_value_bias_flag",
         "attn_source_memory_flag",
-        *(f"attn_{name}" for name in _source_memory.SOURCE_MEMORY_FIELDS),
+        *_attention_options.FLAT_FIELDS,
     }
 )
 _FEED_FORWARD_FLAT_KEYS = frozenset(

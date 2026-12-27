@@ -62,11 +62,10 @@ class TransformerInputValidator:
                 "Soft MoE does not support explicit pairwise attention masks."
             )
         grouping = model.grouping
-        if not grouping.enabled:
-            return
-
         attention = cast("_AttentionInputs", model.self_attention_model)
-        if padding_mask is not None or attention_mask is not None:
+        if grouping.enabled and (
+            padding_mask is not None or attention_mask is not None
+        ):
             attention.validate_attention_masks(
                 hidden, hidden, padding_mask, attention_mask
             )
@@ -79,6 +78,8 @@ class TransformerInputValidator:
             cross.validate_attention_masks(
                 hidden, encoder_output, encoder_padding_mask, cross_attention_mask
             )
+        if not grouping.enabled:
+            return
         batch_first = cls.__batch_first(hidden, attention.batch_first_flag)
         cls.validate_batch_layout(batch_first)
         grouping.validate_sequence(hidden, batch_first=cast(bool, batch_first))

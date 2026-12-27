@@ -8,7 +8,7 @@ from emperor.attention._variants.linear_attention.validation import (
 )
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings
     from emperor.attention._config import PerformerAttentionConfig
 
 
@@ -20,7 +20,7 @@ class PerformerAttentionValidator(LinearAttentionValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cfg = cast("PerformerAttentionConfig", model.cfg)
         count = cfg.feature_count

@@ -11,7 +11,7 @@ from emperor.experts import SparseTopKMixtureOfExpertsConfig
 from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._config import MultiHeadAttentionConfig
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
@@ -174,7 +174,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cls.validate_experts_configuration(model)
         cls.validate_expert_key_value_sequence_lengths(model)
@@ -200,7 +200,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
 
     @classmethod
     def grouping_configuration_roots(
-        cls, model: "MultiHeadAttentionAbstract"
+        cls, model: "AttentionSettings"
     ) -> tuple[tuple[str, object], ...]:
         config = cast(SparseTopKAttentionConfig, model.cfg)
         roots = (
@@ -214,9 +214,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         )
 
     @classmethod
-    def validate_experts_configuration(
-        cls, model: "MultiHeadAttentionAbstract"
-    ) -> None:
+    def validate_experts_configuration(cls, model: "AttentionSettings") -> None:
         config = cast(SparseTopKAttentionConfig, model.cfg)
         experts = config.experts_config
         if not isinstance(experts, SparseTopKMixtureOfExpertsConfig):
@@ -266,7 +264,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
     @classmethod
     def validate_expert_projections(
         cls,
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
         experts: SparseTopKMixtureOfExpertsConfig,
     ) -> None:
         owner = cast("_SparseExpertOwner", experts.registry_owner())
@@ -323,7 +321,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
 
     @staticmethod
     def validate_expert_key_value_sequence_lengths(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         if not cast(SparseTopKAttentionConfig, model.cfg).kv_has_expert_axis:
             return

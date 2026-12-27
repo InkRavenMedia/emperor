@@ -6,7 +6,7 @@ import torch
 from emperor.attention._validation import MultiHeadAttentionValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._config import (
         DifferentialAttentionConfig,
         MultiHeadAttentionConfig,
@@ -22,7 +22,7 @@ class DifferentialAttentionValidator(MultiHeadAttentionValidator):
 
     @classmethod
     def validate_head_divisibility(
-        cls, model: "MultiHeadAttentionAbstract | MultiHeadAttentionConfig"
+        cls, model: "AttentionSettings | MultiHeadAttentionConfig"
     ) -> None:
         super().validate_head_divisibility(model)
         width = model.query_key_projection_dim or model.embedding_dim
@@ -33,7 +33,7 @@ class DifferentialAttentionValidator(MultiHeadAttentionValidator):
             )
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cfg = cast("DifferentialAttentionConfig", model.cfg)
         if cfg.layer_index is not None and (

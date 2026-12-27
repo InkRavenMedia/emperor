@@ -285,3 +285,31 @@ def test_cosine_rejects_relative_logits_even_when_head_sizes_match():
     )
     with pytest.raises(ValueError, match="relative"):
         cfg.build()
+
+
+@pytest.mark.parametrize("scale,amplitude", [(100.0, 1.0), (10.0, 10.0), (100.0, 10.0)])
+def test_half_cosine_opposite_sources_have_representable_zero_query_gradient(
+    scale, amplitude
+):
+    layer = configured(
+        groups=6,
+        query_key_projection_dim=24,
+        value_projection_dim=24,
+        score_mode=attention.AttentionScoreOptions.COSINE,
+        cosine_scale=scale,
+        target_dtype=torch.float16,
+    ).build()
+    with torch.no_grad():
+        for role in ("query", "key", "value", "output"):
+            torch.nn.init.eye_(_weight(getattr(layer.projector, role + "_model")))
+    q = torch.zeros(1, 1, 24, dtype=torch.float16, requires_grad=True)
+    source = q.new_zeros(1, 2, 24)
+    source[0, :, 0] = q.new_tensor([amplitude, -amplitude])
+    source.requires_grad_()
+    out, _, _ = layer(q, source, source)
+    gradients = torch.autograd.grad(out[0, 0, 0], (q, source, *layer.parameters()))
+    assert all(grad.isfinite().all() for grad in gradients)
+    # Opposite keys give a slope of scale * amplitude / norm_floor.
+    assert gradients[0][0, 0, 0].item() == pytest.approx(
+        scale * amplitude * 32, rel=0.005
+    )
