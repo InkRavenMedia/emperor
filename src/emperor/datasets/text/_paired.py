@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, cast
 
 import torch
 from torch.utils.data import DataLoader, Dataset
@@ -11,12 +11,15 @@ from emperor.datasets._vocabulary import (
     Vocabulary,
 )
 from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text._validation import PairedTextValidator
 
 _Row = TypeVar("_Row")
 TextItem = tuple[torch.Tensor, ...]
 
 
 class PairedTextAdapter(DataModule, Generic[_Row], ABC):
+    VALIDATOR = PairedTextValidator
+
     _validation_split = "validation"
     _specials: tuple[str, ...] = ("<unk>", "<pad>")
     _max_tokens: int | None = None
@@ -26,8 +29,7 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
 
     def __init__(self, batch_size: int, provider: RowProvider[_Row]) -> None:
         super().__init__()
-        if batch_size <= 0:
-            raise ValueError("batch_size must be positive.")
+        self.VALIDATOR.validate_batch_size(batch_size)
         self.batch_size = batch_size
         self._provider = provider
         self.tokenizer = Vocabulary.basic_english_tokenizer()
@@ -87,9 +89,9 @@ class PairedTextAdapter(DataModule, Generic[_Row], ABC):
         )
 
     def _text_labels(self, indices: Iterable[int | torch.Tensor]) -> list[str]:
-        if self.vocab is None:
-            raise RuntimeError("Call setup before decoding token labels.")
-        return [self.vocab.lookup_token(int(index)) for index in indices]
+        self.VALIDATOR.validate_label_vocabulary(self.vocab)
+        vocabulary = cast(Vocabulary, self.vocab)
+        return [vocabulary.lookup_token(int(index)) for index in indices]
 
 
 class SentencePairDataset(Dataset[TextItem], Generic[_Row]):

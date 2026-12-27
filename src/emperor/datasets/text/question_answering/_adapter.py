@@ -7,6 +7,7 @@ from torch.utils.data import Dataset
 from emperor.datasets._vocabulary import Tokenizer, Vocabulary
 from emperor.datasets.text._paired import PairedTextAdapter
 from emperor.datasets.text._rows import RowProvider
+from emperor.datasets.text._validation import QuestionAnsweringValidator
 from emperor.datasets.text.question_answering._answer_spans import (
     AnswerSpanAligner,
     TokenSpan,
@@ -118,6 +119,8 @@ class SQuADv2Dataset(Dataset[_AnswerItem]):
 
 
 class QuestionAnsweringAdapter(PairedTextAdapter[_QuestionRow]):
+    VALIDATOR = QuestionAnsweringValidator
+
     num_classes: int = 2
     context_length: int = 384
     question_length: int = 64
@@ -130,8 +133,9 @@ class QuestionAnsweringAdapter(PairedTextAdapter[_QuestionRow]):
         context_length: int = 384,
         question_length: int = 64,
     ) -> None:
-        if question_length <= 0 or context_length <= 0:
-            raise ValueError("Question and context lengths must be positive.")
+        self.VALIDATOR.validate_question_and_context_lengths(
+            question_length, context_length
+        )
         super().__init__(batch_size, RowProvider(self._source_name))
         self.context_length = context_length
         self.question_length = question_length

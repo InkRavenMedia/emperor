@@ -6,7 +6,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, cast
+
+from emperor.datasets.text._validation import WikiTextSplitValidator
 
 _Record = TypeVar("_Record")
 
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class WikiTextSplit:
+    VALIDATOR = WikiTextSplitValidator
+
     source: RawText
 
     @staticmethod
@@ -41,9 +45,8 @@ class WikiTextSplit:
     @property
     def fingerprint(self) -> str:
         fingerprint: object = getattr(self.source, "_fingerprint", None)
-        if not isinstance(fingerprint, str):
-            raise ValueError("A raw WikiText split must have an Arrow fingerprint.")
-        return fingerprint
+        self.VALIDATOR.validate_arrow_fingerprint(fingerprint)
+        return cast(str, fingerprint)
 
     def cached_rows(
         self,
