@@ -10,8 +10,6 @@ from emperor.attention._variants.depthwise.validation import DepthwiseMixerValid
 
 
 class DepthwiseMixer(TokenMixer):
-    """Independent spatial filters on token rows or a row-major patch grid."""
-
     cfg: DepthwiseMixerConfig
     VALIDATOR = DepthwiseMixerValidator
 

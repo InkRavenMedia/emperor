@@ -251,6 +251,14 @@ class ParametricLayerValidator(ParametricDimensionValidator):
                 "ParametricLayer does not support adaptive parameter grouping: "
                 "its primary parameters are already generated per input row."
             )
+        if (
+            model.bias_mixture_config is not None
+            and model.adaptive_augmentation_config.bias_config is not None
+        ):
+            raise ValueError(
+                "adaptive_augmentation_config.bias_config can only be used when "
+                "bias_mixture_config is None."
+            )
         augmentation_validator.validate_generator_templates(
             replace(
                 model.adaptive_augmentation_config,
@@ -258,13 +266,6 @@ class ParametricLayerValidator(ParametricDimensionValidator):
                 output_dim=model.output_dim,
             )
         )
-        if model.bias_mixture_config is None:
-            return
-        if model.adaptive_augmentation_config.bias_config is not None:
-            raise ValueError(
-                "adaptive_augmentation_config.bias_config can only be used when "
-                "bias_mixture_config is None."
-            )
 
     @staticmethod
     def _validate_generator_routing(model: ParametricLayerConfig) -> None:

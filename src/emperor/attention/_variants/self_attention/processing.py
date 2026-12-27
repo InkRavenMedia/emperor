@@ -28,7 +28,7 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         super().__init__(cfg, projector, reshaper)
         self.average_attention_weights_flag = bool(cfg.average_attention_weights_flag)
         self.return_attention_weights_flag = bool(cfg.return_attention_weights_flag)
-        self.rotary_base = cfg.rotary_base
+        self.rotary_base = None if cfg.rotary_base is None else float(cfg.rotary_base)
         self.logit_scale: torch.nn.Parameter | None = None
         if cfg.score_mode is AttentionScoreOptions.COSINE:
             self.logit_scale = torch.nn.Parameter(
