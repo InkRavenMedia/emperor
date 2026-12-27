@@ -1279,6 +1279,7 @@ modules = [
   "src/emperor/experiments/_classification_validation.py",
   "src/emperor/experiments/_validation.py",
   "src/emperor/experiments/bert_pretraining/_validation.py",
+  "src/emperor/experiments/classifier/_image_head_validation.py",
   "src/emperor/experiments/language_model/_config.py",
   "src/emperor/experiments/language_model/_hierarchical.py",
   "src/emperor/experiments/__init__.py",

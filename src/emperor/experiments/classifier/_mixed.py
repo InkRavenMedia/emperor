@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import torch
 from torch import Tensor
@@ -20,6 +20,9 @@ from emperor.experiments.classifier._image_head import (
     ImageHeadBiasOptions,
     ImageHeadOptions,
     ImageHeadResidualOptions,
+)
+from emperor.experiments.classifier._image_head_validation import (
+    MixedImageClassifierConfigValidator,
 )
 from emperor.layers import (
     ActivationOptions,
@@ -50,6 +53,8 @@ MIXED_IMAGE_HEAD_FIELDS = (
 
 @dataclass
 class MixedImageClassifierConfig(ModelConfig):
+    VALIDATOR = MixedImageClassifierConfigValidator
+
     DEFAULT_NUM_EXPERTS: ClassVar[int] = 12
     DEFAULT_SCORER_NUM_LAYERS: ClassVar[int] = 1
 
@@ -65,32 +70,26 @@ class MixedImageClassifierConfig(ModelConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        for field in (
-            "mixed_image_head_bank_size",
-            "mixed_image_head_matrix_scorer_depth",
-            "mixed_image_head_bias_generator_depth",
-        ):
-            value = getattr(self, field)
-            if value is not None and (type(value) is not int or value < 1):
-                raise ValueError(f"{field} must be a positive integer when set.")
+        self.VALIDATOR.validate_optional_head_sizes(
+            self,
+            (
+                "mixed_image_head_bank_size",
+                "mixed_image_head_matrix_scorer_depth",
+                "mixed_image_head_bias_generator_depth",
+            ),
+        )
 
     @property
     def source_names(self) -> tuple[str, ...]:
         return tuple(name for name, _ in self.source_classes)
 
-    @staticmethod
-    def validate_bank_size(num_experts: int) -> None:
-        if type(num_experts) is not int or num_experts < 1:
-            raise ValueError(
-                "output_weight_mixture_num_experts must be a positive integer."
-            )
+    @classmethod
+    def validate_bank_size(cls, num_experts: int) -> None:
+        cls.VALIDATOR.validate_bank_size(num_experts)
 
-    @staticmethod
-    def validate_scorer_depth(num_layers: int) -> None:
-        if type(num_layers) is not int or num_layers < 1:
-            raise ValueError(
-                "output_weight_mixture_scorer_num_layers must be a positive integer."
-            )
+    @classmethod
+    def validate_scorer_depth(cls, num_layers: int) -> None:
+        cls.VALIDATOR.validate_scorer_depth(num_layers)
 
     @classmethod
     def from_backbone(
@@ -113,20 +112,15 @@ class MixedImageClassifierConfig(ModelConfig):
         cls.validate_bank_size(num_experts)
         cls.validate_scorer_depth(scorer_num_layers)
         stages = config.experiment_config
-        if stages is None or config.hidden_dim is None:
-            raise ValueError(
-                "Mixed image classification requires classifier stages and a hidden dimension."
-            )
+        cls.VALIDATOR.validate_classifier_stages(stages, config)
+        stages = cast(ConfigBase, stages)
         field_name = (
             "output_config"
             if hasattr(stages, "output_config")
             else "output_model_config"
         )
         head = getattr(stages, field_name, None)
-        if not isinstance(head, ConfigBase):
-            raise ValueError(
-                "Mixed image classification requires an output projection."
-            )
+        cls.VALIDATOR.validate_output_projection(head)
         sources = dataset.selected_sources(source_names)
         output_dim = len(sources) + max(
             source.num_classes for source in sources.values()
@@ -162,7 +156,7 @@ class MixedImageClassifierConfig(ModelConfig):
         return replace(
             mixed,
             experiment_config=replace(
-                stages, **{field_name: mixed._build_output(head)}
+                stages, **{field_name: mixed._build_output(cast(ConfigBase, head))}
             ),
         )
 
