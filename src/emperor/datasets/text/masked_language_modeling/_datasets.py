@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from functools import cached_property
+from typing import cast
 
 from torch import Tensor
 from torch.utils.data import DataLoader, TensorDataset
@@ -24,12 +25,17 @@ from emperor.datasets.text._masking_randomness import MaskingRandomness, SplitRa
 from emperor.datasets.text.masked_language_modeling._collation import (
     MaskedLanguageModelingCollator,
 )
+from emperor.datasets.text.masked_language_modeling._validation import (
+    MaskedLanguageModelValidator,
+)
 from emperor.datasets.text.masked_language_modeling._windows import (
     MaskedTokenWindows,
 )
 
 
 class _TorchTextMaskedLanguageModeling(DataModule):
+    VALIDATOR = MaskedLanguageModelValidator
+
     vocab_size: int = 0
     num_classes: int = 0
     flattened_input_dim: int = 0
@@ -53,12 +59,9 @@ class _TorchTextMaskedLanguageModeling(DataModule):
         seed: int | None = None,
     ) -> None:
         super().__init__(root=root, num_workers=num_workers)
-        if not 0.0 <= mlm_probability <= 1.0:
-            raise ValueError("mlm_probability must be between 0.0 and 1.0.")
-        if batch_size <= 0 or sequence_length < 3:
-            raise ValueError(
-                "A positive batch size and at least three tokens are required."
-            )
+        self.VALIDATOR.validate_masking_settings(
+            mlm_probability, batch_size, sequence_length
+        )
         self.batch_size = batch_size
         self.sequence_length = sequence_length
         self.mlm_probability = mlm_probability
@@ -128,12 +131,11 @@ class _TorchTextMaskedLanguageModeling(DataModule):
         )
 
     def _build_dataset(self, words: Iterable[str]) -> TensorDataset:
-        if self.vocab is None or self.special_token_ids is None:
-            raise RuntimeError("Vocabulary must be built before the dataset.")
-        tokens = self.vocab(words)
+        self.VALIDATOR.validate_dataset_vocabulary(self.vocab, self.special_token_ids)
+        tokens = cast(Vocabulary, self.vocab)(words)
         windows = MaskedTokenWindows(
             sequence_length=self.sequence_length,
-            special_token_ids=self.special_token_ids,
+            special_token_ids=cast(BertSpecialTokenIds, self.special_token_ids),
             add_special_tokens=True,
         ).pack(tokens)
         return TensorDataset(windows)
@@ -146,12 +148,11 @@ class _TorchTextMaskedLanguageModeling(DataModule):
     def _dataloader(
         self, data: TensorDataset, stream: SplitRandomness, *, train: bool
     ) -> DataLoader[tuple[Tensor, ...]]:
-        if self.special_token_ids is None or self.vocab is None:
-            raise RuntimeError("Vocabulary must be built before creating loaders.")
+        self.VALIDATOR.validate_loader_vocabulary(self.special_token_ids, self.vocab)
         if stream not in self._collators:
             self._collators[stream] = MaskedLanguageModelingCollator(
-                special_token_ids=self.special_token_ids,
-                vocab_size=len(self.vocab),
+                special_token_ids=cast(BertSpecialTokenIds, self.special_token_ids),
+                vocab_size=len(cast(Vocabulary, self.vocab)),
                 mlm_probability=self.mlm_probability,
                 generator=stream.masking,
             )

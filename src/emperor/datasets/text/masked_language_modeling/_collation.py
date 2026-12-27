@@ -6,9 +6,14 @@ from torch import Tensor
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
 from emperor.datasets.text._masked_token_policy import MaskedTokenPolicy
+from emperor.datasets.text.masked_language_modeling._validation import (
+    MaskedTokenBatchValidator,
+)
 
 
 class MaskedLanguageModelingCollator:
+    VALIDATOR = MaskedTokenBatchValidator
+
     def __init__(
         self,
         special_token_ids: BertSpecialTokenIds,
@@ -38,29 +43,17 @@ class MaskedLanguageModelingCollator:
         if isinstance(batch, Tensor):
             token_ids = batch
         else:
-            if len(batch) == 0:
-                raise ValueError("MaskedLanguageModelingCollator received no samples.")
+            self.VALIDATOR.validate_nonempty_batch(batch)
             samples: list[Tensor] = []
             for sample in batch:
                 if isinstance(sample, Tensor):
                     samples.append(sample)
-                elif (
-                    isinstance(sample, Sequence)
-                    and len(cast(Sequence[object], sample)) == 1
-                    and isinstance(sample[0], Tensor)
-                ):
-                    samples.append(sample[0])
                 else:
-                    raise TypeError(
-                        "MaskedLanguageModelingCollator expects tensors or "
-                        "single-tensor samples."
-                    )
+                    self.VALIDATOR.validate_single_tensor_sample(sample)
+                    samples.append(cast(Sequence[Tensor], sample)[0])
             token_ids = torch.stack(samples)
 
         if token_ids.dim() == 1:
             token_ids = token_ids.unsqueeze(0)
-        if token_ids.dim() != 2:
-            raise ValueError(
-                "MaskedLanguageModelingCollator expects a 2D token tensor."
-            )
+        self.VALIDATOR.validate_token_tensor_rank(token_ids)
         return token_ids.long()
