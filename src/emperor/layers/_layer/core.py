@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
 
@@ -60,7 +60,8 @@ class Layer(LayerModuleBase):
             input_dim=input_dim,
             output_dim=output_dim,
         )
-        return self.VALIDATOR.validate_layer_model(model)
+        self.VALIDATOR.validate_layer_model(model)
+        return cast("Module", model)
 
     @staticmethod
     def run_model_from_hidden(
@@ -72,17 +73,16 @@ class Layer(LayerModuleBase):
         if input_mask is None:
             return model(LayerState(hidden=hidden))
 
-        Layer.VALIDATOR.validate_input_mask(hidden, input_mask)
-        input_state = _MaskedInputLayerState(hidden=hidden, input_mask=input_mask)
+        input_state = _MaskedInputLayerState.from_input(hidden, input_mask)
         return model(input_state)
 
-    @staticmethod
-    def run_model_on_sequence_rows(model: Module, hidden: Tensor) -> LayerState:
-        Layer.VALIDATOR.validate_sequence_input(hidden)
+    @classmethod
+    def run_model_on_sequence_rows(cls, model: Module, hidden: Tensor) -> LayerState:
+        cls.VALIDATOR.validate_sequence_input(hidden)
         sequence_shape = hidden.shape[:-1]
         input_rows = hidden.reshape(-1, hidden.size(-1))
-        row_state = Layer.run_model_from_hidden(model, input_rows)
-        Layer.VALIDATOR.validate_sequence_row_output(row_state, input_rows)
+        row_state = cls.run_model_from_hidden(model, input_rows)
+        cls.VALIDATOR.validate_sequence_row_output(row_state, input_rows)
         output_shape = (*sequence_shape, row_state.hidden.size(-1))
         return LayerState(
             hidden=row_state.hidden.reshape(output_shape),
@@ -142,8 +142,8 @@ class Layer(LayerModuleBase):
     def _handle_layer_output(self, state: LayerState) -> LayerState:
         return state
 
-    def _bind_shared_gate(self, config: GateConfig, model: LayerGate) -> None:
-        self.pipeline.postprocessing.bind_shared_gate(config, model)
+    def _bind_shared_gate(self, config: GateConfig, model: Module) -> None:
+        self.pipeline.postprocessing.bind_shared_gate(config, cast("LayerGate", model))
 
     def _bind_shared_halting(
         self,

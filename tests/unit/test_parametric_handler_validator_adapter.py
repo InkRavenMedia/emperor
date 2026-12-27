@@ -5,6 +5,7 @@ import torch
 from emperor._validation import ValidatorBase
 from emperor.layers import (
     ActivationOptions,
+    Layer,
     LayerNormPositionOptions,
     LayerState,
 )
@@ -45,6 +46,15 @@ def make_layer_handler_config(**overrides) -> ParametricLayerHandlerConfig:
 
 
 class TestParametricHandlerValidatorAdapter(unittest.TestCase):
+    def test_layer_checks_do_not_supply_the_built_model(self):
+        model = torch.nn.Identity()
+        self.assertIsNone(Layer.VALIDATOR.validate_layer_model(model))
+        self.assertIsNone(ParametricLayerHandlerValidator.validate_layer_model(model))
+        with self.assertRaisesRegex(
+            RuntimeError, "layer_model_config must build a model"
+        ):
+            ParametricLayerHandlerValidator.validate_layer_model(None)
+
     def test_parameter_handlers_expose_the_parametric_validator(self):
         module_types = (
             ParameterHandlerBase,

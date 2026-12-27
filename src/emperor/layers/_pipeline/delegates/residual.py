@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -42,9 +42,8 @@ class LayerResidualDelegate(Module):
             self.config,
             residual_dim=self.output_dim,
         )
-        return self.VALIDATOR.validate_built_residual_connection_type(
-            residual_connection
-        )
+        self.VALIDATOR.validate_built_residual_connection_type(residual_connection)
+        return cast("ResidualConnectionAbstract | None", residual_connection)
 
     def apply_residual(
         self,
@@ -93,9 +92,10 @@ class LayerResidualDelegate(Module):
     ) -> None:
         if residual_state is None:
             return
-        connection, schedule = self.VALIDATOR.validate_forward_local_residual_runtime(
-            self.connection, schedule
-        )
+        connection = self.connection
+        self.VALIDATOR.validate_forward_local_residual_runtime(connection, schedule)
+        connection = cast("ResidualConnectionAbstract", connection)
+        schedule = cast("RecurrentResidualSchedule", schedule)
         with torch.no_grad():
             schedule.advance_state(
                 connection,

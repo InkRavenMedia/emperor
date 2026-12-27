@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
+
+from emperor.layers import LayerState
 
 if TYPE_CHECKING:
     from torch import Tensor
 
-    from emperor.layers import LayerState
     from emperor.transformer._state import TransformerDecoderLayerState
+    from emperor.transformer.sequence_expansion._state import SequenceExpansionState
 
 
 class ExpansionStateValidator:
@@ -43,7 +45,8 @@ class ExpansionStateValidator:
 
     @classmethod
     def _validate_decoder_masks(cls, state: TransformerDecoderLayerState) -> None:
-        target_sequence_length = cls._target_length(state.hidden)
+        cls.validate_decoder_input_rank(state.hidden)
+        target_sequence_length = state.hidden.size(1)
         cls._validate_target_attention_mask(
             state.target_attention_mask, target_sequence_length, state.hidden.dtype
         )
@@ -52,12 +55,11 @@ class ExpansionStateValidator:
         )
 
     @staticmethod
-    def _target_length(hidden: object) -> int:
+    def validate_decoder_input_rank(hidden: object) -> None:
         if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3:
             raise ValueError(
                 "SequenceExpansion requires floating [batch, sequence, embedding_dim] input."
             )
-        return hidden.size(1)
 
     @staticmethod
     def _validate_target_attention_mask(
@@ -123,3 +125,77 @@ class ExpansionStateValidator:
             raise ValueError(
                 "SequenceExpansion cross_attention_mask must contain finite values or -inf."
             )
+
+
+class SequenceExpansionStateValidator(LayerState.VALIDATOR):
+    @classmethod
+    def validate_recurrent_shape(
+        cls, state: LayerState, previous_hidden: Tensor
+    ) -> None:
+        state = cast("SequenceExpansionState", state)
+        if state.hidden.shape == previous_hidden.shape:
+            return
+        if (
+            state.hidden.ndim != 3
+            or previous_hidden.ndim != 3
+            or state.hidden.size(0) != previous_hidden.size(0)
+            or state.hidden.size(2) != previous_hidden.size(2)
+            or state.hidden.size(1) == 0
+            or not state.sequence_expansions
+            or state.expansion_padding_mask is None
+            or state.expansion_padding_mask.shape != state.hidden.shape[:2]
+            or state.sequence_expansions[-1].output_length != state.hidden.size(1)
+        ):
+            super().validate_recurrent_shape(state, previous_hidden)
+
+    @classmethod
+    def validate_recurrent_masks(cls, state: LayerState, output: LayerState) -> None:
+        state = cast("SequenceExpansionState", state)
+        context = cast("SequenceExpansionState", output)
+        previous = state.sequence_expansions
+        current = context.sequence_expansions
+        if len(current) < len(previous) or any(
+            before is not after
+            for before, after in zip(previous, current, strict=False)
+        ):
+            raise ValueError("Recurrent transition must preserve expansion records.")
+        if len(previous) == len(current):
+            super().validate_recurrent_masks(state, output)
+            return
+        padding = context.expansion_padding_mask
+        if (
+            padding is None
+            or padding.shape != output.hidden.shape[:2]
+            or not torch.equal(
+                (~context.resolve_expansion_padding_mask()).sum(1),
+                (~state.resolve_expansion_padding_mask()).sum(1)
+                + sum(record.selected_counts for record in current[len(previous) :]),
+            )
+        ):
+            raise ValueError("SequenceExpansion must preserve token padding alignment.")
+        for name in ("target_attention_mask", "cross_attention_mask", "attention_mask"):
+            if getattr(state, name, None) is not None and getattr(output, name) is None:
+                raise ValueError(f"SequenceExpansion must preserve {name}.")
+
+    @staticmethod
+    def validate_alignment_source_shape(source_padding: Tensor, hidden: Tensor) -> None:
+        if source_padding.shape != hidden.shape[:2]:
+            raise ValueError(
+                "SequenceExpansion alignment requires the source_state for an earlier layout."
+            )
+
+    @staticmethod
+    def validate_matching_state(source: LayerState, state: LayerState) -> None:
+        if not isinstance(state, type(source)):
+            raise TypeError(
+                f"SequenceExpansion requires a matching {type(source).__name__}."
+            )
+
+
+class TransformerDecoderStateValidator(SequenceExpansionStateValidator):
+    @classmethod
+    def validate_recurrent_context(cls, state: LayerState, output: LayerState) -> None:
+        super().validate_recurrent_context(state, output)
+        for name in ("encoder_output", "encoder_padding_mask", "controller_state"):
+            if getattr(output, name) is not getattr(state, name):
+                raise ValueError(f"Recurrent decoder transition must preserve {name}.")

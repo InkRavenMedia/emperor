@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
-from emperor.layers import Layer
+from emperor.layers import Layer, LayerStack
 from emperor.transformer.sequence_expansion._validation.state import (
     ExpansionStateValidator,
 )
@@ -12,6 +12,7 @@ from emperor.transformer.sequence_expansion._validation.state import (
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
     from emperor.layers import LayerConfig
+    from emperor.nn import Module
     from emperor.transformer._config import (
         TransformerDecoderLayerConfig,
         TransformerEncoderLayerConfig,
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
 
 class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidator):
+    STACK_VALIDATOR = LayerStack.VALIDATOR
     OPTIONAL_FIELDS = Layer.VALIDATOR.OPTIONAL_FIELDS | {"sequence_expansion_config"}
 
     @classmethod
@@ -61,7 +63,11 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
             expansion_config, embedding_dim=block_config.input_dim
         )
         SequenceExpansion.VALIDATOR.validate_config(effective_expansion)
-        transformer = cls._transformer_layer(block_config)
+        transformer = block_config.layer_model_config
+        cls.validate_transformer_layer(block_config, transformer)
+        transformer = cast(
+            "TransformerDecoderLayerConfig | TransformerEncoderLayerConfig", transformer
+        )
         if isinstance(transformer, TransformerDecoderLayerConfig):
             attention = transformer.self_attention_config
             cross_attention = transformer.cross_attention_config
@@ -75,15 +81,14 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         cls._validate_additive_residual(transformer.residual_config)
 
     @classmethod
-    def _transformer_layer(
-        cls, block_config: LayerConfig
-    ) -> TransformerDecoderLayerConfig | TransformerEncoderLayerConfig:
+    def validate_transformer_layer(
+        cls, block_config: LayerConfig, transformer: object
+    ) -> None:
         from emperor.transformer._config import (
             TransformerDecoderLayerConfig,
             TransformerEncoderLayerConfig,
         )
 
-        transformer = block_config.layer_model_config
         config_type = (
             TransformerDecoderLayerConfig
             if cls.DECODER
@@ -98,7 +103,6 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
             raise ValueError(
                 "SequenceExpansion requires a consistent transformer embedding dimension."
             )
-        return transformer
 
     @classmethod
     def _validate_self_attention(cls, attention_config: object) -> None:
@@ -266,6 +270,16 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
             raise ValueError(
                 "SequenceExpansion supports additive residual connections only."
             )
+
+    @classmethod
+    def validate_shared_gate(cls, expansion: object, model: Module) -> None:
+        cls.validate_shared_controller(expansion, "gates")
+        cls.STACK_VALIDATOR.validate_shared_gate_model(model)
+
+    @staticmethod
+    def validate_shared_controller(expansion: object, controller: str) -> None:
+        if expansion is not None:
+            raise ValueError(f"SequenceExpansion does not support shared {controller}.")
 
 
 class TransformerEncoderBlockValidator(TransformerExpansionBlockValidator):

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
-from emperor.layers import Layer, LayerConfig, LayerStack, LayerState
+from emperor.layers import Layer, LayerConfig, LayerState
 from emperor.transformer.sequence_expansion._model import SequenceExpansion
 from emperor.transformer.sequence_expansion._state import SequenceExpansionState
 from emperor.transformer.sequence_expansion._validation import (
@@ -62,18 +62,15 @@ class SequenceExpansionBlockLayer(Layer):
         return expanding
 
     def _bind_shared_gate(self, config: GateConfig, model: Module) -> None:
-        if self.sequence_expansion is not None:
-            raise ValueError("SequenceExpansion does not support shared gates.")
-        super()._bind_shared_gate(
-            config, LayerStack.VALIDATOR.validate_shared_gate_model(model)
-        )
+        self.VALIDATOR.validate_shared_gate(self.sequence_expansion, model)
+        super()._bind_shared_gate(config, model)
 
     def _bind_shared_halting(self, model: HaltingInterface[HaltingStateBase]) -> None:
-        if self.sequence_expansion is not None:
-            raise ValueError("SequenceExpansion does not support shared halting.")
+        self.VALIDATOR.validate_shared_controller(self.sequence_expansion, "halting")
         super()._bind_shared_halting(model)
 
     def _bind_shared_memory(self, model: MemoryInterface) -> None:
-        if self.sequence_expansion is not None:
-            raise ValueError("SequenceExpansion does not support shared layer memory.")
+        self.VALIDATOR.validate_shared_controller(
+            self.sequence_expansion, "layer memory"
+        )
         super()._bind_shared_memory(model)

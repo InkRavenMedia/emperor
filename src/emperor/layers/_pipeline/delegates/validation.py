@@ -13,8 +13,6 @@ from emperor.layers._validation.common import LayerControllerValidator
 if TYPE_CHECKING:
     from torch import Tensor
 
-    from emperor.halting import HaltingInterface, HaltingStateBase
-    from emperor.layers._composition.gate import LayerGate
     from emperor.layers._composition.residual.base import ResidualConnectionAbstract
     from emperor.layers._pipeline.delegates import (
         LayerHaltingDelegate,
@@ -27,7 +25,6 @@ if TYPE_CHECKING:
         DepthwiseRecurrentResidualSchedule,
         RecurrentResidualSchedule,
     )
-    from emperor.memory import MemoryInterface
     from emperor.nn import Module
 
 
@@ -47,14 +44,13 @@ class LayerHaltingDelegateValidator(ValidatorBase):
     def validate_built_halting_model_interface(
         cls,
         model: Module | None,
-    ) -> HaltingInterface[HaltingStateBase] | None:
+    ) -> None:
         if model is None:
-            return None
+            return
         if not cls.CONTROLLER_VALIDATOR.implements_halting_interface(model):
             raise TypeError(
                 "halting_config must build a model implementing HaltingInterface."
             )
-        return model
 
 
 class LayerMemoryDelegateValidator(ValidatorBase):
@@ -81,14 +77,13 @@ class LayerMemoryDelegateValidator(ValidatorBase):
     def validate_built_memory_model_interface(
         cls,
         model: Module | None,
-    ) -> MemoryInterface | None:
+    ) -> None:
         if model is None:
-            return None
+            return
         if not cls.CONTROLLER_VALIDATOR.implements_memory_interface(model):
             raise TypeError(
                 "memory_config must build a model implementing MemoryInterface."
             )
-        return model
 
 
 class LayerNormalizationDelegateValidator(ValidatorBase):
@@ -172,14 +167,13 @@ class LayerPostprocessingDelegateValidator(ValidatorBase):
             )
 
     @staticmethod
-    def validate_built_gate_type(gate: Module | None) -> LayerGate | None:
+    def validate_built_gate_type(gate: Module | None) -> None:
         if gate is None:
-            return None
+            return
         from emperor.layers._composition.gate import LayerGate
 
         if not isinstance(gate, LayerGate):
             raise TypeError("gate_config must build a LayerGate.")
-        return gate
 
 
 class LayerResidualDelegateValidator(ValidatorBase):
@@ -197,27 +191,25 @@ class LayerResidualDelegateValidator(ValidatorBase):
     @staticmethod
     def validate_built_residual_connection_type(
         connection: Module | None,
-    ) -> ResidualConnectionAbstract | None:
+    ) -> None:
         if connection is None:
-            return None
+            return
         from emperor.layers._composition.residual.base import (
             ResidualConnectionAbstract,
         )
 
         if not isinstance(connection, ResidualConnectionAbstract):
             raise TypeError("residual_config must build a ResidualConnectionAbstract.")
-        return connection
 
     @staticmethod
     def validate_forward_local_residual_runtime(
         residual_connection: ResidualConnectionAbstract | None,
         residual_schedule: RecurrentResidualSchedule | None,
-    ) -> tuple[ResidualConnectionAbstract, RecurrentResidualSchedule]:
+    ) -> None:
         if residual_connection is None or residual_schedule is None:
             raise RuntimeError(
                 "forward-local residual state requires a recurrent residual schedule."
             )
-        return residual_connection, residual_schedule
 
 
 class RecurrentResidualScheduleValidator(ValidatorBase):

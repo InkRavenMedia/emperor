@@ -15,7 +15,6 @@ from emperor.parametric._handlers import (
 )
 from emperor.parametric._mixtures.config import (
     GeneratorBiasMixtureConfig,
-    GeneratorWeightsMixtureConfig,
     MatrixWeightsMixtureConfig,
     VectorWeightsMixtureConfig,
 )
@@ -90,12 +89,8 @@ class ParametricLayer(Module):
             return VectorParameterHandler(self.cfg)
         if isinstance(self.weight_mixture_config, MatrixWeightsMixtureConfig):
             return MatrixParameterHandler(self.cfg)
-        if isinstance(self.weight_mixture_config, GeneratorWeightsMixtureConfig):
-            return GeneratorParameterHandler(self.cfg)
-        raise TypeError(
-            "weight_mixture_config must be a supported parametric weight config, "
-            f"got {type(self.weight_mixture_config).__name__}."
-        )
+        self.VALIDATOR.validate_generator_weight_config(self.weight_mixture_config)
+        return GeneratorParameterHandler(self.cfg)
 
     def forward(
         self,

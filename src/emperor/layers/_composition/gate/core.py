@@ -69,6 +69,5 @@ class LayerGate(Module):
     def __compose_gate_with_current(self, current: Tensor, gate: Tensor) -> Tensor:
         if self.option == LayerGateOptions.MULTIPLIER:
             return gate * current
-        if self.option == LayerGateOptions.ADDITION:
-            return current + gate
-        raise ValueError(f"Unsupported gate option {self.option} for LayerGate.")
+        self.VALIDATOR.validate_addition_option(self.option)
+        return current + gate

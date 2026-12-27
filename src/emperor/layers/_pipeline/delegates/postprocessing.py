@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from torch import Tensor, nn
 
@@ -39,7 +39,8 @@ class LayerPostprocessingDelegate(Module):
             self.gate_config,
             gate_dim=self.output_dim,
         )
-        return self.VALIDATOR.validate_built_gate_type(gate)
+        self.VALIDATOR.validate_built_gate_type(gate)
+        return cast("LayerGate | None", gate)
 
     def __build_dropout(self) -> nn.Dropout | None:
         dropout_is_enabled = self.dropout_probability > 0.0

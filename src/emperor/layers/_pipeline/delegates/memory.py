@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.layers._pipeline.delegates.validation import LayerMemoryDelegateValidator
 from emperor.layers._state import LayerState
@@ -34,7 +34,8 @@ class LayerMemoryDelegate(Module):
             input_dim=self.input_dim,
             output_dim=self.output_dim,
         )
-        return self.VALIDATOR.validate_built_memory_model_interface(model)
+        self.VALIDATOR.validate_built_memory_model_interface(model)
+        return cast("MemoryInterface | None", model)
 
     def bind_shared(self, model: MemoryInterface) -> None:
         self.model = model
