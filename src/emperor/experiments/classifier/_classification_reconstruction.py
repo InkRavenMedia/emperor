@@ -19,6 +19,9 @@ from emperor.experiments._tasks import (
     ExperimentTask,
     ImageClassificationReconstructionObjective,
 )
+from emperor.experiments.classifier._reconstruction_validation import (
+    ImageClassificationReconstructionValidator,
+)
 
 if TYPE_CHECKING:
     from emperor.linears import LinearLayerConfig
@@ -71,12 +74,13 @@ class _ImageTaskNetwork(Protocol):
 
 
 class ImageClassificationReconstructionExperiment(ClusterExperiment):
+    VALIDATOR = ImageClassificationReconstructionValidator
+
     def __init__(self, network: _ImageTaskNetwork, *, package_key: str) -> None:
         super().__init__(network.cfg)
         self.network = network
         self.cfg = network.cfg
-        if self.cfg.source_names is None:
-            raise ValueError("The joint image task requires the dataset source names.")
+        self.VALIDATOR.validate_source_names(self.cfg.source_names)
         objective = self.cfg.objective
         self._use_classifier = (
             objective is not ImageClassificationReconstructionObjective.RECONSTRUCTION
@@ -95,7 +99,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             "package": package_key,
             "objective": objective.value,
             "class_vocabulary": self.cfg.class_vocabulary,
-            "source_names": tuple(self.cfg.source_names),
+            "source_names": tuple(cast(tuple[str, ...], self.cfg.source_names)),
             "patch_geometry": self._patch_geometry_identity(),
             "classifier_head": self._stable_head_repr(
                 repr(self.cfg.classifier_head_config)
@@ -117,10 +121,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
             encoder = LocalLearningBatch.cluster_for(self.cfg)
             assert encoder is not None
-            if objective is not ImageClassificationReconstructionObjective.BOTH:
-                raise ValueError(
-                    "Local learning requires joint classification and reconstruction."
-                )
+            self.VALIDATOR.validate_local_learning_objective(objective)
             self._checkpoint_identity["local_learning"] = encoder.learning_identity()
         self._auxiliary_loss = AuxiliaryLoss("Image classification and reconstruction")
         self._totals: dict[_Stage, Tensor] = {}
@@ -136,10 +137,9 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
     def _patch_geometry_identity(self) -> dict[str, object]:
         patch = self.cfg.image_patch
-        if patch is None:
-            raise ValueError("The joint image task requires a patch projection.")
+        self.VALIDATOR.validate_patch_projection(patch)
         height, width = self.cfg.image_height, self.cfg.image_width
-        geometry = patch.geometry()
+        geometry = cast("PatchConfig", patch).geometry()
         return {
             "projection": type(patch).__name__,
             "image_size": (height, width),
@@ -174,8 +174,7 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
     def _step(self, batch: _Batch, stage: _Stage) -> Tensor:
         images, source_ids, local_labels = batch
         targets = MixedImagePretrainingExtended.class_targets(source_ids, local_labels)
-        if images.size(0) != targets.size(0):
-            raise ValueError("Mixed images and labels must share the batch dimension.")
+        self.VALIDATOR.validate_image_batch_size(images, targets)
         labeled = targets >= 0
         clean_classification = self._use_classifier and (
             stage != "train" or not self._use_reconstruction
@@ -419,9 +418,10 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         self.log_dict(self._epoch_metrics("test"), batch_size=1)
 
     def configure_optimizers(self):
-        if self.cfg.learning_rate is None:
-            raise ValueError("The joint image task requires a learning rate.")
-        return torch.optim.Adam(self._outer_parameters(), lr=self.cfg.learning_rate)
+        self.VALIDATOR.validate_optimizer_learning_rate(self.cfg.learning_rate)
+        return torch.optim.Adam(
+            self._outer_parameters(), lr=cast(float, self.cfg.learning_rate)
+        )
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         checkpoint[_CHECKPOINT_IDENTITY] = deepcopy(self._checkpoint_identity)
@@ -441,64 +441,25 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
         source_patch_geometry: dict[str, object],
     ) -> dict[str, Any]:
         expected = self._checkpoint_identity.copy()
-        if expected["version"] != 2:
-            raise ValueError("This migration targets only version 2 image identities.")
+        self.VALIDATOR.validate_migration_version(expected["version"])
         geometry = expected.pop("patch_geometry")
         expected["version"] = 1
-        if not self._matches_metadata(checkpoint.get(_CHECKPOINT_IDENTITY), expected):
-            raise ValueError("Expected a matching version 1 image task identity.")
-        if not self._matches_metadata(source_patch_geometry, geometry):
-            raise ValueError("Source patch geometry must exactly match the model.")
+        self.VALIDATOR.validate_migration_source(
+            checkpoint.get(_CHECKPOINT_IDENTITY),
+            expected,
+            source_patch_geometry,
+            geometry,
+        )
         return {**checkpoint, _CHECKPOINT_IDENTITY: deepcopy(self._checkpoint_identity)}
-
-    @staticmethod
-    def _matches_metadata(recorded: object, expected: dict[str, object]) -> bool:
-        if not isinstance(recorded, dict) or recorded != expected:
-            return False
-        fields = cast(dict[str, object], recorded)
-        for key, value in expected.items():
-            saved = fields[key]
-            if type(saved) is not type(value):
-                return False
-            if isinstance(value, tuple) and any(
-                type(item) is not type(reference)
-                for item, reference in zip(
-                    cast(tuple[object, ...], saved),
-                    cast(tuple[object, ...], value),
-                    strict=True,
-                )
-            ):
-                return False
-        return True
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         identity = checkpoint.get(_CHECKPOINT_IDENTITY)
-        if identity != self._checkpoint_identity:
-            raise ValueError(
-                "Checkpoint must match this image classification and reconstruction "
-                "task, package, objective, vocabulary, source tuple and active heads, "
-                "including patch geometry, active masking settings and joint loss weight."
-            )
+        self.VALIDATOR.validate_checkpoint_identity(identity, self._checkpoint_identity)
         train_totals = checkpoint.get(_CHECKPOINT_TRAIN_TOTALS)
-        if train_totals is not None and (
-            not isinstance(train_totals, Tensor)
-            or train_totals.shape != _POOLED_TOTALS_SHAPE
-        ):
-            raise ValueError("Checkpoint contains invalid image task metric totals.")
+        self.VALIDATOR.validate_train_totals(train_totals, _POOLED_TOTALS_SHAPE)
         source_totals = checkpoint.get(_CHECKPOINT_TRAIN_SOURCE_TOTALS)
-        if (source_totals is not None) != (
-            self._use_classifier and train_totals is not None
-        ):
-            raise ValueError(
-                "Checkpoint must contain matching image task and source metrics "
-                "when resuming a classification epoch."
-            )
-        if source_totals is not None and (
-            not isinstance(source_totals, Tensor)
-            or source_totals.shape != _SOURCE_TOTALS_SHAPE
-        ):
-            raise ValueError(
-                "Checkpoint contains invalid image task source metric totals."
-            )
+        self.VALIDATOR.validate_source_totals(
+            source_totals, train_totals, self._use_classifier, _SOURCE_TOTALS_SHAPE
+        )
         self._restored_train_totals = train_totals
         self._restored_train_source_totals = source_totals
