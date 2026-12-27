@@ -9,9 +9,12 @@ from emperor.linears import LinearLayerConfig
 
 from .config import IndependentFeedbackConfig, SharedFeedbackConfig
 from .rows import FeedbackRows
+from .validation import FeedbackValidator
 
 
 class FeedbackProjection(nn.Module):
+    VALIDATOR = FeedbackValidator
+
     def __init__(self, config: LinearLayerConfig, width: int) -> None:
         super().__init__()
         augmentation = getattr(config, "adaptive_augmentation_config", None)
@@ -67,8 +70,7 @@ class FeedbackProjection(nn.Module):
     def __project_sequences(
         self, inputs: Tensor, rows: FeedbackRows, output: Tensor
     ) -> Tensor | None:
-        if self.sequence_length != rows.valid.size(1):
-            raise ValueError("Feedback sequence_length must match the routed sequence.")
+        self.VALIDATOR.validate_sequence_length(self.sequence_length, rows.valid)
         loss = None
         for length, positions in rows.by_length:
             if self.sequence_first:

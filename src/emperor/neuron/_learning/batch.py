@@ -4,7 +4,9 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from .validation import LocalLearningBatchValidator
 
 if TYPE_CHECKING:
     from torch import Tensor, nn
@@ -22,6 +24,8 @@ class VisitBatchToken:
 
 
 class LocalLearningBatch:
+    VALIDATOR = LocalLearningBatchValidator
+
     _active: ContextVar[LocalLearningBatch | None] = ContextVar(
         "local_learning_batch", default=None
     )
@@ -54,10 +58,9 @@ class LocalLearningBatch:
     @classmethod
     def enlist(cls, neuron: Neuron) -> object:
         batch = cls._active.get()
-        if batch is None:
-            raise RuntimeError("Per-visit updates require a local training batch.")
-        if batch._route is not None:
-            raise RuntimeError("Local learning requires a single cluster pass.")
+        cls.VALIDATOR.validate_active_batch(batch)
+        batch = cast(LocalLearningBatch, batch)
+        cls.VALIDATOR.validate_single_pass(batch._route)
         batch._receivers.add(neuron)
         return batch._token
 
@@ -92,13 +95,9 @@ class LocalLearningBatch:
             if updates is not None and updates.belongs_to(self._token):
                 yield neuron, updates
 
-    @staticmethod
-    def require_closed(module: nn.Module) -> None:
-        from emperor.neuron._update import VisitOptimizer
-
-        for owner in module.modules():
-            if isinstance(owner, VisitOptimizer):
-                owner.require_closed()
+    @classmethod
+    def require_closed(cls, module: nn.Module) -> None:
+        cls.VALIDATOR.validate_closed_updates(module)
 
     @staticmethod
     def cluster_for(config: object) -> NeuronClusterConfig | None:
@@ -139,13 +138,11 @@ class LocalLearningBatch:
         batch = cls._active.get()
         if batch is None:
             return False
-        if batch._route is not None:
-            raise RuntimeError("Local learning requires a single cluster pass.")
+        cls.VALIDATOR.validate_single_pass(batch._route)
         batch._route = route
         return True
 
     def loss(self) -> Tensor | None:
-        if self._route is None:
-            raise RuntimeError("Expected local feedback from the training forward.")
+        self.VALIDATOR.validate_collected_feedback(self._route)
         route, self._route = self._route, None
-        return route.resolve(self.metrics)
+        return cast("LocalLearningPass", route).resolve(self.metrics)
