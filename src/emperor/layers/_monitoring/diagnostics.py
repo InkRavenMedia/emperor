@@ -98,6 +98,7 @@ class _LayerGateTrackingContext:
     module_name: str
     raw_values: Tensor
     effective_values: Tensor | None
+    parallel: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,35 @@ class LayerSignal:
     def gate_saturation_fraction(self) -> Tensor:
         saturated = (self.values < 0.01) | (self.values > 0.99)
         return saturated.float().mean()
+
+    def composition_metrics(self, gate: Any) -> dict[str, Tensor]:
+        from emperor.layers._composition.gate.config import (
+            AdaptiveActivationGateConfig,
+            PartialGateConfig,
+            ResidualMultiplicativeGateConfig,
+        )
+        from emperor.layers._options import ActivationOptions
+
+        cfg = getattr(gate, "cfg", None)
+        activation = getattr(gate, "activation", None)
+        values = self.values
+        result = {
+            "negative_fraction": (values < 0).float().mean(),
+            "near_zero_fraction": (values.abs() < 0.01).float().mean(),
+            "mean_magnitude": values.abs().mean(),
+        }
+        if isinstance(cfg, (ResidualMultiplicativeGateConfig, PartialGateConfig)):
+            result["multiplier_sign_reversal"] = result["negative_fraction"]
+            if isinstance(cfg, PartialGateConfig):
+                fraction = gate.projection_dim / gate.output_dim
+                result["modulated_fraction"] = values.new_tensor(fraction)
+        elif activation is ActivationOptions.SIGMOID:
+            result["effective_saturation_fraction"] = self.gate_saturation_fraction()
+            if isinstance(cfg, AdaptiveActivationGateConfig):
+                result["second_activation_probability"] = values.mean()
+        elif activation is ActivationOptions.TANH:
+            result["effective_saturation_fraction"] = self.signed_saturation_fraction()
+        return result
 
     def norm_ratio(self, reference: Tensor) -> Tensor:
         return cast("Tensor", self.values.norm() / reference.norm().clamp_min(1e-6))

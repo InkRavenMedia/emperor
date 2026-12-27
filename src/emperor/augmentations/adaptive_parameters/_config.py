@@ -64,6 +64,7 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
 @dataclass
 class AdaptiveLinearLayerConfig(LinearLayerConfig):
     VALIDATOR = AdaptiveLinearValidator
+    requires_row_input = True
 
     adaptive_augmentation_config: AdaptiveParameterAugmentationConfig | None = (
         optional_field("Optional input-dependent parameter augmentation.")

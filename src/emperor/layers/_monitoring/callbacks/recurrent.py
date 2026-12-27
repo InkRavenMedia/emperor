@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from torch import Tensor
     from torch.nn import Module
 
-    from emperor.layers._composition.gate import LayerGate
+    from emperor.layers._composition.gate import GateCompositionAbstract
     from emperor.layers._composition.recurrent.runtime.iteration_schedule import (
         RecurrentIterationScheduleSnapshot,
     )
@@ -162,7 +162,9 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
         )
 
     @staticmethod
-    def __recurrent_gate(recurrent_layer: MonitoredRecurrentLayer) -> LayerGate | None:
+    def __recurrent_gate(
+        recurrent_layer: MonitoredRecurrentLayer,
+    ) -> GateCompositionAbstract | None:
         pipeline = getattr(recurrent_layer, "pipeline", None)
         return pipeline.postprocessing.gate if pipeline is not None else None
 
@@ -408,6 +410,15 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
         gate_values = context.gate_values
         if gate_values is None:
             return
+        gate = RecurrentLayerMonitorCallback.__recurrent_gate(context.recurrent_layer)
+        if getattr(gate, "uses_source", False):
+            metrics = LayerSignal(gate_values).composition_metrics(gate)
+            metrics["effective_mean"] = gate_values.mean()
+            metrics["effective_var"] = gate_values.var(unbiased=False)
+            metrics["positive_fraction"] = (gate_values > 0).float().mean()
+            for name, value in metrics.items():
+                context.pl_module.log(f"{context.metric_prefix}/gate/{name}", value)
+            return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/open_mean",
             gate_values.mean(),
@@ -417,6 +428,9 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
     def __track_gate_open_fraction(context: _RecurrentTrackingContext) -> None:
         gate_values = context.gate_values
         if gate_values is None:
+            return
+        gate = RecurrentLayerMonitorCallback.__recurrent_gate(context.recurrent_layer)
+        if getattr(gate, "uses_source", False):
             return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/open_fraction",
@@ -429,6 +443,9 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
     ) -> None:
         gate_values = context.gate_values
         if gate_values is None:
+            return
+        gate = RecurrentLayerMonitorCallback.__recurrent_gate(context.recurrent_layer)
+        if getattr(gate, "uses_source", False):
             return
         context.pl_module.log(
             f"{context.metric_prefix}/gate/saturation_fraction",

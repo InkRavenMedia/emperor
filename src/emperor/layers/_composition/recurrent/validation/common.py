@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from numbers import Real
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
@@ -16,6 +16,10 @@ from emperor._validation import (
 )
 from emperor.compression import (
     CompressionConfig,
+)
+from emperor.layers._composition.gate.config import (
+    GatePlacementOptions,
+    ParallelGateCompositionConfig,
 )
 from emperor.layers._composition.gate.validation import LayerGateValidator
 from emperor.layers._composition.recurrent.config import (
@@ -124,6 +128,11 @@ class RecurrentCompositionValidator(LayerSequenceValidator, ValidatorBase, ABC):
             config.gate_config,
             owner_name=f"{owner_name}.gate_config",
         )
+        if isinstance(config.gate_config, ParallelGateCompositionConfig):
+            if config.gate_config.placement is GatePlacementOptions.EXPANSION:
+                raise ValueError("EXPANSION gate placement requires a mirrored stack.")
+            width = cast(int, config.output_dim)
+            config.gate_config.validate_binding(width, width)
         cls.RESIDUAL_VALIDATOR.validate_residual_config(
             config.residual_config,
             owner_name=owner_name,

@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import cast
 
 from emperor.config import ConfigBase
+from emperor.layers._composition.gate.config import ParallelGateCompositionConfig
 from emperor.layers._config import LayerConfig, LayerStackConfig
 from emperor.layers._layer import Layer
 from emperor.layers._options import (
@@ -12,6 +13,7 @@ from emperor.layers._options import (
     LastLayerBiasOptions,
     LayerNormPositionOptions,
 )
+from emperor.layers._stack.topology import LayerStackTopology
 from emperor.layers._stack.validation import LayerStackValidator
 
 
@@ -24,13 +26,23 @@ class LayerStackBuilder:
         supports_rectangular_gate: bool,
     ) -> None:
         self.cfg = cfg
-        self.layer_config = self.cfg.layer_config
+        self.layer_config = cast(LayerConfig, self.cfg.layer_config)
         self.apply_output_postprocessing_flag = (
             self.cfg.apply_output_postprocessing_flag
         )
         self.last_layer_bias_option = self.cfg.last_layer_bias_option
 
         self.supports_rectangular_gate = supports_rectangular_gate
+        gate = self.cfg.shared_gate_config or self.layer_config.gate_config
+        self.parallel_gate = (
+            gate if isinstance(gate, ParallelGateCompositionConfig) else None
+        )
+        self.topology = LayerStackTopology(cfg)
+        self.gated_indices = (
+            self.topology.gate_indices(self.parallel_gate)
+            if self.parallel_gate is not None
+            else range(0)
+        )
 
     def build_layer_stack(
         self,
@@ -44,6 +56,7 @@ class LayerStackBuilder:
                 input_dim,
                 output_dim,
                 is_last_layer=is_last_layer,
+                gate_selected=layer_number - 1 in self.gated_indices,
             )
             layers.append(stack_layer)
         return layers
@@ -53,17 +66,22 @@ class LayerStackBuilder:
         input_dim: int,
         output_dim: int,
         is_last_layer: bool = False,
+        gate_selected: bool = False,
     ) -> Layer:
         has_stable_dimension = input_dim == output_dim
         resolved_layer_config = self.__resolve_layer_config(
-            input_dim, output_dim, is_last_layer
+            input_dim, output_dim, is_last_layer, gate_selected
         )
         self.__apply_compatibility_overrides(
             resolved_layer_config, is_last_layer, has_stable_dimension
         )
-        layer = resolved_layer_config.build()
+        layer = cast(Layer, resolved_layer_config.build())
+        if gate_selected and self.parallel_gate is not None:
+            gate = layer.pipeline.postprocessing.gate
+            if gate is not None:
+                gate.placement = self.topology.gate_placement(self.parallel_gate)
         if is_last_layer:
-            layer._mark_as_last_layer()
+            layer._mark_as_last_layer()  # pyright: ignore[reportPrivateUsage]
         return layer
 
     def __resolve_layer_config(
@@ -71,8 +89,13 @@ class LayerStackBuilder:
         input_dim: int,
         output_dim: int,
         is_last_layer: bool,
+        gate_selected: bool,
     ) -> LayerConfig:
-        layer_template = cast(LayerConfig, self.layer_config)
+        layer_template = self.layer_config
+        if self.parallel_gate is not None:
+            layer_template = layer_template.resolved_for_gate(
+                self.parallel_gate, selected=gate_selected
+            )
         dimension_overrides = type(layer_template)(
             input_dim=input_dim, output_dim=output_dim
         )
@@ -81,7 +104,13 @@ class LayerStackBuilder:
             dimension_overrides = self.__override_config(
                 dimension_overrides, output_layer_overrides
             )
-        return self.__override_config(layer_template, dimension_overrides)
+        resolved = self.__override_config(layer_template, dimension_overrides)
+        if isinstance(resolved.gate_config, ParallelGateCompositionConfig):
+            if gate_selected:
+                resolved.gate_config.placement = None
+            else:
+                resolved.gate_config = None
+        return resolved
 
     def __resolve_output_layer_overrides(self) -> LayerConfig | None:
         if self.apply_output_postprocessing_flag:
@@ -90,7 +119,7 @@ class LayerStackBuilder:
             activation=ActivationOptions.DISABLED,
             dropout_probability=0.0,
             layer_norm_position=LayerNormPositionOptions.DISABLED,
-        )
+        ).use_gate_defaults()
         return self.__override_config(
             postprocessing_overrides, self.__resolve_last_layer_bias_override()
         )
@@ -131,7 +160,11 @@ class LayerStackBuilder:
         )
         if skip_output_postprocessing or not has_stable_dimension:
             resolved_layer_config.residual_config = None
-        if not has_stable_dimension and not self.supports_rectangular_gate:
+        if (
+            not has_stable_dimension
+            and not self.supports_rectangular_gate
+            and self.parallel_gate is None
+        ):
             resolved_layer_config.gate_config = None
 
     @staticmethod

@@ -335,14 +335,13 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
         )
         self.assert_raises_exact(
             TypeError,
-            "gate_config.model_config must be an instance of LayerStackConfig, "
-            "got object",
+            "gate_config.model_config must be an instance of ConfigBase, got object",
             LayerGateValidator.validate_gate_model_config,
             object(),
         )
         self.assert_raises_exact(
             TypeError,
-            "Owner.model_config must be an instance of LayerStackConfig for Owner, "
+            "Owner.model_config must be an instance of ConfigBase for Owner, "
             "got object",
             LayerGateValidator.validate_gate_model_config,
             object(),
@@ -517,7 +516,7 @@ class TestLayerValidationMutationContracts(unittest.TestCase):
             with self.subTest(validator=validator.__name__, case="model"):
                 self.assert_raises_exact(
                     TypeError,
-                    "Owner.model_config must be an instance of LayerStackConfig "
+                    "Owner.model_config must be an instance of ConfigBase "
                     "for Owner, got object",
                     validator,
                     invalid_model,

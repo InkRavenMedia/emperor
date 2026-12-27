@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from math import isfinite
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -27,8 +27,9 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from emperor.halting import HaltingConfig
+    from emperor.layers._composition.gate.config import GateCompositionConfig
     from emperor.layers._composition.residual.config import ResidualConfig
-    from emperor.layers._config import GateConfig, LayerConfig
+    from emperor.layers._config import LayerConfig
     from emperor.layers._layer import Layer
     from emperor.layers._state import LayerState
     from emperor.nn import Module
@@ -80,6 +81,7 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
             cfg.residual_config,
         )
         cls._validate_gate_config(cfg.gate_config)
+        cls.validate_gate_binding(cfg, cfg.gate_config)
         cls._validate_model_config(cfg.layer_model_config)
         cls.COMPRESSION_VALIDATOR.validate(cfg)
         cls._validate_layer_norm_with_spatial_model(cfg)
@@ -174,10 +176,36 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
         )
 
     @classmethod
-    def _validate_gate_config(cls, gate_config: GateConfig | None) -> None:
+    def _validate_gate_config(cls, gate_config: GateCompositionConfig | None) -> None:
         cls.GATE_VALIDATOR.validate_layer_gate_config(
             gate_config, owner_name="LayerConfig.gate_config"
         )
+
+    @classmethod
+    def validate_gate_binding(
+        cls, cfg: LayerConfig, gate: GateCompositionConfig | None
+    ) -> None:
+        from emperor.layers._composition.gate.config import (
+            GatePlacementOptions,
+            ParallelGateCompositionConfig,
+        )
+
+        if not isinstance(gate, ParallelGateCompositionConfig):
+            return
+        if gate.placement is GatePlacementOptions.EXPANSION:
+            raise ValueError("EXPANSION gate placement requires a mirrored stack.")
+        cls.validate_gate_layout(cfg.layer_model_config)
+        gate.validate_binding(cast(int, cfg.input_dim), cast(int, cfg.output_dim))
+
+    @staticmethod
+    def validate_gate_layout(model_config: ConfigBase | None) -> None:
+        if hasattr(model_config, "kernel_size"):
+            raise ValueError("Parallel gates require feature-last inputs and outputs.")
+        if (
+            getattr(model_config, "compute_expert_mixture_flag", None) is False
+            and getattr(model_config, "routing_width", None) != 1
+        ):
+            raise ValueError("Parallel gates require one output row per input row.")
 
     @classmethod
     def _validate_residual_config(
