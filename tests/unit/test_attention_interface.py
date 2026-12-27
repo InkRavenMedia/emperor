@@ -575,6 +575,8 @@ print(json.dumps({
                 "attention_mask",
                 "static_key",
                 "static_value",
+                "query_padding_mask",
+                "query_attention_mask",
                 "runtime_layout",
                 "merged_attention_mask",
                 "projection_state",

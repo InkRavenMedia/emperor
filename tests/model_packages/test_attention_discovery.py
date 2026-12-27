@@ -4,7 +4,7 @@ from typing import get_args
 
 import pytest
 
-from emperor import attention as A
+import emperor.attention as A
 from model_runtime.inspection._graph_component_semantics import component_description
 from model_runtime.inspection.model_graph import module_details
 from model_runtime.inspection.schema import configuration_schema

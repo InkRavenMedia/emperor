@@ -33,24 +33,16 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
 
     @classmethod
     def grouping_configuration_roots(
-        cls, model: "AttentionSettings"
+        cls, cfg: "MultiHeadAttentionConfig"
     ) -> tuple[tuple[str, object], ...]:
         return tuple(
-            (f"{type(model.cfg).__name__}.{name}", child)
-            for name, child in model.cfg.projection_roots().items()
+            (f"{type(cfg).__name__}.{name}", child)
+            for name, child in cfg.projection_roots().items()
         )
 
     @classmethod
-    def validate_projection_isolation(cls, cfg: "MultiHeadAttentionConfig") -> None:
-        roots = cfg.projection_roots()
-        if cfg.source_memory_flag:
-            roots["source_memory_config"] = cfg.source_memory_config
-        for name, child in roots.items():
-            cls.validate_independent_rows(child, f"{type(cfg).__name__}.{name}")
-
-    @classmethod
     def validate_grouping_configuration(cls, model: "AttentionSettings") -> None:
-        for root, config in cls.grouping_configuration_roots(model):
+        for root, config in cls.grouping_configuration_roots(model.cfg):
             for visit in AdaptiveGroupingTraversal(config, root=root).visits():
                 path = visit.path
                 augmentation = cast("AdaptiveParameterAugmentationConfig", visit.config)
@@ -89,11 +81,11 @@ class AttentionGroupingValidator(ProjectionTemplateValidator):
 
     @classmethod
     def resolve_grouped_projection_roots(
-        cls, model: "AttentionSettings"
+        cls, cfg: "MultiHeadAttentionConfig"
     ) -> tuple[tuple[str, object], ...]:
         return tuple(
             (root, config)
-            for root, config in cls.grouping_configuration_roots(model)
+            for root, config in cls.grouping_configuration_roots(cfg)
             if next(AdaptiveGroupingTraversal(config, root=root).configs(), None)
             is not None
         )

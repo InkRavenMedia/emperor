@@ -112,7 +112,6 @@ class LearnedTokenMixerValidator(TokenMixerValidator, ProjectionTemplateValidato
         cls.validate_projection_roles(cfg)
         for name, child in cfg.projection_roots().items():
             path = f"{type(cfg).__name__}.{name}"
-            cls.validate_independent_rows(child, path)
             if (
                 next(AdaptiveGroupingTraversal(child, root=path).configs(), None)
                 is not None

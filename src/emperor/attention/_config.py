@@ -354,6 +354,13 @@ class MixerAttentionConfig(ConfigBase):
         "All positions are mixed, then memory output positions are discarded."
     )
 
+    def memory_sequence_length(self) -> int:
+        if self.source_memory_config is None:
+            return 0
+        return self.source_memory_config.source_memory_length(
+            cast(int, self.sequence_length)
+        )
+
     def _registry_owner(self) -> type:
         from emperor.attention._variants.mixer.layer import MixerAttention
 

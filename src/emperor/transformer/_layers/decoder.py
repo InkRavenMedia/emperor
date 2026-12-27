@@ -50,6 +50,7 @@ class _DecoderCrossAttentionLayer(TransformerSublayer):
             k=state.encoder_output,
             v=state.encoder_output,
             k_padding_mask=state.encoder_padding_mask,
+            query_padding_mask=state.target_key_padding_mask,
             attention_mask=state.cross_attention_mask,
         )
         return self._commit_model_output(state, output, loss)

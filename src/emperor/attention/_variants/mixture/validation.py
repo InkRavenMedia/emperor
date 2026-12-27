@@ -200,13 +200,13 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
 
     @classmethod
     def grouping_configuration_roots(
-        cls, model: "AttentionSettings"
+        cls, cfg: "MultiHeadAttentionConfig"
     ) -> tuple[tuple[str, object], ...]:
-        config = cast(SparseTopKAttentionConfig, model.cfg)
+        config = cast(SparseTopKAttentionConfig, cfg)
         roots = (
             ()
             if config.kv_has_expert_axis
-            else super().grouping_configuration_roots(model)
+            else super().grouping_configuration_roots(cfg)
         )
         return (
             *roots,
@@ -247,6 +247,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         cls.validate_routing_descendants(
             experts, causal=model.causal_attention_mask_flag
         )
+        cls.validate_router_geometry(sampler, model.embedding_dim)
 
     @classmethod
     def validate_routing_descendants(
@@ -365,6 +366,13 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         projector = cast("SparseTopKAttentionProjector", model.projector)
         if not projector.couples_rows:
             return
+        if (
+            attention_inputs.query_padding_mask is not None
+            and attention_inputs.query_padding_mask.any()
+        ):
+            raise ValueError(
+                "Padded cross-attention queries require independent token routing and capacity_factor=0."
+            )
         padding = attention_inputs.key_padding_mask
         if padding is not None and cls.uses_query_padding(attention_inputs):
             excluded = padding if padding.dtype == torch.bool else padding.isneginf()
@@ -372,15 +380,17 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
                 raise ValueError(
                     "Padded self-attention requires independent token routing and capacity_factor=0."
                 )
+        coupled = not projector.experts_config.capacity_factor
+        cls.validate_masked_capacity(token_mask, coupled=coupled)
         cls.validate_masked_capacity(
-            token_mask, coupled=not projector.experts_config.capacity_factor
+            attention_inputs.query_attention_mask, coupled=coupled
         )
 
     @staticmethod
     def validate_masked_capacity(mask: Tensor | None, *, coupled: bool = False) -> None:
         if mask is None:
             return
-        excluded = mask.isneginf()
+        excluded = mask if mask.dtype == torch.bool else mask.isneginf()
         if (excluded.any(dim=(-2, -1)) & ~excluded.all(dim=(-2, -1))).any():
             if coupled:
                 raise ValueError(

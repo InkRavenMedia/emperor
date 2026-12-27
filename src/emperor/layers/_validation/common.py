@@ -78,6 +78,7 @@ class LayerCompressionValidator:
         if compression is None:
             return
         from emperor.layers._config import LayerStackConfig
+        from emperor.layers._layer import Layer
 
         if not isinstance(compression, CompressionConfig):
             raise TypeError("compression_config must be a CompressionConfig.")
@@ -93,7 +94,11 @@ class LayerCompressionValidator:
         if getattr(layer, "sequence_expansion_config", None) is not None:
             raise ValueError("Compression does not support sequence expansion.")
         model = layer.layer_model_config
-        if LayerSequenceValidator.is_spatial_model(model):
+        validator = getattr(layer.registry_owner(), "VALIDATOR", None)
+        is_spatial_model = getattr(
+            validator, "is_spatial_model", Layer.VALIDATOR.is_spatial_model
+        )
+        if is_spatial_model(model):
             raise ValueError("Compression requires feature-last inputs.")
         if compression.axis is CompressionAxisOptions.FEATURE and not (
             hasattr(model, "input_dim") and hasattr(model, "output_dim")
@@ -331,9 +336,7 @@ class LayerSequenceValidator:
     @staticmethod
     def is_spatial_model(model: object) -> bool:
         # A token convolution can have a kernel while retaining feature-last layout.
-        from emperor.patch import Conv2dLayerConfig
-
-        return isinstance(model, Conv2dLayerConfig)
+        return callable(getattr(model, "kernel_parameters", None))
 
     @staticmethod
     def validate_sequence_input(hidden: object) -> None:

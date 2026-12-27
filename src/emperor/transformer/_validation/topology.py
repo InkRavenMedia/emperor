@@ -5,6 +5,7 @@ from emperor.attention import (
     AttentionVariants,
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
+    SparseTopKAttentionConfig,
 )
 from emperor.layers import (
     LayerConfig,
@@ -19,11 +20,18 @@ from emperor.transformer._config import (
 from emperor.transformer._topology import StackConfig
 
 if TYPE_CHECKING:
+    from emperor.experts import SparseTopKMixtureOfExpertsConfig
     from emperor.transformer._model import Transformer
 
     class _AttentionChecks(Protocol):
         def validate_config(
             self, config: AttentionVariants.SelfProcessing | AttentionVariants.Cross
+        ) -> None: ...
+        def resolve_grouped_projection_roots(
+            self, config: MultiHeadAttentionConfig
+        ) -> tuple[tuple[str, object], ...]: ...
+        def validate_routing_descendants(
+            self, experts: SparseTopKMixtureOfExpertsConfig, *, causal: bool
         ) -> None: ...
         def validate_head_divisibility(
             self, config: MultiHeadAttentionConfig
@@ -77,9 +85,28 @@ class TransformerTopologyValidator(ValidatorBase):
         )
 
     @staticmethod
-    def validate_attention_geometry(attention: MultiHeadAttentionConfig) -> None:
+    def validate_attention_geometry(
+        attention: MultiHeadAttentionConfig,
+        *,
+        cross: bool = False,
+        causal_queries: bool = False,
+    ) -> None:
         validator = cast("_AttentionOwner", attention.registry_owner()).VALIDATOR
         validator.validate_head_divisibility(attention)
+        if cross:
+            if (
+                causal_queries
+                and isinstance(attention, SparseTopKAttentionConfig)
+                and attention.experts_config is not None
+            ):
+                validator.validate_routing_descendants(
+                    attention.experts_config, causal=True
+                )
+            grouped = validator.resolve_grouped_projection_roots(attention)
+            if grouped:
+                raise ValueError(
+                    f"Decoder cross-attention cannot share adaptive grouping context at {grouped[0][0]}."
+                )
         if isinstance(attention, SelfAttentionConfig):
             assert (
                 attention.embedding_dim is not None and attention.num_heads is not None

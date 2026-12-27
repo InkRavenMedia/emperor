@@ -280,6 +280,26 @@ class AttentionValidatorBase:
             standard_branch_count,
         )
 
+    @classmethod
+    def validate_query_padding_mask(
+        cls, mask: object, layout: "AttentionRuntimeLayout"
+    ) -> None:
+        if not isinstance(mask, Tensor) or not (
+            mask.dtype == torch.bool or mask.is_floating_point()
+        ):
+            raise TypeError("query_padding_mask must be a Boolean or floating tensor.")
+        expected = (
+            (layout.batch_size, layout.target_sequence_length)
+            if layout.input_was_batched
+            else (layout.target_sequence_length,)
+        )
+        if mask.shape != expected:
+            raise ValueError(
+                f"query_padding_mask must have shape {expected}, got {tuple(mask.shape)}."
+            )
+        if mask.is_floating_point():
+            cls.validate_finite_bias(mask)
+
     @staticmethod
     def validate_key_padding_mask_shape(
         key_padding_mask: Tensor | None,

@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from emperor import attention as A
+import emperor.attention as A
 from emperor.linears import LinearLayerConfig
 from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import model_package
@@ -209,5 +209,155 @@ def test_translation_preflights_all_paths_before_model_allocation(choices, reaso
     with pytest.raises((TypeError, ValueError), match=reason):
         build_config(
             "transformer/linear", {"attn_source_memory_flag": False, **choices}
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("name", TRANSLATORS)
+def test_translation_cross_template_cannot_reduce_the_declared_decoder_capacity(name):
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="query_offset"):
+        build_config(
+            name,
+            {
+                "attn_source_memory_flag": False,
+                "source_sequence_length": 7,
+                "target_sequence_length": 5,
+                "decoder_cross_attn_variant_config": A.SynthesizerAttentionConfig(
+                    query_offset=1
+                ),
+            },
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_global_local_window_stays_on_both_self_paths():
+    model = _model("transformer/linear", attn_window_radius=2)
+    self_layers = [
+        m
+        for m in model.modules()
+        if type(m) is A.SelfAttentionConfig().registry_owner()
+    ]
+    assert len(self_layers) == 2 and all(
+        layer.cfg.window_radius == 2 for layer in self_layers
+    )
+    assert execute(model, "transformer/linear")[0].isfinite().all()
+
+
+@pytest.mark.parametrize("role", ["query", "key", "value", "output"])
+@pytest.mark.parametrize(
+    "family",
+    [A.SelfAttentionConfig, A.LinearAttentionConfig, A.PerformerAttentionConfig],
+)
+def test_cross_path_rejects_context_sharing_before_model_allocation(role, family):
+    from tests.unit.test_attention_adaptive_grouping import (
+        grouped_projection_model_config,
+    )
+
+    config = grouped_projection_model_config(2)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=f"cross.*{role}_model_config"):
+        build_config(
+            "transformer/linear",
+            dict(
+                attn_source_memory_flag=False,
+                source_sequence_length=6,
+                target_sequence_length=4,
+                decoder_cross_attn_option=family,
+                **{f"decoder_cross_attn_{role}_model_config": config},
+            ),
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "family",
+    [A.LinearAttentionConfig, A.DifferentialAttentionConfig, A.SelfAttentionConfig],
+)
+def test_cross_projection_penalties_ignore_added_target_padding(family):
+    from contextlib import ExitStack
+
+    from tests.unit.test_attention_projection_roles import _penalized_expert
+
+    template, _ = _penalized_expert()
+    model = _model(
+        "transformer/linear",
+        source_sequence_length=7,
+        target_sequence_length=5,
+        decoder_cross_attn_option=family,
+        decoder_cross_attn_projection_model_config=template,
+    )
+    (layer,) = (
+        m
+        for m in model.modules()
+        if type(m) is family().registry_owner()
+        and m.cfg.source_sequence_length == 7
+        and m.cfg.target_sequence_length == 5
+    )
+    source = torch.tensor([[2, 5, 7, 9, 13, 16, 3], [2, 11, 0, 17, 5, 3, 0]])
+    target = torch.tensor([[2, 7, 9], [2, 8, 3]])
+    padded = torch.nn.functional.pad(target, (0, 2))
+    observations = {}
+
+    def record(module, args, state):
+        observations[module] = (args[0].hidden.size(0), state.loss)
+
+    short, short_loss = model(source, target)
+    with ExitStack() as context:
+        for role in ("query", "key", "value", "output"):
+            child = getattr(layer.projector, role + "_model")
+            context.enter_context(child.register_forward_hook(record))
+        long, long_loss = model(source, padded)
+    assert [
+        observations[getattr(layer.projector, role + "_model")][0]
+        for role in ("query", "key", "value", "output")
+    ] == [6, 12, 12, 6]
+    torch.testing.assert_close(long[:, :3], short, rtol=2e-5, atol=2e-5)
+    torch.testing.assert_close(long_loss, short_loss, rtol=1e-6, atol=1e-7)
+    terms = [v[1] for v in observations.values()]
+    torch.testing.assert_close(sum(terms), long_loss)
+    derivatives = torch.autograd.grad(long_loss, terms, retain_graph=True)
+    assert all(t.item() == 1 for t in derivatives)
+    parameters = tuple(layer.parameters())
+    initial, revised = (
+        torch.autograd.grad(loss, parameters, allow_unused=True)
+        for loss in (short_loss, long_loss)
+    )
+    assert any(g is not None and g.count_nonzero() for g in initial)
+    torch.testing.assert_close(initial, revised, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize(
+    "name", ["transformer/expert_linear", "transformer/expert_linear_adaptive"]
+)
+@pytest.mark.parametrize("coupling", ["capacity", "branch"])
+def test_causal_decoder_cannot_share_sparse_cross_query_routes(name, coupling):
+    from copy import deepcopy
+
+    from tests.unit.test_attention_sparse_isolation import configure_coupling
+
+    baseline = _model(name, source_sequence_length=7, target_sequence_length=5)
+    (layer,) = (
+        m
+        for m in baseline.modules()
+        if type(m) is A.SparseTopKAttentionConfig().registry_owner()
+        and m.cfg.source_sequence_length == 7
+        and m.cfg.target_sequence_length == 5
+    )
+    template = A.SparseTopKAttentionConfig(
+        experts_config=deepcopy(layer.cfg.experts_config)
+    )
+    template.experts_config.weighted_parameters_flag = True
+    configure_coupling(template, coupling)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=r"independent token routing.*experts_config"):
+        build_config(
+            name,
+            dict(
+                source_sequence_length=7,
+                target_sequence_length=5,
+                attn_source_memory_flag=False,
+                decoder_cross_attn_variant_config=template,
+            ),
         )
     assert torch.equal(before, torch.random.get_rng_state())

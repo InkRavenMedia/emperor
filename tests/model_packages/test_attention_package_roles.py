@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from emperor import attention as A
+import emperor.attention as A
 from emperor.augmentations.adaptive_parameters import AdditiveDynamicBiasConfig
 from emperor.linears import LinearLayerConfig
 from model_runtime.packages.configuration import serialize_config_value
@@ -299,3 +299,95 @@ def test_nested_bias_cannot_discard_requested_bias(name):
             attn_add_key_value_bias_flag=True,
             attn_variant_config=A.LinearAttentionConfig(add_key_value_bias_flag=False),
         )
+
+
+@pytest.mark.parametrize("name", ["vit/linear", "gpt/linear", "bert/linear"])
+def test_explicit_self_selector_still_validates_head_width_before_allocation(name):
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="divis"):
+        configuration(
+            name,
+            attention_option=A.SelfAttentionConfig,
+            attn_num_heads=3,
+            attn_source_memory_flag=False,
+            attn_source_memory_chunk_size=None,
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "name,prefix,option,replacement",
+    [
+        ("vit/linear", "attn", "attention_option", A.FourierMixerConfig),
+        ("gpt/linear", "attn", "attention_option", A.DepthwiseMixerConfig),
+        ("bert/linear", "attn", "attention_option", A.FourierMixerConfig),
+        ("mlp_mixer/linear", "token_mixer", "token_mixer_option", A.FourierMixerConfig),
+        (
+            "transformer/linear",
+            "encoder_attn",
+            "encoder_attn_option",
+            A.DepthwiseMixerConfig,
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "control",
+    ["stack_gate_flag", "stack_halting_flag", "memory_flag", "recurrent_flag"],
+)
+def test_active_stack_controller_cannot_be_discarded_by_a_replacement(
+    name, prefix, option, replacement, control
+):
+    from tests.model_packages.test_sequence_expansion import (
+        configuration as package_config,
+    )
+
+    arguments = parse_overrides(
+        name,
+        "--" + option.replace("_", "-"),
+        replacement.__name__,
+        "--" + (prefix + "_" + control).replace("_", "-"),
+        "true",
+    )
+    arguments.update(
+        {
+            prefix + "_num_layers": 2,
+            prefix + "_stack_hidden_dim": 4 if prefix == "token_mixer" else 8,
+        }
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=control):
+        package_config(name, arguments)
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_explicit_projector_override_can_replace_some_but_not_all_active_controllers():
+    settings = dict(
+        attn_source_memory_flag=False,
+        attn_memory_flag=True,
+        attention_option=A.LinearAttentionConfig,
+        attn_num_layers=2,
+        attn_stack_hidden_dim=8,
+    )
+    linear = LinearLayerConfig(bias_flag=False)
+    package = model_package("vit/linear")
+    model = package.build_model(
+        configuration("vit/linear", **settings, attn_query_model_config=linear)
+    )
+    (layer,) = (
+        m
+        for m in model.modules()
+        if type(m) is A.LinearAttentionConfig().registry_owner()
+    )
+    assert layer.cfg.query_model_config == linear
+    assert any(
+        "memory" in name for name, _ in layer.projector.value_model.named_parameters()
+    )
+    for updates in (
+        dict(attn_projection_model_config=linear),
+        {
+            f"attn_{role}_model_config": linear
+            for role in ("query", "key", "value", "output")
+        },
+    ):
+        with pytest.raises(ValueError, match="memory_flag"):
+            configuration("vit/linear", **settings, **updates)

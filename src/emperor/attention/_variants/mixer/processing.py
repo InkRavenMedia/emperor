@@ -21,15 +21,9 @@ class MixerProcessor(Module):
         super().__init__()
         self.cfg = cfg
         self.sequence_length = cast(int, self.cfg.sequence_length)
-        self.memory_sequence_length = self.__calculate_memory_sequence_length()
+        self.memory_sequence_length = cfg.memory_sequence_length()
         self.mixing_sequence_length = self.sequence_length + self.memory_sequence_length
         self.mixing_model = self.__build_mixing_model()
-
-    def __calculate_memory_sequence_length(self) -> int:
-        source_memory_config = self.cfg.source_memory_config
-        if source_memory_config is None:
-            return 0
-        return source_memory_config.source_memory_length(self.sequence_length)
 
     def __build_mixing_model(self) -> "_SequenceModel":
         model_config = cast(ConfigBase, self.cfg.mixing_model_config)
