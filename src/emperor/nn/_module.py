@@ -1,7 +1,7 @@
 import copy
 from collections.abc import Callable
 from dataclasses import fields
-from typing import TypeVar
+from typing import TypeVar, cast
 
 import torch
 import torch.nn as nn
@@ -9,12 +9,15 @@ from lightning import LightningModule
 from torch.nn import Linear, Parameter, Sequential
 
 from emperor.config import ConfigBase
+from emperor.nn._validation import ModuleValidator
 from emperor.nn._visualization import ProgressBoard
 
 _ConfigT = TypeVar("_ConfigT", bound=ConfigBase)
 
 
 class Module(LightningModule):
+    MODULE_VALIDATOR = ModuleValidator
+
     def __init__(
         self, plot_train_per_epoch=2, plot_valid_per_epoch=1, plotProgress=True
     ):
@@ -28,14 +31,13 @@ class Module(LightningModule):
         raise NotImplementedError
 
     def __forward_net(self, X: object) -> object:
-        assert hasattr(self, "net"), "Neural network is defined"
+        self.MODULE_VALIDATOR.validate_forward_network(self)
         return self.net(X)
 
     forward: Callable[..., object] = __forward_net
 
     def plot(self, key, value, train):
-        if not isinstance(train, bool):
-            raise TypeError(f"train must be bool, got {type(train).__name__}")
+        self.MODULE_VALIDATOR.validate_plot_training_mode(cast(object, train))
         if self.plotProgress:
             self.board.xlabel = "epoch"
             if train:
