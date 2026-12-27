@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from math import isfinite
 
 import torch
 from torch import Tensor, nn
 
+from emperor.nn._validation import GradientNormValidator
+
 
 class GradientNorm:
+    VALIDATOR = GradientNormValidator
+
     """Measure or clip a global L2 norm over dense, already-reduced gradients."""
 
     @classmethod
@@ -23,8 +26,7 @@ class GradientNorm:
     @torch.no_grad()
     def clip(cls, parameters: Iterable[Tensor], limit: float) -> Tensor:
         """Clip in place once and return the pre-clip norm."""
-        if not isfinite(limit) or limit < 0:
-            raise ValueError("Gradient norm limit must be finite and non-negative.")
+        cls.VALIDATOR.validate_clip_limit(limit)
         parameters = list(parameters)
         gradients = [p.grad for p in parameters if p.grad is not None]
         norm = nn.utils.get_total_norm(gradients)
@@ -45,10 +47,7 @@ class GradientNorm:
         # element. Check the entire optimizer before modifying any gradients.
         values = [g for g in gradients if g.numel()]
         maximum = nn.utils.get_total_norm(values, norm_type=float("inf"))
-        if not torch.isfinite(maximum):
-            raise FloatingPointError(
-                "Cannot clip gradients containing non-finite values."
-            )
+        cls.VALIDATOR.validate_finite_gradient_maximum(maximum)
 
         # Normalize before squaring, even for FP64. Only one gradient at a
         # time needs wider arithmetic. A single tiny clip coefficient could
