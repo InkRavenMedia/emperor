@@ -7,6 +7,7 @@ import torch
 from torch import Tensor
 
 from emperor.neuron._cluster.routing.state import IndexRows
+from emperor.neuron._validation.growth import GrowthCounterValidator
 from emperor.nn import ForwardScheduleCounterOptions
 
 if TYPE_CHECKING:
@@ -30,6 +31,8 @@ class GrowthCounterBaseline:
 
 
 class GrowthCounters:
+    VALIDATOR = GrowthCounterValidator
+
     def __init__(self, owner: NeuronCluster) -> None:
         self.__owner = owner
 
@@ -78,25 +81,17 @@ class GrowthCounters:
         if not self.is_distributed():
             return
         names = tuple(sorted(self.__owner.cluster.keys()))
-        if (
-            baseline is None
-            or baseline.maturity_counters is None
-            or baseline.neuron_names != names
-        ):
-            raise RuntimeError(
-                "Distributed Neuron maturity requires a matching forward baseline."
-            )
+        self.VALIDATOR.validate_maturity_baseline(baseline, names)
+        maturity_counters = cast(
+            Tensor, cast(GrowthCounterBaseline, baseline).maturity_counters
+        )
         local_counters = self.__stack_maturity_counters(names)
-        global_deltas = local_counters - baseline.maturity_counters
+        global_deltas = local_counters - maturity_counters
         _collectives.all_reduce(global_deltas, op=torch.distributed.ReduceOp.SUM)
-        global_calls = baseline.maturity_counters[:, 0] + global_deltas[:, 0]
+        global_calls = maturity_counters[:, 0] + global_deltas[:, 0]
         remote_progress = cast(
             IndexRows[list[int]],
-            (
-                global_deltas[:, 1]
-                + baseline.maturity_counters[:, 1]
-                - local_counters[:, 1]
-            ),
+            (global_deltas[:, 1] + maturity_counters[:, 1] - local_counters[:, 1]),
         ).tolist()
         for name, calls, progress in zip(
             names, global_calls, remote_progress, strict=True
@@ -159,14 +154,8 @@ class GrowthCounters:
     ) -> Tensor | None:
         if not self.__owner.growth_counters_are_global:
             return None
-        if (
-            growth_counter_baseline is None
-            or growth_counter_baseline.neuron_names != neuron_names
-        ):
-            raise RuntimeError(
-                "Distributed Neuron growth topology changed during a forward pass."
-            )
-        return growth_counter_baseline.batch_counters
+        self.VALIDATOR.validate_batch_baseline(growth_counter_baseline, neuron_names)
+        return cast(GrowthCounterBaseline, growth_counter_baseline).batch_counters
 
     def synchronize_escapes(
         self,
@@ -178,15 +167,10 @@ class GrowthCounters:
             return self.__owner.escape_counts
         escape_count_baseline = None
         if self.__owner.growth_counters_are_global:
-            if (
-                growth_counter_baseline is None
-                or growth_counter_baseline.escape_counts is None
-            ):
-                raise RuntimeError(
-                    "Distributed Neuron escape-count state changed during a "
-                    "forward pass."
-                )
-            escape_count_baseline = growth_counter_baseline.escape_counts
+            self.VALIDATOR.validate_escape_baseline(growth_counter_baseline)
+            escape_count_baseline = cast(
+                GrowthCounterBaseline, growth_counter_baseline
+            ).escape_counts
         synchronized_escape_counts = self.__distributed_sum_since_baseline(
             self.__owner.escape_counts,
             escape_count_baseline,
