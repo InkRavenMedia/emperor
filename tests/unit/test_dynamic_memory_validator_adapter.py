@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 import torch
 
@@ -82,6 +83,41 @@ class TestDynamicMemoryValidatorAdapter(unittest.TestCase):
             "substituted runtime validator was called",
         ):
             model(torch.ones(1, 3))
+
+    def test_hidden_extraction_keeps_the_fast_path_and_validates_state_contents(self):
+        class RejectingValidator(DynamicMemoryValidator):
+            @staticmethod
+            def validate_hidden_tensor(output, hidden_output):
+                raise RuntimeError("rejected state")
+
+        class RejectingMemory(DynamicMemoryAbstract):
+            VALIDATOR = RejectingValidator
+
+        model = RejectingMemory.__new__(RejectingMemory)
+        torch.nn.Module.__init__(model)
+        tensor = torch.ones(3, 2)
+        self.assertIs(model._extract_model_hidden(tensor), tensor)
+        with self.assertRaisesRegex(RuntimeError, "rejected state"):
+            model._extract_model_hidden(SimpleNamespace(hidden=tensor))
+        self.assertIsNone(
+            DynamicMemoryValidator.validate_hidden_tensor(
+                SimpleNamespace(hidden=tensor), tensor
+            )
+        )
+        with self.assertRaisesRegex(
+            TypeError, "with Tensor hidden, received SimpleNamespace"
+        ):
+            DynamicMemoryValidator.validate_hidden_tensor(
+                SimpleNamespace(hidden=None), None
+            )
+
+    def test_functional_generator_type_precedes_the_input_reshape(self):
+        model = DynamicMemoryAbstract.__new__(DynamicMemoryAbstract)
+        torch.nn.Module.__init__(model)
+        with self.assertRaisesRegex(
+            TypeError, "supports only Layer, Sequential, or LayerStack"
+        ):
+            model._functional_run_model(torch.nn.Identity(), {}, torch.zeros(()))
 
 
 if __name__ == "__main__":
