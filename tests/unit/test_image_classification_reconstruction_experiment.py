@@ -626,3 +626,33 @@ def test_incomplete_resume_cannot_replace_valid_restored_totals() -> None:
     )
     restored.on_train_start()
     _assert_restored_metrics(restored, original)
+
+
+def test_checkpoint_validator_runs_before_either_total_is_replaced(monkeypatch) -> None:
+    model = _experiment()
+    model.training_step(_batch_by_source(), 0)
+    saved = {}
+    model.on_save_checkpoint(saved)
+    restored = _experiment()
+    restored.on_load_checkpoint(saved)
+    pooled = restored._restored_train_totals
+    sources = restored._restored_train_source_totals
+    assert pooled is not None and sources is not None
+
+    class RejectSourceTotals(ImageClassificationReconstructionExperiment.VALIDATOR):
+        @staticmethod
+        def validate_source_totals(
+            source_totals, train_totals, use_classifier, shape
+        ) -> None:
+            raise ValueError("rejected source totals")
+
+    monkeypatch.setattr(restored, "VALIDATOR", RejectSourceTotals)
+    with pytest.raises(ValueError, match="rejected source totals"):
+        restored.on_load_checkpoint(
+            {
+                key: value.clone() if isinstance(value, Tensor) else value
+                for key, value in saved.items()
+            }
+        )
+    assert restored._restored_train_totals is pooled
+    assert restored._restored_train_source_totals is sources
