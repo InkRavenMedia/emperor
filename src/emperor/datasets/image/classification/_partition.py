@@ -11,6 +11,9 @@ from torch.utils.data import ConcatDataset, DataLoader, Dataset, Subset
 
 from emperor.datasets._base import DataModule
 from emperor.datasets.image._transforms import ImageSize, ImageTransform, transforms
+from emperor.datasets.image.classification._validation import (
+    ClassificationSplitValidator,
+)
 
 ImageSample = tuple[Tensor, int]
 
@@ -81,6 +84,8 @@ class ClassificationPartition:
 
 
 class SingleSourceClassification(DataModule):
+    VALIDATOR = ClassificationSplitValidator
+
     _partition: ClassificationPartition | None = None
     seed: int | None = None
     val: Subset[ImageSample] | ImageDataset
@@ -155,8 +160,7 @@ class PartitionedClassification(SingleSourceClassification):
         image_transform: ImageTransform | None = None,
     ) -> None:
         super().__init__()
-        if padding < 0:
-            raise ValueError("Image padding must be nonnegative.")
+        self.VALIDATOR.validate_padding(padding)
         self.batch_size = batch_size
         self.resize = resize
         self.image_transform = image_transform
@@ -186,8 +190,7 @@ class PartitionedClassification(SingleSourceClassification):
             root=self.root, train=True, transform=self._training_transform()
         )
         validation = self._validation_view(training)
-        if len(training) != len(validation):
-            raise ValueError("Training and validation views must have the same length.")
+        self.VALIDATOR.validate_view_lengths(training, validation)
         split = self._partition_for(len(training), self.val_split, self.seed)
         self.train = Subset(training, split.train_indices)
         self.val = Subset(validation, split.val_indices)

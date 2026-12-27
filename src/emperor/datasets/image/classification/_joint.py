@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 from abc import abstractmethod
 from collections.abc import Callable, Iterator, Mapping
-from typing import NamedTuple, Protocol
+from typing import NamedTuple, Protocol, cast
 
 import torch
 from PIL import Image
@@ -11,6 +11,9 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets.image.classification._validation import (
+    JointImageClassificationValidator,
+)
 
 from ._cifar_10 import Cifar10
 from ._cifar_100 import Cifar100
@@ -106,6 +109,8 @@ class _SourceBatches(Dataset[JointImageBatch]):
 
 
 class JointImageClassification(DataModule):
+    VALIDATOR = JointImageClassificationValidator
+
     sources: dict[str, type[ImageSource]] = {
         "mnist": Mnist,
         "fashion-mnist": FashionMNIST,
@@ -121,10 +126,7 @@ class JointImageClassification(DataModule):
 
     def __init__(self, batch_size: int, seed: int | None = None) -> None:
         super().__init__()
-        if batch_size <= 0:
-            raise ValueError(
-                "Joint image classification requires a positive batch size."
-            )
+        self.VALIDATOR.validate_batch_size(batch_size)
         self.batch_size = batch_size
         self.seed = seed
         self._run_seed: int | None = None
@@ -171,18 +173,14 @@ class JointImageClassification(DataModule):
         return {"run_seed": self._run_seed} if self._run_seed is not None else {}
 
     def load_state_dict(self, state_dict: dict[str, object]) -> None:
-        if not state_dict.keys() <= self._checkpoint_fields:
-            raise ValueError("Unexpected image checkpoint fields.")
+        self.VALIDATOR.validate_checkpoint_fields(state_dict, self._checkpoint_fields)
         if "run_seed" not in state_dict:
             return
         seed = state_dict["run_seed"]
-        if type(seed) is not int or not -(2**63) <= seed < 2**64:
-            raise ValueError(
-                "An image checkpoint run_seed must be a valid integer seed."
-            )
+        self.VALIDATOR.validate_checkpoint_seed(seed)
         if seed == self._run_seed:
             return
-        self._run_seed = seed
+        self._run_seed = cast(int, seed)
         if hasattr(self, "train"):
             self._setup_fit()
         elif hasattr(self, "val"):

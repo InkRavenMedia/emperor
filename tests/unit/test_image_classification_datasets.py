@@ -16,8 +16,10 @@ from emperor.datasets.image.classification import (
     Cifar10,
     Cifar100,
     FashionMNIST,
+    MixedImagePretrainingExtended,
     Mnist,
 )
+from emperor.datasets.image.classification._mixed import _MixedImageTargets
 from emperor.datasets.image.classification._svhn import SVHN, JointSVHN
 
 
@@ -535,6 +537,24 @@ class SVHNDatasetTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "source unavailable"),
         ):
             SVHN(batch_size=2).setup("validate")
+
+
+class MixedImageTargetTests(unittest.TestCase):
+    def test_mixed_target_validation_dispatches_before_indexing_or_conversion(
+        self,
+    ) -> None:
+        class RejectingSource(_MixedImageTargets.VALIDATOR):
+            @staticmethod
+            def validate_source_ids(source_ids, local_class_ids) -> None:
+                raise RuntimeError("rejected source IDs")
+
+        ids = torch.tensor([100])
+        labels = torch.tensor([0])
+        with patch.object(_MixedImageTargets, "VALIDATOR", RejectingSource):
+            with self.assertRaisesRegex(RuntimeError, "rejected source IDs"):
+                MixedImagePretrainingExtended.class_targets(ids, labels)
+        self.assertEqual(ids.tolist(), [100])
+        self.assertEqual(labels.tolist(), [0])
 
 
 if __name__ == "__main__":

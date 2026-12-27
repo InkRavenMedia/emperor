@@ -51,8 +51,7 @@ class _STL10DataModule(SingleSourceClassification):
 
     def _split_for_fit(self) -> tuple[Subset[ImageSample], Subset[ImageSample]]:
         source = self._dataset(self._fit_split)
-        if len(source) < 2:
-            raise ValueError(f"STL-10 {self._fit_split} requires at least two images.")
+        self.VALIDATOR.validate_stl10_split_size(source, self._fit_split)
         seed = 0 if self.seed is None else self.seed
         split = self._partition_for(len(source), 0.1, seed, min_validation=1)
         return Subset(source, split.train_indices), Subset(source, split.val_indices)

@@ -11,6 +11,7 @@ from torch import Tensor
 from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 from emperor.datasets._base import DataModule
+from emperor.datasets.image.classification._validation import ImageNet32Validator
 
 _IMAGE_SHAPE = (3, 32, 32)
 _FLATTENED_INPUT_DIM = prod(_IMAGE_SHAPE)
@@ -20,6 +21,8 @@ _VALIDATION_BATCH = "val_data"
 
 
 class ImageNet32(DataModule):
+    VALIDATOR = ImageNet32Validator
+
     num_channels, default_height, default_width = _IMAGE_SHAPE
     num_classes: int = _NUM_CLASSES
     flattened_input_dim: int = _FLATTENED_INPUT_DIM
@@ -59,11 +62,7 @@ class ImageNet32(DataModule):
     def _batch_paths(self, filenames: tuple[str, ...]) -> tuple[Path, ...]:
         directory = Path(self.root) / "imagenet32"
         paths = tuple(directory / filename for filename in filenames)
-        missing = [path.name for path in paths if not path.is_file()]
-        if missing:
-            raise FileNotFoundError(
-                f"Missing ImageNet-32 files in {directory}: {', '.join(missing)}"
-            )
+        self.VALIDATOR.validate_batch_files(paths, directory)
         return paths
 
     def get_dataloader(self, train: bool) -> DataLoader[object]:
@@ -78,6 +77,8 @@ class ImageNet32(DataModule):
 
 
 class _ImageNet32Batch(Dataset[tuple[torch.Tensor, int]]):
+    VALIDATOR = ImageNet32Validator
+
     def __init__(
         self,
         path: Path,
@@ -85,29 +86,14 @@ class _ImageNet32Batch(Dataset[tuple[torch.Tensor, int]]):
     ) -> None:
         with path.open("rb") as file:
             raw: object = pickle.load(file, encoding="latin1")
-        if not isinstance(raw, dict) or "data" not in raw or "labels" not in raw:
-            raise ValueError(f"{path} must contain ImageNet-32 data and labels.")
+        self.VALIDATOR.validate_batch_fields(raw, path)
 
         batch = cast(dict[str, ArrayLike], raw)
         pixels = np.asarray(batch["data"])
-        if (
-            pixels.dtype != np.uint8
-            or pixels.ndim != 2
-            or pixels.shape[1] != _FLATTENED_INPUT_DIM
-            or len(pixels) == 0
-        ):
-            raise ValueError(f"{path} must contain an N×3072 uint8 image array.")
+        self.VALIDATOR.validate_pixel_array(pixels, path, _FLATTENED_INPUT_DIM)
 
         labels = np.asarray(batch["labels"])
-        if (
-            labels.shape != (len(pixels),)
-            or not np.issubdtype(labels.dtype, np.integer)
-            or labels.min() < 1
-            or labels.max() > _NUM_CLASSES
-        ):
-            raise ValueError(
-                f"{path} must contain one class label in 1…1000 per image."
-            )
+        self.VALIDATOR.validate_class_labels(labels, len(pixels), path, _NUM_CLASSES)
 
         self.pixels = pixels.reshape(-1, *_IMAGE_SHAPE)
         self.labels = labels.astype(np.int64, copy=False) - 1
