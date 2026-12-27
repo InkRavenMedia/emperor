@@ -1177,6 +1177,7 @@ modules = [
   "src/emperor/datasets/text/bert_pretraining/_masked_words.py",
   "src/emperor/datasets/text/bert_pretraining/_next_sentence.py",
   "src/emperor/datasets/text/bert_pretraining/_tokenizer.py",
+  "src/emperor/datasets/text/bert_pretraining/_validation.py",
   "src/emperor/datasets/text/bert_pretraining/_wiki_text_103.py",
   "src/emperor/datasets/text/classification/__init__.py",
   "src/emperor/datasets/text/classification/_adapter.py",
