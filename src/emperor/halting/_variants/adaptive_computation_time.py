@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import cast
 
 import torch
 from torch import Tensor
@@ -56,9 +57,8 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
         self.halting_gate_config = self.cfg.halting_gate_config
         override = type(self.halting_gate_config)(input_dim=self.input_dim)
         gate = self.halting_gate_config.build(overrides=override)
-        if not isinstance(gate, LayerStack):
-            raise TypeError("ACT requires a layer stack gate.")
-        self.halting_gate_model = gate
+        self.VALIDATOR.validate_built_gate(gate)
+        self.halting_gate_model = cast(LayerStack, gate)
 
     def score(self, hidden: Tensor) -> Tensor:
         """Return one logit per already eligible position."""
@@ -105,12 +105,10 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
     ) -> tuple[AdaptiveComputationTimeState, Tensor]:
         """Advance one aligned state, even when different gates score its rows."""
         cls.VALIDATOR.validate_hidden_tensor(hidden, input_dim)
-        if not hidden.is_floating_point() or type(final_step) is not bool:
-            raise ValueError("Expected floating hidden states and a Boolean cap flag.")
+        cls.VALIDATOR.validate_transition_inputs(hidden, final_step)
         if valid is None:
             valid = torch.ones_like(hidden[..., 0], dtype=torch.bool)
-        if valid.shape != hidden.shape[:-1] or valid.dtype != torch.bool:
-            raise ValueError("Expected one validity flag per position.")
+        cls.VALIDATOR.validate_validity_mask(hidden, valid)
         if previous_state is None:
             spent = hidden.new_zeros(
                 valid.shape,
@@ -133,22 +131,19 @@ class AdaptiveComputationTime(HaltingBase[AdaptiveComputationTimeState]):
             halted = previous_state.halt_mask
             prior = previous_state.output_hidden
         active = valid & ~halted
-        if not hidden.masked_fill(~active.unsqueeze(-1), 0).isfinite().all():
-            raise ValueError("Nonfinite active ACT state.")
+        active_hidden = hidden.masked_fill(~active.unsqueeze(-1), 0)
+        cls.VALIDATOR.validate_finite_active_hidden(active_hidden)
         eligible = active & (steps >= min_steps - 1)
         probability = torch.zeros_like(spent)
         if not final_step and eligible.any():
             logits = score(hidden, eligible)
-            if not logits.isfinite().all():
-                raise ValueError("Nonfinite ACT logit.")
+            cls.VALIDATOR.validate_finite_logits(logits)
             probability = probability.masked_scatter(
                 eligible, logits.to(spent.dtype).sigmoid()
             )
         crossing = active & (final_step | (spent + probability >= threshold))
         mass = torch.where(crossing, 1 - spent, probability)
-        accumulated = accumulated + mass.unsqueeze(-1) * hidden.masked_fill(
-            ~active.unsqueeze(-1), 0
-        )
+        accumulated = accumulated + mass.unsqueeze(-1) * active_hidden
         spent = spent + mass
         candidate = hidden
         if hidden_state_mode == HaltingHiddenStateModeOptions.ACCUMULATED:

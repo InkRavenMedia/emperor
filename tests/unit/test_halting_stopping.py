@@ -331,3 +331,31 @@ def test_masked_classes_cannot_contribute_mass_or_hide_nonfinite_values():
         with pytest.raises(ValueError):
             run.observe(torch.full_like(prior, invalid))
     assert run.step == 2
+
+
+def test_act_checks_only_eligible_logits_and_rejects_without_advancing_state():
+    original = act(min_steps=2)
+
+    class RejectingValidator(original.VALIDATOR):
+        @staticmethod
+        def validate_finite_logits(logits):
+            raise RuntimeError("rejected eligible logits")
+
+    class RejectingACT(type(original)):
+        VALIDATOR = RejectingValidator
+
+    policy = RejectingACT(original.cfg)
+    hidden = torch.tensor([[2.0], [float("nan")]])
+    valid = torch.tensor([True, False])
+    previous, _ = policy.update_halting_state(None, hidden, valid=valid)
+    before = previous.step_count.clone()
+    with pytest.raises(RuntimeError, match="rejected eligible logits"):
+        policy.update_halting_state(previous, hidden, valid=valid)
+    torch.testing.assert_close(previous.step_count, before)
+    assert previous.accumulated_halt_probabilities.tolist() == [0, 0]
+    final, _ = policy.update_halting_state(
+        previous, hidden, final_step=True, valid=valid
+    )
+    assert final.accumulated_halt_probabilities.tolist() == [1, 0]
+    with pytest.raises(ValueError, match="Nonfinite active ACT state"):
+        policy.update_halting_state(None, hidden, valid=torch.ones_like(valid))
