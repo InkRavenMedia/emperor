@@ -1190,6 +1190,18 @@ ATTENTION_CONTRACT_MANIFEST = {
             "tests.unit.test_attention_performer",
         ),
     ),
+    "emperor.attention._ops.projection_mask": module_contract(
+        (
+            "resolve per-head exclusions and protect stacked projections before and after each read",
+        ),
+        "tests.unit.test_attention_projection_roles",
+        ProjectionMask=class_contract(
+            (
+                "resolve per-head exclusions and protect stacked projections before and after each read",
+            ),
+            "tests.unit.test_attention_projection_roles",
+        ),
+    ),
 }
 
 

@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
 class SoftMixtureAttentionProjector(ProjectorBase):
     VALIDATOR = SoftMixtureAttentionValidator
+    query_supplies_source = True
+    token_queries = False
 
     def __init__(self, cfg: SoftMixtureAttentionConfig) -> None:
         self.experts_config = cast(SoftMixtureOfExpertsConfig, cfg.experts_config)

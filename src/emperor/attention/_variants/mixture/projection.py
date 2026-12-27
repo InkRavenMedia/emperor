@@ -27,6 +27,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self.experts_config = cast(SparseTopKMixtureOfExpertsConfig, cfg.experts_config)
         super().__init__(cfg)
         self.use_kv_expert_models_flag = cfg.kv_has_expert_axis
+        self.query_supplies_source = self.use_kv_expert_models_flag
         self.top_k = cfg.expert_branch_count
         self.query_model = self.__create_expert_projection(
             self.query_key_projection_dim
@@ -96,12 +97,16 @@ class SparseTopKAttentionProjector(ProjectorBase):
         query = projected.view(
             *query.shape[:2], self.top_k, self.query_key_projection_dim
         )
-        compact_source = (
-            query_rows
-            if active is not None
-            and self.VALIDATOR.uses_query_padding(attention_inputs)
-            else None
-        )
+        compact_source = None
+        if active is not None and state.shared_queries:
+            # K/V share positions with Q, but their hidden columns may differ.
+            compact_source = (
+                query_rows
+                if attention_inputs.key is attention_inputs.query
+                else attention_inputs.key.reshape(-1, self.embedding_dim).index_select(
+                    0, active
+                )
+            )
         key = self.__compute_kv_projection(
             attention_inputs.key,
             self.key_model,
@@ -125,8 +130,9 @@ class SparseTopKAttentionProjector(ProjectorBase):
             return None
         excluded = inputs.query_padding_mask
         if excluded is None:
-            if inputs.key_padding_mask is None or not self.VALIDATOR.uses_query_padding(
-                inputs
+            if (
+                inputs.key_padding_mask is None
+                or not inputs.projection_state.shared_queries
             ):
                 return None
             # Reuse K/V selections only when Q shares those rows.

@@ -386,3 +386,47 @@ def test_masked_target_queries_cannot_couple_through_sparse_cross_routing(coupli
     assert not events
     valid, _ = layer(q, source, attention_mask=torch.zeros_like(triangle))
     assert valid.isfinite().all()
+
+
+@pytest.mark.parametrize("coupling", ["capacity", "branch", "nested_branch"])
+@pytest.mark.parametrize("restriction", ["whole", "additive", "per_sample", "per_head"])
+def test_fully_excluded_self_edges_cannot_bypass_cross_query_isolation(
+    coupling, restriction
+):
+    from tests.unit.test_attention_sparse_isolation import (
+        configure_coupling,
+        sparse_config,
+    )
+
+    cross = sparse_config()
+    cross.experts_config.weighted_parameters_flag = True
+    configure_coupling(cross, coupling)
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.residual_config = AdditiveResidualConfig()
+    layer = cfg.build().train()
+    target, source = torch.randn(2, 4, 4), torch.randn(2, 5, 4)
+    if restriction == "whole":
+        mask = torch.ones(4, 4, dtype=torch.bool)
+    elif restriction == "additive":
+        mask = torch.full((4, 4), -torch.inf)
+    else:
+        mask = torch.zeros(4, 4, 4, dtype=torch.bool)
+        mask[:2] = True
+        if restriction == "per_head":
+            mask[1] = False
+            mask[2] = True
+    calls = []
+
+    def record(module, args):
+        calls.append(module)
+
+    before = torch.random.get_rng_state()
+    with layer.self_attention_model.register_forward_pre_hook(record):
+        with pytest.raises(
+            ValueError, match="independent token routing|capacity_factor"
+        ):
+            layer(target, source, attention_mask=mask)
+    assert not calls and torch.equal(before, torch.random.get_rng_state())
+    bias = torch.full(mask.shape, -0.5)
+    valid, _ = layer(target, source, attention_mask=bias)
+    assert valid.isfinite().all()

@@ -68,7 +68,9 @@ class GatedDeltaNet(RecurrentMixer):
         # k/max(||k||, floor) writes nothing at zero but retains a learning
         # signal. In FP16 cap this slope at 32, or 4096 together with read RMS.
         floor = (
-            torch.finfo(torch.float16).eps ** 0.5 if self._uses_fp16(tokens) else 1e-6
+            torch.finfo(torch.float16).eps ** 0.5
+            if self.projections.uses_fp16(tokens)
+            else 1e-6
         )
         # Unit directions are scale invariant above the floor. Reduce by the
         # largest magnitude before squaring so finite large keys stay nonzero.
