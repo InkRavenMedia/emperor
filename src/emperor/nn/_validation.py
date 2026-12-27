@@ -1,3 +1,5 @@
+from enum import Enum
+
 import torch
 from torch import Tensor
 
@@ -85,3 +87,10 @@ class SoftSlotRoutingValidator:
             raise ValueError(
                 "Processed slots and routing weights must be on the same device."
             )
+
+
+class ForwardScheduleValidator:
+    @staticmethod
+    def validate_counter(counter: object, counter_type: type[Enum]) -> None:
+        if not isinstance(counter, counter_type):
+            raise TypeError("counter must be a ForwardScheduleCounterOptions member")

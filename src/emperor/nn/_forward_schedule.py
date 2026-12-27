@@ -8,6 +8,8 @@ from enum import Enum
 import torch
 from torch import Tensor, nn
 
+from emperor.nn._validation import ForwardScheduleValidator
+
 
 class ForwardScheduleCounterOptions(Enum):
     WARMUP_STEP = "warmup_step"
@@ -73,16 +75,13 @@ class _ScheduleGroup:
 
 
 class ForwardSchedule:
+    VALIDATOR = ForwardScheduleValidator
+
     def __init__(self, module: nn.Module) -> None:
         self._module = module
 
-    @staticmethod
-    def __validate_counter(counter: object) -> None:
-        if not isinstance(counter, ForwardScheduleCounterOptions):
-            raise TypeError("counter must be a ForwardScheduleCounterOptions member")
-
     def value(self, counter: ForwardScheduleCounterOptions) -> Tensor:
-        self.__validate_counter(counter)
+        self.VALIDATOR.validate_counter(counter, ForwardScheduleCounterOptions)
         group = _active_group.get()
         value = (
             getattr(self._module, counter.value)
@@ -94,7 +93,7 @@ class ForwardSchedule:
     def set_value(
         self, counter: ForwardScheduleCounterOptions, value: Tensor | int
     ) -> None:
-        self.__validate_counter(counter)
+        self.VALIDATOR.validate_counter(counter, ForwardScheduleCounterOptions)
         if _frozen.get():
             return
         buffer: Tensor = getattr(self._module, counter.value)
@@ -106,7 +105,7 @@ class ForwardSchedule:
             group.values[(self._module, counter)] = value.detach().clone()
 
     def run_value(self, counter: ForwardScheduleCounterOptions) -> Tensor:
-        self.__validate_counter(counter)
+        self.VALIDATOR.validate_counter(counter, ForwardScheduleCounterOptions)
         run = _active_run.get()
         if run is None:
             return self.value(counter)
@@ -130,7 +129,7 @@ class ForwardSchedule:
     def set_run_value(
         self, counter: ForwardScheduleCounterOptions, value: Tensor | int
     ) -> None:
-        self.__validate_counter(counter)
+        self.VALIDATOR.validate_counter(counter, ForwardScheduleCounterOptions)
         if _frozen.get():
             return
         run = _active_run.get()
