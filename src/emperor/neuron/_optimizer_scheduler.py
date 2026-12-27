@@ -2,37 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import cast
 
 from torch.optim import Optimizer
 
 from emperor.neuron._optimizer_state import OptimizerStateSchema, StateRecord
-
-_PER_GROUP_SEQUENCE_NAMES = (
-    "base_lrs",
-    "_last_lr",
-    "lr_lambdas",
-    "min_lrs",
-    "max_lrs",
-    "base_momentums",
-    "max_momentums",
+from emperor.neuron._validation.scheduler import (
+    PER_GROUP_SEQUENCE_NAMES,
+    OptimizerSchedulerValidator,
 )
-_SUPPORTED_TORCH_SCHEDULERS = {
-    "ChainedScheduler",
-    "ConstantLR",
-    "CosineAnnealingLR",
-    "CosineAnnealingWarmRestarts",
-    "CyclicLR",
-    "ExponentialLR",
-    "LambdaLR",
-    "LinearLR",
-    "MultiStepLR",
-    "MultiplicativeLR",
-    "OneCycleLR",
-    "PolynomialLR",
-    "ReduceLROnPlateau",
-    "SequentialLR",
-    "StepLR",
-}
 
 
 @dataclass(frozen=True)
@@ -44,6 +22,8 @@ class SchedulerGroupLoadBinding:
 
 @dataclass(frozen=True)
 class _SchedulerNode:
+    VALIDATOR = OptimizerSchedulerValidator
+
     scheduler: object
     saved_state: StateRecord | None = None
 
@@ -57,37 +37,17 @@ class _SchedulerNode:
                 yield from _SchedulerNode(child).walk()
             return
         saved_children = self.saved_state.get("_schedulers", [])
-        if not OptimizerStateSchema.is_record_list(saved_children) or len(
-            saved_children
-        ) != len(children):
-            raise RuntimeError(
-                "Cannot safely restore nested Neuron optimizer schedulers: "
-                "live and saved child counts differ."
-            )
-        for child, saved in zip(children, saved_children, strict=True):
+        self.VALIDATOR.validate_scheduler_children(saved_children, children)
+        for child, saved in zip(
+            children, cast(list[StateRecord], saved_children), strict=True
+        ):
             yield from _SchedulerNode(child, saved).walk()
-
-    def validate_lengths(self, allowed_lengths: set[int], *, operation: str) -> None:
-        namespace: StateRecord = (
-            vars(self.scheduler) if self.saved_state is None else self.saved_state
-        )
-        for sequence_name in _PER_GROUP_SEQUENCE_NAMES:
-            values = namespace.get(sequence_name)
-            if (
-                OptimizerStateSchema.is_list(values)
-                and len(values) not in allowed_lengths
-            ):
-                expected_lengths = " or ".join(
-                    str(length) for length in sorted(allowed_lengths)
-                )
-                raise RuntimeError(
-                    f"Cannot safely {operation}: {sequence_name} has "
-                    f"{len(values)} entries, expected {expected_lengths}."
-                )
 
 
 @dataclass(frozen=True)
 class SchedulerGroupRemoval:
+    VALIDATOR = OptimizerSchedulerValidator
+
     scheduler: object
     removed_group_indices: tuple[int, ...]
     previous_group_count: int
@@ -101,47 +61,29 @@ class SchedulerGroupRemoval:
         previous_group_count: int,
     ) -> SchedulerGroupRemoval:
         removal = cls(scheduler, removed_group_indices, previous_group_count)
-        removal.__validate()
+        cls.VALIDATOR.validate_group_removal(
+            (node.scheduler for node in _SchedulerNode(scheduler).walk()),
+            removed_group_indices,
+            previous_group_count,
+        )
         return removal
 
     @property
     def __remaining_group_count(self) -> int:
         return self.previous_group_count - len(self.removed_group_indices)
 
-    def __validate(self) -> None:
-        indices = self.removed_group_indices
-        for node in _SchedulerNode(self.scheduler).walk():
-            self.__validate_supported_scheduler(node.scheduler)
-            if len(set(indices)) != len(indices) or any(
-                index < 0 or index >= self.previous_group_count for index in indices
-            ):
-                raise RuntimeError("Invalid Neuron scheduler group-removal indices.")
-            node.validate_lengths(
-                {self.previous_group_count, self.__remaining_group_count},
-                operation="synchronize a pruned Neuron optimizer scheduler",
-            )
-
-    @staticmethod
-    def __validate_supported_scheduler(scheduler: object) -> None:
-        scheduler_type = type(scheduler)
-        if (
-            scheduler_type.__module__ != "torch.optim.lr_scheduler"
-            or scheduler_type.__name__ not in _SUPPORTED_TORCH_SCHEDULERS
-        ):
-            raise RuntimeError(
-                "Cannot safely change Neuron optimizer group cardinality for "
-                f"unrecognized scheduler {scheduler_type.__module__}."
-                f"{scheduler_type.__qualname__}."
-            )
-
     def apply(self) -> None:
         if not self.removed_group_indices:
             return
-        self.__validate()
+        self.VALIDATOR.validate_group_removal(
+            (node.scheduler for node in _SchedulerNode(self.scheduler).walk()),
+            self.removed_group_indices,
+            self.previous_group_count,
+        )
         indices = sorted(self.removed_group_indices, reverse=True)
         for node in _SchedulerNode(self.scheduler).walk():
             namespace: StateRecord = vars(node.scheduler)
-            for name in _PER_GROUP_SEQUENCE_NAMES:
+            for name in PER_GROUP_SEQUENCE_NAMES:
                 values = namespace.get(name)
                 if (
                     not OptimizerStateSchema.is_list(values)
@@ -187,6 +129,8 @@ class _NamespaceSnapshot:
 
 
 class _SchedulerSnapshots:
+    VALIDATOR = OptimizerSchedulerValidator
+
     def __init__(self) -> None:
         self.__namespaces: dict[int, _NamespaceSnapshot] = {}
 
@@ -214,16 +158,8 @@ class _SchedulerSnapshots:
         for node in _SchedulerNode(binding.scheduler, binding.saved_state).walk():
             if node.saved_state is None:
                 continue
-            for name in _PER_GROUP_SEQUENCE_NAMES:
-                if OptimizerStateSchema.is_list(
-                    vars(node.scheduler).get(name)
-                ) and not OptimizerStateSchema.is_list(node.saved_state.get(name)):
-                    raise RuntimeError(
-                        f"Cannot safely restore a Neuron optimizer scheduler: invalid {name}."
-                    )
-            node.validate_lengths(
-                {group_count},
-                operation="restore a Neuron optimizer scheduler",
+            self.VALIDATOR.validate_saved_group_sequences(
+                node.scheduler, node.saved_state, group_count
             )
             self.__capture_namespace(node.saved_state)
 
@@ -266,6 +202,8 @@ class NeuronSchedulerMutationTransaction:
 
 
 class NeuronSchedulerCheckpointReconciler:
+    VALIDATOR = OptimizerSchedulerValidator
+
     def __init__(self) -> None:
         self._migrations: list[_SchedulerMigration] = []
 
@@ -275,11 +213,7 @@ class NeuronSchedulerCheckpointReconciler:
         saved_states: list[StateRecord],
         optimizers: list[Optimizer],
     ) -> None:
-        if len(saved_states) != len(schedulers):
-            raise RuntimeError(
-                "Cannot safely restore Neuron optimizer schedulers: "
-                "live and saved scheduler counts differ."
-            )
+        self.VALIDATOR.validate_scheduler_count(saved_states, schedulers)
         bindings: list[SchedulerGroupLoadBinding] = []
         for scheduler, saved in zip(schedulers, saved_states, strict=True):
             owner = getattr(scheduler, "optimizer", None)
