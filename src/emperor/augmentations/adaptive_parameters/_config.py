@@ -67,6 +67,8 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
             BroadcastSumMaskConfig,
             DiagonalAxisMaskConfig,
             OuterProductMaskConfig,
+            PerAxisScoreMaskConfig,
+            TopSliceAxisMaskConfig,
             WeightInformedScoreAxisMaskConfig,
         )
         from emperor.augmentations.adaptive_parameters._masks.options import (
@@ -105,6 +107,14 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
         elif isinstance(mask, DiagonalAxisMaskConfig):
             widths = (1,)
         else:
+            assert isinstance(
+                mask,
+                (
+                    PerAxisScoreMaskConfig,
+                    TopSliceAxisMaskConfig,
+                    WeightInformedScoreAxisMaskConfig,
+                ),
+            )
             rows = mask.mask_dimension_option is MaskDimensionOptions.ROW
             # A weight-informed scorer reads the opposite axis to score the target.
             if isinstance(mask, WeightInformedScoreAxisMaskConfig):

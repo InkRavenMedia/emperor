@@ -117,7 +117,7 @@ def gpt_decoder_options(config: _ConfigDefaults) -> TransformerDecoderOptions:
     )
 
 
-def gpt_attention_options(config: _ConfigDefaults) -> TransformerAttentionOptions:
+def gpt_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,

@@ -5,7 +5,10 @@ from numbers import Real
 
 from torch import Tensor, nn
 
-from emperor.layers._composition.recurrent.config import InnerThinkingRecurrentConfig
+from emperor.layers._composition.recurrent.config import (
+    InnerThinkingRecurrentConfig,
+    RecurrentLayerConfig,
+)
 from emperor.layers._composition.recurrent.validation.standard import (
     RecurrentLayerValidator,
 )
@@ -15,21 +18,21 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
     OPTIONAL_FIELDS = {*RecurrentLayerValidator.OPTIONAL_FIELDS, "thinking_step_scale"}
 
     @classmethod
-    def validate_config(cls, config: InnerThinkingRecurrentConfig) -> None:
+    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
         from emperor.sampler import TokenSamplerConfig
 
-        if not isinstance(config, InnerThinkingRecurrentConfig):
+        if not isinstance(cfg, InnerThinkingRecurrentConfig):
             raise TypeError(
                 "InnerThinkingRecurrent requires InnerThinkingRecurrentConfig."
             )
-        super().validate_config(config)
+        super().validate_config(cfg)
         for name in ("input_dim", "output_dim", "max_steps"):
-            if isinstance(getattr(config, name), bool):
+            if isinstance(getattr(cfg, name), bool):
                 raise TypeError(f"{name} must be an integer, not bool.")
-        if not isinstance(config.sampler_config, TokenSamplerConfig):
+        if not isinstance(cfg.sampler_config, TokenSamplerConfig):
             raise TypeError("sampler_config must be a TokenSamplerConfig.")
-        config.sampler_config.validate_for_input_dim(config.input_dim)
-        cls.__validate_thinking_step_scale(config.thinking_step_scale)
+        cfg.sampler_config.validate_for_input_dim(cfg.input_dim)
+        cls.__validate_thinking_step_scale(cfg.thinking_step_scale)
 
     @staticmethod
     def __validate_thinking_step_scale(scale: object) -> None:

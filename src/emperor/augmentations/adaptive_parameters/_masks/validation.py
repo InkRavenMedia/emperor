@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from emperor._validation import ValidatorBase
 from emperor.augmentations.adaptive_parameters._masks.config import (
+    AxisMaskConfig,
     BroadcastSumMaskConfig,
     DiagonalAxisMaskConfig,
     OuterProductMaskConfig,
@@ -25,8 +26,11 @@ class AxisMaskValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         cls.validate_model_config(model.cfg)
 
     @classmethod
-    def validate_generator_config_fields(cls, cfg) -> None:
+    def validate_generator_config_fields(cls, cfg: AxisMaskConfig) -> None:
         super().validate_generator_config_fields(cfg)
+        assert cfg.mask_threshold is not None
+        assert cfg.mask_surrogate_scale is not None
+        assert cfg.mask_floor is not None
         cls._validate_mask_threshold(cfg.mask_threshold)
         cls._validate_mask_surrogate_scale(cfg.mask_surrogate_scale)
         cls._validate_mask_floor(cfg.mask_floor)

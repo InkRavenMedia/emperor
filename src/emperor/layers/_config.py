@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Self
@@ -222,7 +222,9 @@ class LayerConfig(ConfigBase):
         if isinstance(config, LinearLayerConfig):
             yield config, inside_expert
             return
-        projection_roots = getattr(config, "projection_roots", None)
+        projection_roots: Callable[[], dict[str, object]] | None = getattr(
+            config, "projection_roots", None
+        )
         if isinstance(config, RecurrentCompositionConfig):
             children = config.transition_configs()
         elif callable(projection_roots):

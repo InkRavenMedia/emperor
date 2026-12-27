@@ -1,5 +1,5 @@
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 from torch.types import Tensor
 
@@ -21,10 +21,20 @@ if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._weights.base import (
         DynamicWeightAbstract,
     )
+    from emperor.augmentations.adaptive_parameters._weights.config import (
+        DiagonallyModulatedLowRankDynamicWeightConfig,
+        DynamicWeightConfig,
+    )
     from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
         DepthMappingLayer,
     )
     from emperor.layers import LayerStackConfig
+
+    class _NormalizationValidation(Protocol):
+        def validate_config(self, cfg: WeightNormalizationConfig) -> None: ...
+
+    class _NormalizationOwner(Protocol):
+        VALIDATOR: _NormalizationValidation
 
 
 class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
@@ -36,7 +46,7 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         cls.validate_model_config(model.cfg)
 
     @classmethod
-    def validate_generator_config_fields(cls, cfg) -> None:
+    def validate_generator_config_fields(cls, cfg: "DynamicWeightConfig") -> None:
         super().validate_generator_config_fields(cfg)
         cls.validate_generator_depth(cfg.generator_depth)
         cls.validate_decay_parameters(cfg)
@@ -46,7 +56,8 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
             policy = replace(
                 cfg.normalization_config, generator_depth=cfg.generator_depth
             )
-            policy.registry_owner().VALIDATOR.validate_config(policy)
+            owner = cast("_NormalizationOwner", policy.registry_owner())
+            owner.VALIDATOR.validate_config(policy)
 
     @staticmethod
     def validate_normalization_config(cfg) -> None:
@@ -103,7 +114,7 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
             )
 
     @classmethod
-    def validate_variant_config(cls, cfg) -> None:
+    def validate_variant_config(cls, cfg: "DynamicWeightConfig") -> None:
         from .config import (
             BroadcastSumDynamicWeightConfig,
             LayeredWeightedBankDynamicWeightConfig,
@@ -134,7 +145,7 @@ class DynamicWeightValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
             cls.validate_bank_expansion_factor(cfg)
 
     @staticmethod
-    def validate_square_dimensions(cfg) -> None:
+    def validate_square_dimensions(cfg: "DynamicWeightConfig") -> None:
         if cfg.input_dim != cfg.output_dim:
             raise ValueError(
                 f"{cfg.registry_owner().__name__} with share_generator_flag=True "
@@ -160,23 +171,31 @@ class ModulatedLowRankValidator(DynamicWeightValidator):
 
     @classmethod
     def validate(cls, model) -> None:
-        cls.validate_supported_fields(model.cfg)
-        cls.validate_generator_config_fields(model.cfg)
-        cls.validate_active_models(model.cfg)
+        cfg = cast("DiagonallyModulatedLowRankDynamicWeightConfig", model.cfg)
+        cls.validate_supported_fields(cfg)
+        cls.validate_generator_config_fields(cfg)
+        cls.validate_active_models(cfg)
 
     @staticmethod
-    def grouping_child_boundaries(config) -> dict[str, str]:
+    def grouping_child_boundaries(
+        config: "DiagonallyModulatedLowRankDynamicWeightConfig",
+    ) -> dict[str, str]:
         if config.model_config is not None and not config.uses_factor_fallback():
             return {"model_config": "inactive"}
         return {}
 
     @classmethod
-    def validate_active_models(cls, cfg, fallback=None) -> None:
+    def validate_active_models(
+        cls,
+        cfg: "DiagonallyModulatedLowRankDynamicWeightConfig",
+        fallback: "LayerStackConfig | None" = None,
+    ) -> None:
         if cfg.factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
             cls.validate_learned_factor_config(cfg)
         else:
             cls.validate_generated_factor_configs(cfg, fallback)
         cls.validate_generator_stack(cfg.coefficient_model_config)
+        assert cfg.coefficient_model_config is not None
         if cfg.coefficient_model_config.hidden_dim is None:
             raise ValueError(
                 "coefficient_model_config.hidden_dim is required, received None"

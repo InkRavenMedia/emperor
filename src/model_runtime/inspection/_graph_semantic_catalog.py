@@ -441,6 +441,14 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             fallback_description="Attention with explicit score, normalization and dropout stages.",
         ),
         _semantic_type_policy(
+            "emperor.attention._variants.depthwise.layer.DepthwiseMixer",
+            fallback_description="Filters neighboring tokens or image patches separately for each channel.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.fourier.layer.FourierMixer",
+            fallback_description="Mixes tokens and features using the real part of a two-dimensional Fourier transform.",
+        ),
+        _semantic_type_policy(
             "emperor.attention._variants.mixer.layer.MixerAttention",
             fallback_description="Apply one shared configured model across every token-axis vector.",
         ),

@@ -1,6 +1,6 @@
 from copy import copy
 from dataclasses import fields, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 from torch.types import Tensor
 
@@ -21,7 +21,15 @@ if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters._linear_adapter import (
         AdaptiveLinearLayer,
     )
+    from emperor.augmentations.adaptive_parameters._weights.variants.diagonally_modulated_low_rank import (
+        DiagonallyModulatedLowRankDynamicWeight,
+    )
     from emperor.config import ConfigBase
+
+    class _BankConfiguration(Protocol):
+        bank_expansion_factor: object
+
+        def registry_owner(self) -> type: ...
 
 
 from emperor.augmentations.adaptive_parameters._weights.config import (
@@ -35,7 +43,9 @@ class AdaptiveLinearValidator(ValidatorBase):
     @classmethod
     def validate(cls, model: "AdaptiveLinearLayer") -> None:
         cls.validate_config(
-            model.cfg, input_dim=model.input_dim, output_dim=model.output_dim
+            cast("AdaptiveLinearLayerConfig", model.cfg),
+            input_dim=model.input_dim,
+            output_dim=model.output_dim,
         )
 
     @classmethod
@@ -46,16 +56,20 @@ class AdaptiveLinearValidator(ValidatorBase):
         cls.validate_field_types(cfg)
         cls.validate_dimensions(input_dim=input_dim, output_dim=output_dim)
         augmentation = cfg.adaptive_augmentation_config
-        validator = augmentation.registry_owner().VALIDATOR
+        assert augmentation is not None
+        owner: type[AdaptiveParameterAugmentation] = augmentation.registry_owner()
+        validator = owner.VALIDATOR
         validator.validate_grouping_configuration(augmentation)
-        cls._validate_adaptive_bias_consistency(cfg)
+        cls._validate_adaptive_bias_consistency(cfg, augmentation)
         validator.validate_generator_templates(
             replace(augmentation, input_dim=input_dim, output_dim=output_dim)
         )
 
     @staticmethod
-    def _validate_adaptive_bias_consistency(cfg: "AdaptiveLinearLayerConfig") -> None:
-        adaptive_augmentation_config = cfg.adaptive_augmentation_config
+    def _validate_adaptive_bias_consistency(
+        cfg: "AdaptiveLinearLayerConfig",
+        adaptive_augmentation_config: "AdaptiveParameterAugmentationConfig",
+    ) -> None:
         if cfg.bias_flag:
             return
         if adaptive_augmentation_config.bias_config is not None:
@@ -227,13 +241,13 @@ class AdaptiveGeneratorValidatorBase:
         decay_config.registry_owner().VALIDATOR.validate_config(decay_config)
 
     @staticmethod
-    def validate_bank_expansion_factor(model) -> None:
+    def validate_bank_expansion_factor(model: object) -> None:
         from emperor.augmentations.adaptive_parameters._options import (
             BankExpansionFactorOptions,
         )
 
         # Also validate a resolved config before its model allocates a bank.
-        config = getattr(model, "cfg", model)
+        config = cast("_BankConfiguration", getattr(model, "cfg", model))
         factor = config.bank_expansion_factor
         owner = config.registry_owner().__name__
         if not isinstance(factor, BankExpansionFactorOptions):
@@ -502,7 +516,10 @@ class AdaptiveParameterAugmentationValidator(
                 weight_config = copy(config)
                 weight_config.input_dim = model.input_dim
                 weight_config.output_dim = model.output_dim
-                validator = weight_config.registry_owner().VALIDATOR
+                weight_owner: type[DiagonallyModulatedLowRankDynamicWeight] = (
+                    weight_config.registry_owner()
+                )
+                validator = weight_owner.VALIDATOR
                 validator.validate_generator_config_fields(weight_config)
                 validator.validate_active_models(weight_config, model.model_config)
                 continue
@@ -528,6 +545,7 @@ class AdaptiveParameterAugmentationValidator(
                         DepthMappingLayerStack,
                     )
 
+                    assert bound.model_config is not None
                     DepthMappingLayerStack.VALIDATOR.validate_source_stack_config(
                         bound.model_config
                     )
@@ -601,7 +619,7 @@ class AdaptiveParameterAugmentationValidator(
             )
 
     @staticmethod
-    def _validate_model_config(name: str, model_config) -> None:
+    def _validate_model_config(name: str, model_config: object) -> None:
         if model_config is None:
             return
         from emperor.layers import LayerStackConfig
