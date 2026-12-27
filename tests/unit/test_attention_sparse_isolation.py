@@ -333,3 +333,31 @@ def test_cross_attention_padding_does_not_remove_queries():
     static = torch.randn(4, 5, 2, dtype=torch.float64)
     _, _, static_loss = model(q, q, q, padding, static_k=static, static_v=static)
     torch.testing.assert_close(static_loss, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("issue", ["unreduced", "external"])
+def test_nested_scorer_requires_token_shaped_internally_routed_output(issue):
+    from emperor.experts import RoutingInitializationMode
+
+    cfg = sparse_config()
+    leaf = nested_experts(cfg)
+    if issue == "unreduced":
+        leaf.compute_expert_mixture_flag = False
+    else:
+        leaf.routing_initialization_mode = RoutingInitializationMode.DISABLED
+        leaf.sampler_config = None
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=r"router_config\.model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_empty_router_backward_with_plain_inputs(expert_kv):
+    model = penalized_layer(expert_kv=expert_kv)
+    x = torch.rand(2, 5, 4, dtype=torch.float64)
+    out, _, loss = model(x, x, x, torch.ones(2, 5, dtype=torch.bool))
+    assert loss.requires_grad and out.requires_grad
+    (out.sum() + loss).backward()
+    assert any(p.grad is not None for p in model.parameters())
+    assert all(p.grad is None or not p.grad.any() for p in model.parameters())

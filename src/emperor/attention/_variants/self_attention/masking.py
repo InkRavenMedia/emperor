@@ -20,7 +20,7 @@ class WindowMask(Mask):
     ) -> "MultiHeadAttentionInputs":
         inputs = super().prepare_attention_masks(attention_inputs)
         positions = torch.arange(inputs.query.shape[0], device=inputs.query.device)
-        radius = cast(int, self.cfg.window_radius)
+        radius = min(cast(int, self.cfg.window_radius), inputs.query.shape[0])
         outside = (positions[:, None] - positions).abs() > radius
         if self.cfg.global_positions:
             global_tokens = torch.zeros_like(positions, dtype=torch.bool)

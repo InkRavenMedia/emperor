@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -55,9 +56,6 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
         cls.validate_independent_rows(
             experts.expert_model_config, "experts_config.expert_model_config"
         )
-        cls.validate_independent_rows(
-            experts.router_config, "experts_config.router_config"
-        )
         validator = cast("_SoftExpertOwner", experts.registry_owner()).VALIDATOR
         validator.validate_config(
             experts,
@@ -69,7 +67,13 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
             model.embedding_dim,
             model.query_key_projection_dim or model.embedding_dim,
         )
-        router = cast("RouterConfig", experts.router_config)
+        resolved = replace(
+            experts,
+            input_dim=model.embedding_dim,
+            output_dim=model.query_key_projection_dim or model.embedding_dim,
+        )
+        router = cast("RouterConfig", resolved.resolve_router_config().router_config)
+        cls.validate_independent_rows(router, "experts_config.router_config")
         slot_count = cast(int, experts.num_experts) * cast(
             int, experts.slots_per_expert
         )

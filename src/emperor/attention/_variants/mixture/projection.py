@@ -36,7 +36,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
         sampler_config = self.experts_config.resolve_sampler_config()
         self.sampler = sampler_config.build_with_router_input_dim(self.embedding_dim)
         self.couples_rows = False
-        self.compact_padding = False
+        self.compact_padding = self.projections.has_source_penalty
         for visit in ConfigurationVisit.walk(self.experts_config, "experts_config"):
             self.couples_rows |= self.VALIDATOR.couples_projection_rows(visit.config)
             self.compact_padding |= self.VALIDATOR.needs_active_queries(visit.config)
@@ -123,6 +123,9 @@ class SparseTopKAttentionProjector(ProjectorBase):
             or not self.VALIDATOR.uses_query_padding(inputs)
         ):
             return None
+        # Reuse the valid source selection compiled for a penalized shared K/V role.
+        if inputs.projection_state.active_rows:
+            return next(iter(inputs.projection_state.active_rows.values()))[0]
         # A sampler skip mask does not remove rows from top-k loss statistics.
         valid = ~padding.isneginf()
         active = valid.transpose(0, 1).reshape(-1).nonzero().flatten()
@@ -132,8 +135,7 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self, query_rows: Tensor, state: AttentionProjectionState, active: Tensor | None
     ) -> SparseAttentionRouting:
         if active is not None and not active.numel():
-            self.sampler.reset_runtime_observation()
-            zero = query_rows.sum()
+            zero = self.projections.empty_loss(self, query_rows)
             state.add_loss(zero)
             shape = (0, self.top_k)
             return SparseAttentionRouting(
@@ -171,8 +173,13 @@ class SparseTopKAttentionProjector(ProjectorBase):
         if self.use_kv_expert_models_flag:
             projection = self.__project_expert_rows(rows, model, routing, state, width)
         elif rows.size(0):
+            # Sparse query compaction has already selected the same source rows.
+            if state.active_rows:
+                state.active_rows.pop(model, None)
             projection = self._forward_accumulating_loss(model, rows, state)
         else:
+            if state.active_rows and model in state.active_rows:
+                state.add_loss(self.projections.empty_loss(model, rows))
             projection = rows.new_empty((0, width))
         restored = routing.restore_rows(projection, features.size(0) * features.size(1))
         return restored.view(*features.shape[:2], *projection.shape[1:])

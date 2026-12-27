@@ -8,7 +8,6 @@ from emperor.attention._config import SparseTopKAttentionConfig
 from emperor.attention._runtime import SparseAttentionRouting
 from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
-from emperor.halting import HaltingConfig
 from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 
 if TYPE_CHECKING:
@@ -251,25 +250,6 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
             experts, causal=model.causal_attention_mask_flag
         )
 
-    @staticmethod
-    def has_auxiliary_loss(config: object) -> bool:
-        if isinstance(config, HaltingConfig):
-            return bool(config.ponder_cost_weight)
-        return isinstance(config, SamplerConfig) and any(
-            (
-                config.coefficient_of_variation_loss_weight,
-                config.switch_loss_weight,
-                config.zero_centred_loss_weight,
-                config.mutual_information_loss_weight,
-            )
-        )
-
-    @classmethod
-    def needs_active_queries(cls, config: object) -> bool:
-        return cls.has_auxiliary_loss(config) or (
-            isinstance(config, SamplerConfig) and config.balancing_config is not None
-        )
-
     @classmethod
     def validate_routing_descendants(
         cls, experts: SparseTopKMixtureOfExpertsConfig, *, causal: bool
@@ -281,26 +261,7 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
                 raise ValueError(
                     f"Causal attention requires independent token routing at {visit.path}."
                 )
-            if (
-                isinstance(config, SamplerConfig)
-                and config.mutual_information_loss_weight
-            ):
-                raise ValueError(
-                    f"{visit.path}.mutual_information_loss_weight must be zero for sparse attention."
-                )
-            if isinstance(config, RouterConfig):
-                cls.validate_scoring_losses(config, visit.path)
-
-    @classmethod
-    def validate_scoring_losses(cls, router: RouterConfig, path: str) -> None:
-        # The sampler's scoring interface returns logits, without a child loss.
-        for child in ConfigurationVisit.walk(
-            router.model_config, f"{path}.model_config"
-        ):
-            if cls.has_auxiliary_loss(child.config):
-                raise ValueError(
-                    f"Sparse routing scorers cannot carry auxiliary losses at {child.path}."
-                )
+            cls.validate_projection_routing(config, visit.path)
 
     @classmethod
     def validate_expert_projections(
@@ -415,14 +376,6 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
                 )
         cls.validate_masked_capacity(
             token_mask, coupled=not projector.experts_config.capacity_factor
-        )
-
-    @staticmethod
-    def uses_query_padding(inputs: "MultiHeadAttentionInputs") -> bool:
-        return (
-            inputs.query is inputs.key is inputs.value
-            and inputs.static_key is None
-            and inputs.static_value is None
         )
 
     @staticmethod

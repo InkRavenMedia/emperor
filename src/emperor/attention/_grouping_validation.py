@@ -2,7 +2,8 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 
-from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
+from emperor._validation import AdaptiveGroupingTraversal
+from emperor.attention._projection_validation import ProjectionTemplateValidator
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
         VALIDATOR: _GroupingValidator
 
 
-class AttentionGroupingValidator:
+class AttentionGroupingValidator(ProjectionTemplateValidator):
     @classmethod
     def grouping_child_boundaries(cls, config: object) -> dict[str, str]:
         cfg = cast("MultiHeadAttentionConfig", config)
@@ -39,40 +40,6 @@ class AttentionGroupingValidator:
             for name, child in model.cfg.projection_roots().items()
         )
 
-    @staticmethod
-    def validate_pointwise_projection(config: object, path: str) -> None:
-        from emperor.attention._config import (
-            MixerAttentionConfig,
-            MultiHeadAttentionConfig,
-        )
-        from emperor.compression import CompressionAxisOptions, CompressionConfig
-        from emperor.experts import SoftMixtureOfExpertsConfig
-
-        if isinstance(
-            config,
-            (
-                MultiHeadAttentionConfig,
-                MixerAttentionConfig,
-                SoftMixtureOfExpertsConfig,
-            ),
-        ) or (
-            isinstance(config, CompressionConfig)
-            and config.axis is not CompressionAxisOptions.FEATURE
-        ):
-            raise ValueError(
-                f"{path} cannot mix sequences on flattened attention projection rows."
-            )
-
-    @staticmethod
-    def couples_projection_rows(config: object) -> bool:
-        from emperor.experts import SparseTopKMixtureOfExpertsConfig
-        from emperor.sampler import SamplerConfig
-
-        return (isinstance(config, SamplerConfig) and config.couples_rows) or (
-            isinstance(config, SparseTopKMixtureOfExpertsConfig)
-            and bool(config.capacity_factor)
-        )
-
     @classmethod
     def validate_projection_isolation(cls, cfg: "MultiHeadAttentionConfig") -> None:
         roots = cfg.projection_roots()
@@ -80,15 +47,6 @@ class AttentionGroupingValidator:
             roots["source_memory_config"] = cfg.source_memory_config
         for name, child in roots.items():
             cls.validate_independent_rows(child, f"{type(cfg).__name__}.{name}")
-
-    @classmethod
-    def validate_independent_rows(cls, child: object, path: str) -> None:
-        for visit in ConfigurationVisit.walk(child, path):
-            cls.validate_pointwise_projection(visit.config, visit.path)
-            if cls.couples_projection_rows(visit.config):
-                raise ValueError(
-                    f"{visit.path} requires independent token routing on flattened projection rows."
-                )
 
     @classmethod
     def validate_grouping_configuration(
@@ -119,13 +77,19 @@ class AttentionGroupingValidator:
                         raise ValueError(
                             f"{path} input_order must be SEQUENCE_FIRST for attention projections."
                         )
-                if model.causal_attention_mask_flag:
-                    raise ValueError(
-                        f"Adaptive grouping context sharing is restricted by causal attention at {path}."
-                    )
+                cls.validate_grouped_visibility(model, path)
         AdaptiveGroupingTraversal(
             model.cfg, root=type(model.cfg).__name__
         ).validate_row_preservation()
+
+    @classmethod
+    def validate_grouped_visibility(
+        cls, model: "MultiHeadAttentionAbstract", path: str
+    ) -> None:
+        if model.causal_attention_mask_flag:
+            raise ValueError(
+                f"Adaptive grouping context sharing is restricted by causal attention at {path}."
+            )
 
     @classmethod
     def resolve_grouped_projection_roots(

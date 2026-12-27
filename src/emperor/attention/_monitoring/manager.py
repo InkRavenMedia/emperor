@@ -28,8 +28,10 @@ _SHARED_INSTRUMENTATION = AttentionMethodInstrumentation()
 
 @dataclass
 class _Capture:
+    invocation: int
     token: Token[_Capture | None] = field(init=False)
     tracker: AttentionDiagnosticsTracker | None = None
+    entered: bool = False
     in_forward: bool = False
 
 
@@ -47,17 +49,26 @@ class _ForwardScope:
             module_name, default=None
         )
 
-    def begin_forward(self, _module: Module, _inputs: tuple[object, ...]) -> None:
-        capture = _Capture()
+    def begin_forward(
+        self, _module: Module, _inputs: tuple[object, ...], kwargs: dict[str, object]
+    ) -> None:
+        capture = _Capture(id(kwargs))
         capture.token = self._current.set(capture)
-        if self._should_capture():
-            capture.tracker = AttentionDiagnosticsTracker()
 
     def end_forward(
-        self, module: Module, _inputs: tuple[object, ...], output: object
+        self,
+        module: Module,
+        _inputs: tuple[object, ...],
+        kwargs: dict[str, object],
+        output: object,
     ) -> None:
         capture = self._current.get()
         if capture is None or capture.in_forward:
+            return
+        # A rejecting pre-hook can run before our own pre-hook. Its always-called
+        # finalizer must leave a pending outer invocation intact. Once forward
+        # starts, other pre-hooks may already have replaced either argument set.
+        if not capture.entered and capture.invocation != id(kwargs):
             return
         self._current.reset(capture.token)
         tracker = capture.tracker
@@ -67,12 +78,17 @@ class _ForwardScope:
         self._observation_recorder(self._module_name, module, tracker.observation)
 
     def enter(
-        self, _args: tuple[object, ...], _kwargs: dict[str, object]
+        self, args: tuple[object, ...], kwargs: dict[str, object]
     ) -> _Capture | None:
         capture = self._current.get()
         if capture is None or capture.in_forward:
             return None
+        capture.entered = True
         capture.in_forward = True
+        if self._should_capture():
+            capture.tracker = AttentionDiagnosticsTracker()
+            padding = args[3] if len(args) > 3 else kwargs.get("k_padding_mask")
+            capture.tracker.record_key_padding_mask(padding)
         return capture
 
     @staticmethod
@@ -145,11 +161,11 @@ class AttentionDiagnosticsTrackerManager:
                 attachment, attention_module, adapter, scope
             )
             before = attention_module.register_forward_pre_hook(
-                scope.begin_forward, prepend=True
+                scope.begin_forward, prepend=True, with_kwargs=True
             )
             attachment.callback(before.remove)
             after = attention_module.register_forward_hook(
-                scope.end_forward, always_call=True
+                scope.end_forward, always_call=True, with_kwargs=True
             )
             attachment.callback(after.remove)
             self._attachments.enter_context(attachment.pop_all())

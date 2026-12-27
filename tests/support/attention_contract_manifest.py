@@ -67,6 +67,54 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("softmax, sparsemax and alpha-entmax policies",),
             "tests.unit.test_attention_score_policies",
         ),
+        LinearAttentionConfig=class_contract(
+            ("positive kernel configuration",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        TokenMixerConfig=class_contract(
+            ("layout and self-only options",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        FourierMixerConfig=class_contract(
+            ("FFT axes and normalization",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        DepthwiseMixerConfig=class_contract(
+            ("grid and convolution settings",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        DifferentialAttentionConfig=class_contract(
+            ("paired attention branches and per-head RMS normalization",),
+            "tests.unit.test_attention_differential",
+        ),
+        LearnedTokenMixerConfig=class_contract(
+            ("learned pointwise mixer channels",), "tests.unit.test_attention_gmlp"
+        ),
+        GMLPMixerConfig=class_contract(
+            ("spatial gate and channel dimensions",), "tests.unit.test_attention_gmlp"
+        ),
+        ProjectionTemplates=class_contract(
+            ("geometry and fallback resolution for active learned roles",),
+            "tests.unit.test_attention_gmlp",
+        ),
+        RecurrentMixerConfig=class_contract(
+            ("explicit recurrent state geometry and channel templates",),
+            "tests.unit.test_attention_retention",
+        ),
+        RetentionConfig=class_contract(
+            ("independent per-head fixed decay",), "tests.unit.test_attention_retention"
+        ),
+        GatedDeltaNetConfig=class_contract(
+            ("per-head learned decay and write models",),
+            "tests.unit.test_attention_gated_delta",
+        ),
+        SynthesizerModeOptions=class_contract(
+            ("choice of four score modes",), "tests.unit.test_attention_synthesizer"
+        ),
+        SynthesizerAttentionConfig=class_contract(
+            ("position capacity, offset and active projection templates",),
+            "tests.unit.test_attention_synthesizer",
+        ),
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
@@ -114,6 +162,10 @@ ATTENTION_CONTRACT_MANIFEST = {
         MultiHeadAttentionValidator=class_contract(
             ("configuration", "runtime tensor", "selected source validation"),
             "tests.unit.test_attention_correctness_regressions",
+        ),
+        SummaryAttentionValidator=class_contract(
+            ("padding and unsupported pair operations",),
+            "tests.unit.test_attention_mixer_boundaries",
         ),
     ),
     "emperor.attention._shape_validation": module_contract(
@@ -266,6 +318,9 @@ ATTENTION_CONTRACT_MANIFEST = {
             ),
             "tests.unit.test_attention_mask",
         ),
+        KeyPaddingMask=class_contract(
+            ("padding-only causal scans",), "tests.unit.test_attention_mixer_boundaries"
+        ),
     ),
     "emperor.attention._memory": module_contract(
         ("private memory namespace",), EXPORT_TEST
@@ -337,6 +392,14 @@ ATTENTION_CONTRACT_MANIFEST = {
             ),
             "tests.unit.test_attention_projector",
         ),
+        SeparateQKVProjector=class_contract(
+            ("separate QKV projections and invocation-local losses",),
+            "tests.unit.test_attention_projector",
+        ),
+        ProjectionPlan=class_contract(
+            ("active-row dispatch and role-specific child losses",),
+            "tests.unit.test_attention_projection_roles",
+        ),
     ),
     "emperor.attention._ops.reshaping": module_contract(
         ("head layouts", "static replacement", "abstract dispatch"),
@@ -393,14 +456,6 @@ ATTENTION_CONTRACT_MANIFEST = {
         IndependentProcessor=class_contract(
             ("exact math", "relative gradients", "mask combination"),
             "tests.unit.test_attention_correctness_regressions",
-        ),
-    ),
-    "emperor.attention._variants.independent.projection": module_contract(
-        ("separate query/key/value projections", "output projection"),
-        "tests.unit.test_attention_projector",
-        IndependentProjector=class_contract(
-            ("unequal QK/value widths", "projection gradients"),
-            "tests.unit.test_attention_projector",
         ),
     ),
     "emperor.attention._variants.independent.validation": module_contract(
@@ -661,6 +716,282 @@ ATTENTION_CONTRACT_MANIFEST = {
         WindowMask=class_contract(
             ("union of local and global visibility with caller and causal exclusions",),
             "tests.unit.test_attention_score_policies",
+        ),
+    ),
+    "emperor.attention._token_mixer": module_contract(
+        ("self-only mixer layout and padding handling",),
+        "tests.unit.test_attention_mixer_boundaries",
+        TokenMixer=class_contract(
+            ("self-only mixer layout and padding handling",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        LearnedTokenMixer=class_contract(
+            ("learned channel projection registration and per-call state",),
+            "tests.unit.test_attention_gmlp",
+        ),
+    ),
+    "emperor.attention._token_validation": module_contract(
+        ("mixer settings and self-only input validation",),
+        "tests.unit.test_attention_mixer_boundaries",
+        TokenMixerValidator=class_contract(
+            ("mixer settings and self-only input validation",),
+            "tests.unit.test_attention_mixer_boundaries",
+        ),
+        LearnedTokenMixerValidator=class_contract(
+            ("learned channel grouping and routing checks",),
+            "tests.unit.test_attention_gmlp",
+        ),
+    ),
+    "emperor.attention._variants.linear_attention": module_contract(
+        ("positive-feature attention with bounded causal prefix reads",),
+        "tests.unit.test_attention_linear_kernel",
+    ),
+    "emperor.attention._variants.linear_attention.feature_map": module_contract(
+        ("positive-feature attention with bounded causal prefix reads",),
+        "tests.unit.test_attention_linear_kernel",
+        EluFeatureMap=class_contract(
+            ("positive-feature attention with bounded causal prefix reads",),
+            "tests.unit.test_attention_linear_kernel",
+        ),
+    ),
+    "emperor.attention._variants.linear_attention.layer": module_contract(
+        ("positive-feature attention with bounded causal prefix reads",),
+        "tests.unit.test_attention_linear_kernel",
+        LinearAttention=class_contract(
+            ("positive-feature attention with bounded causal prefix reads",),
+            "tests.unit.test_attention_linear_kernel",
+        ),
+    ),
+    "emperor.attention._variants.linear_attention.processing": module_contract(
+        ("positive-feature attention with bounded causal prefix reads",),
+        "tests.unit.test_attention_linear_kernel",
+        _CausalProduct=class_contract(
+            ("positive-feature attention with bounded causal prefix reads",),
+            "tests.unit.test_attention_linear_kernel",
+        ),
+        LinearAttentionProcessor=class_contract(
+            ("positive-feature attention with bounded causal prefix reads",),
+            "tests.unit.test_attention_linear_kernel",
+        ),
+    ),
+    "emperor.attention._variants.linear_attention.validation": module_contract(
+        ("positive-feature attention with bounded causal prefix reads",),
+        "tests.unit.test_attention_linear_kernel",
+        LinearAttentionValidator=class_contract(
+            ("positive-feature attention with bounded causal prefix reads",),
+            "tests.unit.test_attention_linear_kernel",
+        ),
+    ),
+    "emperor.attention._variants.fourier": module_contract(
+        ("fixed-length two-axis Fourier mixing and exclusion handling",),
+        "tests.unit.test_attention_fourier",
+    ),
+    "emperor.attention._variants.fourier.layer": module_contract(
+        ("fixed-length two-axis Fourier mixing and exclusion handling",),
+        "tests.unit.test_attention_fourier",
+        FourierMixer=class_contract(
+            ("fixed-length two-axis Fourier mixing and exclusion handling",),
+            "tests.unit.test_attention_fourier",
+        ),
+    ),
+    "emperor.attention._variants.fourier.validation": module_contract(
+        ("fixed-length two-axis Fourier mixing and exclusion handling",),
+        "tests.unit.test_attention_fourier",
+        FourierMixerValidator=class_contract(
+            ("fixed-length two-axis Fourier mixing and exclusion handling",),
+            "tests.unit.test_attention_fourier",
+        ),
+    ),
+    "emperor.attention._variants.depthwise": module_contract(
+        ("depthwise causal or centered sequence and rectangular-grid filtering",),
+        "tests.unit.test_attention_depthwise",
+    ),
+    "emperor.attention._variants.depthwise.layer": module_contract(
+        ("depthwise causal or centered sequence and rectangular-grid filtering",),
+        "tests.unit.test_attention_depthwise",
+        DepthwiseMixer=class_contract(
+            ("depthwise causal or centered sequence and rectangular-grid filtering",),
+            "tests.unit.test_attention_depthwise",
+        ),
+    ),
+    "emperor.attention._variants.depthwise.validation": module_contract(
+        ("depthwise causal or centered sequence and rectangular-grid filtering",),
+        "tests.unit.test_attention_depthwise",
+        DepthwiseMixerValidator=class_contract(
+            ("depthwise causal or centered sequence and rectangular-grid filtering",),
+            "tests.unit.test_attention_depthwise",
+        ),
+    ),
+    "emperor.attention._projection_validation": module_contract(
+        (
+            "validate allocation-free geometry, routing, loss paths and row independence",
+        ),
+        "tests.unit.test_attention_projection_roles",
+        ProjectionTemplateValidator=class_contract(
+            (
+                "validate allocation-free geometry, routing, loss paths and row independence",
+            ),
+            "tests.unit.test_attention_projection_roles",
+        ),
+    ),
+    "emperor.attention._variants.gmlp": module_contract(
+        ("causal or bidirectional spatial gating and near-identity initialization",),
+        "tests.unit.test_attention_gmlp",
+    ),
+    "emperor.attention._variants.gmlp.layer": module_contract(
+        ("causal or bidirectional spatial gating and near-identity initialization",),
+        "tests.unit.test_attention_gmlp",
+        GMLPMixer=class_contract(
+            (
+                "causal or bidirectional spatial gating and near-identity initialization",
+            ),
+            "tests.unit.test_attention_gmlp",
+        ),
+        GateLayerNorm=class_contract(
+            ("normalization precision after model casting",),
+            "tests.unit.test_attention_gmlp",
+        ),
+    ),
+    "emperor.attention._variants.gmlp.validation": module_contract(
+        ("causal or bidirectional spatial gating and near-identity initialization",),
+        "tests.unit.test_attention_gmlp",
+        GMLPMixerValidator=class_contract(
+            (
+                "causal or bidirectional spatial gating and near-identity initialization",
+            ),
+            "tests.unit.test_attention_gmlp",
+        ),
+    ),
+    "emperor.attention._variants.differential": module_contract(
+        ("paired attention, shared values and signed pre-normalization reads",),
+        "tests.unit.test_attention_differential",
+    ),
+    "emperor.attention._variants.differential.layer": module_contract(
+        ("paired attention, shared values and signed pre-normalization reads",),
+        "tests.unit.test_attention_differential",
+        DifferentialAttention=class_contract(
+            ("paired attention, shared values and signed pre-normalization reads",),
+            "tests.unit.test_attention_differential",
+        ),
+    ),
+    "emperor.attention._variants.differential.processing": module_contract(
+        ("paired attention, shared values and signed pre-normalization reads",),
+        "tests.unit.test_attention_differential",
+        DifferentialAttentionProcessor=class_contract(
+            ("paired attention, shared values and signed pre-normalization reads",),
+            "tests.unit.test_attention_differential",
+        ),
+    ),
+    "emperor.attention._variants.differential.validation": module_contract(
+        ("paired attention, shared values and signed pre-normalization reads",),
+        "tests.unit.test_attention_differential",
+        DifferentialAttentionValidator=class_contract(
+            ("paired attention, shared values and signed pre-normalization reads",),
+            "tests.unit.test_attention_differential",
+        ),
+    ),
+    "emperor.attention._variants.synthesizer": module_contract(
+        ("position or query scores with configured rectangular capacities",),
+        "tests.unit.test_attention_synthesizer",
+    ),
+    "emperor.attention._variants.synthesizer.layer": module_contract(
+        ("position or query scores with configured rectangular capacities",),
+        "tests.unit.test_attention_synthesizer",
+        SynthesizerAttention=class_contract(
+            ("position or query scores with configured rectangular capacities",),
+            "tests.unit.test_attention_synthesizer",
+        ),
+    ),
+    "emperor.attention._variants.synthesizer.processing": module_contract(
+        ("position or query scores with configured rectangular capacities",),
+        "tests.unit.test_attention_synthesizer",
+        SynthesizerProcessor=class_contract(
+            ("position or query scores with configured rectangular capacities",),
+            "tests.unit.test_attention_synthesizer",
+        ),
+    ),
+    "emperor.attention._variants.synthesizer.projection": module_contract(
+        ("position or query scores with configured rectangular capacities",),
+        "tests.unit.test_attention_synthesizer",
+        SynthesizerProjector=class_contract(
+            ("position or query scores with configured rectangular capacities",),
+            "tests.unit.test_attention_synthesizer",
+        ),
+        SynthesizerReshaper=class_contract(
+            ("position or query scores with configured rectangular capacities",),
+            "tests.unit.test_attention_synthesizer",
+        ),
+    ),
+    "emperor.attention._variants.synthesizer.validation": module_contract(
+        ("position or query scores with configured rectangular capacities",),
+        "tests.unit.test_attention_synthesizer",
+        SynthesizerValidator=class_contract(
+            ("position or query scores with configured rectangular capacities",),
+            "tests.unit.test_attention_synthesizer",
+        ),
+    ),
+    "emperor.attention._variants.retention": module_contract(
+        ("decay-based recurrent retention per head",),
+        "tests.unit.test_attention_retention",
+    ),
+    "emperor.attention._variants.retention.layer": module_contract(
+        ("decay-based recurrent retention per head",),
+        "tests.unit.test_attention_retention",
+        Retention=class_contract(
+            ("decay-based recurrent retention per head",),
+            "tests.unit.test_attention_retention",
+        ),
+    ),
+    "emperor.attention._variants.retention.validation": module_contract(
+        ("decay-based recurrent retention per head",),
+        "tests.unit.test_attention_retention",
+        RetentionValidator=class_contract(
+            ("decay-based recurrent retention per head",),
+            "tests.unit.test_attention_retention",
+        ),
+    ),
+    "emperor.attention._variants.gated_delta": module_contract(
+        ("learned forgetting and prediction-error write",),
+        "tests.unit.test_attention_gated_delta",
+    ),
+    "emperor.attention._variants.gated_delta.layer": module_contract(
+        ("learned forgetting and prediction-error write",),
+        "tests.unit.test_attention_gated_delta",
+        DeltaWrites=class_contract(
+            ("learned forgetting and prediction-error write",),
+            "tests.unit.test_attention_gated_delta",
+        ),
+        GatedDeltaNet=class_contract(
+            ("learned forgetting and prediction-error write",),
+            "tests.unit.test_attention_gated_delta",
+        ),
+    ),
+    "emperor.attention._variants.gated_delta.validation": module_contract(
+        ("learned forgetting and prediction-error write",),
+        "tests.unit.test_attention_gated_delta",
+        GatedDeltaNetValidator=class_contract(
+            ("learned forgetting and prediction-error write",),
+            "tests.unit.test_attention_gated_delta",
+        ),
+    ),
+    "emperor.attention._ops.recurrent": module_contract(
+        ("explicit recurrent states, reset boundaries and bounded reads",),
+        "tests.unit.test_attention_retention",
+        MatrixWrites=class_contract(
+            ("explicit recurrent states, reset boundaries and bounded reads",),
+            "tests.unit.test_attention_retention",
+        ),
+        RecurrentMixer=class_contract(
+            ("explicit recurrent states, reset boundaries and bounded reads",),
+            "tests.unit.test_attention_retention",
+        ),
+    ),
+    "emperor.attention._ops.recurrent_validation": module_contract(
+        ("explicit recurrent states, reset boundaries and bounded reads",),
+        "tests.unit.test_attention_retention",
+        RecurrentMixerValidator=class_contract(
+            ("explicit recurrent states, reset boundaries and bounded reads",),
+            "tests.unit.test_attention_retention",
         ),
     ),
 }

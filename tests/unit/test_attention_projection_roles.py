@@ -401,3 +401,254 @@ def test_expert_override_requires_one_independently_routed_output_per_token(
     with pytest.raises(ValueError, match=role + "_model_config"):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+def _penalized_expert():
+    from tests.support.attention import make_mixture_of_experts_model_config
+
+    config = make_mixture_of_experts_model_config(
+        4, 4, top_k=2, num_experts=3, expert_stack_num_layers=1, num_layers=1
+    )
+    leaf = config.stack_config.layer_config.layer_model_config
+    leaf.weighted_parameters_flag = True
+    leaf.sampler_config.switch_loss_weight = 0.2
+    return config, leaf
+
+
+@pytest.mark.parametrize(
+    "family", [IndependentAttentionConfig, SparseTopKAttentionConfig]
+)
+@pytest.mark.parametrize("issue", ["mi", "scorer", "unreduced", "external"])
+def test_wrapped_experts_reject_invalid_nested_state_and_missing_loss_paths(
+    family, issue
+):
+    from emperor.experts import RoutingInitializationMode
+
+    template, leaf = _penalized_expert()
+    if issue == "mi":
+        leaf.sampler_config.mutual_information_loss_weight = 0.15
+    else:
+        child, nested = _penalized_expert()
+        leaf.sampler_config.router_config.model_config = child
+        if issue == "external":
+            nested.routing_initialization_mode = RoutingInitializationMode.DISABLED
+            nested.sampler_config = None
+        elif issue == "unreduced":
+            nested.sampler_config.switch_loss_weight = 0
+            nested.compute_expert_mixture_flag = False
+    cfg = replace(plain_config(family), key_model_config=template)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="key_model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "family,cross",
+    [
+        (SelfAttentionConfig, False),
+        (IndependentAttentionConfig, True),
+        (IndependentAttentionConfig, False),
+        (SparseTopKAttentionConfig, False),
+        (SparseTopKAttentionConfig, True),
+    ],
+)
+def test_penalized_roles_compact_only_eligible_source_and_query_rows(family, cross):
+    torch.manual_seed(814)
+    template, _ = _penalized_expert()
+    roles = ("key", "value") if family is SparseTopKAttentionConfig else ROLES
+    cfg = replace(
+        plain_config(family), **{name + "_model_config": template for name in roles}
+    )
+    model = cfg.build().double().train()
+    source = torch.randn(2, 6, 4, dtype=torch.float64, requires_grad=True)
+    q = (
+        torch.randn(2, 3, 4, dtype=torch.float64, requires_grad=True)
+        if cross
+        else source
+    )
+    padding = torch.tensor(
+        [
+            [False, True, False, True, False, False],
+            [True, False, False, False, True, True],
+        ]
+    )
+    counts = {}
+
+    def record(module, args):
+        counts[module] = args[0].hidden.size(0)
+
+    handles = [
+        getattr(model.projector, role + "_model").register_forward_pre_hook(record)
+        for role in roles
+    ]
+    try:
+        out, _, penalty = model(q, source, source, k_padding_mask=padding)
+    finally:
+        for handle in handles:
+            handle.remove()
+    for role in roles:
+        samples = 6 if cross and role in ("query", "output") else 7
+        assert counts[getattr(model.projector, role + "_model")] == samples
+    changed = source.detach().masked_fill(padding[..., None], 5.25)
+    comparison, _, revised = model(
+        q if cross else changed,
+        changed,
+        changed,
+        k_padding_mask=source.new_zeros(padding.shape).masked_fill(padding, -torch.inf),
+    )
+    valid = slice(None) if cross else ~padding
+    torch.testing.assert_close(out[valid], comparison[valid], rtol=0, atol=0)
+    torch.testing.assert_close(penalty, revised, rtol=0, atol=0)
+    gradient = torch.autograd.grad(penalty, source)[0]
+    assert not gradient[padding].any()
+    assert gradient[~padding].any()
+
+
+@pytest.mark.parametrize(
+    "family",
+    [SelfAttentionConfig, IndependentAttentionConfig, SparseTopKAttentionConfig],
+)
+def test_empty_penalized_projection_backward_with_plain_inputs(family):
+    template, _ = _penalized_expert()
+    cfg = replace(
+        plain_config(family), key_model_config=template, value_model_config=template
+    )
+    model = cfg.build()
+    x = torch.randn(2, 4, 4)
+    output, _, loss = model(x, x, x, k_padding_mask=torch.ones(2, 4, dtype=torch.bool))
+    assert output.isfinite().all() and loss.item() == 0
+    loss.backward()
+    assert any(p.grad is not None for p in model.parameters())
+    assert all(p.grad is None or not p.grad.any() for p in model.parameters())
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_fused_source_penalties_cannot_use_discarded_inputs_with_static_sources(fused):
+    dim = 12 if fused else 8
+    child = _parametric_config(input_dim=4, output_dim=dim, top_k=2, num_experts=3)
+    child.sampler_config.switch_loss_weight = 0.2
+    stack = _linear_stack(4, dim)
+    stack.layer_config = ParametricLayerHandlerConfig(
+        activation=ActivationOptions.DISABLED,
+        layer_norm_position=LayerNormPositionOptions.DISABLED,
+        dropout_probability=0.0,
+        layer_model_config=child,
+    )
+    cfg = replace(
+        plain_config(SelfAttentionConfig),
+        projection_strategy=SelfAttentionProjectionStrategy.FUSED
+        if fused
+        else SelfAttentionProjectionStrategy.FUSED_KEY_VALUE,
+        projection_model_config=stack,
+        query_model_config=None if fused else make_projection_model_config(),
+        output_model_config=make_projection_model_config(),
+    )
+    layer = cfg.build()
+    q = torch.randn(2, 5, 4)
+    source = q if fused else torch.randn_like(q)
+    static = torch.randn(4, 5, 2)
+    calls = []
+
+    def record(module, args):
+        calls.append(module)
+
+    child_model = (
+        layer.projector.qkv_model if fused else layer.projector.key_value_model
+    )
+    with child_model.register_forward_pre_hook(record):
+        with pytest.raises(ValueError, match="static"):
+            layer(q, source, source, static_k=static, static_v=static)
+    assert not calls
+
+
+def test_completely_padded_shared_kv_clears_nested_sampler_observations():
+    from emperor.sampler import SamplerModel
+
+    template, _ = _penalized_expert()
+    cfg = replace(
+        plain_config(SparseTopKAttentionConfig),
+        key_model_config=template,
+        value_model_config=template,
+    )
+    cfg.experts_config.sampler_config.switch_loss_weight = 0.25
+    model = cfg.build()
+    x = torch.randn(2, 6, 4)
+    y, _, loss = model(x, x, x)
+    samplers = [m for m in model.modules() if isinstance(m, SamplerModel)]
+    assert len(samplers) >= 3 and all(m.get_auxiliary_loss() > 0 for m in samplers)
+    partial = torch.arange(6)[None, :].expand(2, -1) >= 3
+    a = model(x, x, x, partial)
+    changed = x.masked_fill(partial[..., None], 12.5)
+    b = model(changed, changed, changed, partial)
+    torch.testing.assert_close(a, b, rtol=0, atol=0)
+    out, _, empty = model(x, x, x, torch.ones_like(partial))
+    assert not empty.item() and not out.any()
+    assert all(not m.get_auxiliary_loss().item() for m in samplers)
+    (loss + y.mean()).backward()
+
+
+def test_recurrent_role_requires_wrapped_expert_transition():
+    template, _ = _penalized_expert()
+    recurrent = make_recurrent_projection_model_config()
+    recurrent.block_config = template.stack_config
+    cfg = replace(plain_config(), key_model_config=recurrent)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="MixtureOfExpertsModelConfig"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+    recurrent.block_config = template
+    layer = cfg.build()
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    out, _, loss = layer(x, x, x)
+    assert out.isfinite().all() and loss.requires_grad
+    assert torch.autograd.grad(loss, x)[0].isfinite().all()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "expert_leaf",
+        "expert_depth",
+        "router_leaf",
+        "parametric_topk",
+        "adaptive_leaf",
+        "adaptive_depth",
+        "shared_adaptive_depth",
+    ],
+)
+def test_descendant_preflight_checks_active_generator_expert_and_router_templates(kind):
+    cfg = plain_config(SelfAttentionConfig, add_key_value_bias_flag=True)
+    child, leaf = _penalized_expert()
+    if kind == "expert_leaf":
+        leaf.expert_model_config.layer_config.layer_model_config.bias_flag = 2
+    elif kind == "expert_depth":
+        leaf.expert_model_config.num_layers = -3
+    elif kind == "router_leaf":
+        leaf.sampler_config.router_config.model_config.layer_config.layer_model_config.bias_flag = 2
+    elif kind == "parametric_topk":
+        inner = _parametric_config(input_dim=4, output_dim=4, top_k=2, num_experts=3)
+        inner.sampler_config.top_k = 0
+        child = _linear_stack(4, 4)
+        child.layer_config = ParametricLayerHandlerConfig(
+            activation=ActivationOptions.DISABLED,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+            dropout_probability=0.0,
+            layer_model_config=inner,
+        )
+    else:
+        child = default_adaptive_projection(hidden_dim=6, num_layers=1)
+        augmentation = child.adaptive_augmentation_config
+        generator = augmentation.bias_config.model_config
+        if kind == "adaptive_leaf":
+            generator.layer_config.layer_model_config.bias_flag = 2
+        else:
+            generator.num_layers = -3
+            if kind == "shared_adaptive_depth":
+                augmentation.model_config = generator
+                augmentation.bias_config.model_config = None
+    cfg.key_model_config = child
+    state = torch.random.get_rng_state()
+    with pytest.raises((ValueError, TypeError), match="bias_flag|num_layers|top_k"):
+        cfg.build()
+    assert torch.equal(state, torch.random.get_rng_state())

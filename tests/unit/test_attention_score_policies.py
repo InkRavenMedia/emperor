@@ -228,3 +228,258 @@ def test_window_rejects_unrelated_or_static_inputs_in_preflight_and_execution():
         layer(x, other, other)
     with pytest.raises(ValueError, match="window"):
         layer(x, x, x, static_k=torch.randn(4, 5, 2))
+
+
+@pytest.mark.parametrize("role", ["query", "key", "value", "output", "projection"])
+def test_grouped_projection_cannot_bypass_a_local_window(role):
+    from tests.unit.test_attention_adaptive_grouping import (
+        grouped_projection_model_config,
+    )
+
+    cfg = configured(
+        window_radius=1,
+        projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+    )
+    setattr(cfg, role + "_model_config", grouped_projection_model_config())
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=role + "_model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("mask_name", ["pair", "padding"])
+@pytest.mark.parametrize("window", [True, False])
+def test_nonfinite_active_bias_is_rejected_by_both_entrypoints(bad, mask_name, window):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX,
+        window_radius=1 if window else None,
+    ).build()
+    x = torch.randn(2, 5, 4)
+    padding = torch.zeros(2, 5) if mask_name == "padding" else None
+    pair = torch.zeros(5, 5) if mask_name == "pair" else None
+    (padding if pair is None else pair)[0, 0] = bad
+    with pytest.raises(ValueError, match="finite"):
+        layer.validate_attention_masks(x, x, padding, pair)
+    with pytest.raises(ValueError, match="finite"):
+        layer(x, x, x, padding, pair)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("alpha", [1.5, 1.95, 2.0])
+def test_long_masked_rows_have_exact_zeros_and_ties_preserve_mass(dtype, alpha):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.ENTMAX, entmax_alpha=alpha
+    ).build()
+    weights = layer.processor._compute_normalized_attention_weights
+    scores = torch.zeros(2, 2048, dtype=dtype)
+    scores[0, 1:] = -torch.inf
+    scores[1, 1:] = -2.0
+    scores.requires_grad_()
+    actual = weights(scores)
+    assert not actual[:, 1:].any()
+    assert torch.equal(actual[:, 0], torch.ones_like(actual[:, 0]))
+    assert not torch.autograd.grad(actual[:, 0].sum(), scores)[0].any()
+    equal = weights(torch.zeros(1, 16384, dtype=dtype))
+    torch.testing.assert_close(
+        equal.sum(),
+        equal.new_tensor(1.0),
+        rtol=0,
+        atol=5e-7 if dtype == torch.float32 else 1e-14,
+    )
+
+
+@pytest.mark.parametrize("heads", [False, True])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_composed_finite_additive_bias_overflow_fails_preflight_before_projection(
+    heads, sign
+):
+    layer = configured().build()
+    x = torch.randn(2, 7, 4)
+    bias = sign * torch.finfo(x.dtype).max
+    padding = torch.zeros(2, 7)
+    padding[1, -1] = bias
+    pair = torch.zeros((4, 7, 7) if heads else (7, 7))
+    pair[..., 0, -1] = bias
+    with pytest.raises(ValueError, match="bias"):
+        layer.validate_attention_masks(x, x, padding, pair)
+    with pytest.raises(ValueError, match="bias"):
+        layer(x, x, x, k_padding_mask=padding, attention_mask=pair)
+    # Large finite biases in different positions do not overflow.
+    padding[1, -1] = 0
+    padding[1, -2] = bias
+    out = layer(x, x, x, k_padding_mask=padding, attention_mask=pair)[0]
+    assert out.isfinite().all()
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        attention.IndependentAttentionConfig,
+        attention.SelfAttentionConfig,
+        attention.LinearAttentionConfig,
+    ],
+)
+@pytest.mark.parametrize("cross", [False, True])
+def test_hard_excluded_nonfinite_source_does_not_poison_reads_or_gradients(
+    family, cross
+):
+    cfg = build_attention_config(
+        family,
+        batch_size=2,
+        num_heads=2,
+        embedding_dim=4,
+        target_sequence_length=7,
+        source_sequence_length=7,
+        batch_first_flag=True,
+        self_attention_projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+    )
+    model = cfg.build()
+    source = torch.randn(2, 7, 4)
+    padding = torch.tensor(
+        [[False, True, False, True, False, False, False], [True] * 7]
+    )
+    source[padding] = torch.tensor([torch.nan, torch.inf, -torch.inf, 0])
+    source.requires_grad_(True)
+    q = torch.randn(2, 4, 4) if cross else source
+    out = model(q, source, source, k_padding_mask=padding)[0]
+    assert out.isfinite().all()
+    loss = out.square().sum() if cross else out[~padding].square().sum()
+    gradients = torch.autograd.grad(loss, (source, *model.parameters()))
+    assert not gradients[0][padding].any()
+    assert all(gradient.isfinite().all() for gradient in gradients)
+
+
+def test_overflow_during_padding_conversion_cannot_become_a_hard_exclusion():
+    model = configured(target_dtype=torch.float16).build()
+    x = torch.randn(2, 7, 4, dtype=torch.float16)
+    padding = torch.full((2, 7), -1e18)
+    expected = model(x, x, x)
+    actual = model(x, x, x, k_padding_mask=padding)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    padding[0, 0] = 0
+    with pytest.raises(ValueError, match="bias"):
+        model.validate_attention_masks(x, x, padding, None)
+    with pytest.raises(ValueError, match="bias"):
+        model(x, x, x, k_padding_mask=padding)
+
+
+@pytest.mark.parametrize("radius", [2**63, 2**64])
+def test_oversized_window_radius_covers_entire_sequence(radius):
+    layer = configured(window_radius=radius).build()
+    baseline = configured().build()
+    baseline.load_state_dict(layer.state_dict())
+    x = torch.randn(2, 5, 4)
+    torch.testing.assert_close(layer(x, x, x), baseline(x, x, x), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize(
+    "normalizer",
+    [
+        None,
+        attention.AttentionNormalizerOptions.SPARSEMAX,
+        attention.AttentionNormalizerOptions.ENTMAX,
+    ],
+)
+@pytest.mark.parametrize("autocast", [False, True])
+def test_reduced_precision_high_scores_and_empty_rows_keep_finite_gradients(
+    normalizer, autocast
+):
+    from emperor.linears import LinearLayerConfig
+
+    cfg = configured(
+        target_dtype=torch.float32 if autocast else torch.float16,
+        window_radius=2,
+        normalizer=normalizer,
+        projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+        **{
+            name + "_model_config": LinearLayerConfig(bias_flag=False)
+            for name in ("query", "key", "value", "output")
+        },
+    )
+    layer = cfg.build()
+    with torch.no_grad():
+        for parameter in layer.parameters():
+            torch.nn.init.eye_(parameter)
+    x = torch.full((2, 5, 4), 500.0, dtype=cfg.target_dtype, requires_grad=True)
+    mask = torch.tensor([[False, True, False, True, False], [True] * 5])
+    with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+        out, w, _ = layer(x, x, x, k_padding_mask=mask)
+    assert w.isfinite().all() and out.isfinite().all()
+    assert not out[1].any() and not w[1].any()
+    assert torch.all(out[0] == 500)
+    gradients = torch.autograd.grad(out.sum(), (x, *layer.parameters()))
+    assert all(grad.isfinite().all() for grad in gradients)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        attention.SelfAttentionConfig,
+        attention.LinearAttentionConfig,
+        attention.DifferentialAttentionConfig,
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_maximum_finite_padding_cannot_overflow_live_reads(family, dtype):
+    from emperor.linears import LinearLayerConfig
+
+    cfg = build_attention_config(
+        family,
+        batch_size=2,
+        num_heads=2,
+        embedding_dim=4,
+        batch_first_flag=True,
+        target_sequence_length=5,
+        source_sequence_length=5,
+        self_attention_projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+    )
+    model = replace(
+        cfg,
+        target_dtype=dtype,
+        **{
+            name + "_model_config": LinearLayerConfig(bias_flag=False)
+            for name in ("query", "key", "value", "output")
+        },
+    ).build()
+    with torch.no_grad():
+        for name in ("query", "key", "value"):
+            getattr(model.projector, name + "_model").weight_params.copy_(
+                torch.eye(4) * 3
+            )
+    x = torch.randn(2, 5, 4, dtype=dtype)
+    padding = torch.tensor([[False, True, False, False, False]] * 2)
+    expected = model(x, x, x, k_padding_mask=padding)[0]
+    changed = x.masked_fill(padding[..., None], torch.finfo(dtype).max).requires_grad_()
+    out = model(changed, changed, changed, k_padding_mask=padding)[0]
+    torch.testing.assert_close(out[~padding], expected[~padding], rtol=0, atol=0)
+    gradients = torch.autograd.grad(out[~padding].sum(), (changed, *model.parameters()))
+    assert all(g.isfinite().all() for g in gradients)
+
+
+def test_relative_logits_keep_float_accumulation_for_half_precision_attention():
+    from emperor.embedding.relative import DynamicPositionalBiasConfig
+    from emperor.linears import LinearLayerConfig
+
+    cfg = configured(
+        target_dtype=torch.float16,
+        projection_strategy=attention.SelfAttentionProjectionStrategy.SEPARATE,
+        **{
+            name + "_model_config": LinearLayerConfig(bias_flag=False)
+            for name in ("query", "key", "value", "output")
+        },
+        relative_positional_embedding_config=DynamicPositionalBiasConfig(
+            num_heads=2, embedding_dim=4, max_positions=7
+        ),
+    )
+    layer = cfg.build()
+    with torch.no_grad():
+        for name in ("query", "key", "value", "output"):
+            torch.nn.init.eye_(getattr(layer.projector, name + "_model").weight_params)
+        layer.processor.relative_positional_embedding.relative_positional_embeddings.zero_()
+    x = torch.full((2, 5, 4), 500.0, dtype=torch.float16, requires_grad=True)
+    out, weights, _ = layer(x, x, x)
+    assert weights.isfinite().all() and out.isfinite().all()
+    assert torch.all(out == 500)
+    gradients = torch.autograd.grad(out.sum(), (x, *layer.parameters()))
+    assert all(grad.isfinite().all() for grad in gradients)

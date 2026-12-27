@@ -46,7 +46,7 @@ class DynamicPositionalBias(Module):
             head_dim=self.head_dim,
         )
         relative_position_logits = torch.einsum(
-            "nhid,hdj->nhij", query, self.relative_positional_embeddings
+            "nhid,hdj->nhij", query, self.relative_positional_embeddings.to(query.dtype)
         )
         embedding_grid = self.__compute_embedding_grid(query, sequence_length, last)
         relative_offsets = self.__compute_relative_offsets(

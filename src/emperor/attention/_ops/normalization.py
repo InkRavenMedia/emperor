@@ -1,5 +1,5 @@
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor
@@ -7,6 +7,11 @@ from torch import Tensor
 
 class Entmax(torch.autograd.Function):
     """Fixed-alpha simplex projection with an implicit derivative on its support."""
+
+    if TYPE_CHECKING:
+
+        @classmethod
+        def apply(cls, *args: Any, **kwargs: Any) -> Tensor: ...
 
     @staticmethod
     def forward(ctx: Any, logits: Tensor, alpha: float) -> Tensor:
@@ -18,7 +23,10 @@ class Entmax(torch.autograd.Function):
             probabilities = Entmax.__sorted_projection(centered, alpha)
         else:
             probabilities = Entmax.__bisect(centered, alpha)
-        probabilities.masked_fill_(empty, 0)
+        probabilities.masked_fill_(scores.isneginf(), 0)
+        # Reproject round-off in long tied rows while keeping empty support exactly zero.
+        mass = probabilities.sum(dim=-1, keepdim=True)
+        probabilities.div_(mass.masked_fill(empty, 1))
         ctx.save_for_backward(probabilities)
         ctx.alpha = alpha
         return probabilities.to(logits.dtype)
@@ -38,8 +46,9 @@ class Entmax(torch.autograd.Function):
             mean = totals / rank
             scatter = ordered.square().cumsum(-1) - mean * totals
             thresholds = mean - ((1 - scatter).clamp_min(0) / rank).sqrt()
-        index = (ordered > thresholds).sum(dim=-1, keepdim=True).clamp_min(1) - 1
-        threshold = thresholds.gather(-1, index)
+        eligible = (ordered > -1) & (ordered > thresholds)
+        index = eligible.sum(dim=-1, keepdim=True).clamp_min(1) - 1
+        threshold = thresholds.gather(-1, index).clamp(-1, 0)
         residual = (scores - threshold).clamp_min(0)
         return residual if alpha == 2.0 else residual.square()
 
@@ -60,7 +69,8 @@ class Entmax(torch.autograd.Function):
         return (z.log1p() / delta).exp()
 
     @staticmethod
-    def backward(ctx: Any, gradient: Tensor) -> tuple[Tensor, None]:
+    def backward(ctx: Any, *grad_outputs: Tensor) -> tuple[Tensor, None]:
+        (gradient,) = grad_outputs
         (probabilities,) = ctx.saved_tensors
         if ctx.alpha == 2.0:
             slopes = (probabilities > 0).to(probabilities.dtype)

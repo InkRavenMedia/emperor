@@ -26,6 +26,7 @@ class MultiHeadAttentionAbstract(Module):
     reshaper: "ReshaperBase"
     masks: "Mask"
     VALIDATOR = MultiHeadAttentionValidator
+    RESTORE_QUERY_DTYPE = True
     BIAS_HANDLER = KeyValueBias
     ZERO_ATTENTION_HANDLER = ZeroAttention
 
@@ -132,6 +133,7 @@ class MultiHeadAttentionAbstract(Module):
         self,
         attention_inputs: MultiHeadAttentionInputs,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        query_dtype = attention_inputs.query.dtype
         attention_inputs = self.resolve_input_layout(attention_inputs)
         prepared_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
         self.VALIDATOR.validate_projection_inputs(
@@ -152,4 +154,6 @@ class MultiHeadAttentionAbstract(Module):
             attention_output, attention_inputs
         )
         auxiliary_loss = attention_inputs.projection_state.auxiliary_loss
+        if self.RESTORE_QUERY_DTYPE:
+            attention_output = attention_output.to(dtype=query_dtype)
         return attention_output, attention_weights, auxiliary_loss

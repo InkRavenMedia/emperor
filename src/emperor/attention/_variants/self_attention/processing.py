@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from emperor.attention._ops.projection import ProjectorBase
     from emperor.attention._ops.reshaping import ReshaperBase
     from emperor.attention._runtime import (
-        AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
     )
 
@@ -42,30 +41,19 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
             return super()._compute_normalized_attention_weights(raw_attention_logits)
         return Entmax.apply(raw_attention_logits, self.alpha)
 
-    def compute_attention(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-    ) -> tuple[Tensor, Tensor | None]:
-        runtime_layout = attention_inputs.runtime_layout
-        attention_weights = self._compute_masked_attention_weights(attention_inputs)
-        weighted_values = self.__compute_weighted_values(
-            attention_inputs,
-            attention_weights,
-        )
-        attention_output = self._compute_attention_output(
-            weighted_values, attention_inputs.projection_state, runtime_layout
-        )
-        attention_weights = self.__format_attention_weights(
-            attention_weights, runtime_layout
-        )
-
-        return attention_output, attention_weights
-
     def _compute_raw_masked_attention_logits(
         self,
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> Tensor:
         query, key = attention_inputs.query, attention_inputs.key
+        if query.dtype in (torch.float16, torch.bfloat16):
+            with self._accumulation_context(query):
+                return self.__scores(query.float(), key.float(), attention_inputs)
+        return self.__scores(query, key, attention_inputs)
+
+    def __scores(
+        self, query: Tensor, key: Tensor, attention_inputs: "MultiHeadAttentionInputs"
+    ) -> Tensor:
         layout = attention_inputs.runtime_layout
         if self.rotary_base is not None:
             token_length = (
@@ -111,47 +99,3 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
             (even * cosine - odd * sine, even * sine + odd * cosine), dim=-1
         ).flatten(-2)
         return torch.cat((rotated_tokens, features[..., token_length:, :]), dim=-2)
-
-    def __compute_weighted_values(
-        self,
-        attention_inputs: "MultiHeadAttentionInputs",
-        attention_weights: Tensor,
-    ) -> Tensor:
-        weighted_values = torch.bmm(attention_weights, attention_inputs.value)
-        weighted_values = weighted_values.transpose(0, 1)
-        weighted_values = weighted_values.contiguous()
-        target_sequence_length = weighted_values.size(0)
-        batch_size = self._resolve_batch_size(attention_inputs.runtime_layout)
-        return weighted_values.view(
-            target_sequence_length * batch_size,
-            self.value_projection_dim,
-        )
-
-    def __format_attention_weights(
-        self,
-        attention_weights: Tensor,
-        runtime_layout: "AttentionRuntimeLayout | None",
-    ) -> Tensor | None:
-        if not self.return_attention_weights_flag:
-            return None
-
-        batch_size = self._resolve_batch_size(runtime_layout)
-        target_sequence_length = self._resolve_target_sequence_length(runtime_layout)
-        source_sequence_length = attention_weights.size(-1)
-        attention_weights_shape = (
-            batch_size,
-            self.num_heads,
-            target_sequence_length,
-            source_sequence_length,
-        )
-        attention_weights = attention_weights.view(attention_weights_shape)
-        attention_weights = self.__maybe_average_attention_weights(attention_weights)
-
-        if runtime_layout is not None and not runtime_layout.input_was_batched:
-            return attention_weights.squeeze(0)
-        return attention_weights
-
-    def __maybe_average_attention_weights(self, attention_weights: Tensor) -> Tensor:
-        if self.average_attention_weights_flag:
-            return attention_weights.mean(dim=1)
-        return attention_weights

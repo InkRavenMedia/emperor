@@ -37,6 +37,16 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             cast(SelfAttentionConfig, model.cfg), model.embedding_dim // model.num_heads
         )
 
+    @classmethod
+    def validate_grouped_visibility(
+        cls, model: "MultiHeadAttentionAbstract", path: str
+    ) -> None:
+        super().validate_grouped_visibility(model, path)
+        if cast(SelfAttentionConfig, model.cfg).window_radius is not None:
+            raise ValueError(
+                f"{path} cannot share grouped context across attention windows."
+            )
+
     @staticmethod
     def validate_window(config: SelfAttentionConfig, capacity: int) -> None:
         radius = config.window_radius
@@ -56,7 +66,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
                 "A local window cannot include synthetic or memory positions."
             )
         if positions is not None and (
-            not isinstance(positions, tuple)
+            not isinstance(cast(object, positions), tuple)
             or any(
                 type(index) is not int or not 0 <= index < capacity
                 for index in positions
@@ -70,7 +80,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
     @staticmethod
     def validate_normalizer(config: SelfAttentionConfig) -> None:
         if config.normalizer is not None and not isinstance(
-            config.normalizer, AttentionNormalizerOptions
+            cast(object, config.normalizer), AttentionNormalizerOptions
         ):
             raise TypeError("normalizer must be an AttentionNormalizerOptions member.")
         alpha = config.entmax_alpha

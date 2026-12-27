@@ -32,8 +32,12 @@ class ParametricLayerValidator(ParametricDimensionValidator):
 
     @classmethod
     def validate(cls, model: "ParametricLayer") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
+        cls.validate_config(model.cfg)
+
+    @classmethod
+    def validate_config(cls, model: ParametricLayerConfig) -> None:
+        cls.validate_required_fields(model)
+        cls.validate_field_types(model)
         cls.validate_dimensions(
             input_dim=model.input_dim,
             output_dim=model.output_dim,
@@ -98,7 +102,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             )
 
     @staticmethod
-    def _validate_router_and_sampler_configs(model: "ParametricLayer") -> None:
+    def _validate_router_and_sampler_configs(model: ParametricLayerConfig) -> None:
         from emperor.sampler import (
             BranchRouterConfig,
             CentroidRouterConfig,
@@ -123,7 +127,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             raise ValueError("Parametric mixtures require their own parameter router.")
 
     @staticmethod
-    def _validate_routing_initialization_mode(model: "ParametricLayer") -> None:
+    def _validate_routing_initialization_mode(model: ParametricLayerConfig) -> None:
         if not isinstance(model.routing_initialization_mode, AdaptiveRouterOptions):
             raise TypeError(
                 "routing_initialization_mode must be an AdaptiveRouterOptions "
@@ -132,7 +136,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             )
 
     @classmethod
-    def _validate_router_matches_sampler(cls, model: "ParametricLayer") -> None:
+    def _validate_router_matches_sampler(cls, model: ParametricLayerConfig) -> None:
         cls._validate_count_match(
             "router_config.num_experts",
             model.router_config.num_experts,
@@ -148,7 +152,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             )
 
     @classmethod
-    def _validate_sampler_matches_mixtures(cls, model: "ParametricLayer") -> None:
+    def _validate_sampler_matches_mixtures(cls, model: ParametricLayerConfig) -> None:
         sampler_config = model.sampler_config
         cls._validate_count_match(
             "sampler_config.top_k",
@@ -191,7 +195,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             )
 
     @staticmethod
-    def _validate_vector_shared_router(model: "ParametricLayer") -> None:
+    def _validate_vector_shared_router(model: ParametricLayerConfig) -> None:
         if not isinstance(model.weight_mixture_config, VectorWeightsMixtureConfig):
             return
         if model.routing_initialization_mode != AdaptiveRouterOptions.SHARED_ROUTER:
@@ -201,7 +205,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
         )
 
     @staticmethod
-    def _validate_adaptive_augmentation_config(model: "ParametricLayer") -> None:
+    def _validate_adaptive_augmentation_config(model: ParametricLayerConfig) -> None:
         from emperor.augmentations.adaptive_parameters import (
             AdaptiveParameterAugmentationConfig,
         )
@@ -255,7 +259,7 @@ class ParametricLayerValidator(ParametricDimensionValidator):
             )
 
     @staticmethod
-    def _validate_generator_routing(model: "ParametricLayer") -> None:
+    def _validate_generator_routing(model: ParametricLayerConfig) -> None:
         from emperor.experts import (
             RoutingInitializationMode,
             TokenMixtureOfExpertsConfig,
