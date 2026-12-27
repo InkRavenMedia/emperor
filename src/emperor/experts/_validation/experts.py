@@ -34,6 +34,16 @@ class ExpertsValidator:
             f"expected {expected_output_shape}."
         )
 
+    @staticmethod
+    def validate_routing_probabilities(probabilities: Tensor | None) -> None:
+        if probabilities is None:
+            raise ValueError("Expert weighting requires routing probabilities.")
+
+    @staticmethod
+    def validate_sparse_indices(indices: Tensor | None) -> None:
+        if indices is None:
+            raise ValueError("Sparse routing requires expert indices.")
+
 
 class SoftExpertsValidator(ExpertsValidator):
     @classmethod

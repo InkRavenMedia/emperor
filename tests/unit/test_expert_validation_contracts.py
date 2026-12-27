@@ -15,6 +15,7 @@ from emperor.experts import (
     SparseTopKMixtureOfExpertsConfig,
 )
 from emperor.experts._model import MixtureOfExpertsModel
+from emperor.experts._routing.weighting import ExpertWeightingHandler
 from emperor.layers import (
     ActivationOptions,
     LastLayerBiasOptions,
@@ -135,6 +136,36 @@ def _sampler_config(
 
 
 class ExpertValidationContractTests(unittest.TestCase):
+    def test_valid_expert_template_does_not_return_or_replace_the_leaf(self):
+        stack = _model_config().stack_config
+        expert = stack.layer_config.layer_model_config
+        self.assertIsNone(
+            MixtureOfExpertsModel.VALIDATOR.validate_expert_template(stack)
+        )
+        self.assertIs(stack.layer_config.layer_model_config, expert)
+
+    def test_weighting_only_checks_active_routes(self):
+        class RejectingValidator(ExpertWeightingHandler.VALIDATOR):
+            @staticmethod
+            def validate_routing_probabilities(probabilities):
+                raise RuntimeError("rejected probabilities")
+
+        class RejectingWeighting(ExpertWeightingHandler):
+            VALIDATOR = RejectingValidator
+
+        handler = RejectingWeighting(_mixture_config())
+        rows = torch.ones(3, 2)
+        self.assertIs(handler.apply_before(rows, None), rows)
+        with self.assertRaisesRegex(RuntimeError, "rejected probabilities"):
+            handler.apply_after(rows, torch.ones(3))
+
+    def test_causal_prefix_error_precedes_invalid_preassigned_routes(self):
+        model = _mixture_config().build()
+        with self.assertRaisesRegex(
+            ValueError, "Causal prefix routing requires Soft MoE"
+        ):
+            model(torch.ones(0), causal_prefix_flag=True, preassigned=True)
+
     def test_expert_constructors_reject_malformed_config_before_dereference(
         self,
     ) -> None:

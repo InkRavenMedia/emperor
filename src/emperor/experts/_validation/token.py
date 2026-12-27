@@ -375,3 +375,8 @@ class TokenMixtureOfExpertsValidator(MixtureOfExpertsValidator[_TokenConfig]):
                 f"Input Error: '{name}' routing dimension must match top_k, "
                 f"received top_k={top_k} and {name} shape {tuple(tensor.shape)}."
             )
+
+    @staticmethod
+    def validate_causal_prefix_support(causal_prefix_flag: bool) -> None:
+        if causal_prefix_flag:
+            raise ValueError("Causal prefix routing requires Soft MoE.")
