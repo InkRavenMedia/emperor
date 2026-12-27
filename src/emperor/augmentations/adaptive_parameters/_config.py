@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor.augmentations.adaptive_parameters._grouping.config import (
     GroupingConfig,
@@ -8,6 +8,9 @@ from emperor.augmentations.adaptive_parameters._grouping.config import (
 from emperor.augmentations.adaptive_parameters._grouping.options import (
     AdaptiveParameterGroupingScopeOptions,
     AdaptiveParameterInputOrderOptions,
+)
+from emperor.augmentations.adaptive_parameters._validation import (
+    AdaptiveLinearValidator,
 )
 from emperor.config import ConfigBase, optional_field
 from emperor.linears import LinearLayerConfig
@@ -60,25 +63,16 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
 
 @dataclass
 class AdaptiveLinearLayerConfig(LinearLayerConfig):
+    VALIDATOR = AdaptiveLinearValidator
+
     adaptive_augmentation_config: AdaptiveParameterAugmentationConfig | None = (
         optional_field("Optional input-dependent parameter augmentation.")
     )
 
     def share_across_channels(self, channels: int) -> None:
         augmentation = self.adaptive_augmentation_config
-        if augmentation is None or not any(
-            (
-                augmentation.weight_config,
-                augmentation.bias_config,
-                augmentation.diagonal_config,
-                augmentation.mask_config,
-            )
-        ):
-            raise ValueError("Channel sharing requires adaptive parameter generation.")
-        if augmentation.grouping_config is not None:
-            raise ValueError(
-                "Channel sharing conflicts with an explicit grouping_config."
-            )
+        self.VALIDATOR.validate_channel_sharing(augmentation)
+        augmentation = cast(AdaptiveParameterAugmentationConfig, augmentation)
         augmentation.grouping_config = MeanGroupingConfig(
             scope=AdaptiveParameterGroupingScopeOptions.SEQUENCE,
             input_order=AdaptiveParameterInputOrderOptions.BATCH_FIRST,
