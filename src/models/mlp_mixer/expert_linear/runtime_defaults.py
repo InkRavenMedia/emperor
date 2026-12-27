@@ -5,6 +5,7 @@ from types import ModuleType
 from typing import Final
 
 import models.mlp_mixer.expert_linear.config as config
+from model_runtime.packages.gate_composition import bind_gate_composition
 from model_runtime.packages.runtime_values import validate_runtime_default_values
 from models._cluster_config import pop_optional_cluster_options
 from models._recurrent_compression import (
@@ -46,6 +47,7 @@ def runtime_from_config(config_module: ModuleType = config) -> RuntimeOptions:
     )
 
 
+@bind_gate_composition(config)
 @bind_sequence_options(config)
 def runtime_from_flat(
     flat_kwargs: dict[str, object] | None = None,

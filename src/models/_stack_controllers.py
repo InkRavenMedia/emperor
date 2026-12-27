@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Generic, Protocol, TypeVar
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     GateConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
@@ -15,6 +16,7 @@ from emperor.memory import (
     DynamicMemoryConfig,
     MemoryPositionOptions,
 )
+from models._controller_stack import gate_output_postprocessing
 from models._halting import build_weighted_halting
 
 
@@ -65,6 +67,9 @@ class _LayerGate(Protocol[_Source_co]):
     def gate_option(self) -> LayerGateOptions | None: ...
 
     @property
+    def gate_composition_option(self) -> type[GateCompositionConfig] | None: ...
+
+    @property
     def gate_activation(self) -> ActivationOptions | None: ...
 
 
@@ -97,6 +102,11 @@ class _RecurrentGate(Protocol[_Source_co]):
 
     @property
     def recurrent_gate_option(self) -> LayerGateOptions | None: ...
+
+    @property
+    def recurrent_gate_composition_option(
+        self,
+    ) -> type[GateCompositionConfig] | None: ...
 
     @property
     def recurrent_gate_activation(self) -> ActivationOptions | None: ...
@@ -168,7 +178,7 @@ class GateConfigFactory(Generic[_SourceT, _StackT]):
         self.submodule_stack_options = submodule_stack_options
         self.recurrent_stack_inherits_gate_stack = recurrent_stack_inherits_gate_stack
 
-    def build_gate_config(self) -> GateConfig | None:
+    def build_gate_config(self) -> GateCompositionConfig | None:
         layer = self.layer_controller_options
         if not layer.stack_gate_flag:
             return None
@@ -176,13 +186,16 @@ class GateConfigFactory(Generic[_SourceT, _StackT]):
             layer.gate_stack_source, self.submodule_stack_options
         )
         model_config = self.stacks.build(options)
-        return GateConfig(
+        return (layer.gate_composition_option or GateConfig).from_defaults(
             model_config=model_config,
             option=layer.gate_option,
             activation=layer.gate_activation,
+            apply_output_postprocessing_flag=gate_output_postprocessing(
+                layer.gate_stack_source
+            ),
         )
 
-    def build_recurrent_gate_config(self) -> GateConfig | None:
+    def build_recurrent_gate_config(self) -> GateCompositionConfig | None:
         recurrent = self.recurrent_controller_options
         if not recurrent.recurrent_stack_gate_flag:
             return None
@@ -193,10 +206,15 @@ class GateConfigFactory(Generic[_SourceT, _StackT]):
             )
         options = self.stacks.resolve(recurrent.recurrent_gate_stack_source, defaults)
         model_config = self.stacks.build(options)
-        return GateConfig(
+        return (
+            recurrent.recurrent_gate_composition_option or GateConfig
+        ).from_defaults(
             model_config=model_config,
             option=recurrent.recurrent_gate_option,
             activation=recurrent.recurrent_gate_activation,
+            apply_output_postprocessing_flag=gate_output_postprocessing(
+                recurrent.recurrent_gate_stack_source
+            ),
         )
 
 

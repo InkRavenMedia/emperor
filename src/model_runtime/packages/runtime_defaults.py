@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
 from emperor.config import ConfigBase
+from model_runtime.packages._gate_fields import gate_setting, validate_gate_edits
 from model_runtime.packages.annotations import annotation_is_nullable
 from model_runtime.packages.configuration import (
     abstract_config_class_error,
@@ -228,22 +229,14 @@ class RuntimeDefaultsSpec:
     ) -> Any:
         if raw_value is None:
             return None
-        module = (
-            self._search_space_module if search_key is not None else self._config_module
-        )
-        parse_key = search_key or config_key
-        return parse_config_value(
-            module,
-            parse_key,
-            str(self.serialize_value(raw_value)),
-        )
+        value = str(self.serialize_value(raw_value))
+        if search_key is not None and self.has_search_value(search_key):
+            return parse_config_value(self._search_space_module, search_key, value)
+        return parse_config_value(self._config_module, config_key, value)
 
     def parse_search_key_value(self, search_key: str, raw_value: Any) -> Any:
-        return parse_config_value(
-            self._search_space_module,
-            search_key,
-            str(raw_value),
-        )
+        key = search_key.removeprefix("SEARCH_SPACE_")
+        return self.parse_search_value(key, raw_value, search_key=search_key)
 
     def serialize_value(self, value: Any) -> Any:
         return serialize_config_value(value)
@@ -397,11 +390,14 @@ class RuntimeDefaultsSpec:
             "update_option",
         } or normalized.startswith("local_learning_")
 
+    is_gate_setting = staticmethod(gate_setting)
+
     @classmethod
     def requires_unique_override(cls, key: str) -> bool:
         normalized = normalize_key(key)
         return (
             cls.is_feedback_key(key)
+            or cls.is_gate_setting(key)
             or normalized.startswith(
                 (
                     "cluster_stopping_",
@@ -504,6 +500,7 @@ class RuntimeDefaultsSpec:
     ) -> None:
         try:
             self.validate_typed_values(overrides)
+            validate_gate_edits(self._config_module, overrides)
         except (TypeError, ValueError) as exc:
             raise RuntimeDefaultsError(str(exc)) from exc
 

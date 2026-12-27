@@ -16,6 +16,7 @@ from models._adaptive_grouping import (
     apply_declared_grouping_options,
     grouping_keys,
 )
+from models._expert_mixture import validate_expert_gate_targets
 from models._flat_updates import (
     pop_updates as _pop_updates,
 )
@@ -846,6 +847,7 @@ def _linear_role_layer_controller_options_from_kwargs(
         {
             f"{role}_stack_gate_flag": "stack_gate_flag",
             f"{role}_gate_option": "gate_option",
+            f"{role}_gate_composition_option": "gate_composition_option",
             f"{role}_gate_activation": "gate_activation",
             f"{role}_stack_halting_flag": "stack_halting_flag",
             f"{role}_halting_option": "halting_option",
@@ -964,6 +966,7 @@ def _recurrent_controller_options_from_kwargs(
             "recurrent_residual_model_flag": "recurrent_residual_model_flag",
             "recurrent_stack_gate_flag": "recurrent_stack_gate_flag",
             "recurrent_gate_option": "recurrent_gate_option",
+            "recurrent_gate_composition_option": "recurrent_gate_composition_option",
             "recurrent_gate_activation": "recurrent_gate_activation",
             "recurrent_stack_halting_flag": "recurrent_stack_halting_flag",
             "recurrent_halting_option": "recurrent_halting_option",
@@ -1005,6 +1008,7 @@ def _linear_role_recurrent_controller_options_from_kwargs(
             f"{prefix}_normalization": "recurrent_normalization",
             f"{prefix}_stack_gate_flag": "recurrent_stack_gate_flag",
             f"{prefix}_gate_option": "recurrent_gate_option",
+            f"{prefix}_gate_composition_option": "recurrent_gate_composition_option",
             f"{prefix}_gate_activation": "recurrent_gate_activation",
             f"{prefix}_stack_halting_flag": "recurrent_stack_halting_flag",
             f"{prefix}_halting_option": "recurrent_halting_option",
@@ -1271,6 +1275,7 @@ def _default_linear_role_recurrent_controller_options(
 def runtime_from_flat(values: Mapping[str, object] | None = None) -> RuntimeOptions:
     from models.bert.expert_linear_adaptive import config
 
+    validate_expert_gate_targets(values, config)
     return RuntimeOptions(
         expert_linear_adaptive_builder_kwargs_from_flat(
             validate_runtime_default_values(

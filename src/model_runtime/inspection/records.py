@@ -115,6 +115,15 @@ class ConfigurationFieldCondition:
 
 
 @dataclass(frozen=True)
+class GateCompositionChoice:
+    name: str
+    parallel: bool
+    value_activation: str | None
+    gate_activation: str | None
+    operation: str | None
+
+
+@dataclass(frozen=True)
 class ConfigurationField:
     key: str
     flag: str
@@ -129,6 +138,10 @@ class ConfigurationField:
     locked: bool = False
     locked_value: SerializedConfigValue = None
     locked_reason: str = ""
+    preserve_explicit: bool = False
+    gate_compositions: tuple[GateCompositionChoice, ...] = ()
+    gate_parent: str | None = None
+    gate_activation_source: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -137,6 +150,9 @@ class ConfigurationField:
             _frozen_tuple(self.section_path),
         )
         object.__setattr__(self, "choices", _frozen_tuple(self.choices))
+        object.__setattr__(
+            self, "gate_compositions", _frozen_tuple(self.gate_compositions)
+        )
         object.__setattr__(
             self,
             "applicable_when",

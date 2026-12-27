@@ -10,7 +10,7 @@ from emperor.augmentations.adaptive_parameters import (
 from emperor.halting import HaltingConfig
 from emperor.layers import (
     ActivationOptions,
-    GateConfig,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerConfig,
     LayerNormPositionOptions,
@@ -52,11 +52,11 @@ class _AdaptiveStack(Protocol):
 
 
 class _Controller(Protocol):
-    shared_gate_config: Final[GateConfig | None]
+    shared_gate_config: Final[GateCompositionConfig | None]
 
 
 class _GateFactory(Protocol):
-    def build_gate_config(self) -> GateConfig | None: ...
+    def build_gate_config(self) -> GateCompositionConfig | None: ...
 
 
 class _HaltingFactory(Protocol):
@@ -296,7 +296,7 @@ class AdaptiveHiddenModelFactory(
     def __build_layer_config(
         self,
         *,
-        gate_config: GateConfig | None,
+        gate_config: GateCompositionConfig | None,
         halting_config: HaltingConfig | None,
     ) -> LayerConfig:
         layer_model_config = self.__build_layer_model_config()
@@ -316,7 +316,7 @@ class AdaptiveHiddenModelFactory(
             gate_config=gate_config,
             halting_config=halting_config,
             layer_model_config=layer_model_config,
-        )
+        ).use_gate_defaults()
 
     def __build_layer_model_config(self) -> AdaptiveLinearLayerConfig:
         return self.layer_template_type(

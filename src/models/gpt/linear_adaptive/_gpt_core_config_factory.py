@@ -149,7 +149,7 @@ class GptCoreConfigFactory:
             halting_config=None,
             layer_model_config=layer_model_config,
             sequence_expansion_config=sequence_expansion_config,
-        )
+        ).use_gate_defaults()
         shared_memory_config = None
         if memory_factory is not None:
             shared_memory_config = memory_factory.build_memory_config()

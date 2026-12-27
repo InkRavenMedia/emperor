@@ -6,6 +6,7 @@ from typing import Generic, TypeVar
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -99,6 +100,9 @@ class ControllerStackSource:
 class GateOptions:
     enabled: bool
     option: LayerGateOptions | None
+    composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     activation: ActivationOptions | None
     stack: ControllerStackSource
 
@@ -248,6 +252,7 @@ class MixerControls(Generic[S, H, C]):
             gate=GateOptions(
                 enabled=runtime.stack_gate_flag,
                 option=runtime.gate_option,
+                composition_option=runtime.gate_composition_option,
                 activation=runtime.gate_activation,
                 stack=read_optional_stack(ControllerStackSource, runtime, "gate_stack"),
             ),
@@ -284,6 +289,7 @@ class MixerControls(Generic[S, H, C]):
                 gate=GateOptions(
                     enabled=runtime.recurrent_stack_gate_flag,
                     option=runtime.recurrent_gate_option,
+                    composition_option=runtime.recurrent_gate_composition_option,
                     activation=runtime.recurrent_gate_activation,
                     stack=read_optional_stack(
                         ControllerStackSource, runtime, "recurrent_gate_stack"
@@ -323,6 +329,7 @@ class MixerControls(Generic[S, H, C]):
             gate=GateOptions(
                 enabled=runtime.token_mixer_stack_gate_flag,
                 option=runtime.token_mixer_gate_option,
+                composition_option=runtime.token_mixer_gate_composition_option,
                 activation=runtime.token_mixer_gate_activation,
                 stack=read_optional_stack(
                     ControllerStackSource, runtime, "token_mixer_gate_stack"
@@ -375,6 +382,7 @@ class MixerControls(Generic[S, H, C]):
                 gate=GateOptions(
                     enabled=runtime.token_mixer_recurrent_stack_gate_flag,
                     option=runtime.token_mixer_recurrent_gate_option,
+                    composition_option=runtime.token_mixer_recurrent_gate_composition_option,
                     activation=runtime.token_mixer_recurrent_gate_activation,
                     stack=read_optional_stack(
                         ControllerStackSource,
@@ -405,6 +413,7 @@ class MixerControls(Generic[S, H, C]):
             gate=GateOptions(
                 enabled=runtime.channel_mixer_stack_gate_flag,
                 option=runtime.channel_mixer_gate_option,
+                composition_option=runtime.channel_mixer_gate_composition_option,
                 activation=runtime.channel_mixer_gate_activation,
                 stack=read_optional_stack(
                     ControllerStackSource, runtime, "channel_mixer_gate_stack"
@@ -459,6 +468,7 @@ class MixerControls(Generic[S, H, C]):
                 gate=GateOptions(
                     enabled=runtime.channel_mixer_recurrent_stack_gate_flag,
                     option=runtime.channel_mixer_recurrent_gate_option,
+                    composition_option=runtime.channel_mixer_recurrent_gate_composition_option,
                     activation=runtime.channel_mixer_recurrent_gate_activation,
                     stack=read_optional_stack(
                         ControllerStackSource,
@@ -493,6 +503,7 @@ class ExpertMixerControls(MixerControls[E, H, C]):
             gate=GateOptions(
                 enabled=runtime.expert_stack_gate_flag,
                 option=runtime.expert_gate_option,
+                composition_option=runtime.expert_gate_composition_option,
                 activation=runtime.expert_gate_activation,
                 stack=read_optional_stack(
                     ControllerStackSource, runtime, "expert_gate_stack"
@@ -545,6 +556,7 @@ class ExpertMixerControls(MixerControls[E, H, C]):
                 gate=GateOptions(
                     enabled=runtime.expert_recurrent_stack_gate_flag,
                     option=runtime.expert_recurrent_gate_option,
+                    composition_option=runtime.expert_recurrent_gate_composition_option,
                     activation=runtime.expert_recurrent_gate_activation,
                     stack=read_optional_stack(
                         ControllerStackSource, runtime, "expert_recurrent_gate_stack"

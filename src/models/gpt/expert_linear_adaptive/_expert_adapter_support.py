@@ -6,6 +6,7 @@ from types import ModuleType
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     LayerGateOptions,
     LayerNormPositionOptions,
     NormalizationOptions,
@@ -247,6 +248,7 @@ def _layer_controller_options_from_kwargs(
         {
             "stack_gate_flag": "stack_gate_flag",
             "gate_option": "gate_option",
+            "gate_composition_option": "gate_composition_option",
             "gate_activation": "gate_activation",
             "stack_halting_flag": "stack_halting_flag",
             "halting_option": "halting_option",
@@ -346,6 +348,7 @@ def _recurrent_controller_options_from_kwargs(
             "recurrent_normalization": "recurrent_normalization",
             "recurrent_stack_gate_flag": "recurrent_stack_gate_flag",
             "recurrent_gate_option": "recurrent_gate_option",
+            "recurrent_gate_composition_option": "recurrent_gate_composition_option",
             "recurrent_gate_activation": "recurrent_gate_activation",
             "recurrent_stack_halting_flag": "recurrent_stack_halting_flag",
             "recurrent_halting_option": "recurrent_halting_option",
@@ -384,6 +387,9 @@ class _RecurrentStackSources:
 class _LayerControllerDefaults:
     stack_gate_flag: bool
     gate_option: LayerGateOptions | None
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None
     stack_sources: _LayerStackSources
     stack_halting_flag: bool
@@ -415,6 +421,9 @@ class _RecurrentControllerDefaults:
     )
     recurrent_stack_gate_flag: bool
     recurrent_gate_option: LayerGateOptions | None
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None
     stack_sources: _RecurrentStackSources
     recurrent_stack_halting_flag: bool
@@ -430,6 +439,7 @@ def _layer_controller_options(
     return expert_options.ExpertsLayerControllerOptions(
         stack_gate_flag=defaults.stack_gate_flag,
         gate_option=defaults.gate_option,
+        gate_composition_option=defaults.gate_composition_option,
         gate_activation=defaults.gate_activation,
         gate_stack_source=defaults.stack_sources.gate,
         stack_halting_flag=defaults.stack_halting_flag,
@@ -466,6 +476,7 @@ def _recurrent_controller_options(
         recurrent_normalization=defaults.recurrent_normalization,
         recurrent_stack_gate_flag=defaults.recurrent_stack_gate_flag,
         recurrent_gate_option=defaults.recurrent_gate_option,
+        recurrent_gate_composition_option=defaults.recurrent_gate_composition_option,
         recurrent_gate_activation=defaults.recurrent_gate_activation,
         recurrent_gate_stack_source=defaults.stack_sources.gate,
         recurrent_stack_halting_flag=defaults.recurrent_stack_halting_flag,
@@ -492,6 +503,7 @@ def _role_layer_controller_options_from_kwargs(
         {
             f"{role_prefix}_stack_gate_flag": "stack_gate_flag",
             f"{role_prefix}_gate_option": "gate_option",
+            f"{role_prefix}_gate_composition_option": "gate_composition_option",
             f"{role_prefix}_gate_activation": "gate_activation",
             f"{role_prefix}_stack_halting_flag": "stack_halting_flag",
             f"{role_prefix}_halting_option": "halting_option",
@@ -563,6 +575,7 @@ def _role_recurrent_controller_options_from_kwargs(
             f"{role_prefix}_recurrent_normalization": ("recurrent_normalization"),
             f"{role_prefix}_recurrent_stack_gate_flag": "recurrent_stack_gate_flag",
             f"{role_prefix}_recurrent_gate_option": "recurrent_gate_option",
+            f"{role_prefix}_recurrent_gate_composition_option": "recurrent_gate_composition_option",
             f"{role_prefix}_recurrent_gate_activation": "recurrent_gate_activation",
             f"{role_prefix}_recurrent_stack_halting_flag": (
                 "recurrent_stack_halting_flag"

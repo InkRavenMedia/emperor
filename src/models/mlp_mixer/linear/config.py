@@ -53,6 +53,7 @@ from emperor.memory import (
 from emperor.transformer import SequenceExpansionConfig  # noqa: F401
 from model_runtime.packages import runtime_values, soft_moe
 from model_runtime.packages.configuration_metadata import Section
+from model_runtime.packages.gate_composition import declare_gate_composition
 from model_runtime.packages.metric_direction import MetricDirection
 from models import _component_defaults, _recurrent_compression
 from models._cluster_config import declare_cluster_defaults
@@ -1182,3 +1183,7 @@ MASK_BLOCK_SIZE: Annotated[int, _masked_image] = 4
 declare_reconstruction_head_defaults(globals(), _masked_image)
 
 declare_cluster_defaults(globals())
+
+declare_gate_composition(
+    globals(), inherit_activation=("token_mixer_", "channel_mixer_")
+)

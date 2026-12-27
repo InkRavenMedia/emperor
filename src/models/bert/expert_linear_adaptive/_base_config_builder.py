@@ -219,7 +219,7 @@ class BertBackendConfigBuilder(ABC):
             halting_config=None,
             layer_model_config=layer_model_config,
             sequence_expansion_config=sequence_expansion_config,
-        )
+        ).use_gate_defaults()
         shared_memory_config = memory_factory.build_memory_config()
         stack_config = LayerStackConfig(
             input_dim=self.hidden_dim,

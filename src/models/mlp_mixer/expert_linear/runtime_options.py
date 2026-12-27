@@ -13,6 +13,7 @@ from emperor.experts import (
 from emperor.halting import HaltingConfig, HaltingHiddenStateModeOptions
 from emperor.layers import (
     ActivationOptions,
+    GateCompositionConfig,
     LastLayerBiasOptions,
     LayerGateOptions,
     LayerNormPositionOptions,
@@ -170,6 +171,9 @@ class RuntimeOptions(
     channel_mixer_stack_apply_output_postprocessing_flag: bool
     stack_gate_flag: bool
     gate_option: LayerGateOptions | None
+    gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     gate_activation: ActivationOptions | None
     stack_halting_flag: bool
     halting_option: type[HaltingConfig]
@@ -210,6 +214,9 @@ class RuntimeOptions(
     )
     recurrent_stack_gate_flag: bool
     recurrent_gate_option: LayerGateOptions | None
+    recurrent_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     recurrent_gate_activation: ActivationOptions | None
     recurrent_stack_halting_flag: bool
     recurrent_halting_option: type[HaltingConfig]
@@ -315,6 +322,9 @@ class RuntimeOptions(
     recurrent_halting_stack_bias_flag: bool | None
     token_mixer_stack_gate_flag: bool
     token_mixer_gate_option: LayerGateOptions | None
+    token_mixer_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     token_mixer_gate_activation: ActivationOptions | None
     token_mixer_gate_stack_independent_flag: bool
     token_mixer_gate_stack_hidden_dim: int | None
@@ -409,6 +419,9 @@ class RuntimeOptions(
     )
     token_mixer_recurrent_stack_gate_flag: bool
     token_mixer_recurrent_gate_option: LayerGateOptions | None
+    token_mixer_recurrent_gate_composition_option: (
+        type[GateCompositionConfig] | None
+    ) = field(default=None, kw_only=True)
     token_mixer_recurrent_gate_activation: ActivationOptions | None
     token_mixer_recurrent_gate_stack_independent_flag: bool
     token_mixer_recurrent_gate_stack_hidden_dim: int | None
@@ -471,6 +484,9 @@ class RuntimeOptions(
     token_mixer_recurrent_halting_stack_bias_flag: bool | None
     channel_mixer_stack_gate_flag: bool
     channel_mixer_gate_option: LayerGateOptions | None
+    channel_mixer_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     channel_mixer_gate_activation: ActivationOptions | None
     channel_mixer_gate_stack_independent_flag: bool
     channel_mixer_gate_stack_hidden_dim: int | None
@@ -567,6 +583,9 @@ class RuntimeOptions(
     )
     channel_mixer_recurrent_stack_gate_flag: bool
     channel_mixer_recurrent_gate_option: LayerGateOptions | None
+    channel_mixer_recurrent_gate_composition_option: (
+        type[GateCompositionConfig] | None
+    ) = field(default=None, kw_only=True)
     channel_mixer_recurrent_gate_activation: ActivationOptions | None
     channel_mixer_recurrent_gate_stack_independent_flag: bool
     channel_mixer_recurrent_gate_stack_hidden_dim: int | None
@@ -684,6 +703,9 @@ class RuntimeOptions(
     expert_bias_flag: bool
     expert_stack_gate_flag: bool
     expert_gate_option: LayerGateOptions | None
+    expert_gate_composition_option: type[GateCompositionConfig] | None = field(
+        default=None, kw_only=True
+    )
     expert_gate_activation: ActivationOptions | None
     expert_gate_stack_independent_flag: bool
     expert_gate_stack_hidden_dim: int | None
@@ -770,6 +792,9 @@ class RuntimeOptions(
     )
     expert_recurrent_stack_gate_flag: bool
     expert_recurrent_gate_option: LayerGateOptions | None
+    expert_recurrent_gate_composition_option: type[GateCompositionConfig] | None = (
+        field(default=None, kw_only=True)
+    )
     expert_recurrent_gate_activation: ActivationOptions | None
     expert_recurrent_gate_stack_independent_flag: bool
     expert_recurrent_gate_stack_hidden_dim: int | None
