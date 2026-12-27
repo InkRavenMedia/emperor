@@ -28,7 +28,6 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         super().__init__(cfg, projector, reshaper)
         self.average_attention_weights_flag = bool(cfg.average_attention_weights_flag)
         self.return_attention_weights_flag = bool(cfg.return_attention_weights_flag)
-        self.source_memory_flag = bool(cfg.source_memory_flag)
         self.rotary_base = cfg.rotary_base
         self.logit_scale: torch.nn.Parameter | None = None
         if cfg.score_mode is AttentionScoreOptions.COSINE:
@@ -67,13 +66,11 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
     ) -> Tensor:
         layout = attention_inputs.runtime_layout
         if self.rotary_base is not None:
-            token_length = (
-                layout.real_source_sequence_length
-                if self.source_memory_flag and layout is not None
-                else None
-            )
-            query = self.__rotate_positions(query, self.rotary_base)
-            key = self.__rotate_positions(key, self.rotary_base, token_length)
+            # RoPE requires a full shared sequence. Keys can also have
+            # trailing memory slots, which carry no token position.
+            cosine, sine = self.__rotary_phases(query, self.rotary_base)
+            query = self.__rotate_positions(query, cosine, sine)
+            key = self.__rotate_positions(key, cosine, sine)
         if self.logit_scale is None:
             scaled_query = self._scale_query(query)
         else:
@@ -106,29 +103,25 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         return F.normalize(reduced, dim=-1, eps=floor)
 
     @staticmethod
-    def __rotate_positions(
-        features: Tensor, rotary_base: float, token_length: int | None = None
-    ) -> Tensor:
-        if token_length is None:
-            token_length = features.size(-2)
-        token_features = features[..., :token_length, :]
-        head_dim = features.shape[-1]
-        frequency_dtype = (
-            torch.float64 if features.dtype == torch.float64 else torch.float32
-        )
+    def __rotary_phases(query: Tensor, rotary_base: float) -> tuple[Tensor, Tensor]:
+        # Reduced-precision inputs are already promoted for score accumulation.
+        head_dim = query.size(-1)
         pair_indices = torch.arange(
-            0, head_dim, 2, device=features.device, dtype=frequency_dtype
+            0, head_dim, 2, device=query.device, dtype=query.dtype
         )
         inverse_frequencies = rotary_base ** (-pair_indices / head_dim)
-        positions = torch.arange(
-            token_length,
-            device=features.device,
-            dtype=frequency_dtype,
-        )
+        positions = torch.arange(query.size(-2), device=query.device, dtype=query.dtype)
         angles = positions[:, None] * inverse_frequencies
-        cosine, sine = angles.cos().to(features.dtype), angles.sin().to(features.dtype)
+        return angles.cos(), angles.sin()
+
+    @staticmethod
+    def __rotate_positions(features: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
+        token_length = cosine.size(0)
+        token_features = features[..., :token_length, :]
         even, odd = token_features[..., 0::2], token_features[..., 1::2]
         rotated_tokens = torch.stack(
             (even * cosine - odd * sine, even * sine + odd * cosine), dim=-1
         ).flatten(-2)
+        if token_length == features.size(-2):
+            return rotated_tokens
         return torch.cat((rotated_tokens, features[..., token_length:, :]), dim=-2)

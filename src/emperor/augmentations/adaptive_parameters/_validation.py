@@ -232,15 +232,18 @@ class AdaptiveGeneratorValidatorBase:
             BankExpansionFactorOptions,
         )
 
-        factor = model.cfg.bank_expansion_factor
+        # Also validate a resolved config before its model allocates a bank.
+        config = getattr(model, "cfg", model)
+        factor = config.bank_expansion_factor
+        owner = config.registry_owner().__name__
         if not isinstance(factor, BankExpansionFactorOptions):
             raise ValueError(
-                f"{type(model).__name__} requires bank_expansion_factor to be a "
+                f"{owner} requires bank_expansion_factor to be a "
                 f"BankExpansionFactorOptions value, received {factor!r}."
             )
         if factor == BankExpansionFactorOptions.DISABLED:
             raise ValueError(
-                f"{type(model).__name__} requires bank_expansion_factor > 0, "
+                f"{owner} requires bank_expansion_factor > 0, "
                 f"received {factor}. "
                 "Use FACTOR_OF_ONE, FACTOR_OF_TWO, FACTOR_OF_THREE, or "
                 "FACTOR_OF_FOUR."
@@ -429,6 +432,10 @@ class AdaptiveParameterAugmentationValidator(
         cls,
         model: "AdaptiveParameterAugmentation | AdaptiveParameterAugmentationConfig",
     ) -> None:
+        from emperor.augmentations.adaptive_parameters._config import (
+            AdaptiveParameterAugmentationConfig,
+        )
+
         cls.validate_matrix_mixture_configs(
             getattr(model, "cfg", model), model.input_dim, model.output_dim
         )
@@ -480,6 +487,24 @@ class AdaptiveParameterAugmentationValidator(
                     "was provided on the sub-config or the parent "
                     "AdaptiveParameterAugmentationConfig."
                 )
+
+            if isinstance(model, AdaptiveParameterAugmentationConfig):
+                # Apply the same fallback and dimensions as __build_from_config
+                # on a copy, before any of the affine parameters are allocated.
+                bound = copy(config)
+                bound.input_dim = model.input_dim
+                bound.output_dim = model.output_dim
+                if bound.model_config is None:
+                    bound.model_config = model.model_config
+                bound.registry_owner().VALIDATOR.validate_generator_config_fields(bound)
+                if isinstance(bound, DynamicWeightConfig):
+                    from emperor.augmentations.adaptive_parameters._weights.depth_mapping import (
+                        DepthMappingLayerStack,
+                    )
+
+                    DepthMappingLayerStack.VALIDATOR.validate_source_stack_config(
+                        bound.model_config
+                    )
 
     @classmethod
     def validate_grouping_configuration(

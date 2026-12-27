@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from emperor import attention
+from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.linears import LinearLayerConfig
 from tests.support.attention import build_attention_config
 
@@ -131,11 +132,14 @@ def test_projection_and_checkpoint_ownership_and_empty_rows(mode):
     torch.manual_seed(43)
     cfg = synthesizer(mode, average_attention_weights_flag=True)
     model = cfg.build()
+    assert model.processor.reshaper is model.reshaper
     assert not hasattr(model.projector, "key_model")
     expected = {"value_model", "output_model"}
     if mode == "QUERY_CONDITIONED":
         expected |= {"query_model", "score_model"}
     assert set(dict(model.projector.named_children())) == expected
+    projected = ("query", "value") if mode == "QUERY_CONDITIONED" else ("value",)
+    assert model.processor.projection_roles == projected
     state = model.state_dict()
     if mode == "FROZEN_RANDOM":
         assert "processor.table" in dict(model.named_buffers())
@@ -165,45 +169,127 @@ def test_projection_and_checkpoint_ownership_and_empty_rows(mode):
 
 
 @pytest.mark.parametrize(
-    "settings",
+    "target,source,rank,expected",
     [
-        dict(mode=-1),
-        dict(rank=2),
-        dict(query_offset=-1),
-        dict(query_offset=7),
-        dict(query_offset=True),
-        dict(add_key_value_bias_flag=True),
-        dict(zero_attention_flag=True),
-        dict(query_key_projection_dim=6),
-        dict(average_attention_weights_flag=0),
-        dict(return_attention_weights_flag="yes"),
-        dict(query_model_config=LinearLayerConfig(bias_flag=True)),
-        dict(key_model_config=LinearLayerConfig(bias_flag=True)),
-        dict(score_model_config=LinearLayerConfig(bias_flag=True)),
+        (3, 10, None, 3),
+        (10, 4, None, 4),
+        (6, 9, 1, 1),
+        (6, 9, 6, 6),
     ],
 )
-def test_unused_and_invalid_settings_fail_without_advancing_rng(settings):
+def test_factor_rank_uses_both_position_capacities(target, source, rank, expected):
+    model = synthesizer(
+        "FACTORIZED",
+        rank=rank,
+        target_sequence_length=target,
+        source_sequence_length=source,
+    ).build()
+    assert model.processor.target_factor.shape == (2, target, expected)
+    assert model.processor.source_factor.shape == (2, source, expected)
+
+
+def test_default_factor_rank_caps_at_eight_with_unit_logit_variance():
+    torch.manual_seed(84)
+    model = synthesizer(
+        "FACTORIZED", rank=None, target_sequence_length=257, source_sequence_length=263
+    ).build()
+    left = model.processor.target_factor.detach()
+    right = model.processor.source_factor.detach()
+    assert left.shape == (2, 257, 8)
+    assert right.shape == (2, 263, 8)
+    logits = left @ right.transpose(-1, -2)
+    assert logits.var().item() == pytest.approx(1.0, abs=0.15)
+
+
+_UNSUPPORTED = "Synthesizer does not support extra sources or relative QK scores."
+_RANK_ERROR = "rank must be a positive factorized dimension within both capacities."
+_OFFSET_ERROR = "query_offset must be a nonnegative position within target capacity."
+
+
+@pytest.mark.parametrize(
+    "settings,error,message",
+    [
+        (dict(mode=-1), TypeError, "mode requires a SynthesizerModeOptions member."),
+        (dict(rank=2), ValueError, _RANK_ERROR),
+        (dict(query_offset=-1), ValueError, _OFFSET_ERROR),
+        (dict(query_offset=7), ValueError, _OFFSET_ERROR),
+        (dict(query_offset=True), ValueError, _OFFSET_ERROR),
+        (dict(add_key_value_bias_flag=True), ValueError, _UNSUPPORTED),
+        (dict(zero_attention_flag=True), ValueError, _UNSUPPORTED),
+        (
+            dict(
+                relative_positional_embedding_config=DynamicPositionalBiasConfig(
+                    embedding_dim=4, num_heads=2, max_positions=7
+                )
+            ),
+            ValueError,
+            _UNSUPPORTED,
+        ),
+        (
+            dict(query_key_projection_dim=6),
+            ValueError,
+            "Position-only scores require query_key_projection_dim=0.",
+        ),
+        (
+            dict(average_attention_weights_flag=0),
+            TypeError,
+            "average_attention_weights_flag must be a bool when supplied.",
+        ),
+        (
+            dict(return_attention_weights_flag="yes"),
+            TypeError,
+            "return_attention_weights_flag must be a bool when supplied.",
+        ),
+        *[
+            (
+                {field: LinearLayerConfig(bias_flag=True)},
+                ValueError,
+                f"{field} is unused by this projection strategy.",
+            )
+            for field in (
+                "query_model_config",
+                "key_model_config",
+                "score_model_config",
+            )
+        ],
+    ],
+)
+def test_unused_and_invalid_settings_fail_without_advancing_rng(
+    settings, error, message
+):
     cfg = replace(synthesizer(), **settings)
     before = torch.random.get_rng_state()
-    with pytest.raises((ValueError, TypeError)):
+    with pytest.raises(error) as raised:
         cfg.build()
+    assert str(raised.value) == message
     assert torch.equal(before, torch.random.get_rng_state())
 
 
 def test_rank_offset_static_source_and_preflight_contracts():
     for rank in [True, 0, -1, 1.5, 7]:
-        with pytest.raises(ValueError, match="rank"):
+        with pytest.raises(ValueError) as raised:
             synthesizer("FACTORIZED", rank=rank).build()
+        assert str(raised.value) == _RANK_ERROR
     model = synthesizer("FROZEN_RANDOM", query_offset=6).build()
     x = torch.randn(2, 3, 4)
-    with pytest.raises(ValueError, match="offset"):
+    with pytest.raises(ValueError) as preflight:
         model.validate_attention_masks(x, x, None, None)
-    with pytest.raises(ValueError, match="offset"):
+    with pytest.raises(ValueError) as execution:
         model(x, x, x)
-    with pytest.raises(ValueError, match="static"):
+    assert (
+        str(preflight.value)
+        == str(execution.value)
+        == "query_offset plus query length exceeds target capacity."
+    )
+    with pytest.raises(ValueError) as static:
         synthesizer().build()(x, x, x, static_k=x)
-    with pytest.raises(ValueError, match="offset"):
+    assert str(static.value) == "Synthesizer does not support static KV."
+    with pytest.raises(ValueError) as unused:
         synthesizer("QUERY_CONDITIONED", query_offset=1).build()
+    assert (
+        str(unused.value)
+        == "query_offset is unused for noncausal query-conditioned scores."
+    )
 
 
 @pytest.mark.parametrize("factor_dtype", [torch.float16, torch.float32])
@@ -232,10 +318,15 @@ def test_large_finite_half_factors_do_not_overflow_before_masking(factor_dtype):
 def test_shifted_causal_self_attention_fails_before_reading_future_values(mode):
     model = synthesizer(mode, query_offset=1, causal_attention_mask_flag=True).build()
     x = torch.randn(2, 4, 4)
-    with pytest.raises(ValueError, match="query_offset"):
+    with pytest.raises(ValueError) as preflight:
         model.validate_attention_masks(x, x, None, None)
-    with pytest.raises(ValueError, match="query_offset"):
+    with pytest.raises(ValueError) as execution:
         model(x, x, x)
+    assert (
+        str(preflight.value)
+        == str(execution.value)
+        == "Causal self-attention requires query_offset=0."
+    )
     with pytest.raises(ValueError, match="query_offset"):
         model(x, x.clone(), x)
     # Distinct query and source timelines still support offset rows.
@@ -247,7 +338,10 @@ def test_shifted_causal_self_attention_fails_before_reading_future_values(mode):
 
 
 def test_probability_averaging_requires_probability_return():
-    with pytest.raises(ValueError, match="average_attention_weights_flag"):
+    with pytest.raises(ValueError) as raised:
         synthesizer(
             return_attention_weights_flag=False, average_attention_weights_flag=True
         ).build()
+    assert (
+        str(raised.value) == "average_attention_weights_flag requires returned weights."
+    )

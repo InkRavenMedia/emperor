@@ -7,11 +7,28 @@ from emperor._validation import ConfigurationVisit
 
 if TYPE_CHECKING:
     from emperor.attention._config import ProjectionTemplates
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterAugmentationConfig,
+    )
+    from emperor.experts import MixtureOfExpertsModelConfig, TokenMixtureOfExpertsConfig
     from emperor.halting import HaltingConfig
-    from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
+    from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
     from emperor.sampler import RouterConfig, SamplerConfig
 
+    class _TokenExpertValidation(Protocol):
+        def validate_sampler(
+            self, cfg: TokenMixtureOfExpertsConfig, *, input_dim: int
+        ) -> None: ...
+
+    class _TokenExpertOwner(Protocol):
+        VALIDATOR: _TokenExpertValidation
+
+    class _SoftExpertValidation(Protocol):
+        def validate_outer_stack(self, stack: LayerStackConfig) -> None: ...
+
     class _ExpertValidation(Protocol):
+        SOFT_MOE_VALIDATOR: _SoftExpertValidation
+
         def validate_expert_template(self, stack: LayerStackConfig) -> None: ...
         def validate_expert_leaf_configuration(
             self, stack: LayerStackConfig, leaf_config: object
@@ -122,16 +139,48 @@ class ProjectionTemplateValidator:
                     f"{path} requires internal routing and a reduced mixture per token."
                 )
 
+    @staticmethod
+    def validate_projection_layer_binding(layer: "LayerConfig") -> None:
+        from emperor.experts import MixtureOfExpertsConfig, MixtureOfExpertsModelConfig
+        from emperor.layers import LayerConfig, LayerStackConfig
+        from emperor.parametric import (
+            ParametricLayerConfig,
+            ParametricLayerHandlerConfig,
+        )
+
+        child = layer.layer_model_config
+        if isinstance(layer, ParametricLayerHandlerConfig) != isinstance(
+            child, ParametricLayerConfig
+        ):
+            raise TypeError(
+                "ParametricLayerHandlerConfig requires a ParametricLayerConfig "
+                "as layer_model_config to unpack its output, routing mask and loss."
+            )
+        if type(layer) is not LayerConfig:
+            return
+        # A plain Layer passes a tensor to its child. Only a recurrent
+        # composition has a special handoff for a nested LayerState.
+        if isinstance(child, MixtureOfExpertsConfig):
+            raise TypeError(
+                "An expert layer_model_config requires MixtureOfExpertsLayerConfig "
+                "inside a MixtureOfExpertsModelConfig."
+            )
+        if isinstance(
+            child, (LayerConfig, LayerStackConfig, MixtureOfExpertsModelConfig)
+        ):
+            raise TypeError(
+                f"{type(child).__name__} requires a LayerState. Use it at the "
+                "model boundary instead of a plain LayerConfig.layer_model_config."
+            )
+
     @classmethod
     def validate_projection_stack(
         cls, template: object, input_dim: int, output_dim: int
     ) -> None:
         from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
-        from emperor.compression import CompressionAxisOptions
         from emperor.experts import (
             MixtureOfExpertsLayerConfig,
             MixtureOfExpertsModelConfig,
-            RoutingInitializationMode,
             TokenMixtureOfExpertsConfig,
         )
         from emperor.layers import (
@@ -157,6 +206,9 @@ class ProjectionTemplateValidator:
                 linear.VALIDATOR.validate_config(
                     linear, input_dim=input_dim, output_dim=output_dim
                 )
+                cls.validate_generator_losses(
+                    linear.adaptive_augmentation_config, output_dim
+                )
             else:
                 linear_validator.validate_required_fields(linear)
                 linear_validator.validate_field_types(linear)
@@ -171,15 +223,10 @@ class ProjectionTemplateValidator:
             layer = replace(template, input_dim=input_dim, output_dim=output_dim)
             layer_owner = cast(type[Layer], layer.registry_owner())
             layer_owner.VALIDATOR.validate_config(layer)
+            cls.validate_projection_layer_binding(layer)
             cls.validate_projection_halting(layer.halting_config, output_dim)
-            compression = layer.compression_config
-            if (
-                compression is not None
-                and compression.axis is CompressionAxisOptions.FEATURE
-            ):
-                input_dim = output_dim = cast(int, compression.max_slots)
             cls.validate_projection_stack(
-                layer.layer_model_config, input_dim, output_dim
+                layer.layer_model_config, *cls.projection_layer_widths(layer)
             )
         elif isinstance(template, LayerStackConfig):
             stack = replace(template, input_dim=input_dim, output_dim=output_dim)
@@ -202,6 +249,7 @@ class ProjectionTemplateValidator:
             cast(
                 "_RecurrentOwner", recurrent.registry_owner()
             ).VALIDATOR.validate_config(recurrent)
+            cls.validate_projection_halting(recurrent.halting_config, output_dim)
             for block in recurrent.transition_configs():
                 cls.validate_projection_state(block, "recurrent transition")
                 cls.validate_projection_stack(block, input_dim, output_dim)
@@ -210,31 +258,86 @@ class ProjectionTemplateValidator:
                 template.expert_model_config, input_dim, output_dim
             )
         elif isinstance(template, MixtureOfExpertsModelConfig):
-            if not isinstance(template.stack_config, LayerStackConfig):
-                raise TypeError(
-                    "An expert projection needs a LayerStackConfig as stack_config."
-                )
-            stack = replace(
-                template.stack_config, input_dim=input_dim, output_dim=output_dim
+            cls.validate_projection_experts(template, input_dim, output_dim)
+
+    @classmethod
+    def validate_generator_losses(
+        cls, augmentation: "AdaptiveParameterAugmentationConfig | None", output_dim: int
+    ) -> None:
+        from emperor.halting import HaltingConfig
+
+        # Dynamic biases, masks and diagonals consume only generated hidden
+        # values. The weight owner separately validates its depth mappings
+        # and matrix mixtures. An unused fallback is not an active generator.
+        assert augmentation is not None
+        for name in ("bias_config", "mask_config", "diagonal_config"):
+            component = getattr(augmentation, name)
+            if component is None:
+                continue
+            generator = component.model_config or augmentation.model_config
+            for visit in ConfigurationVisit.walk(generator, f"{name}.model_config"):
+                if isinstance(visit.config, HaltingConfig):
+                    cls.validate_projection_halting(visit.config, output_dim)
+                if cls.has_auxiliary_loss(visit.config):
+                    raise ValueError(
+                        f"{visit.path} cannot carry an auxiliary loss inside a hidden-only adaptive generator."
+                    )
+
+    @staticmethod
+    def projection_layer_widths(layer: "LayerConfig") -> tuple[int, int]:
+        from emperor.compression import CompressionAxisOptions
+
+        compression = layer.compression_config
+        if (
+            compression is not None
+            and compression.axis is CompressionAxisOptions.FEATURE
+        ):
+            width = cast(int, compression.max_slots)
+            return width, width
+        return cast(int, layer.input_dim), cast(int, layer.output_dim)
+
+    @classmethod
+    def validate_projection_experts(
+        cls, template: "MixtureOfExpertsModelConfig", input_dim: int, output_dim: int
+    ) -> None:
+        from emperor.experts import (
+            RoutingInitializationMode,
+            TokenMixtureOfExpertsConfig,
+        )
+        from emperor.layers import LayerStack, LayerStackConfig
+
+        if not isinstance(template.stack_config, LayerStackConfig):
+            raise TypeError(
+                "An expert projection needs a LayerStackConfig as stack_config."
             )
-            cls.validate_projection_stack(stack, input_dim, output_dim)
-            expert_validator = cast("_ExpertOwner", template.registry_owner()).VALIDATOR
-            expert_validator.validate_expert_template(stack)
-            assert stack.layer_config is not None
-            leaf = stack.layer_config.layer_model_config
-            expert_validator.validate_expert_leaf_configuration(stack, leaf)
-            if (
-                isinstance(leaf, TokenMixtureOfExpertsConfig)
-                and leaf.sampler_config is not None
-            ):
-                widths = {input_dim}
-                if leaf.routing_initialization_mode is RoutingInitializationMode.LAYER:
-                    widths = {
-                        cast(int, child.input_dim)
-                        for child in LayerStack.resolved_layer_configs(stack)
-                    }
-                for width in widths:
-                    cls.validate_router_geometry(leaf.sampler_config, width)
+        stack = replace(
+            template.stack_config, input_dim=input_dim, output_dim=output_dim
+        )
+        cls.validate_projection_stack(stack, input_dim, output_dim)
+        expert_validator = cast("_ExpertOwner", template.registry_owner()).VALIDATOR
+        expert_validator.validate_expert_template(stack)
+        assert stack.layer_config is not None
+        leaf = stack.layer_config.layer_model_config
+        expert_validator.validate_expert_leaf_configuration(stack, leaf)
+        if not isinstance(leaf, TokenMixtureOfExpertsConfig):
+            # Mixer can route channel vectors through a Soft MoE stack.
+            expert_validator.SOFT_MOE_VALIDATOR.validate_outer_stack(stack)
+            return
+        if leaf.routing_initialization_mode is RoutingInitializationMode.SHARED:
+            # The shared router precedes both kinds of feature compression.
+            owner = cast("_TokenExpertOwner", leaf.registry_owner())
+            owner.VALIDATOR.validate_sampler(leaf, input_dim=input_dim)
+            widths = {input_dim}
+        else:
+            # The expert owner has checked the sampler on each layer.
+            stack_owner = cast(type[LayerStack], stack.registry_owner())
+            widths = {
+                cls.projection_layer_widths(child)[0]
+                for child in stack_owner.resolved_layer_configs(stack)
+            }
+        sampler = leaf.resolve_sampler_config()
+        for width in widths:
+            cls.validate_router_geometry(sampler, width)
 
     @staticmethod
     def validate_projection_halting(
@@ -309,11 +412,15 @@ class ProjectionTemplateValidator:
     def validate_independent_rows(cls, child: object, path: str) -> None:
         for visit in ConfigurationVisit.walk(child, path):
             cls.validate_pointwise_projection(visit.config, visit.path)
-            cls.validate_projection_routing(visit.config, visit.path)
-            if cls.couples_projection_rows(visit.config):
-                raise ValueError(
-                    f"{visit.path} requires independent token routing on flattened projection rows."
-                )
+            cls.validate_independent_routing(visit.config, visit.path)
+
+    @classmethod
+    def validate_independent_routing(cls, config: object, path: str) -> None:
+        cls.validate_projection_routing(config, path)
+        if cls.couples_projection_rows(config):
+            raise ValueError(
+                f"{path} requires independent token routing on flattened projection rows."
+            )
 
     @staticmethod
     def has_auxiliary_loss(config: object) -> bool:
@@ -339,8 +446,8 @@ class ProjectionTemplateValidator:
             isinstance(config, SamplerConfig) and config.balancing_config is not None
         )
 
-    @staticmethod
-    def validate_descendant_template(config: object) -> None:
+    @classmethod
+    def validate_descendant_template(cls, config: object) -> None:
         from emperor.layers import Layer, LayerStack, LayerStackConfig
         from emperor.linears import LinearAbstract, LinearLayerConfig
 
@@ -363,6 +470,7 @@ class ProjectionTemplateValidator:
                 cast(
                     type[Layer], layer.registry_owner()
                 ).VALIDATOR.validate_template_fields(layer)
+                cls.validate_projection_layer_binding(layer)
                 leaf = layer.layer_model_config
                 if isinstance(leaf, LinearLayerConfig):
                     linear = replace(

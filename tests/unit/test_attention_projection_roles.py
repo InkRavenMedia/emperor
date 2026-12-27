@@ -12,6 +12,8 @@ from emperor.attention import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
+    SynthesizerAttentionConfig,
+    SynthesizerModeOptions,
 )
 from emperor.layers import ActivationOptions, LayerNormPositionOptions
 from emperor.parametric import ParametricLayerHandlerConfig
@@ -189,6 +191,60 @@ def coupled_stack():
         layer_model_config=nested,
     )
     return stack
+
+
+@pytest.mark.parametrize("role", ["key", "mixing"])
+@pytest.mark.parametrize(
+    "problem, expected",
+    [
+        ("plain_handler", "ParametricLayerHandlerConfig"),
+        ("wrong_child", "ParametricLayerConfig"),
+        ("nested_stack", "LayerStackConfig"),
+        ("nested_layer", "LayerConfig"),
+        ("expert_model", "MixtureOfExpertsModelConfig"),
+        ("expert_leaf", "MixtureOfExpertsLayerConfig"),
+    ],
+)
+def test_projection_rejects_mismatched_layer_state_before_initialization(
+    role, problem, expected
+):
+    from tests.unit.test_attention_model_mixer import (
+        _mixer_config,
+        _mixture_mixing_config,
+    )
+
+    stack = _linear_stack(4, 4)
+    if problem == "plain_handler":
+        stack.layer_config.layer_model_config = _parametric_config(
+            input_dim=4, output_dim=4, top_k=2, num_experts=3
+        )
+    elif problem == "wrong_child":
+        stack.layer_config = ParametricLayerHandlerConfig(
+            activation=ActivationOptions.DISABLED,
+            layer_norm_position=LayerNormPositionOptions.DISABLED,
+            dropout_probability=0.0,
+            layer_model_config=stack.layer_config.layer_model_config,
+        )
+    elif problem == "nested_stack":
+        stack.layer_config.layer_model_config = _linear_stack(4, 4)
+    elif problem == "nested_layer":
+        stack.layer_config.layer_model_config = _linear_stack(4, 4).layer_config
+    else:
+        expert = _mixture_mixing_config(configured_dim=4)
+        stack.layer_config.layer_model_config = (
+            expert
+            if problem == "expert_model"
+            else expert.stack_config.layer_config.layer_model_config
+        )
+    if role == "key":
+        cfg = plain_config(add_key_value_bias_flag=True)
+        cfg.key_model_config = stack
+    else:
+        cfg = _mixer_config(sequence_length=4, mixing_model_config=stack)
+    before = torch.random.get_rng_state()
+    with pytest.raises((ValueError, TypeError), match=expected):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
 
 
 @pytest.mark.parametrize("role", (*ROLES, "projection", "memory"))
@@ -1322,3 +1378,694 @@ def test_projection_preflight_resolves_separate_stack_and_layer_widths(shared):
     output, _, loss = layer(tokens, tokens, tokens)
     assert loss is not None
     assert torch.autograd.grad(output.square().sum() + loss, tokens)[0].isfinite().all()
+
+
+@pytest.mark.parametrize("kind", [SelfAttentionConfig, IndependentAttentionConfig])
+@pytest.mark.parametrize("autocast", [False, True])
+@pytest.mark.parametrize("extended", [False, True])
+def test_invisible_token_cannot_enter_either_projection_or_memory_summary(
+    kind, autocast, extended
+):
+    """Hiding a member blocks its chunk even with a permissive memory mask."""
+    dtype = torch.float32 if autocast else torch.float16
+    cfg = replace(
+        plain_config(kind),
+        projection_model_config=make_projection_model_config(2, 4, False),
+        target_dtype=dtype,
+        source_memory_flag=True,
+        source_memory_config=memory_config(chunk=2),
+    )
+    module = cfg.build().eval()
+    with torch.no_grad():
+        for name, parameter in module.projector.named_parameters():
+            if parameter.ndim == 2:
+                torch.nn.init.eye_(parameter)
+                if name.startswith("query_model."):
+                    parameter.mul_(2)
+            else:
+                parameter.zero_()
+    # The first memory chunk remains readable. Only the second is blocked.
+    mask = torch.zeros(4, 6 if extended else 4, dtype=torch.bool)
+    mask[-1] = True
+    mask[:, 3] = True
+    if extended:
+        mask[:, 4:] = False
+
+    def read(replacement):
+        x = torch.eye(4, dtype=dtype).unsqueeze(0)
+        x[0, 3, 0] = replacement
+        x.requires_grad_()
+        with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+            out = module(x, x, x, attention_mask=mask)[0]
+        generator = module.projector.source_memory.model
+        samples = (x, *module.parameters())
+        grads = torch.autograd.grad(out[:, :3].float().square().sum(), samples)
+        assert out.isfinite().all() and all(grad.isfinite().all() for grad in grads)
+        assert not out[:, 3].any() and not grads[0][:, 3].any()
+        assert next(
+            g
+            for p, g in zip(samples, grads, strict=True)
+            if p is generator.weight_params
+        ).any()
+        return out, grads
+
+    clean = read(0)
+    torch.testing.assert_close(read(float("nan")), clean, atol=0, rtol=0)
+    torch.testing.assert_close(read(65504), clean, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("kind", [SelfAttentionConfig, IndependentAttentionConfig])
+def test_masked_memory_slot_is_excluded_before_its_sum_can_overflow(kind):
+    from emperor.linears import LinearLayerConfig
+
+    cfg = replace(
+        plain_config(kind),
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+        target_dtype=torch.float16,
+        source_memory_flag=True,
+        source_memory_config=memory_config(chunk=2),
+    )
+    module = cfg.build().eval()
+    with torch.no_grad():
+        for name, param in module.projector.named_parameters():
+            if param.ndim == 2:
+                torch.nn.init.eye_(param)
+                if "source_memory" not in name:
+                    param.div_(1024)
+            else:
+                param.zero_()
+    mask = torch.zeros(4, 6, dtype=torch.bool)
+    mask[:, 5] = True
+    x = torch.tensor(
+        [[[1.0, 0, 0, 0], [1.0, 2, 0, 0], [40000.0, 0, 0, 0], [40000.0, 0, 0, 0]]],
+        dtype=torch.float16,
+        requires_grad=True,
+    )
+    out = module(x, x, x, attention_mask=mask)[0]
+    gradients = torch.autograd.grad(out.float().sum(), (x, *module.parameters()))
+    assert out.isfinite().all() and all(g.isfinite().all() for g in gradients)
+    assert gradients[0][
+        :, 2:
+    ].count_nonzero()  # The original keys and values remain visible.
+
+
+@pytest.mark.parametrize("outer_compression", [False, True])
+@pytest.mark.parametrize("valid", [False, True])
+def test_layer_routed_scorer_uses_the_inner_feature_width(outer_compression, valid):
+    from emperor.compression import CompressionAxisOptions, CompressionConfig
+    from emperor.experts import RoutingInitializationMode
+    from tests.support.attention import make_mixture_of_experts_model_config
+
+    expert = make_mixture_of_experts_model_config(
+        4,
+        4,
+        num_layers=2,
+        num_experts=4,
+        top_k=2,
+        expert_stack_num_layers=1,
+    )
+    stack = expert.stack_config
+    if outer_compression:
+        stack.compression_config = CompressionConfig(
+            axis=CompressionAxisOptions.FEATURE, max_slots=3
+        )
+    stack.layer_config.compression_config = CompressionConfig(
+        axis=CompressionAxisOptions.FEATURE, max_slots=2
+    )
+    leaf = stack.layer_config.layer_model_config
+    leaf.weighted_parameters_flag = True
+    assert leaf.routing_initialization_mode is RoutingInitializationMode.LAYER
+    uncompressed = 3 if outer_compression else 4
+    scorer = make_mixture_of_experts_model_config(
+        2 if valid else uncompressed,
+        4,
+        num_layers=1,
+        num_experts=4,
+        top_k=2,
+        expert_stack_num_layers=1,
+    )
+    scorer.stack_config.layer_config.layer_model_config.weighted_parameters_flag = True
+    leaf.sampler_config.router_config.model_config = scorer
+    cfg = replace(
+        plain_config(), query_model_config=expert, add_key_value_bias_flag=True
+    )
+    before = torch.random.get_rng_state()
+    if not valid:
+        with pytest.raises(ValueError, match="input_dim"):
+            cfg.build()
+        assert torch.equal(before, torch.random.get_rng_state())
+        return
+    original = deepcopy(cfg)
+    module = cfg.build().eval()
+    assert cfg == original
+    x = torch.randn(2, 3, 4, requires_grad=True)
+    out, _, loss = module(x, x, x)
+    objective = out.square().sum()
+    if loss is not None:
+        objective = objective + loss
+    grad = torch.autograd.grad(objective, x)[0]
+    assert grad.isfinite().all() and grad.any()
+
+
+@pytest.mark.parametrize("defect", ["threshold", "last_layer_bias_option"])
+def test_recurrent_projection_controller_rejects_before_attention_bias(defect):
+    from emperor.layers import LastLayerBiasOptions
+    from tests.unit.test_halting import stick_config
+
+    model = make_recurrent_projection_model_config()
+    model.halting_config = stick_config()
+    if defect == "threshold":
+        model.halting_config.threshold = 0.0
+    else:
+        model.halting_config.halting_gate_config.last_layer_bias_option = (
+            LastLayerBiasOptions.DEFAULT
+        )
+    cfg = replace(
+        plain_config(), value_model_config=model, add_key_value_bias_flag=True
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=defect):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "defect, error, message",
+    [
+        ("empty", TypeError, "sampler_config"),
+        ("wrong_sampler", TypeError, "sampler_config"),
+        ("missing_router", TypeError, "router_config"),
+        ("wrong_router", TypeError, "router_config"),
+        ("width", ValueError, "top_k"),
+        ("signed", ValueError, "nonnegative"),
+        ("output", ValueError, "output_dim"),
+        ("penalty", ValueError, "switch_loss_weight"),
+        ("default_width", None, None),
+    ],
+)
+def test_shared_expert_sampler_validates_before_projecting(defect, error, message):
+    from emperor.experts import RoutingInitializationMode
+    from emperor.sampler import CentroidRouterConfig
+    from tests.support.attention import make_mixture_of_experts_model_config
+
+    expert = make_mixture_of_experts_model_config(
+        4,
+        4,
+        num_layers=2,
+        num_experts=4,
+        top_k=2,
+        expert_stack_num_layers=1,
+        routing_initialization_mode=RoutingInitializationMode.SHARED,
+    )
+    leaf = expert.stack_config.layer_config.layer_model_config
+    leaf.weighted_parameters_flag = True
+    sampler = leaf.sampler_config
+    if defect == "empty":
+        leaf.sampler_config = None
+    elif defect == "wrong_sampler":
+        leaf.sampler_config = object()
+    elif defect == "missing_router":
+        sampler.router_config = None
+    elif defect == "wrong_router":
+        sampler.router_config = object()
+    elif defect == "width":
+        sampler.top_k = 1
+    elif defect == "signed":
+        sampler.router_config = CentroidRouterConfig(
+            input_dim=4, num_experts=4, noisy_topk_flag=False
+        )
+    elif defect == "output":
+        sampler.router_config.output_dim = 9
+    elif defect == "penalty":
+        sampler.switch_loss_weight = -1.0
+    else:
+        sampler.top_k = None
+    cfg = replace(
+        plain_config(), query_model_config=expert, add_key_value_bias_flag=True
+    )
+    before = torch.random.get_rng_state()
+    if error is not None:
+        with pytest.raises(error, match=message):
+            cfg.build()
+        assert torch.equal(before, torch.random.get_rng_state())
+        return
+    layer = cfg.build().eval()
+    x = torch.randn(2, 4, 4, requires_grad=True)
+    output = layer(x, x, x)[0]
+    assert sampler.top_k is None
+    grad = torch.autograd.grad(output.square().sum(), x)[0]
+    assert grad.isfinite().all() and grad.any()
+
+
+@pytest.mark.parametrize(
+    "owner,role",
+    [
+        (SelfAttentionConfig, "query"),
+        (SelfAttentionConfig, "key"),
+        (SelfAttentionConfig, "value"),
+        (SparseTopKAttentionConfig, "key"),
+        (SparseTopKAttentionConfig, "value"),
+        (SynthesizerAttentionConfig, "score"),
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_pair_visibility_does_not_change_input_projector_penalties(owner, role, dtype):
+    torch.manual_seed(614)
+    expert, leaf = _penalized_expert()
+    leaf.sampler_config.zero_centred_loss_weight = 0.2
+    cfg = replace(
+        plain_config(owner),
+        target_dtype=dtype,
+        **{role + "_model_config": expert},
+    )
+    if owner is SynthesizerAttentionConfig:
+        cfg.mode = SynthesizerModeOptions.QUERY_CONDITIONED
+    model = cfg.build().eval()
+    x = torch.randn(2, 5, 4, dtype=dtype, requires_grad=True)
+    padding = None
+    if owner is not SelfAttentionConfig:
+        # A compact selection must still keep K and V distinct if only
+        # one of them supplies the loss.
+        padding = torch.tensor([[1, 0, 0, 0, 1], [0, 1, 0, 1, 0]], dtype=torch.bool)
+    mask = torch.zeros(5, 5, dtype=torch.bool)
+    if role in ("query", "score"):
+        mask[2] = True
+    else:
+        mask[:, 2] = True
+
+    def penalty(edges):
+        out, _, loss = model(x, x, x, padding, attention_mask=edges)
+        assert out.isfinite().all() and loss is not None
+        return loss, torch.autograd.grad(loss, x)[0]
+
+    control = penalty(None)
+    assert control[1][:, 2].count_nonzero()
+    if padding is not None:
+        assert not control[1][padding].count_nonzero()
+    torch.testing.assert_close(penalty(mask), control, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("role", ["expert", "halting", "sampler", "score"])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_penalized_cross_query_with_no_visible_keys_cannot_propagate_nan(role, dtype):
+    from tests.unit.test_attention_sparse_isolation import penalized_layer
+    from tests.unit.test_halting import stick_config
+
+    torch.manual_seed(110)
+    if role == "sampler":
+        model = penalized_layer()
+    elif role == "score":
+        model = replace(
+            plain_config(SynthesizerAttentionConfig),
+            mode=SynthesizerModeOptions.QUERY_CONDITIONED,
+            score_model_config=_penalized_expert()[0],
+        ).build()
+    else:
+        if role == "halting":
+            template = make_projection_model_config(2, 4, False)
+            template.shared_halting_config = stick_config()
+        else:
+            template = _penalized_expert()[0]
+        model = replace(plain_config(), query_model_config=template).build()
+    model.to(dtype=dtype).eval()
+    q = torch.randn(2, 4, 4, dtype=dtype) * 0.1
+    context = torch.randn(2, 5, 4, dtype=dtype, requires_grad=True)
+    mask = torch.zeros(4, 5, dtype=torch.bool)
+    mask[2] = True
+
+    def objective(fill):
+        query = q.clone()
+        query[:, 2] = fill
+        query.requires_grad_()
+        out, _, loss = model(query, context, context, attention_mask=mask)
+        assert loss is not None
+        visible = out[:, [0, 1, 3]]
+        gradients = torch.autograd.grad(
+            (visible * query.new_tensor([0.13, 0.19, -0.1, 0.38])).sum() + loss,
+            (query, context, *model.parameters()),
+            allow_unused=True,
+        )
+        return visible, loss, gradients[0][:, [0, 1, 3]], gradients[1:]
+
+    torch.testing.assert_close(objective(float("nan")), objective(0), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("mixer", [False, True])
+@pytest.mark.parametrize(
+    "defect,reason",
+    [
+        ("recurrent", "threshold"),
+        ("linear", "bias_flag"),
+        ("grouping", "summary_normalization"),
+        ("attention", "model_config"),
+        ("scorer", "auxiliary loss"),
+        ("projection", "input_dim"),
+    ],
+)
+def test_memory_generator_and_grouping_fail_before_other_children(
+    mixer, defect, reason
+):
+    from emperor.attention import MixerAttentionConfig
+    from emperor.augmentations.adaptive_parameters import (
+        AttentionGroupingConfig,
+        MeanStdGroupingConfig,
+    )
+    from emperor.linears import LinearLayerConfig
+    from tests.unit.test_halting import stick_config
+
+    memory = memory_config()
+    if defect == "recurrent":
+        recurrent = make_recurrent_projection_model_config()
+        recurrent.halting_config = stick_config(threshold=0)
+        memory.model_config = recurrent
+    elif defect == "linear":
+        memory.model_config = LinearLayerConfig()
+    elif defect == "grouping":
+        memory.grouping_config.summary_normalization = False
+    elif defect == "attention":
+        memory.grouping_config = AttentionGroupingConfig(chunk_size=2)
+    elif defect == "scorer":
+        template = make_projection_model_config(2, 4, False)
+        template.shared_halting_config = stick_config()
+        memory.grouping_config = AttentionGroupingConfig(
+            chunk_size=2, model_config=template
+        )
+    else:
+        memory.grouping_config = MeanStdGroupingConfig(
+            chunk_size=2, model_config=make_recurrent_projection_model_config()
+        )
+    if mixer:
+        cfg = MixerAttentionConfig(
+            embedding_dim=4,
+            sequence_length=6,
+            batch_first_flag=True,
+            mixing_model_config=make_projection_model_config(),
+            source_memory_config=memory,
+        )
+    else:
+        cfg = replace(
+            plain_config(SelfAttentionConfig),
+            source_memory_config=memory,
+            source_memory_flag=True,
+            add_key_value_bias_flag=True,
+        )
+    original = deepcopy(cfg)
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=reason):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+    assert cfg == original
+
+
+@pytest.mark.parametrize("role", ["generator", "attention", "mean_std"])
+def test_grouped_memory_binds_each_learned_width_and_keeps_caller_defaults(role):
+    from emperor.augmentations.adaptive_parameters import (
+        AttentionGroupingConfig,
+        MeanStdGroupingConfig,
+    )
+    from tests.unit.test_halting import stick_config
+
+    memory = memory_config()
+    if role == "generator":
+        recurrent = make_recurrent_projection_model_config()
+        recurrent.halting_config = stick_config()
+        memory.model_config = recurrent
+    else:
+        group = (
+            AttentionGroupingConfig if role == "attention" else MeanStdGroupingConfig
+        )
+        memory.grouping_config = group(
+            chunk_size=2, model_config=make_projection_model_config(2, 5, False)
+        )
+    cfg = replace(
+        plain_config(SelfAttentionConfig),
+        source_memory_flag=True,
+        source_memory_config=memory,
+    )
+    original = deepcopy(cfg)
+    model = cfg.build().eval()
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    y, _, loss = model(x, x, x)
+    assert cfg == original
+    assert (loss is not None) == (role == "generator")
+    objective = (y * torch.arange(4)).sum()
+    if loss is not None:
+        objective = objective + loss
+    owner = model.projector.source_memory
+    params = list(
+        (owner.model if role == "generator" else owner.context.grouper).parameters()
+    )
+    grads = torch.autograd.grad(objective, [x, *params], allow_unused=True)
+    assert grads[0].isfinite().all() and grads[0].any()
+    assert any(g is not None and g.isfinite().all() and g.any() for g in grads[1:])
+
+
+@pytest.mark.parametrize("role", ["attention", "mean_std"])
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_memory_grouping_accepts_bare_tensor_projections(role, adaptive):
+    from emperor.augmentations.adaptive_parameters import (
+        AttentionGroupingConfig,
+        MeanStdGroupingConfig,
+    )
+    from emperor.linears import LinearLayerConfig
+
+    template = (
+        default_adaptive_projection(hidden_dim=5, num_layers=2)
+        if adaptive
+        else LinearLayerConfig(bias_flag=True)
+    )
+    group = AttentionGroupingConfig if role == "attention" else MeanStdGroupingConfig
+    cfg = memory_config()
+    cfg.grouping_config = group(chunk_size=3, model_config=template)
+    original = deepcopy(cfg)
+    memory = cfg.build().double().eval()
+    source = torch.randn(6, 2, 4, dtype=torch.double, requires_grad=True)
+    actual, valid = memory.context(source, None)
+    assert cfg == original and valid.all()
+    grouper = memory.context.grouper
+    members = source.transpose(0, 1).reshape(4, 3, 4)
+    if role == "attention":
+        child = grouper.scorer.model
+        scores = child(members.reshape(-1, 4)).view(4, 3, 1)
+        expected = (members * scores.softmax(1)).sum(1)
+    else:
+        child = grouper.projection.model
+        stats = torch.cat((members.mean(1), members.std(1, correction=0)), -1)
+        expected = child(stats)
+    assert type(child) is template.registry_owner()
+    expected = expected.view(2, 2, 4)
+    torch.testing.assert_close(actual, expected)
+    scale = torch.randn_like(actual)
+    inputs = (source, *child.parameters())
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, scale),
+        torch.autograd.grad(expected, inputs, scale),
+    )
+
+
+def adaptive_generator_case(problem):
+    from emperor.augmentations.adaptive_parameters import OuterProductMaskConfig
+    from tests.unit.test_halting import stick_config
+
+    uses_weight = problem in ("depth", "weight_share", "weight_gate")
+    template = default_adaptive_projection(
+        hidden_dim=4, num_layers=3, bias_flag=not uses_weight
+    )
+    augmentation = template.adaptive_augmentation_config
+    generator = (
+        augmentation.weight_config if uses_weight else augmentation.bias_config
+    ).model_config
+    if problem == "gate":
+        augmentation.bias_config.gate_activation = "invalid"
+    elif problem == "decay":
+        augmentation.bias_config.decay_config = True
+    elif problem == "depth":
+        augmentation.weight_config.generator_depth = 0
+    elif problem == "weight_gate":
+        augmentation.weight_config.share_generator_flag = False
+        generator.layer_config.halting_config = stick_config()
+    elif problem == "mask":
+        augmentation.mask_config = OuterProductMaskConfig(
+            mask_threshold=0.5,
+            mask_surrogate_scale=1.0,
+            mask_floor=0.0,
+            model_config=generator,
+            share_generator_flag=True,
+        )
+    elif problem == "shared_loss":
+        generator.shared_halting_config = stick_config(ponder_cost_weight=0.2)
+        augmentation.model_config = generator
+        augmentation.bias_config.model_config = None
+    elif problem == "threshold":
+        generator.layer_config.halting_config = stick_config(
+            threshold=0, ponder_cost_weight=0.0
+        )
+    elif problem == "loss":
+        generator.layer_config.halting_config = stick_config(ponder_cost_weight=0.2)
+    return template
+
+
+@pytest.mark.parametrize("role", ["key", "stack", "fused", "memory"])
+@pytest.mark.parametrize(
+    "problem,reason",
+    [
+        ("gate", "gate_activation"),
+        ("decay", "decay_config"),
+        ("depth", "generator_depth"),
+        ("weight_gate", "halting_config"),
+        ("threshold", "threshold"),
+        ("loss", "bias_config.*auxiliary loss"),
+        ("shared_loss", "bias_config.*auxiliary loss"),
+    ],
+)
+def test_adaptive_generator_preflight_preserves_rng_and_losses(role, problem, reason):
+    cfg = plain_config(SelfAttentionConfig, add_key_value_bias_flag=True)
+    child = adaptive_generator_case(problem)
+    if role == "memory":
+        cfg.source_memory_flag = True
+        cfg.source_memory_config = memory_config()
+        cfg.source_memory_config.model_config = child
+    elif role == "fused":
+        cfg.projection_strategy = SelfAttentionProjectionStrategy.FUSED
+        cfg.projection_model_config = child
+    else:
+        cfg.key_model_config = (
+            projection_stack_config(child, num_layers=2, hidden_dim=4)
+            if role == "stack"
+            else child
+        )
+    original = deepcopy(cfg)
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match=reason):
+        cfg.build()
+    assert cfg == original
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("slot", ["attention", "mean_std", "key"])
+@pytest.mark.parametrize("problem", ["mask", "weight_share"])
+def test_adaptive_generator_binds_real_rectangular_widths_before_allocation(
+    slot, problem
+):
+    from emperor.augmentations.adaptive_parameters import (
+        AttentionGroupingConfig,
+        MeanStdGroupingConfig,
+    )
+
+    child = adaptive_generator_case(problem)
+    if slot == "key":
+        cfg = plain_config(
+            IndependentAttentionConfig,
+            add_key_value_bias_flag=True,
+            query_key_projection_dim=6,
+        )
+        cfg.key_model_config = child
+    else:
+        cfg = plain_config(SelfAttentionConfig, add_key_value_bias_flag=True)
+        cls = AttentionGroupingConfig if slot == "attention" else MeanStdGroupingConfig
+        cfg.source_memory_flag = True
+        cfg.source_memory_config = memory_config()
+        cfg.source_memory_config.grouping_config = cls(chunk_size=2, model_config=child)
+    state = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="share_generator_flag"):
+        cfg.build()
+    assert torch.equal(state, torch.random.get_rng_state())
+
+    settings = child.adaptive_augmentation_config
+    active = settings.mask_config if problem == "mask" else settings.weight_config
+    active.share_generator_flag = False
+    model = cfg.build().eval()
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    y, _, loss = model(x, x, x)
+    assert loss is None and y.isfinite().all()
+    assert torch.autograd.grad(y.square().sum(), x)[0].isfinite().all()
+
+
+def test_adaptive_generator_ignores_unused_fallback_controller_and_keeps_outer_loss():
+    from tests.unit.test_halting import stick_config
+
+    template = default_adaptive_projection(hidden_dim=4, num_layers=2)
+    augmentation = template.adaptive_augmentation_config
+    fallback = deepcopy(augmentation.bias_config.model_config)
+    fallback.shared_halting_config = stick_config()
+    augmentation.model_config = fallback
+    cfg = plain_config()
+    cfg.key_model_config = projection_stack_config(template, num_layers=2, hidden_dim=4)
+    cfg.key_model_config.shared_halting_config = stick_config(ponder_cost_weight=0.5)
+    before = deepcopy(cfg)
+    model = cfg.build().double().eval()
+    x = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    observed = []
+
+    def store_loss(module, args, state):
+        observed.append(state.loss)
+
+    with model.projector.key_model.register_forward_hook(store_loss):
+        _, _, loss = model(x, x, x)
+    assert cfg == before and loss is not None
+    assert len(observed) == 1 and observed[0] is not None
+    torch.testing.assert_close(loss, observed[0])
+    assert loss.requires_grad and loss.item() > 0
+
+
+@pytest.mark.parametrize(
+    "problem", ["layer_config", "normalization_learnable_scale_flag"]
+)
+def test_adaptive_weight_generator_validates_bound_fields_before_rng(problem):
+    from emperor.augmentations.adaptive_parameters import (
+        WeightNormalizationConfig,
+        WeightNormalizationOptions,
+        WeightNormalizationPositionOptions,
+    )
+
+    cfg = plain_config(add_key_value_bias_flag=True)
+    template = default_adaptive_projection(hidden_dim=4, num_layers=2, bias_flag=False)
+    weight = template.adaptive_augmentation_config.weight_config
+    cfg.key_model_config = template
+    if problem == "layer_config":
+        weight.model_config.layer_config = None
+    else:
+        weight.normalization_config = WeightNormalizationConfig(
+            normalization_option=WeightNormalizationOptions.RMS,
+            normalization_position_option=WeightNormalizationPositionOptions.AFTER_DEPTH_SUM,
+            normalization_learnable_scale_flag=True,
+        )
+    before = torch.random.get_rng_state()
+    with pytest.raises((ValueError, TypeError), match=problem):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_fused_half_padding_uses_row_masks_without_feature_sized_booleans():
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class MaskTrace(TorchDispatchMode):
+        def __init__(self):
+            super().__init__()
+            self.wide = []
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            result = func(*args, **(kwargs or {}))
+            if (
+                isinstance(result, torch.Tensor)
+                and result.dtype is torch.bool
+                and result.shape == (5, 2, 4)
+            ):
+                self.wide.append(func)
+            return result
+
+    cfg = plain_config(SelfAttentionConfig)
+    cfg.projection_strategy = SelfAttentionProjectionStrategy.FUSED
+    layer = cfg.build().half().eval()
+    x = torch.randn(2, 5, 4, dtype=torch.float16)
+    padding = torch.tensor([[False] * 4 + [True], [False] * 5])
+    clean = x.masked_fill(padding[..., None], 0)
+    x[padding] = float("nan")
+    x.requires_grad_()
+    with MaskTrace() as trace:
+        y, _, _ = layer(x, x, x, k_padding_mask=padding)
+    reference = layer(clean, clean, clean, k_padding_mask=padding)[0]
+    torch.testing.assert_close(y, reference)
+    gradient = torch.autograd.grad(y.float().square().sum(), x)[0]
+    assert gradient.isfinite().all() and not gradient[padding].any()
+    assert not trace.wide

@@ -49,6 +49,13 @@ def test_unit_selective_scan_uses_delta_injection_and_returns_both_caches():
     torch.testing.assert_close(
         layer(tokens, tokens, tokens), (expected, None, None), rtol=1e-13, atol=1e-13
     )
+    packed, last, _ = layer.forward_chunk(
+        tokens,
+        k_padding_mask=torch.tensor([[True, False]]),
+        reset_mask=torch.tensor([[False, True]]),
+    )
+    torch.testing.assert_close(packed, tokens.new_tensor([[[0.0], [1.0]]]))
+    torch.testing.assert_close(last.scan, torch.ones_like(memory))
 
 
 def _config(**options):
@@ -213,6 +220,7 @@ def test_saved_states_are_limited_to_chunk_boundaries(block):
         )
     (output.sum() + state.scan.sum() + state.convolution.sum()).backward()
     ceiling = min(block, 32)
+    assert model.chunk_size == ceiling
     assert len(states) <= math.ceil(257 / ceiling) + 1
     assert max(sizes, default=0) <= ceiling
     assert (
@@ -323,6 +331,27 @@ def test_padding_preserves_both_states_unless_reset(length):
         assert not grad[0].any() and torch.all(grad[1] == 1)
 
 
+def test_single_step_convolution_does_not_save_token_reordering_tables():
+    layer = _config().build()
+    x, initial, _, _ = _inputs(8)
+    signal = x.new_ones((2, 1, 7), requires_grad=True)
+    history = initial[0]
+    padding = torch.tensor([[False], [True]])
+    indices = []
+
+    def save(tensor):
+        if tensor.dtype == torch.long:
+            indices.append(tensor.shape)
+        return tensor.detach()
+
+    with torch.autograd.graph.saved_tensors_hooks(save, lambda tensor: tensor):
+        filtered, tail = layer.convolution(signal, history, padding, None)
+    torch.testing.assert_close(tail[0, :, -1], signal[0, 0])
+    torch.testing.assert_close(tail[1], history[1])
+    (filtered.sum() + tail.sum()).backward()
+    assert not indices
+
+
 @pytest.mark.parametrize("training_mode", [False, True])
 def test_future_sample_padding_and_packed_boundary_isolation(training_mode):
     torch.manual_seed(8000)
@@ -380,6 +409,7 @@ def test_extreme_rate_and_step_logits_keep_padding_an_identity():
         ("time_rank", 1.5),
         ("chunk_size", "8"),
         ("embedding_dim", True),
+        ("embedding_dim", None),
         ("causal_attention_mask_flag", False),
         ("causal_attention_mask_flag", None),
         ("selection_model_config", object()),
@@ -392,8 +422,12 @@ def test_extreme_rate_and_step_logits_keep_padding_an_identity():
 def test_configuration_rejected_before_initialization(field, invalid):
     cfg = _config(**{field: invalid})
     before = torch.random.get_rng_state()
-    with pytest.raises((ValueError, TypeError), match=field):
+    with pytest.raises((ValueError, TypeError), match=field) as error:
         cfg.build()
+    if field == "causal_attention_mask_flag":
+        assert str(error.value) == "Mamba requires causal_attention_mask_flag=True."
+    elif not field.endswith("_model_config"):
+        assert str(error.value) == f"{field} must be a positive integer."
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -419,23 +453,28 @@ def test_invalid_streams_fail_before_projections_and_do_not_affect_later_calls()
     with layer.input_model.register_forward_pre_hook(
         lambda module, args: calls.append(args)
     ):
-        for invalid in (
-            object(),
-            (history,),
-            (history, memory, memory),
-            [history, memory],
-            (None, memory),
-            (history.float(), memory),
-            (history, memory[:1]),
-            (history.to("meta"), memory),
-            (memory, history),
-            (history, memory.float()),
-            (history[..., :1], memory),
-            (history, memory.to("meta")),
-            (history, 1),
+        for invalid, reason in (
+            (object(), "Mamba"),
+            ((history,), "Mamba"),
+            ((history, memory, memory), "Mamba"),
+            ([history, memory], "Mamba"),
+            ((None, memory), "convolution"),
+            ((history.float(), memory), "convolution"),
+            ((history, memory[:1]), "scan"),
+            ((history.to("meta"), memory), "convolution"),
+            ((memory, history), "convolution"),
+            ((history, memory.float()), "scan"),
+            ((history[..., :1], memory), "convolution"),
+            ((history, memory.to("meta")), "scan"),
+            ((history, 1), "scan"),
         ):
-            with pytest.raises(ValueError, match="state"):
+            with pytest.raises(ValueError, match=f"^{reason} state") as error:
                 layer.forward_chunk(x, state=invalid)
+            if reason == "Mamba":
+                assert (
+                    str(error.value)
+                    == "Mamba state must be a tuple of (convolution, scan) tensors."
+                )
         for mask in (object(), resets.float(), resets.T, resets.to("meta")):
             with pytest.raises(ValueError, match="reset_mask"):
                 layer.forward_chunk(x, reset_mask=mask)
@@ -485,8 +524,9 @@ def test_defaults_preserve_geometry_intrinsic_initialization_and_checkpoint():
     ) == (34, 16, 4, 2, 32)
     assert layer.convolution.weight.shape == (34, 4)
     assert layer.convolution.bias.shape == (34,)
-    assert layer.convolution.weight.abs().max() <= 0.5
-    assert layer.convolution.bias.abs().max() <= 0.5
+    for parameter in (layer.convolution.weight, layer.convolution.bias):
+        assert parameter.min() < 0 < parameter.max()
+        assert 0.125 < parameter.abs().max() <= 0.5
     for role, dimensions in shapes.items():
         child = getattr(layer, f"{role}_model")
         assert child.weight_params.shape == dimensions and child.bias_params is None
@@ -516,12 +556,23 @@ def test_mixed_precision_preserves_input_layout_and_float_caches(dtype):
     expected, expected_state, _ = reference.forward_chunk(
         x.float(), state=initial, k_padding_mask=padding, reset_mask=reset
     )
-    with torch.autocast(
-        device_type="cpu", dtype=torch.bfloat16, enabled=dtype == torch.float32
+    inputs = {}
+
+    def observe(module, args):
+        inputs[module] = args[0].detach()
+
+    with (
+        layer.selection_model.register_forward_pre_hook(observe),
+        layer.step_model.register_forward_pre_hook(observe),
+        torch.autocast(
+            device_type="cpu", dtype=torch.bfloat16, enabled=dtype == torch.float32
+        ),
     ):
         result, final, _ = layer.forward_chunk(
             x, state=initial, k_padding_mask=padding, reset_mask=reset
         )
+    assert inputs[layer.step_model].dtype == dtype
+    assert not inputs[layer.selection_model][padding.flatten()].any()
     assert result.dtype == dtype and result.device == x.device
     assert all(t.dtype == torch.float32 and t.device == x.device for t in final)
     tolerance = 0.02 if dtype == torch.float16 else 0.05
@@ -536,6 +587,99 @@ def test_mixed_precision_preserves_input_layout_and_float_caches(dtype):
         (x, *initial, *layer.parameters()),
     )
     assert all(t.isfinite().all() for t in gradients)
+
+
+def test_default_rank_on_exact_multiple_and_double_precision_dynamics():
+    layer = _config(embedding_dim=16, time_rank=None).build()
+    assert layer.time_rank == 1
+    rates = torch.arange(1, 5, dtype=torch.float64)
+    torch.testing.assert_close(
+        layer.transition_log.exp(), rates.repeat(7, 1), rtol=2e-15, atol=0
+    )
+
+
+def test_implicit_dynamics_precision_is_consistent_under_a_double_default():
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        layer = _config(target_dtype=None).build()
+    finally:
+        torch.set_default_dtype(previous)
+    assert (
+        layer.time_bias.dtype
+        == layer.transition_log.dtype
+        == layer.skip.dtype
+        == torch.float32
+    )
+
+
+def test_half_precision_saturated_rate_and_skip_have_float_intermediates():
+    layer = _config(
+        embedding_dim=1,
+        hidden_dim=1,
+        state_dim=1,
+        time_rank=1,
+        target_dtype=torch.float16,
+    ).build()
+    with torch.no_grad():
+        for parameter in layer.parameters():
+            parameter.zero_()
+        layer.input_model.bias_params.fill_(1)
+        layer.convolution.bias.fill_(1)
+        layer.time_bias.fill_(-87)
+        layer.transition_log.fill_(1000)
+        layer.skip.fill_(1)
+        layer.output_model.weight_params.fill_(1)
+    x = torch.zeros(1, 3, 1, dtype=torch.float16)
+    initial = (torch.zeros(1, 1, 2), torch.ones(1, 1, 1))
+    out, final, _ = layer.forward_chunk(x, state=initial)
+    # No injection or readout. The skip term and gate are both SiLU(1).
+    torch.testing.assert_close(
+        out, torch.full_like(x, (1 + math.exp(-1)) ** -2), rtol=0, atol=0
+    )
+    # A tiny positive step keeps the saturated transition observable.
+    rate = torch.finfo(torch.float32).max / math.e
+    retained = math.exp(-3 * rate * math.log1p(math.exp(-87)))
+    torch.testing.assert_close(
+        final.scan, torch.full_like(final.scan, retained), rtol=3e-5, atol=0
+    )
+
+
+@pytest.mark.parametrize("reset_existing", [False, True])
+def test_new_and_reset_streams_start_with_zero_float_caches(reset_existing):
+    layer = _config(target_dtype=torch.float16, chunk_size=5).build()
+    x = torch.randn(2, 11, 5, dtype=torch.float16, requires_grad=True)
+    initial = resets = None
+    if reset_existing:
+        initial = (torch.ones(2, 7, 2), torch.ones(2, 7, 4))
+        resets = torch.zeros(2, 11, dtype=torch.bool)
+        resets[:, 0] = True
+    observed = []
+    saved = []
+
+    def observe(module, args):
+        signal, history = args[:2]
+        observed.append((signal.dtype, history.dtype))
+        assert not history.any()
+
+    def save(tensor):
+        # State [batch, hidden, state] and drive/readout [batch, tile, state].
+        if tensor.shape in ((2, 7, 4), (2, 5, 4)):
+            saved.append(tensor.detach())
+        return tensor.detach()
+
+    with (
+        layer.convolution.register_forward_pre_hook(observe),
+        torch.autograd.graph.saved_tensors_hooks(save, lambda tensor: tensor),
+    ):
+        output, final, _ = layer.forward_chunk(x, state=initial, reset_mask=resets)
+    assert observed == [(torch.float32, torch.float32)]
+    assert {tensor.shape for tensor in saved} == {(2, 7, 4), (2, 5, 4)}
+    assert all(tensor.dtype == torch.float32 for tensor in saved)
+    first_memory = next(tensor for tensor in saved if tensor.shape == (2, 7, 4))
+    assert not first_memory.any()
+    (output.float().sum() + final.scan.sum()).backward()
+    assert x.grad.isfinite().all()
 
 
 @pytest.mark.parametrize("chunk_size", [1, 7, 32, 99])

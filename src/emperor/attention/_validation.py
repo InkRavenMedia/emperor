@@ -75,11 +75,6 @@ class MultiHeadAttentionValidator(
         cls.validate_head_divisibility(model)
         cls.validate_grouping_configuration(model)
         cls.validate_projection_roles(model.cfg)
-        if model.cfg.source_memory_flag:
-            cls.validate_independent_rows(
-                model.cfg.source_memory_config,
-                f"{type(model.cfg).__name__}.source_memory_config",
-            )
 
     @staticmethod
     def validate_optional_flag(name: str, value: object) -> None:
@@ -180,7 +175,9 @@ class MultiHeadAttentionValidator(
             model.query_key_projection_dim or model.embedding_dim,
             model.value_projection_dim or model.embedding_dim,
         )
-        cls.MEMORY_VALIDATOR.validate_source_memory_config(config)
+        cls.MEMORY_VALIDATOR.validate_source_memory_config(
+            config, embedding_dim=model.embedding_dim
+        )
 
     @staticmethod
     def validate_relative_configuration(
@@ -225,6 +222,8 @@ class MultiHeadAttentionValidator(
                 "query_padding_mask is for cross-attention. Shared Q/K/V use k_padding_mask."
             )
         cls.validate_grouping_forward_inputs(model, attention_inputs)
+        if model.cfg.source_memory_flag:
+            cls.MEMORY_VALIDATOR.validate_inputs(attention_inputs)
         if (
             attention_inputs.static_key is not None
             or attention_inputs.static_value is not None

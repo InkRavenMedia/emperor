@@ -13,6 +13,7 @@ from emperor.layers import LayerState
 
 if TYPE_CHECKING:
     from emperor.attention._config import MixerAttentionConfig
+    from emperor.attention._memory.model import AttentionSourceMemory
     from emperor.attention._variants.mixer.layer import MixerAttention
     from emperor.config import ConfigBase
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
 
 class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
+    MIXING_PATH = "MixerAttentionConfig.mixing_model_config"
     OPTIONAL_FIELDS = {
         "source_memory_config",
     }
@@ -37,19 +39,23 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             sequence_length=cast(int, cfg.sequence_length),
         )
         if cfg.source_memory_config is not None:
-            cls.validate_memory_config(cfg.source_memory_config)
+            cls.validate_memory_config(
+                cfg.source_memory_config, embedding_dim=cfg.embedding_dim
+            )
         cls._validate_mixing_model_config(cfg.mixing_model_config)
         width = cast(int, cfg.sequence_length) + cfg.memory_sequence_length()
         cls.validate_projection_stack(cfg.mixing_model_config, width, width)
         AdaptiveGroupingTraversal(
             cfg.mixing_model_config,
-            root="MixerAttentionConfig.mixing_model_config",
+            root=cls.MIXING_PATH,
         ).validate_sequence_input(
             sequence_length=cast(int, cfg.embedding_dim), input_order="BATCH_FIRST"
         )
 
     @staticmethod
-    def validate_memory_config(memory_config: object) -> None:
+    def validate_memory_config(
+        memory_config: object, *, embedding_dim: int | None = None
+    ) -> None:
         from emperor.attention._memory.config import AttentionSourceMemoryConfig
         from emperor.memory import DynamicMemoryConfig
 
@@ -59,6 +65,12 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             raise TypeError(
                 "source_memory_config must be a DynamicMemoryConfig or AttentionSourceMemoryConfig."
             )
+        if isinstance(memory_config, AttentionSourceMemoryConfig):
+            source = cast("type[AttentionSourceMemory]", memory_config.registry_owner())
+            source.VALIDATOR.validate_source_memory_config(
+                memory_config, embedding_dim=embedding_dim
+            )
+            return
         owner = cast("_MemoryOwner", memory_config.registry_owner())
         owner.VALIDATOR.validate_source_memory_config(memory_config)
 
@@ -85,16 +97,18 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
                 f"{type(mixing_model_config).__name__}."
             )
         cls._validate_required_nested_mixing_configs(mixing_model_config)
-        uses_soft_moe = any(
-            isinstance(visit.config, SoftMixtureOfExpertsConfig)
-            for visit in ConfigurationVisit.walk(mixing_model_config, "MixerAttention")
-        )
-        if uses_soft_moe and not isinstance(
-            mixing_model_config, MixtureOfExpertsModelConfig
-        ):
-            raise ValueError(
-                "Soft MoE token mixing requires a direct MixtureOfExpertsModelConfig."
-            )
+        # Soft MoE receives a sequence per sample. Ordinary expert stacks
+        # flatten the sample and channel axes, so routing must preserve rows.
+        for visit in ConfigurationVisit.walk(mixing_model_config, cls.MIXING_PATH):
+            if isinstance(visit.config, SoftMixtureOfExpertsConfig) and not isinstance(
+                mixing_model_config, MixtureOfExpertsModelConfig
+            ):
+                raise ValueError(
+                    "Soft MoE token mixing requires a direct MixtureOfExpertsModelConfig."
+                )
+            cls.validate_independent_routing(visit.config, visit.path)
+        if isinstance(mixing_model_config, LayerStackConfig):
+            cls.validate_projection_state(mixing_model_config, cls.MIXING_PATH)
 
     @classmethod
     def _validate_required_nested_mixing_configs(cls, config: object) -> None:

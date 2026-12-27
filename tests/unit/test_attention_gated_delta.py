@@ -10,6 +10,7 @@ from tests.unit.test_attention_retention import (
     assert_public_recurrence,
     expected_output,
     packed_inputs,
+    precision_layer,
     projected_inputs,
     recurrent_config,
 )
@@ -55,6 +56,38 @@ def test_gated_state_predicts_after_forgetting_then_writes_and_reads(
         final, torch.full_like(state, history[-1]), rtol=0, atol=0
     )
     assert loss is None
+
+
+def test_half_control_logits_use_float_state_precision_before_nonlinearities():
+    layer = precision_layer(attention.GatedDeltaNetConfig, "native", 0.25)
+    with torch.no_grad():
+        layer.key_model.bias_params.copy_(torch.tensor([1.0, 0.0]))
+        layer.decay_model.bias_params.fill_(1.25)
+        layer.write_model.bias_params.fill_(-0.75)
+    x = torch.tensor([[[4.0, 0.0]]], dtype=torch.float16)
+    prior = torch.tensor([[[[2.0, 0.0], [0.0, 0.0]]]], requires_grad=True)
+    _, final, _ = layer.forward_chunk(x, state=prior)
+    alpha, beta = torch.tensor([1.25, -0.75]).sigmoid()
+    predicted = 2 * alpha
+    expected = predicted + beta * (4 - predicted)
+    torch.testing.assert_close(final[0, 0, 0, 0], expected, rtol=2e-7, atol=0)
+    sensitivity = torch.autograd.grad(final[0, 0, 0, 0], prior)[0]
+    torch.testing.assert_close(
+        sensitivity[0, 0, 0, 0], alpha * (1 - beta), rtol=2e-7, atol=0
+    )
+
+
+def test_half_read_gate_rounds_only_after_scaling_the_normalized_read():
+    layer = precision_layer(attention.GatedDeltaNetConfig, "native", 0.25)
+    x = torch.zeros(1, 1, 2, dtype=torch.float16)
+    prior = torch.diag(torch.tensor([1.0, 2.0])).reshape(1, 1, 2, 2)
+    # Zero keys preserve the decayed state. Unit queries read its column sums.
+    output, final, _ = layer.forward_chunk(x, state=prior)
+    torch.testing.assert_close(final, prior * 0.5)
+    read = torch.tensor([0.5, 1.0]) / 2**0.5
+    normalized = read / (read.square().mean() + 0.25).sqrt()
+    expected = normalized * torch.tensor(1.0).sigmoid()
+    torch.testing.assert_close(output[0, 0], expected.half(), rtol=0, atol=0)
 
 
 def _householder_history(layer, tokens, prior, padding, resets):

@@ -1,5 +1,6 @@
 """Direct tests of differential attention, with signed reads observed before head normalization."""
 
+import sys
 from dataclasses import replace
 from math import exp, log, sqrt
 
@@ -47,6 +48,48 @@ def _identity(projection):
     with torch.no_grad():
         torch.nn.init.eye_(projection.weight_params)
         projection.bias_params.zero_()
+
+
+def test_default_coefficient_initialization_and_head_normalization():
+    layer = _config(query_key_projection_dim=4096).build()
+    processor = layer.processor
+    assert processor.reshaper is layer.reshaper
+    for factors in (processor.lambda_query, processor.lambda_key):
+        assert factors.shape == (2, 1024)
+        assert factors.detach().std().item() == pytest.approx(0.1, abs=0.01)
+    assert processor.head_norm.eps == 1e-5
+    assert processor.head_norm.elementwise_affine is False
+
+
+@pytest.mark.parametrize(
+    "epsilon", [torch.finfo(torch.float32).tiny, torch.finfo(torch.float32).max]
+)
+def test_valid_endpoints_for_depth_and_normalization(epsilon):
+    layer = _config(layer_index=sys.maxsize, rms_epsilon=epsilon).build()
+    assert layer.processor.lambda_init == pytest.approx(0.8)
+    assert layer.processor.head_norm.eps == epsilon
+
+
+def test_half_precision_head_scale_is_applied_before_rounding_the_two_stream_read():
+    layer = _config(
+        num_heads=1,
+        embedding_dim=8,
+        query_key_projection_dim=6,
+        value_projection_dim=0,
+        target_dtype=torch.float16,
+    ).build()
+    _identity(layer.projector.value_model)
+    _identity(layer.projector.output_model)
+    values = torch.arange(1, 9, dtype=torch.float16).unsqueeze(0)
+    with torch.no_grad():
+        layer.processor.lambda_query.zero_()
+        layer.processor.head_scale.copy_(values[0])
+    # One source gives both streams mass one and a coefficient of 0.2.
+    actual = layer(values, values, values)[0]
+    read = values.float() * 0.8
+    normalized = read / (read.square().mean() + 1e-5).sqrt()
+    expected = normalized * (values.float() * 0.8)
+    torch.testing.assert_close(actual, expected.half(), atol=0, rtol=0)
 
 
 @pytest.mark.parametrize("coefficient", [0.0, 1.0, 1.7])
@@ -256,22 +299,35 @@ def test_first_query_sees_only_permitted_patches_and_its_own_example(training, c
     assert grad[0, 0].any()
 
 
+_LAYER_INDEX = "layer_index must be a nonnegative platform index."
+_RMS_EPSILON = "rms_epsilon must be positive, normal and finite in float32."
+_EXTRA_SOURCES = "Differential attention does not support source memory, key/value bias or zero attention."
+
+
 @pytest.mark.parametrize(
     "setting, invalid, message",
     [
-        ("query_key_projection_dim", 6, "even query/key"),
-        ("layer_index", -1, "layer_index"),
-        ("layer_index", True, "layer_index"),
-        ("layer_index", 1.0, "layer_index"),
-        ("rms_epsilon", False, "rms_epsilon"),
-        ("rms_epsilon", 0, "rms_epsilon"),
-        ("rms_epsilon", -0.5, "rms_epsilon"),
-        ("rms_epsilon", 1e-50, "rms_epsilon"),
-        ("rms_epsilon", float("inf"), "rms_epsilon"),
-        ("rms_epsilon", float("nan"), "rms_epsilon"),
-        ("dropout_probability", 0.1, "dropout_probability"),
-        ("zero_attention_flag", True, "zero attention"),
-        ("add_key_value_bias_flag", True, "key/value bias"),
+        (
+            "query_key_projection_dim",
+            6,
+            "Differential attention requires even query/key width per head.",
+        ),
+        ("layer_index", -1, _LAYER_INDEX),
+        ("layer_index", True, _LAYER_INDEX),
+        ("layer_index", 1.0, _LAYER_INDEX),
+        ("rms_epsilon", False, _RMS_EPSILON),
+        ("rms_epsilon", 0, _RMS_EPSILON),
+        ("rms_epsilon", -0.5, _RMS_EPSILON),
+        ("rms_epsilon", 1e-50, _RMS_EPSILON),
+        ("rms_epsilon", float("inf"), _RMS_EPSILON),
+        ("rms_epsilon", float("nan"), _RMS_EPSILON),
+        (
+            "dropout_probability",
+            0.1,
+            "Differential attention requires zero dropout_probability.",
+        ),
+        ("zero_attention_flag", True, _EXTRA_SOURCES),
+        ("add_key_value_bias_flag", True, _EXTRA_SOURCES),
     ],
 )
 def test_invalid_settings_rejected_before_projection_initialization(
@@ -279,8 +335,9 @@ def test_invalid_settings_rejected_before_projection_initialization(
 ):
     config = _config(**{setting: invalid})
     state = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError) as raised:
         config.build()
+    assert str(raised.value) == message
     assert torch.equal(state, torch.random.get_rng_state())
 
 
@@ -302,10 +359,13 @@ def test_unsupported_source_or_position_terms_are_rejected_before_initialization
             num_heads=2, embedding_dim=4, max_positions=8
         )
     state = torch.random.get_rng_state()
-    with pytest.raises(
-        ValueError, match="source memory" if memory else "relative positional"
-    ):
+    with pytest.raises(ValueError) as raised:
         cfg.build()
+    assert str(raised.value) == (
+        _EXTRA_SOURCES
+        if memory
+        else "Differential attention does not support relative positional logits."
+    )
     assert torch.equal(state, torch.random.get_rng_state())
 
 
@@ -317,8 +377,12 @@ def test_invalid_forward_calls_stop_before_any_projection():
         lambda module, args: calls.append(1)
     ):
         for name in ("static_k", "static_v"):
-            with pytest.raises(ValueError, match="static"):
+            with pytest.raises(ValueError) as raised:
                 layer(x, x, x, **{name: x})
+            assert (
+                str(raised.value)
+                == "Differential attention does not support static keys or values."
+            )
         with pytest.raises(RuntimeError, match="key shape"):
             layer(x, x, x[:, :-1])
         for bad in (torch.ones(3, 4), torch.full((4, 4), torch.inf)):
@@ -486,6 +550,23 @@ def test_extreme_coefficient_preserves_dominant_branch_after_exponent_guard():
     value = torch.tensor([[10.0, 10.0, 10.0, 10.0], [1.0, 1.0, 1.0, 1.0]])
     out = layer(query, key, value)[0]
     torch.testing.assert_close(out, torch.full_like(query, -0.8))
+
+
+def test_representable_exponent_does_not_shrink_a_small_signed_read():
+    layer = _config(
+        query_key_projection_dim=0, value_projection_dim=0, target_dtype=torch.float32
+    ).build()
+    _identity(layer.projector.value_model)
+    _identity(layer.projector.output_model)
+    with torch.no_grad():
+        layer.processor.lambda_query.fill_(1)
+        layer.processor.lambda_key[0].fill_(20)
+        layer.processor.lambda_key[1].zero_()
+    value = torch.full((1, 4), 1e-10)
+    actual = layer(value, value, value)[0]
+    read = (1 - (exp(20) - 1 + 0.2)) * 1e-10
+    expected = 0.8 * read / sqrt(read**2 + 1e-5)
+    torch.testing.assert_close(actual, torch.full_like(value, expected))
 
 
 def test_unrepresentable_layer_index_fails_before_initialization():

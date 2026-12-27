@@ -226,7 +226,10 @@ class LayerConfig(ConfigBase):
         if isinstance(config, RecurrentCompositionConfig):
             children = config.transition_configs()
         elif callable(projection_roots):
-            children = (getattr(config, "experts_config", None), *projection_roots().values())
+            children = (
+                getattr(config, "experts_config", None),
+                *projection_roots().values(),
+            )
         else:
             expert = getattr(config, "expert_model_config", None)
             if isinstance(expert, ConfigBase):

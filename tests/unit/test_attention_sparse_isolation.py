@@ -471,3 +471,88 @@ def test_query_penalty_and_compact_sources_keep_distinct_visibility(expert_kv):
         compact = pair[~excluded][:, ~excluded]
         expected = model(tokens, tokens, tokens, attention_mask=compact)[0]
         torch.testing.assert_close(result[~excluded], expected, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("expert_kv", [False, True])
+@pytest.mark.parametrize("hide_column", [False, True])
+def test_pair_mask_keeps_unpadded_sampler_inputs_and_penalties(expert_kv, hide_column):
+    torch.manual_seed(614)
+    layer = penalized_layer(expert_kv=expert_kv).half().eval()
+    x = torch.randn(2, 5, 4, dtype=torch.float16, requires_grad=True)
+    padding = torch.tensor(
+        [[True, False, False, False, True], [False, True, False, True, False]]
+    )
+    pair = torch.zeros(8, 5, 5, dtype=torch.bool)
+    pair[:, 2, :] = True
+    if hide_column:
+        pair[:, :, 2] = True
+    router = layer.projector.sampler.router
+    received = []
+    with router.register_forward_pre_hook(
+        lambda _module, args: received.append(args[0])
+    ):
+        out, _, loss = layer(x, x, x, padding, pair)
+    assert out.isfinite().all() and len(received) == 1
+    torch.testing.assert_close(
+        received[0], x.transpose(0, 1)[~padding.T], atol=0, rtol=0
+    )
+    control = layer(x, x, x, padding)[2]
+    leaves = (x, *router.parameters())
+    torch.testing.assert_close(loss, control, atol=0, rtol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(loss, leaves),
+        torch.autograd.grad(control, leaves),
+        atol=0,
+        rtol=0,
+    )
+
+
+@pytest.mark.parametrize("padded", [False, True])
+def test_hidden_source_does_not_change_expert_kv_ponder_losses_or_gradients(padded):
+    from tests.unit.test_halting import stick_config
+
+    torch.manual_seed(614)
+    cfg = sparse_config(expert_kv=True)
+    stack = make_projection_model_config(4, 4, True)
+    stack.layer_config.halting_config = stick_config(ponder_cost_weight=0.2)
+    cfg.experts_config.expert_model_config = stack
+    layer = cfg.build().double().eval()
+    x = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    pad = (
+        torch.tensor(
+            [[True, False, False, False, True], [False, True, False, True, False]]
+        )
+        if padded
+        else None
+    )
+    blocked = torch.zeros(5, 5, dtype=torch.bool)
+    blocked[:, 2] = True
+    output_terms = []
+
+    def observe(_module, _args, result):
+        output_terms.append(result[2])
+
+    def inputs_only(mask):
+        # The output expert sees a different aggregate. Remove its actual
+        # term to compare the three input objectives and the gate derivatives.
+        output, _, loss = layer(x, x, x, pad, mask)
+        assert output.isfinite().all() and loss is not None
+        objective = loss - output_terms.pop()
+        parameters = [
+            p
+            for owner in (
+                layer.projector.query_model,
+                layer.projector.key_model,
+                layer.projector.value_model,
+            )
+            for p in owner.parameters()
+        ]
+        gradients = torch.autograd.grad(objective, [x, *parameters], allow_unused=True)
+        assert any(g is not None and g.any() for g in gradients[1:])
+        return objective, gradients
+
+    with layer.projector.output_model.register_forward_hook(observe):
+        reference = inputs_only(None)
+        torch.testing.assert_close(
+            inputs_only(blocked), reference, atol=1e-14, rtol=1e-14
+        )

@@ -18,11 +18,13 @@ class Entmax(torch.autograd.Function):
         scores = logits if logits.dtype == torch.float64 else logits.float()
         maximum = scores.amax(dim=-1, keepdim=True)
         empty = maximum.isneginf()
-        centered = scores - maximum.masked_fill(empty, 0)
-        if alpha == 2.0 or alpha == 1.5:
-            probabilities = Entmax.__sorted_projection(centered, alpha)
+        maximum = maximum.masked_fill(empty, 0)
+        if alpha == 2.0:
+            probabilities = Entmax.__sparsemax(scores, maximum, empty)
+        elif alpha == 1.5:
+            probabilities = Entmax.__entmax15(scores - maximum)
         else:
-            probabilities = Entmax.__bisect(centered, alpha)
+            probabilities = Entmax.__bisect(scores - maximum, alpha)
         probabilities.masked_fill_(scores.isneginf(), 0)
         # Reproject round-off in long tied rows while keeping empty support exactly zero.
         mass = probabilities.sum(dim=-1, keepdim=True)
@@ -32,20 +34,14 @@ class Entmax(torch.autograd.Function):
         return probabilities.to(logits.dtype)
 
     @staticmethod
-    def __sorted_projection(centered: Tensor, alpha: float) -> Tensor:
+    def __entmax15(centered: Tensor) -> Tensor:
         # The threshold lies in [-1, 0]. Clipping here avoids squaring infinities.
-        scores = (centered * (alpha - 1)).clamp_min(-1)
+        scores = (centered * 0.5).clamp_min(-1)
         ordered = scores.sort(dim=-1, descending=True).values
         rank = torch.arange(
             1, scores.size(-1) + 1, device=scores.device, dtype=scores.dtype
         )
         totals = ordered.cumsum(-1)
-        if alpha == 2.0:
-            # Sparsemax's threshold maximizes (prefix sum - 1) / prefix size.
-            # Counting eligible ranks can admit a rounded tie, changing the
-            # derivative by order one even if its probability is tiny.
-            threshold = ((totals - 1) / rank).amax(dim=-1, keepdim=True)
-            return (scores - threshold).clamp_min(0)
         mean = totals / rank
         scatter = ordered.square().cumsum(-1) - mean * totals
         thresholds = mean - ((1 - scatter).clamp_min(0) / rank).sqrt()
@@ -53,6 +49,58 @@ class Entmax(torch.autograd.Function):
         index = eligible.sum(dim=-1, keepdim=True).clamp_min(1) - 1
         threshold = thresholds.gather(-1, index).clamp(-1, 0)
         return (scores - threshold).clamp_min(0).square()
+
+    @staticmethod
+    def __sparsemax(scores: Tensor, maximum: Tensor, empty: Tensor) -> Tensor:
+        # The threshold maximizes (prefix sum - 1) / prefix size. Computing
+        # only in max-shifted coordinates can round a positive gap to zero
+        # and drop the corresponding term from the support Jacobian.
+        ordered, permutation = scores.sort(dim=-1, descending=True)
+        rank = torch.arange(
+            1, scores.size(-1) + 1, device=scores.device, dtype=scores.dtype
+        )
+        pivot = Entmax.__sparse_pivot(ordered, maximum, empty, rank)
+        # TwoDiff retains the rounding error of the original subtraction.
+        # The cutoff is at most one below the maximum. Clipping differences
+        # well outside support also handles -inf and overflow in opposite signs.
+        difference = (ordered - pivot).clamp_min_(-2)
+        recovered = ordered - difference
+        low = (ordered - (difference + recovered)) + (recovered - pivot)
+        low.masked_fill_(difference <= -2, 0)
+        del ordered, recovered
+
+        # Sum leading and trailing halves separately before subtracting
+        # the threshold. In particular, keep the low part of a near-tie
+        # separate until after subtracting the unit mass.
+        bits = 53 if scores.dtype == torch.float64 else 24
+        prefix = Entmax.__split_prefix(difference, bits // 2, None)
+        prefix = Entmax.__split_prefix(low, bits + bits // 2, prefix)
+        threshold = prefix.div_(rank).amax(dim=-1, keepdim=True)
+        positive = difference.sub_(threshold).add_(low).clamp_min_(0)
+        return torch.empty_like(positive).scatter_(-1, permutation, positive)
+
+    @staticmethod
+    def __sparse_pivot(
+        ordered: Tensor, maximum: Tensor, empty: Tensor, rank: Tensor
+    ) -> Tensor:
+        # Shift around an actual score near the provisional boundary.
+        # In a nonempty row the maximum is within one of the threshold.
+        shifted = (ordered - maximum).clamp_min_(-2)
+        estimate = shifted.cumsum(-1).sub_(1).div_(rank).amax(dim=-1, keepdim=True)
+        nearest = shifted.sub_(estimate).abs_().argmin(dim=-1, keepdim=True)
+        return ordered.gather(-1, nearest).masked_fill_(empty, 0)
+
+    @staticmethod
+    def __split_prefix(values: Tensor, bits: int, prefix: Tensor | None) -> Tensor:
+        scale = 2.0**bits
+        high = (values * scale).round_().div_(scale)
+        remainder = values - high
+        leading = high.cumsum_(-1)
+        if prefix is None:
+            prefix = leading.sub_(1)
+        else:
+            prefix.add_(leading)
+        return prefix.add_(remainder.cumsum_(-1))
 
     @staticmethod
     def __bisect(centered: Tensor, alpha: float) -> Tensor:

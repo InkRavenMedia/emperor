@@ -44,6 +44,15 @@ class ExactErrorMixin:
 
 
 class TestAttentionValidatorMutationContracts(ExactErrorMixin, unittest.TestCase):
+    def test_missing_batch_layout_suggests_both_resolution_paths(self):
+        self.assert_exact_error(
+            ValueError,
+            "Batched attention requires batch_first_flag or an explicit "
+            "enclosing recurrent layout.",
+            AttentionValidatorBase.validate_batch_layout,
+            None,
+        )
+
     def test_relative_position_head_shape_error_reports_actual_head_axis(self):
         query = torch.empty(2, 3, 4, 5)
 

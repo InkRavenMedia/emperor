@@ -134,8 +134,12 @@ def test_multistage_prefix_padding_and_batch_isolation(training):
     assert not gradient[1].any() and not gradient[mask].any()
 
 
-def unit_gate_layer():
-    layer = config(embedding_dim=1, kernel_size=1).build().double()
+def unit_gate_layer(sequence_length=9):
+    layer = (
+        config(embedding_dim=1, kernel_size=1, sequence_length=sequence_length)
+        .build()
+        .double()
+    )
     with torch.no_grad():
         layer.input_model.weight_params.copy_(torch.tensor([[0.0, 0.0, 1.0]]))
         layer.input_model.bias_params.copy_(torch.tensor([1.0, 1.0, 0.0]))
@@ -147,6 +151,30 @@ def unit_gate_layer():
         layer.output_model.weight_params.fill_(1)
         layer.output_model.bias_params.zero_()
     return layer
+
+
+def test_two_token_impulse_reaches_full_lag_without_oversized_saved_spectra():
+    layer = unit_gate_layer(sequence_length=2)
+    impulse = torch.tensor([[1.0], [0.0]], dtype=torch.float64, requires_grad=True)
+    bins = []
+
+    def save(tensor):
+        if tensor.is_complex():
+            bins.append(tensor.size(-1))
+        return tensor.detach()
+
+    with torch.autograd.graph.saved_tensors_hooks(save, lambda tensor: tensor):
+        out = layer(impulse, impulse, impulse)[0]
+    expected = impulse.new_tensor([[1.0], [100 ** (-1 / 1.5)]])
+    torch.testing.assert_close(out, expected, rtol=2e-7, atol=1e-14)
+    # Padding T positions to 2T needs at most T+1 one-sided frequency bins.
+    assert bins and max(bins) <= len(impulse) + 1
+    torch.testing.assert_close(
+        torch.autograd.grad(out[-1].sum(), impulse)[0],
+        expected.flip(0),
+        rtol=2e-7,
+        atol=1e-14,
+    )
 
 
 def test_late_impulse_cannot_wrap_and_zero_kernel_preserves_only_diagonal():
@@ -198,8 +226,14 @@ def test_steep_decay_keeps_lag_zero_and_finite_gradients(rate):
 )
 def test_invalid_hyena_geometry_or_templates_fail_before_rng(field, invalid):
     before = torch.random.get_rng_state()
-    with pytest.raises((ValueError, TypeError), match=field):
+    with pytest.raises((ValueError, TypeError), match=field) as error:
         config(**{field: invalid}).build()
+    if field in ("hidden_dim", "filter_dim", "kernel_size"):
+        assert str(error.value) == f"{field} must be a positive integer."
+    elif field == "order":
+        assert str(error.value) == "order must be an integer of at least two."
+    elif field == "causal_attention_mask_flag":
+        assert str(error.value) == "Hyena requires causal_attention_mask_flag=True."
     assert torch.equal(before, torch.random.get_rng_state())
 
 
@@ -217,11 +251,12 @@ def test_default_filter_shapes_singleton_dtypes_strict_reload_and_overflow(
     assert layer.diagonal.shape == layer.decay_rates.shape == (1, 3)
     assert layer.filter_model.weight_params.shape == (16, 3)
     assert layer.frequency.eq(1).all()
+    tolerance = 0.005 if dtype in (torch.float16, torch.bfloat16) else 2e-7
     assert layer.decay_rates[0, 0].item() == pytest.approx(
-        math.log(100) / 1.5, rel=0.005
+        math.log(100) / 1.5, rel=tolerance
     )
     assert layer.decay_rates[0, -1].item() == pytest.approx(
-        math.log(100) / 0.3, rel=0.005
+        math.log(100) / 0.3, rel=tolerance
     )
     x = torch.rand(length, 3, dtype=dtype, requires_grad=True)
     actual = layer(x, x, x)[0]
@@ -321,7 +356,9 @@ def test_stateful_lag_balancing_rejected_before_projection_initialization():
     sampler.switch_loss_weight = 0.0
     sampler.balancing_config = SignBalanceConfig(gain=0.1)
     before = torch.random.get_rng_state()
-    with pytest.raises(ValueError, match="filter_model_config.*stateless"):
+    with pytest.raises(
+        ValueError, match=r"^HyenaMixerConfig\.filter_model_config.*stateless"
+    ):
         config(filter_model_config=template).build()
     assert torch.equal(before, torch.random.get_rng_state())
 
