@@ -1,16 +1,22 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import fields
 from typing import TYPE_CHECKING, cast
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
-from emperor.embedding.hierarchical import END_OF_DOCUMENT, END_OF_TOKEN
+from emperor.embedding.hierarchical import (
+    END_OF_DOCUMENT,
+    END_OF_TOKEN,
+    HAT_PROTOCOL_VERSION,
+)
 
-from ._construction import HierarchicalConstructionValidator
+from ._construction_validation import HierarchicalConstructionValidator
 
 if TYPE_CHECKING:
     from ._batch import TokenExample
     from ._records import HierarchicalTextGenerationOutput
+    from ._reference import HatV2Reference
 
 
 class HierarchicalLanguageModelValidator(HierarchicalConstructionValidator):
@@ -109,16 +115,51 @@ class HierarchicalLanguageModelValidator(HierarchicalConstructionValidator):
         if type(prompt_is_complete) is not bool:
             raise TypeError("prompt_is_complete must be bool")
 
+    @staticmethod
+    def validate_checkpoint(
+        module: nn.Module,
+        state_dict: Mapping[str, Tensor],
+        prefix: str,
+        *_: object,
+    ) -> None:
+        version = state_dict.get(prefix + "_hat_protocol_version")
+        if (
+            version is None
+            or version.numel() != 1
+            or version.item() != HAT_PROTOCOL_VERSION
+        ):
+            raise RuntimeError(
+                "Incompatible HAT checkpoint protocol. Legacy independent embeddings "
+                "and 258-symbol heads cannot be converted losslessly; use the original "
+                "model or an explicit checkpoint conversion."
+            )
+        encoder = state_dict.get(prefix + "encoder.byte_embedding.weight")
+        decoder = state_dict.get(prefix + "decoder.byte_embedding.weight")
+        if (
+            encoder is not None
+            and decoder is not None
+            and not torch.equal(encoder, decoder)
+        ):
+            raise RuntimeError(
+                "Checkpoint contains conflicting shared character embeddings"
+            )
+
+    @staticmethod
+    def validate_roll_context(roll_context: bool) -> None:
+        if type(roll_context) is not bool:
+            raise TypeError("roll_context must be bool")
+
 
 class HierarchicalLanguageModelBatchValidator:
     @staticmethod
-    def validate_examples(examples: Sequence["TokenExample"]) -> int:
+    def validate_examples(examples: Sequence["TokenExample"]) -> None:
         if not examples:
             raise ValueError("collation requires at least one example")
-        maximum_tokens = max(len(example["context_texts"]) for example in examples)
+
+    @staticmethod
+    def validate_maximum_tokens(maximum_tokens: int) -> None:
         if not maximum_tokens:
             raise ValueError("examples require at least one context/target pair")
-        return maximum_tokens
 
     @staticmethod
     def validate_example(
@@ -142,26 +183,9 @@ class HierarchicalLanguageModelBatchValidator:
             )
 
     @staticmethod
-    def validate_and_encode_targets(
-        context_texts: Sequence[str | bytes], target_texts: Sequence[str | bytes | None]
-    ) -> list[bytes | None]:
-        try:
-            encoded_targets = [
-                None
-                if text is None
-                else text
-                if isinstance(text, bytes)
-                else text.encode("utf-8")
-                for text in target_texts
-            ]
-            encoded_contexts = [
-                text if isinstance(text, bytes) else text.encode("utf-8")
-                for text in context_texts
-            ]
-        except (AttributeError, UnicodeEncodeError) as error:
-            raise ValueError(
-                "contexts and targets must be valid UTF-8 strings (None targets mean EOS)"
-            ) from error
+    def validate_encoded_tokens(
+        encoded_contexts: Sequence[bytes], encoded_targets: Sequence[bytes | None]
+    ) -> None:
         if any(
             END_OF_TOKEN in value or END_OF_DOCUMENT in value
             for value in [*encoded_contexts, *encoded_targets]
@@ -170,7 +194,6 @@ class HierarchicalLanguageModelBatchValidator:
             raise ValueError(
                 "contexts and target bytes must not contain reserved control symbols"
             )
-        return encoded_targets
 
 
 class HierarchicalTextCodecValidator:
@@ -185,17 +208,37 @@ class HierarchicalTextCodecValidator:
             raise TypeError("text must be a string")
 
     @staticmethod
-    def validate_character_byte_count(character: str, max_token_bytes: int) -> int:
-        try:
-            encoded_character = character.encode("utf-8")
-            character_byte_count = len(encoded_character)
-        except UnicodeEncodeError as error:
-            raise ValueError("text must be valid UTF-8") from error
+    def validate_character_byte_count(
+        character_byte_count: int, max_token_bytes: int
+    ) -> None:
         if character_byte_count > max_token_bytes:
             raise ValueError("a Unicode character exceeds max_token_bytes")
-        return character_byte_count
 
     @staticmethod
     def validate_sequence_length(sequence_length: int) -> None:
         if type(sequence_length) is not int or sequence_length <= 0:
             raise ValueError("sequence_length must be a positive integer")
+
+    @staticmethod
+    def validate_split_long_tokens(split_long_tokens: bool) -> None:
+        if type(split_long_tokens) is not bool:
+            raise TypeError("split_long_tokens must be bool")
+
+    @staticmethod
+    def validate_word_byte_count(byte_count: int, max_token_bytes: int) -> None:
+        if byte_count > max_token_bytes:
+            raise ValueError(
+                "word exceeds max_token_bytes; increase the bound or explicitly enable split_long_tokens"
+            )
+
+
+class HatV2ReferenceValidator:
+    @staticmethod
+    def validate_dimensions(reference: "HatV2Reference") -> None:
+        from ._reference import HatV2Reference
+
+        for dimension in fields(HatV2Reference):
+            name = dimension.name
+            value = getattr(reference, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")

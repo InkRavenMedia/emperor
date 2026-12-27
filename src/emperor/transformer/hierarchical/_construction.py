@@ -1,12 +1,10 @@
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, fields
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol, cast, runtime_checkable
 
 from emperor.attention import (
     MultiHeadAttentionConfig,
     SelfAttentionConfig,
-    SoftMixtureAttentionConfig,
-    SparseTopKAttentionConfig,
 )
 from emperor.config import ConfigBase
 from emperor.embedding.absolute import (
@@ -19,12 +17,10 @@ from emperor.embedding.hierarchical import (
 )
 from emperor.layers import LayerConfig, LayerStackConfig, RecurrentCompositionConfig
 from emperor.transformer import TransformerDecoderLayerConfig
-from emperor.transformer._topology import (
-    TransformerStackView,
-    TransformerTopologyValidator,
-)
+from emperor.transformer._topology import TransformerStackView
 
 from ._config import HierarchicalLanguageModelConfig
+from ._construction_validation import HierarchicalConstructionValidator
 
 
 @runtime_checkable
@@ -51,41 +47,32 @@ class ResolvedHierarchy:
     dropout: float
 
 
-class HierarchicalConstructionValidator:
-    TOPOLOGY_VALIDATOR = TransformerTopologyValidator
-
-    @staticmethod
-    def validate_config_types(cfg: object, overrides: object) -> None:
-        if not isinstance(cfg, HierarchicalLanguageModelConfig):
-            raise TypeError("cfg must be HierarchicalLanguageModelConfig")
-        if overrides is not None and not isinstance(
-            overrides, HierarchicalLanguageModelConfig
-        ):
-            raise TypeError("overrides must be HierarchicalLanguageModelConfig or None")
+class HierarchicalConstructionMixin:
+    VALIDATOR = HierarchicalConstructionValidator
 
     @classmethod
-    def resolve_config(cls, cfg: HierarchicalLanguageModelConfig) -> ResolvedHierarchy:
-        length = cls._positive_integer(cfg.sequence_length, "sequence_length")
+    def _resolve_config(cls, cfg: HierarchicalLanguageModelConfig) -> ResolvedHierarchy:
+        cls.VALIDATOR.validate_positive_integer(cfg.sequence_length, "sequence_length")
+        length = cast(int, cfg.sequence_length)
         embedding, decoding, context_dim, max_token_bytes = (
             cls._resolve_byte_components(cfg)
         )
         backbone = cfg.backbone_config
-        if not isinstance(backbone, ConfigBase):
-            raise TypeError("backbone_config must supply a Transformer decoder stack")
+        cls.VALIDATOR.validate_backbone_config(backbone)
+        backbone = cast(ConfigBase, backbone)
         stack = (
             backbone.sequential_backbone_config()
             if isinstance(backbone, _SequentialBackbone)
             else backbone
         )
-        if not isinstance(stack, (LayerStackConfig, RecurrentCompositionConfig)):
-            raise TypeError("backbone_config must supply a Transformer decoder stack")
-        cls._validate_independence(cfg)
+        cls.VALIDATOR.validate_decoder_stack(stack)
+        stack = cast(LayerStackConfig | RecurrentCompositionConfig, stack)
+        cls.VALIDATOR.validate_independence(cfg)
         max_batch, rotary = cls._resolve_backbone(stack, context_dim, length)
         positions = cls._resolve_backbone_positions(
             cfg.position_config, context_dim, length, rotary
         )
-        if cfg.dropout_probability is None or not 0 <= cfg.dropout_probability < 1:
-            raise ValueError("dropout_probability must be in [0, 1)")
+        cls.VALIDATOR.validate_dropout_probability(cfg.dropout_probability)
         return ResolvedHierarchy(
             sequence_length=length,
             max_batch=max_batch,
@@ -105,7 +92,7 @@ class HierarchicalConstructionValidator:
                 context_dim,
                 "output_normalization_config",
             ),
-            dropout=cfg.dropout_probability,
+            dropout=cast(float, cfg.dropout_probability),
         )
 
     @classmethod
@@ -115,23 +102,28 @@ class HierarchicalConstructionValidator:
         HierarchicalByteEmbeddingConfig, HierarchicalByteDecoderConfig, int, int
     ]:
         embedding, decoding = cfg.embedding_config, cfg.decoding_config
-        if not isinstance(embedding, HierarchicalByteEmbeddingConfig):
-            raise TypeError("embedding_config must be HierarchicalByteEmbeddingConfig")
-        if not isinstance(decoding, HierarchicalByteDecoderConfig):
-            raise TypeError("decoding_config must be HierarchicalByteDecoderConfig")
-        byte_dim = cls._positive_integer(
+        cls.VALIDATOR.validate_byte_component_types(embedding, decoding)
+        embedding = cast(HierarchicalByteEmbeddingConfig, embedding)
+        decoding = cast(HierarchicalByteDecoderConfig, decoding)
+        cls.VALIDATOR.validate_positive_integer(
             embedding.byte_embedding_dim, "embedding_config.byte_embedding_dim"
         )
-        cls._dimension(decoding, "byte_embedding_dim", byte_dim, "decoding_config")
-        context_dim = cls._positive_integer(
+        byte_dim = cast(int, embedding.byte_embedding_dim)
+        cls._resolve_dimension(
+            decoding, "byte_embedding_dim", byte_dim, "decoding_config"
+        )
+        cls.VALIDATOR.validate_positive_integer(
             embedding.output_dim, "embedding_config.output_dim"
         )
-        cls._dimension(decoding, "conditioning_dim", context_dim, "decoding_config")
-        max_token_bytes = cls._positive_integer(
+        context_dim = cast(int, embedding.output_dim)
+        cls._resolve_dimension(
+            decoding, "conditioning_dim", context_dim, "decoding_config"
+        )
+        cls.VALIDATOR.validate_positive_integer(
             embedding.max_token_bytes, "embedding_config.max_token_bytes"
         )
-        if max_token_bytes != decoding.max_token_bytes:
-            raise ValueError("encoder and decoder max_token_bytes must agree")
+        max_token_bytes = cast(int, embedding.max_token_bytes)
+        cls.VALIDATOR.validate_token_byte_limits(max_token_bytes, decoding)
         return embedding, decoding, context_dim, max_token_bytes
 
     @classmethod
@@ -142,27 +134,18 @@ class HierarchicalConstructionValidator:
         length: int,
     ) -> tuple[int, bool]:
         for dimension in ("input_dim", "output_dim"):
-            cls._dimension(stack, dimension, context_dim, "backbone_config")
+            cls._resolve_dimension(stack, dimension, context_dim, "backbone_config")
         batch_bounds: list[int] = []
         all_rotary = True
         for layer in TransformerStackView(stack).layers():
-            if not isinstance(layer, TransformerDecoderLayerConfig):
-                raise ValueError("backbone_config requires causal self-attention")
-            if layer.cross_attention_config is not None:
-                raise ValueError("backbone cross-attention is not supported")
-            cls._dimension(layer, "embedding_dim", context_dim, "backbone_config")
+            cls.VALIDATOR.validate_causal_decoder_layer(layer)
+            layer = cast(TransformerDecoderLayerConfig, layer)
+            cls._resolve_dimension(
+                layer, "embedding_dim", context_dim, "backbone_config"
+            )
             attention = layer.self_attention_config
-            if not isinstance(
-                attention,
-                (
-                    SelfAttentionConfig,
-                    SparseTopKAttentionConfig,
-                    SoftMixtureAttentionConfig,
-                ),
-            ):
-                raise ValueError(
-                    "backbone_config requires batch-first causal self-attention"
-                )
+            cls.VALIDATOR.validate_backbone_attention_type(attention)
+            attention = cast(MultiHeadAttentionConfig, attention)
             batch_bounds.append(
                 cls._resolve_backbone_attention(attention, context_dim, length)
             )
@@ -171,8 +154,7 @@ class HierarchicalConstructionValidator:
                 and isinstance(attention, SelfAttentionConfig)
                 and attention.rotary_base is not None
             )
-        if not batch_bounds:
-            raise ValueError("backbone_config requires causal self-attention")
+        cls.VALIDATOR.validate_backbone_attention_present(batch_bounds)
         return min(batch_bounds), all_rotary
 
     @classmethod
@@ -180,22 +162,10 @@ class HierarchicalConstructionValidator:
         cls, attention: MultiHeadAttentionConfig, context_dim: int, length: int
     ) -> int:
         path = "backbone_config.self_attention_config"
-        if (
-            attention.batch_first_flag is not True
-            or attention.causal_attention_mask_flag is not True
-        ):
-            raise ValueError(f"{path} requires batch-first causal self-attention")
-        cls._dimension(attention, "embedding_dim", context_dim, path)
-        batch_size = cls._positive_integer(attention.batch_size, f"{path}.batch_size")
-        cls._positive_integer(attention.num_heads, f"{path}.num_heads")
-        for dimension in ("source_sequence_length", "target_sequence_length"):
-            limit = cls._positive_integer(
-                getattr(attention, dimension), f"{path}.{dimension}"
-            )
-            if limit < length:
-                raise ValueError(f"{path}.{dimension} must cover sequence_length")
-        cls.TOPOLOGY_VALIDATOR.validate_attention_geometry(attention)
-        return batch_size
+        cls.VALIDATOR.validate_causal_batch_first_attention(attention, path)
+        cls._resolve_dimension(attention, "embedding_dim", context_dim, path)
+        cls.VALIDATOR.validate_attention_capacity(attention, path, length)
+        return cast(int, attention.batch_size)
 
     @classmethod
     def _resolve_backbone_positions(
@@ -205,26 +175,18 @@ class HierarchicalConstructionValidator:
         | TextSinusoidalPositionalEmbeddingConfig
         | None
     ):
+        cls.VALIDATOR.validate_position_type(positions, rotary)
         if positions is None:
-            if rotary:
-                return None
-            raise TypeError(
-                "position_config may be None only with rotary backbone attention"
-            )
-        if not isinstance(
+            return None
+        positions = cast(
+            TextLearnedPositionalEmbeddingConfig
+            | TextSinusoidalPositionalEmbeddingConfig,
             positions,
-            (
-                TextLearnedPositionalEmbeddingConfig,
-                TextSinusoidalPositionalEmbeddingConfig,
-            ),
-        ):
-            raise TypeError("position_config must supply text positions")
-        cls._dimension(positions, "embedding_dim", context_dim, "position_config")
-        count = cls._positive_integer(
-            positions.num_embeddings, "position_config.num_embeddings"
         )
-        if count < length:
-            raise ValueError("position_config must cover all real backbone positions")
+        cls._resolve_dimension(
+            positions, "embedding_dim", context_dim, "position_config"
+        )
+        cls.VALIDATOR.validate_position_capacity(positions.num_embeddings, length)
         return positions
 
     @classmethod
@@ -233,55 +195,17 @@ class HierarchicalConstructionValidator:
     ) -> LayerConfig | None:
         if config is None:
             return None
-        if not isinstance(config, LayerConfig):
-            raise TypeError(f"{path} must be a LayerConfig or None")
-        cls._dimension(config, "input_dim", context_dim, path)
-        cls._dimension(config, "output_dim", context_dim, path)
-        return config
+        cls.VALIDATOR.validate_normalization_type(config, path)
+        cls._resolve_dimension(config, "input_dim", context_dim, path)
+        cls._resolve_dimension(config, "output_dim", context_dim, path)
+        return cast(LayerConfig, config)
 
     @classmethod
-    def __config_items(
-        cls, config: object, path: str
-    ) -> Iterator[tuple[str, ConfigBase]]:
-        if isinstance(config, ConfigBase):
-            yield path, config
-            for field in fields(config):
-                yield from cls.__config_items(
-                    getattr(config, field.name), f"{path}.{field.name}"
-                )
-
-    @classmethod
-    def _validate_independence(cls, cfg: HierarchicalLanguageModelConfig) -> None:
-        for path, child in cls.__config_items(cfg, "hierarchical"):
-            for name in (
-                "memory_config",
-                "shared_memory_config",
-                "context_config",
-                "grouping_config",
-                "token_sampler_config",
-            ):
-                if getattr(child, name, None) is not None:
-                    raise ValueError(
-                        f"{path}.{name} must be None to preserve independent causal tokens"
-                    )
-            if getattr(child, "capacity_factor", 0.0) != 0.0:
-                raise ValueError(
-                    f"{path}.capacity_factor must be 0.0 to disable batch-dependent dropping"
-                )
-            if isinstance(child, RecurrentCompositionConfig):
-                if getattr(child, "sampler_config", None) is not None:
-                    raise ValueError(f"{path}.sampler_config must be None")
-
-    @staticmethod
-    def _positive_integer(value: object, path: str) -> int:
-        if type(value) is not int or value <= 0:
-            raise ValueError(f"{path} must be a supplied positive integer")
-        return value
-
-    @staticmethod
-    def _dimension(config: ConfigBase, name: str, expected: int, path: str) -> None:
+    def _resolve_dimension(
+        cls, config: ConfigBase, name: str, expected: int, path: str
+    ) -> None:
         value = getattr(config, name)
         if value is None:
             setattr(config, name, expected)
-        elif type(value) is not int or value != expected:
-            raise ValueError(f"{path}.{name} must equal {expected}, received {value}")
+        else:
+            cls.VALIDATOR.validate_dimension(value, name, expected, path)
