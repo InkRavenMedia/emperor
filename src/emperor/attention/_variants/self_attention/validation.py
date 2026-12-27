@@ -15,7 +15,7 @@ from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.layers import RecurrentCompositionConfig
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings, MultiHeadAttentionAbstract
     from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
@@ -32,7 +32,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         if cast(SelfAttentionConfig, model.cfg).num_key_value_heads is None:
             cls.validate_self_attention_dimensions_equal(model)
@@ -91,9 +91,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
             )
 
     @classmethod
-    def validate_grouped_visibility(
-        cls, model: "MultiHeadAttentionAbstract", path: str
-    ) -> None:
+    def validate_grouped_visibility(cls, model: "AttentionSettings", path: str) -> None:
         super().validate_grouped_visibility(model, path)
         if cast(SelfAttentionConfig, model.cfg).window_radius is not None:
             raise ValueError(
@@ -167,7 +165,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
 
     @staticmethod
     def validate_projection_strategy(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         projection_strategy = cast(SelfAttentionConfig, model.cfg).projection_strategy
         if not isinstance(
@@ -190,7 +188,7 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
 
     @staticmethod
     def validate_self_attention_dimensions_equal(
-        model: "MultiHeadAttentionAbstract",
+        model: "AttentionSettings",
     ) -> None:
         query_key_projection_dim = model.query_key_projection_dim or model.embedding_dim
         value_projection_dim = model.value_projection_dim or model.embedding_dim

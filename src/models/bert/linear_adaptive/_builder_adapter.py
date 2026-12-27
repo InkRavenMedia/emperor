@@ -4,8 +4,7 @@ from dataclasses import replace
 from types import ModuleType
 from typing import Any, TypeVar, cast
 
-from models import _attention_source_memory as _source_memory
-from models import _bert_embedding, _sequence_expansion
+from models import _attention_options, _bert_embedding, _sequence_expansion
 from models._adaptive_grouping import apply_grouping_options, grouping_keys
 from models._flat_updates import pop_updates as _pop_updates
 from models._residual_stack import residual_source_from_overrides
@@ -476,7 +475,7 @@ def _bert_boundary_builder_kwargs(
         "attn_bias_flag",
         "attn_add_key_value_bias_flag",
         "attn_source_memory_flag",
-        *(f"attn_{name}" for name in _source_memory.SOURCE_MEMORY_FIELDS),
+        *_attention_options.FLAT_FIELDS,
     }
     if _option_requested(kwargs, "attention_options", attention_keys):
         provided = cast(
@@ -1428,9 +1427,7 @@ def _attention_options_from_kwargs(
                 "attn_bias_flag": "bias_flag",
                 "attn_add_key_value_bias_flag": "add_key_value_bias_flag",
                 "attn_source_memory_flag": "source_memory_flag",
-                **{
-                    f"attn_{name}": name for name in _source_memory.SOURCE_MEMORY_FIELDS
-                },
+                **_attention_options.FLAT_FIELDS,
             },
         ),
     )

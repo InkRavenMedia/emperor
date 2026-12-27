@@ -151,6 +151,10 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("construction", "validation", "forward orchestration", "abstract guard"),
             "tests.unit.test_attention_contracts",
         ),
+        AttentionSettings=class_contract(
+            ("shared, parameter-free construction fields for owner validation",),
+            "tests.unit.test_attention_interface",
+        ),
     ),
     "emperor.attention._state": module_contract(
         ("layer-state mask preservation",),
@@ -1012,6 +1016,10 @@ ATTENTION_CONTRACT_MANIFEST = {
         RecurrentMixer=class_contract(
             ("explicit recurrent states, reset boundaries and bounded reads",),
             "tests.unit.test_attention_retention",
+        ),
+        StreamingMixer=class_contract(
+            ("shared state precision and reset handling for streaming mixers",),
+            "tests.unit.test_attention_mamba",
         ),
     ),
     "emperor.attention._ops.recurrent_validation": module_contract(

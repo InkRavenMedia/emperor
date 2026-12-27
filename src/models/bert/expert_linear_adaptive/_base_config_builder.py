@@ -2,8 +2,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 from emperor.attention import (
-    SoftMixtureAttentionConfig,
-    SparseTopKAttentionConfig,
+    AttentionVariants,
 )
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.layers import (
@@ -262,7 +261,7 @@ class BertBackendConfigBuilder(ABC):
     @abstractmethod
     def _build_attention_config(
         self,
-    ) -> SparseTopKAttentionConfig | SoftMixtureAttentionConfig: ...
+    ) -> AttentionVariants.SelfProcessing: ...
 
     def _build_feed_forward_config(self) -> FeedForwardConfig:
         stack_config = self._build_feed_forward_stack_config()

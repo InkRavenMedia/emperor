@@ -8,7 +8,6 @@ import torch
 
 from emperor.attention import (
     AttentionSourceMemoryConfig,
-    SelfAttentionConfig,
     SoftMixtureAttentionConfig,
     SparseTopKAttentionConfig,
 )
@@ -26,6 +25,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
     RecurrentLayerConfig,
 )
+from models._attention_options import Variant
 from models._linear_stack import LayerStackSettings
 from models._residual_stack import ResidualStackSettings
 
@@ -38,14 +38,23 @@ class ExpertBlockSettings(Protocol):
 
 
 class _Attention(Protocol):
-    attention_option: Final[
-        type[SparseTopKAttentionConfig]
-        | type[SoftMixtureAttentionConfig]
-        | type[SelfAttentionConfig]
-    ]
+    attention_option: Final[type[Variant]]
     attention_soft_moe_config: Final[SoftMixtureOfExpertsConfig | None]
     num_heads: Final[int]
     add_key_value_bias_flag: Final[bool]
+
+
+def attention_expert_option(
+    options: _Attention, use_kv_expert_models_flag: bool
+) -> type[SparseTopKAttentionConfig] | type[SoftMixtureAttentionConfig] | None:
+    choice = options.attention_option
+    if choice is SparseTopKAttentionConfig or choice is SoftMixtureAttentionConfig:
+        return choice
+    if use_kv_expert_models_flag or options.attention_soft_moe_config is not None:
+        raise ValueError(
+            f"{choice.__name__} cannot use expert key/value projections or Soft mixture routing."
+        )
+    return None
 
 
 class _FeedForward(Protocol):
@@ -236,15 +245,10 @@ class AttentionExpertBuilder(ABC, Generic[_Inputs, _Stack]):
         dependencies = self.dependencies
         block_options = self._block_options
         attention_options = dependencies.attention_options
-        attention_option = attention_options.attention_option
-        if issubclass(attention_option, SelfAttentionConfig):
-            if (
-                dependencies.expert_attention_use_kv_expert_models_flag
-                or attention_options.attention_soft_moe_config is not None
-            ):
-                raise ValueError(
-                    "Self attention cannot use expert key/value projections or Soft mixture routing."
-                )
+        attention_option = attention_expert_option(
+            attention_options, dependencies.expert_attention_use_kv_expert_models_flag
+        )
+        if attention_option is None:
             return None
 
         controller = self._build_control_config(self._attention_experts_stack_options())

@@ -11,8 +11,7 @@ from emperor.layers import (
     ResidualConfig,
 )
 from emperor.memory import DynamicMemoryConfig, MemoryPositionOptions
-from models import _attention_source_memory as _source_memory
-from models import _sequence_expansion
+from models import _attention_options, _sequence_expansion
 from models._component_defaults import resolve_options as resolve_options
 from models._stack_fields import ControllerStackFields, StackScope
 from models.bert.expert_linear.runtime_options import (
@@ -79,14 +78,13 @@ def bert_encoder_options(config: ModuleType) -> TransformerEncoderOptions:
 
 def bert_attention_options(config: ModuleType) -> TransformerAttentionOptions:
     return TransformerAttentionOptions(
-        attention_option=config.ATTENTION_OPTION,
         attention_soft_moe_config=config.ATTENTION_SOFT_MOE_CONFIG,
         num_heads=config.ATTN_NUM_HEADS,
         num_layers=config.ATTN_NUM_LAYERS,
         bias_flag=config.ATTN_BIAS_FLAG,
         add_key_value_bias_flag=config.ATTN_ADD_KEY_VALUE_BIAS_FLAG,
         source_memory_flag=config.ATTN_SOURCE_MEMORY_FLAG,
-        **_source_memory.source_memory_defaults(config),
+        **_attention_options.attention_defaults(config),
     )
 
 

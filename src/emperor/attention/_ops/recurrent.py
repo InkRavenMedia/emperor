@@ -100,7 +100,24 @@ class MatrixWrites:
         return self.value[..., block, :]
 
 
-class RecurrentMixer(LearnedTokenMixer):
+class StreamingMixer(LearnedTokenMixer):
+    """Precision and reset semantics shared by caller-owned sequence caches."""
+
+    @staticmethod
+    def state_dtype(x: Tensor) -> torch.dtype:
+        return torch.float64 if x.dtype == torch.float64 else torch.float32
+
+    @staticmethod
+    def _initial_reset_rows(reset: Tensor, excluded: Tensor | None) -> Tensor:
+        # A reset before or at the first valid token discards the whole incoming
+        # cache. An entirely padded row with no reset retains its previous state.
+        if excluded is None:
+            return reset[:, :1]
+        event = (reset | ~excluded).to(torch.int8)
+        return reset.gather(1, event.argmax(-1, keepdim=True))
+
+
+class RecurrentMixer(StreamingMixer):
     """Causal matrix memory with explicit, differentiable state per invocation."""
 
     VALIDATOR = RecurrentMixerValidator
@@ -124,10 +141,6 @@ class RecurrentMixer(LearnedTokenMixer):
         self.chunk_size = min(
             cfg.chunk_size or self.DEFAULT_CHUNK_SIZE, self.DEFAULT_CHUNK_SIZE
         )
-
-    @staticmethod
-    def state_dtype(x: Tensor) -> torch.dtype:
-        return torch.float64 if x.dtype == torch.float64 else torch.float32
 
     @staticmethod
     def _uses_fp16(tokens: Tensor) -> bool:
@@ -195,13 +208,7 @@ class RecurrentMixer(LearnedTokenMixer):
                 tokens.size(0), self.num_heads, self.key_width, self.value_width
             )
         elif reset is not None:
-            # Discard an unused stream before any contraction, including when
-            # nonfinite memory precedes padding and the first real step resets.
-            if excluded is None:
-                discard = reset[:, :1]
-            else:
-                event = (reset | ~excluded).to(torch.int8)
-                discard = reset.gather(1, event.argmax(-1, keepdim=True))
+            discard = self._initial_reset_rows(reset, excluded)
             state = state.masked_fill(discard[..., None, None], 0)
         if excluded is not None:
             padding = excluded[:, None, :, None]

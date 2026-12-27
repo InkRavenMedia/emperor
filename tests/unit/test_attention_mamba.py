@@ -690,3 +690,58 @@ def test_router_losses_accumulate_once_and_skip_padded_rows():
         x, k_padding_mask=torch.ones_like(padding)
     )
     assert not empty.any() and empty_loss == 0 and empty_loss.requires_grad
+
+
+@pytest.mark.parametrize(
+    "length, kernel, leading_padding, reset_at, history_fill, memory_fill",
+    [
+        (1, 1, 0, 0, float("inf"), float("nan")),
+        (1, 5, 0, 0, float("nan"), -float("inf")),
+        (7, 5, 0, 0, 0.0, float("nan")),
+        (7, 12, 4, 4, float("nan"), 0.0),
+        (7, 5, 4, 4, float("inf"), float("inf")),
+        (7, 5, 4, 1, float("inf"), float("nan")),
+        (7, 5, 7, 6, float("nan"), float("nan")),
+        (65, 5, 32, 32, float("nan"), float("inf")),
+        (65, 5, 32, 32, 1e305, 1e305),
+    ],
+)
+def test_first_reset_discards_both_caches_before_arithmetic(
+    length, kernel, leading_padding, reset_at, history_fill, memory_fill
+):
+    torch.manual_seed(716)
+    layer = _config(kernel_size=kernel).build().eval()
+    x = torch.randn(2, length, 5, dtype=torch.float64, requires_grad=True)
+    history = torch.randn(2, 7, kernel - 1, dtype=x.dtype)
+    memory = torch.randn(2, 7, 4, dtype=x.dtype)
+    history[0].fill_(history_fill)
+    memory[0].fill_(memory_fill)
+    prior = (history.requires_grad_(), memory.requires_grad_())
+    original = tuple(t.detach().clone() for t in prior)
+    resets = torch.zeros(2, length, dtype=torch.bool)
+    resets[0, reset_at] = True
+    if length > 1:
+        resets[1, length // 2] = True
+    padding = None
+    if leading_padding:
+        padding = torch.zeros_like(resets)
+        padding[0, :leading_padding] = True
+    out, final, _ = layer.forward_chunk(
+        x, state=prior, k_padding_mask=padding, reset_mask=resets
+    )
+    assert all(t.isfinite().all() for t in (out, *final))
+    torch.testing.assert_close(prior, original, rtol=0, atol=0, equal_nan=True)
+
+    # The other stream still uses its own history before its independent reset.
+    clean = tuple(torch.stack((torch.zeros_like(t[0]), t[1])) for t in prior)
+    expected = _reference(layer, x, clean, padding, resets)
+    torch.testing.assert_close((out, *final), expected, atol=1e-12, rtol=1e-12)
+    leaves = (x, *prior, *layer.parameters())
+    directions = tuple(torch.randn_like(t) for t in expected)
+    actual_vjp = torch.autograd.grad((out, *final), leaves, directions)
+    reference_vjp = torch.autograd.grad(expected, leaves, directions)
+    assert all(t.isfinite().all() for t in actual_vjp)
+    for cache_grad in actual_vjp[1:3]:
+        assert not cache_grad[0].any()
+        assert not cache_grad.numel() or cache_grad[1].any()
+    torch.testing.assert_close(actual_vjp, reference_vjp, atol=1e-10, rtol=1e-10)

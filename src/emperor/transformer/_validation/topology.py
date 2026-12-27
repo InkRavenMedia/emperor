@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from emperor.transformer._model import Transformer
 
     class _AttentionChecks(Protocol):
+        def validate_config(self, config: MultiHeadAttentionConfig) -> None: ...
         def validate_head_divisibility(
             self, config: MultiHeadAttentionConfig
         ) -> None: ...
@@ -60,6 +61,12 @@ class TransformerTopologyValidator(ValidatorBase):
                     "Transformer stack configurations must be LayerStackConfig or "
                     f"RecurrentCompositionConfig, got {type(stack).__name__}."
                 )
+
+    @staticmethod
+    def validate_cross_template(config: MultiHeadAttentionConfig) -> None:
+        cast("_AttentionOwner", config.registry_owner()).VALIDATOR.validate_config(
+            config
+        )
 
     @staticmethod
     def validate_attention_geometry(attention: MultiHeadAttentionConfig) -> None:

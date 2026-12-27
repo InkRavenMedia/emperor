@@ -4,7 +4,7 @@ from emperor.attention._config import LinformerAttentionConfig
 from emperor.attention._validation import SummaryAttentionValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._base import MultiHeadAttentionAbstract
+    from emperor.attention._base import AttentionSettings
 
 
 class LinformerValidator(SummaryAttentionValidator):
@@ -15,7 +15,7 @@ class LinformerValidator(SummaryAttentionValidator):
     }
 
     @classmethod
-    def validate(cls, model: "MultiHeadAttentionAbstract") -> None:
+    def validate(cls, model: "AttentionSettings") -> None:
         super().validate(model)
         cfg = cast(LinformerAttentionConfig, model.cfg)
         cls.validate_optional_flag("share_heads_flag", cfg.share_heads_flag)

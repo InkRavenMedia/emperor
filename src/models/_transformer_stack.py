@@ -4,6 +4,7 @@ import torch
 
 from emperor.attention import (
     AttentionSourceMemoryConfig,
+    AttentionVariants,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
@@ -20,6 +21,8 @@ from emperor.layers import (
 from emperor.memory import DynamicMemoryConfig
 from emperor.neuron import NeuronClusterConfig
 from emperor.transformer import FeedForwardConfig, SoftMoEStackBuilder
+from models._attention_options import AttentionPathOptions
+from models._attention_selection import select_attention
 from models._sequence_expansion import expansion_schedule
 
 
@@ -60,22 +63,26 @@ class _MemoryOptions(Protocol):
     memory_flag: Final[bool]
 
 
-def separate_self_attention(
+class AttentionSettings(Protocol):
+    num_heads: Final[int]
+    add_key_value_bias_flag: Final[bool]
+    source_memory_flag: Final[bool]
+
+
+def self_attention_config(
+    options: AttentionSettings,
     *,
     batch_size: int,
-    num_heads: int,
     hidden_dim: int,
     sequence_length: int,
     dropout_probability: float,
     causal_attention_mask_flag: bool,
-    add_key_value_bias_flag: bool,
-    source_memory_flag: bool,
     source_memory_config: AttentionSourceMemoryConfig | None,
     projection_model_config: ConfigBase,
-) -> SelfAttentionConfig:
-    return SelfAttentionConfig(
+) -> AttentionVariants.SelfProcessing:
+    default = SelfAttentionConfig(
         batch_size=batch_size,
-        num_heads=num_heads,
+        num_heads=options.num_heads,
         embedding_dim=hidden_dim,
         query_key_projection_dim=hidden_dim,
         value_projection_dim=hidden_dim,
@@ -85,8 +92,8 @@ def separate_self_attention(
         dropout_probability=dropout_probability,
         zero_attention_flag=False,
         causal_attention_mask_flag=causal_attention_mask_flag,
-        add_key_value_bias_flag=add_key_value_bias_flag,
-        source_memory_flag=source_memory_flag,
+        add_key_value_bias_flag=options.add_key_value_bias_flag,
+        source_memory_flag=options.source_memory_flag,
         source_memory_config=source_memory_config,
         average_attention_weights_flag=False,
         return_attention_weights_flag=False,
@@ -96,6 +103,7 @@ def separate_self_attention(
         ),
         projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
     )
+    return select_attention(default, cast(AttentionPathOptions, options))
 
 
 def feed_forward_config(

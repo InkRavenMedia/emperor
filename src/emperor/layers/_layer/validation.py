@@ -156,10 +156,9 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
                 f"got {type(model_config).__name__}"
             )
 
-    @staticmethod
-    def _validate_layer_norm_with_spatial_model(cfg: LayerConfig) -> None:
-        layer_model_config = cfg.layer_model_config
-        if not hasattr(layer_model_config, "kernel_size"):
+    @classmethod
+    def _validate_layer_norm_with_spatial_model(cls, cfg: LayerConfig) -> None:
+        if not cls.is_spatial_model(cfg.layer_model_config):
             return
         if cfg.layer_norm_position == LayerNormPositionOptions.DISABLED:
             return
@@ -209,9 +208,9 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
         cls.validate_gate_layout(cfg.layer_model_config)
         gate.validate_binding(cast(int, cfg.input_dim), cast(int, cfg.output_dim))
 
-    @staticmethod
-    def validate_gate_layout(model_config: ConfigBase | None) -> None:
-        if hasattr(model_config, "kernel_size"):
+    @classmethod
+    def validate_gate_layout(cls, model_config: ConfigBase | None) -> None:
+        if cls.is_spatial_model(model_config):
             raise ValueError("Parallel gates require feature-last inputs and outputs.")
         if (
             getattr(model_config, "compute_expert_mixture_flag", None) is False

@@ -93,7 +93,7 @@ class LayerCompressionValidator:
         if getattr(layer, "sequence_expansion_config", None) is not None:
             raise ValueError("Compression does not support sequence expansion.")
         model = layer.layer_model_config
-        if hasattr(model, "kernel_size"):
+        if LayerSequenceValidator.is_spatial_model(model):
             raise ValueError("Compression requires feature-last inputs.")
         if compression.axis is CompressionAxisOptions.FEATURE and not (
             hasattr(model, "input_dim") and hasattr(model, "output_dim")
@@ -328,6 +328,13 @@ class LayerHaltingValidator:
 
 
 class LayerSequenceValidator:
+    @staticmethod
+    def is_spatial_model(model: object) -> bool:
+        # A token convolution can have a kernel while retaining feature-last layout.
+        from emperor.patch import Conv2dLayerConfig
+
+        return isinstance(model, Conv2dLayerConfig)
+
     @staticmethod
     def validate_sequence_input(hidden: object) -> None:
         if not isinstance(hidden, torch.Tensor) or hidden.ndim != 3:
