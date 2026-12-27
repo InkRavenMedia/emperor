@@ -84,7 +84,7 @@ ATTENTION_CONTRACT_MANIFEST = {
             "tests.unit.test_attention_correctness_regressions",
         ),
     ),
-    "emperor.attention._shapes": module_contract(
+    "emperor.attention._shape_validation": module_contract(
         ("tensor and mask shape validation",),
         "tests.unit.test_attention_validator",
         AttentionValidatorBase=class_contract(
@@ -92,12 +92,20 @@ ATTENTION_CONTRACT_MANIFEST = {
             "tests.unit.test_attention_validator",
         ),
     ),
-    "emperor.attention._grouping": module_contract(
+    "emperor.attention._grouping_validation": module_contract(
         ("projection grouping",),
         "tests.unit.test_attention_adaptive_grouping",
         AttentionGroupingValidator=class_contract(
             ("adaptive projection grouping", "padding eligibility"),
             "tests.unit.test_attention_adaptive_grouping",
+        ),
+    ),
+    "emperor.attention._monitoring.validation": module_contract(
+        ("monitor configuration and callable hooks",),
+        "tests.unit.test_attention_monitor",
+        AttentionMonitorValidator=class_contract(
+            ("logging interval", "history bounds", "observable methods"),
+            "tests.unit.test_attention_monitor",
         ),
     ),
     "emperor.attention._monitoring.callback": module_contract(
@@ -442,6 +450,14 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._variants.mixture": module_contract(
         ("private namespace",), EXPORT_TEST
+    ),
+    "emperor.attention._variants.mixture.config_validation": module_contract(
+        ("branch configuration",),
+        "tests.unit.test_multi_head_attention_validator_adapter",
+        MixtureAttentionConfigValidator=class_contract(
+            ("required expert settings",),
+            "tests.unit.test_multi_head_attention_validator_adapter",
+        ),
     ),
     "emperor.attention._variants.mixture.config": module_contract(
         ("expert configuration schema", "build dispatch"),

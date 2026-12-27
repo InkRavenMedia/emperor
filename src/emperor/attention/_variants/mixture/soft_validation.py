@@ -7,10 +7,14 @@ from emperor.attention._variants.mixture.validation import (
     MixtureOfAttentionHeadsValidator,
 )
 from emperor.experts import SoftMixtureOfExpertsConfig
+from emperor.nn import SoftSlotRouting
 
 if TYPE_CHECKING:
     from emperor.attention._base import MultiHeadAttentionAbstract
-    from emperor.attention._runtime import MultiHeadAttentionInputs
+    from emperor.attention._runtime import (
+        AttentionRuntimeLayout,
+        MultiHeadAttentionInputs,
+    )
     from emperor.sampler import RouterConfig
 
     class _SlotValidator(Protocol):
@@ -108,4 +112,16 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
         if not allowed_padding_values.all():
             raise ValueError(
                 "Soft MoE attention padding masks must be Boolean or additive 0/-inf."
+            )
+
+    @staticmethod
+    def validate_projection_layout(layout: "AttentionRuntimeLayout | None") -> None:
+        if layout is None:
+            raise RuntimeError("Soft attention requires a resolved runtime layout.")
+
+    @staticmethod
+    def validate_query_routing(routing: object) -> None:
+        if not isinstance(routing, SoftSlotRouting):
+            raise RuntimeError(
+                "Soft attention output requires the query routing weights."
             )

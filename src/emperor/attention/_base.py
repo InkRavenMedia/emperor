@@ -105,16 +105,18 @@ class MultiHeadAttentionAbstract(Module):
         key_padding_mask: Tensor | None,
         attention_mask: Tensor | None,
     ) -> None:
-        inputs = MultiHeadAttentionInputs(
-            query=query,
-            key=source,
-            value=source,
-            key_padding_mask=key_padding_mask,
-            attention_mask=attention_mask,
+        self.VALIDATOR.validate_attention_masks(
+            self,
+            MultiHeadAttentionInputs(
+                query=query,
+                key=source,
+                value=source,
+                key_padding_mask=key_padding_mask,
+                attention_mask=attention_mask,
+            ),
         )
-        self.masks.prepare_masks(self.__resolve_input_layout(inputs))
 
-    def __resolve_input_layout(
+    def resolve_input_layout(
         self, attention_inputs: MultiHeadAttentionInputs
     ) -> MultiHeadAttentionInputs:
         self.VALIDATOR.validate_forward_inputs(self, attention_inputs)
@@ -130,7 +132,7 @@ class MultiHeadAttentionAbstract(Module):
         self,
         attention_inputs: MultiHeadAttentionInputs,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
-        attention_inputs = self.__resolve_input_layout(attention_inputs)
+        attention_inputs = self.resolve_input_layout(attention_inputs)
         prepared_inputs, memory_mask = self.masks.prepare_masks(attention_inputs)
         self.VALIDATOR.validate_projection_inputs(
             self, attention_inputs, token_mask=prepared_inputs.attention_mask

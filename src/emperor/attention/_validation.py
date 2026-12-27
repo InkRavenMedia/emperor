@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING, cast
 import torch
 
 from emperor._validation import ValidatorBase
-from emperor.attention._grouping import AttentionGroupingValidator
+from emperor.attention._grouping_validation import AttentionGroupingValidator
 from emperor.attention._memory.validation import AttentionSourceMemoryValidator
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -348,3 +348,14 @@ class MultiHeadAttentionValidator(
                 "Selected key and value sources must have equal sequence lengths, "
                 f"got {key_source_length} and {value_source_length}."
             )
+
+    @staticmethod
+    def validate_attention_masks(
+        model: "MultiHeadAttentionAbstract", inputs: "MultiHeadAttentionInputs"
+    ) -> None:
+        model.masks.prepare_masks(model.resolve_input_layout(inputs))
+
+    @staticmethod
+    def validate_projection_template(template: object) -> None:
+        if template is None:
+            raise ValueError("Shared projections require projection_model_config.")

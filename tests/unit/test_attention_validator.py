@@ -9,7 +9,7 @@ from emperor.attention import (
     SparseTopKAttentionConfig,
 )
 from emperor.attention._runtime import AttentionRuntimeLayout, MultiHeadAttentionInputs
-from emperor.attention._shapes import AttentionValidatorBase
+from emperor.attention._shape_validation import AttentionValidatorBase
 from emperor.attention._validation import (
     MultiHeadAttentionValidator,
 )

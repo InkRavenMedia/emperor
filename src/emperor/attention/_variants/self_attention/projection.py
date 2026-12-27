@@ -9,12 +9,15 @@ from emperor.attention._variants.self_attention.config import (
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
 )
+from emperor.attention._variants.self_attention.validation import SelfAttentionValidator
 
 if TYPE_CHECKING:
     from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
 class SelfAttentionProjector(ProjectorBase):
+    VALIDATOR = SelfAttentionValidator
+
     def __init__(self, cfg: SelfAttentionConfig) -> None:
         super().__init__(cfg)
         self.projection_strategy = cfg.projection_strategy
@@ -34,14 +37,11 @@ class SelfAttentionProjector(ProjectorBase):
                 self.__build_fused_qkv_projection_model()
             case SelfAttentionProjectionStrategy.FUSED_KEY_VALUE:
                 self.__build_query_and_fused_key_value_projection_models()
-            case SelfAttentionProjectionStrategy.SEPARATE:
-                self.__build_separate_qkv_projection_models()
             case _:
-                raise ValueError(
-                    "projection_strategy must be FUSED, FUSED_KEY_VALUE, or "
-                    "SEPARATE for "
-                    f"SelfAttentionProjector, got {self.projection_strategy!r}."
+                self.VALIDATOR.validate_separate_projection_strategy(
+                    self.projection_strategy
                 )
+                self.__build_separate_qkv_projection_models()
 
     def __build_fused_qkv_projection_model(self) -> None:
         self.qkv_model = self._create_model(self.embedding_dim, self.embedding_dim * 3)
@@ -78,7 +78,10 @@ class SelfAttentionProjector(ProjectorBase):
                     attention_inputs.key, self.key_value_model, state
                 )
                 key, value = context.chunk(2, dim=-1)
-            case SelfAttentionProjectionStrategy.SEPARATE:
+            case _:
+                self.VALIDATOR.validate_initialized_separate_strategy(
+                    self.projection_strategy
+                )
                 assert self.query_model is not None
                 assert self.key_model is not None and self.value_model is not None
                 query = self._compute_projection(
@@ -89,10 +92,6 @@ class SelfAttentionProjector(ProjectorBase):
                 )
                 value = self._compute_projection(
                     attention_inputs.value, self.value_model, state
-                )
-            case _:
-                raise AssertionError(
-                    "projection_strategy was validated during construction."
                 )
         return replace(attention_inputs, query=query, key=key, value=value)
 
