@@ -48,6 +48,8 @@ class MultiHeadAttentionInputs:
     attention_mask: Tensor | None = None
     static_key: Tensor | None = None
     static_value: Tensor | None = None
+    query_padding_mask: Tensor | None = None
+    query_attention_mask: Tensor | None = None
     runtime_layout: AttentionRuntimeLayout | None = None
     merged_attention_mask: Tensor | None = None
     projection_state: AttentionProjectionState = field(

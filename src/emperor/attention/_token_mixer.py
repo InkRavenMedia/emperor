@@ -120,7 +120,7 @@ class LearnedTokenMixer(TokenMixer):
             self.add_module(f"{role}_model", child)
 
     def _projection_state(self, excluded: Tensor | None) -> AttentionProjectionState:
-        return self.projections.state(self, excluded, shared_queries=True)
+        return self.projections.state(self, excluded, query_padding=excluded)
 
     def _project(
         self, tokens: Tensor, model: nn.Module, state: AttentionProjectionState

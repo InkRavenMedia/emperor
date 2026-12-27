@@ -305,3 +305,84 @@ def test_synthesizer_must_not_advance_the_causal_frontier_at_aligned_positions(c
     with pytest.raises(ValueError, match="query_offset"):
         layer.build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("with_source", [False, True])
+@pytest.mark.parametrize("additive", [False, True])
+def test_bad_target_padding_rejects_before_running_decoder_siblings(
+    with_source, additive
+):
+    from tests.unit.test_attention_projection_roles import plain_config
+
+    cross = plain_config(attention.SparseTopKAttentionConfig)
+    cross.experts_config.capacity_factor = 0.5
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.dropout_probability = 0.25
+    layer = cfg.build().train()
+    q, source = torch.randn(2, 3, 4), torch.randn(2, 4, 4)
+    padding = torch.tensor([[False, True, True], [False, False, True]])
+    if additive:
+        padding = torch.zeros_like(padding, dtype=q.dtype).masked_fill(
+            padding, -torch.inf
+        )
+    source_padding = torch.zeros(2, 4, dtype=torch.bool) if with_source else None
+    calls = []
+
+    def record(module, args):
+        calls.append(module)
+
+    before = torch.random.get_rng_state()
+    with layer.self_attention_model.register_forward_pre_hook(record):
+        with pytest.raises(ValueError, match="cross-attention queries"):
+            layer(
+                q, source, key_padding_mask=padding, encoder_padding_mask=source_padding
+            )
+    assert not calls
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "coupling", ["capacity", "branch", "nested_capacity", "nested_branch"]
+)
+def test_causal_self_attention_forbids_coupled_cross_queries(coupling):
+    from tests.unit.test_attention_sparse_isolation import (
+        configure_coupling,
+        sparse_config,
+    )
+
+    cross = sparse_config()
+    configure_coupling(cross, coupling)
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.self_attention_config.causal_attention_mask_flag = True
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=r"independent token routing.*experts_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("coupling", ["branch", "capacity"])
+def test_masked_target_queries_cannot_couple_through_sparse_cross_routing(coupling):
+    from tests.unit.test_attention_sparse_isolation import (
+        configure_coupling,
+        sparse_config,
+    )
+
+    cross = sparse_config()
+    configure_coupling(cross, coupling)
+    layer = decoder_config(cross_attention_config=cross).build().eval()
+    source = torch.randn(2, 5, 4)
+    q = torch.randn(2, 4, 4)
+    triangle = torch.ones(4, 4, dtype=torch.bool).triu(diagonal=1)
+    events = []
+
+    def record(module, args):
+        events.append(module)
+
+    with layer.self_attention_model.register_forward_pre_hook(record):
+        with pytest.raises(
+            ValueError, match="independent token routing|capacity_factor"
+        ):
+            layer(q, source, attention_mask=triangle)
+    assert not events
+    valid, _ = layer(q, source, attention_mask=torch.zeros_like(triangle))
+    assert valid.isfinite().all()

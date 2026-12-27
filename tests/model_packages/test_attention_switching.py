@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 import torch
 
-from emperor import attention as A
+import emperor.attention as A
 from emperor.layers import LayerStack
 from emperor.linears import LinearLayer, LinearLayerConfig
 from models._projection_model import (

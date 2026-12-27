@@ -361,3 +361,41 @@ def test_empty_router_backward_with_plain_inputs(expert_kv):
     (out.sum() + loss).backward()
     assert any(p.grad is not None for p in model.parameters())
     assert all(p.grad is None or not p.grad.any() for p in model.parameters())
+
+
+@pytest.mark.parametrize("role", ["sparse", "query", "output"])
+@pytest.mark.parametrize("failure", ["input_dim", "output_dim", "bias_flag"])
+def test_router_geometry_is_bound_before_building_sibling_projections(role, failure):
+    from dataclasses import replace
+
+    from emperor.linears import LinearLayerConfig
+    from tests.unit.test_attention_projection_roles import (
+        _penalized_expert,
+        plain_config,
+    )
+
+    if role == "sparse":
+        config = sparse_config()
+        leaf = config.experts_config
+    else:
+        template, leaf = _penalized_expert()
+        config = replace(plain_config(), **{role + "_model_config": template})
+    config.add_key_value_bias_flag = True
+    router = leaf.sampler_config.router_config
+    if failure == "bias_flag":
+        router.model_config = LinearLayerConfig()
+    else:
+        router.model_config = make_mixture_of_experts_model_config(
+            7 if failure == "input_dim" else 4,
+            8 if failure == "output_dim" else leaf.num_experts,
+            num_experts=4,
+            top_k=2,
+            expert_stack_num_layers=1,
+            num_layers=1,
+        )
+        router.model_config.stack_config.layer_config.layer_model_config.weighted_parameters_flag = True
+
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=failure):
+        config.build()
+    assert torch.equal(before, torch.random.get_rng_state())

@@ -66,7 +66,7 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         self.VALIDATOR.validate(self)
         self.head_dim = self.embedding_dim // self.num_heads
         self.grouped_projection_roots = self.VALIDATOR.resolve_grouped_projection_roots(
-            self
+            self.cfg
         )
 
         self.batch_manager = BatchDimensionManager(self.cfg)
@@ -93,7 +93,10 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         attention_mask: Tensor | None = None,
         static_k: Tensor | None = None,
         static_v: Tensor | None = None,
+        *,
+        query_padding_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        """Cross-attention may exclude padded target rows from projection and routing statistics."""
         attention_inputs = MultiHeadAttentionInputs(
             query=q,
             key=k,
@@ -102,6 +105,7 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
             attention_mask=attention_mask,
             static_key=static_k,
             static_value=static_v,
+            query_padding_mask=query_padding_mask,
         )
         return self._run_attention(attention_inputs)
 
@@ -111,6 +115,9 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         source: Tensor,
         key_padding_mask: Tensor | None,
         attention_mask: Tensor | None,
+        *,
+        query_padding_mask: Tensor | None = None,
+        query_attention_mask: Tensor | None = None,
     ) -> None:
         self.VALIDATOR.validate_attention_masks(
             self,
@@ -120,6 +127,8 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
                 value=source,
                 key_padding_mask=key_padding_mask,
                 attention_mask=attention_mask,
+                query_padding_mask=query_padding_mask,
+                query_attention_mask=query_attention_mask,
             ),
         )
 

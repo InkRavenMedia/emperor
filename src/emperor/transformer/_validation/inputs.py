@@ -21,6 +21,9 @@ if TYPE_CHECKING:
             source: Tensor,
             key_padding_mask: Tensor | None,
             attention_mask: Tensor | None,
+            *,
+            query_padding_mask: Tensor | None = None,
+            query_attention_mask: Tensor | None = None,
         ) -> None: ...
 
 
@@ -63,20 +66,31 @@ class TransformerInputValidator:
             )
         grouping = model.grouping
         attention = cast("_AttentionInputs", model.self_attention_model)
-        if grouping.enabled and (
-            padding_mask is not None or attention_mask is not None
-        ):
+        if (
+            grouping.enabled
+            and (padding_mask is not None or attention_mask is not None)
+        ) or (cross_model is not None and attention_mask is not None):
             attention.validate_attention_masks(
                 hidden, hidden, padding_mask, attention_mask
             )
         if (
             cross_model is not None
             and encoder_output is not None
-            and (encoder_padding_mask is not None or cross_attention_mask is not None)
+            and (
+                encoder_padding_mask is not None
+                or cross_attention_mask is not None
+                or padding_mask is not None
+                or attention_mask is not None
+            )
         ):
             cross = cast("_AttentionInputs", cross_model)
             cross.validate_attention_masks(
-                hidden, encoder_output, encoder_padding_mask, cross_attention_mask
+                hidden,
+                encoder_output,
+                encoder_padding_mask,
+                cross_attention_mask,
+                query_padding_mask=padding_mask,
+                query_attention_mask=attention_mask,
             )
         if not grouping.enabled:
             return

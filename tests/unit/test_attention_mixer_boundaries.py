@@ -214,3 +214,111 @@ def test_summary_and_signed_paths_allow_meta_shape_inspection(kind):
     assert (
         output.shape == x.shape and output.is_meta and weights is None and loss is None
     )
+
+
+@pytest.mark.parametrize(
+    "data, exception, reason",
+    [
+        (None, TypeError, "floating"),
+        (torch.zeros(5, 4, dtype=torch.int64), TypeError, "floating"),
+        (torch.empty(2, 0, 4), ValueError, "nonempty"),
+        (torch.empty(2, 5, 1, 4), ValueError, "rank"),
+        (torch.empty(5, 7), ValueError, "embedding_dim"),
+    ],
+)
+def test_token_preflight_and_execution_reject_the_same_bad_layout(
+    data, exception, reason
+):
+    mixer = selected("token").build()
+    with pytest.raises(exception, match=reason):
+        mixer.validate_attention_masks(data, data, None, None)
+    with pytest.raises(exception, match=reason):
+        mixer(data, data, data)
+
+
+def test_token_overrides_require_the_same_variant_before_any_allocation():
+    with pytest.raises(TypeError, match="FourierMixerConfig"):
+        selected("token").build(attention.DepthwiseMixerConfig(kernel_size=3))
+
+
+def test_unimplemented_projection_and_token_operations_have_no_identity_fallback():
+    from emperor.attention._config import ProjectionTemplates
+    from emperor.attention._token_mixer import TokenMixer
+
+    with pytest.raises(NotImplementedError):
+        ProjectionTemplates().projection_shapes()
+    operation = TokenMixer(
+        attention.TokenMixerConfig(
+            embedding_dim=4, sequence_length=3, batch_first_flag=True
+        )
+    )
+    x = torch.randn(1, 3, 4)
+    with pytest.raises(NotImplementedError):
+        operation(x, x, x)
+
+
+def test_mlp_mixer_exposes_mask_preflight_with_the_same_identity_rule():
+    from tests.unit.test_attention_model_mixer import _mixer_config
+
+    model = _mixer_config().build()
+    x = torch.randn(2, 3, 4)
+    padding = torch.tensor([[False, True, False], [False] * 3])
+    model.validate_attention_masks(x, x, padding, None)
+    with pytest.raises(RuntimeError, match="same tensor object"):
+        model.validate_attention_masks(x, x.clone(), padding, None)
+    with pytest.raises(RuntimeError, match="attention masks"):
+        model.validate_attention_masks(x, x, padding, torch.eye(3, dtype=torch.bool))
+
+
+def test_summary_owners_reject_relative_logits_before_allocating_projections():
+    from emperor.embedding.relative import DynamicPositionalBiasConfig
+
+    cfg = replace(
+        selected("projected"),
+        relative_positional_embedding_config=DynamicPositionalBiasConfig(
+            embedding_dim=4, num_heads=2, max_positions=5
+        ),
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="relative positional"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_meta_preflight_can_check_the_shapes_of_two_unknown_additive_biases():
+    cfg = build_attention_config(
+        attention.SelfAttentionConfig,
+        embedding_dim=4,
+        num_heads=2,
+        batch_size=2,
+        target_sequence_length=3,
+        source_sequence_length=3,
+        batch_first_flag=True,
+    )
+    model = cfg.build().to("meta")
+    x = torch.empty(2, 3, 4, device="meta")
+    model.validate_attention_masks(x, x, x.new_empty(2, 3), x.new_empty(3, 3))
+    with pytest.raises((ValueError, RuntimeError), match="shape|size|dimension"):
+        model.validate_attention_masks(x, x, x.new_empty(2, 3), x.new_empty(3, 4))
+
+
+@pytest.mark.parametrize("heads,width", [(None, 4), (0, 4), (2, None)])
+def test_unbound_head_geometry_fails_before_integer_division(heads, width):
+    cfg = attention.SelfAttentionConfig(embedding_dim=width, num_heads=heads)
+    with pytest.raises(ValueError, match="Head geometry"):
+        cfg.registry_owner().VALIDATOR.validate_head_divisibility(cfg)
+
+
+def test_larger_effective_batch_in_a_parent_expands_only_the_runtime_limit():
+    model = selected("projected").build()
+    x = torch.randn(4, 3, 4)
+    with pytest.raises(ValueError, match="batch_size"):
+        model(x, x, x)
+    with pytest.raises(ValueError, match="multiplier"):
+        model.expand_attention_batch_capacity(0)
+    model.expand_attention_batch_capacity(2)
+    assert model.batch_size == 4 and model.cfg.batch_size == 2
+    output = model(x, x, x)[0]
+    torch.testing.assert_close(
+        output, torch.cat([model(t, t, t)[0] for t in x.chunk(2)])
+    )

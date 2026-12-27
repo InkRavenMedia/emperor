@@ -8,7 +8,7 @@ from emperor._validation import ConfigurationVisit
 if TYPE_CHECKING:
     from emperor.attention._config import ProjectionTemplates
     from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
-    from emperor.sampler import RouterConfig
+    from emperor.sampler import RouterConfig, SamplerConfig
 
     class _ExpertValidation(Protocol):
         def validate_expert_template(self, stack: LayerStackConfig) -> None: ...
@@ -61,6 +61,8 @@ class ProjectionTemplateValidator:
                 )
             if role != "projection" and role not in shapes:
                 raise ValueError(f"{name} is unused by this projection strategy.")
+        for name, child in cfg.projection_roots().items():
+            cls.validate_independent_rows(child, f"{type(cfg).__name__}.{name}")
         checked: set[tuple[int, int, int]] = set()
         for role, (inputs, outputs) in shapes.items():
             template = cfg.projection_template(role)
@@ -115,7 +117,11 @@ class ProjectionTemplateValidator:
         cls, template: object, input_dim: int, output_dim: int
     ) -> None:
         from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
-        from emperor.experts import MixtureOfExpertsModelConfig
+        from emperor.experts import (
+            MixtureOfExpertsModelConfig,
+            RoutingInitializationMode,
+            TokenMixtureOfExpertsConfig,
+        )
         from emperor.layers import (
             Layer,
             LayerConfig,
@@ -188,9 +194,42 @@ class ProjectionTemplateValidator:
             expert_validator = cast("_ExpertOwner", template.registry_owner()).VALIDATOR
             expert_validator.validate_expert_template(stack)
             assert stack.layer_config is not None
-            expert_validator.validate_expert_leaf_configuration(
-                stack, stack.layer_config.layer_model_config
-            )
+            leaf = stack.layer_config.layer_model_config
+            expert_validator.validate_expert_leaf_configuration(stack, leaf)
+            if (
+                isinstance(leaf, TokenMixtureOfExpertsConfig)
+                and leaf.sampler_config is not None
+            ):
+                widths = {input_dim}
+                if leaf.routing_initialization_mode is RoutingInitializationMode.LAYER:
+                    widths = {
+                        cast(int, child.input_dim)
+                        for child in LayerStack.resolved_layer_configs(stack)
+                    }
+                for width in widths:
+                    cls.validate_router_geometry(leaf.sampler_config, width)
+
+    @classmethod
+    def validate_router_geometry(cls, sampler: "SamplerConfig", input_dim: int) -> None:
+        from emperor.experts import MixtureOfExpertsModelConfig
+        from emperor.layers import LayerStackConfig
+
+        router = sampler.router_config
+        if router is None:
+            return
+        model = router.model_config
+        dimensions = router.model_dimension_overrides(input_dim)
+        output_dim = cast(int, dimensions.output_dim)
+        if isinstance(model, MixtureOfExpertsModelConfig) and isinstance(
+            model.stack_config, LayerStackConfig
+        ):
+            # RouterModel.build overrides top-level dimensions only.
+            for field, width in (("input_dim", input_dim), ("output_dim", output_dim)):
+                if getattr(model.stack_config, field) != width:
+                    raise ValueError(
+                        f"router_config.model_config.stack_config.{field} must match the router's {field}={width}."
+                    )
+        cls.validate_projection_stack(model, input_dim, output_dim)
 
     @staticmethod
     def validate_pointwise_projection(config: object, path: str) -> None:
