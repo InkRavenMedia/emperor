@@ -37,7 +37,7 @@ class TokenMixerOptions:
     token_mixer_num_key_value_heads: int | None = None
 
     def select_token_mixer(
-        self, default: MixerAttentionConfig, batch_size: int
+        self, default: MixerAttentionConfig, batch_size: int, *, soft_routing: bool
     ) -> AttentionVariants.SelfProcessing:
         values = {
             name: value
@@ -49,6 +49,16 @@ class TokenMixerOptions:
             return default
         options = AttentionPathOptions(**values)
         family = attention_family(options, MixerAttentionConfig)
+        if soft_routing and (
+            family is not MixerAttentionConfig
+            or (
+                isinstance(options.variant_config, MixerAttentionConfig)
+                and options.variant_config.mixing_model_config is not None
+            )
+        ):
+            raise ValueError(
+                "token_mixer_soft_moe_config requires the package's token-axis MixerAttentionConfig stack."
+            )
         if heads is not None and not any(
             item.name == "num_heads" for item in fields(family)
         ):

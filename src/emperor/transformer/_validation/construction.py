@@ -56,7 +56,12 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             cfg.self_attention_config, "self_attention_config", width
         )
         cross = cfg.cross_attention_config
-        cls.validate_cross_attention_config(cross)
+        cls.validate_cross_attention_config(
+            cross,
+            causal_queries=bool(
+                getattr(cfg.self_attention_config, "causal_attention_mask_flag", False)
+            ),
+        )
         if cross is not None:
             attention = cast("DecoderSelfAttentionConfig", cfg.self_attention_config)
             cls._validate_decoder_layouts(
@@ -104,7 +109,9 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             )
 
     @classmethod
-    def validate_cross_attention_config(cls, attention_config: object) -> None:
+    def validate_cross_attention_config(
+        cls, attention_config: object, *, causal_queries: bool = False
+    ) -> None:
         if attention_config is None:
             return
         if (
@@ -138,7 +145,9 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
             raise ValueError(
                 "Kernel cross-attention requires a fixed noncausal source."
             )
-        cls.validate_attention_geometry(attention_config)
+        cls.validate_attention_geometry(
+            attention_config, cross=True, causal_queries=causal_queries
+        )
 
     @staticmethod
     def validate_window_consumers(

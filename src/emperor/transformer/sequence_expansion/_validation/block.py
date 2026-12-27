@@ -48,7 +48,6 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         if expansion_config is None:
             return
 
-        from emperor.transformer._config import TransformerDecoderLayerConfig
         from emperor.transformer.sequence_expansion._config import (
             SequenceExpansionConfig,
         )
@@ -68,6 +67,16 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         transformer = cast(
             "TransformerDecoderLayerConfig | TransformerEncoderLayerConfig", transformer
         )
+        cls.validate_expansion_components(transformer)
+        cls._validate_token_stream(block_config)
+        cls._validate_additive_residual(transformer.residual_config)
+
+    @classmethod
+    def validate_expansion_components(
+        cls, transformer: TransformerDecoderLayerConfig | TransformerEncoderLayerConfig
+    ) -> None:
+        from emperor.transformer._config import TransformerDecoderLayerConfig
+
         if isinstance(transformer, TransformerDecoderLayerConfig):
             attention = transformer.self_attention_config
             cross_attention = transformer.cross_attention_config
@@ -77,8 +86,6 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         cls._validate_self_attention(attention)
         cls._validate_feed_forward(transformer.feed_forward_config)
         cls._validate_cross_attention(cross_attention)
-        cls._validate_token_stream(block_config)
-        cls._validate_additive_residual(transformer.residual_config)
 
     @classmethod
     def validate_transformer_layer(

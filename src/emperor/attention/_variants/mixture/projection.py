@@ -96,7 +96,12 @@ class SparseTopKAttentionProjector(ProjectorBase):
         query = projected.view(
             *query.shape[:2], self.top_k, self.query_key_projection_dim
         )
-        compact_source = query_rows if active is not None else None
+        compact_source = (
+            query_rows
+            if active is not None
+            and self.VALIDATOR.uses_query_padding(attention_inputs)
+            else None
+        )
         key = self.__compute_kv_projection(
             attention_inputs.key,
             self.key_model,
@@ -116,18 +121,20 @@ class SparseTopKAttentionProjector(ProjectorBase):
         return replace(attention_inputs, query=query, key=key, value=value)
 
     def __active_query_rows(self, inputs: MultiHeadAttentionInputs) -> Tensor | None:
-        padding = inputs.key_padding_mask
-        if (
-            not self.compact_padding
-            or padding is None
-            or not self.VALIDATOR.uses_query_padding(inputs)
-        ):
+        if not self.compact_padding:
             return None
-        # Reuse the valid source selection compiled for a penalized shared K/V role.
-        if inputs.projection_state.active_rows:
-            return next(iter(inputs.projection_state.active_rows.values()))[0]
+        excluded = inputs.query_padding_mask
+        if excluded is None:
+            if inputs.key_padding_mask is None or not self.VALIDATOR.uses_query_padding(
+                inputs
+            ):
+                return None
+            # Reuse K/V selections only when Q shares those rows.
+            if inputs.projection_state.active_rows:
+                return next(iter(inputs.projection_state.active_rows.values()))[0]
+            excluded = inputs.key_padding_mask.isneginf()
         # A sampler skip mask does not remove rows from top-k loss statistics.
-        valid = ~padding.isneginf()
+        valid = ~excluded
         active = valid.transpose(0, 1).reshape(-1).nonzero().flatten()
         return None if active.numel() == valid.numel() else active
 

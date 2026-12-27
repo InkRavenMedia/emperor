@@ -762,3 +762,206 @@ def test_shared_template_accepts_the_same_models_as_individual_roles(kind, strat
     gradients = torch.autograd.grad(objective, [data, *active])
     assert all(grad.isfinite().all() for grad in gradients)
     assert gradients[0].count_nonzero()
+
+
+def test_all_visible_padding_preserves_expert_rows_and_frozen_all_hidden_is_zero():
+    template, _ = _penalized_expert()
+    model = (
+        replace(plain_config(), key_model_config=template, value_model_config=template)
+        .build()
+        .eval()
+    )
+    x = torch.randn(2, 4, 4, requires_grad=True)
+    plain, _, loss = model(x, x, x)
+    declared, _, aux = model(
+        x, x, x, k_padding_mask=torch.zeros(2, 4, dtype=torch.bool)
+    )
+    torch.testing.assert_close(plain, declared, rtol=0, atol=0)
+    torch.testing.assert_close(loss, aux, rtol=0, atol=0)
+    assert loss.requires_grad and loss > 0
+    model.requires_grad_(False)
+    result, _, empty = model(x, x, x, k_padding_mask=torch.ones(2, 4, dtype=torch.bool))
+    assert result.isfinite().all() and empty.item() == 0
+    assert empty.requires_grad and not torch.autograd.grad(empty, x)[0].any()
+
+
+def test_expert_override_without_an_expert_stack_rejected_at_configuration():
+    template, _ = _penalized_expert()
+    template.stack_config = None
+    with pytest.raises(TypeError, match="expert projection.*LayerStackConfig"):
+        replace(plain_config(), query_model_config=template).build()
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_token_mixers_are_not_independent_row_projectors(role):
+    from emperor.attention import FourierMixerConfig
+
+    stack = make_projection_model_config()
+    stack.layer_config.layer_model_config = FourierMixerConfig(
+        sequence_length=2,
+        embedding_dim=4,
+        batch_first_flag=True,
+    )
+    cfg = replace(plain_config(), **{role + "_model_config": stack})
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=role + "_model_config.*flattened"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_shared_query_and_value_are_cleaned_when_the_key_is_independent():
+    layer = plain_config().build().eval()
+    x = torch.randn(2, 4, 4)
+    key = torch.randn_like(x)
+    padding = torch.tensor([[False, True, False, True], [True, False, False, False]])
+    dirty = x.masked_fill(padding[..., None], float("nan")).requires_grad_()
+    clean = x.masked_fill(padding[..., None], 0)
+    result = layer(dirty, key, dirty, k_padding_mask=padding)[0]
+    expected = layer(clean, key, clean, k_padding_mask=padding)[0]
+    torch.testing.assert_close(result, expected)
+    (grad,) = torch.autograd.grad(result.square().sum(), dirty)
+    assert grad.isfinite().all() and not grad[padding].any() and grad[~padding].any()
+
+
+@pytest.mark.parametrize(
+    "family", [IndependentAttentionConfig, SparseTopKAttentionConfig]
+)
+@pytest.mark.parametrize("batch_first", [False, True])
+def test_target_and_source_padding_compact_their_own_routing_rows(family, batch_first):
+    torch.manual_seed(154)
+    template, _ = _penalized_expert()
+    sparse = family is SparseTopKAttentionConfig
+    cfg = replace(
+        plain_config(family),
+        batch_first_flag=batch_first,
+        projection_model_config=template,
+    )
+    if sparse:
+        cfg.experts_config.sampler_config.switch_loss_weight = 0.1
+    model = cfg.build().double().eval()
+    query = torch.randn(2, 3, 4, dtype=torch.float64, requires_grad=True)
+    source = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    qp = torch.tensor([[False, True, False], [True, True, False]])
+    sp = torch.tensor(
+        [[False, True, True, False, True], [True, False, True, True, True]]
+    )
+
+    def run(q, s, qmask, smask):
+        if not batch_first:
+            q, s = q.transpose(0, 1), s.transpose(0, 1)
+        out, _, aux = model(q, s, s, k_padding_mask=smask, query_padding_mask=qmask)
+        return (out if batch_first else out.transpose(0, 1)), aux
+
+    output, loss = run(query, source, qp, sp)
+    modified, penalty = run(
+        query.detach().masked_fill(qp[..., None], float("nan")),
+        source.detach().masked_fill(sp[..., None], float("nan")),
+        torch.zeros_like(qp, dtype=query.dtype).masked_fill(qp, -torch.inf),
+        sp,
+    )
+    torch.testing.assert_close(output[~qp], modified[~qp], rtol=0, atol=0)
+    torch.testing.assert_close(penalty, loss, rtol=0, atol=0)
+    assert loss > 0 and torch.isfinite(modified).all()
+    grad_q, grad_s = torch.autograd.grad(
+        output[~qp].square().sum() + loss, (query, source)
+    )
+    assert grad_q[qp].count_nonzero() == 0 and grad_s[sp].count_nonzero() == 0
+    assert grad_q[~qp].count_nonzero() and grad_s[~sp].count_nonzero()
+
+    all_padded, empty_loss = run(
+        query, source, torch.ones_like(qp), torch.ones_like(sp)
+    )
+    assert torch.isfinite(all_padded).all() and empty_loss.item() == 0
+    empty_loss.backward()
+
+
+def test_explicit_target_padding_checks_layout_type_and_independent_query():
+    model = plain_config().build()
+    q = torch.randn(2, 3, 4)
+    s = torch.randn(2, 5, 4)
+    for mask in (
+        "all",
+        torch.ones(2, 3, dtype=torch.long),
+        torch.ones(2, 5, dtype=torch.bool),
+        torch.full((2, 3), float("nan")),
+        torch.full((2, 3), float("inf")),
+    ):
+        with pytest.raises(
+            (ValueError, TypeError), match="query_padding_mask|bias must be finite"
+        ):
+            model(q, s, s, query_padding_mask=mask)
+    with pytest.raises(ValueError, match="query_padding_mask"):
+        model(q, q, q, query_padding_mask=torch.ones(2, 3, dtype=torch.bool))
+
+
+def test_unbatched_query_padding_is_distinct_from_the_source():
+    template, _ = _penalized_expert()
+    model = replace(plain_config(), projection_model_config=template).build().eval()
+    q, s = torch.randn(3, 4), torch.randn(5, 4)
+    excluded = torch.tensor([False, True, False])
+    full, _, full_loss = model(q, s, s, query_padding_mask=excluded)
+    compact, _, compact_loss = model(q[~excluded], s, s)
+    torch.testing.assert_close(full[~excluded], compact)
+    torch.testing.assert_close(full_loss, compact_loss)
+
+
+def test_capped_sparse_cross_routing_rejects_inactive_target_rows():
+    cfg = plain_config(SparseTopKAttentionConfig)
+    cfg.experts_config.capacity_factor = 0.5
+    model = cfg.build().eval()
+    q, s = torch.randn(2, 3, 4), torch.randn(2, 5, 4)
+    padding = torch.zeros(2, 3, dtype=torch.bool)
+    output, _, _ = model(q, s, s, query_padding_mask=padding)
+    assert torch.isfinite(output).all()
+    padding[1, 2] = True
+    with pytest.raises(ValueError, match="cross-attention queries"):
+        model(q, s, s, query_padding_mask=padding)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "SelfAttentionConfig",
+        "IndependentAttentionConfig",
+        "DifferentialAttentionConfig",
+        "LinearAttentionConfig",
+        "LinformerAttentionConfig",
+        "PerformerAttentionConfig",
+    ],
+)
+def test_query_padding_keeps_projection_overflow_out_of_valid_gradients(kind):
+    import emperor.attention as attention
+    from emperor.linears import LinearLayerConfig
+
+    cfg = replace(
+        plain_config(getattr(attention, kind)),
+        target_dtype=torch.float16,
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    layer = cfg.build().eval()
+    with torch.no_grad():
+        for name, param in layer.projector.named_parameters():
+            if param.ndim == 2:
+                torch.nn.init.eye_(param)
+                if name.startswith("query_model."):
+                    param.mul_(2)
+    q = torch.zeros(1, 2, 4, dtype=torch.float16)
+    q[0, 0, 0] = 0.5
+    source = torch.zeros(1, 3, 4, dtype=q.dtype)
+    source[0, :, 0] = torch.tensor([1.0, -1.0, 2.0])
+    padding = torch.tensor([[False, True]])
+
+    def read(replacement):
+        queries = q.clone()
+        queries[0, 1, 0] = replacement
+        queries.requires_grad_()
+        keys = source.clone().requires_grad_()
+        result = layer(queries, keys, keys, query_padding_mask=padding)[0]
+        grads = torch.autograd.grad(
+            result[0, 0].float().sum(), (queries, keys, *layer.parameters())
+        )
+        assert result.isfinite().all() and all(grad.isfinite().all() for grad in grads)
+        return result[0, 0], grads
+
+    clean = read(0.0)
+    torch.testing.assert_close(read(torch.finfo(q.dtype).max), clean, atol=0, rtol=0)

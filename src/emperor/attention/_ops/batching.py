@@ -60,8 +60,17 @@ class BatchDimensionManager:
             input_was_batched=input_was_batched,
             input_was_batch_first=input_was_batch_first,
         )
+        query_padding = attention_inputs.query_padding_mask
+        if query_padding is not None:
+            self.VALIDATOR.validate_query_padding_mask(query_padding, runtime_layout)
+            if query_padding.is_floating_point():
+                query_padding = query_padding.isneginf()
+            query_padding = query_padding.reshape(query.size(1), query.size(0)).to(
+                query.device
+            )
         return replace(
             attention_inputs,
+            query_padding_mask=query_padding,
             query=query,
             key=key,
             value=value,

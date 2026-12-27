@@ -45,20 +45,32 @@ class ProjectionPlan:
         return not self.widths.keys().isdisjoint(("key", "value", "key_value", "qkv"))
 
     def state(
-        self, owner: nn.Module, excluded: Tensor | None, *, shared_queries: bool
+        self,
+        owner: nn.Module,
+        source_padding: Tensor | None,
+        *,
+        query_padding: Tensor | None,
     ) -> AttentionProjectionState:
-        if not self.widths or excluded is None:
+        if not self.widths or (source_padding is None and query_padding is None):
             return AttentionProjectionState()
-        selected = (~excluded).reshape(-1).nonzero().flatten()
-        if selected.numel() == excluded.numel():
-            return AttentionProjectionState()
-        return AttentionProjectionState(
-            active_rows={
-                getattr(owner, f"{role}_model"): (selected, width)
-                for role, width in self.widths.items()
-                if shared_queries or role in ("key", "value", "key_value")
-            }
-        )
+        # Shared inputs use one selection. Rectangular attention has two
+        # independent row spaces, even if the padded lengths happen to match.
+        roles: dict[Tensor, list[str]] = {}
+        for role in self.widths:
+            mask = (
+                source_padding
+                if role in ("key", "value", "key_value")
+                else query_padding
+            )
+            if mask is not None:
+                roles.setdefault(mask, []).append(role)
+        rows: dict[nn.Module, tuple[Tensor, int]] = {}
+        for mask, names in roles.items():
+            selected = (~mask).reshape(-1).nonzero().flatten()
+            if selected.numel() != mask.numel():
+                for role in names:
+                    rows[getattr(owner, f"{role}_model")] = selected, self.widths[role]
+        return AttentionProjectionState(active_rows=rows or None)
 
     @staticmethod
     def empty_loss(model: nn.Module, empty_rows: Tensor) -> Tensor:
@@ -228,8 +240,7 @@ class ProjectorBase(Module):
     @staticmethod
     def __clean_source(tensor: Tensor, mask: Tensor, shared: bool) -> Tensor:
         if shared:
-            dtype = torch.float64 if tensor.dtype == torch.float64 else torch.float32
-            limit = (torch.finfo(dtype).max / tensor.size(-1)) ** 0.5
+            limit = (torch.finfo(tensor.dtype).max / tensor.size(-1)) ** 0.5
             mask = mask & ~(tensor.abs() <= limit)
         return tensor.masked_fill(mask, 0)
 
@@ -317,9 +328,25 @@ class ProjectorBase(Module):
                 attention_inputs = self._sanitize_excluded_sources(
                     attention_inputs, excluded
                 )
-        state = self.projections.state(self, padded, shared_queries=shared_queries)
+        query_padding = padded if shared_queries else None
+        if attention_inputs.query_padding_mask is not None:
+            query_padding = attention_inputs.query_padding_mask.transpose(0, 1)
+            # Padded queries can still participate in the residual stream.
+            # Preserve ordinary finite values when a role has no routing loss.
+            query = self.__clean_source(
+                attention_inputs.query, query_padding[..., None], True
+            )
+            attention_inputs = replace(attention_inputs, query=query)
+        state = self.projections.state(self, padded, query_padding=query_padding)
         inputs = replace(attention_inputs, projection_state=state)
         projections = self._compute_qkv_projections(inputs)
+        if attention_inputs.query_padding_mask is not None:
+            assert query_padding is not None
+            query = projections.query
+            mask = query_padding.view(*query_padding.shape, *([1] * (query.ndim - 2)))
+            projections = replace(
+                projections, query=self.__clean_source(query, mask, True)
+            )
         if excluded is not None:
             projections = self._exclude_projected_sources(
                 projections, excluded, shared_queries=shared_queries

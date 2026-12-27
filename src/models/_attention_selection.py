@@ -7,6 +7,7 @@ from typing import Any, cast, get_args
 from emperor.attention import (
     AttentionVariants,
     DifferentialAttentionConfig,
+    LearnedTokenMixerConfig,
     LinearAttentionConfig,
     MixerAttentionConfig,
     MultiHeadAttentionConfig,
@@ -17,6 +18,8 @@ from emperor.attention import (
     SynthesizerAttentionConfig,
     SynthesizerModeOptions,
 )
+from emperor.experts import MixtureOfExpertsModelConfig
+from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 from emperor.transformer import TransformerDecoderLayer
 from models._attention_options import SELECTION_FIELDS, AttentionPathOptions, Variant
 
@@ -155,14 +158,50 @@ def _fill_template(
     return family(**resolved)
 
 
-def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> Variant:
-    if type(default) is options.attention_option or options.attention_option is None:
-        if all(
-            getattr(options, name) is None
-            for name in SELECTION_FIELDS
-            if name != "attention_option"
+def _validate_projection_controls(
+    default: MultiHeadAttentionConfig,
+    selected: Variant,
+) -> None:
+    """An enabled stack controller needs at least one consumer of the package stack."""
+    stack = default.projection_model_config
+    if stack is None:
+        return
+    if isinstance(selected, (MultiHeadAttentionConfig, LearnedTokenMixerConfig)):
+        if any(template is stack for template in selected.projection_roots().values()):
+            return
+    elif (
+        isinstance(selected, MixerAttentionConfig)
+        and selected.mixing_model_config is stack
+    ):
+        return
+    if isinstance(stack, MixtureOfExpertsModelConfig):
+        stack = stack.stack_config
+    if isinstance(stack, RecurrentCompositionConfig):
+        raise ValueError(
+            f"recurrent_flag is unused by {type(selected).__name__} without the package projection stack."
+        )
+    if isinstance(stack, LayerStackConfig):
+        for name, flag in (
+            ("gate_config", "stack_gate_flag"),
+            ("halting_config", "stack_halting_flag"),
+            ("memory_config", "memory_flag"),
         ):
-            return default
+            if (
+                getattr(stack, "shared_" + name) is not None
+                or getattr(stack.layer_config, name, None) is not None
+            ):
+                raise ValueError(
+                    f"{flag} is unused by {type(selected).__name__} without the package projection stack."
+                )
+
+
+def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> Variant:
+    if all(getattr(options, name) is None for name in SELECTION_FIELDS):
+        if cross and isinstance(default, SparseTopKAttentionConfig):
+            TransformerDecoderLayer.VALIDATOR.validate_cross_attention_config(
+                default, causal_queries=True
+            )
+        return default
     if not isinstance(default, MultiHeadAttentionConfig):
         raise TypeError("Expected a projected package attention default.")
     family = attention_family(options, type(default))
@@ -191,8 +230,13 @@ def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> 
     selected = _fill_template(default, family, options)
     validator = TransformerDecoderLayer.VALIDATOR
     validator.validate_attention_template(selected)
+    _validate_projection_controls(default, selected)
     if cross:
-        validator.validate_cross_attention_config(selected)
+        validator.validate_cross_attention_config(selected, causal_queries=True)
+        if isinstance(selected, SynthesizerAttentionConfig) and selected.query_offset:
+            raise ValueError(
+                "Translation cross-attention requires query_offset=0 to retain the full decoder capacity."
+            )
     else:
         validator.validate_aligned_positions(
             cast(AttentionVariants.SelfProcessing, selected)

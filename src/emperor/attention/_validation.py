@@ -75,7 +75,11 @@ class MultiHeadAttentionValidator(
         cls.validate_head_divisibility(model)
         cls.validate_grouping_configuration(model)
         cls.validate_projection_roles(model.cfg)
-        cls.validate_projection_isolation(model.cfg)
+        if model.cfg.source_memory_flag:
+            cls.validate_independent_rows(
+                model.cfg.source_memory_config,
+                f"{type(model.cfg).__name__}.source_memory_config",
+            )
 
     @staticmethod
     def validate_optional_flag(name: str, value: object) -> None:
@@ -214,6 +218,12 @@ class MultiHeadAttentionValidator(
         *,
         token_mask: "Tensor | None",
     ) -> None:
+        if attention_inputs.query_padding_mask is not None and cls.uses_query_padding(
+            attention_inputs
+        ):
+            raise ValueError(
+                "query_padding_mask is for cross-attention. Shared Q/K/V use k_padding_mask."
+            )
         cls.validate_grouping_forward_inputs(model, attention_inputs)
         if (
             attention_inputs.static_key is not None

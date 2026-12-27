@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from emperor import attention as A
+import emperor.attention as A
 from emperor.linears import LinearLayerConfig
 from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import model_package
@@ -161,3 +161,87 @@ def test_mlp_mixer_keeps_chunk_memory_when_switching_to_standard_attention():
         p.grad is not None and p.grad.count_nonzero()
         for p in layer.projector.source_memory.parameters()
     )
+
+
+@pytest.mark.parametrize("name", PACKAGES)
+@pytest.mark.parametrize("heads", [0, 3])
+def test_explicit_attention_head_count_is_checked_before_the_patch_model(name, heads):
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="num_heads"):
+        configuration(
+            name, token_mixer_option=A.SelfAttentionConfig, token_mixer_num_heads=heads
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("name", PACKAGES)
+@pytest.mark.parametrize(
+    "family", [A.SelfAttentionConfig, A.FourierMixerConfig, A.DepthwiseMixerConfig]
+)
+def test_explicit_soft_token_routing_is_never_discarded(name, family):
+    from tests.model_packages.test_memory_expert_parity import soft_routing
+
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="token_mixer_soft_moe_config"):
+        configuration(
+            name, token_mixer_option=family, token_mixer_soft_moe_config=soft_routing()
+        )
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "name, argument",
+    [
+        ("mlp_mixer/linear", "--token-mixer-variant-config"),
+        ("vit/linear", "--attn-variant-config"),
+        ("transformer/linear", "--encoder-attn-variant-config"),
+    ],
+)
+@pytest.mark.parametrize("field, value", [("num_layers", 0), ("hidden_dim", -1)])
+def test_invalid_positional_mixer_stack_is_caught_before_any_child_build(
+    name, argument, field, value
+):
+    from dataclasses import replace
+
+    from models._projection_model import projection_stack_config
+    from tests.model_packages.test_sequence_expansion import (
+        configuration as package_config,
+    )
+
+    stack = projection_stack_config(
+        LinearLayerConfig(bias_flag=False), num_layers=2, hidden_dim=10
+    )
+    bad = replace(stack, **{field: value})
+    template = A.MixerAttentionConfig(mixing_model_config=bad)
+    options = parse_overrides(name, argument, serialize_config_value(template))
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=field):
+        package_config(name, options)
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "name, option, family",
+    [
+        ("mlp_mixer/linear", "token_mixer_option", A.DepthwiseMixerConfig),
+        ("vit/linear", "attention_option", A.LinearAttentionConfig),
+        ("bert/linear", "attention_option", A.GMLPMixerConfig),
+        ("gpt/linear", "attention_option", A.RetentionConfig),
+        ("transformer/linear", "encoder_attn_option", A.FourierMixerConfig),
+        ("transformer/linear", "decoder_self_attn_option", A.MambaMixerConfig),
+        ("transformer/linear", "decoder_cross_attn_option", A.LinformerAttentionConfig),
+    ],
+)
+def test_expanding_stages_check_the_selected_path_at_configuration(
+    name, option, family
+):
+    from tests.model_packages.test_sequence_expansion import LINEAR_ARGUMENTS
+    from tests.model_packages.test_sequence_expansion import (
+        configuration as package_config,
+    )
+
+    settings = parse_overrides(name, *LINEAR_ARGUMENTS)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="SequenceExpansion"):
+        package_config(name, settings | {option: family})
+    assert torch.equal(before, torch.random.get_rng_state())

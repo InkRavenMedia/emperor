@@ -173,7 +173,9 @@ def build_encoder_stack(
         residual_rms_norm_epsilon=runtime.mixer_residual_rms_norm_epsilon,
     )
     attention_config = cast(TokenMixerOptions, runtime).select_token_mixer(
-        build_attention(runtime, tokens), runtime.batch_size
+        build_attention(runtime, tokens),
+        runtime.batch_size,
+        soft_routing=runtime.token_mixer_soft_moe_config is not None,
     )
     channel_mixing_model_config = build_channel_model(runtime)
     channel_stack_config = SoftMoEStackBuilder(

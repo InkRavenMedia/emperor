@@ -2,7 +2,7 @@ from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from types import ModuleType
 
-from emperor.attention import MixerAttentionConfig
+from emperor.attention import MixerAttentionConfig, TokenMixerConfig
 from emperor.config import ConfigBase
 from emperor.embedding.absolute import (
     TextLearnedPositionalEmbeddingConfig,
@@ -16,8 +16,12 @@ from emperor.layers import (
 )
 from emperor.transformer import (
     SequenceExpansionConfig,
+    TransformerDecoderBlockLayer,
     TransformerDecoderBlockLayerConfig,
+    TransformerDecoderLayerConfig,
+    TransformerEncoderBlockLayer,
     TransformerEncoderBlockLayerConfig,
+    TransformerEncoderLayerConfig,
 )
 from emperor.transformer.sequence_expansion import SequenceExpansion
 from models._sequence_expansion_controls import (
@@ -142,15 +146,31 @@ def with_expansion_attention_capacity(
     _, layers = expansion_schedule(config)
     capacity = input_length + passes * growth
     for layer in layers:
-        self_attention = getattr(layer, "self_attention_config", None)
-        if self_attention is None:
+        if isinstance(layer, TransformerDecoderLayerConfig):
+            self_attention = layer.self_attention_config
+            cross_attention = layer.cross_attention_config
+            if growth:
+                TransformerDecoderBlockLayer.VALIDATOR.validate_expansion_components(
+                    layer
+                )
+        elif isinstance(layer, TransformerEncoderLayerConfig):
             self_attention = layer.attention_config
-        if isinstance(self_attention, MixerAttentionConfig):
+            cross_attention = None
+            if growth:
+                TransformerEncoderBlockLayer.VALIDATOR.validate_expansion_components(
+                    layer
+                )
+        else:
+            raise TypeError(
+                "Expansion requires a Transformer encoder or decoder layer."
+            )
+        if self_attention is None:
+            raise ValueError("Expansion requires a configured self-attention path.")
+        if isinstance(self_attention, (MixerAttentionConfig, TokenMixerConfig)):
             self_attention.sequence_length = capacity
         else:
             self_attention.target_sequence_length = capacity
             self_attention.source_sequence_length = capacity
-        cross_attention = getattr(layer, "cross_attention_config", None)
         if cross_attention is not None:
             cross_attention.target_sequence_length = capacity
             if source_capacity is not None:

@@ -8,6 +8,7 @@ from emperor._validation import (
     ConfigurationVisit,
     ValidatorBase,
 )
+from emperor.attention._projection_validation import ProjectionTemplateValidator
 from emperor.layers import LayerState
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
         VALIDATOR: _MemoryValidator
 
 
-class MixerAttentionValidator(ValidatorBase):
+class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
     OPTIONAL_FIELDS = {
         "source_memory_config",
     }
@@ -38,6 +39,8 @@ class MixerAttentionValidator(ValidatorBase):
         if cfg.source_memory_config is not None:
             cls.validate_memory_config(cfg.source_memory_config)
         cls._validate_mixing_model_config(cfg.mixing_model_config)
+        width = cast(int, cfg.sequence_length) + cfg.memory_sequence_length()
+        cls.validate_projection_stack(cfg.mixing_model_config, width, width)
         AdaptiveGroupingTraversal(
             cfg.mixing_model_config,
             root="MixerAttentionConfig.mixing_model_config",
