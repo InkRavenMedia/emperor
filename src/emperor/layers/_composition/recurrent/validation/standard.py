@@ -32,12 +32,16 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
     def validate(cls, model: object) -> None:
         model = cast("RecurrentLayer", model)
         cfg = model.cfg
+        cls.validate_config(cfg)
+        cls._validate_runtime_owner(model, cfg)
+
+    @classmethod
+    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
         cls.__validate_config_fields(cfg)
         cls.__validate_iteration_controls(cfg)
         cls.__validate_stable_dimensions(cfg.input_dim, cfg.output_dim)
         cls.__validate_block_config(cfg.block_config)
         cls.__validate_controllers(cfg)
-        cls._validate_runtime_owner(model, cfg)
 
     @classmethod
     def __validate_config_fields(cls, cfg: RecurrentLayerConfig) -> None:

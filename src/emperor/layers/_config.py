@@ -34,10 +34,6 @@ _TOKEN_PROCESSING_MODEL_FIELDS = (
     "self_attention_config",
     "cross_attention_config",
     "projection_model_config",
-    "query_model_config",
-    "key_model_config",
-    "value_model_config",
-    "output_model_config",
     "mixing_model_config",
     "model_config",
 )
@@ -226,8 +222,11 @@ class LayerConfig(ConfigBase):
         if isinstance(config, LinearLayerConfig):
             yield config, inside_expert
             return
+        projection_roots = getattr(config, "projection_roots", None)
         if isinstance(config, RecurrentCompositionConfig):
             children = config.transition_configs()
+        elif callable(projection_roots):
+            children = (getattr(config, "experts_config", None), *projection_roots().values())
         else:
             expert = getattr(config, "expert_model_config", None)
             if isinstance(expert, ConfigBase):

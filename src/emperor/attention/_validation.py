@@ -70,6 +70,7 @@ class MultiHeadAttentionValidator(
         cls.validate_head_divisibility(model)
         cls.validate_grouping_configuration(model)
         cls.validate_projection_roles(model.cfg)
+        cls.validate_projection_isolation(model.cfg)
 
     @classmethod
     def validate_projection_roles(cls, cfg: "MultiHeadAttentionConfig") -> None:
@@ -112,15 +113,49 @@ class MultiHeadAttentionValidator(
                 continue
             signature = (id(template), inputs, outputs)
             if signature not in checked:
+                cls.validate_projection_state(template, cfg.projection_field(role))
                 cls.validate_projection_stack(template, inputs, outputs)
                 checked.add(signature)
+
+    @staticmethod
+    def validate_projection_state(template: object, path: str) -> None:
+        from emperor.experts import (
+            MixtureOfExpertsLayerConfig,
+            MixtureOfExpertsModelConfig,
+            RoutingInitializationMode,
+            TokenMixtureOfExpertsConfig,
+        )
+        from emperor.layers import LayerStackConfig
+
+        if isinstance(template, LayerStackConfig) and isinstance(
+            template.layer_config, MixtureOfExpertsLayerConfig
+        ):
+            raise ValueError(
+                f"{path} requires a MixtureOfExpertsModelConfig to carry expert assignments."
+            )
+        if isinstance(template, MixtureOfExpertsModelConfig) and isinstance(
+            template.stack_config, LayerStackConfig
+        ):
+            leaf = getattr(
+                template.stack_config.layer_config, "layer_model_config", None
+            )
+            if isinstance(leaf, TokenMixtureOfExpertsConfig) and (
+                leaf.routing_initialization_mode is RoutingInitializationMode.DISABLED
+                or leaf.compute_expert_mixture_flag is not True
+            ):
+                raise ValueError(
+                    f"{path} requires internal routing and a reduced mixture per token."
+                )
 
     @classmethod
     def validate_projection_stack(
         cls, template: object, input_dim: int, output_dim: int
     ) -> None:
+        from emperor.augmentations.adaptive_parameters import AdaptiveLinearLayerConfig
         from emperor.experts import MixtureOfExpertsModelConfig
         from emperor.layers import (
+            Layer,
+            LayerConfig,
             LayerStack,
             LayerStackConfig,
             RecurrentCompositionConfig,
@@ -132,19 +167,35 @@ class MultiHeadAttentionValidator(
             linear_validator = cast(
                 type[LinearAbstract], linear.registry_owner()
             ).VALIDATOR
-            linear_validator.validate_required_fields(linear)
-            linear_validator.validate_field_types(linear)
+            if isinstance(linear, AdaptiveLinearLayerConfig):
+                linear.VALIDATOR.validate_config(
+                    linear, input_dim=input_dim, output_dim=output_dim
+                )
+            else:
+                linear_validator.validate_required_fields(linear)
+                linear_validator.validate_field_types(linear)
+        elif type(template) is LayerConfig:
+            layer = replace(template, input_dim=input_dim, output_dim=output_dim)
+            layer_owner = cast(type[Layer], layer.registry_owner())
+            layer_owner.VALIDATOR.validate_config(layer)
+            cls.validate_projection_stack(
+                layer.layer_model_config, input_dim, output_dim
+            )
         elif isinstance(template, LayerStackConfig):
             stack = replace(template, input_dim=input_dim, output_dim=output_dim)
             owner = cast(type[LayerStack], stack.registry_owner())
             owner.VALIDATOR.validate_config(stack)
+            for child in owner.resolved_layer_configs(stack):
+                cls.validate_projection_stack(
+                    child, cast(int, child.input_dim), cast(int, child.output_dim)
+                )
         elif isinstance(template, RecurrentCompositionConfig):
             if input_dim != output_dim:
                 raise ValueError(
                     "Projection input_dim and output_dim must be equal for recurrent composition."
                 )
             recurrent = replace(template, input_dim=input_dim, output_dim=output_dim)
-            recurrent.registry_owner().VALIDATOR.validate_required_fields(recurrent)
+            recurrent.registry_owner().VALIDATOR.validate_config(recurrent)
             for block in recurrent.transition_configs():
                 cls.validate_projection_stack(block, input_dim, output_dim)
         elif isinstance(template, MixtureOfExpertsModelConfig):
@@ -311,7 +362,6 @@ class MultiHeadAttentionValidator(
             attention_inputs.key_padding_mask,
             attention_inputs.attention_mask,
         )
-        cls.validate_projection_isolation(model, attention_inputs)
 
     @staticmethod
     def validate_runtime_layout(

@@ -1,0 +1,335 @@
+"""Sparse routing observes only the rows its visibility contract permits."""
+
+from dataclasses import fields
+
+import pytest
+import torch
+
+from emperor.attention import SparseTopKAttentionConfig
+from emperor.sampler import BranchRouterConfig, CentroidRouterConfig, SignBalanceConfig
+from tests.support.attention import (
+    build_attention_config,
+    make_mixture_of_experts_model_config,
+    make_projection_model_config,
+)
+from tests.unit.test_halting import soft_config as soft_halting_config
+
+
+def sparse_config(*, causal=False, expert_kv=False, top_k=2):
+    return build_attention_config(
+        SparseTopKAttentionConfig,
+        batch_size=2,
+        num_heads=2,
+        embedding_dim=4,
+        target_sequence_length=5,
+        source_sequence_length=5,
+        batch_first_flag=True,
+        causal_attention_mask_flag=causal,
+        use_kv_expert_models_flag=expert_kv,
+        experts_num_experts=4,
+        experts_top_k=top_k,
+        experts_stack_num_layers=1,
+    )
+
+
+def nested_experts(cfg):
+    nested = make_mixture_of_experts_model_config(
+        4, 4, top_k=2, num_experts=4, expert_stack_num_layers=1, num_layers=1
+    )
+    cfg.experts_config.sampler_config.router_config.model_config = nested
+    leaf = nested.stack_config.layer_config.layer_model_config
+    leaf.weighted_parameters_flag = True
+    return leaf
+
+
+def use_branch(sampler):
+    router = sampler.router_config
+    sampler.normalize_probabilities_flag = True
+    sampler.router_config = BranchRouterConfig(
+        **{field.name: getattr(router, field.name) for field in fields(router)}
+    )
+
+
+def configure_coupling(cfg, kind):
+    if kind == "capacity":
+        cfg.experts_config.capacity_factor = 0.8
+    elif kind == "branch":
+        use_branch(cfg.experts_config.sampler_config)
+    elif kind == "nested_branch":
+        use_branch(nested_experts(cfg).sampler_config)
+    else:
+        nested_experts(cfg).capacity_factor = 0.8
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_root_scorer_requires_independent_nonnegative_routes(signed):
+    cfg = sparse_config(causal=True)
+    if signed:
+        cfg.experts_config.sampler_config.router_config = CentroidRouterConfig(
+            num_experts=4, input_dim=4, noisy_topk_flag=False
+        )
+    else:
+        use_branch(cfg.experts_config.sampler_config)
+    reason = "nonnegative gates" if signed else "independent token routing"
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=reason):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("kind", ["nested_branch", "nested_capacity"])
+def test_causal_routing_rejects_coupled_scorers_before_bias_initialization(kind):
+    cfg = sparse_config(causal=True)
+    cfg.add_key_value_bias_flag = True
+    configure_coupling(cfg, kind)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=r"router_config\.model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("training", [True, False])
+def test_pointwise_nested_scorer_preserves_prefix_and_batch_isolation(training):
+    torch.manual_seed(13)
+    cfg = sparse_config(causal=True)
+    nested_experts(cfg)
+    model = cfg.build().train(training)
+    x = torch.randn(2, 5, 4, requires_grad=True)
+    original = model(x, x, x)[0]
+    changed = x.detach().clone()
+    changed[0, 3:] += 2
+    changed[1] -= 2
+    after = model(changed, changed, changed)[0]
+    torch.testing.assert_close(original[0, :3], after[0, :3], rtol=0, atol=0)
+    assert not torch.equal(original[0, 3:], after[0, 3:])
+    gradient = torch.autograd.grad(original[0, :3].square().sum(), x)[0]
+    assert gradient[0, :3].count_nonzero() > 0
+    assert gradient[0, 3:].count_nonzero() == gradient[1].count_nonzero() == 0
+
+
+@pytest.mark.parametrize(
+    "kind", ["branch", "capacity", "nested_branch", "nested_capacity"]
+)
+@pytest.mark.parametrize("target, source", [(5, 4), (3, 5), (5, 5)])
+def test_hard_exclusions_block_global_routing_before_projection(kind, target, source):
+    cfg = sparse_config()
+    configure_coupling(cfg, kind)
+    model = cfg.build()
+    q, kv = torch.randn(2, target, 4), torch.randn(2, source, 4)
+    triangle = torch.ones(target, source, dtype=torch.bool).triu(1)
+    per_head = torch.zeros(4, target, source)
+    per_head[1, 0, 1] = -torch.inf
+    calls = []
+    with model.projector.sampler.router.register_forward_pre_hook(
+        lambda _module, args: calls.append(args[0])
+    ):
+        for mask in (triangle, per_head):
+            with pytest.raises(
+                ValueError, match="capacity_factor|independent token routing"
+            ):
+                model.validate_attention_masks(q, kv, None, mask)
+            with pytest.raises(
+                ValueError, match="capacity_factor|independent token routing"
+            ):
+                model(q, kv, kv, attention_mask=mask)
+    assert calls == []
+    for mask in (
+        torch.zeros_like(triangle),
+        torch.ones_like(triangle),
+        -0.75 * triangle,
+    ):
+        out, _, _ = model(q, kv, kv, attention_mask=mask)
+        assert torch.isfinite(out).all()
+
+
+@pytest.mark.parametrize(
+    "kind", ["branch", "capacity", "nested_branch", "nested_capacity"]
+)
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_coupled_self_queries_cannot_use_padded_rows(kind, expert_kv):
+    cfg = sparse_config(expert_kv=expert_kv)
+    configure_coupling(cfg, kind)
+    model = cfg.build()
+    x = torch.randn(2, 5, 4)
+    padding = torch.tensor([[False] * 4 + [True], [False] * 5])
+    for mask in (
+        padding,
+        torch.zeros_like(padding, dtype=x.dtype).masked_fill(padding, -torch.inf),
+    ):
+        with pytest.raises(
+            ValueError, match="capacity_factor|independent token routing"
+        ):
+            model.validate_attention_masks(x, x, mask, None)
+        with pytest.raises(
+            ValueError, match="capacity_factor|independent token routing"
+        ):
+            model(x, x, x, mask)
+    assert torch.isfinite(model(x, x, x, torch.zeros_like(padding))[0]).all()
+    if not expert_kv:
+        q = torch.randn(2, 3, 4)
+        assert model(q, x, x, padding)[0].shape == q.shape
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "switch_loss_weight",
+        "coefficient_of_variation_loss_weight",
+        "zero_centred_loss_weight",
+        "mutual_information_loss_weight",
+    ],
+)
+def test_nested_scoring_loss_cannot_be_silently_discarded(field):
+    cfg = sparse_config()
+    setattr(nested_experts(cfg).sampler_config, field, 0.1)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=r"router_config\.model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_unsupported_mutual_information_is_rejected_before_sampling():
+    cfg = sparse_config()
+    cfg.experts_config.sampler_config.switch_loss_weight = 0.1
+    cfg.experts_config.sampler_config.mutual_information_loss_weight = 0.1
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="mutual_information_loss_weight"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_scoring_stack_rejects_a_ponder_penalty_before_initialization():
+    cfg = sparse_config()
+    stack = cfg.experts_config.sampler_config.router_config.model_config
+    stack.hidden_dim = 4
+    stack.layer_config.halting_config = soft_halting_config(ponder_cost_weight=0.1)
+    before = torch.random.get_rng_state()
+    with pytest.raises(
+        ValueError, match=r"router_config\.model_config.*halting_config"
+    ):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def penalized_layer(*, expert_kv=False, top_k=2):
+    cfg = sparse_config(expert_kv=expert_kv, top_k=top_k)
+    sampler = cfg.experts_config.sampler_config
+    sampler.router_config.model_config = make_projection_model_config()
+    sampler.switch_loss_weight = 0.1
+    sampler.zero_centred_loss_weight = 0.2
+    return cfg.build().double()
+
+
+def penalty_oracle(rows, weight, bias, top_k):
+    logits = rows @ weight + bias
+    probabilities = logits.softmax(-1)
+    picks = probabilities.argsort(descending=True)[:, :top_k]
+    counts = torch.bincount(picks.flatten(), minlength=4)
+    frequencies = counts.float() / picks.numel()
+    switch = 4 * (probabilities.mean(0) * frequencies).sum()
+    centred = logits.logsumexp(-1).square().mean()
+    return 0.1 * switch + 0.2 * centred
+
+
+@pytest.mark.parametrize("expert_kv", [False, True])
+@pytest.mark.parametrize("top_k", [1, 2])
+@pytest.mark.parametrize("training", [False, True])
+def test_padding_is_absent_from_dispatch_and_penalties(expert_kv, top_k, training):
+    torch.manual_seed(7)
+    model = penalized_layer(expert_kv=expert_kv, top_k=top_k).train(training)
+    x = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    padding = torch.tensor(
+        [[True, False, False, False, True], [False, True, False, True, False]]
+    )
+    active = x.transpose(0, 1)[~padding.T]
+    calls = []
+    router = model.projector.sampler.router
+    with (
+        router.register_forward_pre_hook(lambda _module, args: calls.append(args[0])),
+        model.projector.query_model.register_forward_pre_hook(
+            lambda _module, args: calls.append(args[0])
+        ),
+    ):
+        out, weights, loss = model(x, x, x, padding)
+    assert weights is None and len(calls) == 2
+    for rows in calls:
+        torch.testing.assert_close(rows, active)
+    assert out[padding].count_nonzero() == 0
+    weight, bias = router.parameters()
+    expected = penalty_oracle(active, weight, bias, top_k)
+    torch.testing.assert_close(loss, expected, rtol=1e-12, atol=1e-12)
+    leaves = (x, weight, bias)
+    actual_gradients = torch.autograd.grad(loss, leaves, retain_graph=True)
+    oracle_gradients = torch.autograd.grad(expected, leaves)
+    torch.testing.assert_close(
+        actual_gradients, oracle_gradients, rtol=1e-12, atol=1e-12
+    )
+    assert actual_gradients[0][padding].count_nonzero() == 0
+    changed = x.detach().masked_fill(padding[..., None], 10.0)
+    additive = x.new_zeros(padding.shape).masked_fill(padding, -torch.inf)
+    after, _, changed_loss = model(changed, changed, changed, additive)
+    torch.testing.assert_close((out, loss), (after, changed_loss), rtol=0, atol=0)
+    for sample, excluded, result in zip(x, padding, out, strict=True):
+        tokens = sample[~excluded]
+        torch.testing.assert_close(
+            result[~excluded], model(tokens, tokens, tokens)[0], rtol=1e-12, atol=1e-12
+        )
+    objective = (out * torch.randn_like(out)).sum() + loss
+    gradient = torch.autograd.grad(objective, x)[0]
+    assert gradient[padding].count_nonzero() == 0
+    assert gradient[~padding].count_nonzero() > 0
+
+
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_completely_padded_queries_have_zero_penalty_and_clear_previous_route(
+    expert_kv,
+):
+    model = penalized_layer(expert_kv=expert_kv)
+    x = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    previous = model(x, x, x)
+    mask = torch.ones(2, 5, dtype=torch.bool)
+    out, weights, loss = model(x, x, x, mask)
+    assert weights is None and torch.isfinite(out).all()
+    assert out.count_nonzero() == loss.count_nonzero() == 0
+    assert model.projector.sampler.get_auxiliary_loss().item() == 0
+    assert torch.autograd.grad(out.sum(), x, retain_graph=True)[0].count_nonzero() == 0
+    assert torch.autograd.grad(loss, x)[0].count_nonzero() == 0
+    torch.testing.assert_close(model(x, x, x), previous)
+
+
+def test_padding_does_not_update_routing_balance_statistics():
+    cfg = sparse_config(top_k=1)
+    sampler = cfg.experts_config.sampler_config
+    sampler.balancing_config = SignBalanceConfig(gain=0.1)
+    sampler.router_config.model_config = make_projection_model_config()
+    model = cfg.build()
+    router = model.projector.sampler.router
+    weight, bias = router.parameters()
+    with torch.no_grad():
+        weight.copy_(torch.eye(4))
+        bias.zero_()
+    x = torch.zeros(2, 5, 4)
+    x[:, 0, 0] = 2.0
+    x[:, 1:, 1] = 2.0
+    mask = torch.tensor([[False] + [True] * 4] * 2)
+    model(x, x, x, mask)
+    # Only expert 0 received a valid query, so the three others need a boost.
+    actual = model.projector.sampler.sampler_model.balance.bias
+    torch.testing.assert_close(actual, torch.tensor([-0.1, 0.1, 0.1, 0.1]))
+
+
+def test_cross_attention_padding_does_not_remove_queries():
+    model = penalized_layer()
+    q = torch.randn(2, 3, 4, dtype=torch.float64)
+    kv = torch.randn(2, 5, 4, dtype=torch.float64)
+    padding = torch.tensor(
+        [[True, False, False, False, True], [False, True, False, True, False]]
+    )
+    _, _, loss = model(q, kv, kv, padding)
+    weight, bias = model.projector.sampler.router.parameters()
+    expected = penalty_oracle(q.transpose(0, 1).flatten(0, 1), weight, bias, 2)
+    torch.testing.assert_close(loss, expected, rtol=1e-12, atol=1e-12)
+    # Static K/V select a separate source even if the three dynamic inputs alias.
+    static = torch.randn(4, 5, 2, dtype=torch.float64)
+    _, _, static_loss = model(q, q, q, padding, static_k=static, static_v=static)
+    torch.testing.assert_close(static_loss, expected, rtol=1e-12, atol=1e-12)

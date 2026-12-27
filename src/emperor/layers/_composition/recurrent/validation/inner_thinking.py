@@ -15,15 +15,14 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
     OPTIONAL_FIELDS = {*RecurrentLayerValidator.OPTIONAL_FIELDS, "thinking_step_scale"}
 
     @classmethod
-    def validate(cls, model: object) -> None:
+    def validate_config(cls, config: InnerThinkingRecurrentConfig) -> None:
         from emperor.sampler import TokenSamplerConfig
 
-        config = model.cfg
         if not isinstance(config, InnerThinkingRecurrentConfig):
             raise TypeError(
                 "InnerThinkingRecurrent requires InnerThinkingRecurrentConfig."
             )
-        super().validate(model)
+        super().validate_config(config)
         for name in ("input_dim", "output_dim", "max_steps"):
             if isinstance(getattr(config, name), bool):
                 raise TypeError(f"{name} must be an integer, not bool.")

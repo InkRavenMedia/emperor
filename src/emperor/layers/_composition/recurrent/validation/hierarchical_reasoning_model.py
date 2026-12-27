@@ -35,6 +35,11 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
     @classmethod
     def validate(cls, model: object) -> None:
         config = cast("HierarchicalReasoningModelRecurrentConfig", model.cfg)
+        cls.validate_config(config)
+        cls._validate_runtime_owner(model, config)
+
+    @classmethod
+    def validate_config(cls, config: HierarchicalReasoningModelRecurrentConfig) -> None:
         cls.__validate_config_fields(config)
         transitions_per_iteration = cast(int, config.low_cycles) + 1
         cls._validate_iteration_controls(
@@ -48,7 +53,6 @@ class HierarchicalReasoningModelRecurrentValidator(RecurrentCycleValidator):
         cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation
         )
-        cls._validate_runtime_owner(model, config)
 
     @classmethod
     def __validate_config_fields(

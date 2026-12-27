@@ -212,8 +212,8 @@ owners = ["emperor.experiments._tasks", "emperor.experiments._tasks", "emperor.e
 [[interfaces]]
 module = "emperor.attention"
 kind = "runtime"
-exports = ["AttentionSourceMemoryConfig", "MultiHeadAttentionConfig", "SelfAttentionConfig", "SelfAttentionProjectionStrategy", "IndependentAttentionConfig", "SparseTopKAttentionConfig", "SoftMixtureAttentionConfig", "MixerAttentionConfig", "AttentionLayerState", "AttentionMonitorCallback"]
-owners = ["emperor.attention._memory.config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._state", "emperor.attention._monitoring.callback"]
+exports = ["AttentionSourceMemoryConfig", "MultiHeadAttentionConfig", "SelfAttentionConfig", "SelfAttentionProjectionStrategy", "AttentionNormalizerOptions", "IndependentAttentionConfig", "SparseTopKAttentionConfig", "SoftMixtureAttentionConfig", "MixerAttentionConfig", "AttentionLayerState", "AttentionMonitorCallback"]
+owners = ["emperor.attention._memory.config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._config", "emperor.attention._state", "emperor.attention._monitoring.callback"]
 
 [[interfaces]]
 module = "emperor.augmentations"

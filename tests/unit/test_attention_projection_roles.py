@@ -206,14 +206,10 @@ def test_coupled_descendants_cannot_leak_across_masked_rows(role):
     with pytest.raises(ValueError, match=name):
         replace(cfg, causal_attention_mask_flag=True).build()
     assert torch.equal(before, torch.random.get_rng_state())
-    model = cfg.build()
-    x = torch.randn(2, 6, 4)
-    for args in (
-        {"attention_mask": torch.ones(6, 6, dtype=torch.bool).triu(1)},
-        {"k_padding_mask": torch.tensor([[False] * 5 + [True]] * 2)},
-    ):
-        with pytest.raises(ValueError, match=name):
-            model(x, x, x, **args)
+    # Even without a mask coupling lets a different batch example change an output.
+    with pytest.raises(ValueError, match=name):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -319,3 +315,89 @@ def test_recurrent_bad_geometry_or_missing_transition_fails_before_initializatio
         with pytest.raises(ValueError, match=message):
             replace(cfg, key_model_config=template).build()
         assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"max_steps": 0},
+        {"max_steps": 1},
+        {"iteration_increment": 0},
+        {"initial_iterations": -1},
+        {"recurrent_normalization": 1},
+        {"block_config": object()},
+    ],
+)
+def test_bad_recurrent_roles_fail_before_sibling_or_bias_initialization(changes):
+    cfg = replace(
+        plain_config(add_key_value_bias_flag=True),
+        key_model_config=replace(make_recurrent_projection_model_config(), **changes),
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError)):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize("issue", ["bias-type", "bias-conflict", "missing-generator"])
+def test_bad_leaf_fails_before_sibling_or_bias_initialization(wrapped, issue):
+    stack = (
+        make_projection_model_config() if issue == "bias-type" else adaptive_stack(2)
+    )
+    child = stack.layer_config.layer_model_config
+    if issue == "bias-type":
+        child.bias_flag = "no"
+    elif issue == "bias-conflict":
+        child.bias_flag = False
+    else:
+        child.adaptive_augmentation_config.bias_config.model_config = None
+    cfg = replace(
+        plain_config(add_key_value_bias_flag=True),
+        key_model_config=stack if wrapped else child,
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError)):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_inactive_shared_projection_is_not_used_for_template_discovery():
+    from emperor.layers import LayerConfig
+    from emperor.linears import LinearLayerConfig
+
+    supplied = LinearLayerConfig(bias_flag=False)
+    cfg = replace(
+        plain_config(), **{role + "_model_config": supplied for role in ROLES}
+    )
+    assert LayerConfig.find_processing_linear_template(cfg) is supplied
+
+
+@pytest.mark.parametrize("role", ["query", "output"])
+@pytest.mark.parametrize(
+    "issue", ["unreduced", "routeless", "stack-only", "global-capacity"]
+)
+def test_expert_override_requires_one_independently_routed_output_per_token(
+    role, issue
+):
+    from emperor.experts import RoutingInitializationMode
+    from tests.support.attention import make_mixture_of_experts_model_config
+
+    template = make_mixture_of_experts_model_config(
+        4, 4, top_k=2, num_experts=3, expert_stack_num_layers=1, num_layers=1
+    )
+    leaf = template.stack_config.layer_config.layer_model_config
+    if issue == "unreduced":
+        leaf.compute_expert_mixture_flag = False
+    elif issue == "routeless":
+        leaf.routing_initialization_mode = RoutingInitializationMode.DISABLED
+        leaf.sampler_config = None
+    elif issue == "global-capacity":
+        leaf.capacity_factor = 0.5
+    else:
+        template = template.stack_config
+    cfg = replace(plain_config(), **{role + "_model_config": template})
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=role + "_model_config"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())

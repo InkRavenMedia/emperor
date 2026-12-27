@@ -52,6 +52,12 @@ class SoftMixtureAttentionValidator(MixtureOfAttentionHeadsValidator):
             raise ValueError(
                 "Soft MoE attention does not support relative positions for slots."
             )
+        cls.validate_independent_rows(
+            experts.expert_model_config, "experts_config.expert_model_config"
+        )
+        cls.validate_independent_rows(
+            experts.router_config, "experts_config.router_config"
+        )
         validator = cast("_SoftExpertOwner", experts.registry_owner()).VALIDATOR
         validator.validate_config(
             experts,

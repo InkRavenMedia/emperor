@@ -68,12 +68,8 @@ class LayerStackBuilder:
         is_last_layer: bool = False,
         gate_selected: bool = False,
     ) -> Layer:
-        has_stable_dimension = input_dim == output_dim
-        resolved_layer_config = self.__resolve_layer_config(
+        resolved_layer_config = self.resolve_layer_config(
             input_dim, output_dim, is_last_layer, gate_selected
-        )
-        self.__apply_compatibility_overrides(
-            resolved_layer_config, is_last_layer, has_stable_dimension
         )
         layer = cast(Layer, resolved_layer_config.build())
         if gate_selected and self.parallel_gate is not None:
@@ -84,7 +80,7 @@ class LayerStackBuilder:
             layer._mark_as_last_layer()  # pyright: ignore[reportPrivateUsage]
         return layer
 
-    def __resolve_layer_config(
+    def resolve_layer_config(
         self,
         input_dim: int,
         output_dim: int,
@@ -110,6 +106,9 @@ class LayerStackBuilder:
                 resolved.gate_config.placement = None
             else:
                 resolved.gate_config = None
+        self.__apply_compatibility_overrides(
+            resolved, is_last_layer, input_dim == output_dim
+        )
         return resolved
 
     def __resolve_output_layer_overrides(self) -> LayerConfig | None:

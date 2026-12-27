@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor, nn
 
+from emperor._validation import ConfigurationVisit
 from emperor.attention._config import SparseTopKAttentionConfig
 from emperor.attention._ops.projection import ProjectorBase
 from emperor.attention._runtime import (
@@ -34,6 +35,11 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self.value_model = self.__create_kv_model("value", self.value_projection_dim)
         sampler_config = self.experts_config.resolve_sampler_config()
         self.sampler = sampler_config.build_with_router_input_dim(self.embedding_dim)
+        self.couples_rows = False
+        self.compact_padding = False
+        for visit in ConfigurationVisit.walk(self.experts_config, "experts_config"):
+            self.couples_rows |= self.VALIDATOR.couples_projection_rows(visit.config)
+            self.compact_padding |= self.VALIDATOR.needs_active_queries(visit.config)
 
     def __create_expert_projection(self, output_dim: int) -> nn.Module:
         projection = replace(
@@ -75,22 +81,64 @@ class SparseTopKAttentionProjector(ProjectorBase):
         attention_inputs: MultiHeadAttentionInputs,
     ) -> MultiHeadAttentionInputs:
         state = attention_inputs.projection_state
-        query_rows = attention_inputs.query.contiguous().view(-1, self.embedding_dim)
-        routing = self.__route_queries(query_rows, state)
+        query = attention_inputs.query
+        token_count = query.size(0) * query.size(1)
+        query_rows = query.reshape(token_count, self.embedding_dim)
+        active = self.__active_query_rows(attention_inputs)
+        if active is not None:
+            query_rows = query_rows.index_select(0, active)
+        routing = self.__route_queries(query_rows, state, active)
         state.routing = routing
-        query = self.__project_expert_rows(query_rows, self.query_model, routing, state)
-        query = query.view(*attention_inputs.query.shape[:2], self.top_k, -1)
+        projected = self.__project_expert_rows(
+            query_rows, self.query_model, routing, state, self.query_key_projection_dim
+        )
+        projected = routing.restore_rows(projected, token_count)
+        query = projected.view(
+            *query.shape[:2], self.top_k, self.query_key_projection_dim
+        )
+        compact_source = query_rows if active is not None else None
         key = self.__compute_kv_projection(
-            attention_inputs.key, self.key_model, routing, state
+            attention_inputs.key,
+            self.key_model,
+            routing,
+            state,
+            self.query_key_projection_dim,
+            compact_source,
         )
         value = self.__compute_kv_projection(
-            attention_inputs.value, self.value_model, routing, state
+            attention_inputs.value,
+            self.value_model,
+            routing,
+            state,
+            self.value_projection_dim,
+            compact_source,
         )
         return replace(attention_inputs, query=query, key=key, value=value)
 
+    def __active_query_rows(self, inputs: MultiHeadAttentionInputs) -> Tensor | None:
+        padding = inputs.key_padding_mask
+        if (
+            not self.compact_padding
+            or padding is None
+            or not self.VALIDATOR.uses_query_padding(inputs)
+        ):
+            return None
+        # A sampler skip mask does not remove rows from top-k loss statistics.
+        valid = ~padding.isneginf()
+        active = valid.transpose(0, 1).reshape(-1).nonzero().flatten()
+        return None if active.numel() == valid.numel() else active
+
     def __route_queries(
-        self, query_rows: Tensor, state: AttentionProjectionState
+        self, query_rows: Tensor, state: AttentionProjectionState, active: Tensor | None
     ) -> SparseAttentionRouting:
+        if active is not None and not active.numel():
+            self.sampler.reset_runtime_observation()
+            zero = query_rows.sum()
+            state.add_loss(zero)
+            shape = (0, self.top_k)
+            return SparseAttentionRouting(
+                zero.expand(shape), active.new_empty(shape), None, active
+            )
         probabilities, indices, skip_mask, loss = (
             self.sampler.sample_probabilities_and_indices(query_rows, None)
         )
@@ -98,7 +146,10 @@ class SparseTopKAttentionProjector(ProjectorBase):
         indices = cast(Tensor, indices)
         state.add_loss(loss)
         return SparseAttentionRouting(
-            probabilities.view(-1, self.top_k), indices.view(-1, self.top_k), skip_mask
+            probabilities.view(-1, self.top_k),
+            indices.view(-1, self.top_k),
+            skip_mask,
+            active,
         )
 
     def __compute_kv_projection(
@@ -107,25 +158,40 @@ class SparseTopKAttentionProjector(ProjectorBase):
         model: nn.Module,
         routing: SparseAttentionRouting,
         state: AttentionProjectionState,
+        width: int,
+        compact_source: Tensor | None,
     ) -> Tensor:
-        if not self.use_kv_expert_models_flag:
+        if compact_source is None and not self.use_kv_expert_models_flag:
             return self._compute_projection(features, model, state)
-        rows = features.contiguous().view(-1, self.embedding_dim)
-        projection = self.__project_expert_rows(rows, model, routing, state)
-        return projection.view(*features.shape[:2], self.top_k, -1)
+        rows = (
+            features.reshape(-1, self.embedding_dim)
+            if compact_source is None
+            else compact_source
+        )
+        if self.use_kv_expert_models_flag:
+            projection = self.__project_expert_rows(rows, model, routing, state, width)
+        elif rows.size(0):
+            projection = self._forward_accumulating_loss(model, rows, state)
+        else:
+            projection = rows.new_empty((0, width))
+        restored = routing.restore_rows(projection, features.size(0) * features.size(1))
+        return restored.view(*features.shape[:2], *projection.shape[1:])
 
-    @staticmethod
     def __project_expert_rows(
+        self,
         rows: Tensor,
         model: nn.Module,
         routing: SparseAttentionRouting,
         state: AttentionProjectionState,
+        width: int,
     ) -> Tensor:
+        if not rows.size(0):
+            return rows.new_empty((0, self.top_k, width))
         projection, routing.skip_mask, loss = model(
             rows, routing.probabilities, routing.indices, routing.skip_mask
         )
         state.add_loss(loss)
-        return projection
+        return projection.view(rows.size(0), self.top_k, width)
 
     def compute_output_projection(
         self,
@@ -135,9 +201,18 @@ class SparseTopKAttentionProjector(ProjectorBase):
         routing = state.routing
         self.VALIDATOR.validate_query_assignments(routing)
         routing = cast(SparseAttentionRouting, routing)
-        assignment_rows = weighted_values.contiguous().view(
-            -1, self.value_projection_dim
-        )
+        rows = weighted_values.reshape(-1, self.top_k, self.value_projection_dim)
+        token_count = rows.size(0)
+        if routing.active_rows is not None:
+            rows = rows.index_select(0, routing.active_rows)
+            if not rows.size(0):
+                # Preserve a differentiable zero without invoking an empty expert.
+                return (
+                    routing.probabilities.sum()
+                    .expand(token_count, self.embedding_dim)
+                    .clone()
+                )
+        assignment_rows = rows.reshape(-1, self.value_projection_dim)
         output, _, loss = self.output_model(
             assignment_rows,
             routing.probabilities,
@@ -146,4 +221,4 @@ class SparseTopKAttentionProjector(ProjectorBase):
             preassigned=True,
         )
         state.add_loss(loss)
-        return output
+        return routing.restore_rows(output, token_count)

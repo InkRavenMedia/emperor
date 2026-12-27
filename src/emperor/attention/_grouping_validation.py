@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 
 
 class AttentionGroupingValidator:
-    @staticmethod
-    def grouping_child_boundaries(config: object) -> dict[str, str]:
+    @classmethod
+    def grouping_child_boundaries(cls, config: object) -> dict[str, str]:
         cfg = cast("MultiHeadAttentionConfig", config)
         return {name: "branch" for name in cfg.projection_roots()}
 
@@ -40,65 +40,55 @@ class AttentionGroupingValidator:
         )
 
     @staticmethod
-    def resolve_coupled_projection(cfg: "MultiHeadAttentionConfig") -> str | None:
-        """Locate a descendant whose routing can mix token or sample rows."""
+    def validate_pointwise_projection(config: object, path: str) -> None:
         from emperor.attention._config import (
             MixerAttentionConfig,
             MultiHeadAttentionConfig,
         )
         from emperor.compression import CompressionAxisOptions, CompressionConfig
-        from emperor.experts import (
-            SoftMixtureOfExpertsConfig,
-            SparseTopKMixtureOfExpertsConfig,
-        )
+        from emperor.experts import SoftMixtureOfExpertsConfig
+
+        if isinstance(
+            config,
+            (
+                MultiHeadAttentionConfig,
+                MixerAttentionConfig,
+                SoftMixtureOfExpertsConfig,
+            ),
+        ) or (
+            isinstance(config, CompressionConfig)
+            and config.axis is not CompressionAxisOptions.FEATURE
+        ):
+            raise ValueError(
+                f"{path} cannot mix sequences on flattened attention projection rows."
+            )
+
+    @staticmethod
+    def couples_projection_rows(config: object) -> bool:
+        from emperor.experts import SparseTopKMixtureOfExpertsConfig
         from emperor.sampler import SamplerConfig
 
+        return (isinstance(config, SamplerConfig) and config.couples_rows) or (
+            isinstance(config, SparseTopKMixtureOfExpertsConfig)
+            and bool(config.capacity_factor)
+        )
+
+    @classmethod
+    def validate_projection_isolation(cls, cfg: "MultiHeadAttentionConfig") -> None:
         roots = cfg.projection_roots()
         if cfg.source_memory_flag:
             roots["source_memory_config"] = cfg.source_memory_config
         for name, child in roots.items():
-            for visit in ConfigurationVisit.walk(child, f"{type(cfg).__name__}.{name}"):
-                config = visit.config
-                if isinstance(
-                    config,
-                    (
-                        MultiHeadAttentionConfig,
-                        MixerAttentionConfig,
-                        SoftMixtureOfExpertsConfig,
-                    ),
-                ) or (
-                    isinstance(config, CompressionConfig)
-                    and config.axis is not CompressionAxisOptions.FEATURE
-                ):
-                    raise ValueError(
-                        f"{visit.path} cannot mix sequences on flattened attention projection rows."
-                    )
-                if isinstance(config, SamplerConfig) and config.couples_rows:
-                    return visit.path
-                if (
-                    isinstance(config, SparseTopKMixtureOfExpertsConfig)
-                    and config.capacity_factor
-                ):
-                    return visit.path
-        return None
+            cls.validate_independent_rows(child, f"{type(cfg).__name__}.{name}")
 
-    @staticmethod
-    def validate_projection_isolation(
-        model: "MultiHeadAttentionAbstract",
-        inputs: "MultiHeadAttentionInputs | None" = None,
-    ) -> None:
-        path = model.coupled_projection_path
-        if path is None:
-            return
-        if model.causal_attention_mask_flag or (
-            inputs is not None
-            and (
-                inputs.attention_mask is not None or inputs.key_padding_mask is not None
-            )
-        ):
-            raise ValueError(
-                f"Row-coupled routing at {path} is unsafe for masked or causal attention."
-            )
+    @classmethod
+    def validate_independent_rows(cls, child: object, path: str) -> None:
+        for visit in ConfigurationVisit.walk(child, path):
+            cls.validate_pointwise_projection(visit.config, visit.path)
+            if cls.couples_projection_rows(visit.config):
+                raise ValueError(
+                    f"{visit.path} requires independent token routing on flattened projection rows."
+                )
 
     @classmethod
     def validate_grouping_configuration(
