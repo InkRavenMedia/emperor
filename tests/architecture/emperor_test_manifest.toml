@@ -115,6 +115,7 @@ mutation_evidence = ""
 review_evidence = ""
 blocked_reason = ""
 modules = [
+  "src/emperor/embedding/_validation.py",
   "src/emperor/embedding/hierarchical/_symbols.py",
   "src/emperor/embedding/__init__.py",
   "src/emperor/embedding/_token_text.py",

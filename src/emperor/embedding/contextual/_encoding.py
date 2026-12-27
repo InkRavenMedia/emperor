@@ -5,20 +5,15 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor, nn
 
+from emperor.embedding.contextual._validation import Utf8BitEncoderValidator
+
 
 class Utf8BitEncoder(nn.Module):
+    VALIDATOR = Utf8BitEncoderValidator
+
     def __init__(self, max_token_bytes: int) -> None:
         super().__init__()
-        if type(max_token_bytes) is not int:
-            raise TypeError(
-                "max_token_bytes must be int for Utf8BitEncoder, "
-                f"got {type(max_token_bytes).__name__}"
-            )
-        if max_token_bytes <= 0:
-            raise ValueError(
-                "max_token_bytes must be greater than 0 for Utf8BitEncoder, "
-                f"received {max_token_bytes}"
-            )
+        self.VALIDATOR.validate_max_token_bytes(max_token_bytes)
         self.max_token_bytes = max_token_bytes
 
     def forward(
