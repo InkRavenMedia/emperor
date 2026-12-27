@@ -19,8 +19,8 @@ if TYPE_CHECKING:
         HaltingConfig,
         TokenConvergenceConfig,
     )
+    from emperor.layers._composition.gate.config import GateCompositionConfig
     from emperor.layers._composition.residual.config import ResidualConfig
-    from emperor.layers._config import GateConfig
     from emperor.memory import DynamicMemoryConfig
     from emperor.sampler import TokenSamplerConfig
 
@@ -103,7 +103,7 @@ class RecurrentCompositionConfig(ConfigBase):
         "pipeline on answer updates and HRM runs it on high-state updates. "
         "Choose a LayerNormPositionOptions value or DISABLED."
     )
-    gate_config: GateConfig | None = optional_field(
+    gate_config: GateCompositionConfig | None = optional_field(
         "Optional recurrent gate config. Set to None to disable."
     )
     residual_config: ResidualConfig | None = optional_field(

@@ -2,10 +2,17 @@ from collections.abc import Callable
 from enum import member
 from typing import cast
 
+import torch
 import torch.nn.functional as F
 from torch import Tensor
 
 from emperor.config import BaseOptions
+
+
+class _ActivationFunctions:
+    @staticmethod
+    def squared_relu(x: Tensor) -> Tensor:
+        return F.relu(x).square()
 
 
 class ActivationOptions(BaseOptions):
@@ -25,6 +32,8 @@ class ActivationOptions(BaseOptions):
     SOFTSIGN = member(F.softsign)
     SILU = member(F.silu)
     MISH = member(F.mish)
+    SIN = member(torch.sin)
+    SQUARED_RELU = member(_ActivationFunctions.squared_relu)
 
 
 class NormalizationOptions(BaseOptions):

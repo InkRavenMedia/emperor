@@ -31,6 +31,16 @@ class MixtureOfExpertsLayer(Layer):
         )
         return state
 
+    def _handle_layer_output(self, state: LayerState) -> MixtureOfExpertsLayerState:
+        state = cast(MixtureOfExpertsLayerState, state)
+        if isinstance(self.layer_model_config, SoftMixtureOfExpertsConfig) and (
+            self.pipeline.postprocessing.parallel
+        ):
+            state.hidden = self.__mask_inactive_token_features(
+                state.hidden, state.skip_mask
+            )
+        return state
+
     def __mask_inactive_token_features(
         self, token_features: Tensor, skip_mask: Tensor | None
     ) -> Tensor:

@@ -264,6 +264,8 @@ class LayerBehavioralContractTests(unittest.TestCase):
             ActivationOptions.SOFTSIGN: F.softsign,
             ActivationOptions.SILU: F.silu,
             ActivationOptions.MISH: F.mish,
+            ActivationOptions.SIN: torch.sin,
+            ActivationOptions.SQUARED_RELU: lambda x: F.relu(x).square(),
         }
         inputs = torch.tensor(
             [[-2.0, 0.5], [1.5, -0.25]],

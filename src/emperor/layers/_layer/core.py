@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from emperor.halting import HaltingInterface, HaltingStateBase
-    from emperor.layers._composition.gate import LayerGate
-    from emperor.layers._config import GateConfig
+    from emperor.layers._composition.gate import GateCompositionAbstract
+    from emperor.layers._composition.gate.config import GateCompositionConfig
     from emperor.memory import MemoryInterface
     from emperor.nn import Module
 
@@ -35,7 +35,10 @@ class Layer(LayerModuleBase):
         overrides: LayerConfig | None = None,
     ):
         super().__init__()
-        self.cfg: LayerConfig = self._override_config(cfg, overrides)
+        if overrides is not None:
+            self.VALIDATOR.GATE_VALIDATOR.validate_layer_overrides(cfg, overrides)
+        resolved = self._override_config(cfg, overrides)
+        self.cfg: LayerConfig = resolved.resolved_for_gate(resolved.gate_config)
         self.VALIDATOR.validate(self)
         self.input_dim: int = self.cfg.input_dim
         self.output_dim: int = self.cfg.output_dim
@@ -142,8 +145,10 @@ class Layer(LayerModuleBase):
     def _handle_layer_output(self, state: LayerState) -> LayerState:
         return state
 
-    def _bind_shared_gate(self, config: GateConfig, model: Module) -> None:
-        self.pipeline.postprocessing.bind_shared_gate(config, cast("LayerGate", model))
+    def _bind_shared_gate(self, config: GateCompositionConfig, model: Module) -> None:
+        self.pipeline.postprocessing.bind_shared_gate(
+            config, cast("GateCompositionAbstract", model)
+        )
 
     def _bind_shared_halting(
         self,

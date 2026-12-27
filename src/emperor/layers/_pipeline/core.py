@@ -25,6 +25,7 @@ from emperor.layers._pipeline.delegates.residual_schedule import (
     RecurrentResidualSchedule,
     SharedRecurrentResidualSchedule,
 )
+from emperor.layers._state import _MaskedInputLayerState
 from emperor.nn import Module
 
 if TYPE_CHECKING:
@@ -58,8 +59,8 @@ class LayerProcessingPipeline(Module):
                 AttentionResidual.VALIDATOR.validate_ordinary_layer_config(
                     cfg.residual_config
                 )
-            return cfg
-        return LayerConfig(
+            return cfg.resolved_for_gate(cfg.gate_config)
+        recurrent_layer = LayerConfig(
             input_dim=cfg.output_dim,
             output_dim=cfg.output_dim,
             activation=ActivationOptions.DISABLED,
@@ -70,7 +71,8 @@ class LayerProcessingPipeline(Module):
             residual_config=cfg.residual_config,
             layer_norm_position=cfg.recurrent_layer_norm_position,
             normalization=cfg.recurrent_normalization,
-        )
+        ).use_gate_defaults()
+        return recurrent_layer.resolved_for_gate(cfg.gate_config)
 
     def __build_recurrent_residual_schedule(self) -> RecurrentResidualSchedule | None:
         connection = self.residual.connection
@@ -104,8 +106,9 @@ class LayerProcessingPipeline(Module):
             return state
         input_hidden = state.hidden
         state = self.__prepare_model_input(state)
+        source = self.__gate_source(state)
         state = run_model(state)
-        state = self.__postprocess_model_output(state)
+        state = self.__postprocess_model_output(state, source)
         state = self.residual.apply_residual(state, input_hidden)
         state = self.normalization.after_residual(state)
         return self.halting.apply_halting(state)
@@ -121,8 +124,9 @@ class LayerProcessingPipeline(Module):
         residual_step_index: int | None = None,
     ) -> LayerState:
         state = self.__prepare_model_input(state)
+        source = self.__gate_source(state)
         model_output = run_model(state)
-        state = self.__postprocess_model_output(replace(model_output))
+        state = self.__postprocess_model_output(replace(model_output), source)
         pre_residual_hidden = state.hidden
 
         if residual_step_index is None:
@@ -155,10 +159,20 @@ class LayerProcessingPipeline(Module):
         state = self.normalization.before_model(state)
         return self.memory.before_model(state)
 
-    def __postprocess_model_output(self, state: LayerState) -> LayerState:
+    def __gate_source(self, state: LayerState) -> Tensor | None:
+        if not self.postprocessing.parallel:
+            return None
+        if isinstance(state, _MaskedInputLayerState):
+            state.VALIDATOR.validate_input_mask(state.hidden, state.input_mask)
+            return state.hidden.masked_fill(~state.input_mask, 0)
+        return state.hidden
+
+    def __postprocess_model_output(
+        self, state: LayerState, source: Tensor | None
+    ) -> LayerState:
         state = self.memory.after_model(state)
         state = self.normalization.after_model(state)
-        return self.postprocessing.process(state)
+        return self.postprocessing.process(state, source=source)
 
     def new_recurrent_residual_state(
         self, initial_hidden: Tensor

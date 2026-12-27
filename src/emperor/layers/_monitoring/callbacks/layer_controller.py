@@ -59,6 +59,30 @@ class LayerControllerMonitorCallback(LayerMonitorCallback):
             )
         )
 
+        if gate is not None and getattr(gate, "uses_source", False):
+            self._hooks.append(
+                gate.register_forward_hook(
+                    partial(self.__log_composition_norm, module_name, pl_module)
+                )
+            )
+
+    def __log_composition_norm(
+        self,
+        module_name: str,
+        pl_module: LightningModule,
+        _gate: Module,
+        inputs: tuple[object, ...],
+        output: object,
+    ) -> None:
+        if not self._should_sample(pl_module) or not inputs:
+            return
+        current = inputs[0]
+        if torch.is_tensor(current) and torch.is_tensor(output):
+            ratio = LayerSignal(output.detach().float()).norm_ratio(
+                current.detach().float()
+            )
+            pl_module.log(f"{module_name}/gate/output_to_value_norm", ratio)
+
     def __attach_dropout_hook(
         self,
         module_name: str,
@@ -108,13 +132,21 @@ class LayerControllerMonitorCallback(LayerMonitorCallback):
             layer,
             detached_values,
         )
+        gate = layer.pipeline.postprocessing.gate
+        parallel = getattr(gate, "uses_source", False)
         context = _LayerGateTrackingContext(
             pl_module=pl_module,
             module_name=module_name,
             raw_values=detached_values,
             effective_values=effective_values,
+            parallel=parallel,
         )
         self.__track_gate_diagnostics(context)
+        if parallel and effective_values is not None:
+            for name, value in (
+                LayerSignal(effective_values).composition_metrics(gate).items()
+            ):
+                pl_module.log(f"{module_name}/gate/{name}", value)
 
     def __track_gate_diagnostics(
         self,
@@ -156,6 +188,8 @@ class LayerControllerMonitorCallback(LayerMonitorCallback):
     def __track_raw_gate_saturation_fraction(
         context: _LayerGateTrackingContext,
     ) -> None:
+        if context.parallel:
+            return
         context.pl_module.log(
             f"{context.module_name}/gate/saturation_fraction",
             LayerSignal(context.raw_values).signed_saturation_fraction(),
@@ -205,6 +239,8 @@ class LayerControllerMonitorCallback(LayerMonitorCallback):
     def __track_effective_gate_saturation_fraction(
         context: _LayerGateTrackingContext,
     ) -> None:
+        if context.parallel:
+            return
         if context.effective_values is None:
             return
         context.pl_module.log(

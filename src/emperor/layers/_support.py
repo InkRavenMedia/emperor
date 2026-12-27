@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 class LayerModuleBase(Module):
     VALIDATOR = LayerSequenceValidator
 
+    requires_state_input = True
     requires_sequence_input = False
 
     def _build_compressor(
