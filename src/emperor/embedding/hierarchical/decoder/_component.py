@@ -7,6 +7,8 @@ from torch import Tensor, nn
 from emperor._validation import DistributedForward
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, OUTPUT_SYMBOLS
+from emperor.embedding.hierarchical._config_tree import ByteConfigTree
+from emperor.embedding.hierarchical._resolution import ByteStackResolutionMixin
 from emperor.layers import LayerState
 from emperor.nn import ForwardSchedule, Module
 
@@ -20,7 +22,7 @@ from ._records import (
 from ._validation import HierarchicalByteDecoderValidator
 
 
-class HierarchicalByteDecoder(Module):
+class HierarchicalByteDecoder(ByteStackResolutionMixin, Module):
     VALIDATOR = HierarchicalByteDecoderValidator
 
     def __init__(
@@ -32,7 +34,7 @@ class HierarchicalByteDecoder(Module):
         super().__init__()
         overridden_config = self._override_config(cfg, overrides)
         self.cfg = copy.deepcopy(overridden_config)
-        self._max_group_tokens = self.VALIDATOR.resolve_config(self.cfg)
+        self._max_group_tokens = self.__resolve_config(self.cfg)
         self.byte_embedding = nn.Embedding(
             BYTE_VALUES, cast(int, self.cfg.byte_embedding_dim)
         )
@@ -49,6 +51,74 @@ class HierarchicalByteDecoder(Module):
             ConfigBase, self.cfg.output_projection_config
         ).build()
         self.generation = HierarchicalByteGenerator(self)
+
+    @classmethod
+    def __resolve_config(cls, cfg: HierarchicalByteDecoderConfig) -> int:
+        cls.VALIDATOR.validate_decoder_config(cfg)
+        cls._resolve_positions(
+            cfg.byte_position_config,
+            cfg.decoder_config,
+            "decoder",
+            cfg.byte_embedding_dim,
+            cfg.max_token_bytes,
+        )
+        cls._resolve_projection(
+            cfg.conditioning_projection_config,
+            cfg.conditioning_dim,
+            cfg.byte_embedding_dim,
+            "conditioning_projection_config",
+        )
+        cls._resolve_projection(
+            cfg.output_projection_config,
+            cfg.byte_embedding_dim,
+            OUTPUT_SYMBOLS,
+            "output_projection_config",
+        )
+        cls.VALIDATOR.validate_independence(cfg)
+        return cls.__resolve_decoder(cfg)
+
+    @classmethod
+    def __resolve_decoder(cls, cfg: HierarchicalByteDecoderConfig) -> int:
+        decoder_config = cfg.decoder_config
+        decoder_stack = getattr(decoder_config, "decoder_stack_config", None)
+        cls.VALIDATOR.validate_decoder_stack(decoder_config, decoder_stack)
+        cls._resolve_stack_dimensions(
+            decoder_stack, cfg.byte_embedding_dim, "decoder_config.decoder_stack_config"
+        )
+        allowed_attention_paths = cls.__resolve_decoder_attention_paths(cfg)
+        batch_bounds: list[int] = []
+        for config_path, child_config in ByteConfigTree(cfg, "hierarchical").items():
+            if not hasattr(child_config, "batch_first_flag"):
+                continue
+            cls.VALIDATOR.validate_decoder_attention(
+                child_config, config_path, allowed_attention_paths
+            )
+            batch_bounds.append(
+                cls._resolve_attention_dimensions(
+                    child_config,
+                    config_path,
+                    cfg.byte_embedding_dim,
+                    cfg.max_token_bytes,
+                )
+            )
+        cls.VALIDATOR.validate_decoder_attention_present(batch_bounds)
+        return min(batch_bounds)
+
+    @classmethod
+    def __resolve_decoder_attention_paths(
+        cls, cfg: HierarchicalByteDecoderConfig
+    ) -> set[str]:
+        paths: set[str] = set()
+        for path, child in ByteConfigTree(cfg.decoder_config, "decoder_config").items():
+            if hasattr(child, "self_attention_config") and hasattr(
+                child, "feed_forward_config"
+            ):
+                cls._resolve_dimension(
+                    child, "embedding_dim", cfg.byte_embedding_dim, path
+                )
+                cls.VALIDATOR.validate_prefix_conditioning(child, path)
+                paths.add(f"{path}.self_attention_config")
+        return paths
 
     def generate_token(
         self,
@@ -67,17 +137,32 @@ class HierarchicalByteDecoder(Module):
     def validate_prefixes(
         self, byte_prefix_ids: Tensor, byte_lengths: Tensor, attention_mask: Tensor
     ) -> None:
-        _, lengths, valid = self.VALIDATOR.validate_prefixes(
+        self.VALIDATOR.validate_active_prefixes(
             self.cfg,
-            byte_prefix_ids,
-            byte_lengths,
-            attention_mask,
-            attention_mask.shape,
-            self.byte_embedding.weight.device,
+            *self.__prepare_prefixes(
+                byte_prefix_ids,
+                byte_lengths,
+                attention_mask,
+                attention_mask.shape,
+                self.byte_embedding.weight.device,
+            ),
+            max_group_tokens=self._max_group_tokens,
         )
-        self.VALIDATOR.validate_prefix_group_sizes(
-            lengths[valid], self._max_group_tokens
-        )
+
+    def __prepare_prefixes(
+        self,
+        prefixes: Tensor,
+        lengths: Tensor,
+        mask: Tensor | None,
+        batch_shape: torch.Size,
+        device: torch.device,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        self.VALIDATOR.validate_prefix_tensors(prefixes, lengths, mask, batch_shape)
+        if mask is None:
+            mask = torch.ones(lengths.shape, dtype=torch.bool, device=device)
+        byte_lengths = lengths.to(device=device, dtype=torch.long)
+        byte_prefix_ids = prefixes.to(device=device, dtype=torch.long)
+        return byte_prefix_ids, byte_lengths, mask.to(device=device)
 
     def forward(
         self,
@@ -86,15 +171,17 @@ class HierarchicalByteDecoder(Module):
         byte_lengths: Tensor,
         attention_mask: Tensor | None = None,
     ) -> HierarchicalByteDecoderOutput:
-        byte_prefix_ids, byte_lengths, valid_tokens = (
-            self.VALIDATOR.validate_forward_inputs(
-                self.cfg,
-                conditioning,
-                byte_prefix_ids,
-                byte_lengths,
-                attention_mask,
-                self.byte_embedding.weight.device,
-            )
+        device = self.byte_embedding.weight.device
+        self.VALIDATOR.validate_conditioning_tensor(self.cfg, conditioning, device)
+        byte_prefix_ids, byte_lengths, valid_tokens = self.__prepare_prefixes(
+            byte_prefix_ids,
+            byte_lengths,
+            attention_mask,
+            conditioning.shape[:2],
+            device,
+        )
+        self.VALIDATOR.validate_active_prefixes(
+            self.cfg, byte_prefix_ids, byte_lengths, valid_tokens
         )
         token_offsets = self.__build_token_offsets(byte_lengths, valid_tokens)
         total_positions = int(token_offsets[-1])

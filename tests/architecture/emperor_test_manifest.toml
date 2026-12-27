@@ -116,9 +116,11 @@ review_evidence = ""
 blocked_reason = ""
 modules = [
   "src/emperor/embedding/_validation.py",
+  "src/emperor/embedding/hierarchical/_resolution.py",
   "src/emperor/embedding/hierarchical/_symbols.py",
   "src/emperor/embedding/__init__.py",
   "src/emperor/embedding/_token_text.py",
+  "src/emperor/embedding/hierarchical/_stack_validation.py",
   "src/emperor/embedding/token_text.py",
   "src/emperor/embedding/absolute/__init__.py",
   "src/emperor/embedding/absolute/_base.py",

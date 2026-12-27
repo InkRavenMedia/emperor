@@ -11,6 +11,8 @@ from torch import Tensor, nn
 from emperor._validation import DistributedForward
 from emperor.config import ConfigBase
 from emperor.embedding.hierarchical import BYTE_VALUES, END_OF_TOKEN
+from emperor.embedding.hierarchical._config_tree import ByteConfigTree
+from emperor.embedding.hierarchical._resolution import ByteStackResolutionMixin
 from emperor.embedding.hierarchical.encoder._config import (
     HierarchicalByteEmbeddingConfig,
 )
@@ -21,7 +23,7 @@ from emperor.layers import LayerState
 from emperor.nn import ForwardSchedule, Module
 
 
-class HierarchicalByteEmbedding(Module):
+class HierarchicalByteEmbedding(ByteStackResolutionMixin, Module):
     VALIDATOR = HierarchicalByteEmbeddingValidator
     POOLING_SYMBOL_ID = END_OF_TOKEN
 
@@ -34,7 +36,7 @@ class HierarchicalByteEmbedding(Module):
         super().__init__()
         overridden_config = self._override_config(cfg, overrides)
         self.cfg = copy.deepcopy(overridden_config)
-        self._max_group_tokens = self.VALIDATOR.resolve_config(self.cfg)
+        self._max_group_tokens = self.__resolve_config(self.cfg)
         self.byte_embedding = nn.Embedding(
             BYTE_VALUES, cast(int, self.cfg.byte_embedding_dim)
         )
@@ -50,15 +52,65 @@ class HierarchicalByteEmbedding(Module):
             output_dim=self.cfg.output_dim,
         )
 
+    @classmethod
+    def __resolve_config(cls, cfg: HierarchicalByteEmbeddingConfig) -> int:
+        cls.VALIDATOR.validate_encoder_config(cfg)
+        cls._resolve_positions(
+            cfg.byte_position_config,
+            cfg.encoder_config,
+            "encoder",
+            cfg.byte_embedding_dim,
+            cfg.max_token_bytes,
+        )
+        batch_bound = cls.__resolve_encoder(cfg)
+        cls._resolve_projection(
+            cfg.projection_config,
+            cfg.byte_embedding_dim,
+            cfg.output_dim,
+            "projection_config",
+        )
+        return batch_bound
+
+    @classmethod
+    def __resolve_encoder(cls, cfg: HierarchicalByteEmbeddingConfig) -> int:
+        encoder_config = cfg.encoder_config
+        encoder_stack = getattr(encoder_config, "encoder_stack_config", None)
+        cls.VALIDATOR.validate_encoder_stack(encoder_config, encoder_stack)
+        cls._resolve_stack_dimensions(
+            encoder_stack, cfg.byte_embedding_dim, "encoder_config.encoder_stack_config"
+        )
+        batch_bounds: list[int] = []
+        for config_path, child_config in ByteConfigTree(
+            encoder_config, "encoder_config"
+        ).items():
+            if hasattr(child_config, "attention_config") and hasattr(
+                child_config, "feed_forward_config"
+            ):
+                cls._resolve_dimension(
+                    child_config, "embedding_dim", cfg.byte_embedding_dim, config_path
+                )
+            if not hasattr(child_config, "batch_first_flag"):
+                continue
+            cls.VALIDATOR.validate_encoder_attention(child_config, config_path)
+            batch_bounds.append(
+                cls._resolve_attention_dimensions(
+                    child_config,
+                    config_path,
+                    cfg.byte_embedding_dim,
+                    cfg.max_token_bytes,
+                )
+            )
+        cls.VALIDATOR.validate_encoder_attention_present(batch_bounds)
+        return min(batch_bounds)
+
     def prepare_tokens(
         self,
         token_texts: Sequence[Sequence[str | bytes]],
         attention_mask: Tensor | None = None,
     ) -> tuple[int, int, list[int], dict[int, list[tuple[int, bytes]]]]:
-        batch_size, token_count = self.VALIDATOR.validate_forward_inputs(
-            token_texts, attention_mask
-        )
-        encoded_tokens = self.__encode_token_rows(token_texts, token_count)
+        self.VALIDATOR.validate_forward_inputs(token_texts, attention_mask)
+        batch_size, token_count = len(token_texts), len(token_texts[0])
+        encoded_tokens = self.__encode_token_rows(token_texts)
         flat_token_count = len(encoded_tokens)
         valid_token_indices = self.__select_valid_token_indices(
             flat_token_count, attention_mask
@@ -94,15 +146,26 @@ class HierarchicalByteEmbedding(Module):
         )
 
     def __encode_token_rows(
-        self, token_texts: Sequence[Sequence[str | bytes]], token_count: int
+        self, token_texts: Sequence[Sequence[str | bytes]]
     ) -> list[bytes]:
-        flat_tokens = [token for token_row in token_texts for token in token_row]
-        return [
-            self.VALIDATOR.validate_and_encode_token(
-                token, token_index, token_count, self.cfg.max_token_bytes
-            )
-            for token_index, token in enumerate(flat_tokens)
-        ]
+        encoded: list[bytes] = []
+        max_token_bytes = cast(int, self.cfg.max_token_bytes)
+        for batch_index, row in enumerate(token_texts):
+            for token_index, token in enumerate(row):
+                location = f"token_texts[{batch_index}][{token_index}]"
+                try:
+                    token_bytes = (
+                        token.encode("utf-8") if isinstance(token, str) else token
+                    )
+                except UnicodeEncodeError as error:
+                    raise ValueError(
+                        f"{location} is not a valid UTF-8 string"
+                    ) from error
+                self.VALIDATOR.validate_token_bytes(
+                    token_bytes, location, max_token_bytes
+                )
+                encoded.append(token_bytes)
+        return encoded
 
     def __select_valid_token_indices(
         self, flat_token_count: int, attention_mask: Tensor | None

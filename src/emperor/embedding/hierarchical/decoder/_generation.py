@@ -1,4 +1,5 @@
 import codecs
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -15,23 +16,42 @@ from ._records import (
 )
 from ._validation import HierarchicalByteGenerationValidator
 
+if TYPE_CHECKING:
+    from ._component import HierarchicalByteDecoder
+    from ._records import ByteGenerationOptions
+
 
 class HierarchicalByteGenerator:
     VALIDATOR = HierarchicalByteGenerationValidator
 
-    def __init__(self, model):
+    def __init__(self, model: "HierarchicalByteDecoder") -> None:
         self.model = model
 
-    def generate(self, conditioning, prefix, max_new_bytes, options, generator):
+    def generate(
+        self,
+        conditioning: torch.Tensor,
+        prefix: str | bytes,
+        max_new_bytes: int | None,
+        options: "ByteGenerationOptions",
+        generator: torch.Generator | None,
+    ) -> ByteTokenGenerationOutput:
         self.VALIDATOR.validate_options(options)
-        prefix_bytes = self.VALIDATOR.validate_and_encode_prefix(
-            prefix, self.model.cfg.max_token_bytes
+        self.VALIDATOR.validate_prefix_type(prefix)
+        try:
+            encoded_prefix = (
+                prefix.encode("utf-8") if isinstance(prefix, str) else prefix
+            )
+            prefix_bytes = bytearray(encoded_prefix)
+        except UnicodeEncodeError as error:
+            raise ValueError("prefix must be valid UTF-8") from error
+        self.VALIDATOR.validate_prefix_bytes(
+            prefix_bytes, cast(int, self.model.cfg.max_token_bytes)
         )
         if max_new_bytes is None:
             max_new_bytes = self.model.cfg.max_token_bytes
         self.VALIDATOR.validate_byte_budget(max_new_bytes)
         self.VALIDATOR.validate_conditioning(
-            conditioning, self.model.cfg.conditioning_dim
+            conditioning, cast(int, self.model.cfg.conditioning_dim)
         )
         if generator is None and options.seed is not None:
             generator = torch.Generator()
@@ -52,7 +72,9 @@ class HierarchicalByteGenerator:
     ):
         initial_byte_count = len(token_bytes)
         requested_byte_limit = initial_byte_count + max_new_bytes
-        byte_limit = min(self.model.cfg.max_token_bytes, requested_byte_limit)
+        byte_limit = min(
+            cast(int, self.model.cfg.max_token_bytes), requested_byte_limit
+        )
         stop_reason = (
             "byte_limit"
             if byte_limit == self.model.cfg.max_token_bytes
@@ -99,7 +121,9 @@ class HierarchicalByteGenerator:
             bytes(token_bytes), stop_reason, new_byte_count
         )
 
-    def __next_symbol_logits(self, conditioning, token_bytes):
+    def __next_symbol_logits(
+        self, conditioning: torch.Tensor, token_bytes: bytearray
+    ) -> torch.Tensor:
         prefix_values = list(token_bytes)
         prefix_ids = torch.tensor(
             prefix_values, dtype=torch.long, device=conditioning.device
