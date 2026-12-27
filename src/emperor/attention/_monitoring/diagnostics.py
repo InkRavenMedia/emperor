@@ -29,6 +29,7 @@ class AttentionObservation:
     exact_attention_weights: Tensor | None = None
     restored_output: Tensor | None = None
     auxiliary_loss: Tensor | None = None
+    key_padding_mask: Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -48,14 +49,31 @@ class AttentionDiagnosticMetrics:
     finite_raw_attention_logit_std: Tensor | None = None
     pre_dropout_per_head_entropy: Tensor | None = None
     pre_dropout_per_head_max_probability: Tensor | None = None
+    token_padding_fraction: Tensor | None = None
+    weight_zero_fraction: Tensor | None = None
 
 
 class AttentionMonitorAdapter:
+    def __init__(
+        self,
+        *,
+        allow_approximation: bool = True,
+        projection_roles: tuple[str, ...] = ("query", "key", "value"),
+    ) -> None:
+        self.projection_roles = projection_roles
+        self.allow_approximation = allow_approximation
+
     @staticmethod
     def for_module(
         attention_module: Module,
     ) -> AttentionMonitorAdapter:
-        from emperor.attention._ops.processing import MaskedAttentionProcessor
+        from emperor.attention._ops.processing import (
+            MaskedAttentionProcessor,
+            ProcessorBase,
+        )
+        from emperor.attention._variants.independent.processing import (
+            IndependentProcessor,
+        )
         from emperor.attention._variants.mixture.processing import (
             MixtureOfAttentionHeadsProcessor,
         )
@@ -68,7 +86,17 @@ class AttentionMonitorAdapter:
 
             return MixtureAttentionMonitorAdapter()
         if isinstance(processor, MaskedAttentionProcessor):
+            roles = processor.projection_roles
+            if roles != _EXACT_ATTENTION_MONITOR_ADAPTER.projection_roles:
+                return ExactAttentionMonitorAdapter(
+                    allow_approximation=False, projection_roles=roles
+                )
             return _EXACT_ATTENTION_MONITOR_ADAPTER
+        if isinstance(processor, ProcessorBase) and not isinstance(
+            processor, IndependentProcessor
+        ):
+            # Kernel, signed and stateful methods have no softmax QK probability map.
+            return AttentionMonitorAdapter(allow_approximation=False)
         return _DEFAULT_ATTENTION_MONITOR_ADAPTER
 
     @property
@@ -138,6 +166,7 @@ class AttentionDiagnostics:
         configured_dropout_probability: float,
         monitor_adapter: AttentionMonitorAdapter | None = None,
     ) -> AttentionDiagnosticMetrics:
+        roles = (monitor_adapter or self._monitor_adapter).projection_roles
         projected_inputs = observation.projected_inputs
         processor_inputs = observation.processor_inputs
         exact_weights = observation.exact_attention_weights
@@ -145,7 +174,7 @@ class AttentionDiagnostics:
         weight_source: Literal["exact", "approximate"] | None = None
         if exact_weights is not None:
             weight_source = "exact"
-        else:
+        elif (monitor_adapter or self._monitor_adapter).allow_approximation:
             selected_weights = self.approximate_attention_weights(
                 processor_inputs,
             )
@@ -164,33 +193,71 @@ class AttentionDiagnostics:
         raw_logit_mean, raw_logit_std = self.finite_tensor_statistics(
             observation.raw_attention_logits
         )
+        token_padding = self.__token_padding_fraction(observation.key_padding_mask)
+        weight_zeros, dropout_zeros = self.__zero_fractions(
+            observation.normalized_attention_weights,
+            exact_weights,
+            configured_dropout_probability,
+        )
         return AttentionDiagnosticMetrics(
-            query_norm_mean=self.__projection_norm(projected_inputs, "query"),
-            key_norm_mean=self.__projection_norm(projected_inputs, "key"),
+            query_norm_mean=self.__projection_norm(projected_inputs, "query")
+            if "query" in roles
+            else None,
+            key_norm_mean=self.__projection_norm(projected_inputs, "key")
+            if "key" in roles
+            else None,
             value_norm_mean=self.__projection_norm(projected_inputs, "value"),
             output_norm=self.__output_norm(observation.restored_output),
             auxiliary_loss=self.__mean(observation.auxiliary_loss),
             configured_dropout_probability=torch.tensor(
                 float(configured_dropout_probability)
             ),
-            mask_coverage=self.mask_coverage(
-                processor_inputs.merged_attention_mask
-                if processor_inputs is not None
-                else None
-            ),
+            mask_coverage=self.mask_coverage(processor_inputs.merged_attention_mask)
+            if processor_inputs is not None
+            else token_padding
+            if token_padding is not None
+            else torch.zeros(()),
+            token_padding_fraction=token_padding,
             per_head_entropy=per_head_entropy,
             per_head_max_probability=per_head_max_probability,
             weight_source=weight_source,
-            dropout_zero_fraction=(
-                (exact_weights.float() == 0.0).float().mean()
-                if exact_weights is not None
-                else None
-            ),
+            dropout_zero_fraction=dropout_zeros,
+            weight_zero_fraction=weight_zeros,
             finite_raw_attention_logit_mean=raw_logit_mean,
             finite_raw_attention_logit_std=raw_logit_std,
             pre_dropout_per_head_entropy=pre_dropout_entropy,
             pre_dropout_per_head_max_probability=pre_dropout_max_probability,
         )
+
+    @staticmethod
+    def __token_padding_fraction(mask: Tensor | None) -> Tensor | None:
+        if mask is None or mask.numel() == 0:
+            return None
+        excluded = (
+            mask.detach() if mask.dtype == torch.bool else mask.detach().isneginf()
+        )
+        return excluded.float().mean()
+
+    @staticmethod
+    def __zero_fractions(
+        normalized: Tensor | None,
+        exact: Tensor | None,
+        dropout_probability: float,
+    ) -> tuple[Tensor | None, Tensor | None]:
+        if exact is None or exact.numel() == 0:
+            return None, None
+        zeros = exact.detach() == 0
+        weight_zeros = zeros.float().mean()
+        # Returned weights alone also reveal support when dropout is disabled.
+        if normalized is None and dropout_probability == 0:
+            normalized = exact
+        if normalized is None or normalized.shape != exact.shape:
+            return weight_zeros, None
+        eligible = normalized.detach() > 0
+        count = eligible.sum()
+        if not count:
+            return weight_zeros, None
+        return weight_zeros, (eligible & zeros).sum() / count
 
     @staticmethod
     def finite_tensor_statistics(

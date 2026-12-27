@@ -1542,6 +1542,7 @@ class TestAttentionMonitorCallback(unittest.TestCase):
                 "__track_auxiliary_loss",
                 "__track_configured_dropout_probability",
                 "__track_mask_coverage",
+                "__track_token_padding_fraction",
                 "__track_finite_raw_attention_logit_mean",
                 "__track_finite_raw_attention_logit_std",
                 "__track_pre_dropout_entropy_mean",
@@ -1558,6 +1559,7 @@ class TestAttentionMonitorCallback(unittest.TestCase):
                 "__track_max_probability_histogram",
                 "__track_max_probability_heatmap",
                 "__track_dropout_zero_fraction",
+                "__track_weight_zero_fraction",
             ),
         )
 

@@ -99,17 +99,17 @@ class AttentionReshaper(ReshaperBase):
             runtime_layout.batch_size if runtime_layout is not None else self.batch_size
         )
         query_branches, source_branches = self._projection_branch_counts(batch_size)
-        query = self.__split_heads(
+        query = self._split_heads(
             attention_inputs.query, query_branches, self.qk_head_dim
         )
         key = static_keys
         if key is None:
-            key = self.__split_heads(
+            key = self._split_heads(
                 attention_inputs.key, source_branches, self.qk_head_dim
             )
         value = static_values
         if value is None:
-            value = self.__split_heads(
+            value = self._split_heads(
                 attention_inputs.value, source_branches, self.v_head_dim
             )
 
@@ -120,7 +120,7 @@ class AttentionReshaper(ReshaperBase):
         return branches, branches
 
     @staticmethod
-    def __split_heads(projection: Tensor, branches: int, head_dim: int) -> Tensor:
+    def _split_heads(projection: Tensor, branches: int, head_dim: int) -> Tensor:
         sequence_length = projection.size(0)
         by_head = projection.reshape(sequence_length, branches, head_dim)
         return by_head.transpose(0, 1)

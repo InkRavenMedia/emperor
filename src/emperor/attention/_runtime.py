@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from torch import Tensor
+from torch import Tensor, nn
 
 if TYPE_CHECKING:
     from emperor.nn import SoftSlotRouting
@@ -28,6 +28,7 @@ class SparseAttentionRouting:
 class AttentionProjectionState:
     routing: SparseAttentionRouting | SoftSlotRouting | None = None
     auxiliary_loss: Tensor | None = None
+    active_rows: dict[nn.Module, tuple[Tensor, int]] | None = None
 
     def add_loss(self, loss: Tensor | None) -> None:
         if loss is None:

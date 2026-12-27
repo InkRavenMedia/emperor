@@ -28,8 +28,30 @@ if TYPE_CHECKING:
     )
 
 
+class ProjectionTemplates:
+    """Map each active role to its own model template or the shared default."""
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        raise NotImplementedError
+
+    def projection_field(self, role: str) -> str:
+        name = f"{role}_model_config"
+        return (
+            name if getattr(self, name, None) is not None else "projection_model_config"
+        )
+
+    def projection_template(self, role: str) -> "ProjectionModelConfig | None":
+        return getattr(self, self.projection_field(role))
+
+    def projection_roots(self) -> dict[str, object]:
+        return {
+            self.projection_field(role): self.projection_template(role)
+            for role in self.projection_shapes()
+        }
+
+
 @dataclass
-class MultiHeadAttentionConfig(ConfigBase):
+class MultiHeadAttentionConfig(ConfigBase, ProjectionTemplates):
     batch_size: int | None = optional_field(
         "Maximum runtime batch size accepted by this attention layer."
     )
@@ -115,21 +137,6 @@ class MultiHeadAttentionConfig(ConfigBase):
             "key": (width, query),
             "value": (width, value),
             "output": (value, width),
-        }
-
-    def projection_field(self, role: str) -> str:
-        name = f"{role}_model_config"
-        return (
-            name if getattr(self, name, None) is not None else "projection_model_config"
-        )
-
-    def projection_template(self, role: str) -> "ProjectionModelConfig | None":
-        return getattr(self, self.projection_field(role))
-
-    def projection_roots(self) -> dict[str, object]:
-        return {
-            self.projection_field(role): self.projection_template(role)
-            for role in self.projection_shapes()
         }
 
 
@@ -324,3 +331,247 @@ class MixerAttentionConfig(ConfigBase):
         from emperor.attention._variants.mixer.layer import MixerAttention
 
         return MixerAttention
+
+
+class SynthesizerModeOptions(BaseOptions):
+    FROZEN_RANDOM = 0
+    LEARNED = 1
+    FACTORIZED = 2
+    QUERY_CONDITIONED = 3
+
+
+@dataclass(kw_only=True)
+class SynthesizerAttentionConfig(MultiHeadAttentionConfig):
+    mode: SynthesizerModeOptions | None = optional_field(
+        "Use frozen random, learned (default), factorized or query-conditioned scores."
+    )
+    rank: int | None = optional_field(
+        "Factorized mode only. Defaults to the smaller of 8 and both position capacities."
+    )
+    query_offset: int | None = optional_field(
+        "Zero-based first target position for table rows and causal visibility. Defaults to zero."
+    )
+    score_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Map rectified query features to one logit per head and configured source position."
+    )
+    return_attention_weights_flag: bool | None = optional_field(
+        "Return the actual weights after dropout. Defaults to False."
+    )
+    average_attention_weights_flag: bool | None = optional_field(
+        "Return the mean across heads when requesting weights. Defaults to False."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        shapes = super().projection_shapes()
+        active = {"value": shapes["value"], "output": shapes["output"]}
+        if self.mode is SynthesizerModeOptions.QUERY_CONDITIONED:
+            active["query"] = shapes["query"]
+            active["score"] = (
+                shapes["query"][1],
+                cast(int, self.num_heads) * cast(int, self.source_sequence_length),
+            )
+        return active
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.synthesizer.layer import SynthesizerAttention
+
+        return SynthesizerAttention
+
+
+@dataclass
+class LinearAttentionConfig(MultiHeadAttentionConfig):
+    epsilon: float | None = optional_field(
+        "Positive offset added to the kernel denominator. Defaults to 1e-6."
+    )
+    chunk_size: int | None = optional_field(
+        "Upper bound on causal scan block length. Defaults to 64 and leaves the receptive field unchanged."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.linear_attention.layer import LinearAttention
+
+        return LinearAttention
+
+
+@dataclass
+class DifferentialAttentionConfig(MultiHeadAttentionConfig):
+    layer_index: int | None = optional_field(
+        "Zero-based depth for the starting differential coefficient. Defaults to zero."
+    )
+    rms_epsilon: float | None = optional_field(
+        "Positive offset for per-head RMS normalization. Defaults to 1e-5."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.differential.layer import DifferentialAttention
+
+        return DifferentialAttention
+
+
+@dataclass(kw_only=True)
+class TokenMixerConfig(ConfigBase):
+    embedding_dim: int | None = optional_field("Exact input and output channel width.")
+    sequence_length: int | None = optional_field(
+        "Maximum token length including any prefix tokens. Fixed transforms require this exact length."
+    )
+    batch_first_flag: bool | None = optional_field(
+        "True for batch-first input, False for sequence-first. Unbatched inputs are token-major."
+    )
+    causal_attention_mask_flag: bool | None = optional_field(
+        "Require structural past-only mixing when supported. Defaults to False."
+    )
+    target_dtype: "DType | None" = optional_field(
+        "Floating dtype of learned parameters. Omission uses the default PyTorch dtype."
+    )
+
+
+@dataclass(kw_only=True)
+class FourierMixerConfig(TokenMixerConfig):
+    fft_norm: str | None = optional_field(
+        "Two-axis FFT normalization. Choose backward (default), forward or ortho."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.fourier.layer import FourierMixer
+
+        return FourierMixer
+
+
+@dataclass(kw_only=True)
+class DepthwiseMixerConfig(TokenMixerConfig):
+    kernel_size: int | None = optional_field(
+        "Positive kernel size, odd for centered convolution. Defaults to 3."
+    )
+    dilation: int | None = optional_field(
+        "Distance between neighboring taps. Defaults to 1."
+    )
+    grid_shape: tuple[int, int] | None = optional_field(
+        "Patch rows and columns in row-major order. Omission selects 1-D sequence mixing."
+    )
+    special_tokens: int | None = optional_field(
+        "Prefix positions excluded from convolution. Defaults to zero."
+    )
+    special_token_pool_flag: bool | None = optional_field(
+        "Return the valid convolved token mean at special positions. Omission preserves the prefix."
+    )
+    padding_mode: str | None = optional_field(
+        "Boundary rule for out-of-range taps. Choose zeros (default), reflect, replicate or circular. Causal mixing requires zeros."
+    )
+    bias_flag: bool | None = optional_field(
+        "Add a learned bias per channel after convolution. Defaults to True."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.depthwise.layer import DepthwiseMixer
+
+        return DepthwiseMixer
+
+
+@dataclass(kw_only=True)
+class LearnedTokenMixerConfig(TokenMixerConfig, ProjectionTemplates):
+    projection_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Default pointwise model shared as a template by active channel projections."
+    )
+    output_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel reduction model independently."
+    )
+
+
+@dataclass(kw_only=True)
+class GMLPMixerConfig(LearnedTokenMixerConfig):
+    input_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel expansion model independently."
+    )
+    hidden_dim: int | None = optional_field(
+        "Channels in each of the two gated halves. Defaults to embedding_dim."
+    )
+    gate_init_std: float | None = optional_field(
+        "Initial spatial weight standard deviation. Defaults to 1e-6. Zero makes an identity gate."
+    )
+    norm_epsilon: float | None = optional_field(
+        "Positive offset added to the gate channel variance. Defaults to 1e-5."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        hidden = self.hidden_dim or width
+        return {"input": (width, 2 * hidden), "output": (hidden, width)}
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.gmlp.layer import GMLPMixer
+
+        return GMLPMixer
+
+
+@dataclass(kw_only=True)
+class RecurrentMixerConfig(LearnedTokenMixerConfig):
+    num_heads: int | None = optional_field(
+        "Independent recurrent matrix states per sample."
+    )
+    query_key_projection_dim: int | None = optional_field(
+        "Total query and key width across heads. Defaults to embedding_dim."
+    )
+    value_projection_dim: int | None = optional_field(
+        "Total value and gate width across heads. Defaults to embedding_dim."
+    )
+    query_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel model producing state read queries."
+    )
+    key_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel model producing write keys."
+    )
+    value_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel model producing write values."
+    )
+    gate_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the channel model producing the output gate preactivation."
+    )
+    chunk_size: int | None = optional_field(
+        "Upper bound on a block of recurrent reads. Defaults to 32 for retention and 64 for delta updates."
+    )
+    norm_epsilon: float | None = optional_field(
+        "Positive offset for normalization of each head. Defaults to 1e-5."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        width = cast(int, self.embedding_dim)
+        query = self.query_key_projection_dim or width
+        value = self.value_projection_dim or width
+        return {
+            "query": (width, query),
+            "key": (width, query),
+            "value": (width, value),
+            "gate": (width, value),
+            "output": (value, width),
+        }
+
+
+@dataclass(kw_only=True)
+class RetentionConfig(RecurrentMixerConfig):
+    decays: tuple[float, ...] | None = optional_field(
+        "Decay per head in [0, 1] per valid token. Defaults to 1 - 2**(-5-h) for head h."
+    )
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.retention.layer import Retention
+
+        return Retention
+
+
+@dataclass(kw_only=True)
+class GatedDeltaNetConfig(RecurrentMixerConfig):
+    decay_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model producing one retention logit per head."
+    )
+    write_model_config: "ProjectionModelConfig | None" = optional_field(
+        "Override the model producing one correction-strength logit per head."
+    )
+
+    def projection_shapes(self) -> dict[str, tuple[int, int]]:
+        shape = (cast(int, self.embedding_dim), cast(int, self.num_heads))
+        return {**super().projection_shapes(), "decay": shape, "write": shape}
+
+    def _registry_owner(self) -> type:
+        from emperor.attention._variants.gated_delta.layer import GatedDeltaNet
+
+        return GatedDeltaNet

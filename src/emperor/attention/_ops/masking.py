@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 class Mask:
     VALIDATOR = AttentionValidatorBase
 
-    def __init__(self, cfg: MultiHeadAttentionConfig) -> None:
+    def __init__(self, cfg: MultiHeadAttentionConfig, *, query_offset: int = 0) -> None:
+        self.query_offset = query_offset
         self.cfg = cfg
         self.num_heads = cast(int, cfg.num_heads)
         self.target_dtype = self.cfg.target_dtype
@@ -45,10 +46,10 @@ class Mask:
             attention_inputs.attention_mask,
             runtime_layout,
         )
-        key_padding_mask = self.__canonical_mask(
+        key_padding_mask = self._canonical_mask(
             attention_inputs.key_padding_mask, "key_padding_mask", query
         )
-        attention_mask = self.__canonical_mask(
+        attention_mask = self._canonical_mask(
             attention_inputs.attention_mask, "attention_mask", query
         )
         attention_mask = self.__resolve_causal_attention_mask(
@@ -57,6 +58,23 @@ class Mask:
         self.VALIDATOR.validate_attention_mask_for_required_causal_mask(
             attention_mask, self.causal_attention_mask_flag
         )
+        if (
+            attention_inputs.key_padding_mask is not None
+            and attention_inputs.key_padding_mask.is_floating_point()
+        ):
+            self.VALIDATOR.validate_finite_bias(key_padding_mask)
+        if (
+            attention_inputs.attention_mask is not None
+            and attention_inputs.attention_mask.is_floating_point()
+        ):
+            self.VALIDATOR.validate_finite_bias(attention_mask)
+            if (
+                attention_inputs.key_padding_mask is not None
+                and attention_inputs.key_padding_mask.is_floating_point()
+                and key_padding_mask is not None
+                and attention_mask is not None
+            ):
+                self.VALIDATOR.validate_bias_sum(key_padding_mask, attention_mask)
         if (
             key_padding_mask is attention_inputs.key_padding_mask
             and attention_mask is attention_inputs.attention_mask
@@ -86,9 +104,10 @@ class Mask:
             source_sequence_length=memory_mask.size(-1),
         )
         self._validate_mask_shapes(None, memory_mask, memory_layout)
-        prepared_memory = self.__canonical_mask(
+        prepared_memory = self._canonical_mask(
             memory_mask, "attention_mask", attention_inputs.query
         )
+        self.VALIDATOR.validate_finite_bias(prepared_memory)
         return prepared_tokens, prepared_memory
 
     def extend_source_memory_masks(
@@ -112,7 +131,9 @@ class Mask:
             runtime_layout.target_sequence_length,
             runtime_layout.source_sequence_length,
         )
-        causal_mask = query.new_full(shape, -torch.inf).triu_(diagonal=1)
+        causal_mask = query.new_full(shape, -torch.inf).triu_(
+            diagonal=1 + self.query_offset
+        )
         if attention_mask is None:
             return causal_mask
         return attention_mask.masked_fill(causal_mask.isneginf(), -torch.inf)
@@ -127,7 +148,7 @@ class Mask:
             key_padding_mask, attention_mask, runtime_layout, self.num_heads
         )
 
-    def __canonical_mask(
+    def _canonical_mask(
         self,
         mask: Tensor | None,
         mask_name: str,
@@ -137,6 +158,21 @@ class Mask:
             return None
         self.VALIDATOR.validate_mask_is_float_or_bool(mask, mask_name)
         if torch.is_floating_point(mask):
+            if torch.finfo(mask.dtype).max > torch.finfo(query.dtype).max and not (
+                self.source_memory_flag
+                or self.cfg.add_key_value_bias_flag
+                or self.cfg.zero_attention_flag
+            ):
+                # A finite row constant cancels under score normalization. Remove
+                # only out-of-range constants before casting, keeping the gradient.
+                first = mask[..., :1].detach()
+                shift = (
+                    first.isfinite()
+                    & (first.abs() > torch.finfo(query.dtype).max)
+                    & (mask == first).all(-1, keepdim=True)
+                )
+                mask = mask - first.masked_fill(~shift, 0)
+            self.VALIDATOR.validate_bias_conversion(mask, query.dtype)
             return mask.to(dtype=query.dtype, device=query.device)
         boolean_mask = mask.to(device=query.device)
         placeholder = torch.zeros_like(boolean_mask, dtype=query.dtype)
@@ -190,3 +226,22 @@ class Mask:
         if attention_mask is None:
             return key_padding_mask
         return attention_mask + key_padding_mask
+
+
+class KeyPaddingMask(Mask):
+    """Padding-only paths implement causality in their scan, never with a pair matrix."""
+
+    def prepare_attention_masks(
+        self, attention_inputs: MultiHeadAttentionInputs
+    ) -> MultiHeadAttentionInputs:
+        layout = attention_inputs.runtime_layout
+        self.VALIDATOR.validate_attention_mask_preparation_runtime_layout(layout)
+        assert layout is not None
+        padding = attention_inputs.key_padding_mask
+        self._validate_mask_shapes(padding, attention_inputs.attention_mask, layout)
+        if padding is None:
+            return attention_inputs
+        canonical = self._canonical_mask(
+            padding, "key_padding_mask", attention_inputs.query
+        )
+        return replace(attention_inputs, key_padding_mask=canonical)

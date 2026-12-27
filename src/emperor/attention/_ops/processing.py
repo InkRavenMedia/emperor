@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, cast
+from contextlib import AbstractContextManager, nullcontext
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn.functional as F
@@ -47,6 +48,12 @@ class ProcessorBase(Module):
         self.relative_positional_embedding: nn.Module | None = (
             relative_config.build() if relative_config is not None else None
         )
+
+    @staticmethod
+    def _accumulation_context(tensor: Tensor) -> AbstractContextManager[Any]:
+        if tensor.is_meta:
+            return nullcontext()
+        return torch.autocast(device_type=tensor.device.type, enabled=False)
 
     def _resolve_batch_size(self, layout: "AttentionRuntimeLayout | None") -> int:
         return layout.batch_size if layout is not None else self.batch_size
@@ -146,6 +153,15 @@ class ProcessorBase(Module):
         synthetic_position_padding = (0, synthetic_position_count)
         return F.pad(logits, synthetic_position_padding)
 
+    def _compute_head_output(
+        self, weighted_values: Tensor, attention_inputs: "MultiHeadAttentionInputs"
+    ) -> Tensor:
+        """Merge [batch * heads, target, head width] into sequence-first output rows."""
+        rows = weighted_values.transpose(0, 1).reshape(-1, self.value_projection_dim)
+        return self._compute_attention_output(
+            rows, attention_inputs.projection_state, attention_inputs.runtime_layout
+        )
+
     def _compute_attention_output(
         self,
         weighted_values: Tensor,
@@ -172,20 +188,89 @@ class ProcessorBase(Module):
 
 
 class MaskedAttentionProcessor(ProcessorBase):
+    projection_roles: tuple[str, ...] = ("query", "key", "value")
+    return_attention_weights_flag: bool = False
+    average_attention_weights_flag: bool = False
+
+    def compute_attention(
+        self,
+        attention_inputs: "MultiHeadAttentionInputs",
+    ) -> tuple[Tensor, Tensor | None]:
+        runtime_layout = attention_inputs.runtime_layout
+        attention_weights = self._compute_masked_attention_weights(attention_inputs)
+        weighted_values = self._compute_weighted_values(
+            attention_inputs,
+            attention_weights,
+        )
+        attention_output = self._compute_attention_output(
+            weighted_values, attention_inputs.projection_state, runtime_layout
+        )
+        attention_weights = self.__format_attention_weights(
+            attention_weights, runtime_layout
+        )
+
+        return attention_output, attention_weights
+
+    def _compute_weighted_values(
+        self,
+        attention_inputs: "MultiHeadAttentionInputs",
+        attention_weights: Tensor,
+    ) -> Tensor:
+        weighted_values = torch.bmm(attention_weights, attention_inputs.value)
+        weighted_values = weighted_values.transpose(0, 1)
+        weighted_values = weighted_values.contiguous()
+        target_sequence_length = weighted_values.size(0)
+        batch_size = self._resolve_batch_size(attention_inputs.runtime_layout)
+        return weighted_values.view(
+            target_sequence_length * batch_size,
+            self.value_projection_dim,
+        )
+
+    def __format_attention_weights(
+        self,
+        attention_weights: Tensor,
+        runtime_layout: "AttentionRuntimeLayout | None",
+    ) -> Tensor | None:
+        if not self.return_attention_weights_flag:
+            return None
+
+        batch_size = self._resolve_batch_size(runtime_layout)
+        target_sequence_length = self._resolve_target_sequence_length(runtime_layout)
+        source_sequence_length = attention_weights.size(-1)
+        attention_weights_shape = (
+            batch_size,
+            self.num_heads,
+            target_sequence_length,
+            source_sequence_length,
+        )
+        attention_weights = attention_weights.view(attention_weights_shape)
+        attention_weights = self._maybe_average_attention_weights(attention_weights)
+
+        if runtime_layout is not None and not runtime_layout.input_was_batched:
+            return attention_weights.squeeze(0)
+        return attention_weights
+
+    def _maybe_average_attention_weights(self, attention_weights: Tensor) -> Tensor:
+        if self.average_attention_weights_flag:
+            return attention_weights.mean(dim=1)
+        return attention_weights
+
     def _compute_masked_attention_weights(
         self, attention_inputs: "MultiHeadAttentionInputs"
     ) -> Tensor:
         logits = self._compute_raw_masked_attention_logits(attention_inputs)
         weights = self._compute_normalized_attention_weights(logits)
-        return F.dropout(weights, p=self.dropout_probability, training=self.training)
+        weights = F.dropout(weights, p=self.dropout_probability, training=self.training)
+        return weights.to(dtype=attention_inputs.value.dtype)
 
     def _compute_raw_masked_attention_logits(
         self, attention_inputs: "MultiHeadAttentionInputs"
     ) -> Tensor:
         raise NotImplementedError
 
-    @staticmethod
-    def _compute_normalized_attention_weights(raw_attention_logits: Tensor) -> Tensor:
+    def _compute_normalized_attention_weights(
+        self, raw_attention_logits: Tensor
+    ) -> Tensor:
         fully_masked_rows = torch.isneginf(raw_attention_logits).all(
             dim=-1, keepdim=True
         )

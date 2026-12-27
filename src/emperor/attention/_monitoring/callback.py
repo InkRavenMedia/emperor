@@ -47,10 +47,8 @@ class AttentionMonitorCallback(Callback):
         log_per_head_scalars: bool = False,
     ) -> None:
         super().__init__()
-        self.VALIDATOR.validate_positive_interval(
-            "log_every_n_steps", log_every_n_steps
-        )
-        self.VALIDATOR.validate_positive_interval("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_head_scalars = log_per_head_scalars
@@ -62,9 +60,14 @@ class AttentionMonitorCallback(Callback):
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.attention._base import MultiHeadAttentionAbstract
+        from emperor.attention._token_mixer import TokenMixer
         from emperor.attention._variants.mixer.layer import MixerAttention
 
-        attention_runtime_types = (MultiHeadAttentionAbstract, MixerAttention)
+        attention_runtime_types = (
+            MultiHeadAttentionAbstract,
+            MixerAttention,
+            TokenMixer,
+        )
 
         self.__cleanup()
         try:
@@ -159,6 +162,7 @@ class AttentionMonitorCallback(Callback):
         self.__track_auxiliary_loss(context)
         self.__track_configured_dropout_probability(context)
         self.__track_mask_coverage(context)
+        self.__track_token_padding_fraction(context)
         self.__track_finite_raw_attention_logit_mean(context)
         self.__track_finite_raw_attention_logit_std(context)
         self.__track_pre_dropout_entropy_mean(context)
@@ -175,6 +179,7 @@ class AttentionMonitorCallback(Callback):
         self.__track_max_probability_histogram(context)
         self.__track_max_probability_heatmap(context)
         self.__track_dropout_zero_fraction(context)
+        self.__track_weight_zero_fraction(context)
 
     @staticmethod
     def __track_query_norm_mean(context: _AttentionTrackingContext) -> None:
@@ -233,6 +238,14 @@ class AttentionMonitorCallback(Callback):
             f"{context.metric_prefix}/mask_coverage",
             context.metrics.mask_coverage,
         )
+
+    @staticmethod
+    def __track_token_padding_fraction(context: _AttentionTrackingContext) -> None:
+        fraction = context.metrics.token_padding_fraction
+        if fraction is not None:
+            context.pl_module.log(
+                f"{context.metric_prefix}/token_padding_fraction", fraction
+            )
 
     @staticmethod
     def __track_finite_raw_attention_logit_mean(
@@ -410,6 +423,14 @@ class AttentionMonitorCallback(Callback):
             context.pl_module.log(
                 f"{context.metric_prefix}/dropout_zero_fraction",
                 dropout_zero_fraction,
+            )
+
+    @staticmethod
+    def __track_weight_zero_fraction(context: _AttentionTrackingContext) -> None:
+        fraction = context.metrics.weight_zero_fraction
+        if fraction is not None:
+            context.pl_module.log(
+                f"{context.metric_prefix}/weight_zero_fraction", fraction
             )
 
     @staticmethod

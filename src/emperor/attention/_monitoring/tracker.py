@@ -15,6 +15,9 @@ class AttentionDiagnosticsTracker:
     def __init__(self) -> None:
         self.observation = AttentionObservation()
 
+    def record_key_padding_mask(self, key_padding_mask: object) -> None:
+        self.observation.key_padding_mask = self.__detach_tensor(key_padding_mask)
+
     def record_projected_inputs(self, projected_inputs: object) -> None:
         detached_inputs = self.__detach_attention_inputs(projected_inputs)
         if detached_inputs is not None:
