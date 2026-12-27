@@ -3,9 +3,12 @@ from torch import Tensor
 from torch.utils.data import get_worker_info
 
 from emperor.datasets.text._bert_vocabulary import BertSpecialTokenIds
+from emperor.datasets.text._masking_validation import MaskedTokenPolicyValidator
 
 
 class MaskedTokenPolicy:
+    VALIDATOR = MaskedTokenPolicyValidator
+
     def __init__(
         self,
         special_token_ids: BertSpecialTokenIds,
@@ -16,7 +19,7 @@ class MaskedTokenPolicy:
         ignore_index: int = -100,
         generator: torch.Generator | None = None,
     ) -> None:
-        self._validate_probabilities(
+        self.VALIDATOR.validate_probabilities(
             mlm_probability,
             mask_replace_probability,
             random_replace_probability,
@@ -31,10 +34,7 @@ class MaskedTokenPolicy:
 
         special_ids = set(special_token_ids.values())
         max_special_id = max(special_ids)
-        if vocab_size <= max_special_id:
-            raise ValueError(
-                "vocab_size must be greater than every BERT special token id."
-            )
+        self.VALIDATOR.validate_vocabulary_size(vocab_size, max_special_id)
         self.random_token_ids = torch.tensor(
             [index for index in range(vocab_size) if index not in special_ids],
             dtype=torch.long,
@@ -113,22 +113,3 @@ class MaskedTokenPolicy:
         for special_token_id in self.special_token_ids.values():
             mask &= token_ids != special_token_id
         return mask
-
-    def _validate_probabilities(
-        self,
-        mlm_probability: float,
-        mask_replace_probability: float,
-        random_replace_probability: float,
-    ) -> None:
-        probabilities = {
-            "mlm_probability": mlm_probability,
-            "mask_replace_probability": mask_replace_probability,
-            "random_replace_probability": random_replace_probability,
-        }
-        for name, probability in probabilities.items():
-            if not 0.0 <= probability <= 1.0:
-                raise ValueError(f"{name} must be between 0.0 and 1.0.")
-        if mask_replace_probability + random_replace_probability > 1.0:
-            raise ValueError(
-                "mask_replace_probability + random_replace_probability must be <= 1.0."
-            )

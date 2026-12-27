@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from emperor.datasets.text._masking_validation import BertVocabularyValidator
+
 BERT_PAD_TOKEN = "[PAD]"
 BERT_UNK_TOKEN = "[UNK]"
 BERT_CLS_TOKEN = "[CLS]"
@@ -22,6 +24,8 @@ BERT_SPECIAL_TOKENS = [
 
 @dataclass(frozen=True)
 class BertSpecialTokenIds:
+    VALIDATOR = BertVocabularyValidator
+
     pad: int
     unk: int
     cls: int
@@ -39,11 +43,7 @@ class BertSpecialTokenIds:
             token_to_index = vocab.get_vocab()
         else:
             token_to_index = vocab
-        missing = [
-            token for token in BERT_SPECIAL_TOKENS if token not in token_to_index
-        ]
-        if missing:
-            raise KeyError(f"Missing BERT special tokens in vocabulary: {missing}")
+        cls.VALIDATOR.validate_special_tokens(token_to_index, BERT_SPECIAL_TOKENS)
         return cls(
             pad=int(token_to_index[BERT_PAD_TOKEN]),
             unk=int(token_to_index[BERT_UNK_TOKEN]),
