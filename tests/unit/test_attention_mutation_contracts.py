@@ -1,10 +1,13 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 
 import torch
 
 from emperor.attention import (
+    AttentionScoreOptions,
     SelfAttentionConfig,
+    SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
 )
 from emperor.attention._ops.reshaping import AttentionReshaper
@@ -19,7 +22,8 @@ from emperor.attention._validation import (
 from emperor.attention._variants.mixture.zero_attention import (
     MixtureOfAttentionHeadsZeroAttention,
 )
-from support.attention import build_attention_config
+from emperor.embedding.relative import DynamicPositionalBiasConfig
+from support.attention import build_attention_config, make_projection_model_config
 
 
 def attention_inputs(
@@ -272,6 +276,31 @@ class TestAttentionValidatorMutationContracts(ExactErrorMixin, unittest.TestCase
 
 
 class TestAttentionOperationMutationContracts(unittest.TestCase):
+    def test_independent_padding_broadcast_uses_runtime_batch_size(self):
+        cfg = build_attention_config(
+            batch_size=7, num_heads=2, embedding_dim=4, batch_first_flag=True
+        )
+        cfg.projection_model_config = make_projection_model_config(bias_flag=False)
+        layer = cfg.build().double()
+        for parameter in layer.parameters():
+            torch.nn.init.eye_(parameter)
+        query = torch.zeros(2, 3, 4, dtype=torch.double)
+        source = torch.arange(40, dtype=torch.double).reshape(2, 5, 4).requires_grad_()
+        padding = torch.tensor(
+            [[True, False, True, False, True], [False, True, True, True, False]]
+        )
+        output, _, _ = layer(query, source, source, padding)
+        # A zero query makes the distribution uniform over each sample's
+        # visible values. Every query in the sample reads the same average.
+        means = torch.stack((source[0, [1, 3]].mean(0), source[1, [0, 4]].mean(0)))
+        expected = means[:, None, :].expand(-1, 3, -1)
+        torch.testing.assert_close(output, expected)
+        cotangent = torch.randn_like(output)
+        torch.testing.assert_close(
+            torch.autograd.grad(output, source, cotangent),
+            torch.autograd.grad(expected, source, cotangent),
+        )
+
     def test_mixture_zero_attention_uses_runtime_and_configured_batch_sizes(self):
         cfg = build_attention_config(
             config_class=SparseTopKAttentionConfig,
@@ -287,6 +316,152 @@ class TestAttentionOperationMutationContracts(unittest.TestCase):
             12,
         )
         self.assertEqual(model._get_branch_count(), 42)
+
+
+class TestSelfAttentionMutationContracts(ExactErrorMixin, unittest.TestCase):
+    def setUp(self):
+        self.cfg = build_attention_config(
+            SelfAttentionConfig,
+            num_heads=2,
+            embedding_dim=8,
+            self_attention_projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
+        )
+
+    def test_incompatible_scoring_and_position_settings_report_the_exact_conflict(self):
+        relative = DynamicPositionalBiasConfig(num_heads=2, embedding_dim=8)
+        cases = (
+            (
+                {"num_key_value_heads": 3},
+                ValueError,
+                "num_key_value_heads must be a positive integer dividing num_heads.",
+            ),
+            (
+                {"num_key_value_heads": 1, "zero_attention_flag": True},
+                ValueError,
+                "Explicit num_key_value_heads cannot use synthetic or memory sources.",
+            ),
+            (
+                {"score_mode": "COSINE"},
+                TypeError,
+                "score_mode must be an AttentionScoreOptions member.",
+            ),
+            (
+                {
+                    "score_mode": AttentionScoreOptions.COSINE,
+                    "relative_positional_embedding_config": relative,
+                },
+                ValueError,
+                "Cosine scores cannot use relative positional logits.",
+            ),
+            (
+                {"score_mode": AttentionScoreOptions.COSINE, "cosine_scale": 101.0},
+                ValueError,
+                "cosine_scale requires COSINE and a normal positive initial value "
+                "representable in target_dtype and no greater than 100.",
+            ),
+            (
+                {"global_positions": (0,)},
+                ValueError,
+                "global_positions requires window_radius.",
+            ),
+            (
+                {"window_radius": -1},
+                ValueError,
+                "window_radius must be a nonnegative integer.",
+            ),
+            (
+                {"window_radius": 0, "add_key_value_bias_flag": True},
+                ValueError,
+                "A local window cannot include synthetic or memory positions.",
+            ),
+            (
+                {"global_positions": (1, 1), "window_radius": 2},
+                ValueError,
+                "global_positions must be a tuple of distinct indices within target capacity.",
+            ),
+            (
+                {"normalizer": "ENTMAX"},
+                TypeError,
+                "normalizer must be an AttentionNormalizerOptions member.",
+            ),
+            (
+                {"entmax_alpha": 1.5},
+                ValueError,
+                "entmax_alpha requires ENTMAX and a finite number in [1, 2].",
+            ),
+            (
+                {"rotary_base": 0.0},
+                ValueError,
+                "rotary_base must be finite and positive",
+            ),
+            (
+                {"rotary_base": 2.0, "embedding_dim": 6},
+                ValueError,
+                "RoPE requires an even attention head dimension",
+            ),
+            (
+                {"rotary_base": 2.0, "relative_positional_embedding_config": relative},
+                ValueError,
+                "RoPE cannot be combined with relative positional logits",
+            ),
+            (
+                {"rotary_base": 2.0, "zero_attention_flag": True},
+                ValueError,
+                "RoPE does not support synthetic key/value positions",
+            ),
+        )
+        for options, error_type, message in cases:
+            with self.subTest(message=message):
+                cfg = replace(self.cfg, **options)
+                state = torch.random.get_rng_state()
+                self.assert_exact_error(error_type, message, cfg.build)
+                self.assertTrue(torch.equal(state, torch.random.get_rng_state()))
+
+    def test_incompatible_runtime_sources_report_the_selected_policy(self):
+        query = torch.randn(4, 2, 8)
+        other = query.clone()
+        cache = torch.randn(4, 4, 4)
+        cases = (
+            (
+                {"num_key_value_heads": 1},
+                query,
+                {"static_v": cache},
+                "Explicit num_key_value_heads does not support static keys or values.",
+            ),
+            (
+                {"window_radius": 1},
+                other,
+                {},
+                "A local window requires shared self-attention inputs without static keys or values.",
+            ),
+            (
+                {"rotary_base": 2.0},
+                query,
+                {"static_k": cache},
+                "RoPE requires full sequences; static KV positions are unsupported",
+            ),
+            (
+                {"rotary_base": 2.0},
+                other,
+                {},
+                "RoPE requires self-attention over the same full sequence",
+            ),
+        )
+        for options, source, static, message in cases:
+            with self.subTest(message=message):
+                layer = replace(self.cfg, **options).build()
+                self.assert_exact_error(
+                    ValueError, message, layer, query, source, source, **static
+                )
+
+    def test_uninitialized_separate_strategy_guard_is_explicit(self):
+        validator = self.cfg.registry_owner().VALIDATOR
+        self.assert_exact_error(
+            AssertionError,
+            "projection_strategy was validated during construction.",
+            validator.validate_initialized_separate_strategy,
+            None,
+        )
 
 
 class TestMultiHeadAttentionValidatorMutationContracts(

@@ -893,3 +893,101 @@ def test_sparsemax_uses_strict_support_for_unequal_scores_and_tied_tails(dtype):
     expected = logits.new_tensor([0.5, 0.25, 0.125, 0.125] + [0.0] * 12)
     torch.testing.assert_close(weights, expected, rtol=0, atol=0)
     assert not torch.autograd.grad(weights[4:].sum(), logits)[0].any()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_sparsemax_resolves_tiny_positive_margins_independently_per_query(dtype):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    # Three equal maxima put the first cutoff at -5/4 - 1/3. In the last
+    # query the first two scores sum to one, so its initial cutoff is zero.
+    cutoff = Fraction(-5, 4) - Fraction(1, 3)
+    near = torch.tensor(float(cutoff), dtype=dtype)
+    if Fraction(near.item()) <= cutoff:
+        near = torch.nextafter(near, near.new_zeros(()))
+    tiny = torch.finfo(dtype).eps ** 2
+    logits = torch.tensor(
+        [
+            [
+                [-1.25] * 3 + [near.item()] * 8,
+                [0.0] * 11,
+                [0.75, 0.25, tiny] + [-torch.inf] * 8,
+            ]
+        ],
+        dtype=dtype,
+        requires_grad=True,
+    )
+    weights = layer.processor._compute_normalized_attention_weights(logits)[0]
+    margin = Fraction(near.item()) - cutoff
+    expected = logits.new_tensor([float(3 * margin / 11), 2 * tiny / 3])
+    tails = torch.stack((weights[0, -1], weights[2, 2]))
+    torch.testing.assert_close(tails, expected, atol=0, rtol=2e-6)
+    gradient = torch.autograd.grad(tails.sum(), logits)[0]
+    torch.testing.assert_close(
+        gradient[0],
+        logits.new_tensor(
+            [
+                [-1 / 11] * 10 + [10 / 11],
+                [0.0] * 11,
+                [-1 / 3, -1 / 3, 2 / 3] + [0.0] * 8,
+            ]
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype,count",
+    [
+        (torch.float32, 59),
+        (torch.float32, 257),
+        (torch.float32, 5187),
+        (torch.float64, 28323),
+    ],
+)
+def test_sparsemax_keeps_the_derivative_above_a_rounded_reciprocal(dtype, count):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
+    ).build()
+    top = torch.tensor(1 / count, dtype=dtype)
+    cutoff = Fraction(top.item()) - Fraction(1, count)
+    near = top.new_tensor(float(cutoff))
+    if Fraction(near.item()) <= cutoff:
+        near = torch.nextafter(near, top)
+    logits = torch.cat((top.expand(count), near.expand(9))).requires_grad_()
+    weights = layer.processor._compute_normalized_attention_weights(logits[None])[0]
+    # The gap is tiny but the derivative of the positive tail is nearly one.
+    expected = float((Fraction(near.item()) - cutoff) * count / (count + 9))
+    torch.testing.assert_close(
+        weights[count:], near.new_full((9,), expected), atol=0, rtol=2e-6
+    )
+    gradient = torch.autograd.grad(weights[count:].sum(), logits)[0]
+    torch.testing.assert_close(
+        gradient,
+        top.new_tensor([-9 / (count + 9)] * count + [count / (count + 9)] * 9),
+        atol=0,
+        rtol=2e-6,
+    )
+
+
+@pytest.mark.parametrize(
+    "alpha,leading,tail,cutoff",
+    [(1.25, 16, 1, -2.0), (1.5, 4, 9, -1.0), (1.5, 4, 61, -1.0)],
+)
+def test_entmax_distinguishes_exact_cutoff_from_adjacent_scores(
+    alpha, leading, tail, cutoff
+):
+    layer = configured(
+        normalizer=attention.AttentionNormalizerOptions.ENTMAX, entmax_alpha=alpha
+    ).build()
+    # At the cutoff, the leading probabilities alone have mass one.
+    assert leading * (-(alpha - 1) * cutoff) ** (1 / (alpha - 1)) == 1
+    tied = torch.tensor(cutoff, dtype=torch.float32)
+    nearby = torch.nextafter(tied, tied.new_tensor([-torch.inf, cutoff, torch.inf]))
+    logits = torch.cat(
+        (tied.new_zeros(3, leading), nearby[:, None].expand(-1, tail)), dim=-1
+    ).requires_grad_()
+    weights = layer.processor._compute_normalized_attention_weights(logits)
+    gradient = torch.autograd.grad(weights[:, leading:].sum(), logits)[0]
+    assert not weights[:2, leading:].any() and not gradient[:2].any()
+    assert weights[2, leading:].gt(0).all() and gradient[2, leading:].gt(0).all()

@@ -420,6 +420,32 @@ class AdaptiveParameterAugmentationValidator(
                 output_dim=output_dim,
             )
 
+    @staticmethod
+    def grouping_child_boundaries(
+        config: "AdaptiveParameterAugmentationConfig",
+    ) -> dict[str, str]:
+        if config.model_config is None:
+            return {}
+        from emperor.augmentations.adaptive_parameters._weights.config import (
+            DiagonallyModulatedLowRankDynamicWeightConfig,
+        )
+
+        for child in (
+            config.weight_config,
+            config.bias_config,
+            config.diagonal_config,
+            config.mask_config,
+        ):
+            if child is None or getattr(child, "model_config", None) is not None:
+                continue
+            if (
+                isinstance(child, DiagonallyModulatedLowRankDynamicWeightConfig)
+                and not child.uses_factor_fallback()
+            ):
+                continue
+            return {}
+        return {"model_config": "inactive"}
+
     @classmethod
     def validate_generator_templates(
         cls, config: "AdaptiveParameterAugmentationConfig"

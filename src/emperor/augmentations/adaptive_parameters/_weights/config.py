@@ -100,6 +100,15 @@ class DiagonallyModulatedLowRankDynamicWeightConfig(LowRankDynamicWeightConfig):
         "Required model config for the rank coefficients with an explicit hidden_dim."
     )
 
+    def uses_factor_fallback(self) -> bool:
+        if self.factor_source is LowRankFactorSourceOptions.SHARED_PARAMETER:
+            return False
+        missing_input = self.input_factor_model_config is None
+        missing_output = self.output_factor_model_config is None
+        if self.share_generator_flag:
+            return missing_input and missing_output
+        return missing_input or missing_output
+
     def _registry_owner(self) -> type:
         from .variants.diagonally_modulated_low_rank import (
             DiagonallyModulatedLowRankDynamicWeight,

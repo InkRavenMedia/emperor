@@ -449,3 +449,22 @@ def test_tiny_epsilon_sampled_features_after_cast(causal, log_mass):
     actual_grad = torch.autograd.grad(8 * actual.sum(), x)[0]
     expected_grad = torch.autograd.grad(8 * expected.sum(), x)[0]
     torch.testing.assert_close(actual_grad, expected_grad, atol=0, rtol=3e-6)
+
+
+def test_rank_deficient_thin_qr_still_produces_orthonormal_directions():
+    from emperor.attention._variants.performer.feature_map import FavorFeatureMap
+
+    # A finite draw can have a zero column. A zero diagonal of R must
+    # preserve the corresponding unit vector from Q.
+    blocks = torch.tensor(
+        [
+            [[-2.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+            [[0.0, 0.0], [0.0, 2.0], [0.0, 0.0]],
+        ],
+        dtype=torch.float64,
+    )
+    rows = FavorFeatureMap.orthogonal_rows(blocks)
+    torch.testing.assert_close(
+        rows @ rows.mT, torch.eye(2, dtype=blocks.dtype).expand(2, 2, 2)
+    )
+    assert rows[0, 0, 0] == -1 and rows[1, 1, 1] == 1
