@@ -1,3 +1,5 @@
+from typing import cast
+
 import torch
 from torch import Tensor
 from torch.nn import Sequential
@@ -109,11 +111,7 @@ class DynamicMemoryAbstract(Module):
             generator_output = model(LayerState(hidden=flattened_inputs))
         else:
             generator_output = model(flattened_inputs)
-            if not torch.is_tensor(generator_output):
-                raise TypeError(
-                    "DynamicMemory generator models must return a Tensor or LayerState, "
-                    f"received {type(generator_output).__name__}."
-                )
+            self.VALIDATOR.validate_generator_tensor(generator_output)
         flattened_output_values = self._extract_model_hidden(generator_output)
         flattened_leading_dimension = 0
         restored_output_values = flattened_output_values.unflatten(
@@ -130,11 +128,7 @@ class DynamicMemoryAbstract(Module):
     ) -> Tensor:
         from torch.func import functional_call
 
-        if not isinstance(model, (Layer, Sequential, LayerStack)):
-            raise TypeError(
-                "Test-time-training memory supports only Layer, Sequential, or "
-                f"LayerStack generators, received {type(model).__name__}."
-            )
+        self.VALIDATOR.validate_functional_generator(model)
         input_leading_shape = inputs.shape[:-1]
         input_feature_count = inputs.shape[-1]
         flattened_inputs = inputs.reshape(-1, input_feature_count)
@@ -152,12 +146,8 @@ class DynamicMemoryAbstract(Module):
         if torch.is_tensor(output):
             return output
         hidden_output = getattr(output, "hidden", None)
-        if torch.is_tensor(hidden_output):
-            return hidden_output
-        raise TypeError(
-            "DynamicMemory generator models must return a Tensor or LayerState "
-            f"with Tensor hidden, received {type(output).__name__}."
-        )
+        self.VALIDATOR.validate_hidden_tensor(output, hidden_output)
+        return cast(Tensor, hidden_output)
 
     def __get_memory_dim(self) -> int:
         if self.memory_position_option == MemoryPositionOptions.BEFORE_AFFINE:

@@ -2,9 +2,10 @@ import math
 from typing import TYPE_CHECKING
 
 import torch
+from torch.nn import Sequential
 
 from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
-from emperor.layers import LayerStackConfig
+from emperor.layers import Layer, LayerStack, LayerStackConfig
 from emperor.memory._config import MemoryPositionOptions
 
 if TYPE_CHECKING:
@@ -17,10 +18,6 @@ if TYPE_CHECKING:
 class AdaptiveGeneratorValidatorBase:
     @classmethod
     def validate_generator_model(cls, generator_model) -> None:
-        from torch.nn import Sequential
-
-        from emperor.layers import Layer, LayerStack
-
         if isinstance(generator_model, Layer):
             cls._validate_generator_layer(generator_model)
             return
@@ -271,4 +268,28 @@ class DynamicMemoryValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
                 "logits final dimension must match the configured memory_dim "
                 f"for DynamicMemory forward, expected {expected_dim}, "
                 f"received {logits.shape[-1]} with shape {tuple(logits.shape)}."
+            )
+
+    @staticmethod
+    def validate_generator_tensor(generator_output: object) -> None:
+        if not torch.is_tensor(generator_output):
+            raise TypeError(
+                "DynamicMemory generator models must return a Tensor or LayerState, "
+                f"received {type(generator_output).__name__}."
+            )
+
+    @staticmethod
+    def validate_functional_generator(model: object) -> None:
+        if not isinstance(model, (Layer, Sequential, LayerStack)):
+            raise TypeError(
+                "Test-time-training memory supports only Layer, Sequential, or "
+                f"LayerStack generators, received {type(model).__name__}."
+            )
+
+    @staticmethod
+    def validate_hidden_tensor(output: object, hidden_output: object) -> None:
+        if not torch.is_tensor(hidden_output):
+            raise TypeError(
+                "DynamicMemory generator models must return a Tensor or LayerState "
+                f"with Tensor hidden, received {type(output).__name__}."
             )
