@@ -1,11 +1,3 @@
-"""Reproduce the synthetic Neuron benchmarks from the project root.
-
-    PYTHONPATH=src:tests torchenv/bin/python tools/benchmark_neuron.py --help
-
-Use the same script and test fixtures with a different source tree first on
-PYTHONPATH to compare revisions. See src/emperor/neuron/EXECUTION.md.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -86,7 +78,6 @@ class Case:
         if self.tokens:
             processor = encoder_stack(embedding_dim=self.width, num_layers=1)
             attention = processor.layer_config.layer_model_config.attention_config
-            # The old implementation also needs capacity for converging beams.
             attention.batch_size = self.batch * self.beam
             attention.source_sequence_length = self.tokens
             attention.target_sequence_length = self.tokens
@@ -131,8 +122,6 @@ class Case:
     def control_routes(self, cluster: NeuronCluster, inputs: Tensor) -> None:
         if self.route == "learned":
             return
-        # Keep real routers and gradients. Control entry load, then revisit the
-        # winner to guarantee the requested depth, including repeated memory reads.
         entry = cluster.entry_sampler.router.model.layers[0].model
         entry.weight_params.zero_()
         entry.bias_params.zero_()
@@ -236,7 +225,6 @@ class Workload:
             self.monitor.on_train_batch_end(None, self.host, None, None, 0)
 
     def verify(self, path: Path, save: bool) -> list[tuple[str, int]]:
-        # Run the same gradient probe for eval and train, outside latency samples.
         initial = deepcopy(self.model.state_dict())
         if not save:
             reference = torch.load(path, map_location=self.device, weights_only=True)
@@ -314,7 +302,6 @@ class Workload:
         )
 
     def allocations(self) -> dict[str, int]:
-        """One separate profiled step. Sum allocation events once across nested ops."""
         self.clear()
         self.synchronize()
         activities = [ProfilerActivity.CPU]
@@ -328,8 +315,6 @@ class Workload:
             path = Path(folder) / "trace.json"
             trace.export_chrome_trace(str(path))
             events = json.loads(path.read_text())["traceEvents"]
-        # Total Allocated can include storage retained across profiles. Start
-        # this step at zero and account for each allocation and free once.
         cpu = sorted(
             (
                 event
@@ -399,7 +384,6 @@ def benchmark(
     torch.manual_seed(args.seed)
     builds = []
     for iteration in samples(1 + args.builds):
-        # Release cyclic module/delegate graphs outside the interval.
         gc.collect()
         start = perf_counter_ns()
         model = config.build()
@@ -424,7 +408,14 @@ def benchmark(
 
 def main(argv: list[str] | None = None, samples: SampleOrder = range) -> None:
     parser = argparse.ArgumentParser(
-        description=__doc__,
+        description=(
+            "Reproduce the synthetic Neuron benchmarks from the project root.\n"
+            "\n"
+            "    PYTHONPATH=src:tests torchenv/bin/python tools/benchmark_neuron.py --help\n"
+            "\n"
+            "Use the same script and test fixtures with a different source tree first on\n"
+            "PYTHONPATH to compare revisions. See src/emperor/neuron/EXECUTION.md.\n"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
@@ -491,8 +482,6 @@ def main(argv: list[str] | None = None, samples: SampleOrder = range) -> None:
         "source": emperor.neuron.__file__,
     }
     print(json.dumps({"environment": environment}), flush=True)
-    # Earlier profiler traces change CPU allocator behavior for subsequent
-    # cases. Finish every timed sample before collecting the first trace.
     pending = []
     for case in CASES:
         if args.case is not None and case.name not in args.case:
