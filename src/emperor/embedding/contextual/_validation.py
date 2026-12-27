@@ -17,20 +17,25 @@ if TYPE_CHECKING:
     from emperor.embedding.contextual._kernel import CausalPrefixKernel
 
 
-class CausalPrefixKernelValidator:
+class ContextualDimensionValidationMixin:
+    @staticmethod
+    def _validate_positive_integer(name: str, value: object) -> None:
+        if type(value) is not int:
+            raise TypeError(f"{name} must be int, got {type(value).__name__}")
+        if value <= 0:
+            raise ValueError(f"{name} must be greater than 0, received {value}")
+
+
+class CausalPrefixKernelValidator(ContextualDimensionValidationMixin):
     @classmethod
     def validate(cls, model: CausalPrefixKernel) -> None:
         cls.validate_config(model.cfg)
 
     @classmethod
     def validate_config(cls, cfg: CausalPrefixKernelConfig) -> None:
-        from emperor.embedding.contextual import CausalPrefixKernelConfig
         from emperor.embedding.relative import DynamicPositionalBiasConfig
 
-        if not isinstance(cfg, CausalPrefixKernelConfig):
-            raise TypeError(
-                f"cfg must be CausalPrefixKernelConfig, got {type(cfg).__name__}"
-            )
+        cls.validate_config_type(cfg)
         cls._validate_positive_integer("hidden_dim", cfg.hidden_dim)
         cls._validate_positive_integer("kernel_dim", cfg.kernel_dim)
         if not isinstance(
@@ -64,13 +69,6 @@ class CausalPrefixKernelValidator:
                 "relative_position_config.embedding_dim must equal kernel_dim, "
                 f"received {relative_config.embedding_dim} and {cfg.kernel_dim}"
             )
-
-    @staticmethod
-    def _validate_positive_integer(name: str, value: object) -> None:
-        if type(value) is not int:
-            raise TypeError(f"{name} must be int, got {type(value).__name__}")
-        if value <= 0:
-            raise ValueError(f"{name} must be greater than 0, received {value}")
 
     @staticmethod
     def validate_config_type(cfg: object) -> None:
@@ -140,7 +138,7 @@ class CausalPrefixKernelValidator:
             )
 
 
-class ByteContextualEmbeddingValidator:
+class ByteContextualEmbeddingValidator(ContextualDimensionValidationMixin):
     @classmethod
     def validate(cls, model: ByteContextualEmbedding) -> None:
         cfg = model.cfg
@@ -184,13 +182,6 @@ class ByteContextualEmbeddingValidator:
                 "overrides must be ByteContextualEmbeddingConfig or None, "
                 f"got {type(overrides).__name__}"
             )
-
-    @staticmethod
-    def _validate_positive_integer(name: str, value: object) -> None:
-        if type(value) is not int:
-            raise TypeError(f"{name} must be int, got {type(value).__name__}")
-        if value <= 0:
-            raise ValueError(f"{name} must be greater than 0, received {value}")
 
     @staticmethod
     def _validate_residual_scale(value: object) -> None:
@@ -399,7 +390,7 @@ class ByteContextualEmbeddingValidator:
         attention_mask: object,
         *,
         maximum_sequence_length: int,
-    ) -> tuple[int, int]:
+    ) -> None:
         if not cls._is_non_string_sequence(token_texts):
             raise TypeError("token_texts must be a sequence of token-text sequences")
         batch_size = len(token_texts)
@@ -431,7 +422,6 @@ class ByteContextualEmbeddingValidator:
             attention_mask,
             expected_shape=(batch_size, sequence_length),
         )
-        return batch_size, sequence_length
 
     @staticmethod
     def _is_non_string_sequence(value: object) -> bool:
@@ -461,4 +451,19 @@ class ByteContextualEmbeddingValidator:
             raise ValueError(
                 f"attention_mask must have shape {expected_shape}, "
                 f"got {tuple(attention_mask.shape)}"
+            )
+
+
+class Utf8BitEncoderValidator:
+    @staticmethod
+    def validate_max_token_bytes(max_token_bytes: object) -> None:
+        if type(max_token_bytes) is not int:
+            raise TypeError(
+                "max_token_bytes must be int for Utf8BitEncoder, "
+                f"got {type(max_token_bytes).__name__}"
+            )
+        if max_token_bytes <= 0:
+            raise ValueError(
+                "max_token_bytes must be greater than 0 for Utf8BitEncoder, "
+                f"received {max_token_bytes}"
             )

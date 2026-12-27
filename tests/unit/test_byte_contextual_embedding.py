@@ -21,6 +21,7 @@ from emperor.embedding.contextual import (
 from emperor.embedding.contextual._encoding import Utf8BitEncoder
 from emperor.embedding.contextual._validation import CausalPrefixKernelValidator
 from emperor.embedding.relative import DynamicPositionalBiasConfig
+from emperor.embedding.token_text import TokenTextAdapter
 from emperor.experts import (
     DenseMixtureOfExpertsConfig,
     DroppedTokenOptions,
@@ -1311,6 +1312,32 @@ class ContextualConfigurationTests(unittest.TestCase):
 
 
 class ContextualForwardContractTests(unittest.TestCase):
+    def test_vocabulary_validation_precedes_binding_and_keeps_checkpoint_immutable(
+        self,
+    ):
+        adapter = TokenTextAdapter(2, max_token_bytes=2)
+        adapter.bind(["é", "a"])
+        checkpoint = adapter.get_extra_state()
+        self.assertIsNone(adapter.VALIDATOR.validate_checkpoint(checkpoint))
+        bad = {"schema_version": True, "token_texts": ["bad", "x"]}
+        with self.assertRaisesRegex(
+            ValueError, "Unsupported contextual token vocabulary checkpoint schema"
+        ):
+            adapter.set_extra_state(bad)
+        with self.assertRaisesRegex(ValueError, "has 3 bytes"):
+            adapter.bind(["bad", "x"])
+        self.assertEqual(adapter.get_extra_state(), checkpoint)
+        self.assertEqual(bad["token_texts"], ["bad", "x"])
+        self.assertEqual(adapter(torch.tensor([[1, 0]])), [["a", "é"]])
+
+    def test_contextual_shape_validation_returns_none(self) -> None:
+        model = contextual_config().build()
+        self.assertIsNone(
+            model.VALIDATOR.validate_forward_inputs(
+                [["a"]], None, maximum_sequence_length=1
+            )
+        )
+
     def setUp(self) -> None:
         torch.manual_seed(20260825)
         self.config = contextual_config()

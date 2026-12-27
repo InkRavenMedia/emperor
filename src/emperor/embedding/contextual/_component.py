@@ -76,11 +76,12 @@ class ByteContextualEmbedding(Module):
         token_texts: Sequence[Sequence[str]],
         attention_mask: Tensor | None = None,
     ) -> ByteContextualEmbeddingState:
-        batch_size, sequence_length = self.VALIDATOR.validate_forward_inputs(
+        self.VALIDATOR.validate_forward_inputs(
             token_texts,
             attention_mask,
             maximum_sequence_length=self.cfg.positional_embedding_config.num_embeddings,
         )
+        batch_size, sequence_length = len(token_texts), len(token_texts[0])
         resolved_mask = self.__resolve_attention_mask(
             attention_mask,
             batch_size=batch_size,
