@@ -12,8 +12,7 @@ class HierarchicalTextCodec:
         self, max_token_bytes: int, *, split_long_tokens: bool = False
     ) -> None:
         self.VALIDATOR.validate_max_token_bytes(max_token_bytes)
-        if type(split_long_tokens) is not bool:
-            raise TypeError("split_long_tokens must be bool")
+        self.VALIDATOR.validate_split_long_tokens(split_long_tokens)
         self.max_token_bytes = max_token_bytes
         self.split_long_tokens = split_long_tokens
 
@@ -24,22 +23,26 @@ class HierarchicalTextCodec:
             if self.split_long_tokens:
                 yield from self.__split_span(span_text)
             else:
-                try:
-                    byte_count = len(span_text.encode("utf-8"))
-                except UnicodeEncodeError as error:
-                    raise ValueError("text must be valid UTF-8") from error
-                if byte_count > self.max_token_bytes:
-                    raise ValueError(
-                        "word exceeds max_token_bytes; increase the bound or explicitly enable split_long_tokens"
-                    )
+                byte_count = self.__byte_count(span_text)
+                self.VALIDATOR.validate_word_byte_count(
+                    byte_count, self.max_token_bytes
+                )
                 yield span_text
+
+    @staticmethod
+    def __byte_count(text: str) -> int:
+        try:
+            return len(text.encode("utf-8"))
+        except UnicodeEncodeError as error:
+            raise ValueError("text must be valid UTF-8") from error
 
     def __split_span(self, span_text: str) -> Iterator[str]:
         token_characters: list[str] = []
         token_byte_count = 0
         for character in span_text:
-            character_byte_count = self.VALIDATOR.validate_character_byte_count(
-                character, self.max_token_bytes
+            character_byte_count = self.__byte_count(character)
+            self.VALIDATOR.validate_character_byte_count(
+                character_byte_count, self.max_token_bytes
             )
             extended_byte_count = token_byte_count + character_byte_count
             if extended_byte_count > self.max_token_bytes:

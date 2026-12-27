@@ -1,5 +1,5 @@
 import copy
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -18,6 +18,7 @@ from emperor.transformer import TransformerDecoderLayerState
 
 from ._batch import HierarchicalLanguageModelBatch, TokenExample
 from ._config import HierarchicalLanguageModelConfig
+from ._construction import HierarchicalConstructionMixin
 from ._generation import TextGeneration
 from ._records import HierarchicalTextGenerationOutput
 from ._validation import HierarchicalLanguageModelValidator
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
         ) -> ByteTokenGenerationOutput: ...
 
 
-class HierarchicalLanguageModel(Module):
+class HierarchicalLanguageModel(HierarchicalConstructionMixin, Module):
     VALIDATOR = HierarchicalLanguageModelValidator
 
     def __init__(
@@ -78,7 +79,7 @@ class HierarchicalLanguageModel(Module):
         super().__init__()
         overridden_config = self._override_config(cfg, overrides)
         self.cfg = copy.deepcopy(overridden_config)
-        resolved = self.VALIDATOR.resolve_config(self.cfg)
+        resolved = self._resolve_config(self.cfg)
         self._max_batch = resolved.max_batch
         self._sequence_length = resolved.sequence_length
         self._max_token_bytes = resolved.max_token_bytes
@@ -90,7 +91,7 @@ class HierarchicalLanguageModel(Module):
             "_hat_protocol_version", torch.tensor(HAT_PROTOCOL_VERSION)
         )
         cast("_CheckpointHooks", self).register_load_state_dict_pre_hook(
-            self.__validate_checkpoint
+            self.VALIDATOR.validate_checkpoint
         )
         self.positions = (
             resolved.positions.build() if resolved.positions is not None else None
@@ -113,35 +114,6 @@ class HierarchicalLanguageModel(Module):
         beginning_feature_count = self.beginning_of_document.numel()
         initialization_scale = beginning_feature_count**-0.5
         nn.init.normal_(self.beginning_of_document, std=initialization_scale)
-
-    @staticmethod
-    def __validate_checkpoint(
-        module: nn.Module,
-        state_dict: Mapping[str, Tensor],
-        prefix: str,
-        *_: object,
-    ) -> None:
-        version = state_dict.get(prefix + "_hat_protocol_version")
-        if (
-            version is None
-            or version.numel() != 1
-            or version.item() != HAT_PROTOCOL_VERSION
-        ):
-            raise RuntimeError(
-                "Incompatible HAT checkpoint protocol. Legacy independent embeddings "
-                "and 258-symbol heads cannot be converted losslessly; use the original "
-                "model or an explicit checkpoint conversion."
-            )
-        encoder = state_dict.get(prefix + "encoder.byte_embedding.weight")
-        decoder = state_dict.get(prefix + "decoder.byte_embedding.weight")
-        if (
-            encoder is not None
-            and decoder is not None
-            and not torch.equal(encoder, decoder)
-        ):
-            raise RuntimeError(
-                "Checkpoint contains conflicting shared character embeddings"
-            )
 
     def _condition(
         self, batch: HierarchicalLanguageModelBatch, *, predict_bytes: bool = False
@@ -277,14 +249,14 @@ class HierarchicalLanguageModel(Module):
         self.VALIDATOR.validate_text_generation_limits(
             max_new_tokens, max_new_bytes, prompt_is_complete
         )
-        if type(roll_context) is not bool:
-            raise TypeError("roll_context must be bool")
+        self.VALIDATOR.validate_roll_context(roll_context)
+        if isinstance(prompt, HierarchicalTextGenerationOutput):
+            self.VALIDATOR.validate_continuation(prompt, prompt_is_complete)
         generation = TextGeneration(
             prompt,
             prompt_is_complete=prompt_is_complete,
             max_token_bytes=self._max_token_bytes,
             options=generation_options,
-            validator=self.VALIDATOR,
         )
         training_states = [(child, child.training) for child in self.modules()]
         try:

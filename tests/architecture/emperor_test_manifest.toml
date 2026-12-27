@@ -914,6 +914,7 @@ modules = [
   "src/emperor/transformer/hierarchical/_batch.py",
   "src/emperor/transformer/hierarchical/_config.py",
   "src/emperor/transformer/hierarchical/_construction.py",
+  "src/emperor/transformer/hierarchical/_construction_validation.py",
   "src/emperor/transformer/hierarchical/_generation.py",
   "src/emperor/transformer/hierarchical/_language_model.py",
   "src/emperor/transformer/hierarchical/_records.py",
