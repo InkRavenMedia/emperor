@@ -4,8 +4,7 @@ from emperor._validation import ConfigurationVisit
 from emperor.attention._token_validation import LearnedTokenMixerValidator
 
 if TYPE_CHECKING:
-    from emperor.attention._config import HyenaMixerConfig
-    from emperor.attention._token_mixer import TokenMixer
+    from emperor.attention._config import HyenaMixerConfig, TokenMixerConfig
 
 
 class HyenaMixerValidator(LearnedTokenMixerValidator):
@@ -19,8 +18,8 @@ class HyenaMixerValidator(LearnedTokenMixerValidator):
     }
 
     @classmethod
-    def validate(cls, model: "TokenMixer") -> None:
-        cfg = cast("HyenaMixerConfig", model.cfg)
+    def validate_config(cls, config: "TokenMixerConfig") -> None:
+        cfg = cast("HyenaMixerConfig", config)
         for name, value in (
             ("hidden_dim", cfg.hidden_dim),
             ("filter_dim", cfg.filter_dim),
@@ -30,8 +29,8 @@ class HyenaMixerValidator(LearnedTokenMixerValidator):
                 raise ValueError(f"{name} must be a positive integer.")
         if cfg.order is not None and (type(cfg.order) is not int or cfg.order < 2):
             raise ValueError("order must be an integer of at least two.")
-        super().validate(model)
-        if not model.causal_attention_mask_flag:
+        super().validate_config(config)
+        if not config.causal_attention_mask_flag:
             raise ValueError("Hyena requires causal_attention_mask_flag=True.")
         cls.validate_filter(cfg)
 

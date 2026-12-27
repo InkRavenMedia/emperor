@@ -60,6 +60,20 @@ FLAT_FIELDS = {
 }
 
 
+PATH_FIELDS = {
+    "option" if name == "attention_option" else name: (name,)
+    for name in SELECTION_FIELDS
+}
+
+
+def path_defaults(config: ModuleType, prefix: str) -> dict[str, Any]:
+    return {
+        name: getattr(config, f"{prefix}_{key.upper()}")
+        for key, (name,) in PATH_FIELDS.items()
+        if prefix != "DECODER_CROSS_ATTN" or key != "window_radius"
+    }
+
+
 def attention_defaults(config: ModuleType) -> dict[str, Any]:
     return {name: getattr(config, key.upper()) for key, name in FLAT_FIELDS.items()}
 
@@ -67,9 +81,10 @@ def attention_defaults(config: ModuleType) -> dict[str, Any]:
 def _declare_path(
     namespace: dict[str, Any],
     prefix: str,
-    variants: object,
+    variants: tuple[type[Variant], ...],
     *,
     expert: bool,
+    selector: str | None = None,
     title: str,
 ) -> None:
     annotations = namespace["__annotations__"]
@@ -77,7 +92,7 @@ def _declare_path(
     section = Section((title, "Attention mechanism"))
     choices = tuple(
         choice
-        for choice in get_args(variants)
+        for choice in variants
         if expert
         or choice not in (SparseTopKAttentionConfig, SoftMixtureAttentionConfig)
     )
@@ -85,9 +100,11 @@ def _declare_path(
         namespace[choice.__name__] = choice
     types = get_type_hints(AttentionPathOptions)
     for name in SELECTION_FIELDS:
+        if prefix == "DECODER_CROSS_ATTN" and name == "window_radius":
+            continue
         key = f"{prefix}_{name.upper()}"
         if name == "attention_option":
-            key = "ATTENTION_OPTION" if prefix == "ATTN" else f"{prefix}_OPTION"
+            key = selector or f"{prefix}_OPTION"
             # Package discovery and CLI parsing consume unions of type[T].
             kind = getitem(
                 cast(Any, Union),
@@ -106,7 +123,23 @@ def _declare_path(
 
 
 def declare_attention_defaults(namespace: dict[str, Any]) -> None:
-    if "ATTN_NUM_HEADS" not in namespace or "ENCODER_ATTN_NUM_HEADS" in namespace:
+    if "TOKEN_MIXER_SOURCE_MEMORY_FLAG" in namespace:
+        _declare_path(
+            namespace,
+            "TOKEN_MIXER",
+            get_args(AttentionVariants.Bidirectional),
+            expert=False,
+            title="Token Mixer Options",
+        )
+        namespace["TOKEN_MIXER_NUM_HEADS"] = None
+        namespace["__annotations__"]["TOKEN_MIXER_NUM_HEADS"] = Annotated[
+            int | None, Section(("Token Mixer Options", "Attention mechanism"))
+        ]
+        return
+    if "ENCODER_ATTN_NUM_HEADS" in namespace:
+        _declare_translation_paths(namespace)
+        return
+    if "ATTN_NUM_HEADS" not in namespace:
         return
     if "CAUSAL_ATTENTION_MASK_FLAG" in namespace:
         variants = AttentionVariants.SelfProcessing
@@ -117,7 +150,32 @@ def declare_attention_defaults(namespace: dict[str, Any]) -> None:
     _declare_path(
         namespace,
         "ATTN",
-        variants,
+        get_args(variants),
+        selector="ATTENTION_OPTION",
         expert="ATTENTION_SOFT_MOE_CONFIG" in namespace,
         title="Attention Options",
     )
+
+
+def _declare_translation_paths(namespace: dict[str, Any]) -> None:
+    encoder = get_args(AttentionVariants.Bidirectional)
+    decoder = get_args(AttentionVariants.Causal)
+    cross = get_args(AttentionVariants.Cross)
+    shared = tuple(
+        option for option in encoder if option in decoder and option in cross
+    )
+    for prefix, choices, title in (
+        ("ATTN", shared, "Shared attention"),
+        ("ENCODER_ATTN", encoder, "Encoder attention"),
+        ("DECODER_SELF_ATTN", decoder, "Decoder self-attention"),
+        ("DECODER_CROSS_ATTN", cross, "Decoder cross-attention"),
+    ):
+        _declare_path(
+            namespace,
+            prefix,
+            tuple(
+                choice for choice in choices if choice is not SoftMixtureAttentionConfig
+            ),
+            expert="EXPERT_ATTENTION_USE_KV_EXPERT_MODELS_FLAG" in namespace,
+            title=title,
+        )

@@ -83,6 +83,15 @@ class SynthesizerValidator(MultiHeadAttentionValidator):
             or attention_inputs.static_value is not None
         ):
             raise ValueError("Synthesizer does not support static KV.")
+        if (
+            model.causal_attention_mask_flag
+            and cast(SynthesizerAttentionConfig, model.cfg).query_offset
+            and (
+                attention_inputs.query is attention_inputs.key
+                or attention_inputs.query is attention_inputs.value
+            )
+        ):
+            raise ValueError("Causal self-attention requires query_offset=0.")
         cls.validate_key_value_projection_shapes(
             attention_inputs.key, attention_inputs.value
         )

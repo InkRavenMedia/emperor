@@ -2,7 +2,7 @@ from typing import Annotated
 
 from emperor.attention import (
     AttentionSourceMemoryConfig,  # noqa: F401
-    SoftMixtureAttentionConfig,
+    AttentionVariants,
     SparseTopKAttentionConfig,
 )
 from emperor.augmentations.adaptive_parameters import (  # noqa: F401
@@ -463,9 +463,9 @@ RECURRENT_HALTING_STACK_BIAS_FLAG: Annotated[bool | None, _recurrent_halting_sta
 
 
 _attention = Section(("Attention Options",))
-ATTENTION_OPTION: Annotated[
-    type[SparseTopKAttentionConfig] | type[SoftMixtureAttentionConfig], _attention
-] = SparseTopKAttentionConfig
+ATTENTION_OPTION: Annotated[type[AttentionVariants.Bidirectional], _attention] = (
+    SparseTopKAttentionConfig
+)
 ATTENTION_SOFT_MOE_CONFIG: Annotated[SoftMixtureOfExpertsConfig | None, _attention] = (
     None
 )

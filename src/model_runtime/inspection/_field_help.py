@@ -278,6 +278,66 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "coefficient; other activations may produce negative or unbounded weights. "
         "This does not change the activation inside the coefficient model."
     ),
+    "ATTENTION_OPTION": (
+        "Choose the attention or token mixer at model construction. "
+        "Leave blank to keep the package default or supply a typed variant configuration."
+    ),
+    "ATTN_OPTION": (
+        "Choose a shared mechanism for the encoder and both decoder paths. "
+        "A path-specific selection overrides it."
+    ),
+    "ENCODER_ATTN_OPTION": "Choose bidirectional self-attention or a token mixer for the encoder.",
+    "DECODER_SELF_ATTN_OPTION": "Choose a causal attention or token mixer for decoder input tokens.",
+    "DECODER_CROSS_ATTN_OPTION": "Choose how decoder queries read the encoder source sequence.",
+    "TOKEN_MIXER_OPTION": (
+        "Choose the operation across tokens. Leave blank for the original MLP-Mixer. "
+        "The channel block is unchanged."
+    ),
+    "TOKEN_MIXER_NUM_HEADS": "Number of heads for a token mixer with heads. Defaults to one.",
+    **{
+        f"{prefix}_{name}": description
+        for prefix in (
+            "ATTN",
+            "ENCODER_ATTN",
+            "DECODER_SELF_ATTN",
+            "DECODER_CROSS_ATTN",
+            "TOKEN_MIXER",
+        )
+        for name, description in {
+            "VARIANT_CONFIG": (
+                'Optional JSON template such as {"type":"LinearAttentionConfig","epsilon":0.001}. '
+                "The type must match the selector. The parent supplies layout, lengths and embedding width."
+            ),
+            "WEIGHT_DROPOUT_PROBABILITY": (
+                "Dropout on attention weights. Set zero to disable it independently of model dropout. "
+                "Mechanisms without probability dropout accept only zero or a blank value."
+            ),
+            "PROJECTION_MODEL_CONFIG": (
+                "Shared JSON model for active projections without an override. Each role builds its own parameters."
+            ),
+            **{
+                f"{role.upper()}_MODEL_CONFIG": (
+                    f"JSON model for the {role} projection. Replaces the shared template for this role. "
+                    "Omit it if the selected mechanism or fusion strategy has no such projection."
+                )
+                for role in ("query", "key", "value", "output")
+            },
+            "PROJECTION_STRATEGY": (
+                "SelfAttentionConfig only. Fuse all projections or only keys and values, "
+                "or keep them separate for independent templates."
+            ),
+            "SCORE_MODE": "SelfAttentionConfig only. Select scaled dot product or cosine similarity.",
+            "NORMALIZER": "SelfAttentionConfig only. Use softmax, sparsemax or entmax for visible scores.",
+            "WINDOW_RADIUS": (
+                "Inclusive distance from a query to each local key in self-attention. "
+                "Zero keeps the current token. A blank value leaves the window disabled."
+            ),
+            "NUM_KEY_VALUE_HEADS": (
+                "SelfAttentionConfig only. Use one key/value head for multi-query attention "
+                "or a divisor of the query head count for grouped-query attention."
+            ),
+        }.items()
+    },
     "ATTN_SOURCE_MEMORY_FLAG": (
         "Enables memory embeddings generated from grouped source chunks. "
         "Set a chunk size to control how many source tokens each embedding summarizes."

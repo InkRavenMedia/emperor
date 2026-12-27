@@ -11,6 +11,7 @@ from emperor._validation import (
 from emperor.layers import LayerState
 
 if TYPE_CHECKING:
+    from emperor.attention._config import MixerAttentionConfig
     from emperor.attention._variants.mixer.layer import MixerAttention
     from emperor.config import ConfigBase
 
@@ -27,21 +28,21 @@ class MixerAttentionValidator(ValidatorBase):
     }
 
     @classmethod
-    def validate(cls, model: "MixerAttention") -> None:
-        cls.validate_required_fields(model.cfg)
-        cls.validate_field_types(model.cfg)
+    def validate_config(cls, cfg: "MixerAttentionConfig") -> None:
+        cls.validate_required_fields(cfg)
+        cls.validate_field_types(cfg)
         cls.validate_dimensions(
-            embedding_dim=model.embedding_dim,
-            sequence_length=model.sequence_length,
+            embedding_dim=cast(int, cfg.embedding_dim),
+            sequence_length=cast(int, cfg.sequence_length),
         )
-        if model.cfg.source_memory_config is not None:
-            cls.validate_memory_config(model.cfg.source_memory_config)
-        cls._validate_mixing_model_config(model.cfg.mixing_model_config)
+        if cfg.source_memory_config is not None:
+            cls.validate_memory_config(cfg.source_memory_config)
+        cls._validate_mixing_model_config(cfg.mixing_model_config)
         AdaptiveGroupingTraversal(
-            model.cfg.mixing_model_config,
+            cfg.mixing_model_config,
             root="MixerAttentionConfig.mixing_model_config",
         ).validate_sequence_input(
-            sequence_length=model.embedding_dim, input_order="BATCH_FIRST"
+            sequence_length=cast(int, cfg.embedding_dim), input_order="BATCH_FIRST"
         )
 
     @staticmethod

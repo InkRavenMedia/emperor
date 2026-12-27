@@ -27,7 +27,7 @@ class AttentionSettings:
         super().__init__()
         self.cfg = cfg
         self.num_heads = cast(int, self.cfg.num_heads)
-        self.batch_size = cast(int, self.cfg.batch_size)
+        self.batch_size: int = cast(int, self.cfg.batch_size)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
         self.target_dtype = cast(torch.dtype, self.cfg.target_dtype)
         self.dropout_probability = cast(float, self.cfg.dropout_probability)
