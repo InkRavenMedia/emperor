@@ -1,4 +1,3 @@
-from copy import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -8,29 +7,41 @@ from emperor._validation import AdaptiveGroupingTraversal, ValidatorBase
 from emperor.config import ConfigBase, ModelConfig
 from emperor.layers import (
     LastLayerBiasOptions,
+    LayerConfig,
     LayerStack,
     LayerStackConfig,
     MirroredLayerStackConfig,
 )
 from emperor.linears import LinearLayerConfig
-from emperor.patch._config import (
-    Conv2dLayerConfig,
-    ConvPatchEmbeddingConfig,
-    LinearPatchEmbeddingConfig,
-    PatchConfig,
-)
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import GroupingConfig
     from emperor.patch._base import PatchBase
+    from emperor.patch._config import Conv2dLayerConfig, PatchConfig
     from emperor.patch._conv2d import Conv2dLayer
+    from emperor.patch._geometry import PatchGeometry
 
 
 class PatchValidator(ValidatorBase):
     OPTIONAL_FIELDS = {"class_token_flag"}
 
+    @staticmethod
+    def validate_config_type(
+        owner: type, value: object, field: str, expected: type["PatchConfig"]
+    ) -> None:
+        if not isinstance(value, expected):
+            raise TypeError(
+                f"{field} for {owner.__name__} must be a {expected.__name__}, "
+                f"got {type(value).__name__}."
+            )
+
     @classmethod
     def validate(cls, model: "PatchBase[PatchConfig]") -> None:
+        from emperor.patch._config import (
+            ConvPatchEmbeddingConfig,
+            LinearPatchEmbeddingConfig,
+        )
+
         config = model.cfg
         cls.validate_required_fields(config)
         cls.validate_field_types(config)
@@ -77,10 +88,16 @@ class PatchValidator(ValidatorBase):
         stack: object,
         *,
         field: str,
-        config: PatchConfig,
+        config: "PatchConfig",
         input_dim: int,
         output_dim: int,
     ) -> None:
+        from emperor.patch._config import (
+            Conv2dLayerConfig,
+            LinearPatchEmbeddingConfig,
+            PatchConfig,
+        )
+
         if not isinstance(stack, LayerStackConfig):
             raise TypeError(
                 f"{field} must be an instance of LayerStackConfig for "
@@ -89,9 +106,8 @@ class PatchValidator(ValidatorBase):
         resolved = replace(stack, input_dim=input_dim, output_dim=output_dim)
         LayerStack.VALIDATOR.validate_config(resolved)
         assert resolved.layer_config is not None
-        projection = cls._validate_projection_type(
-            resolved.layer_config.layer_model_config, field
-        )
+        projection = resolved.layer_config.layer_model_config
+        cls._validate_projection_type(projection, field)
         if isinstance(config, LinearPatchEmbeddingConfig) and isinstance(
             projection, (Conv2dLayerConfig, PatchConfig, ModelConfig)
         ):
@@ -103,7 +119,7 @@ class PatchValidator(ValidatorBase):
             cls._validate_bias(projection.bias_flag, resolved, field)
 
     @staticmethod
-    def _validate_projection_type(projection: object, field: str) -> ConfigBase:
+    def _validate_projection_type(projection: object, field: str) -> None:
         path = f"{field}.layer_config.layer_model_config"
         if projection is None:
             raise ValueError(f"{path} is required")
@@ -111,7 +127,6 @@ class PatchValidator(ValidatorBase):
             raise TypeError(
                 f"{path} must be an instance of ConfigBase, got {type(projection).__name__}"
             )
-        return projection
 
     @staticmethod
     def _validate_bias(value: object, stack: LayerStackConfig, field: str) -> None:
@@ -129,34 +144,19 @@ class PatchValidator(ValidatorBase):
             raise TypeError(f"{path} must be bool, got {type(value).__name__}")
 
     @staticmethod
-    def validated_patch_groups(
-        config: LinearPatchEmbeddingConfig,
-    ) -> tuple[tuple[str, "GroupingConfig"], ...]:
-        stack = config.embedding_stack_config
-        groups: list[tuple[str, GroupingConfig]] = []
-        root = "embedding_stack_config"
-        for path, augmentation in AdaptiveGroupingTraversal(stack, root=root).configs(
-            direct_only=True
-        ):
-            from emperor.augmentations.adaptive_parameters import (
-                AdaptiveParameterAugmentationConfig,
-            )
-
-            assert isinstance(augmentation, AdaptiveParameterAugmentationConfig)
-            grouping = augmentation.grouping_config
-            assert grouping is not None
-            groups.append((path, copy(grouping)))
-
+    def validate_patch_groups(
+        traversal: AdaptiveGroupingTraversal,
+        groups: tuple[tuple[str, "GroupingConfig"], ...],
+    ) -> None:
         if groups:
             path, first = groups[0]
             if first.sequence_length is None:
                 raise ValueError(
                     f"{path} requires SEQUENCE grouping for per-image patches."
                 )
-            AdaptiveGroupingTraversal(stack, root=root).validate_sequence_input(
+            traversal.validate_sequence_input(
                 sequence_length=first.sequence_length, input_order="BATCH_FIRST"
             )
-        return tuple(groups)
 
     @staticmethod
     def validate_patch_count(
@@ -218,18 +218,16 @@ class Conv2dLayerValidator(ValidatorBase):
         cls.validate_dimensions(
             input_dim=config.input_dim, output_dim=config.output_dim
         )
-        cls.kernel_parameters(config)
+        cls.validate_kernel_parameters(config)
 
     @classmethod
-    def kernel_parameters(cls, config: Conv2dLayerConfig) -> tuple[int, int, int]:
-        return (
-            cls._kernel_value("kernel_size", config.kernel_size, minimum=1),
-            cls._kernel_value("stride", config.stride, minimum=1),
-            cls._kernel_value("padding", config.padding, minimum=0),
-        )
+    def validate_kernel_parameters(cls, config: "Conv2dLayerConfig") -> None:
+        cls.validate_kernel_value("kernel_size", config.kernel_size, minimum=1)
+        cls.validate_kernel_value("stride", config.stride, minimum=1)
+        cls.validate_kernel_value("padding", config.padding, minimum=0)
 
     @staticmethod
-    def _kernel_value(name: str, value: object, *, minimum: int) -> int:
+    def validate_kernel_value(name: str, value: object, *, minimum: int) -> None:
         if value is None:
             raise ValueError(f"{name} is required for Conv2dLayerConfig, received None")
         if type(value) is not int:
@@ -238,7 +236,6 @@ class Conv2dLayerValidator(ValidatorBase):
             )
         if value < minimum:
             raise ValueError(f"{name} must be >= {minimum}, received {value}")
-        return value
 
     @staticmethod
     def validate_forward_inputs(X: object, expected_input_channels: int) -> None:
@@ -259,4 +256,74 @@ class Conv2dLayerValidator(ValidatorBase):
                 "Input Error: Conv2dLayer input channel dimension is invalid, "
                 f"expected {expected_input_channels}, received "
                 f"{actual_input_channels} for input shape {tuple(X.shape)}."
+            )
+
+
+class PatchGeometryValidator:
+    @staticmethod
+    def validate_window_parameters(
+        kernel_size: int | None,
+        stride: int | None,
+        padding: int | None,
+        class_token_flag: bool | None,
+    ) -> None:
+        if type(kernel_size) is not int or kernel_size <= 0:
+            raise ValueError("patch_size must be a positive integer.")
+        if type(stride) is not int or stride <= 0:
+            raise ValueError("stride must be a positive integer.")
+        if type(padding) is not int or padding < 0:
+            raise ValueError("padding must be a nonnegative integer.")
+        if class_token_flag is not None and type(class_token_flag) is not bool:
+            raise TypeError("class_token_flag must be bool or None.")
+
+    @staticmethod
+    def validate_spatial_extent(minimum_extent: int, height: int, width: int) -> None:
+        if height < minimum_extent or width < minimum_extent:
+            raise ValueError(
+                f"Patch projection requires spatial height and width of at least "
+                f"{minimum_extent} pixels, received {height}x{width}."
+            )
+
+    @staticmethod
+    def validate_coverage(
+        geometry: "PatchGeometry", height: int, width: int, uncovered: int
+    ) -> None:
+        if uncovered:
+            raise ValueError(
+                f"Image patch geometry leaves {uncovered} pixels uncovered for "
+                f"reconstruction of {height}x{width} with patch_size={geometry.patch_size}, "
+                f"stride={geometry.stride}, padding={geometry.padding}."
+            )
+
+    @staticmethod
+    def validate_convolution_stack(stack: object) -> None:
+        from emperor.patch._config import Conv2dLayerConfig
+
+        if not isinstance(stack, LayerStackConfig):
+            raise ValueError("conv_stack_config is required for patch geometry.")
+        if not isinstance(stack.layer_config, LayerConfig):
+            if stack.layer_config is None:
+                raise ValueError("conv_stack_config.layer_config is required.")
+            raise TypeError("conv_stack_config.layer_config must be a LayerConfig.")
+        layer = stack.layer_config.layer_model_config
+        if not isinstance(layer, Conv2dLayerConfig):
+            raise TypeError(
+                "conv_stack_config.layer_config.layer_model_config must be an "
+                "instance of Conv2dLayerConfig for ConvPatchEmbeddingConfig, got "
+                f"{type(layer).__name__}"
+            )
+        depth = stack.num_layers
+        if type(depth) is not int or depth <= 0:
+            raise ValueError("conv_stack_config.num_layers must be a positive integer.")
+
+    @staticmethod
+    def validate_receptive_field(
+        patch_size: int | None, geometry: "PatchGeometry"
+    ) -> None:
+        if patch_size != geometry.patch_size:
+            raise ValueError(
+                "patch_size must match the effective convolutional receptive field "
+                "for ConvPatchEmbeddingConfig, got "
+                f"patch_size={patch_size} and "
+                f"effective_patch_size={geometry.patch_size}"
             )

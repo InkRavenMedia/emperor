@@ -1,8 +1,13 @@
 from dataclasses import dataclass
+from typing import cast
+
+from emperor.patch._validation import PatchGeometryValidator
 
 
 @dataclass(frozen=True, slots=True)
 class PatchGeometry:
+    VALIDATOR = PatchGeometryValidator
+
     patch_size: int
     stride: int
     padding: int
@@ -19,15 +24,13 @@ class PatchGeometry:
         *,
         depth: int = 1,
     ) -> "PatchGeometry":
-        if type(kernel_size) is not int or kernel_size <= 0:
-            raise ValueError("patch_size must be a positive integer.")
-        if type(stride) is not int or stride <= 0:
-            raise ValueError("stride must be a positive integer.")
-        if type(padding) is not int or padding < 0:
-            raise ValueError("padding must be a nonnegative integer.")
-        if class_token_flag is not None and type(class_token_flag) is not bool:
-            raise TypeError("class_token_flag must be bool or None.")
+        cls.VALIDATOR.validate_window_parameters(
+            kernel_size, stride, padding, class_token_flag
+        )
 
+        kernel_size = cast(int, kernel_size)
+        padding = cast(int, padding)
+        stride = cast(int, stride)
         field = 1
         step = 1
         border = 0
@@ -42,11 +45,7 @@ class PatchGeometry:
         )
 
     def grid(self, height: int, width: int) -> tuple[int, int]:
-        if height < self._minimum_extent or width < self._minimum_extent:
-            raise ValueError(
-                f"Patch projection requires spatial height and width of at least "
-                f"{self._minimum_extent} pixels, received {height}x{width}."
-            )
+        self.VALIDATOR.validate_spatial_extent(self._minimum_extent, height, width)
         rows = (height + 2 * self.padding - self.patch_size) // self.stride + 1
         columns = (width + 2 * self.padding - self.patch_size) // self.stride + 1
         return rows, columns
@@ -59,16 +58,15 @@ class PatchGeometry:
         return self.patch_count(height, width) + self.prefix_tokens
 
     def validate_coverage(self, height: int, width: int) -> None:
+        self.VALIDATOR.validate_coverage(
+            self, height, width, self._uncovered_pixels(height, width)
+        )
+
+    def _uncovered_pixels(self, height: int, width: int) -> int:
         rows, columns = self.grid(height, width)
         covered_height = self._covered_extent(height, rows)
         covered_width = self._covered_extent(width, columns)
-        uncovered = height * width - covered_height * covered_width
-        if uncovered:
-            raise ValueError(
-                f"Image patch geometry leaves {uncovered} pixels uncovered for "
-                f"reconstruction of {height}x{width} with patch_size={self.patch_size}, "
-                f"stride={self.stride}, padding={self.padding}."
-            )
+        return height * width - covered_height * covered_width
 
     def _covered_extent(self, size: int, windows: int) -> int:
         covered = 0

@@ -1,10 +1,17 @@
+from copy import copy
+from typing import TYPE_CHECKING
+
 import torch.nn as nn
 from torch import Tensor
 
+from emperor._validation import AdaptiveGroupingTraversal
 from emperor.layers import Layer, LayerStackConfig, LayerState
 from emperor.nn import Module
 from emperor.patch._base import PatchBase
 from emperor.patch._config import LinearPatchEmbeddingConfig
+
+if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters import GroupingConfig
 
 
 class PatchEmbeddingLinear(PatchBase[LinearPatchEmbeddingConfig]):
@@ -27,8 +34,23 @@ class PatchEmbeddingLinear(PatchBase[LinearPatchEmbeddingConfig]):
         )
         self.embedding_model = self.__create_embedding_model()
 
-    def _validate_projection(self) -> None:
-        self._patch_groups = self.VALIDATOR.validated_patch_groups(self.cfg)
+    def _configure_projection(self) -> None:
+        traversal = AdaptiveGroupingTraversal(
+            self.cfg.embedding_stack_config, root="embedding_stack_config"
+        )
+        groups: list[tuple[str, GroupingConfig]] = []
+        for path, augmentation in traversal.configs(direct_only=True):
+            from emperor.augmentations.adaptive_parameters import (
+                AdaptiveParameterAugmentationConfig,
+            )
+
+            assert isinstance(augmentation, AdaptiveParameterAugmentationConfig)
+            grouping = augmentation.grouping_config
+            assert grouping is not None
+            groups.append((path, copy(grouping)))
+        patch_groups = tuple(groups)
+        self.VALIDATOR.validate_patch_groups(traversal, patch_groups)
+        self._patch_groups = patch_groups
 
     def __create_embedding_model(self) -> Module:
         stack = self.cfg.embedding_stack_config

@@ -172,6 +172,7 @@ class Conv2dConfigurationTests(unittest.TestCase):
     def test_geometry_validates_kernel_fields_without_requiring_channels(self) -> None:
         config = Conv2dLayerConfig(kernel_size=3, stride=2, padding=0)
         self.assertEqual(config.kernel_parameters(), (3, 2, 0))
+        self.assertIsNone(Conv2dLayerValidator.validate_kernel_parameters(config))
 
         for field in ("kernel_size", "stride", "padding"):
             for value, error, message in (
