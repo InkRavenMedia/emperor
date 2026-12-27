@@ -1,11 +1,3 @@
-"""Time two Neuron source trees on the same host, alternating sample order.
-
-    tools/benchmark_neuron_pairs.py BASE_SRC NEW_RESULTS_DIR [benchmark options]
-
-Run the ordinary benchmark's exact reference checks separately. See
-src/emperor/neuron/EXECUTION.md for the full comparison procedure.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -21,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def alternating_samples(barrier: Barrier, side: int, count: int) -> Iterator[int]:
-    # Neither worker starts a timed sample during its peer's setup or cleanup.
     barrier.wait()
     for index in range(count):
         first = index % 2 == side
@@ -37,7 +28,6 @@ def run_worker(
     source: Path, output: Path, barrier: Barrier, side: int, options: list[str]
 ) -> None:
     try:
-        # A fresh interpreter is essential. Both runs use the same test fixtures.
         sys.path[:0] = [str(source), str(ROOT / "tests")]
         import benchmark_neuron
 
@@ -54,7 +44,15 @@ def run_worker(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description=(
+            "Time two Neuron source trees on the same host, alternating sample order.\n"
+            "\n"
+            "    tools/benchmark_neuron_pairs.py BASE_SRC NEW_RESULTS_DIR [benchmark options]\n"
+            "\n"
+            "Run the ordinary benchmark's exact reference checks separately. See\n"
+            "src/emperor/neuron/EXECUTION.md for the full comparison procedure.\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("baseline_src", type=Path)
     parser.add_argument("results_dir", type=Path)
