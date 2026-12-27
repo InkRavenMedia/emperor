@@ -8,10 +8,10 @@ from emperor.attention._variants.mixture.validation import (
 )
 
 if TYPE_CHECKING:
-    from emperor.attention._runtime import AttentionRuntimeLayout
-    from emperor.attention._variants.mixture.config import (
+    from emperor.attention._config import (
         MixtureAttentionConfig,
     )
+    from emperor.attention._runtime import AttentionRuntimeLayout
 
 
 class MixtureOfAttentionHeadsKeyValueBias(KeyValueBias):

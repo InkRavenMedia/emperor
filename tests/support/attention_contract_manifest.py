@@ -35,6 +35,34 @@ ATTENTION_CONTRACT_MANIFEST = {
             ("defaults", "overrides", "abstract build"),
             "tests.unit.test_attention",
         ),
+        SelfAttentionProjectionStrategy=class_contract(
+            ("fused mapping", "separate mapping"),
+            "tests.unit.test_attention_projector",
+        ),
+        SelfAttentionConfig=class_contract(
+            ("construction", "overrides", "build mapping"),
+            "tests.unit.test_attention",
+        ),
+        IndependentAttentionConfig=class_contract(
+            ("construction", "overrides", "build mapping"),
+            "tests.unit.test_attention",
+        ),
+        MixtureAttentionConfig=class_contract(
+            ("branch geometry",),
+            "tests.unit.test_attention_interface",
+        ),
+        SoftMixtureAttentionConfig=class_contract(
+            ("slot config", "shared keys and values"),
+            "tests.unit.test_attention_soft_moe",
+        ),
+        SparseTopKAttentionConfig=class_contract(
+            ("experts", "K/V expert mode", "build mapping"),
+            "tests.unit.test_attention_mixture_of_attention_heads",
+        ),
+        MixerAttentionConfig=class_contract(
+            ("exact dimensions", "explicit layout", "nested model selection"),
+            "tests.unit.test_attention_model_mixer",
+        ),
     ),
     "emperor.attention._base": module_contract(
         ("attention pipeline", "transactional execution", "public output contract"),
@@ -347,14 +375,6 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.independent": module_contract(
         ("private namespace",), EXPORT_TEST
     ),
-    "emperor.attention._variants.independent.config": module_contract(
-        ("independent configuration", "build dispatch"),
-        "tests.unit.test_attention",
-        IndependentAttentionConfig=class_contract(
-            ("construction", "overrides", "build mapping"),
-            "tests.unit.test_attention",
-        ),
-    ),
     "emperor.attention._variants.independent.layer": module_contract(
         ("independent component wiring", "public forward"),
         "tests.unit.test_attention",
@@ -389,18 +409,6 @@ ATTENTION_CONTRACT_MANIFEST = {
     ),
     "emperor.attention._variants.self_attention": module_contract(
         ("private namespace",), EXPORT_TEST
-    ),
-    "emperor.attention._variants.self_attention.config": module_contract(
-        ("projection strategy", "build dispatch"),
-        "tests.unit.test_attention_projector",
-        SelfAttentionProjectionStrategy=class_contract(
-            ("fused mapping", "separate mapping"),
-            "tests.unit.test_attention_projector",
-        ),
-        SelfAttentionConfig=class_contract(
-            ("construction", "overrides", "build mapping"),
-            "tests.unit.test_attention",
-        ),
     ),
     "emperor.attention._variants.self_attention.layer": module_contract(
         ("self-attention component wiring", "public forward"),
@@ -457,22 +465,6 @@ ATTENTION_CONTRACT_MANIFEST = {
         MixtureAttentionConfigValidator=class_contract(
             ("required expert settings",),
             "tests.unit.test_multi_head_attention_validator_adapter",
-        ),
-    ),
-    "emperor.attention._variants.mixture.config": module_contract(
-        ("expert configuration schema", "build dispatch"),
-        "tests.unit.test_attention_mixture_of_attention_heads",
-        MixtureAttentionConfig=class_contract(
-            ("branch geometry",),
-            "tests.unit.test_attention_interface",
-        ),
-        SoftMixtureAttentionConfig=class_contract(
-            ("slot config", "shared keys and values"),
-            "tests.unit.test_attention_soft_moe",
-        ),
-        SparseTopKAttentionConfig=class_contract(
-            ("experts", "K/V expert mode", "build mapping"),
-            "tests.unit.test_attention_mixture_of_attention_heads",
         ),
     ),
     "emperor.attention._variants.mixture.layer": module_contract(
@@ -588,14 +580,6 @@ ATTENTION_CONTRACT_MANIFEST = {
     "emperor.attention._variants.mixer": module_contract(
         ("private namespace",),
         "tests.unit.test_attention_model_mixer",
-    ),
-    "emperor.attention._variants.mixer.config": module_contract(
-        ("mixer-attention configuration", "build dispatch"),
-        "tests.unit.test_attention_model_mixer",
-        MixerAttentionConfig=class_contract(
-            ("exact dimensions", "explicit layout", "nested model selection"),
-            "tests.unit.test_attention_model_mixer",
-        ),
     ),
     "emperor.attention._variants.mixer.layer": module_contract(
         ("mixer component orchestration", "attention-shaped forward contract"),

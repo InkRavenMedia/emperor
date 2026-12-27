@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 
-from emperor.attention._variants.mixture.config import SoftMixtureAttentionConfig
+from emperor.attention._config import SoftMixtureAttentionConfig
 from emperor.attention._variants.mixture.validation import (
     MixtureOfAttentionHeadsValidator,
 )

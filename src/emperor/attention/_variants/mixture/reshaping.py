@@ -8,12 +8,12 @@ from emperor.attention._variants.mixture.validation import (
 )
 
 if TYPE_CHECKING:
+    from emperor.attention._config import (
+        MixtureAttentionConfig,
+    )
     from emperor.attention._runtime import (
         AttentionRuntimeLayout,
         MultiHeadAttentionInputs,
-    )
-    from emperor.attention._variants.mixture.config import (
-        MixtureAttentionConfig,
     )
 
 

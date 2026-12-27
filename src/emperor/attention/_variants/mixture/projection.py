@@ -3,13 +3,13 @@ from typing import TYPE_CHECKING, cast
 
 from torch import Tensor, nn
 
+from emperor.attention._config import SparseTopKAttentionConfig
 from emperor.attention._ops.projection import ProjectorBase
 from emperor.attention._runtime import (
     AttentionProjectionState,
     MultiHeadAttentionInputs,
     SparseAttentionRouting,
 )
-from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.attention._variants.mixture.validation import SparseTopKAttentionValidator
 from emperor.experts import (
     SparseTopKMixtureOfExpertsConfig,

@@ -6,7 +6,7 @@ from emperor.config import ConfigBase
 from emperor.nn import Module, TokenAxisModel
 
 if TYPE_CHECKING:
-    from emperor.attention._variants.mixer.config import MixerAttentionConfig
+    from emperor.attention._config import MixerAttentionConfig
     from emperor.layers import LayerState
 
     class _SequenceModel(Protocol):

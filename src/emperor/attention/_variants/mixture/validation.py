@@ -2,9 +2,9 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from torch import Tensor
 
+from emperor.attention._config import SparseTopKAttentionConfig
 from emperor.attention._runtime import SparseAttentionRouting
 from emperor.attention._validation import MultiHeadAttentionValidator
-from emperor.attention._variants.mixture.config import SparseTopKAttentionConfig
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
 from emperor.sampler import CentroidRouterConfig, RouterConfig, SamplerConfig
 

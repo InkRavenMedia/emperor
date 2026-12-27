@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING
 from emperor.attention._ops.projection import ProjectorBase
 
 if TYPE_CHECKING:
-    from emperor.attention._runtime import MultiHeadAttentionInputs
-    from emperor.attention._variants.independent.config import (
+    from emperor.attention._config import (
         IndependentAttentionConfig,
     )
+    from emperor.attention._runtime import MultiHeadAttentionInputs
 
 
 class IndependentProjector(ProjectorBase):
