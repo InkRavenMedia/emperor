@@ -177,7 +177,6 @@ class NeuronClusterMonitorCallback(Callback):
         names = {
             child: path for path, child in modules if isinstance(child, NeuronCluster)
         }
-        # Check for conflicting owners before changing any wrappers or counters.
         for cluster in names:
             owner = cluster.__dict__.get(self._OWNER_ATTRIBUTE)
             if cluster.beam_width == 1 and owner is not None and owner is not self:
@@ -201,7 +200,6 @@ class NeuronClusterMonitorCallback(Callback):
                 self.__wrap_cluster_forward(module_name, cluster, pl_module)
 
     def __retain_live_clusters(self, names: dict[NeuronCluster, str]) -> None:
-        # A shared child can survive pruning under a different registered path.
         retained = {
             old: names[child] for old, child in self._clusters if child in names
         }
@@ -224,7 +222,6 @@ class NeuronClusterMonitorCallback(Callback):
     def __retain_values(
         values: dict[str, _TrackedValue], retained: dict[str, str]
     ) -> None:
-        # Keep the dictionary objects shared with already installed forwards.
         live = {
             retained[name]: value for name, value in values.items() if name in retained
         }
@@ -288,8 +285,6 @@ class NeuronClusterMonitorCallback(Callback):
         self._last_emitted_step = global_step
 
     def __observe_topology_events(self, pl_module: LightningModule) -> None:
-        # A replacement at the same coordinate can change the monitored
-        # children without affecting the growth or pruning counts.
         events: dict[NeuronCluster, tuple[int, int]] = {}
         nested = False
         for module_name, cluster in self._clusters:

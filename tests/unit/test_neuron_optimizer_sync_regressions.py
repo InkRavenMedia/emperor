@@ -110,7 +110,6 @@ class TestNeuronOptimizerSyncRegressions(unittest.TestCase):
         self.assertIs(group["params"][0], neuron.nucleus.weight)
         self.assertNotIn(old_weight, optimizer.state)
 
-        # A trailing alias changes neither the site set nor the unique IDs.
         neuron.alias = neuron.terminal
         alias = "neuron_cluster.cluster.neuron_0_0_0.alias.weight"
         callback.on_before_backward(trainer, module, None)

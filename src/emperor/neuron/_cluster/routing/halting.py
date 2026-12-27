@@ -341,8 +341,6 @@ class NeuronHaltingLifecycle:
         if type(halting_model) is StickBreaking and (
             halting_model.ponder_cost_weight > 1 or ponder_loss.dtype == torch.float16
         ):
-            # Even a single weighted row can overflow before averaging. Only
-            # the built-in gate promises that these raw costs give its loss.
             raw = halting_state.raw_ponder_loss.detach().masked_fill(
                 ~valid_slot_mask, 0
             )
@@ -351,8 +349,6 @@ class NeuronHaltingLifecycle:
             raw_mean = raw.sum(dtype=dtype) / valid_slot_count
             recovered = raw_mean * halting_model.ponder_cost_weight
         else:
-            # Scaling by a power of two keeps even a mean of max values in
-            # range. The original 1/count derivative is safe on sparse beams.
             scale = 1 << (ponder_loss.numel() - 1).bit_length()
             scaled = valid_ponder_loss.detach().div_(scale)
             recovered = scaled.sum(dtype=dtype) / (valid_slot_count.to(dtype) / scale)

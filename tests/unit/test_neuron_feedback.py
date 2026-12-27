@@ -94,8 +94,6 @@ def test_dense_feedback_isolates_an_inplace_child_and_its_returned_view(transpos
     torch.testing.assert_close(actual.reconstruction, expected)
     assert actual.reconstruction.is_contiguous()
     torch.testing.assert_close(actual.auxiliary, child.shift.square())
-    # A caller can supply a strided seed. The child's own gradient still
-    # arrives in contiguous row order, including for a transposed readout.
     seen = []
     seed = torch.arange(32, dtype=hidden.dtype).reshape(2, 2, 8)[..., ::2]
     with child.view.register_hook(seen.append):

@@ -412,8 +412,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
         optimizers = list(trainer.optimizers)
         if not optimizers:
             return
-        # A site can contain a whole cluster. Rediscover only on synchronization,
-        # keeping the unchanged batch hooks on their cached membership check.
         clusters = self.__find_neuron_clusters(pl_module)
         self.__reconcile_membership(trainer, pl_module, optimizers, clusters)
 
@@ -459,7 +457,6 @@ class NeuronClusterOptimizerSyncCallback(Callback):
             self._clusters = clusters
 
     def __record_wrapped_parameters(self, parameters: Iterable[nn.Parameter]) -> None:
-        # A later site can reuse a weight already wrapped on the host.
         self._ddp_registered_param_ids = {
             id(parameter) for parameter in parameters if parameter.requires_grad
         }

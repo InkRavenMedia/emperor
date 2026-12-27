@@ -115,8 +115,6 @@ class Layer(LayerModuleBase):
     def compressed_block_module(
         self, block: Callable[[LayerState], LayerState]
     ) -> Module:
-        # Compression only repeats model processing. The gate and residual
-        # operate on the restored output once per layer.
         return self.model if block == self._handle_model_processing else self
 
     def _handle_model_processing(

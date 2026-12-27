@@ -253,7 +253,6 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
         callback = NeuronClusterOptimizerSyncCallback()
         callback.on_fit_start(trainer, cluster)
 
-        # The new inner site has no counterpart at the other outer site.
         inputs = torch.randn(1, 3, self.input_dim)
         result = cluster(TransformerEncoderLayerState(inputs))
         callback.on_before_backward(trainer, cluster, result.loss)
@@ -508,8 +507,6 @@ class TestNeuronClusterOptimizerSyncCallback(NeuronTestCase):
         inputs = torch.randn(1, 3, self.input_dim)
         cluster(TransformerEncoderLayerState(inputs))
         added = cluster.cluster["neuron_2_1_1"].nucleus.model
-        # A shared entry router is already optimized, but none of the new
-        # cluster's site parameters have been seen by a hook yet.
         added.entry_sampler = first.nucleus.model.entry_sampler
         self.route_to_column(added.cluster["neuron_2_1_1"], 3)
         cluster(TransformerEncoderLayerState(inputs))

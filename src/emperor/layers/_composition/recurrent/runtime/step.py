@@ -71,7 +71,6 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         can_halt = self.pipeline.halting.model is not None or (
             self.stopping_config is not None and not self.training
         )
-        # A gate evaluated only on the last answer cannot skip another call.
         return can_halt and schedule.maximum_tracked_updates > 1
 
     def validate_input_layout(self, state: LayerState) -> None:

@@ -158,8 +158,6 @@ class Compression(Module, ABC):
         owner = (
             block if isinstance(block, nn.Module) else getattr(block, "__self__", None)
         )
-        # Empty inputs and length buckets can skip or repeat the scorer,
-        # wrapped block and generator independently on different ranks.
         DistributedForward.check_modules(self.__conditional_modules(block, owner))
         if self.axis is CompressionAxisOptions.FEATURE:
             return self.__process_features(block, state)

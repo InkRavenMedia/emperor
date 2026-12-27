@@ -45,7 +45,6 @@ class VisitOptimizer(nn.Module):
 
     @classmethod
     def install_hooks(cls, neuron: Neuron) -> None:
-        # Static hooks follow the current optimizer across learning reinitialization.
         hooks = cast("_CheckpointHooks", neuron)
         loaders: dict[int, object] = getattr(neuron, "_load_state_dict_post_hooks", {})
         if all(hook is not cls.restore for hook in loaders.values()):
@@ -101,7 +100,6 @@ class VisitOptimizer(nn.Module):
             )
 
     def belongs_to(self, batch: object) -> bool:
-        # An outer optimizer failure can still invalidate a supervised visit.
         return self._batch is batch or self._completed_batch is batch
 
     def abort(self) -> None:
@@ -198,8 +196,6 @@ class VisitOptimizer(nn.Module):
                 parameter = owned[name]
                 mean = moments["exp_avg"].to(parameter, copy=True)
                 variance = moments["exp_avg_sq"].to(parameter, copy=True)
-                # The model can change precision after loading but before its
-                # first visit. Only the binding dtype determines conversion loss.
                 if mean.dtype != moments["exp_avg"].dtype:
                     self.__check_moments(name, mean, variance)
                 optimizer.state[parameter] = {
@@ -237,8 +233,6 @@ class VisitOptimizer(nn.Module):
         prefix: str,
         metadata: dict[str, object],
     ) -> None:
-        # A child can be replaced between visits. Filter only the serialized
-        # view so a temporary swap cannot consume live or pending moments.
         updates = neuron.updates
         if updates is None:
             return
@@ -246,8 +240,6 @@ class VisitOptimizer(nn.Module):
         if not moments:
             return
         retired = updates.__retired(moments, updates.owned(neuron))
-        # Even a finite gradient can overflow Adam's squared accumulator.
-        # Never emit a checkpoint that cannot restore its surviving moments.
         for name, state in moments.items():
             if name not in retired:
                 updates.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
@@ -275,8 +267,6 @@ class VisitOptimizer(nn.Module):
             [self.visits, self.local_steps, self.supervised_steps, size],
             dtype=torch.long,
         )
-        # The Neuron's schedule outlives individual parameters. Distinguish
-        # retiring the final Adam slot from a checkpoint missing its moments.
         if (
             size == 0
             and self.local_steps + self.supervised_steps > 0
@@ -367,8 +357,6 @@ class VisitOptimizer(nn.Module):
                     f"Incompatible Neuron optimizer checkpoint for {name}."
                 )
             self.__check_moments(name, state["exp_avg"], state["exp_avg_sq"])
-        # Binding may be deferred until a later visit. Own the validated slots
-        # before returning control to the checkpoint's caller.
         self._restored = {
             name: {slot: value.clone() for slot, value in state.items()}
             for name, state in incoming.items()
@@ -389,7 +377,6 @@ class VisitOptimizer(nn.Module):
             raise RuntimeError(f"Incompatible Neuron optimizer checkpoint for {name}.")
         if not mean.numel():
             return
-        # Extrema propagate NaNs and avoid masks the size of every Adam slot.
         lowest_mean, highest_mean = mean.aminmax()
         lowest_variance, highest_variance = variance.aminmax()
         if not (

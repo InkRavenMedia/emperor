@@ -61,8 +61,6 @@ class TaskReadout:
         readout, modules = binding
         if not modules:
             return
-        # A conditional child can itself use this readout. Walk the bound
-        # modules only once even if they include another stopping policy.
         token = cls._current.set((readout, ()))
         try:
             DistributedForward.check_conditional(

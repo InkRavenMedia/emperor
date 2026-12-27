@@ -116,7 +116,6 @@ class SequenceTokens:
         )
 
     def value_rows(self, indices: Tensor) -> SequenceTokens:
-        """Gather a residual or branch response without its routing masks."""
         return SequenceTokens(
             self.hidden.index_select(0, indices),
             self.padding.index_select(0, indices),
@@ -156,9 +155,6 @@ class SequenceTokens:
     def select_output(
         self, use_current: Tensor, other: SequenceTokens
     ) -> SequenceTokens:
-        """Select values and their valid slots together, keeping route masks."""
-        # A separate continuation keeps the original gradient accumulation
-        # order when the same raw output also feeds residual history.
         if self is other and not self.hidden.requires_grad:
             return self
         padding = self.padding
@@ -220,14 +216,9 @@ class SequenceTokens:
         ):
             return
 
-        # Dividing by a non-power-of-two count can still overflow when
-        # rounded terms sum near the dtype limit. Both buffers are private.
         scale = 1 << (values.size(1) - 1).bit_length()
         scaled = values.detach().div_(scale)
         recovered = scaled.sum(dim=1, dtype=mean.dtype) / (count / scale)
-        # Correct only the value. The original sum and division already give
-        # the exact 1/count derivative. Scaling that gradient by scale/count
-        # first could overflow on a heavily padded row.
         torch.where(result.isfinite(), result, recovered, out=result)
 
     @classmethod

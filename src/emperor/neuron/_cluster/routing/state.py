@@ -59,8 +59,6 @@ class DestinationGroups:
     def collect(
         cls, topology: ClusterTopologyDelegate, coordinates: Tensor, active: Tensor
     ) -> tuple[DestinationGroups, list[tuple[int, int, int]]]:
-        # Membership can change between calls. Resolve each distinct coordinate
-        # once per call, preserving first encounter order and repeated slots.
         names: dict[tuple[int, int, int], str | None] = {}
         selections: dict[str, list[tuple[int, int]]] = {}
         missing: list[tuple[int, int, int]] = []

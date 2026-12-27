@@ -353,8 +353,6 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
             previous, _ = NeuronHaltingLifecycle.update(
                 model, None, first, first, active
             )
-            # Every previous gate spent zero probability. The counter alone
-            # changes over this prefix. Soft gates score the previous input.
             previous.step_count = torch.full((3,), steps - 1, dtype=torch.long)
             previous.step_indices = previous.step_count
             if soft:
@@ -366,8 +364,6 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
         _, loss = NeuronHaltingLifecycle.finalize(model, state, hidden, None)
         (gradient,) = torch.autograd.grad(loss, gate)
 
-        # Halt, tie and continue. Only the tie differentiates the final
-        # one-step choice. The mandatory first visit has no soft penalty.
         mean = steps - 0.5 if soft else steps + 0.5
         torch.testing.assert_close(
             loss, first.new_tensor(mean * weight), atol=0, rtol=0
@@ -402,8 +398,6 @@ class TestNeuronHaltingLifecycle(unittest.TestCase):
                     state, hidden = NeuronHaltingLifecycle.update(
                         model, state, first, first, both
                     )
-                # The first row finishes at a tie. The other row continues
-                # without spending any probability for another 128 visits.
                 state.step_count[1] = 128
                 state, hidden = NeuronHaltingLifecycle.update(
                     model, state, hidden, first, torch.tensor([False, True])

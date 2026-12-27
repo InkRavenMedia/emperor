@@ -188,7 +188,6 @@ class HierarchicalLanguageModel(Module):
         groups: list[tuple[int, Tensor]],
         auxiliary_loss: Tensor | None,
     ) -> LayerState:
-        # Each distinct nonempty sequence length calls these modules once.
         group_modules = (
             self.positions,
             self.input_normalization,

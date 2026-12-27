@@ -164,8 +164,6 @@ class OptimizerMembershipChange:
         self.external_alias_ids, self.stale_ids = self.__classify_departures()
 
     def __classify_departures(self) -> tuple[set[int], set[int]]:
-        # A site can disappear while another module still uses its weight.
-        # Remember that ownership even for weights already wrapped by DDP.
         departed = self.previous_ids.union(self.previous.external_alias_ids)
         for cluster in self.clusters:
             departed.update(cluster.checkpoint_removed_parameter_ids)
@@ -202,7 +200,6 @@ class OptimizerMembershipChange:
         return changes
 
     def __canonical_names_changed(self) -> bool:
-        # A new first alias can rename any parameter in a mixed group.
         return any(
             self.names_by_id.get(parameter_id, previous_name) != previous_name
             for parameter_id, previous_name in self.previous.names_by_id.items()
@@ -358,8 +355,6 @@ class OptimizerMembershipChange:
         pending: set[int],
         signatures: dict[int, _ClusterSignature],
     ) -> None:
-        # Keep each registration separate until both existing and newly
-        # grown clusters have supplied their local evidence.
         by_path: _PathOwners = {}
         for prefix, signature in self.__cluster_paths(signatures, pending):
             self.__plan_cluster_roles(prefix, signature, locations, pending, by_path)
@@ -383,7 +378,6 @@ class OptimizerMembershipChange:
             yield "", next(iter(active.values()))
             return
 
-        # PyTorch visits containers before children on every registered path.
         modules = cast(
             "Iterator[tuple[str, nn.Module]]",
             self.module.named_modules(remove_duplicate=False),
@@ -414,14 +408,10 @@ class OptimizerMembershipChange:
 
         for role, registrations in missing.items():
             if role in owners:
-                # A local sibling outranks the same coordinate in a parent.
                 for path, parameter_id in registrations:
                     by_path[path] = parameter_id, owners[role]
                 continue
 
-            # This cluster can itself grow before its first optimizer hook.
-            # Seed new roles from its parent's matches without changing any
-            # explicit group that the parent assigned to a particular site.
             inherited: _GroupOwners = {}
             for path, _ in registrations:
                 if path in by_path:
@@ -433,8 +423,6 @@ class OptimizerMembershipChange:
     def __apply_role_owners(
         self, owners: dict[int, _GroupOwners], locations: _ParameterLocations
     ) -> None:
-        # A tied child can appear earlier under another site. Use the same
-        # first registration that supplies the checkpoint's canonical name.
         registration_order: dict[int, int] = {}
         if len(self.parameters_by_name) > len(self.names_by_id):
             registration_order = {

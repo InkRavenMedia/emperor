@@ -217,7 +217,6 @@ def _vit_with_converging_beams(beam_width, **overrides):
             "cluster_routing_mode": "LEARNED",
             "cluster_x_axis_total_neurons": 2,
             "cluster_beam_width": beam_width,
-            # Select every box offset so each live path reaches both sites.
             "cluster_terminal_top_k": 27,
             "cluster_max_steps": 1,
             **overrides,
@@ -231,8 +230,6 @@ def test_vit_beam_capacity_preserves_declared_recurrent_checkpoint_identity():
     recurrent = dict(
         recurrent_flag=True, recurrent_max_steps=2, recurrent_initial_iterations=2
     )
-    # Original checkpoints recorded the declared input limit on both paths.
-    # Grouping more live rows per visit leaves the recurrent transition unchanged.
     reference = _vit_with_converging_beams(1, **recurrent).state_dict()
     model = _vit_with_converging_beams(2, **recurrent)
     identities = [

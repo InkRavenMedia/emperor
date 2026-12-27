@@ -158,8 +158,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     def validate_conditional_forward(model: "NeuronCluster") -> None:
         if not model.training:
             if model.cfg.stopping_config is not None:
-                # This cluster can call the enclosing task's prediction
-                # head, even when that head is outside the routed subtree.
                 from emperor.halting import TaskReadout
 
                 TaskReadout.check_bound_modules()
@@ -180,13 +178,10 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
     @classmethod
     def validate_distributed_route(cls, model: "NeuronCluster") -> None:
         if model.sequence_routing_mode is NeuronSequenceRoutingOptions.SEQUENTIAL:
-            # The order is fixed, but site compression and memory can skip work.
             for site in model.cluster.values():
                 cls.__validate_sequential_site(site)
             return
 
-        # Walk conditional roots separately. A child of the unconditional
-        # entry sampler can also be registered under a conditional site.
         conditional: list[torch.nn.Module] = [model.cluster]
         if model.halting_model is not None:
             conditional.append(model.halting_model)
@@ -208,7 +203,6 @@ class NeuronClusterValidator(ValidatorBase, NeuronValidationMixin):
         if isinstance(site, Neuron):
             cls.NEURON_VALIDATOR.validate_distributed_sequence(site)
             return
-        # A wrapper may delegate to one or more live Neurons.
         for child in site.modules():
             if isinstance(child, Neuron):
                 cls.NEURON_VALIDATOR.validate_distributed_sequence(child)

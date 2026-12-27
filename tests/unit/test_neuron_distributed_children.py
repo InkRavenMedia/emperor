@@ -235,7 +235,6 @@ def _conditional_child(path):
     site = next(iter(parent.cluster.values()))
     first = site.nucleus.model.layers[0]
     layer = first.model
-    # The built-in feed-forward layer accepts the cluster's tensor and loss pair.
     adapter = deepcopy(layer.feed_forward_layer)
     adapter.model = child
     if path in ("shared ACT", "per-layer ACT"):
@@ -249,8 +248,6 @@ def _conditional_child(path):
     else:
         mixture = layer.feed_forward_model.model
         mixture.expert_stack.layers[0].model.expert_modules[0] = adapter
-        # Preserve the input through the attention residual. The first feature
-        # then determines whether expert zero is in the top two.
         with torch.no_grad():
             for parameter in layer.self_attention_model.parameters():
                 parameter.zero_()

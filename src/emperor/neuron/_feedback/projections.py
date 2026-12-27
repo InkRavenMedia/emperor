@@ -47,8 +47,6 @@ class FeedbackProjection(nn.Module):
     def __project_rows(
         self, inputs: Tensor, positions: Tensor, output: Tensor | None
     ) -> tuple[Tensor, Tensor | None]:
-        # Keep the input gather even on dense rows so repeated uses of a
-        # shared trunk retain their backward order.
         selected = inputs.index_select(0, positions)
         state = LayerState.run_tensor_module(self.layer, selected)
         result = state.hidden
@@ -60,11 +58,8 @@ class FeedbackProjection(nn.Module):
             and result.dtype == inputs.dtype
             and result.device == inputs.device
         ):
-            # An ordered gather owns the output and preserves the contiguous
-            # gradient the child receives even from a strided upstream seed.
             return result.index_select(0, positions), state.loss
         if output is None:
-            # Let the same scatter validate an incompatible dense result.
             output = inputs.new_zeros(inputs.shape)
         output.index_copy_(0, positions, result)
         return output, state.loss

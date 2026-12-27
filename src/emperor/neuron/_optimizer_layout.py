@@ -55,8 +55,6 @@ class _SavedGroup:
             or labels != live_group.get("param_names")
         ):
             return
-        # A containing module can gain or lose an alias between synchronization
-        # and save. Preserve custom labels and the live optimizer's shared list.
         parameters = live_group["params"]
         if OptimizerStateSchema.is_list(parameters) and all(
             previous_names.get(id(parameter)) == label
@@ -119,7 +117,6 @@ class NeuronOptimizerNamedLayout:
             cls.__capture_groups(optimizer, saved, parameter_names)
             for optimizer, saved in zip(optimizers, saved_optimizer_states, strict=True)
         ]
-        # Validate all optimizers before updating any serialized group.
         if previous_names:
             for optimizer, groups in zip(optimizers, groups_by_optimizer, strict=True):
                 for live, saved in zip(optimizer.param_groups, groups, strict=True):
@@ -359,7 +356,6 @@ class OptimizerCheckpoint:
     @classmethod
     def read(cls, checkpoint: StateRecord) -> OptimizerCheckpoint | None:
         optimizer_states = checkpoint.get("optimizer_states")
-        # Preserve the admitted container's identity across repeated load hooks.
         if not OptimizerStateSchema.is_optimizer_state_sequence(optimizer_states):
             if isinstance(optimizer_states, (list, tuple)):
                 raise RuntimeError("Invalid Neuron optimizer checkpoint states.")

@@ -165,8 +165,6 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
 
     @classmethod
     def validate_distributed_sequence(cls, model: Neuron) -> None:
-        # Sequence compression calls the Nucleus once per nonempty length
-        # bucket. Axons skip memory when every token is masked.
         if model.sequence_compressor is not None:
             DistributedForward.check_conditional(
                 model.sequence_compressor, model.nucleus

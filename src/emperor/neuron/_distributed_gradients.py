@@ -92,7 +92,6 @@ class PostWrapGradientReducer:
             return
         reducer = cls(world_size)
         if not parameter_ids:
-            # A different rank may still have parameters added after DDP setup.
             reducer.__validate_manifest([])
             return
         optimizer_parameter_ids = {
@@ -114,9 +113,6 @@ class PostWrapGradientReducer:
             elif gradient.is_sparse and gradient.is_coalesced():
                 gradients.extend((gradient.indices(), gradient.values()))
             else:
-                # Coalescing an embedding gradient can copy its values and
-                # hide shared storage. Keep every result independent when
-                # the original addresses are inaccessible.
                 gradients = None
         reducer.__validate_manifest(named_parameters)
         if named_parameters:
@@ -151,9 +147,6 @@ class PostWrapGradientReducer:
 
     @staticmethod
     def __overlapping_gradients(gradients: list[torch.Tensor]) -> set[int]:
-        # Stack backward can give different leaves the same gradient storage,
-        # including a leaf owned by DDP or another optimizer. Keep disjoint
-        # bucket views in place and conservatively isolate strided overlaps.
         overlapping: set[int] = set()
         previous_end = 0
         previous = None
@@ -175,9 +168,6 @@ class PostWrapGradientReducer:
 
     @staticmethod
     def __strided_span(gradient: torch.Tensor) -> tuple[int, bool]:
-        # A non-singleton dimension must start beyond the earlier dimensions'
-        # entire span. Expanded and sliding-window views can violate this even
-        # when the overall span exceeds the number of logical elements.
         span = 1
         shared = False
         for stride, size in sorted(zip(gradient.stride(), gradient.shape, strict=True)):
@@ -189,8 +179,6 @@ class PostWrapGradientReducer:
     def __average_parameters(
         self, parameters: list[nn.Parameter], gradients: list[torch.Tensor] | None
     ) -> None:
-        # Ranks agreed on the parameter order. Count sparse, dense and
-        # native-range contributions together before reducing any gradients.
         counts = torch.zeros(
             (len(parameters), 3), dtype=torch.int64, device=parameters[0].device
         )
@@ -237,13 +225,10 @@ class PostWrapGradientReducer:
             values = torch.view_as_real(values.resolve_conj())
         limits = torch.finfo(values.dtype)
         if self.__power_of_two:
-            # Binary scaling is exact for normal results. Summing first
-            # preserves the smallest inputs and needs just a range check.
             low, high = torch.aminmax(values)
             bound = limits.max / self.world_size
             return (low >= -bound) & (high <= bound)
 
-        # Preserve the existing rounding order for non-binary divisors.
         magnitude = values.abs()
         magnitude.masked_fill_(magnitude == 0, 1)
         smallest, largest = torch.aminmax(magnitude)
@@ -275,16 +260,12 @@ class PostWrapGradientReducer:
 
     def __extended_mean(self, values: torch.Tensor) -> None:
         if values.dtype != torch.float64:
-            # BF16 already spans the FP32 exponent range.
             dtype = torch.float32 if values.dtype == torch.float16 else torch.float64
             total = values.to(dtype)
             _collectives.all_reduce(total)
             values.copy_(total.div_(self.world_size))
             return
 
-        # FP64 has no wider native dtype. Reduce two copies together. The
-        # original preserves tiny differences after cancellation. A binary
-        # divisor leaves headroom wherever the original sum overflowed.
         divisor = 1 << self.world_size.bit_length()
         totals = torch.stack((values, values / divisor))
         _collectives.all_reduce(totals)

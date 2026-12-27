@@ -620,7 +620,6 @@ class StickBreakingLifecycleTests(unittest.TestCase):
         _, loss = model.finalize_weighted_accumulation(second, hidden[1])
         (gradient,) = torch.autograd.grad(loss.mean(), hidden)
 
-        # The second row continues with probability p, then halts with p.
         p = 1 / (1 + math.exp(-1))
         slope = p * p * (1 - p) / 2
         torch.testing.assert_close(loss / 1e308, hidden.new_tensor([0.0, p * p]))
@@ -756,8 +755,6 @@ class SoftHaltingLifecycleTests(unittest.TestCase):
                 state, _ = model.update_halting_state(state, hidden)
                 output, loss = model.finalize_weighted_accumulation(state, hidden)
 
-                # Two equal gates leave one quarter of the mass for the
-                # first optional step. Both contribute to the derivative.
                 self.assertEqual(state.step_count.item(), minimum)
                 torch.testing.assert_close(output, hidden)
                 torch.testing.assert_close(loss, hidden.new_tensor(0.25))

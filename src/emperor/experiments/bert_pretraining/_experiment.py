@@ -120,8 +120,6 @@ class BertPretrainingExperiment(ClusterExperiment):
     def _decode_masked_words(
         decoder: nn.Module, conditioning: Tensor, batch: "BertMaskedWordBatch"
     ) -> HierarchicalByteDecoderOutput:
-        # A rank can have no targets even when every input batch has the
-        # same shape. Check the decoder before deciding whether to call it.
         DistributedForward.check_conditional(decoder)
         if conditioning.shape[0]:
             return decoder(conditioning, batch.byte_prefix_ids, batch.byte_lengths)

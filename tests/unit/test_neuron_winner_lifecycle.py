@@ -77,8 +77,6 @@ def _distributed_winner(rank: int, rendezvous: str, cfg: NeuronClusterConfig):
                 bias = gate.layers[0].model.bias_params
                 # Local derivative = (2 - 3) * sigmoid'(0). Only one worker contributes.
                 torch.testing.assert_close(bias.grad, torch.full_like(bias, -0.125))
-        # Release the reducer and cyclic model before either rank tears down
-        # Gloo. A peer can otherwise exit while the last worker is in cleanup.
         del distributed, output, cluster, site, gate, bias, parameter
         gc.collect()
         torch.distributed.barrier()
