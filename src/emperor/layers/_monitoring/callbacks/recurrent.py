@@ -74,7 +74,7 @@ class RecurrentLayerMonitorCallback(LayerMonitorCallback):
         log_per_step_scalars: bool = False,
     ) -> None:
         super().__init__(log_every_n_steps)
-        self._validate_positive_option("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.history_size = history_size
         self.log_per_step_scalars = log_per_step_scalars
         self._observed_recurrent_layers: list[MonitoredRecurrentLayer] = []

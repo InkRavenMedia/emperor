@@ -38,6 +38,21 @@ class _HaltingOwner(nn.Module):
 
 
 class HaltingMonitorSupportTests(unittest.TestCase):
+    def test_tracker_validates_before_installing_observers(self) -> None:
+        class RejectingValidator(HaltingUsageTrackerManager.VALIDATOR):
+            @staticmethod
+            def validate_supported_interface(strategy_type, supported):
+                raise RuntimeError("substitute tracking rule")
+
+        class RejectingManager(HaltingUsageTrackerManager):
+            VALIDATOR = RejectingValidator
+
+        model = _CompleteHalting()
+        with self.assertRaisesRegex(RuntimeError, "substitute tracking rule"):
+            RejectingManager().attach(model)
+        self.assertFalse(hasattr(model, "_usage_tracker"))
+        self.assertNotIn("update_halting_state", vars(model))
+
     def test_manager_rejects_an_incomplete_adapter(self) -> None:
         with self.assertRaisesRegex(TypeError, "does not implement"):
             HaltingUsageTrackerManager().attach(_IncompleteHalting())

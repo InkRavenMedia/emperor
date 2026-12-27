@@ -2,6 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
+from emperor.attention._monitoring.validation import AttentionMonitorValidator
 from emperor.monitoring import MonitorMethodBindings
 
 
@@ -13,13 +14,10 @@ class AttentionMethodObserver:
 
 
 class _AttentionMethodProbe:
+    VALIDATOR = AttentionMonitorValidator
+
     def __init__(self, owner: object, method_name: str) -> None:
-        original_method = getattr(owner, method_name, None)
-        if not callable(original_method):
-            raise AttributeError(
-                f"{type(owner).__name__}.{method_name} must be callable for "
-                "attention monitoring."
-            )
+        self.VALIDATOR.validate_observable_method(owner, method_name)
 
         self._observers: dict[int, AttentionMethodObserver] = {}
         self._next_observer_id = 0

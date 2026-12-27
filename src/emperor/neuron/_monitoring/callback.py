@@ -17,6 +17,7 @@ from emperor.neuron._monitoring.diagnostics import (
     RouteDiagnosticMetrics,
     StructureMetrics,
 )
+from emperor.neuron._monitoring.validation import NeuronMonitorValidator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -128,6 +129,8 @@ class _ForwardReplacement:
 
 
 class NeuronClusterMonitorCallback(Callback):
+    VALIDATOR = NeuronMonitorValidator
+
     _OWNER_ATTRIBUTE = "_emperor_neuron_monitor_callback_owner"
 
     def __init__(
@@ -136,8 +139,8 @@ class NeuronClusterMonitorCallback(Callback):
         history_size: int = 128,
     ) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self._clusters: list[tuple[str, NeuronCluster]] = []
@@ -150,16 +153,6 @@ class NeuronClusterMonitorCallback(Callback):
         self._pending_pruning_events: dict[str, int] = {}
         self._emission_policy = MonitorEmissionPolicy()
         self._last_emitted_step = 0
-
-    @staticmethod
-    def __validate_positive(option_name: str, value: object) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.__cleanup()
@@ -179,11 +172,7 @@ class NeuronClusterMonitorCallback(Callback):
         }
         for cluster in names:
             owner = cluster.__dict__.get(self._OWNER_ATTRIBUTE)
-            if cluster.beam_width == 1 and owner is not None and owner is not self:
-                raise RuntimeError(
-                    "NeuronCluster is already monitored by another "
-                    "NeuronClusterMonitorCallback."
-                )
+            self.VALIDATOR.validate_cluster_ownership(cluster.beam_width, owner, self)
         if self._clusters:
             self.__retain_live_clusters(names)
         self._clusters = [(name, cluster) for cluster, name in names.items()]

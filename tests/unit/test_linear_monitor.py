@@ -386,6 +386,30 @@ class TestLinearDiagnostics(unittest.TestCase):
 
 
 class TestLinearMonitorCallback(unittest.TestCase):
+    def test_monitor_options_use_the_same_checks_during_setup_and_updates(self):
+        class RejectingValidator(LinearMonitorCallback.VALIDATOR):
+            @staticmethod
+            def validate_log_interval(value):
+                if value == 4:
+                    raise RuntimeError("rejected interval")
+
+        class RejectingMonitor(LinearMonitorCallback):
+            VALIDATOR = RejectingValidator
+
+        with self.assertRaisesRegex(RuntimeError, "rejected interval"):
+            RejectingMonitor(log_every_n_steps=4)
+        monitor = RejectingMonitor(log_every_n_steps=3)
+        with self.assertRaisesRegex(RuntimeError, "rejected interval"):
+            monitor.log_every_n_steps = 4
+        self.assertEqual(monitor.log_every_n_steps, 3)
+        with self.assertRaisesRegex(
+            TypeError, "log_weight_conditioning must be a bool"
+        ):
+            monitor.log_weight_conditioning = 1
+        self.assertFalse(monitor.log_weight_conditioning)
+        with self.assertRaisesRegex(TypeError, "log_every_n_steps must be an int"):
+            LinearMonitorCallback(log_every_n_steps=True, log_weight_conditioning=None)
+
     def test_partial_registration_is_reversed_before_retry(self) -> None:
         owner = RecordingLightningModule()
         trainer = owner.trainer
