@@ -399,3 +399,75 @@ def test_router_geometry_is_bound_before_building_sibling_projections(role, fail
     with pytest.raises(ValueError, match=failure):
         config.build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("kind", ["branch", "capacity", "nested_capacity"])
+@pytest.mark.parametrize("by_sample", [False, True])
+def test_hidden_sample_or_head_cannot_compete_with_visible_cross_rows(kind, by_sample):
+    cfg = sparse_config()
+    configure_coupling(cfg, kind)
+    layer = cfg.build()
+    q, source = torch.randn(2, 4, 4), torch.randn(2, 5, 4)
+    pair = torch.zeros(4, 4, 5, dtype=torch.bool)
+    if by_sample:
+        pair[:2] = True
+    else:
+        pair[::2] = True
+    for mask in (
+        pair,
+        torch.zeros_like(pair, dtype=q.dtype).masked_fill(pair, -torch.inf),
+    ):
+        with pytest.raises(
+            ValueError, match="capacity_factor|independent token routing"
+        ):
+            layer.validate_attention_masks(q, source, None, mask)
+        with pytest.raises(
+            ValueError, match="capacity_factor|independent token routing"
+        ):
+            layer(q, source, source, attention_mask=mask)
+
+
+@pytest.mark.parametrize("extra", ["zero_attention_flag", "add_key_value_bias_flag"])
+@pytest.mark.parametrize("kind", ["capacity", "nested_capacity", "branch"])
+def test_all_hidden_token_edges_still_leave_synthetic_sources_visible(extra, kind):
+    cfg = sparse_config()
+    configure_coupling(cfg, kind)
+    setattr(cfg, extra, True)
+    layer = cfg.build().eval()
+    target, source = torch.randn(2, 4, 4), torch.randn(2, 5, 4)
+    mask = torch.ones(4, 5, dtype=torch.bool)
+    with pytest.raises(ValueError, match="capacity_factor|independent token routing"):
+        layer.validate_attention_masks(target, source, None, mask)
+    with pytest.raises(ValueError, match="capacity_factor|independent token routing"):
+        layer(target, source, source, attention_mask=mask)
+
+
+@pytest.mark.parametrize("expert_kv", [False, True])
+def test_query_penalty_and_compact_sources_keep_distinct_visibility(expert_kv):
+    torch.manual_seed(267)
+    model = penalized_layer(expert_kv=expert_kv).eval()
+    x = torch.randn(2, 5, 4, dtype=torch.float64, requires_grad=True)
+    padding = torch.tensor(
+        [[True, False, False, False, True], [False, True, False, True, False]]
+    )
+    pair = torch.zeros(5, 5, dtype=torch.bool)
+    pair[:, 2] = True
+    pair[1, 0] = True
+    out, _, loss = model(x, x, x, padding, pair)
+    weight, bias = model.projector.sampler.router.parameters()
+    expected = penalty_oracle(x.transpose(0, 1)[~padding.T], weight, bias, 2)
+    torch.testing.assert_close(loss, expected, rtol=1e-12, atol=1e-12)
+    leaves = (x, weight, bias)
+    torch.testing.assert_close(
+        torch.autograd.grad(loss, leaves, retain_graph=True),
+        torch.autograd.grad(expected, leaves),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    gradient = torch.autograd.grad(out[:, 2].square().sum(), x)[0]
+    assert gradient[:, 2].count_nonzero() and not gradient[padding].count_nonzero()
+    for sample, excluded, result in zip(x, padding, out, strict=True):
+        tokens = sample[~excluded]
+        compact = pair[~excluded][:, ~excluded]
+        expected = model(tokens, tokens, tokens, attention_mask=compact)[0]
+        torch.testing.assert_close(result[~excluded], expected, atol=1e-12, rtol=1e-12)

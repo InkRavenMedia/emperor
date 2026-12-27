@@ -142,18 +142,6 @@ class RecurrentMixer(StreamingMixer):
             cfg.chunk_size or self.DEFAULT_CHUNK_SIZE, self.DEFAULT_CHUNK_SIZE
         )
 
-    @staticmethod
-    def _uses_fp16(tokens: Tensor) -> bool:
-        # Determine the projection precision before disabling autocast for the
-        # scan. Construction dtype alone misses both .half() and mixed precision.
-        device = tokens.device.type
-        return tokens.dtype == torch.float16 or (
-            tokens.dtype != torch.float64
-            and not tokens.is_meta
-            and torch.is_autocast_enabled(device)
-            and torch.get_autocast_dtype(device) == torch.float16
-        )
-
     def forward_chunk(
         self,
         x: Tensor,
@@ -219,7 +207,7 @@ class RecurrentMixer(StreamingMixer):
         # At a zero read the RMS gain is 1/sqrt(epsilon). Bound this factor
         # by 128 when gradients return through half-precision projections.
         epsilon = self.norm_epsilon
-        if self._uses_fp16(tokens):
+        if self.projections.uses_fp16(tokens):
             epsilon = max(epsilon, torch.finfo(torch.float16).tiny)
         with (
             nullcontext()

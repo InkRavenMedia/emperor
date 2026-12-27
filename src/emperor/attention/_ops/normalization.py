@@ -41,16 +41,18 @@ class Entmax(torch.autograd.Function):
         )
         totals = ordered.cumsum(-1)
         if alpha == 2.0:
-            thresholds = (totals - 1) / rank
-        else:
-            mean = totals / rank
-            scatter = ordered.square().cumsum(-1) - mean * totals
-            thresholds = mean - ((1 - scatter).clamp_min(0) / rank).sqrt()
+            # Sparsemax's threshold maximizes (prefix sum - 1) / prefix size.
+            # Counting eligible ranks can admit a rounded tie, changing the
+            # derivative by order one even if its probability is tiny.
+            threshold = ((totals - 1) / rank).amax(dim=-1, keepdim=True)
+            return (scores - threshold).clamp_min(0)
+        mean = totals / rank
+        scatter = ordered.square().cumsum(-1) - mean * totals
+        thresholds = mean - ((1 - scatter).clamp_min(0) / rank).sqrt()
         eligible = (ordered > -1) & (ordered > thresholds)
         index = eligible.sum(dim=-1, keepdim=True).clamp_min(1) - 1
         threshold = thresholds.gather(-1, index).clamp(-1, 0)
-        residual = (scores - threshold).clamp_min(0)
-        return residual if alpha == 2.0 else residual.square()
+        return (scores - threshold).clamp_min(0).square()
 
     @staticmethod
     def __bisect(centered: Tensor, alpha: float) -> Tensor:

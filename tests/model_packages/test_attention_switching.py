@@ -64,6 +64,29 @@ def _active(model, kind):
     return layer
 
 
+def _surroundings(model, kind):
+    child = _active(model, kind)
+    prefix = next(name for name, m in model.named_modules() if m is child) + "."
+    return {
+        key: tensor
+        for key, tensor in model.state_dict().items()
+        if not key.startswith(prefix)
+    }
+
+
+def _match_surroundings(original, candidate, family):
+    # Different projector sizes advance the RNG differently before later
+    # blocks initialize. Match the rest of the model by name, including buffers.
+    original_state = _surroundings(original, A.SelfAttentionConfig)
+    switched_state = _surroundings(candidate, family)
+    assert original_state and original_state.keys() == switched_state.keys()
+    for key, value in switched_state.items():
+        value.copy_(original_state[key])
+    torch.testing.assert_close(
+        _surroundings(candidate, family), original_state, atol=0, rtol=0
+    )
+
+
 def _exercise(model, inputs, kind):
     layer = _active(model, kind)
     seen = []
@@ -166,9 +189,11 @@ def test_vit_switch_changes_actual_tokens_and_classifier(family, overrides):
     torch.manual_seed(235)
     x = torch.randn(2, 3, 8, 8, requires_grad=True)
     torch.manual_seed(910)
-    reference, expected = _exercise(_vit().eval(), x.detach(), A.SelfAttentionConfig)
+    original = _vit().eval()
+    reference, expected = _exercise(original, x.detach(), A.SelfAttentionConfig)
     torch.manual_seed(910)
     model = _vit(attention_option=family, **overrides).eval()
+    _match_surroundings(original, model, family)
     layer = _active(model, family)
     for name, value in overrides.items():
         if name == "attn_variant_config":
@@ -181,6 +206,11 @@ def test_vit_switch_changes_actual_tokens_and_classifier(family, overrides):
     assert not torch.equal(tokens, reference)
     assert not torch.equal(predictions, expected)
     assert x.grad is not None and x.grad.isfinite().all() and x.grad.any()
+    restored = _vit(attention_option=family, **overrides).eval()
+    restored.load_state_dict(model.state_dict(), strict=True)
+    torch.testing.assert_close(
+        _exercise(restored, x.detach(), family), (tokens, predictions), atol=0, rtol=0
+    )
 
 
 @pytest.mark.parametrize(
@@ -201,9 +231,11 @@ def test_vit_switch_changes_actual_tokens_and_classifier(family, overrides):
 def test_gpt_switch_preserves_prefix_and_changes_values(family):
     x = torch.tensor([[1, 2, 3, 4, 5], [2, 3, 4, 5, 6]])
     torch.manual_seed(911)
-    reference, expected = _exercise(_gpt().eval(), x, A.SelfAttentionConfig)
+    original = _gpt().eval()
+    reference, expected = _exercise(original, x, A.SelfAttentionConfig)
     torch.manual_seed(911)
     model = _gpt(attention_option=family).eval()
+    _match_surroundings(original, model, family)
     tokens, logits = _exercise(model, x, family)
     assert not torch.equal(tokens, reference)
     assert not torch.equal(logits, expected)
@@ -213,6 +245,11 @@ def test_gpt_switch_preserves_prefix_and_changes_values(family):
     torch.testing.assert_close(other[0], logits[0], rtol=0, atol=0)
     torch.testing.assert_close(other[1, :-1], logits[1, :-1], rtol=1e-5, atol=1e-6)
     assert not torch.equal(other[1, -1], logits[1, -1])
+    restored = _gpt(attention_option=family).eval()
+    restored.load_state_dict(model.state_dict(), strict=True)
+    torch.testing.assert_close(
+        _exercise(restored, x, family), (tokens, logits), atol=0, rtol=0
+    )
 
 
 def test_mixed_projection_roles_in_vit_have_independent_parameters_and_gradients():

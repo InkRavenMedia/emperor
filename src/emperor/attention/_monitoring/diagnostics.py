@@ -185,11 +185,21 @@ class AttentionDiagnostics:
             num_heads,
             monitor_adapter,
         )
-        pre_dropout_entropy, pre_dropout_max_probability = self.per_head_statistics(
-            observation.normalized_attention_weights,
-            num_heads,
-            monitor_adapter,
-        )
+        normalized = observation.normalized_attention_weights
+        # Detach creates different Tensor objects even when dropout and the
+        # final dtype conversion both leave the same strided view intact.
+        if (
+            normalized is not None
+            and exact_weights is not None
+            and normalized.dtype == exact_weights.dtype
+            and normalized.is_set_to(exact_weights)
+        ):
+            pre_dropout_entropy = per_head_entropy
+            pre_dropout_max_probability = per_head_max_probability
+        else:
+            pre_dropout_entropy, pre_dropout_max_probability = self.per_head_statistics(
+                normalized, num_heads, monitor_adapter
+            )
         raw_logit_mean, raw_logit_std = self.finite_tensor_statistics(
             observation.raw_attention_logits
         )
@@ -203,7 +213,7 @@ class AttentionDiagnostics:
         else:
             mask_coverage = torch.zeros(())
         weight_zeros, dropout_zeros = self.__zero_fractions(
-            observation.normalized_attention_weights,
+            normalized,
             exact_weights,
             configured_dropout_probability,
         )

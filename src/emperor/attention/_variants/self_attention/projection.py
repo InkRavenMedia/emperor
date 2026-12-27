@@ -42,6 +42,7 @@ class SelfAttentionProjector(ProjectorBase):
                 self.__build_separate_qkv_projection_models()
 
     def __build_fused_qkv_projection_model(self) -> None:
+        self.query_supplies_source = True
         self.qkv_model = self._create_role_model("qkv")
 
     def __build_query_and_fused_key_value_projection_models(self) -> None:

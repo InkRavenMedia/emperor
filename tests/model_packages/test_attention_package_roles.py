@@ -391,3 +391,75 @@ def test_explicit_projector_override_can_replace_some_but_not_all_active_control
     ):
         with pytest.raises(ValueError, match="memory_flag"):
             configuration("vit/linear", **settings, **updates)
+
+
+@pytest.mark.parametrize("name", [name for name in PACKAGES if name.startswith("vit/")])
+@pytest.mark.parametrize(
+    "field,value",
+    [("attn_stack_hidden_dim", 11), ("attn_stack_dropout_probability", 0.125)],
+)
+def test_vit_projection_depth_bias_and_width_survive_other_stack_overrides(
+    name, field, value
+):
+    settings = dict(
+        attention_option=A.LinearAttentionConfig,
+        attn_source_memory_flag=False,
+        attn_source_memory_chunk_size=None,
+        attn_num_layers=2,
+        attn_bias_flag=False,
+        attn_stack_gate_flag=True,
+        attn_output_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    model = (
+        model_package(name)
+        .build_model(configuration(name, **settings, **{field: value}))
+        .eval()
+    )
+    (layer,) = (
+        m
+        for m in model.modules()
+        if type(m) is A.LinearAttentionConfig().registry_owner()
+    )
+    projection = layer.projector.query_model
+    assert len(projection) == 2
+    assert projection.cfg.hidden_dim == (11 if field == "attn_stack_hidden_dim" else 8)
+    assert not projection.cfg.layer_config.layer_model_config.bias_flag
+    assert projection.cfg.layer_config.gate_config is not None
+    assert run_model(model, name)[0].isfinite().all()
+
+
+@pytest.mark.parametrize("name", ["vit/linear", "bert/linear", "gpt/linear"])
+def test_switched_attn_halting_respects_inherited_and_independent_stacks(name):
+    settings = dict(
+        attention_option=A.LinearAttentionConfig,
+        attn_source_memory_flag=False,
+        attn_source_memory_chunk_size=None,
+        attn_num_layers=2,
+        attn_stack_halting_flag=True,
+        attn_output_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    # A shared stack inherits its normal output bias, invalid for a stick-breaking gate.
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="halting_gate_config.last_layer_bias_option"):
+        configuration(name, **settings)
+    assert torch.equal(before, torch.random.get_rng_state())
+    cfg = configuration(name, **settings, attn_halting_stack_independent_flag=True)
+    model = model_package(name).build_model(cfg).eval()
+    (layer,) = (
+        m
+        for m in model.modules()
+        if type(m) is A.LinearAttentionConfig().registry_owner()
+    )
+    terms = []
+
+    def observe(module, args, result):
+        terms.append(result[-1])
+
+    with layer.register_forward_hook(observe):
+        result = run_model(model, name)
+    assert len(terms) == 1 and terms[0].requires_grad and terms[0] > 0
+    torch.testing.assert_close(result[-1], terms[0])
+    gradients = torch.autograd.grad(
+        terms[0], tuple(layer.parameters()), allow_unused=True
+    )
+    assert any(g is not None and g.isfinite().all() and g.any() for g in gradients)

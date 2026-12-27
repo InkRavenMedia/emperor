@@ -965,3 +965,360 @@ def test_query_padding_keeps_projection_overflow_out_of_valid_gradients(kind):
 
     clean = read(0.0)
     torch.testing.assert_close(read(torch.finfo(q.dtype).max), clean, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("autocast", [False, True])
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "SelfAttentionConfig",
+        "LinearAttentionConfig",
+        "DifferentialAttentionConfig",
+        "PerformerAttentionConfig",
+    ],
+)
+def test_padding_is_safe_before_hidden_projection_stages(kind, shared, autocast):
+    import emperor.attention as attention
+    from emperor.linears import LinearLayerConfig
+
+    dtype = torch.float32 if autocast else torch.float16
+    cfg = replace(
+        plain_config(getattr(attention, kind)),
+        query_model_config=make_projection_model_config(2, 4, False),
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+        target_dtype=dtype,
+    )
+    torch.manual_seed(101)
+    layer = cfg.build().eval()
+    with torch.no_grad():
+        for parameter in layer.projector.parameters():
+            if parameter.ndim == 2:
+                torch.nn.init.eye_(parameter)
+        next(layer.projector.query_model.parameters()).mul_(2 if autocast else 1024)
+    padding = torch.tensor([[False, True, False]])
+    query = torch.tensor(
+        [[[0.001, 0.002, 0.003, 0.004], [0.0] * 4, [-0.002] * 4]], dtype=dtype
+    )
+
+    def evaluate(replacement):
+        q = query.clone()
+        q[0, 1, 0] = replacement
+        q.requires_grad_()
+        source = (
+            q if shared else torch.eye(4, dtype=dtype).unsqueeze(0).requires_grad_()
+        )
+        masks = {"k_padding_mask" if shared else "query_padding_mask": padding}
+        with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+            out = layer(q, source, source, **masks)[0]
+        loss = (out[~padding].float() * torch.arange(1.0, 5.0)).sum()
+        inputs = (q,) if shared else (q, source)
+        gradients = torch.autograd.grad(loss, (*inputs, *layer.parameters()))
+        assert all(g.isfinite().all() for g in gradients)
+        assert not gradients[0][padding].any()
+        return out[~padding], gradients
+
+    reference = evaluate(0.0)
+    torch.testing.assert_close(
+        evaluate(65504.0 if autocast else 100.0), reference, atol=0, rtol=0
+    )
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_query_halting_controller_uses_bound_width_and_preflights_before_params(shared):
+    from tests.unit.test_halting import stick_config
+
+    query = make_projection_model_config(2, 4, False)
+    controller = stick_config(threshold=0)
+    if shared:
+        query.shared_halting_config = controller
+    else:
+        query.layer_config.halting_config = controller
+    cfg = replace(plain_config(), query_model_config=query)
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="threshold"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+    controller.threshold = 0.9
+    controller.input_dim = None
+    layer = cfg.build()
+    assert controller.input_dim is None
+    x = torch.randn(2, 4, 4, requires_grad=True)
+    _, _, loss = layer(x, x, x)
+    assert loss is not None and loss.requires_grad
+    assert torch.autograd.grad(loss, x)[0].isfinite().all()
+
+
+@pytest.mark.parametrize("role", ["key", "value"])
+@pytest.mark.parametrize("autocast", [False, True])
+@pytest.mark.parametrize("case", ["shared", "alias", "alias_padded", "separate"])
+def test_hidden_source_is_sanitized_even_when_a_query_uses_the_same_tensor(
+    role, autocast, case
+):
+    from emperor import attention
+    from emperor.linears import LinearLayerConfig
+
+    kind = {
+        "shared": SelfAttentionConfig,
+        "alias": IndependentAttentionConfig,
+        "alias_padded": attention.LinearAttentionConfig,
+        "separate": IndependentAttentionConfig,
+    }[case]
+    dtype = torch.float32 if autocast else torch.float16
+    cfg = replace(
+        plain_config(kind),
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+        target_dtype=dtype,
+        **{role + "_model_config": make_projection_model_config(2, 4, False)},
+    )
+    layer = cfg.build().eval()
+    with torch.no_grad():
+        for param in layer.projector.parameters():
+            torch.nn.init.eye_(param)
+        layer.projector.query_model.weight_params[0, :].zero_()
+        next(getattr(layer.projector, role + "_model").parameters()).mul_(
+            2 if autocast else 1024
+        )
+    padding = torch.tensor([[False, True, False]])
+    source = 0.001 * torch.tensor(
+        [[[1, 2, 3, 4], [0, 2, 0, 1], [2, 1, 1, 3]]], dtype=dtype
+    )
+    masks = (
+        dict(query_padding_mask=padding, k_padding_mask=padding)
+        if case == "alias_padded"
+        else dict(attention_mask=padding.expand(3, -1))
+    )
+
+    def evaluate(replacement):
+        x = source.clone()
+        x[0, 1, 0] = replacement
+        x.requires_grad_()
+        y = source.clone()
+        if case == "shared":
+            inputs = (x, x, x)
+        elif case == "separate":
+            inputs = (y, x, x)
+        else:
+            inputs = (x, x, y) if role == "key" else (x, y, x)
+        with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+            out = layer(*inputs, **masks)[0]
+        grads = torch.autograd.grad(
+            out[~padding].float().sum(), (x, *layer.parameters())
+        )
+        assert out.isfinite().all() and all(grad.isfinite().all() for grad in grads)
+        return out, grads
+
+    clean = evaluate(0.0)
+    torch.testing.assert_close(
+        evaluate(65504.0 if autocast else 100.0), clean, rtol=0, atol=0
+    )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "SelfAttentionConfig",
+        "DifferentialAttentionConfig",
+        "IndependentAttentionConfig",
+    ],
+)
+@pytest.mark.parametrize("autocast", [True, False])
+@pytest.mark.parametrize("case", ["cross", "heads", "self", "combined"])
+def test_query_without_visible_keys_does_not_overflow_before_masking(
+    kind, autocast, case
+):
+    from emperor import attention
+    from emperor.linears import LinearLayerConfig
+
+    dtype = torch.float32 if autocast else torch.float16
+    layer = (
+        replace(
+            plain_config(getattr(attention, kind)),
+            projection_model_config=LinearLayerConfig(bias_flag=False),
+            query_model_config=make_projection_model_config(2, 4, False),
+            target_dtype=dtype,
+        )
+        .build()
+        .eval()
+    )
+    with torch.no_grad():
+        for p in layer.projector.parameters():
+            torch.nn.init.eye_(p)
+        next(layer.projector.query_model.parameters()).mul_(2)
+    mask = torch.zeros(3, 3, dtype=torch.bool)
+    mask[-1] = True
+    mask[:, -1] = True
+    padding = None
+    if case == "heads":
+        mask = (
+            torch.zeros_like(mask, dtype=dtype)
+            .masked_fill(mask, -torch.inf)
+            .expand(2, -1, -1)
+        )
+    if case == "combined":
+        mask[-1, -1] = False
+        padding = torch.tensor([[False, False, True]])
+    base = torch.eye(4, dtype=dtype)[:3].unsqueeze(0)
+
+    def evaluate(value):
+        q = base.clone()
+        q[0, 2, 0] = value
+        q.requires_grad_()
+        source = q if case == "self" else base
+        with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+            out = layer(q, source, source, attention_mask=mask, k_padding_mask=padding)[
+                0
+            ]
+        grads = torch.autograd.grad(out[:, :2].float().sum(), (q, *layer.parameters()))
+        assert out.isfinite().all() and not out[:, -1].any()
+        assert all(g.isfinite().all() for g in grads)
+        return out, grads
+
+    torch.testing.assert_close(evaluate(65504.0), evaluate(0.0), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("site", ["layer", "inner"])
+@pytest.mark.parametrize("defect", ["threshold", "last_layer_bias_option"])
+def test_invalid_expert_controller_fails_before_sibling_allocation(site, defect):
+    from emperor.layers import LastLayerBiasOptions
+    from tests.support.attention import make_mixture_of_experts_model_config
+    from tests.unit.test_halting import stick_config
+
+    expert = make_mixture_of_experts_model_config(
+        4, 4, num_layers=2, num_experts=3, top_k=2, expert_stack_num_layers=2
+    )
+    layer = expert.stack_config.layer_config
+    leaf = layer.layer_model_config
+    leaf.weighted_parameters_flag = True
+    controller = stick_config()
+    if site == "inner":
+        layer = leaf.expert_model_config.layer_config
+        leaf.expert_model_config.hidden_dim = 4
+    layer.halting_config = controller
+    if defect == "threshold":
+        controller.threshold = 0.0
+    else:
+        controller.halting_gate_config.last_layer_bias_option = (
+            LastLayerBiasOptions.DEFAULT
+        )
+    cfg = replace(
+        plain_config(), query_model_config=expert, add_key_value_bias_flag=True
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match=defect):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("strategy", list(SelfAttentionProjectionStrategy))
+def test_hiding_a_source_column_keeps_its_independent_finite_query_and_gradient(
+    strategy,
+):
+    import math
+
+    from emperor.linears import LinearLayerConfig
+
+    cfg = replace(
+        plain_config(SelfAttentionConfig),
+        target_dtype=torch.float16,
+        projection_strategy=strategy,
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    layer = cfg.build().eval()
+    projector = layer.projector
+    eye = torch.eye(4, dtype=torch.float16)
+    with torch.no_grad():
+        projector.output_model.weight_params.copy_(eye)
+        if strategy == SelfAttentionProjectionStrategy.FUSED:
+            projector.qkv_model.weight_params.copy_(
+                torch.cat((eye / 128, eye, eye), dim=1)
+            )
+        else:
+            projector.query_model.weight_params.copy_(eye / 128)
+            if strategy == SelfAttentionProjectionStrategy.FUSED_KEY_VALUE:
+                projector.key_value_model.weight_params.copy_(
+                    torch.cat((eye, eye), dim=1)
+                )
+            else:
+                projector.key_model.weight_params.copy_(eye)
+                projector.value_model.weight_params.copy_(eye)
+    x = torch.zeros(1, 3, 4, dtype=torch.float16)
+    x[0, :, 0] = torch.tensor([1.0, 256.0, -1.0])
+    x.requires_grad_()
+    pair = torch.tensor([[False, True, False]]).expand(3, -1)
+    output = layer(x, x, x, attention_mask=pair)[0][0, 1, 0]
+    expected = math.tanh(2 / math.sqrt(2))
+    assert output.item() == pytest.approx(expected, abs=0.001)
+    grad = torch.autograd.grad(output, x)[0][0, 1, 0]
+    assert grad.item() == pytest.approx(
+        (1 - expected**2) / 128 / math.sqrt(2), abs=3e-6
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_explicit_target_eligibility_preserves_ordinary_unpenalized_reads(dtype):
+    torch.manual_seed(942)
+    layer = replace(plain_config(), target_dtype=dtype).build().eval()
+    x = torch.randn(2, 3, 4, dtype=dtype, requires_grad=True)
+    source = torch.randn(2, 4, 4, dtype=dtype, requires_grad=True)
+    eligibility = torch.tensor([[False, True, False], [True, True, False]])
+
+    def run(mask):
+        result = layer(x, source, source, query_padding_mask=mask)[0]
+        return result, torch.autograd.grad(
+            result.square().sum(), (x, source, *layer.parameters())
+        )
+
+    torch.testing.assert_close(run(eligibility), run(None), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("strategy", list(SelfAttentionProjectionStrategy))
+def test_excluding_a_query_keeps_its_live_key_value_contribution(strategy):
+    from emperor.linears import LinearLayerConfig
+
+    cfg = replace(
+        plain_config(SelfAttentionConfig),
+        target_dtype=torch.float16,
+        projection_strategy=strategy,
+        projection_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    module = cfg.build().eval()
+    identity = torch.eye(4, dtype=torch.float16)
+    with torch.no_grad():
+        for param in module.projector.parameters():
+            param.copy_(identity.repeat(1, param.size(1) // 4))
+    x = identity[:3].clone().requires_grad_()
+    # Queries 0 and 2 can only read the token whose own query row is blank.
+    pair = torch.tensor([[True, False, True], [True] * 3, [True, False, True]])
+    result = module(x, x, x, attention_mask=pair)[0]
+    torch.testing.assert_close(result[[0, 2]], x[[1, 1]], atol=0, rtol=0)
+    assert not result[1].any()
+    grad = torch.autograd.grad(result.sum(), x)[0]
+    torch.testing.assert_close(grad[1], x.new_full((4,), 2), atol=0, rtol=0)
+    assert not grad[[0, 2]].any()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_projection_preflight_resolves_separate_stack_and_layer_widths(shared):
+    from emperor.compression import CompressionAxisOptions, CompressionConfig
+    from tests.unit.test_halting import stick_config
+
+    query = make_projection_model_config(2, 4, False)
+    query.compression_config = CompressionConfig(
+        axis=CompressionAxisOptions.FEATURE, max_slots=3
+    )
+    query.layer_config.compression_config = CompressionConfig(
+        axis=CompressionAxisOptions.FEATURE, max_slots=2
+    )
+    if shared:
+        query.shared_halting_config = stick_config()
+    else:
+        query.layer_config.halting_config = stick_config()
+    layer = replace(plain_config(), query_model_config=query).build().eval()
+    for branch in layer.projector.query_model:
+        assert branch.pipeline.halting.model.input_dim == 3
+        assert branch.model.weight_params.shape == (2, 2)
+    tokens = torch.randn(1, 3, 4, requires_grad=True)
+    output, _, loss = layer(tokens, tokens, tokens)
+    assert loss is not None
+    assert torch.autograd.grad(output.square().sum() + loss, tokens)[0].isfinite().all()
