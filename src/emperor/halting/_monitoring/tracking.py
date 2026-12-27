@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 import torch
 from torch import Tensor
 
+from emperor.halting._validation import HaltingTrackingValidator
 from emperor.monitoring import MonitorMethodBindings
 from emperor.nn import Module
 
@@ -355,6 +356,8 @@ class _HaltingAttachment:
 
 
 class HaltingUsageTrackerManager:
+    VALIDATOR = HaltingTrackingValidator
+
     TRACKER_MODULE_NAME = "_usage_tracker"
 
     def __init__(self):
@@ -365,7 +368,9 @@ class HaltingUsageTrackerManager:
         if existing_tracker is not None:
             return existing_tracker
 
-        self.__validate_supported_interface(halting_model)
+        self.VALIDATOR.validate_supported_interface(
+            type(halting_model), self.supports(halting_model)
+        )
         halting_state_tensor = next(
             chain(halting_model.parameters(), halting_model.buffers()),
             None,
@@ -385,17 +390,6 @@ class HaltingUsageTrackerManager:
     @staticmethod
     def supports(halting_model: "HaltingBase[Any]") -> bool:
         return type(halting_model).implements_halting_interface()
-
-    @classmethod
-    def __validate_supported_interface(cls, halting_model: "HaltingBase[Any]") -> None:
-        if cls.supports(halting_model):
-            return
-        strategy_type = type(halting_model)
-        raise TypeError(
-            f"{strategy_type.__name__} does not implement the supported halting "
-            "interface: update_halting_state and "
-            "finalize_weighted_accumulation"
-        )
 
     def detach(self, halting_model: "HaltingBase[Any]") -> None:
         attachment = next(

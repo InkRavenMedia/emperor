@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 import torch
 from lightning.pytorch.callbacks import Callback
 
-from emperor.monitoring import MonitorEmissionPolicy
+from emperor.monitoring import MonitorEmissionPolicy, MonitorSettings
 
 from .._grouping.options import AdaptiveParameterGroupingScopeOptions
 from .parameter_diagnostics import (
@@ -109,6 +109,8 @@ class _AugmentationObserver:
 
 
 class AdaptiveParameterMonitorCallback(Callback):
+    VALIDATOR = MonitorSettings.VALIDATOR
+
     _OPTION_SLOTS: tuple[tuple[str, AdaptiveParameterSlot], ...] = (
         ("weight_model", "weight"),
         ("diagonal_model", "diagonal"),
@@ -123,8 +125,9 @@ class AdaptiveParameterMonitorCallback(Callback):
         log_internal_stats: bool = True,
     ) -> None:
         super().__init__()
-        if log_every_n_steps <= 0:
-            raise ValueError("log_every_n_steps must be greater than 0.")
+        self.VALIDATOR.validate_positive_interval(
+            "log_every_n_steps", log_every_n_steps
+        )
         self.log_every_n_steps = log_every_n_steps
         self.log_histograms = log_histograms
         self.log_internal_stats = log_internal_stats

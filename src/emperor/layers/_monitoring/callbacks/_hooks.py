@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import torch
 from lightning.pytorch.callbacks import Callback
 
-from emperor.monitoring import MonitorMethodBindings
+from emperor.monitoring import MonitorMethodBindings, MonitorSettings
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -17,22 +17,14 @@ if TYPE_CHECKING:
 
 
 class LayerMonitorCallback(Callback, ABC):
+    VALIDATOR = MonitorSettings.VALIDATOR
+
     def __init__(self, log_every_n_steps: int) -> None:
         super().__init__()
-        self._validate_positive_option("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
         self.log_every_n_steps = log_every_n_steps
         self._hooks: list[RemovableHandle] = []
         self._wrapped_methods: list[MonitorMethodBindings] = []
-
-    @staticmethod
-    def _validate_positive_option(option_name: str, value: object) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
 
     def _should_sample(self, pl_module: LightningModule) -> bool:
         global_step = getattr(pl_module, "global_step", 0)

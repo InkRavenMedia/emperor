@@ -17,6 +17,7 @@ from emperor.parametric._capture import (
     ParametricObservation,
     ParametricSlot,
 )
+from emperor.parametric._monitoring_validation import ParametricMonitorValidator
 
 if TYPE_CHECKING:
     from lightning import LightningModule, Trainer
@@ -125,6 +126,8 @@ class _ParametricDiagnostics:
 
 
 class ParametricLayerMonitorCallback(Callback):
+    VALIDATOR = ParametricMonitorValidator
+
     def __init__(
         self,
         log_every_n_steps: int = 100,
@@ -132,8 +135,8 @@ class ParametricLayerMonitorCallback(Callback):
         log_per_slot_scalars: bool = False,
     ) -> None:
         super().__init__()
-        self.__validate_positive("log_every_n_steps", log_every_n_steps)
-        self.__validate_positive("history_size", history_size)
+        self.VALIDATOR.validate_positive_integer("log_every_n_steps", log_every_n_steps)
+        self.VALIDATOR.validate_positive_integer("history_size", history_size)
         self.log_every_n_steps = log_every_n_steps
         self.history_size = history_size
         self.log_per_slot_scalars = log_per_slot_scalars
@@ -144,20 +147,10 @@ class ParametricLayerMonitorCallback(Callback):
         ] = {}
         self._emission_policy = MonitorEmissionPolicy()
 
-    @staticmethod
-    def __validate_positive(option_name: str, value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(
-                f"{option_name} must be a positive integer, "
-                f"received {type(value).__name__}."
-            )
-        if value <= 0:
-            raise ValueError(f"{option_name} must be greater than 0.")
-
     def on_fit_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         from emperor.parametric._layer import ParametricLayer
 
-        self.__validate_single_monitor(trainer)
+        self.VALIDATOR.validate_unique_registration(trainer)
         self.__cleanup()
         try:
             for module_name, layer in cast(
@@ -184,17 +177,6 @@ class ParametricLayerMonitorCallback(Callback):
         )
         capture.install()
         self._captures.append(capture)
-
-    @staticmethod
-    def __validate_single_monitor(trainer: Trainer) -> None:
-        configured_monitor_count = sum(
-            isinstance(callback, ParametricLayerMonitorCallback)
-            for callback in getattr(trainer, "callbacks", ())
-        )
-        if configured_monitor_count > 1:
-            raise ValueError(
-                "Only one ParametricLayerMonitorCallback may be configured per Trainer."
-            )
 
     def __should_sample(self, pl_module: LightningModule) -> bool:
         global_step = getattr(pl_module, "global_step", 0)
