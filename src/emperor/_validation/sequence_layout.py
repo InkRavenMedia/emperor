@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from emperor._validation.layout import RecurrentSlotLayout
 
@@ -12,12 +12,54 @@ if TYPE_CHECKING:
     from emperor.layers import LayerState
 
 
-@dataclass(frozen=True)
-class RecurrentSequenceLayout:
-    state: LayerState
+class RecurrentSequenceLayoutValidator:
+    @staticmethod
+    def validate_block_layouts(layouts: set[bool]) -> None:
+        if len(layouts) > 1:
+            raise ValueError(
+                "Recurrent compression requires a consistent block sequence layout."
+            )
 
     @staticmethod
-    def block_layout(block: nn.Module, hidden: Tensor) -> tuple[bool, bool]:
+    def validate_padding_mask_shape(padding: Tensor | None, state: LayerState) -> None:
+        if padding is not None and padding.shape != state.hidden.shape[:-1]:
+            raise ValueError(
+                "Recurrent compression padding mask must match batch and token dimensions."
+            )
+
+    @staticmethod
+    def validate_attention_mask_shape(mask: Tensor, length: int) -> None:
+        if mask.ndim not in (2, 3) or mask.shape[-2:] != (length, length):
+            raise ValueError(
+                "Recurrent self-attention masks must match the token sequence."
+            )
+
+    @staticmethod
+    def validate_causal_mask(blocked: Tensor) -> None:
+        import torch
+
+        causal = torch.ones_like(blocked, dtype=torch.bool).triu(1)
+        if not torch.equal(blocked, causal):
+            raise ValueError(
+                "Recurrent compression supports unrestricted or causal self-attention masks."
+            )
+
+    @staticmethod
+    def validate_mask_values(mask: Tensor, blocked: Tensor | None) -> None:
+        if blocked is None or not ((mask == 0) | blocked).all():
+            raise ValueError(
+                "Recurrent compression requires boolean or zero/-inf attention masks."
+            )
+
+
+@dataclass(frozen=True)
+class RecurrentSequenceLayout:
+    VALIDATOR = RecurrentSequenceLayoutValidator
+
+    state: LayerState
+
+    @classmethod
+    def block_layout(cls, block: nn.Module, hidden: Tensor) -> tuple[bool, bool]:
         layouts: set[bool] = set()
         implicit_causal = False
         for module in block.modules():
@@ -34,10 +76,7 @@ class RecurrentSequenceLayout:
             if batch_first is not None:
                 layouts.add(batch_first)
             implicit_causal |= getattr(cfg, "causal_attention_mask_flag", False) is True
-        if len(layouts) > 1:
-            raise ValueError(
-                "Recurrent compression requires a consistent block sequence layout."
-            )
+        cls.VALIDATOR.validate_block_layouts(layouts)
         return next(iter(layouts), True), implicit_causal
 
     def token_padding_mask(self) -> Tensor | None:
@@ -51,10 +90,7 @@ class RecurrentSequenceLayout:
             if active is not None:
                 inactive = ~active.squeeze(-1)
                 padding = inactive if padding is None else padding | inactive
-        if padding is not None and padding.shape != state.hidden.shape[:-1]:
-            raise ValueError(
-                "Recurrent compression padding mask must match batch and token dimensions."
-            )
+        self.VALIDATOR.validate_padding_mask_shape(padding, state)
         return padding
 
     def requires_prefixes(self, implicit_causal: bool) -> bool:
@@ -66,20 +102,11 @@ class RecurrentSequenceLayout:
         if mask is None:
             return implicit_causal
         length = state.hidden.size(-2)
-        if mask.ndim not in (2, 3) or mask.shape[-2:] != (length, length):
-            raise ValueError(
-                "Recurrent self-attention masks must match the token sequence."
-            )
+        self.VALIDATOR.validate_attention_mask_shape(mask, length)
         blocked = self.__blocked(mask)
         if not blocked.any():
             return implicit_causal
-        import torch
-
-        causal = torch.ones_like(blocked, dtype=torch.bool).triu(1)
-        if not torch.equal(blocked, causal):
-            raise ValueError(
-                "Recurrent compression supports unrestricted or causal self-attention masks."
-            )
+        self.VALIDATOR.validate_causal_mask(blocked)
         return True
 
     def run_prefixes(
@@ -135,14 +162,12 @@ class RecurrentSequenceLayout:
                 updates[key] = prefix & prefix[..., -1:, :]
         return replace(state, **updates)
 
-    @staticmethod
-    def __blocked(mask: Tensor) -> Tensor:
+    @classmethod
+    def __blocked(cls, mask: Tensor) -> Tensor:
         import torch
 
         if mask.dtype == torch.bool:
             return mask
-        if mask.is_floating_point() and ((mask == 0) | mask.isneginf()).all():
-            return mask.isneginf()
-        raise ValueError(
-            "Recurrent compression requires boolean or zero/-inf attention masks."
-        )
+        blocked = mask.isneginf() if mask.is_floating_point() else None
+        cls.VALIDATOR.validate_mask_values(mask, blocked)
+        return cast("Tensor", blocked)
