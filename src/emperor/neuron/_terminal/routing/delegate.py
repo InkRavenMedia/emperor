@@ -32,7 +32,7 @@ class RoutingTreeDelegate(Module):
         self.input_dim = cfg.input_dim
         self.leaf_sampler_config = cfg.sampler_config
         self.routing_tree_config = cfg.routing_tree_config
-        self.direction_sampler_config = self.__direction_sampler(
+        self.direction_sampler_config = self.direction_sampler_for_tree(
             self.routing_tree_config, self.leaf_sampler_config
         )
         self.neuron_connections = neuron_connections
@@ -41,13 +41,13 @@ class RoutingTreeDelegate(Module):
         self.root = self.__build_routing_tree_root_node()
 
     @staticmethod
-    def __direction_sampler(
+    def direction_sampler_for_tree(
         tree: TerminalRoutingTreeConfig, leaf_sampler: SamplerConfig
     ) -> SamplerConfig:
         return tree.direction_sampler_config or leaf_sampler
 
     @staticmethod
-    def __compile_plan(
+    def compile_plan_for_tree(
         coordinates: Tensor,
         tree: TerminalRoutingTreeConfig,
         leaf_sampler: SamplerConfig,
@@ -57,20 +57,10 @@ class RoutingTreeDelegate(Module):
 
     @classmethod
     def validate_composition(cls, cfg: TerminalConfig, coordinates: Tensor) -> None:
-        tree = cfg.routing_tree_config
-        leaf = cfg.sampler_config
-        cls.VALIDATOR.validate_routing_tree_config(tree)
-        assert tree is not None and leaf is not None and cfg.input_dim is not None
-        plan = cls.__compile_plan(coordinates, tree, leaf)
-        cls.VALIDATOR.validate_plan_sampler_configs(
-            input_dim=cfg.input_dim,
-            leaf_sampler_config=leaf,
-            direction_sampler_config=cls.__direction_sampler(tree, leaf),
-            routing_tree_plan=plan,
-        )
+        cls.VALIDATOR.validate_composition(cls, cfg, coordinates)
 
     def compile_routing_tree_plan(self) -> RoutingTreePlan:
-        plan = self.__compile_plan(
+        plan = self.compile_plan_for_tree(
             self.neuron_connections, self.routing_tree_config, self.leaf_sampler_config
         )
         self.VALIDATOR.validate_routing_tree_plan(self, plan)

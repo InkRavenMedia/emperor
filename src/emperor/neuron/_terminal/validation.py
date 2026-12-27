@@ -172,6 +172,40 @@ class RoutingTreeDelegateValidator(ValidatorBase):
                 "conditionally executed node manages its own sampler state."
             )
 
+    @staticmethod
+    def validate_derived_router(derived_config: "SamplerConfig") -> None:
+        if derived_config.router_config is None:
+            raise ValueError(
+                "Terminal routing trees require learned router_config values for "
+                "both direction and connection sampler templates."
+            )
+
+    @staticmethod
+    def validate_connection_rows(
+        coordinate_rows: tuple[tuple[int, int, int], ...],
+    ) -> None:
+        if not coordinate_rows:
+            raise ValueError("Terminal routing tree requires at least one connection.")
+
+    @classmethod
+    def validate_composition(
+        cls,
+        delegate: "type[RoutingTreeDelegate]",
+        cfg: "TerminalConfig",
+        coordinates: Tensor,
+    ) -> None:
+        tree = cfg.routing_tree_config
+        leaf = cfg.sampler_config
+        cls.validate_routing_tree_config(tree)
+        assert tree is not None and leaf is not None and cfg.input_dim is not None
+        plan = delegate.compile_plan_for_tree(coordinates, tree, leaf)
+        cls.validate_plan_sampler_configs(
+            input_dim=cfg.input_dim,
+            leaf_sampler_config=leaf,
+            direction_sampler_config=delegate.direction_sampler_for_tree(tree, leaf),
+            routing_tree_plan=plan,
+        )
+
 
 class Validator(ValidatorBase, NeuronValidationMixin):
     OPTIONAL_FIELDS = {"routing_tree_config"}
@@ -388,4 +422,21 @@ class Validator(ValidatorBase, NeuronValidationMixin):
                 "Terminal input feature dimension must match input_dim, "
                 f"received input_dim={model.input_dim} and input shape "
                 f"{tuple(input.shape)}."
+            )
+
+    @staticmethod
+    def validate_offset_shape(shape: object) -> None:
+        from emperor.neuron._options import TerminalConnectionShapeOptions
+
+        if (
+            type(shape) is not TerminalConnectionShapeOptions
+            or shape is TerminalConnectionShapeOptions.BOX
+        ):
+            raise ValueError(f"Unsupported terminal connection shape: {shape!r}")
+
+    @staticmethod
+    def validate_routing_logits_support(sample_with_logits: object) -> None:
+        if sample_with_logits is None:
+            raise ValueError(
+                "Physical routing observations require a sampler with dense routing logits."
             )
