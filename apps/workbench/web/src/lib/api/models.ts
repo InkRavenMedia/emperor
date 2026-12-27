@@ -39,6 +39,16 @@ export const configFieldConditionSchema = z.object({
 });
 
 export const configFieldSchema = z.object({
+  preserveExplicit: z.boolean().optional(),
+  gateParent: z.string().nullable().optional(),
+  gateActivationSource: z.string().nullable().optional(),
+  gateCompositions: z.array(z.object({
+    name: z.string(),
+    parallel: z.boolean(),
+    valueActivation: z.string().nullable(),
+    gateActivation: z.string().nullable(),
+    operation: z.string().nullable(),
+  })).optional(),
   key: z.string(),
   configKey: z.string(),
   flag: z.string(),
@@ -115,6 +125,11 @@ export type ConfigField = Omit<
   description?: string;
   /** Derived locally when the user selects an experiment task. */
   inactiveForTask?: boolean;
+  gateState?: {
+    fixed?: string;
+    summary?: string;
+    conflicts?: Array<{ key: string; value: string; locked: boolean }>;
+  };
 };
 export type SearchAxis = z.infer<typeof searchAxisSchema>;
 export type SearchSpace = z.infer<typeof searchSpaceSchema>;

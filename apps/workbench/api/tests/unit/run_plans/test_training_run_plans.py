@@ -859,6 +859,31 @@ class TrainingRunPlanTests(unittest.TestCase):
             ["STACK_ACTIVATION"],
         )
 
+    def test_gate_composition_grid_reproduces_commands_without_owned_defaults(
+        self,
+    ) -> None:
+        manager = TrainingJobServiceHarness(runner=FakeRunner())
+        choices = ["SwiGLUGateConfig", "GEGLUGateConfig"]
+        plan = run_plan_payload(
+            manager.create_run_plan(
+                model="linears/linear",
+                preset="baseline",
+                datasets=["Mnist"],
+                overrides={"stack_gate_flag": "true"},
+                search={"mode": "grid", "values": {"gate_composition_option": choices}},
+                log_folder="",
+            )
+        )
+        for choice, row in zip(choices, plan["runs"], strict=True):
+            self.assertEqual(row["overrides"]["GATE_COMPOSITION_OPTION"], choice)
+            for shell in ("posix", "powershell"):
+                command = row["commands"][shell]
+                self.assertIn(f"--gate-composition-option {choice}", command)
+                self.assertIn("--stack-gate-flag true", command)
+                self.assertNotIn("--gate-activation", command)
+                self.assertNotIn("--stack-activation", command)
+                self.assertNotIn("--gate-option", command)
+
     def test_training_run_plan_materializes_grid_rows_and_commands(self) -> None:
         manager = TrainingJobServiceHarness(runner=FakeRunner())
 

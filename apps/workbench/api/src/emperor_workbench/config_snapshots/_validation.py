@@ -234,6 +234,7 @@ def _override_entries(
         if (
             normalized == _default_value_for_field(config_field)
             and not scoped_normalization
+            and not config_field.preserve_explicit
             and not explicit_act
         ):
             continue
