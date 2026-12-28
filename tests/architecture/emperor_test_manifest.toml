@@ -1086,6 +1086,51 @@ modules = [
   "src/emperor/attention/monitoring/__init__.py",
 ]
 
+[families.supervision]
+status = "partial"
+focused_tests = ["tests/unit/test_supervision*.py"]
+integration_tests = [
+]
+mutation_scope = ["src/emperor/supervision/*"]
+environment = ["cpu", "float32", "float64", "bfloat16-autocast", "gloo-distributed"]
+coverage_evidence = ""
+mutation_evidence = ""
+review_evidence = ""
+blocked_reason = ""
+modules = [
+  "src/emperor/supervision/__init__.py",
+  "src/emperor/supervision/_base.py",
+  "src/emperor/supervision/_config.py",
+  "src/emperor/supervision/_context.py",
+  "src/emperor/supervision/_layout.py",
+  "src/emperor/supervision/_losses.py",
+  "src/emperor/supervision/_methods.py",
+  "src/emperor/supervision/_options.py",
+  "src/emperor/supervision/_pairs.py",
+  "src/emperor/supervision/_predictor.py",
+  "src/emperor/supervision/_recurrence.py",
+  "src/emperor/supervision/_validation/__init__.py",
+  "src/emperor/supervision/_validation/config.py",
+  "src/emperor/supervision/_validation/config_methods.py",
+  "src/emperor/supervision/_validation/config_variants.py",
+  "src/emperor/supervision/_validation/local.py",
+  "src/emperor/supervision/_validation/loss.py",
+  "src/emperor/supervision/_validation/objectives.py",
+  "src/emperor/supervision/_validation/shape.py",
+  "src/emperor/supervision/_variants/__init__.py",
+  "src/emperor/supervision/_variants/auxiliary_task_discovery.py",
+  "src/emperor/supervision/_variants/classification_consistency.py",
+  "src/emperor/supervision/_variants/compression_distillation.py",
+  "src/emperor/supervision/_variants/difficulty_prediction.py",
+  "src/emperor/supervision/_variants/embedding_reconstruction.py",
+  "src/emperor/supervision/_variants/future_prediction.py",
+  "src/emperor/supervision/_variants/improvement_prediction.py",
+  "src/emperor/supervision/_variants/jacobian_matching.py",
+  "src/emperor/supervision/_variants/neuron_cooperation.py",
+  "src/emperor/supervision/_variants/relational_distillation.py",
+  "src/emperor/supervision/_variants/similarity_preserving_routing.py",
+]
+
 [families.transformer]
 status = "pending"
 focused_tests = [
