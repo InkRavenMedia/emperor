@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import fields
+from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
 from emperor.config import ConfigBase, ModelConfig
 from model_runtime.inspection._compression_estimate import CompressionEstimate
+from model_runtime.inspection._config_tree import ConfigTree
 from model_runtime.inspection._recurrent_estimate import RecurrentEstimate
 from model_runtime.inspection.errors import InspectionError
 from model_runtime.inspection.runtime_defaults import (
@@ -51,19 +51,6 @@ def _numeric(value: Any) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value
-
-
-def _nested_config_sizes(config: ConfigBase) -> Iterator[tuple[str, int]]:
-    for field in fields(config):
-        value = getattr(config, field.name)
-        if isinstance(value, ConfigBase):
-            yield from _nested_config_sizes(value)
-        elif isinstance(value, (tuple, list)):
-            for item in cast(Sequence[object], value):
-                if isinstance(item, ConfigBase):
-                    yield from _nested_config_sizes(item)
-        elif type(value) is int and value > 0:
-            yield field.name, value
 
 
 def _adaptive_image_head_configurations(
@@ -233,7 +220,7 @@ class _InspectionPreflight:
         self._validate_maximum_declarations()
         self._validate_field_values()
         compression = CompressionEstimate(
-            self._limits, self._configured_adaptive_head_estimate, _nested_config_sizes
+            self._limits, self._configured_adaptive_head_estimate, ConfigTree.sizes
         )
         if self._configuration is None:
             for key, value in self._overrides.items():
@@ -380,7 +367,7 @@ class _InspectionPreflight:
 
         if not isinstance(gate, LayerStackConfig):
             raise InspectionError("Expected a LayerStackConfig for a scalar gate.")
-        for name, value in _nested_config_sizes(gate):
+        for name, value in ConfigTree.sizes(gate):
             limit = self._limits.maximum_for(name)
             if limit is not None and value > limit:
                 raise InspectionError(
@@ -695,7 +682,7 @@ class _InspectionPreflight:
         generator_width = inputs
         layers = 0
         depth_copies = 1
-        for field, value in _nested_config_sizes(config):
+        for field, value in ConfigTree.sizes(config):
             maximum = self._limits.maximum_for(field)
             if field == "generator_depth":
                 maximum = self._limits.maximum_layer_count
