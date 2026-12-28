@@ -214,6 +214,7 @@ def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package, co
                     assert saved[key] == value
             else:
                 assert compressor.cfg.method_config == method_config
+                assert compressor.cfg.option is compressor.option
             expected_decoder = None if feature else _DECODERS.get(_PLACEMENTS[index])
             assert compressor.cfg.decoder_config == expected_decoder
             hooks.enter_context(compressor.register_forward_hook(restored))
