@@ -15,8 +15,41 @@ run = 'python tools/emperor_dev.py setup --profile "${usage_profile?}"'
 run_windows = 'python tools/emperor_dev.py setup --profile "%usage_profile%"'
 
 [tasks."workbench:install"]
-run = 'python -I -B "${WORKBENCH_SOURCE:-${PWD}_workbench}/tools/install.py"'
-run_windows = 'if defined WORKBENCH_SOURCE (python -I -B "%WORKBENCH_SOURCE%/tools/install.py") else (python -I -B "%CD%_workbench/tools/install.py")'
+shell = "python -I -B -c"
+run = '''
+import os, shutil, subprocess, sys, tempfile
+from contextlib import suppress
+from pathlib import Path
+
+python = [sys.executable, "-I", "-B"]
+if local := os.environ.get("WORKBENCH_SOURCE"):
+    sys.exit(subprocess.call([*python, Path(local).expanduser() / "tools/install.py"]))
+
+url = "https://github.com/InkRavenMedia/emperor-workbench.git"
+git = ["git", "-c", "http.followRedirects=false"]
+if shutil.which("gh"):
+    git += ["-c", "credential.https://github.com.helper=!gh auth git-credential"]
+if subprocess.check_output([*git, "ls-remote", "--get-url", url], text=True).strip() != url:
+    sys.exit("Git is rewriting the Workbench URL. Use the original HTTPS URL or WORKBENCH_SOURCE.")
+
+app = Path.cwd() / "apps/workbench"
+if app.resolve() != app or (app.exists() and not (app / "install.json").is_file() and any(app.iterdir())):
+    sys.exit(f"Refusing a linked or unrecognized app directory: {app}")
+missing = [path for path in (app, app.parent) if not path.exists()]
+try:
+    app.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=app, prefix=".install-") as tmp:
+        source = Path(tmp) / "source"
+        result = subprocess.call([*git, "clone", "--single-branch", "--branch", "main",
+                                  "--depth=1", "--no-tags", "--", url, source])
+        if result:
+            sys.exit("Clone failed. Check private repository access with Git or gh auth login.")
+        sys.exit(subprocess.call([*python, source / "tools/install.py", "--from-git"]))
+finally:
+    for path in missing:
+        with suppress(OSError):
+            path.rmdir()
+'''
 
 [tasks.experiment]
 description = "List, inspect, or train a Model Package"
