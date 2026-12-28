@@ -14,27 +14,9 @@ flag "--profile <profile>" default="cpu" {
 run = 'python tools/emperor_dev.py setup --profile "${usage_profile?}"'
 run_windows = 'python tools/emperor_dev.py setup --profile "%usage_profile%"'
 
-[tasks.dev]
-description = "Set up and start the Workbench"
-usage = '''
-flag "--profile <profile>" default="cpu" {
-  choices "cpu" "cuda" "cuda-legacy"
-}
-'''
-run = 'python tools/emperor_dev.py dev --profile "${usage_profile?}"'
-run_windows = 'python tools/emperor_dev.py dev --profile "%usage_profile%"'
-
-[tasks."workbench:start"]
-description = "Start the Workbench backend and frontend"
-run = "python tools/emperor_dev.py workbench start"
-
-[tasks."workbench:status"]
-description = "Show validated Workbench service status"
-run = "python tools/emperor_dev.py workbench status"
-
-[tasks."workbench:stop"]
-description = "Stop validated Workbench service process trees"
-run = "python tools/emperor_dev.py workbench stop"
+[tasks."workbench:install"]
+run = 'python -I -B "${WORKBENCH_SOURCE:-${PWD}_workbench}/tools/install.py"'
+run_windows = 'if defined WORKBENCH_SOURCE (python -I -B "%WORKBENCH_SOURCE%/tools/install.py") else (python -I -B "%CD%_workbench/tools/install.py")'
 
 [tasks.experiment]
 description = "List, inspect, or train a Model Package"
@@ -108,6 +90,6 @@ description = "Run attention mutation testing (Linux or WSL only)"
 run = "python tools/emperor_test_family.py mutation attention"
 
 [tasks."logs:archive"]
-description = "Create a portable Workbench log archive"
+description = "Create a portable Emperor log archive"
 raw = true
 run = "python tools/emperor_dev.py logs:archive"

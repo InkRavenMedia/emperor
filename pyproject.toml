@@ -39,7 +39,6 @@ dev = [
   "build>=1.2,<2",
   "coverage[toml]>=7.15,<8",
   "mutmut>=3.6,<4",
-  "psutil>=7,<8",
   "pytest>=9,<10",
   "ruff>=0.8,<0.14",
 ]

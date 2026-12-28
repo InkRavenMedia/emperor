@@ -7,4 +7,3 @@ torchvision==0.27.0+cpu
 torchtext==0.6.0
 filelock==3.29.0
 psutil==7.2.2
-pywin32==311; sys_platform == 'win32'

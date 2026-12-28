@@ -10,14 +10,6 @@ torchenv/
 /dist/
 conventions/
 logs
-!apps/workbench/web/src/components/features/workbench/logs/
-!apps/workbench/web/src/components/features/workbench/logs/**
-!apps/workbench/web/src/features/workbench/components/logs/
-!apps/workbench/web/src/features/workbench/components/logs/**
-!apps/workbench/web/src/lib/logs/
-!apps/workbench/web/src/lib/logs/**
-!apps/workbench/web/src/features/workbench/state/logs/
-!apps/workbench/web/src/features/workbench/state/logs/**
 lightning_logs/
 node_modules/
 emperor.egg-info
@@ -35,10 +27,8 @@ skills-lock.json
 .coverage
 .coverage.*
 mutants/
-/apps/workbench/web/.next/
-/apps/workbench/web/node_modules/
-/apps/workbench/web/tsconfig.tsbuildinfo
 /.runtime/
 /docs/
 /proposed_components/
 /learning/
+/apps/

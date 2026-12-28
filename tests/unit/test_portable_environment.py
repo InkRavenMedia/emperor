@@ -58,23 +58,34 @@ class PortableEnvironmentProfileTests(unittest.TestCase):
                     ):
                         emperor_dev.constraint_path(profile, platform_spec)
 
-    def test_setup_and_dev_parsers_accept_cuda_legacy(self) -> None:
-        for command in ("setup", "dev"):
-            with self.subTest(command=command):
-                parsed = emperor_dev.parse_args([command, "--profile", "cuda-legacy"])
-                self.assertEqual(parsed.command, command)
-                self.assertEqual(parsed.profile, "cuda-legacy")
+    def test_setup_parser_accepts_all_profiles(self) -> None:
+        for profile in ("cpu", "cuda", "cuda-legacy"):
+            with self.subTest(profile=profile):
+                parsed = emperor_dev.parse_args(["setup", "--profile", profile])
+                self.assertEqual(parsed.command, "setup")
+                self.assertEqual(parsed.profile, profile)
 
-    def test_mise_setup_and_dev_selectors_accept_cuda_legacy(self) -> None:
+    def test_mise_setup_selector_accepts_cuda_legacy(self) -> None:
         with (PROJECT_ROOT / "mise.toml").open("rb") as mise_file:
             mise = tomllib.load(mise_file)
+        self.assertIn(
+            'choices "cpu" "cuda" "cuda-legacy"',
+            mise["tasks"]["setup"]["usage"],
+        )
 
-        for task_name in ("setup", "dev"):
-            with self.subTest(task=task_name):
-                self.assertIn(
-                    'choices "cpu" "cuda" "cuda-legacy"',
-                    mise["tasks"][task_name]["usage"],
-                )
+    def test_framework_commands_forward_their_own_arguments(self) -> None:
+        for command, expected in (
+            ("experiment", ["-m", "models.project_cli", "--help"]),
+            ("test", ["-m", "models.project_cli", "test", "--help"]),
+            ("logs:archive", ["-m", "models.project_cli", "logs:archive", "--help"]),
+            ("python", ["--help"]),
+        ):
+            with (
+                self.subTest(command=command),
+                patch.object(emperor_dev, "_run_venv", return_value=7) as run,
+            ):
+                self.assertEqual(emperor_dev.main([command, "--help"]), 7)
+                run.assert_called_once_with(expected)
 
     def test_mise_config_is_safe_for_fresh_clones(self) -> None:
         config_path = PROJECT_ROOT / "mise.toml"
@@ -94,15 +105,19 @@ class PortableEnvironmentProfileTests(unittest.TestCase):
         package = json.loads(package_path.read_text(encoding="utf-8"))
         package_lock = json.loads(lock_path.read_text(encoding="utf-8"))
 
-        self.assertIn(package_path, emperor_dev.SETUP_INPUTS)
-        self.assertIn(lock_path, emperor_dev.SETUP_INPUTS)
-        self.assertIn(
-            (
-                PROJECT_ROOT,
-                PROJECT_ROOT / "node_modules/pyright/package.json",
-                "development-tool",
-            ),
+        self.assertEqual(
+            emperor_dev.SETUP_INPUTS,
+            (PROJECT_ROOT / "pyproject.toml", package_path, lock_path),
+        )
+        self.assertEqual(
             emperor_dev.NODE_PROJECTS,
+            (
+                (
+                    PROJECT_ROOT,
+                    PROJECT_ROOT / "node_modules/pyright/package.json",
+                    "development-tool",
+                ),
+            ),
         )
         self.assertEqual(package["devDependencies"], {"pyright": "1.1.411"})
         self.assertEqual(

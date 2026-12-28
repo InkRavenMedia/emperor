@@ -1,8 +1,6 @@
 param(
-    [ValidateSet("cpu", "cuda")]
-    [string]$Profile = "cpu",
-    [switch]$WorkbenchStatus,
-    [switch]$WorkbenchStop
+    [ValidateSet("cpu", "cuda", "cuda-legacy")]
+    [string]$Profile = "cpu"
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,21 +10,8 @@ try {
     if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
         throw "mise is required. Install it from https://mise.jdx.dev/."
     }
-    $Task = if ($WorkbenchStop) {
-        "workbench:stop"
-    } elseif ($WorkbenchStatus) {
-        "workbench:status"
-    } else {
-        "workbench:start"
-    }
-    if ($Task -ne "workbench:start") {
-        mise run $Task
-        if ($LASTEXITCODE -ne 0) { throw "Workbench command failed: $Task" }
-        return
-    }
-
-    mise run dev --profile $Profile
-    if ($LASTEXITCODE -ne 0) { throw "Emperor setup or Workbench startup failed." }
+    mise run setup --profile $Profile
+    if ($LASTEXITCODE -ne 0) { throw "Emperor setup failed." }
 
     . (Join-Path $ProjectRoot "torchenv\Scripts\Activate.ps1")
 } finally {
