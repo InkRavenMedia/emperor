@@ -2796,8 +2796,8 @@ declare_mixed_image_head_defaults(globals(), _mixed_output)
 declare_vit_image_task_defaults(globals())
 
 
-_workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
-_PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+_config_schema_boundary = Section(("Config Schema Boundary",))
+_PUBLIC_CONFIG_KEYS: Annotated[set[str], _config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
     "RECURRENT_MIN_STEPS",
     "RECURRENT_PONDER_COST_WEIGHT",
@@ -2826,9 +2826,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "LEARNING_RATE",
     "NUM_EPOCHS",
 }
-_PUBLIC_CONFIG_PREFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_PREFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "ATTN_SOURCE_MEMORY_",
     "ADAPTIVE_GENERATOR_STACK_",
     "WEIGHT_",
@@ -2863,9 +2861,7 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "RESIDUAL_STACK_",
     "RESIDUAL_QUERY_",
 )
-_PUBLIC_CONFIG_SUFFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_SUFFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "MEMORY_NUM_MEMORY_SLOTS",
     "_GROUP_COUNT",
     "_CHUNK_SIZE",
@@ -2876,7 +2872,7 @@ _PUBLIC_CONFIG_SUFFIXES: Annotated[
     "_RESIDUAL_RMS_NORM_EPSILON",
     "_RESIDUAL_MODEL_FLAG",
 )
-CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _config_schema_boundary] = {
     key
     for key in globals()
     if key.isupper()

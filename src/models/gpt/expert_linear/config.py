@@ -1496,8 +1496,8 @@ HIERARCHICAL_BYTE_NUM_HEADS: Annotated[int, _router_stack] = 4
 HIERARCHICAL_BYTE_FEED_FORWARD_DIM: Annotated[int, _router_stack] = 64
 HIERARCHICAL_MAX_TOKEN_BYTES: Annotated[int, _router_stack] = 64
 
-_workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
-_PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+_config_schema_boundary = Section(("Config Schema Boundary",))
+_PUBLIC_CONFIG_KEYS: Annotated[set[str], _config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
     "ATTENTION_OPTION",
     "ATTENTION_SOFT_MOE_CONFIG",
@@ -1517,11 +1517,9 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
 }
 
 RUNTIME_VALUE_CONSTRAINTS: Annotated[
-    RuntimeValueConstraints, _workbench_config_schema_boundary
+    RuntimeValueConstraints, _config_schema_boundary
 ] = positive_runtime_fields("HIDDEN_DIM")
-_PUBLIC_CONFIG_PREFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_PREFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "ATTN_SOURCE_MEMORY_",
     "HIERARCHICAL_",
     "TRAINER_",
@@ -1531,16 +1529,14 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "MONITOR_",
     "RESIDUAL_STACK_",
 )
-_PUBLIC_CONFIG_SUFFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_SUFFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "MEMORY_NUM_MEMORY_SLOTS",
     "_RESIDUAL_CONNECTION_OPTION",
     "_RESIDUAL_BLOCK_SIZE",
     "_RESIDUAL_RMS_NORM_EPSILON",
     "_RESIDUAL_MODEL_FLAG",
 )
-CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _config_schema_boundary] = {
     key
     for key in globals()
     if key.isupper()
