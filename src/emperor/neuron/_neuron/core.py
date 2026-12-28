@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 
 
 class Neuron(Module):
+    supervision_site = "NEURON"
     COORDINATE_EMBEDDING_FREQUENCY_BASE = 10000.0
     VALIDATOR = NeuronValidator
 

@@ -12,6 +12,7 @@ from emperor.neuron._cluster.routing.sequence_visits import SequenceVisits
 from emperor.neuron._cluster.routing.validation import SequenceRoutingValidator
 from emperor.neuron._options import NeuronSequenceRoutingOptions
 from emperor.neuron._trace import NeuronClusterTrace, NeuronClusterTraceStep
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
@@ -135,10 +136,16 @@ class SequenceRouting:
 
         steps: list[NeuronClusterTraceStep] = []
         names = sorted(self.owner.cluster, key=self.topology.parse_neuron_name)
-        for name in names:
+        scope = SupervisionContext.current()
+        for visit, name in enumerate(names, start=1):
             context.called_neuron_names.add(name)
             neuron = self.owner.cluster[name]
-            state = neuron(state)
+            if scope is None:
+                state = neuron(state)
+            else:
+                rows = torch.arange(state.hidden.size(0), device=state.hidden.device)
+                with scope.select_rows(rows, visit):
+                    state = neuron(state)
             if history and isinstance(state, TransformerEncoderLayerState):
                 state = SequenceTokens.read_history(neuron, state, history)
                 history.append(

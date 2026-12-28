@@ -13,6 +13,7 @@ from emperor.transformer.sequence_expansion._validation import (
 
 
 class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
+    supervision_site = "BLOCK"
     VALIDATOR = TransformerEncoderBlockValidator
 
     def _handle_model_processing(
@@ -46,6 +47,7 @@ class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
 
 
 class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
+    supervision_site = "BLOCK"
     VALIDATOR = TransformerDecoderBlockValidator
 
     def _handle_model_processing(

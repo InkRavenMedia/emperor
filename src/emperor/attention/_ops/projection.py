@@ -16,6 +16,7 @@ from emperor.attention._validation import MultiHeadAttentionValidator
 from emperor.layers import Layer, LayerState
 from emperor.linears import LinearAbstract
 from emperor.nn import Module, TokenAxisModel
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from emperor.attention._config import (
@@ -210,7 +211,16 @@ class ProjectorBase(Module):
         state: AttentionProjectionState,
         input_mask: Tensor | None = None,
     ) -> Tensor:
-        return self.projections.project(model, tensor, state, input_mask)
+        scope = SupervisionContext.current()
+        if scope is None or tensor.ndim != 2:
+            return self.projections.project(model, tensor, state, input_mask)
+        # Both the QKV input and the merged head output flatten time first.
+        length = tensor.size(0) // max(1, scope.rows.numel())
+        active = state.active_rows.get(model) if state.active_rows else None
+        with scope.projection(
+            length, batch_first=False, selected=active[0] if active else None
+        ):
+            return self.projections.project(model, tensor, state, input_mask)
 
     def compute_output_projection(
         self,

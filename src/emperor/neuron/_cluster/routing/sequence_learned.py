@@ -14,6 +14,7 @@ from emperor.neuron._cluster.routing.sequence_halting import (
 )
 from emperor.neuron._options import NeuronHaltingOwnerOptions
 from emperor.neuron._trace import NeuronClusterTraceStep
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
@@ -58,11 +59,14 @@ class LearnedSequence:
             owner.halting_model, owner.cfg.stopping_config, owner.training
         )
         steps: list[NeuronClusterTraceStep] = []
+        scope = SupervisionContext.current()
 
         hop = 0
         while True:
             branches = visits.process(path.tokens, coordinates, path.active, history)
             path.raw = path.__mix_branches(branches, probabilities)
+            if scope is not None and torch.is_grad_enabled():
+                scope.mixture(path.raw.hidden, probabilities, branches.outputs)
             loss = LayerState.sum_losses(loss, branches.loss)
             winner = probabilities.argmax(dim=1)
             winning_valid = branches.valid[rows, winner]
@@ -109,6 +113,8 @@ class LearnedSequence:
             path.active = routes.called_mask
 
         tokens, ponder = halting.finish(path.tokens, path.raw, path.escaped)
+        if scope is not None and scope.collect_cooperation:
+            scope.observe("#cooperation", tokens.hidden.detach())
         loss = LayerState.sum_losses(loss, ponder)
         if winner_config is None or entry_active.any():
             loss = visits.context.add_routing_loss(loss)

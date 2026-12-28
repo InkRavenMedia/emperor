@@ -8,6 +8,7 @@ from emperor.sampler._validation import RouterModelValidator
 
 
 class RouterModel(Module):
+    supervision_site = "ROUTER"
     VALIDATOR = RouterModelValidator
 
     def __init__(

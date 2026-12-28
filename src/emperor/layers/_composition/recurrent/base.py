@@ -55,6 +55,11 @@ class _RecurrentCheckpointIdentity:
                     (field.name, cls._value(getattr(value, field.name)))
                     for field in fields(value)
                     if field.init
+                    # Preserve the pre-supervision identity of existing checkpoints.
+                    and (
+                        field.name != "supervision_configs"
+                        or getattr(value, field.name)
+                    )
                 ),
             )
         if isinstance(value, (tuple, list)):

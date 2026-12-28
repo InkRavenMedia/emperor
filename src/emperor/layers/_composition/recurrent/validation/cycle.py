@@ -7,6 +7,7 @@ from torch import Tensor
 from emperor.layers._composition.recurrent.validation.common import (
     RecurrentCompositionValidator,
 )
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
@@ -21,6 +22,11 @@ class RecurrentCycleValidator(RecurrentCompositionValidator):
         cls, config: RecurrentCompositionConfig, *cycle_fields: str
     ) -> None:
         cls.validate_required_fields(config)
+        if config.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                config.supervision_configs,
+                location=f"{type(config).__name__}.supervision_configs",
+            )
         dimension_fields = ("input_dim", "output_dim", *cycle_fields)
         for field_name in dimension_fields:
             value = getattr(config, field_name)

@@ -13,6 +13,7 @@ from emperor.layers._composition.recurrent.validation.common import (
 from emperor.layers._composition.recurrent.validation.iteration_schedule import (
     GRADIENT_WINDOW_FIELDS,
 )
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.layers._composition.recurrent.config import RecurrentLayerConfig
@@ -53,6 +54,11 @@ class RecurrentLayerValidator(RecurrentCompositionValidator):
                 f"got {type(cfg).__name__}."
             )
         cls.validate_required_fields(cfg)
+        if cfg.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                cfg.supervision_configs,
+                location=f"{type(cfg).__name__}.supervision_configs",
+            )
         cls._validate_integer_field("input_dim", cfg.input_dim)
         cls._validate_integer_field("output_dim", cfg.output_dim)
         cls._validate_integer_field("max_steps", cfg.max_steps)

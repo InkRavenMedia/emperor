@@ -12,6 +12,7 @@ from emperor.neuron._cluster.routing.state import (
     CollectedRoutes,
     NeuronClusterRouteState,
 )
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +63,7 @@ class SequenceVisits:
         self.routing = routing
         self.context = context
         self.history_enabled = owner.neuron_config.sequence_residual_config is not None
+        self.__visit_index = 0
 
     def enter(
         self, state: TransformerEncoderLayerState, *, skip_empty: bool = False
@@ -144,12 +146,20 @@ class SequenceVisits:
         history: list[SequenceTokens],
     ) -> SequenceBranches:
         groups = self.routing.group_valid_process_calls(coordinates, active)
+        scope = SupervisionContext.current()
+        self.__visit_index += 1
         outputs: list[OccupiedBranch] = []
         loss = None
         for name, rows, slots in groups.indices(coordinates.device):
             neuron = self.owner.cluster[name]
             incoming = tokens.rows(rows)
-            result = self.process_neuron(neuron, incoming)
+            if scope is None or self.owner.beam_width > 1:
+                result = self.process_neuron(neuron, incoming)
+            else:
+                # The same Neuron can occupy a different top-k rank in each view.
+                # Its identity, visit and original row identify a message.
+                with scope.select_rows(rows, self.__visit_index):
+                    result = self.process_neuron(neuron, incoming)
             result = SequenceTokens.read_history(neuron, result, history, rows)
             output = SequenceTokens.from_state(
                 result, preserve_positions=tokens.preserve_positions

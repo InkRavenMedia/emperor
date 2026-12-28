@@ -47,6 +47,7 @@ from emperor.layers._validation.common import (
 RECURRENT_SHARED_OPTIONAL_FIELDS = {
     "smooth_iteration_growth_flag",
     "compression_config",
+    "supervision_configs",
     "stopping_config",
     "gate_config",
     "residual_config",
