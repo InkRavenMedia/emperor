@@ -1,5 +1,3 @@
-"""An analytic scalar energy distinguishes EBR descent from recurrent rewrites."""
-
 from dataclasses import dataclass, replace
 
 import pytest
@@ -130,7 +128,6 @@ def test_noisy_point_gradient_and_shared_suffix_match_closed_form(tracked, joint
             with torch.set_grad_enabled(tick >= 3 - tracked):
                 u = _rms(z) + 0.25 * torch.randn_like(x)
                 expected_inputs.append((u + fixed).reshape(-1, 2))
-                # Analytic derivative of theta * sum((u + fixed)^2)/2.
                 next_value = (1 - 0.375 * theta) * u - 0.375 * theta * fixed
                 z = _rms(next_value, (-2, -1) if joint else -1)
         torch.manual_seed(42)
@@ -245,7 +242,6 @@ def test_contextual_energy_handles_masked_transformer_and_mixer_gradients(mixer)
         )
         with torch.inference_mode():
             torch.manual_seed(7)
-            # Caches and masks allocated under inference_mode must be safe to use locally.
             altered = x.masked_fill(padding.unsqueeze(-1), 1000)
             inference = model(
                 AttentionLayerState(hidden=altered, key_padding_mask=padding.clone())
@@ -267,8 +263,6 @@ def test_untracked_residual_history_carries_values_without_the_local_backward_gr
     )
     x = torch.tensor([[0.1, 1.3], [1.2, -0.4]], dtype=torch.double, requires_grad=True)
     actual = model(LayerState(x)).hidden
-    # Zero attention queries assign equal weights. Tick one averages [0,x].
-    # Tick two sees [0,detached x,q+x] or [0,detached x+q+x].
     first = _rms(-0.5 * x.detach() / 4)
     q = _rms(first)
     update = head.theta * (q + x + x.detach()) / divisor
@@ -407,7 +401,6 @@ def test_fully_padded_expert_energy_skips_routing_without_losing_the_local_deriv
             if not torch.is_grad_enabled():
                 assert not empty.hidden.requires_grad
 
-            # One valid site must still reach the experts and produce their loss.
             partial = padding.clone()
             partial[0, 0] = False
             active = model(AttentionLayerState(x, key_padding_mask=partial))

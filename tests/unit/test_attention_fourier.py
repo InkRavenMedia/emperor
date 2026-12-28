@@ -56,7 +56,6 @@ def test_two_axis_dft_and_transpose_on_noncontiguous_masked_inputs(norm, batch_f
     actual = outputs if batch_first else outputs.transpose(0, 1)
     expected = reference(tokens, norm, padding)
     torch.testing.assert_close(actual, expected, rtol=2e-13, atol=2e-13)
-    # The real DFT is symmetric over both axes. Both masks also transpose to themselves.
     upstream = torch.arange(30, dtype=tokens.dtype).cos().view_as(tokens)
     gradient = torch.autograd.grad(actual, tokens, upstream)[0]
     torch.testing.assert_close(
@@ -97,7 +96,6 @@ def test_unbatched_fourier_mixer_preserves_dtype_device_and_gradients(dtype):
     inputs = (torch.arange(15).reshape(3, 5) / 5).to(dtype).requires_grad_()
     actual, _, _ = layer(inputs, inputs, inputs)
     assert actual.dtype == dtype and actual.device == inputs.device
-    # Keeping a view of the complex spectrum would retain twice the output storage.
     assert actual.untyped_storage().nbytes() == actual.numel() * actual.element_size()
     expected = reference(inputs, "backward", torch.zeros(3, dtype=torch.bool)).to(dtype)
     torch.testing.assert_close(
@@ -125,8 +123,6 @@ def test_reduced_precision_padding_does_not_copy_the_fft_work_buffer(dtype):
     padding = torch.tensor([[False, True, False], [True, True, True]])
     with PaddingTrace() as trace:
         actual = layer(tokens, tokens, tokens, k_padding_mask=padding)[0]
-    # Padding the promoted real component would allocate another full-size
-    # float32 buffer even though the FFT has finished.
     assert all(masked_dtype == dtype for masked_dtype in trace.masked_dtypes)
     assert actual.dtype == dtype and actual[0, 0, 0] == 70
     assert not actual[padding].any()

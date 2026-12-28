@@ -172,7 +172,7 @@ def test_observed_dropout_counts_only_eligible_probabilities_and_keeps_raw_zeros
     pair = torch.zeros(5, 5)
     pair[1, 0] = -torch.inf
     pair[1, 1] = -torch.inf
-    pair[3, 0] = 1_000  # Force zero softmax probabilities even on unmasked positions.
+    pair[3, 0] = 1_000
     layer.eval()
     before = layer(x, x, x, mask, pair)[1].detach()
     layer.train(training)
@@ -382,8 +382,6 @@ def test_rejection_before_global_capture_preserves_in_progress_forward():
             layer(nested, nested, nested)
 
     try:
-        # This global hook predates the monitor, so a failed nested invocation
-        # reaches its finalizer without getting a fresh capture.
         with register_module_forward_pre_hook(reject_nested):
             manager.attach(
                 "layer",
@@ -415,8 +413,6 @@ def test_three_shared_observers_keep_distinct_stage_subscriptions_and_cleanup():
     try:
         for name in ("first", "second", "third"):
             manager.attach(name, layer, lambda: True, record)
-        # The same projection, processor and three weight stages serve each
-        # observer. Linear attention has just the projection and processor.
         assert manager.subscription_count == 3 * 5
         manager.attach("linear", linear, lambda: True, record)
         assert manager.subscription_count == 3 * 5 + 2

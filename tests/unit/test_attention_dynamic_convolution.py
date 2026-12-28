@@ -177,8 +177,6 @@ def test_excluded_taps_take_no_mass_even_with_extreme_valid_logit():
         hidden.append(args[0])
 
     def save(tensor):
-        # A final mask can hide NaNs from an empty softmax row. Check the
-        # probabilities retained for backward, including the empty example.
         if tensor.is_floating_point() and tensor.shape in (
             (2, 1, 2, 3),
             (2, 1, 2, 1, 3),

@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class EvolvingGraphLayerState(LayerState):
-    """Optional graph inputs and final diagnostics, always in batch-first order."""
-
     key_padding_mask: Tensor | None = None
     attention_mask: Tensor | None = None
     initial_addresses: Tensor | None = None
@@ -48,8 +46,6 @@ class EvolvingGraphState(StandardRecurrentState):
 
 @dataclass(kw_only=True)
 class EvolvingGraphOutput(LayerState):
-    """A complete transition can feed either branch of the shared depth handoff."""
-
     addresses: Tensor
     edge_features: Tensor
     context: LayerState

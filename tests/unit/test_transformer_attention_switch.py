@@ -101,8 +101,6 @@ def test_transformer_decoder_cross_attention_consumes_rectangular_memory(family)
     config = _attention(family, length=5)
     if isinstance(config, attention.SelfAttentionConfig):
         config.num_key_value_heads = 1
-    # The residual carries target features around position-only cross reads and
-    # around a channel network whose hidden ReLU can be inactive for every row.
     template = decoder_config(cross_attention_config=config)
     layer = replace(template, residual_config=AdditiveResidualConfig()).build()
     assert type(layer.cross_attention_model) is config.registry_owner()

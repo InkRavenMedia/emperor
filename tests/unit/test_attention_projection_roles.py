@@ -262,7 +262,6 @@ def test_coupled_descendants_cannot_leak_across_masked_rows(role):
     with pytest.raises(ValueError, match=name):
         replace(cfg, causal_attention_mask_flag=True).build()
     assert torch.equal(before, torch.random.get_rng_state())
-    # Even without a mask coupling lets a different batch example change an output.
     with pytest.raises(ValueError, match=name):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
@@ -748,13 +747,11 @@ def test_projection_descendants_use_effective_output_overrides_before_rng(
         "dropout_probability",
         "layer_norm_position",
     ):
-        # A single final layer explicitly suppresses these postprocessing fields.
         before = deepcopy(child)
         layer = cfg.build()
         x = torch.randn(2, 5, 4)
         assert layer(x, x, x)[0].isfinite().all()
         assert child == before
-        # The same fields affect the hidden layer of a deeper stack.
         stack.num_layers = 2
     state = torch.random.get_rng_state()
     with pytest.raises((TypeError, ValueError), match=field + "|last layer bias"):
@@ -791,8 +788,6 @@ def test_shared_template_accepts_the_same_models_as_individual_roles(kind, strat
     assert set(first.parameters()).isdisjoint(second.parameters())
     data = torch.randn(2, 4, 4, requires_grad=True)
     mask = torch.tensor([[False, True, False, False], [False] * 4])
-    # Top-k routing may leave individual experts unused. Check every
-    # parameter of every active child, including the routers.
     active = set()
 
     def record(module, args, result):
@@ -1344,7 +1339,6 @@ def test_excluding_a_query_keeps_its_live_key_value_contribution(strategy):
         for param in module.projector.parameters():
             param.copy_(identity.repeat(1, param.size(1) // 4))
     x = identity[:3].clone().requires_grad_()
-    # Queries 0 and 2 can only read the token whose own query row is blank.
     pair = torch.tensor([[True, False, True], [True] * 3, [True, False, True]])
     result = module(x, x, x, attention_mask=pair)[0]
     torch.testing.assert_close(result[[0, 2]], x[[1, 1]], atol=0, rtol=0)
@@ -1386,7 +1380,6 @@ def test_projection_preflight_resolves_separate_stack_and_layer_widths(shared):
 def test_invisible_token_cannot_enter_either_projection_or_memory_summary(
     kind, autocast, extended
 ):
-    """Hiding a member blocks its chunk even with a permissive memory mask."""
     dtype = torch.float32 if autocast else torch.float16
     cfg = replace(
         plain_config(kind),
@@ -1404,7 +1397,6 @@ def test_invisible_token_cannot_enter_either_projection_or_memory_summary(
                     parameter.mul_(2)
             else:
                 parameter.zero_()
-    # The first memory chunk remains readable. Only the second is blocked.
     mask = torch.zeros(4, 6 if extended else 4, dtype=torch.bool)
     mask[-1] = True
     mask[:, 3] = True
@@ -1464,9 +1456,7 @@ def test_masked_memory_slot_is_excluded_before_its_sum_can_overflow(kind):
     out = module(x, x, x, attention_mask=mask)[0]
     gradients = torch.autograd.grad(out.float().sum(), (x, *module.parameters()))
     assert out.isfinite().all() and all(g.isfinite().all() for g in gradients)
-    assert gradients[0][
-        :, 2:
-    ].count_nonzero()  # The original keys and values remain visible.
+    assert gradients[0][:, 2:].count_nonzero()
 
 
 @pytest.mark.parametrize("outer_compression", [False, True])
@@ -1644,8 +1634,6 @@ def test_pair_visibility_does_not_change_input_projector_penalties(owner, role, 
     x = torch.randn(2, 5, 4, dtype=dtype, requires_grad=True)
     padding = None
     if owner is not SelfAttentionConfig:
-        # A compact selection must still keep K and V distinct if only
-        # one of them supplies the loss.
         padding = torch.tensor([[1, 0, 0, 0, 1], [0, 1, 0, 1, 0]], dtype=torch.bool)
     mask = torch.zeros(5, 5, dtype=torch.bool)
     if role in ("query", "score"):

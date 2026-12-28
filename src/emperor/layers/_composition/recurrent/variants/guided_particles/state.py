@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ParticlePopulation:
-    """The entire mutable trajectory is the answer, latent and normalized path mass."""
-
     answers: Tensor
     latents: Tensor
     log_weights: Tensor
@@ -28,8 +26,6 @@ class ParticlePopulation:
 
 @dataclass(frozen=True)
 class ParticleDecision:
-    """Posterior before selection, with parent indices in the current example."""
-
     weights: Tensor
     relative_ess: Tensor
     resampled: Tensor
@@ -40,8 +36,6 @@ class ParticleDecision:
 
 @dataclass(kw_only=True)
 class GuidedParticlesLayerState(LayerState):
-    """Optional final search evidence. No particle state is reused across calls."""
-
     key_padding_mask: Tensor | None = None
     population: ParticlePopulation | None = None
     decision: ParticleDecision | None = None

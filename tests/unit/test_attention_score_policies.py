@@ -38,7 +38,6 @@ def test_window_counts_each_visible_key_once_and_masks_before_normalization(
         .double()
     )
     with torch.no_grad():
-        # Force uniform content scores. Finite bias still affects the probability.
         for parameter in layer.projector.qkv_model.parameters():
             parameter.zero_()
     tokens = torch.randn(2, 7, 4, dtype=torch.double)
@@ -307,7 +306,6 @@ def test_composed_finite_additive_bias_overflow_fails_preflight_before_projectio
         layer.validate_attention_masks(x, x, padding, pair)
     with pytest.raises(ValueError, match=reason):
         layer(x, x, x, k_padding_mask=padding, attention_mask=pair)
-    # Large finite biases in different positions do not overflow.
     padding[1, -1] = 0
     padding[1, -2] = bias
     out = layer(x, x, x, k_padding_mask=padding, attention_mask=pair)[0]
@@ -315,11 +313,9 @@ def test_composed_finite_additive_bias_overflow_fails_preflight_before_projectio
 
 
 def test_bias_overflow_checks_distinguish_samples_and_broadcast_shared_masks():
-    # A synthetic slot makes the one real key's bias observable.
     layer = configured(num_heads=1, zero_attention_flag=True).build()
     tokens = torch.randn(2, 1, 4)
     limit = torch.finfo(tokens.dtype).max
-    # Each example independently receives a single extreme additive bias.
     padding = torch.tensor([[limit], [0.0]])
     pair = torch.tensor([[[0.0]], [[limit]]])
     for edges in (pair, pair[:1]):
@@ -561,7 +557,7 @@ def test_globally_excluded_pair_columns_are_not_read_as_live_sources(family, per
     if per_head:
         mask = mask.repeat(4, 1, 1)
         mask[2:, :, 3] = True
-        mask[3, 0, 3] = False  # This token remains live for one query in one head.
+        mask[3, 0, 3] = False
     reference = layer(q, source, source, attention_mask=mask)[0]
     source[:, 1] = torch.tensor([torch.nan, torch.inf, -torch.inf, 0])
     source.requires_grad_()
@@ -669,7 +665,6 @@ def test_padded_static_heads_and_dynamic_complement_do_not_read_excluded_values(
 def test_rectangular_and_singleton_probabilities_normalize_only_over_keys(
     alpha, source_length
 ):
-    """Distinguish query rows, keys and flattened heads, including empty support."""
     layer = (
         configured(
             normalizer=attention.AttentionNormalizerOptions.ENTMAX, entmax_alpha=alpha
@@ -734,11 +729,9 @@ def test_normalization_key_scans_and_device_follow_the_requested_algorithm(
         .to(dtype=dtype)
     )
     tokens = torch.randn(2, 5, 4, dtype=dtype)
-    # Runtime allocations must follow existing tensors even if the default changes.
     with torch.device("meta"), ScanTrace() as trace:
         output, probabilities, _ = layer(tokens, tokens, tokens)
     if iterations:
-        # Bisection also evaluates the probabilities at the final threshold.
         assert trace.scans == [torch.ops.aten.log1p.default] * (iterations + 1)
     else:
         assert trace.scans == [torch.ops.aten.sort.default]
@@ -751,7 +744,6 @@ def test_sparsemax_roundoff_cannot_give_excluded_ties_a_full_derivative(top, tai
     layer = configured(
         normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
     ).build()
-    # These float32 tails round below the exact threshold -1/top.
     boundary = torch.tensor(-1 / top)
     assert boundary.item() <= -1 / top
     logits = torch.cat((torch.zeros(top), boundary.expand(tail))).requires_grad_()
@@ -801,8 +793,6 @@ def test_sparsemax_detects_one_ulp_across_the_support_boundary(top, tail, dtype,
     layer = configured(
         normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
     ).build()
-    # With top equal maxima, -1/top is the exact boundary. The near-tie
-    # probability above it is the excess divided among all active entries.
     boundary = torch.tensor(-1 / top, dtype=dtype)
     near = boundary
     if side:
@@ -840,8 +830,6 @@ def test_shifted_sparsemax_preserves_active_bias_and_its_gradient(dtype, top, of
     with torch.no_grad():
         for parameter in model.projector.qkv_model.parameters():
             parameter.zero_()
-    # Subtracting the row maximum in this dtype can round the last
-    # difference to exactly -1/top, even though its probability is positive.
     threshold = torch.tensor(offset, dtype=dtype)
     active = torch.nextafter(threshold, threshold.new_tensor(torch.inf))
     logits = [offset + 1 / top] * top + [active.item()]
@@ -867,7 +855,6 @@ def test_sparsemax_keeps_the_small_residual_after_subtracting_one_third(dtype):
     tail = top.new_tensor(float(cutoff))
     if Fraction(tail.item()) <= cutoff:
         tail = torch.nextafter(tail, top)
-    # The exact gap at the rounded one-third is itself about eps squared.
     logits = torch.cat((top.expand(3), tail.expand(11))).requires_grad_()
     weights = layer.processor._compute_normalized_attention_weights(logits[None])[0]
     expected = float((Fraction(tail.item()) - cutoff) * 3 / 14)
@@ -883,7 +870,6 @@ def test_sparsemax_uses_strict_support_for_unequal_scores_and_tied_tails(dtype):
     layer = configured(
         normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
     ).build()
-    # The leading scores sum to 3.5. Subtracting 0.625 from each gives unit mass.
     logits = torch.tensor(
         [1.125, 0.875, 0.75, 0.75] + [0.625] * 11 + [-torch.inf],
         dtype=dtype,
@@ -900,8 +886,6 @@ def test_sparsemax_resolves_tiny_positive_margins_independently_per_query(dtype)
     layer = configured(
         normalizer=attention.AttentionNormalizerOptions.SPARSEMAX
     ).build()
-    # Three equal maxima put the first cutoff at -5/4 - 1/3. In the last
-    # query the first two scores sum to one, so its initial cutoff is zero.
     cutoff = Fraction(-5, 4) - Fraction(1, 3)
     near = torch.tensor(float(cutoff), dtype=dtype)
     if Fraction(near.item()) <= cutoff:
@@ -956,7 +940,6 @@ def test_sparsemax_keeps_the_derivative_above_a_rounded_reciprocal(dtype, count)
         near = torch.nextafter(near, top)
     logits = torch.cat((top.expand(count), near.expand(9))).requires_grad_()
     weights = layer.processor._compute_normalized_attention_weights(logits[None])[0]
-    # The gap is tiny but the derivative of the positive tail is nearly one.
     expected = float((Fraction(near.item()) - cutoff) * count / (count + 9))
     torch.testing.assert_close(
         weights[count:], near.new_full((9,), expected), atol=0, rtol=2e-6
@@ -980,7 +963,6 @@ def test_entmax_distinguishes_exact_cutoff_from_adjacent_scores(
     layer = configured(
         normalizer=attention.AttentionNormalizerOptions.ENTMAX, entmax_alpha=alpha
     ).build()
-    # At the cutoff, the leading probabilities alone have mass one.
     assert leading * (-(alpha - 1) * cutoff) ** (1 / (alpha - 1)) == 1
     tied = torch.tensor(cutoff, dtype=torch.float32)
     nearby = torch.nextafter(tied, tied.new_tensor([-torch.inf, cutoff, torch.inf]))
@@ -1002,8 +984,6 @@ def test_sparsemax_distinguishes_small_scores_that_tie_after_max_shift(
         .build()
         .processor
     )
-    # The dyadic series including the repeated last term sums to one.
-    # Adding five terms moves the threshold between consecutive powers.
     x = torch.tensor(
         [2.0**-i for i in range(1, depth + 1)]
         + [2.0**-depth]
@@ -1033,8 +1013,6 @@ def test_sparse_support_preserves_one_missing_bit_of_unit_mass(dtype, bits, poli
         normalizer=attention.AttentionNormalizerOptions[policy],
         entmax_alpha=2.0 if policy == "ENTMAX" else None,
     ).build()
-    # The exact sum is one minus 2**(-2*bits). Each of the four positions
-    # gains one quarter of that missing mass in the simplex projection.
     unit = 2.0 ** (-bits)
     x = torch.tensor(
         [[1 - 2 * unit, unit, unit - unit * unit, 0]],

@@ -39,8 +39,6 @@ class AttentionSourceMemoryConfig(ConfigBase):
         if isinstance(
             grouping, (AttentionGroupingConfig, MeanStdGroupingConfig)
         ) and isinstance(grouping.model_config, LinearLayerConfig):
-            # A learned grouper passes LayerState. Lift a bare tensor
-            # projection into a layer with no postprocessing.
             grouping = replace(
                 grouping,
                 model_config=LayerConfig(

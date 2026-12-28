@@ -1,5 +1,3 @@
-"""Continuous causal feedback, immutable prompt positions and final answer pass."""
-
 from dataclasses import dataclass, replace
 
 import pytest
@@ -161,7 +159,6 @@ def test_borrowed_embedding_uses_each_valid_length_and_normalizes_feedback_once(
     with model.step.bind_embedding(embed, normalize):
         result = model(AppendOnlyThoughtLayerState(x, key_padding_mask=padding))
     assert set(model.state_dict()) == saved
-    # Row ends have lengths two and one. Earlier embeddings remain fixed.
     assert [ids[0][1] for ids in positions] == [2, 3, 4, 5]
     assert [ids[1][1] for ids in positions] == [1, 2, 3, 4]
     assert len(normalized) == 2
@@ -252,7 +249,6 @@ def test_custom_prefix_processor_sees_only_private_masks_and_no_caller_context()
 
 def _explicit_mask_decoder():
     block = decoder_config(dim=8, max_bytes=8).decoder_config.decoder_stack_config
-    # Neither mask can be supplied implicitly by this processor.
     attention = block.layer_config.layer_model_config.self_attention_config
     attention.causal_attention_mask_flag = False
     return replace(block, num_layers=2)

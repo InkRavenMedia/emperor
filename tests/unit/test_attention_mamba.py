@@ -22,7 +22,6 @@ def test_unit_selective_scan_uses_delta_injection_and_returns_both_caches():
         target_dtype=torch.float64,
         projection_model_config=LinearLayerConfig(bias_flag=True),
     ).build()
-    # Make u=SiLU(1), then B=1/u, C=1, D=0, A=-1, delta=1.
     inverse_silu_one = 1 + math.exp(-1)
     with torch.no_grad():
         layer.input_model.weight_params.fill_(1)
@@ -272,7 +271,6 @@ def test_prefill_and_step_keep_gradients_across_public_calls(chunks, mode):
     _compare_with_gradients(
         layer, inputs, (torch.cat(outputs, dim=1), *state), (full, *last)
     )
-    # A cached stream must not change the default empty-state path.
     empty = layer.forward_chunk(x, k_padding_mask=padding)[0]
     torch.testing.assert_close(
         layer(x, x, x, k_padding_mask=padding), (empty, None, None), atol=0, rtol=0
@@ -633,11 +631,9 @@ def test_half_precision_saturated_rate_and_skip_have_float_intermediates():
     x = torch.zeros(1, 3, 1, dtype=torch.float16)
     initial = (torch.zeros(1, 1, 2), torch.ones(1, 1, 1))
     out, final, _ = layer.forward_chunk(x, state=initial)
-    # No injection or readout. The skip term and gate are both SiLU(1).
     torch.testing.assert_close(
         out, torch.full_like(x, (1 + math.exp(-1)) ** -2), rtol=0, atol=0
     )
-    # A tiny positive step keeps the saturated transition observable.
     rate = torch.finfo(torch.float32).max / math.e
     retained = math.exp(-3 * rate * math.log1p(math.exp(-87)))
     torch.testing.assert_close(
@@ -663,7 +659,6 @@ def test_new_and_reset_streams_start_with_zero_float_caches(reset_existing):
         assert not history.any()
 
     def save(tensor):
-        # State [batch, hidden, state] and drive/readout [batch, tile, state].
         if tensor.shape in ((2, 7, 4), (2, 5, 4)):
             saved.append(tensor.detach())
         return tensor.detach()
@@ -791,7 +786,6 @@ def test_router_losses_accumulate_once_and_skip_padded_rows():
     leaf = expert.stack_config.layer_config.layer_model_config
     leaf.weighted_parameters_flag = True
     leaf.sampler_config.switch_loss_weight = 0.2
-    # Rank 5 -> H=5 -> E=5 can reuse a template, never its parameters.
     layer = _config(
         hidden_dim=5, time_rank=5, step_model_config=expert, output_model_config=expert
     ).build()
@@ -822,8 +816,6 @@ def test_router_losses_accumulate_once_and_skip_padded_rows():
         atol=0,
         rtol=0,
     )
-    # Routing statistics may change with the rest of the batch. Earlier reads
-    # cannot depend on the batch's later rows or the other stream.
     changed = masked.clone()
     changed[0, 7:] -= 13
     changed[1] += 5
@@ -876,7 +868,6 @@ def test_first_reset_discards_both_caches_before_arithmetic(
     assert all(t.isfinite().all() for t in (out, *final))
     torch.testing.assert_close(prior, original, rtol=0, atol=0, equal_nan=True)
 
-    # The other stream still uses its own history before its independent reset.
     clean = tuple(torch.stack((torch.zeros_like(t[0]), t[1])) for t in prior)
     expected = _reference(layer, x, clean, padding, resets)
     torch.testing.assert_close((out, *final), expected, atol=1e-12, rtol=1e-12)

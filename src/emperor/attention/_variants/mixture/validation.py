@@ -399,8 +399,6 @@ class SparseTopKAttentionValidator(MixtureOfAttentionHeadsValidator):
         if mask is None:
             return
         excluded = mask if mask.dtype == torch.bool else mask.isneginf()
-        # Masked token edges can leave bias or zero slots visible.
-        # An inherited self mask also leaves the cross source intact.
         restricted = excluded.any()
         if not other_sources:
             restricted = restricted & ~excluded.all()

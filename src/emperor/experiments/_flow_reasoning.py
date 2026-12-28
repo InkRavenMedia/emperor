@@ -1,5 +1,3 @@
-"""Supervised Fixed-Point Forcing kept separate from categorical flow inference."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -14,8 +12,6 @@ if TYPE_CHECKING:
 
 
 class FlowReasoningObjective:
-    """One supervised evaluation at the canonical interpolant with a detached carry."""
-
     VALIDATOR = FlowReasoningObjectiveValidator
 
     @classmethod
@@ -29,7 +25,6 @@ class FlowReasoningObjective:
         start_time: float | None = None,
         rollout_steps: int = 1,
     ) -> Tensor:
-        """Return mean cross-entropy over free targets. The ID −100 excludes a site."""
         import torch
         from torch.nn.functional import cross_entropy, one_hot
 
@@ -65,8 +60,6 @@ class FlowReasoningObjective:
                     carry = cls._rollout(
                         model, initial, clean, time, start_time, rollout_steps
                     )
-            # A rollout supplies only the belief. Rebuild the supervised field from
-            # the original noise and clean answer and use a fresh residual history.
             supervised = replace(
                 initial,
                 solution_field=torch.lerp(noise, clean, time),

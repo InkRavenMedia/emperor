@@ -1,5 +1,3 @@
-"""CTM reference trajectories, private GLUs, statistics, and action causality."""
-
 from dataclasses import replace
 from math import log, sqrt
 
@@ -76,7 +74,6 @@ def test_per_neuron_rolling_traces_and_old_action_new_answer():
     current = model.step.initialize_recurrent_state(LayerState(x))
     output = model.step(current, tracks_gradients=True)
     probability = torch.tensor(10.0 / sqrt(2), dtype=torch.double).sigmoid()
-    # Action is old neuron 1 squared, projected onto coordinate zero.
     torch.testing.assert_close(output.action_stats.numerator, x.new_tensor([[9.0]]))
     torch.testing.assert_close(
         model.block_model.calls[0].hidden, x.new_tensor([[probability, 3.0]])
@@ -86,7 +83,6 @@ def test_per_neuron_rolling_traces_and_old_action_new_answer():
     )
     activation = 4 + 2 * probability
     torch.testing.assert_close(output.activation, x.new_tensor([[activation, -2.5]]))
-    # The answer includes the initial seed plus the newly evaluated private models.
     expected = (0.5 * 4 + activation.square()) / sqrt(1.5)
     torch.testing.assert_close(output.hidden, x.new_tensor([[expected, 0.0]]))
     follow = model.step(output, tracks_gradients=True)
@@ -100,7 +96,6 @@ def test_direct_discounted_product_sums_and_derivatives():
     action = model.step.action
     with torch.no_grad():
         action.decay.fill_(log(2.0))
-    # First-last uses (0,0), (0,1), (1,1) in this width-two case.
     inputs = torch.tensor(
         [[1.0, 2.0], [3.0, 1.0], [2.0, -1.0]], dtype=torch.double, requires_grad=True
     )

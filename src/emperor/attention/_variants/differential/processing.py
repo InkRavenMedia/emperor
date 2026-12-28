@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
 
 class DifferentialAttentionProcessor(ProcessorBase):
-    """Subtract the two reads before head normalization, as in Differential Transformer §2.1."""
-
     def __init__(
         self,
         cfg: "DifferentialAttentionConfig",
@@ -26,12 +24,10 @@ class DifferentialAttentionProcessor(ProcessorBase):
         super().__init__(cfg, projector, reshaper)
         depth = cfg.layer_index if cfg.layer_index is not None else 0
         self.lambda_init = 0.8 - 0.6 * math.exp(-0.3 * depth)
-        # One vector pair per stream, shared across every head in this layer.
         stream_width = self.qk_head_dim // 2
         self.lambda_query = nn.Parameter(torch.empty(2, stream_width).normal_(std=0.1))
         self.lambda_key = nn.Parameter(torch.empty(2, stream_width).normal_(std=0.1))
         epsilon = cfg.rms_epsilon if cfg.rms_epsilon is not None else 1e-5
-        # Apply the learned scale after normalizing in accumulation precision.
         self.head_norm = nn.RMSNorm(
             self.v_head_dim, eps=epsilon, elementwise_affine=False
         )
@@ -52,8 +48,6 @@ class DifferentialAttentionProcessor(ProcessorBase):
     def __compute_signed_read(
         self, inputs: "MultiHeadAttentionInputs", dtype: torch.dtype
     ) -> Tensor:
-        # Treat batch * heads as independent heads of one SDPA batch. The merged
-        # [target, source] or [batch * heads, target, source] mask broadcasts directly.
         query_first, query_second = inputs.query.to(dtype).unsqueeze(0).chunk(2, dim=-1)
         key_first, key_second = inputs.key.to(dtype).unsqueeze(0).chunk(2, dim=-1)
         values = inputs.value.to(dtype).unsqueeze(0)
@@ -66,8 +60,6 @@ class DifferentialAttentionProcessor(ProcessorBase):
 
     def __coefficient(self, dtype: torch.dtype) -> Tensor:
         products = (self.lambda_query.to(dtype) * self.lambda_key.to(dtype)).sum(dim=-1)
-        # Leave headroom for squaring the read in RMSNorm. Shift both extremes by
-        # the same amount to preserve their order and relative exponential weights.
         limit = math.log(torch.finfo(dtype).max) / 4
         bounded = torch.minimum(products, products - products.amax() + limit)
         positive, negative = bounded.exp().unbind()

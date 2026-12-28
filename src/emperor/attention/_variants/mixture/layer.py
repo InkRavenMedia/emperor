@@ -52,7 +52,6 @@ class SparseTopKAttention(MixtureAttention):
 class SoftMixtureAttention(MixtureAttention):
     cfg: SoftMixtureAttentionConfig
     VALIDATOR = SoftMixtureAttentionValidator
-    # Existing slot decompression returns the active autocast dtype.
     RESTORE_QUERY_DTYPE = False
 
     def _build_attention_components(self) -> None:

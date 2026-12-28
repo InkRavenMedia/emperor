@@ -20,8 +20,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, eq=False)
 class SelectiveScan:
-    """Mamba-1 diagonal recurrence with recomputation inside bounded blocks."""
-
     signal: Tensor
     steps: Tensor
     transition: Tensor
@@ -59,7 +57,6 @@ class SelectiveScan:
                 None if reset is None else reset[:, block],
             )
             if recompute and inputs[0].size(1) > 1:
-                # The pure scan block contains no RNG, child calls or mutable cache updates.
                 outputs, state = checkpoint_ops.checkpoint(
                     self._block,
                     *inputs,
@@ -88,16 +85,13 @@ class SelectiveScan:
         writes = (steps * signal).unsqueeze(-1) * drive.unsqueeze(-2)
         history = cls._prefix(retention, writes, state)
         reads = (history * readout.unsqueeze(-2)).sum(-1)
-        # A view of the last row would retain the entire tile for the next chunk.
         return reads, history[:, -1].clone()
 
     @classmethod
     def _prefix(cls, retention: Tensor, writes: Tensor, initial: Tensor) -> Tensor:
-        """Compose adjacent affine updates, then recover the intervening states."""
         length = retention.size(1)
         if length == 1:
             return retention * initial.unsqueeze(1) + writes
-        # (a1, b1) after (a0, b0) is (a1*a0, a1*b0+b1).
         second = retention[:, 1::2]
         paired = cls._prefix(
             second * retention[:, 0:-1:2],

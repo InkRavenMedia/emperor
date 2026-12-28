@@ -12,8 +12,6 @@ from emperor.attention._variants.differential.validation import (
 
 
 class DifferentialAttention(MultiHeadAttentionAbstract):
-    """Two masked query/key streams per head sharing one value projection."""
-
     cfg: DifferentialAttentionConfig
     VALIDATOR = DifferentialAttentionValidator
 

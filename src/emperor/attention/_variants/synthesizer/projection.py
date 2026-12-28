@@ -45,8 +45,6 @@ class SynthesizerReshaper(AttentionReshaper):
     def reshape_qkv_for_attention(
         self, attention_inputs: "MultiHeadAttentionInputs"
     ) -> "MultiHeadAttentionInputs":
-        # Only V is consumed as projected heads. Preserve the full query width
-        # for the score model and expose source length on the key's second axis.
         batch = attention_inputs.value.size(1)
         values = self._split_heads(
             attention_inputs.value, batch * self.num_heads, self.v_head_dim

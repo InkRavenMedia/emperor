@@ -44,7 +44,6 @@ def test_zero_gate_weights_and_unit_bias_preserve_the_first_half():
 
 
 def _explicit_gate(layer, values, padding, causal):
-    # Independent reference, direct token sums and population variance.
     pre = values @ layer.input_model.weight_params + layer.input_model.bias_params
     activation = pre * 0.5 * (1.0 + torch.erf(pre / 2.0**0.5))
     content, gate = activation[..., :5], activation[..., 5:]
@@ -370,7 +369,6 @@ def test_half_precision_accepts_representable_gate_limits_and_single_channel(eps
 def test_half_precision_gate_normalization_respects_custom_epsilon():
     layer = config(target_dtype=torch.float16, norm_epsilon=0.25).build()
     gate = torch.tensor([[0.5, 0.75, 1, 1.25, 1.5]], dtype=torch.float16)
-    # Mean 1 and population variance 1/8.
     expected = ((gate.float() - 1) / sqrt(0.125 + 0.25)).half()
     torch.testing.assert_close(layer.gate_norm(gate), expected)
 

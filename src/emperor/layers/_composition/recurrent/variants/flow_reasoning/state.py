@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class FlowReasoningLayerState(LayerState):
-    """Problem features and optional public evidence for an aligned categorical answer."""
-
     initial_noise: Tensor | None = None
     known_ids: Tensor | None = None
     known_mask: Tensor | None = None
@@ -32,8 +30,6 @@ class FlowReasoningLayerState(LayerState):
 
 @dataclass(frozen=True, kw_only=True)
 class FlowReasoningState(StandardRecurrentState):
-    """One branch's aligned answer, with padding and clues excluded from transport."""
-
     solution_field: Tensor
     solution_probabilities: Tensor
     batch_axis: int

@@ -10,8 +10,6 @@ if TYPE_CHECKING:
 
 
 class FavorFeatureMap(Module):
-    """Positive Gaussian orthogonal features shared by every query and key."""
-
     projection_matrix: Tensor
     generator_state: Tensor
     redraw_count: Tensor
@@ -32,7 +30,6 @@ class FavorFeatureMap(Module):
         )
 
     def __draw(self, generator: torch.Generator) -> Tensor:
-        # A thin QR avoids a square matrix when there are fewer features than channels.
         width, count = self.head_dim, self.feature_count
         blocks = (count + width - 1) // width
         normals = torch.randn(
@@ -52,8 +49,6 @@ class FavorFeatureMap(Module):
 
     @staticmethod
     def orthogonal_rows(normals: Tensor) -> Tensor:
-        # Correct the arbitrary column signs of thin Q. A zero diagonal of
-        # R still needs a unit sign to retain the corresponding direction.
         packed, reflectors = torch.geqrf(normals)
         directions = torch.orgqr(packed, reflectors)
         diagonal = packed.diagonal(dim1=-2, dim2=-1)
@@ -61,8 +56,6 @@ class FavorFeatureMap(Module):
         return directions.transpose(-2, -1) * signs.unsqueeze(-1)
 
     def redraw(self) -> None:
-        # Replace the buffers so a pending backward still sees the previous sample.
-        # Redraw during evaluation must also produce a usable training tensor.
         with torch.inference_mode(False):
             generator = torch.Generator(device="cpu").set_state(
                 self.generator_state.cpu()
@@ -72,8 +65,6 @@ class FavorFeatureMap(Module):
             self.redraw_count = self.redraw_count + 1
 
     def forward(self, features: Tensor) -> Tensor:
-        # Bound only per-coordinate extremes. A shared key maximum could leak
-        # information across padded or future positions through either epsilon.
         double = features.dtype == torch.float64
         limit = 1e150 if double else 1e15
         scaled = (features * self.input_scale).clamp(-limit, limit)

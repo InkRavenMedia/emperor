@@ -1,5 +1,3 @@
-"""CLI templates must survive projection sizing in a translation package."""
-
 import pytest
 import torch
 

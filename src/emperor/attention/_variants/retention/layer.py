@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 
 class Retention(RecurrentMixer):
-    """Fixed-decay retention. A step advances only on a valid token."""
-
     VALIDATOR = RetentionValidator
     DEFAULT_CHUNK_SIZE = 32
     log_decays: Tensor

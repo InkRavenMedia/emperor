@@ -609,8 +609,6 @@ def test_soft_mixer_binds_expert_and_slot_generator_before_allocating(inner):
         generator.layer_config = _parametric_memory_child(4, 4)
         reason = "LinearLayer"
     else:
-        # The expert only sees square weights. Its scorer reuses the leaf
-        # on a 4→6 projection to three experts with two slots each.
         expert.expert_model_config.num_layers = 1
         expert.expert_model_config.hidden_dim = 4
         expert.num_experts = 3

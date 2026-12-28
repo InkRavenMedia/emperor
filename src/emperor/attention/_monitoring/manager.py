@@ -153,9 +153,6 @@ class AttentionDiagnosticsTrackerManager:
                 scope.end_forward, always_call=True
             )
             attachment.callback(after.remove)
-            # A local pre-hook can reject a nested call before any other local
-            # hook runs. Share one public pre-hook across all monitored layers
-            # so every local finalizer has its own gate even on rejection.
             if not self._scopes:
                 before = register_module_forward_pre_hook(self.__begin_forward)
                 attachment.callback(before.remove)

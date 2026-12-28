@@ -329,7 +329,6 @@ def test_shifted_causal_self_attention_fails_before_reading_future_values(mode):
     )
     with pytest.raises(ValueError, match="query_offset"):
         model(x, x.clone(), x)
-    # Distinct query and source timelines still support offset rows.
     output, weights, _ = model(x[:, 1:], x, x)
     assert output.shape == (2, 3, 4)
     assert (

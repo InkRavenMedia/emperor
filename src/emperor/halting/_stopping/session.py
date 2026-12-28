@@ -12,8 +12,6 @@ from .reference import ReferenceRun
 
 
 class TaskReadout(TaskReadoutContext):
-    """Expose the shared readout scope through the original stopping API."""
-
     _OPERATION = "Prediction stopping"
 
 

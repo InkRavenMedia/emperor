@@ -1,5 +1,3 @@
-"""Public task-specific reasoning paths with their actual prediction heads."""
-
 from copy import deepcopy
 
 import pytest

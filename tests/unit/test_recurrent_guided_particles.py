@@ -1,5 +1,3 @@
-"""The complete two-state particle path, hard ancestry and terminal control."""
-
 import math
 from copy import deepcopy
 from dataclasses import replace
@@ -70,8 +68,6 @@ def _fixed_noise(monkeypatch, draws):
 def test_systematic_resampling_copies_both_states_and_refreshes_children(monkeypatch):
     model = _identity()
     q = math.log(3)
-    # Each particle draws latent noise then answer noise. At the second site
-    # both candidates have the same logit, despite different latent values.
     pending = _fixed_noise(
         monkeypatch,
         [
@@ -164,7 +160,6 @@ def test_terminal_winner_is_selected_before_a_possible_tie(monkeypatch):
 
 @pytest.mark.parametrize("tracked_rounds", [1, 2])
 def test_one_particle_zero_noise_matches_trm_with_two_latent_revisions(tracked_rounds):
-    # TRM counts individual latent and answer calls, search counts complete rounds.
     model = _identity(
         particle_count=1,
         noise_scale=0.0,

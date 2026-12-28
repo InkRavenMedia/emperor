@@ -84,7 +84,6 @@ def test_half_precision_head_scale_is_applied_before_rounding_the_two_stream_rea
     with torch.no_grad():
         layer.processor.lambda_query.zero_()
         layer.processor.head_scale.copy_(values[0])
-    # One source gives both streams mass one and a coefficient of 0.2.
     actual = layer(values, values, values)[0]
     read = values.float() * 0.8
     normalized = read / (read.square().mean() + 1e-5).sqrt()
@@ -161,7 +160,6 @@ def _affine(inputs, child):
 
 
 def _explicit_signed_oracle(layer, q, k, v, pair, padding):
-    """Enumerate eligible source positions. Compute a signed matrix before multiplying V."""
     project = layer.projector
     process = layer.processor
     initial = 0.8 - 0.6 * exp(-0.3 * 3)

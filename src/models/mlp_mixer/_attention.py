@@ -72,8 +72,6 @@ class TokenMixerOptions:
             and family is not MixerAttentionConfig
         ):
             raise ValueError("Per-token source memory requires MixerAttentionConfig.")
-        # Each projected role rebinds the existing token stack to its feature
-        # widths. The original positional mixer keeps the token-axis width.
         projected = SelfAttentionConfig(
             batch_size=batch_size,
             num_heads=1 if heads is None else heads,

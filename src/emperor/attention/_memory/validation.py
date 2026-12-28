@@ -119,14 +119,10 @@ class AttentionSourceMemoryValidator(ProjectionTemplateValidator):
             inputs, outputs = 2 * width, width
         else:
             return
-        # The grouping interface returns only the summary, whereas the
-        # subsequent memory generator propagates its own auxiliary loss.
         scorer = grouping.model_config
         for visit in ConfigurationVisit.walk(
             scorer, "source_memory_config.grouping_config.model_config"
         ):
-            # Halting and parametric sampling both return loss tensors at
-            # zero penalty. Grouping requires a state whose loss is absent.
             if isinstance(visit.config, (HaltingConfig, SamplerConfig)):
                 raise ValueError(
                     f"{visit.path} cannot carry an auxiliary loss in a grouping model."

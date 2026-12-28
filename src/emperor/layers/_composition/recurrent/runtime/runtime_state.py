@@ -152,7 +152,6 @@ class RecurrentRuntimeStateGuard:
     @classmethod
     @contextmanager
     def repeatable_map(cls, module: nn.Module) -> Generator[None, None, None]:
-        # The enclosing handoff restores the snapshot on any violation.
         before = _RecurrentRuntimeStateSnapshot.capture(module)
         yield
         cls.VALIDATOR.validate_repeatable_map(before.unchanged())

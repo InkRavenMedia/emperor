@@ -15,13 +15,6 @@ if TYPE_CHECKING:
 
 
 class HyenaMixer(LearnedTokenMixer):
-    """Causal short filtering followed by order minus one gated long convolutions.
-
-    The implicit filter is independent of the token values and padding. Its
-    auxiliary loss covers all T physical lags once per call, even for an empty
-    support. The token projections account only for unmasked token rows.
-    """
-
     VALIDATOR = HyenaMixerValidator
     filter_model: nn.Module
     decay_rates: Tensor
@@ -53,7 +46,6 @@ class HyenaMixer(LearnedTokenMixer):
         left = self.short_filter.kernel_size[0] - 1
         short = self.short_filter(F.pad(inputs, (left, 0)))
         if excluded is not None:
-            # Remove the short convolution's bias and context at padding slots.
             short = short.masked_fill(excluded[:, None], 0)
         kernels = self.__lag_kernels(tokens.size(1), state)
         mixed = HyenaRecurrence.apply(short, kernels, self.diagonal)
@@ -61,7 +53,6 @@ class HyenaMixer(LearnedTokenMixer):
         return output, state.auxiliary_loss
 
     def __lag_kernels(self, length: int, state: "AttentionProjectionState") -> Tensor:
-        # Lags depend on configured capacity so a shorter call keeps the same prefix.
         dtype = (
             torch.float64 if self.frequency.dtype == torch.float64 else torch.float32
         )
@@ -71,7 +62,6 @@ class HyenaMixer(LearnedTokenMixer):
         coordinates = torch.stack((position, phase.cos(), phase.sin()), dim=-1)
         hidden = self.lag_embedding(coordinates.to(self.frequency.dtype))
         features = (hidden * self.frequency).sin()
-        # Lag rows are independent of batch size and the per-sample token mask.
         filter_state = self._projection_state(None)
         raw = self._project(features, self.filter_model, filter_state)
         state.add_loss(filter_state.auxiliary_loss)

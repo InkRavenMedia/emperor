@@ -81,7 +81,6 @@ def test_half_read_gate_rounds_only_after_scaling_the_normalized_read():
     layer = precision_layer(attention.GatedDeltaNetConfig, "native", 0.25)
     x = torch.zeros(1, 1, 2, dtype=torch.float16)
     prior = torch.diag(torch.tensor([1.0, 2.0])).reshape(1, 1, 2, 2)
-    # Zero keys preserve the decayed state. Unit queries read its column sums.
     output, final, _ = layer.forward_chunk(x, state=prior)
     torch.testing.assert_close(final, prior * 0.5)
     read = torch.tensor([0.5, 1.0]) / 2**0.5
@@ -102,7 +101,6 @@ def _householder_history(layer, tokens, prior, padding, resets):
         state = state.masked_fill(resets[:, pos, None, None, None], 0)
         direction = key[:, :, pos, :, None]
         strength = beta[:, :, pos, None, None]
-        # Generalized Householder transition, equation 10 in transposed orientation.
         transition = identity - strength * (direction @ direction.mT)
         retained = alpha[:, :, pos, None, None] * (transition @ state)
         written = strength * direction * value[:, :, pos, None, :]
@@ -232,8 +230,6 @@ def test_half_near_zero_and_unit_keys_under_exact_query_cancellation(mode, compo
     assert x.grad.isfinite().all() and all(
         p.grad.isfinite().all() for p in layer.parameters()
     )
-    # q and k are orthogonal. Their dot product vanishes, but the
-    # directional derivative in the (1,1) direction remains nonzero.
     divisor = max(2**-5, component * 2**0.5)
     keys = torch.tensor([component, -component]) / divisor
     expected = 0.5 * keys.view(1, 1, 2, 1).expand_as(final)
@@ -280,7 +276,6 @@ def test_large_finite_key_rescaling_preserves_state_and_gradients(width, heads, 
         (x, prior, *reference.parameters()),
         tuple(d.double() for d in directions),
     )
-    # Scale invariance gives the inverse scale for dL/dW_key.
     for tensor, actual, target in zip(
         (x, prior, *layer.parameters()), actual_vjp, reference_vjp, strict=True
     ):

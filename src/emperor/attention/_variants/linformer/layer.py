@@ -8,8 +8,6 @@ from emperor.attention._variants.linformer.validation import LinformerValidator
 
 
 class LinformerAttention(MultiHeadAttentionAbstract):
-    """Project token features first, then compress the sanitized source rows."""
-
     cfg: LinformerAttentionConfig
     VALIDATOR = LinformerValidator
 

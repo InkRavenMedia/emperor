@@ -98,7 +98,6 @@ def _fill_template(
     family: type[Variant],
     options: AttentionPathOptions,
 ) -> Variant:
-    # Parent dimensions and the causal contract cannot be changed by a template.
     template = options.variant_config
     explicit = (
         {}
@@ -162,7 +161,6 @@ def _validate_projection_controls(
     default: MultiHeadAttentionConfig,
     selected: Variant,
 ) -> None:
-    """An enabled stack controller needs at least one consumer of the package stack."""
     stack = default.projection_model_config
     if stack is None:
         return
@@ -196,8 +194,6 @@ def _validate_projection_controls(
 
 
 def _select(default: Variant, options: AttentionPathOptions, *, cross: bool) -> Variant:
-    # Expert presets already choose a mixture class before this adapter.
-    # A legacy selection alone keeps the original build and validation order.
     legacy_choice = options.attention_option is None or (
         isinstance(default, (SparseTopKAttentionConfig, SoftMixtureAttentionConfig))
         and options.attention_option is type(default)
@@ -258,7 +254,6 @@ def select_attention(
     default: AttentionVariants.SelfProcessing,
     options: AttentionPathOptions,
 ) -> AttentionVariants.SelfProcessing:
-    """Keep the original builder's defaults for unchanged package configurations."""
     return cast(
         AttentionVariants.SelfProcessing, _select(default, options, cross=False)
     )

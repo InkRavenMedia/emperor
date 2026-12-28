@@ -290,8 +290,6 @@ class TestAttentionOperationMutationContracts(unittest.TestCase):
             [[True, False, True, False, True], [False, True, True, True, False]]
         )
         output, _, _ = layer(query, source, source, padding)
-        # A zero query makes the distribution uniform over each sample's
-        # visible values. Every query in the sample reads the same average.
         means = torch.stack((source[0, [1, 3]].mean(0), source[1, [0, 4]].mean(0)))
         expected = means[:, None, :].expand(-1, 3, -1)
         torch.testing.assert_close(output, expected)

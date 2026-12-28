@@ -14,8 +14,6 @@ from emperor.layers._state import LayerState
 
 @dataclass(kw_only=True)
 class LatentProgramLayerState(LayerState):
-    """One or more held-out query inputs per task and a separate support set."""
-
     support_inputs: Tensor
     support_outputs: Tensor
     support_mask: Tensor | None = None
@@ -33,14 +31,11 @@ class LatentProgramLayerState(LayerState):
 
 @dataclass(frozen=True)
 class SupportPairs:
-    """Only valid demonstrations, with the corresponding task row for each pair."""
-
     tasks: Tensor
     inputs: Tensor
     outputs: Tensor
 
     def ordinary(self) -> Self:
-        # A local derivative cannot save inference tensors for backward.
         return replace(
             self,
             tasks=self.tasks.clone() if self.tasks.is_inference() else self.tasks,

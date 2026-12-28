@@ -1,5 +1,3 @@
-"""Recurrent memory scans with distinguishable read, content and write slots."""
-
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
@@ -177,7 +175,6 @@ def test_pointwise_adapter_uses_masked_prefix_means_in_a_decoder_context():
     _set_affine_parameters(model.block_model, torch.ones(1, 1), None)
     x = _sequence(2, 3, 7).requires_grad_()
     output = model(TransformerDecoderLayerState(x)).hidden
-    # First write = 5/4. The next valid content 7 sees only 5/4 and itself.
     torch.testing.assert_close(output, _sequence(3, 14 / 3, 7 + (7 + 5 / 4) / 2))
     last = torch.autograd.grad(output[0, -1], x)[0]
     torch.testing.assert_close(last, _sequence(1 / 8, 1 / 8, 1.5))

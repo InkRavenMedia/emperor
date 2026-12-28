@@ -15,8 +15,6 @@ _ReadoutModules = tuple[nn.Module | None, ...]
 
 
 class TaskReadoutContext:
-    """Bind the caller's prediction head while nested layers evaluate task outputs."""
-
     VALIDATOR = TaskReadoutContextValidator
     _OPERATION = "Task prediction"
 
@@ -36,12 +34,6 @@ class TaskReadoutContext:
         *,
         modules: _ReadoutModules = (),
     ) -> Generator[None, None, None]:
-        """Expose a head accepting hidden features and optional input padding.
-
-        The separate mask selects valid spatial outputs. A module passed as
-        the head participates in conditional execution checks automatically.
-        For a bound method or closure, list its modules explicitly.
-        """
         if isinstance(readout, nn.Module):
             modules = (readout, *modules)
         token = cls._current.set((readout, modules))
@@ -61,7 +53,6 @@ class TaskReadoutContext:
 
     @classmethod
     def bound_modules(cls) -> tuple[nn.Module, ...]:
-        """Return the external modules which participate in the current readout."""
         binding = cls._current.get()
         if binding is None:
             return ()
@@ -75,8 +66,6 @@ class TaskReadoutContext:
         readout, modules = binding
         if not modules:
             return
-        # A participant may request this same head during its own conditional
-        # validation. Keep the callable visible without revisiting its modules.
         token = cls._current.set((readout, ()))
         try:
             DistributedForward.check_conditional(

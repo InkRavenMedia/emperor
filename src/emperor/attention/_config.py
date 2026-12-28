@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 
 class ProjectionTemplates:
-    """Map each active role to its own model template or the shared default."""
-
     def projection_shapes(self) -> dict[str, tuple[int, int]]:
         raise NotImplementedError
 
@@ -126,7 +124,6 @@ class MultiHeadAttentionConfig(ConfigBase, ProjectionTemplates):
     )
 
     def projection_shapes(self) -> dict[str, tuple[int, int]]:
-        """Active learned roles and their parent-owned (input, output) widths."""
         width = cast(int, self.embedding_dim)
         query = self.query_key_projection_dim or width
         value = self.value_projection_dim or width
@@ -195,7 +192,6 @@ class SelfAttentionConfig(MultiHeadAttentionConfig):
     )
 
     def projection_widths(self) -> tuple[int, int, int]:
-        """Physical widths of the three projections, including compact source heads."""
         heads = self.num_heads or 1
         groups = self.num_key_value_heads or heads
         query = self.query_key_projection_dim or self.embedding_dim or 0
@@ -407,8 +403,6 @@ class SynthesizerAttentionConfig(MultiHeadAttentionConfig):
         active = {"value": shapes["value"], "output": shapes["output"]}
         if self.mode is SynthesizerModeOptions.QUERY_CONDITIONED:
             active["query"] = shapes["query"]
-            # Grouping discovers projection roles on unbound templates. Leave
-            # the score width unresolved until the parent supplies both sizes.
             active["score"] = (
                 shapes["query"][1],
                 (self.num_heads or 0) * (self.source_sequence_length or 0),
@@ -767,8 +761,6 @@ class HyenaMixerConfig(LearnedTokenMixerConfig):
 
 
 class AttentionVariants:
-    """Concrete config types by role. Each config retains its own lazy owner."""
-
     _Projected = (
         SelfAttentionConfig
         | SparseTopKAttentionConfig

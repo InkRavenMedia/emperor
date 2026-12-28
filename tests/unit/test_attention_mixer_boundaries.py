@@ -299,7 +299,6 @@ def test_mlp_mixer_uses_the_nested_template_and_explicit_layout_overrides():
     assert template.sequence_length == 3 and template.batch_first_flag is True
     assert model.processor.mixing_model.input_dim == 5
 
-    # This layout allows a batch larger than the token capacity.
     x = torch.randn(4, 6, 4)
     assert model(x, x, x)[0].shape == x.shape
     too_long = x.transpose(0, 1)
@@ -450,7 +449,6 @@ def test_mlp_mixer_preflight_binds_the_memory_extended_width_before_allocation()
         grouping_config=MeanGroupingConfig(chunk_size=2)
     )
     extended = replace(cfg, source_memory_config=memory)
-    # Two memory slots change the first layer from 3 -> 3 to 5 -> 3.
     before = torch.random.get_rng_state()
     with pytest.raises(
         ValueError, match="share_generator_flag.*input_dim=5, output_dim=3"
@@ -480,8 +478,6 @@ def test_mlp_mixer_memory_averages_only_visible_tokens_and_skips_empty_chunks(
         ),
     )
     model = cfg.build().double()
-    # Seven token slots and four memory slots. A nonzero generator bias
-    # distinguishes an empty chunk from a chunk whose average is zero.
     weights = torch.arange(121, dtype=torch.double).reshape(11, 11) / 19
     _set_linear_parameters(model, weights, torch.zeros(11, dtype=torch.double))
     with torch.no_grad():

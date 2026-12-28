@@ -164,8 +164,6 @@ class Mask:
                 or self.cfg.zero_attention_flag
                 or mask.is_meta
             ):
-                # A row constant is irrelevant to normalized scores, but adding it
-                # first can erase their differences even without dtype overflow.
                 peak = mask.detach().amax(dim=-1, keepdim=True)
                 uniform = (
                     peak.isfinite()
@@ -231,8 +229,6 @@ class Mask:
 
 
 class KeyPaddingMask(Mask):
-    """Padding-only paths implement causality in their scan, never with a pair matrix."""
-
     def prepare_attention_masks(
         self, attention_inputs: MultiHeadAttentionInputs
     ) -> MultiHeadAttentionInputs:

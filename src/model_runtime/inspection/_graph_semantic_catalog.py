@@ -628,12 +628,76 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             fallback_description="Filters neighboring tokens or image patches separately for each channel.",
         ),
         _semantic_type_policy(
+            "emperor.attention._variants.differential.layer.DifferentialAttention",
+            fallback_description="Two masked query/key streams per head sharing one value projection.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.differential.processing.DifferentialAttentionProcessor",
+            fallback_description="Subtract the two reads before head normalization, as in Differential Transformer §2.1.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.dynamic_convolution.layer.DynamicConvolution",
+            fallback_description="Predict per-token temporal taps shared within each channel group.",
+        ),
+        _semantic_type_policy(
             "emperor.attention._variants.fourier.layer.FourierMixer",
             fallback_description="Mixes tokens and features using the real part of a two-dimensional Fourier transform.",
         ),
         _semantic_type_policy(
+            "emperor.attention._variants.gated_delta.layer.GatedDeltaNet",
+            fallback_description="Decay, write a fraction of the prediction error, then read the updated memory.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.gmlp.layer.GMLPMixer",
+            fallback_description="Multiply tokenwise content by a spatial gate shared across channels.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.gmlp.layer.GateLayerNorm",
+            fallback_description="Keep the saved inverse deviation representable after a module cast.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.hyena.layer.HyenaMixer",
+            fallback_description="Causal short filtering followed by order minus one gated long convolutions.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.linear_attention.feature_map.EluFeatureMap",
+            fallback_description="ELU(x) + 1, evaluating the negative branch without cancellation.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.linear_attention.layer.LinearAttention",
+            fallback_description="Positive-feature attention with invocation-local key/value summaries.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.linformer.layer.LinformerAttention",
+            fallback_description="Project token features first, then compress the sanitized source rows.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.mamba.convolution.CausalConvolution",
+            fallback_description="Past-only depthwise taps and a history of the last K-1 valid inputs.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.mamba.layer.MambaMixer",
+            fallback_description="Mamba-1 selective state-space token mixing with caller-owned caches.",
+        ),
+        _semantic_type_policy(
             "emperor.attention._variants.mixer.layer.MixerAttention",
             fallback_description="Apply one shared configured model across every token-axis vector.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.performer.feature_map.FavorFeatureMap",
+            fallback_description="Positive Gaussian orthogonal features shared by every query and key.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.performer.layer.PerformerAttention",
+            fallback_description="FAVOR+ attention with a persistent, explicitly refreshed random feature map.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.retention.layer.Retention",
+            fallback_description="Fixed-decay retention. A step advances only on a valid token.",
+        ),
+        _semantic_type_policy(
+            "emperor.attention._variants.synthesizer.layer.SynthesizerAttention",
+            fallback_description="Attention scores from fixed positions or a query network, without learned keys.",
         ),
         _semantic_type_policy(
             "emperor.attention._config.MixtureAttentionConfig",
@@ -692,6 +756,42 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
         _semantic_type_policy(
             "emperor.layers._composition.recurrent.config.RecurrentCompressionConfig",
             fallback_description="Compress recurrent transition inputs and recover their original positions.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.runtime.projection.RecurrentProjection",
+            fallback_description="Applies the same feature projection at each reasoning step.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.denoised_blocks.codec.ThoughtBlockCodec",
+            fallback_description="Encodes features into latent blocks and decodes them back into features.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.evolving_graph.referral.EdgeAddresses",
+            fallback_description="Assigns each outgoing edge a distribution over valid target nodes.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.evolving_graph.referral.EdgeAugmentedAttention",
+            fallback_description="Combines node similarity and edge probabilities to weight incoming messages.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.evolving_graph.referral.EdgeReferral",
+            fallback_description="Updates an edge by following connections through an intermediate node.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.fixed_point.solver.DampedFixedPointSolver",
+            fallback_description="Adjusts the update size and checks convergence separately for each example.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.guided_particles.search.ParticleSearch",
+            fallback_description="Updates particle weights and resamples candidates when the weights become concentrated.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.synchrony.neurons.PairAccumulator",
+            fallback_description="Tracks how pairs of neurons activate together over time.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.synchrony.neurons.PrivateNeuronModels",
+            fallback_description="Updates each neuron from its own recent history.",
         ),
         _semantic_type_policy(
             "emperor.layers._pipeline.delegates.normalization_variants.DynamicErf",

@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 
 class ProjectionMask:
-    """Per-call hard exclusions on sequence-major rows, before and after projection."""
-
     def __init__(
         self,
         inputs: MultiHeadAttentionInputs,
@@ -31,8 +29,6 @@ class ProjectionMask:
             self.query_padding = inputs.query_padding_mask.T
         self.narrow = narrow
         self.statistic_roles = statistic_roles
-        # A chunk is blocked whenever any valid member is hidden. Only
-        # synthetic bias and zero slots can keep a fully hidden row live.
         self.hidden, empty = self.__visibility(
             inputs.query,
             inputs.attention_mask,
@@ -40,12 +36,9 @@ class ProjectionMask:
             extra_slots,
         )
         self.inactive = self.query_padding
-        # For shared rows with padding alone, an empty source already
-        # implies that every query in that example is padded.
         padding_only = shared_queries and inputs.attention_mask is None
         if empty is not None and not padding_only:
             self.inactive = empty if self.inactive is None else self.inactive | empty
-        # Static context may have a different length to the placeholders.
         self.dynamic_hidden = (
             None
             if inputs.static_key is not None and inputs.static_value is not None
@@ -67,7 +60,6 @@ class ProjectionMask:
             if padded is None or extra_slots:
                 return padded, None
             return padded, padded.all(dim=0).expand(length, batch)
-        # A row or column stays live if any head or expert can use it.
         scores = pair.detach().reshape(-1, length, pair.size(-1))
         if padded is not None and not extra_slots:
             if scores.size(0) > 1:
@@ -90,17 +82,12 @@ class ProjectionMask:
         return mask.view(*mask.shape, *([1] * (tensor.ndim - 2)))
 
     def __clean_query(self, query: Tensor, inactive: Tensor | None) -> Tensor:
-        # Keep a finite query when its own K/V column is excluded. Its dot
-        # products with other keys and their derivatives can still be live.
         discard = None
         if inactive is not None:
             discard = self.__expand(inactive, query)
             if not self.narrow:
-                # Preserve legacy full-precision padded reads on ordinary inputs.
                 limit = (torch.finfo(query.dtype).max / query.size(-1)) ** 0.5
                 discard = discard & ~(query.abs() <= limit)
-        # A controller can keep a finite row for its statistics, even if it
-        # has no score edges. Non-finite features on that row are still hidden.
         hidden = self.aliased
         if self.inactive is not None and inactive is not self.inactive:
             hidden = self.inactive if hidden is None else hidden | self.inactive
@@ -129,8 +116,6 @@ class ProjectionMask:
     ) -> Tensor:
         mask = hidden.unsqueeze(-1)
         if keep_active and hidden is not self.source_padding:
-            # Pair masks govern edges. A finite, unpadded source can still
-            # contribute its own routing loss or balancing statistics.
             mask = mask & ~tensor.isfinite()
             if self.source_padding is not None:
                 mask = mask | self.source_padding.unsqueeze(-1)
@@ -141,8 +126,6 @@ class ProjectionMask:
     ) -> MultiHeadAttentionInputs:
         inputs = self.__clean_static(inputs)
         roles = self.statistic_roles
-        # The sampler or a child controller may still need the query row
-        # even when every outgoing score edge is excluded.
         inactive = (
             self.inactive
             if roles.isdisjoint(("query", "qkv", "score"))
@@ -150,8 +133,6 @@ class ProjectionMask:
         )
         hidden = self.dynamic_hidden
         if query_supplies_source and inactive is not None and inactive is not hidden:
-            # Fused QKV and expert routing need this row for any live K/V.
-            # Keep the shared padding mask intact for the row-only fast path.
             inactive = None if hidden is None else inactive & hidden
         query = self.__clean_query(inputs.query, inactive)
         key, value = inputs.key, inputs.value
@@ -169,7 +150,6 @@ class ProjectionMask:
     def after(
         self, projections: MultiHeadAttentionInputs, *, token_queries: bool
     ) -> MultiHeadAttentionInputs:
-        # Clear bias and unsafe projected values as well as the raw inputs.
         query, key, value = projections.query, projections.key, projections.value
         if token_queries:
             inactive = (

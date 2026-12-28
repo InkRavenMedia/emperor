@@ -384,8 +384,6 @@ class MultiHeadAttentionValidator(
 
 
 class SummaryAttentionValidator(MultiHeadAttentionValidator):
-    """Restrictions shared by projected methods reading a compact source summary."""
-
     SUPPORTS_SLOT_DROPOUT = False
 
     @classmethod

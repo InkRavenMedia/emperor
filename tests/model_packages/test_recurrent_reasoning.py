@@ -1,5 +1,3 @@
-"""Public selection and stack substitution for latent reasoning variants."""
-
 from copy import deepcopy
 
 import pytest
@@ -361,7 +359,6 @@ def test_halt_and_smooth_controls_are_limited_to_complete_answer_events(name):
         "TinyRecursiveModelRecurrentConfig",
     }
     if name.startswith("transformer/"):
-        # Translation already limits all sites to options with full answers.
         assert choices <= early | standard
         return
     for key in fields:

@@ -140,8 +140,6 @@ def test_grouping_cannot_drop_a_zero_weight_controller_loss():
         embedding_dim=1,
         grouping_config=AttentionGroupingConfig(chunk_size=2, model_config=scorer),
     )
-    # Even a zero-weight controller produces a loss tensor. A grouping
-    # model has only a summary output and would fail at its first call.
     before = torch.random.get_rng_state()
     with pytest.raises(
         ValueError,
@@ -261,8 +259,6 @@ def test_memory_generator_passes_layer_state_at_the_generator_boundary(stacked):
         grouping_config=SumGroupingConfig(chunk_size=2),
         model_config=generator,
     )
-    # A plain Layer passes a tensor to its model. Another Layer or LayerStack
-    # needs the state supplied by the generator itself.
     wrapped = replace(template.layer_config, layer_model_config=generator)
     before = torch.random.get_rng_state()
     with pytest.raises((TypeError, ValueError), match="layer_model_config"):
@@ -464,7 +460,6 @@ def test_memory_repeats_heads_for_each_expert_in_sample_order(expert_mask):
     )
     masks = GroupedMemoryMask(config, num_heads=2)
     source = torch.ones(1, 2, 4)
-    # Singleton sequences distinguish the query axis from the branch axis.
     by_head = torch.tensor([0.0, -torch.inf, 2.0, 3.0]).reshape(4, 1, 1)
     by_expert = torch.arange(8.0).reshape(8, 1, 1)
     tokens, memory = (
@@ -513,7 +508,6 @@ def test_memory_validity_and_chunk_indices_follow_the_input_device():
     class CheckIndices(TorchDispatchMode):
         def __torch_dispatch__(self, func, types, args=(), kwargs=None):
             if func is torch.ops.aten.index_select.default:
-                # CPU tensors indexed by meta indices can return uninitialized data.
                 assert args[2].device == args[0].device
             return func(*args, **(kwargs or {}))
 
@@ -535,7 +529,6 @@ def test_memory_validity_and_chunk_indices_follow_the_input_device():
 
 
 def test_memory_checks_conditional_generator_even_when_all_rows_are_skipped():
-    """A single local rank is sufficient to activate distributed row checks."""
     from datetime import timedelta
 
     from torch import distributed

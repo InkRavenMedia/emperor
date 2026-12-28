@@ -75,8 +75,6 @@ def _surroundings(model, kind):
 
 
 def _match_surroundings(original, candidate, family):
-    # Different projector sizes advance the RNG differently before later
-    # blocks initialize. Match the rest of the model by name, including buffers.
     original_state = _surroundings(original, A.SelfAttentionConfig)
     switched_state = _surroundings(candidate, family)
     assert original_state and original_state.keys() == switched_state.keys()

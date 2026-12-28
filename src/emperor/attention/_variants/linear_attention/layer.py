@@ -14,8 +14,6 @@ from emperor.attention._variants.linear_attention.validation import (
 
 
 class LinearAttention(MultiHeadAttentionAbstract):
-    """Positive-feature attention with invocation-local key/value summaries."""
-
     cfg: LinearAttentionConfig
     VALIDATOR = LinearAttentionValidator
     PROCESSOR: ClassVar[type[LinearAttentionProcessor]] = LinearAttentionProcessor

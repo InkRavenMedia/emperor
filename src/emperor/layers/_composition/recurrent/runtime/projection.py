@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class RecurrentProjection(Module):
-    """An independently bound pointwise role, shared across all reasoning steps."""
-
     VALIDATOR = RecurrentProjectionValidator
 
     def __init__(

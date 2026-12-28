@@ -230,8 +230,6 @@ def test_half_precision_shared_prefix_gradients_match_with_all_valid_mask():
     with torch.no_grad():
         layer.convolution.weight.fill_(1)
     values = torch.ones(5, 3, dtype=torch.float16, requires_grad=True)
-    # A half-ULP contribution tests whether both paths share a half-precision
-    # prefix before broadcasting its gradient across three valid patches.
     upstream = values.new_tensor([1, 2**-11])[:, None].expand(2, 3)
     mask = torch.zeros(5, dtype=torch.bool)
     unmasked = layer(values, values, values)[0][:2]
@@ -350,7 +348,6 @@ def test_short_physical_lengths_are_checked_before_convolution(options, reason):
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
 def test_pooling_precision_and_all_valid_padding_agree(dtype):
-    # A naive half-precision sum of the six patches would overflow.
     layer = depthwise_config(
         special_tokens=1,
         special_token_pool_flag=True,
