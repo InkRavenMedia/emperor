@@ -398,7 +398,10 @@ class Compression(Module, ABC):
             for compressor in self.__conditional_modules(block, owner)
             if isinstance(compressor, Compression)
         ]
-        if all(c.METHOD_CONFIG is None and c.decoder is None for c in compressors):
+        if all(
+            compressor.METHOD_CONFIG is None and compressor.decoder is None
+            for compressor in compressors
+        ):
             # Native SoftSlot historically committed a distinct batch step for
             # each sorted valid length. Preserve that order for legacy stacks.
             yield self._batches_by_count(counts, device, ordered=False), nullcontext
