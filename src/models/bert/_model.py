@@ -1,7 +1,15 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import replace
-from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    Generic,
+    Protocol,
+    TypeVar,
+    runtime_checkable,
+)
 
 import torch
 import torch.nn as nn
@@ -9,6 +17,7 @@ from torch import Tensor
 
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.embedding.contextual import ByteContextualEmbeddingConfig
+from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
 from emperor.experiments.bert_pretraining import BertPretrainingExperiment
 from emperor.layers import (
     ActivationOptions,
@@ -22,9 +31,16 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.neuron import NeuronClusterConfig
+from emperor.supervision import (
+    SupervisionConfig,
+    SupervisionPlan,
+    SupervisionSite,
+)
 from emperor.transformer import TransformerEncoderLayerState
 from models import _sequence_expansion
+from models._supervision import EncoderSupervisionConfig
 from models._transformer_stack import encoder_output_position
+from models.bert._supervision import BertEncoderView, BertTokenTargets
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -43,6 +59,7 @@ class _EmbeddingSettings(Protocol):
     normalization: Final[NormalizationOptions]
     dropout_probability: Final[float]
     contextual_embedding_config: Final[ByteContextualEmbeddingConfig | None]
+    hierarchical_embedding_config: Final[HierarchicalByteEmbeddingConfig | None]
 
 
 class _MlmHeadSettings(Protocol):
@@ -341,6 +358,67 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
         pooled_output = self.pooler_activation(self.pooler(sequence_output[:, 0]))
         return self.nsp_head(pooled_output)
 
+    def _init_supervision(
+        self, settings: dict[SupervisionSite, tuple[SupervisionConfig, ...]] | None
+    ) -> None:
+        if settings is None:
+            return
+        assert self.cfg.hidden_dim is not None
+        self.supervision = SupervisionPlan.for_model(
+            BertEncoderView(self), hidden_dim=self.cfg.hidden_dim, settings=settings
+        )
+
+    def _supervised_outputs(
+        self,
+        input_ids: Tensor,
+        labels: Tensor,
+        attention_mask: Tensor,
+        token_type_ids: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        assert self.supervision is not None
+        datamodule = getattr(self._trainer, "datamodule", None)
+        special = getattr(datamodule, "special_token_ids", None)
+        targets = BertTokenTargets(
+            input_ids,
+            labels,
+            attention_mask,
+            ignore_index=self.mlm_loss_fn.ignore_index,
+            special_ids=special.values()
+            if special is not None
+            else BertTokenTargets.SPECIAL_IDS,
+        )
+        guided = self.supervision(
+            BertEncoderView(self),
+            input_ids,
+            targets.clean,
+            batch=targets.batch,
+            encoder_kwargs={
+                "attention_mask": attention_mask,
+                "token_type_ids": token_type_ids,
+            },
+        )
+        encoded: LayerState = guided.output
+        mlm = self._build_mlm_logits(encoded.hidden)
+        nsp = self._build_nsp_logits(encoded.hidden)
+        errors = targets.errors(mlm) if self.supervision.needs_errors else None
+        auxiliary = LayerState.sum_losses(encoded.loss, guided.loss(errors=errors))
+        return mlm, nsp, auxiliary if auxiliary is not None else mlm.new_zeros(())
+
+    def configure_optimizers(self):
+        optimizer = super().configure_optimizers()
+        if self.supervision is not None and self.supervision.decays:
+            optimizer.register_step_post_hook(self.__update_teacher)
+        return optimizer
+
+    def __update_teacher(
+        self,
+        optimizer: torch.optim.Optimizer,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> None:
+        if self.training and self.supervision is not None:
+            self.supervision.update_teacher(BertEncoderView(self))
+
 
 class BertModel(BertBackbone[_Experiment, _Boundary]):
     def __init__(
@@ -368,6 +446,7 @@ class BertModel(BertBackbone[_Experiment, _Boundary]):
         )
         self.boundary_config = boundary_config
         self._validate_pretraining_dimensions()
+        supervision = EncoderSupervisionConfig.for_encoder(config)
         self.token_embedding = self._build_token_embedding()
         self.token_type_embedding = self._build_token_type_embedding()
         self.positional_embedding = self._build_positional_embedding()
@@ -384,6 +463,7 @@ class BertModel(BertBackbone[_Experiment, _Boundary]):
         self.pooler = self._build_pooler()
         self.pooler_activation = self._build_pooler_activation()
         self.nsp_head = self._build_nsp_head()
+        self._init_supervision(supervision)
 
     def forward(
         self,
@@ -398,6 +478,12 @@ class BertModel(BertBackbone[_Experiment, _Boundary]):
             token_type_ids,
             token_type_vocab_size=self.token_type_embedding.num_embeddings,
         )
+        if self.supervision is not None:
+            labels = self._training_labels(input_ids)
+            if labels is not None:
+                return self._supervised_outputs(
+                    input_ids, labels, attention_mask, token_type_ids
+                )
         hidden, embedding_loss = self.__build_input_embeddings(
             input_ids, token_type_ids, attention_mask
         )

@@ -110,7 +110,7 @@ def declare_sequence_options(
         options = TranslationVariantOptions
     declare_variant_options(namespace, options)
     declare_compression_options(namespace)
-    if namespace["__name__"].startswith("models.vit."):
+    if namespace["__name__"].startswith(("models.vit.", "models.bert.")):
         from models._supervision import declare_supervision_options
 
         declare_supervision_options(namespace)

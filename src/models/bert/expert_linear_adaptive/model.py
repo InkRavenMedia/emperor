@@ -11,6 +11,7 @@ from emperor.layers import (
     LayerState,
 )
 from models import _sequence_expansion
+from models._supervision import EncoderSupervisionConfig
 from models.bert.expert_linear_adaptive._boundary_config_factory import (
     BertBoundaryConfig,
 )
@@ -53,6 +54,7 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         )
         self.boundary_config: BertBoundaryConfig = boundary_config
         self._validate_pretraining_dimensions()
+        supervision = EncoderSupervisionConfig.for_encoder(config)
         decoder_config = experiment_config.masked_word_decoder_config
         if decoder_config is None:
             self.token_embedding = self._build_token_embedding()
@@ -99,6 +101,7 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         self.pooler = self._build_pooler()
         self.pooler_activation = self._build_pooler_activation()
         self.nsp_head = self._build_nsp_head()
+        self._init_supervision(supervision)
 
     def forward(
         self,
@@ -122,6 +125,12 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
             token_type_ids,
             token_type_vocab_size=self.token_type_embedding.num_embeddings,
         )
+        if self.supervision is not None:
+            labels = self._training_labels(input_ids)
+            if labels is not None:
+                return self._supervised_outputs(
+                    input_ids, labels, attention_mask, token_type_ids
+                )
         hidden, embedding_loss = self.__build_input_embeddings(
             input_ids, token_type_ids, attention_mask
         )
