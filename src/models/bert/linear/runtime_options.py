@@ -28,6 +28,7 @@ from emperor.memory import (
 from models import _attention_options, _attention_settings, _sequence_expansion
 from models._recurrent_compression import SequenceResidualOptions
 from models._stack_options import resolve_controller_options
+from models._supervision import SupervisionRuntime
 from models.bert.linear._residual import ResidualStackOptions
 from models.bert.linear._residual import inherit_if_unset as inherit_if_unset
 
@@ -314,7 +315,7 @@ class VitOutputOptions:
 
 
 @dataclass(frozen=True)
-class RuntimeOptions(SequenceResidualOptions):
+class RuntimeOptions(SequenceResidualOptions, SupervisionRuntime):
     batch_size: int
     learning_rate: float
     input_dim: int

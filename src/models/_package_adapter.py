@@ -136,9 +136,14 @@ class ModelPackageAdapter:
             config = replace(
                 config, experiment_config=replace(experiment, decoder_config=decoder)
             )
-        return (
-            config if options is None else self.cluster_configuration(config, options)
-        )
+        if options is not None:
+            config = self.cluster_configuration(config, options)
+        # A BERT cluster wraps the resolved encoder here, after the preset builder.
+        if hasattr(config.experiment_config, "supervision"):
+            from models._supervision import EncoderSupervisionConfig
+
+            EncoderSupervisionConfig.for_encoder(config)
+        return config
 
     def cluster_configuration(
         self, config: ModelConfig, options: ClusterOptions

@@ -1,5 +1,6 @@
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Protocol, cast
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 import torch
 import torch.nn as nn
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
     from emperor.embedding.contextual import ByteContextualEmbeddingConfig
     from emperor.embedding.hierarchical import HierarchicalByteEmbeddingConfig
+    from emperor.supervision import SupervisionPlan
 
     class _TextEmbeddingOptions(Protocol):
         hierarchical_embedding_config: HierarchicalByteEmbeddingConfig | None
@@ -43,6 +45,9 @@ if TYPE_CHECKING:
 
 class BertPretrainingExperiment(ClusterExperiment):
     VALIDATOR = BertPretrainingExperimentValidator
+    __training_targets: ClassVar[ContextVar[tuple[object, Tensor, Tensor] | None]] = (
+        ContextVar("bert_training_targets", default=None)
+    )
 
     def __init__(self, cfg: "ModelConfig"):
         super().__init__(cfg)
@@ -54,6 +59,7 @@ class BertPretrainingExperiment(ClusterExperiment):
         self.nsp_loss_fn = nn.CrossEntropyLoss()
         self.metrics = BertPretrainingMetricsLogger()
         self._auxiliary_loss = AuxiliaryLoss("BERT-pretraining")
+        self.supervision: SupervisionPlan | None = None
 
     def _build_token_embedding(self) -> nn.Module:
         embedding_config = self.__resolve_text_embedding_config()
@@ -145,12 +151,12 @@ class BertPretrainingExperiment(ClusterExperiment):
         return step_output.total_loss
 
     def validation_step(self, batch: BertPretrainingBatch, batch_idx: int) -> Tensor:
-        step_output = self._model_step_outputs(batch)
+        step_output = self._model_step_outputs(batch, supervise=False)
         self.metrics.log_validation_step(self.log_dict, step_output)
         return step_output.total_loss
 
     def test_step(self, batch: BertPretrainingBatch, batch_idx: int) -> Tensor:
-        step_output = self._model_step_outputs(batch)
+        step_output = self._model_step_outputs(batch, supervise=False)
         self.metrics.log_test_step(self.log_dict, step_output)
         return step_output.total_loss
 
@@ -160,6 +166,8 @@ class BertPretrainingExperiment(ClusterExperiment):
     def _model_step_outputs(
         self,
         batch: BertPretrainingBatch,
+        *,
+        supervise: bool = True,
     ) -> BertPretrainingStepOutput:
         self.VALIDATOR.validate_batch_length(len(batch))
         (
@@ -178,16 +186,27 @@ class BertPretrainingExperiment(ClusterExperiment):
         token_type_ids = token_type_ids.to(self.device)
         next_sentence_labels = next_sentence_labels.to(self.device)
 
-        mlm_logits, nsp_logits, auxiliary_loss, resolved_auxiliary_loss = (
-            self._resolve_model_output(
-                self.forward_for_input_tokens(
-                    input_ids,
-                    attention_mask=attention_mask,
-                    token_type_ids=token_type_ids,
-                ),
-                mlm_labels,
-                next_sentence_labels,
+        # A plain forward has no targets. Bind labels only to this model's
+        # matching training call, without adding them to the inference API.
+        binding = None
+        if (
+            self.supervision is not None
+            and supervise
+            and self.training
+            and torch.is_grad_enabled()
+        ):
+            binding = self.__training_targets.set((self, input_ids, mlm_labels))
+        try:
+            output = self.forward_for_input_tokens(
+                input_ids,
+                attention_mask=attention_mask,
+                token_type_ids=token_type_ids,
             )
+        finally:
+            if binding is not None:
+                self.__training_targets.reset(binding)
+        mlm_logits, nsp_logits, auxiliary_loss, resolved_auxiliary_loss = (
+            self._resolve_model_output(output, mlm_labels, next_sentence_labels)
         )
         masked_count = mlm_labels.ne(self.mlm_loss_fn.ignore_index).sum()
         mlm_loss = self.mlm_loss_fn(
@@ -208,6 +227,12 @@ class BertPretrainingExperiment(ClusterExperiment):
             next_sentence_labels=next_sentence_labels,
             auxiliary_loss=auxiliary_loss,
         )
+
+    def _training_labels(self, input_ids: Tensor) -> Tensor | None:
+        targets = self.__training_targets.get()
+        if targets is None or targets[0] is not self or targets[1] is not input_ids:
+            return None
+        return targets[2]
 
     def forward_for_input_tokens(
         self, input_ids: Tensor, attention_mask: Tensor, token_type_ids: Tensor

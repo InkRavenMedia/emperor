@@ -9,11 +9,17 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.neuron import NeuronClusterConfig
+from models._supervision import EncoderSupervisionConfig
 from models.bert.expert_linear._boundary_config_factory import BertBoundaryConfig
 
 
 @dataclass
 class ExperimentConfig(ConfigBase):
+    supervision: EncoderSupervisionConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": "Training-only supervision by encoder site."},
+    )
     encoder_layer_norm_position: LayerNormPositionOptions | None = field(
         default=None, kw_only=True
     )
