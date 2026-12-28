@@ -7,11 +7,16 @@ from unittest.mock import patch
 import pytest
 
 from emperor.attention import (
+    AttentionScoreOptions,
     DifferentialAttentionConfig,
     IndependentAttentionConfig,
+    LinformerAttentionConfig,
+    PerformerAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
+    SynthesizerAttentionConfig,
+    SynthesizerModeOptions,
 )
 from emperor.augmentations.adaptive_parameters import (
     AdaptiveLinearLayerConfig,
@@ -84,6 +89,26 @@ def test_inspection_rejects_projection_depth_before_resolving_layer_templates():
         )
 
 
+def test_inspection_bounds_performer_features_before_allocating_projection():
+    package = model_package("vit/linear")
+    assert package is not None
+    reader = build_attention_config(
+        config_class=PerformerAttentionConfig, embedding_dim=32
+    )
+    reader.feature_count = 2**31
+    config = CompressionConfig(
+        option=CompressionOptions.LATENT_RESAMPLER,
+        max_slots=3,
+        method_config=LatentResamplerConfig(attention_config=reader),
+    )
+    with pytest.raises(InspectionError, match="feature_count"):
+        preflight_inspection_configuration(
+            package,
+            {"stack_compression_config": config},
+            package.default_preset,
+        )
+
+
 @pytest.mark.parametrize("size, neighbors, copies", [(256, 65_536, 1), (64, 128, 4)])
 def test_super_token_neighborhood_storage_checked_without_building_model(
     size, neighbors, copies
@@ -103,6 +128,37 @@ def test_super_token_neighborhood_storage_checked_without_building_model(
     )
     bound = package.build_configuration(config_overrides=settings)
     with pytest.raises(InspectionError, match="neighborhood"):
+        preflight_inspection_configuration(
+            package,
+            settings,
+            package.default_preset,
+            effective_configuration=bound,
+        )
+
+
+@pytest.mark.parametrize("reader", [True, False])
+def test_performer_projection_storage_includes_layer_copies(reader):
+    package = model_package("vit/linear")
+    assert package is not None
+    attention = build_attention_config(
+        config_class=PerformerAttentionConfig, embedding_dim=32, num_heads=1
+    )
+    attention.feature_count = 16_384
+    config = CompressionConfig(
+        option=CompressionOptions.LATENT_RESAMPLER,
+        max_slots=3,
+        method_config=LatentResamplerConfig(
+            attention_config=attention if reader else None,
+            output_config=CrossAttentionDecoderConfig(
+                attention_config=None if reader else attention
+            ),
+        ),
+    )
+    settings = dict(
+        image_patch_size=14, stack_num_layers=2, layer_compression_config=config
+    )
+    bound = package.build_configuration(config_overrides=settings)
+    with pytest.raises(InspectionError, match="Performer"):
         preflight_inspection_configuration(
             package,
             settings,
@@ -339,10 +395,65 @@ def test_auxiliary_models_of_a_shared_recurrent_projection_count_once():
 
 
 @pytest.mark.parametrize("reader", [True, False])
-def test_differential_attention_counts_per_head_parameters(reader):
-    config = build_attention_config(
-        config_class=DifferentialAttentionConfig, embedding_dim=32, num_heads=4
+@pytest.mark.parametrize("variant", ["cosine", "grouped", "synthesizer"])
+def test_attention_counts_inherited_heads_and_slot_capacity(reader, variant):
+    template = build_attention_config(
+        config_class=(
+            SynthesizerAttentionConfig
+            if variant == "synthesizer"
+            else SelfAttentionConfig
+        ),
+        embedding_dim=32,
+        self_attention_projection_strategy=SelfAttentionProjectionStrategy.SEPARATE,
     )
+    template.num_heads = None
+    if reader:
+        template.target_sequence_length = None
+    else:
+        template.source_sequence_length = None
+    if variant == "synthesizer":
+        template.mode = SynthesizerModeOptions.QUERY_CONDITIONED
+    elif variant == "grouped":
+        template.num_key_value_heads = 1
+    else:
+        template.score_mode = AttentionScoreOptions.COSINE
+    settings = (
+        dict(
+            option=CompressionOptions.LATENT_RESAMPLER,
+            method_config=LatentResamplerConfig(num_heads=4, attention_config=template),
+        )
+        if reader
+        else dict(
+            option=CompressionOptions.SOFT_CLUSTER,
+            decoder_config=CrossAttentionDecoderConfig(
+                num_heads=4, attention_config=template
+            ),
+        )
+    )
+    estimate, actual = _counts(
+        stack_compression_config=CompressionConfig(max_slots=3, **settings)
+    )
+    assert estimate == actual
+    assert template.num_heads is None
+
+
+@pytest.mark.parametrize("reader", [True, False])
+@pytest.mark.parametrize(
+    "kind,shared",
+    [
+        (DifferentialAttentionConfig, None),
+        (LinformerAttentionConfig, False),
+        (LinformerAttentionConfig, True),
+    ],
+)
+def test_attention_counts_per_head_parameters(reader, kind, shared):
+    config = build_attention_config(config_class=kind, embedding_dim=32, num_heads=4)
+    if isinstance(config, LinformerAttentionConfig):
+        config.share_heads_flag = shared
+        config.rank = 2 if shared else None
+        # A writer inherits the slot budget when no source length is supplied.
+        if not reader:
+            config.source_sequence_length = None
     settings = (
         dict(
             option=CompressionOptions.LATENT_RESAMPLER,
