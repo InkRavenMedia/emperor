@@ -96,6 +96,12 @@ class Measurement:
             self.readouts.tracked.update(
                 id(group.source.hidden) for group in self.pending
             )
+            if self.binding.joint:
+                self.readouts.tracked.update(
+                    id(target.event.hidden)
+                    for group in self.pending
+                    for target in group.destinations
+                )
 
     def __last_readout(self) -> None:
         # Keep simultaneous arrivals. A row that halted early still owns a last step.
@@ -181,6 +187,14 @@ class Measurement:
         improvement = (
             self.binding.cfg.option is SupervisionOptions.IMPROVEMENT_PREDICTION
         )
+        if (
+            self.binding.cfg.option is SupervisionOptions.CLASSIFICATION_CONSISTENCY
+            and self.binding.target is TargetOptions.CURRENT
+            and group.destinations
+        ):
+            self.readouts.current(
+                group.source, group.destinations[0].event, self.binding
+            )
         logits = (
             self.readouts.reference(group.source, self.binding)
             if improvement
