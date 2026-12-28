@@ -1530,8 +1530,8 @@ ROUTER_STACK_LAST_LAYER_BIAS_OPTION: Annotated[LastLayerBiasOptions, _router_sta
 ROUTER_STACK_APPLY_OUTPUT_POSTPROCESSING_FLAG: Annotated[bool, _router_stack] = False
 ROUTER_BIAS_FLAG: Annotated[bool, _router_stack] = True
 
-_workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
-_PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+_config_schema_boundary = Section(("Config Schema Boundary",))
+_PUBLIC_CONFIG_KEYS: Annotated[set[str], _config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
     "ATTENTION_OPTION",
     "ATTENTION_SOFT_MOE_CONFIG",
@@ -1543,9 +1543,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "NUM_EPOCHS",
     "SEQUENCE_LENGTH",
 }
-_PUBLIC_CONFIG_PREFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_PREFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "ATTN_SOURCE_MEMORY_",
     "TRAINER_",
     "CALLBACK_",
@@ -1554,16 +1552,14 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "MONITOR_",
     "RESIDUAL_STACK_",
 )
-_PUBLIC_CONFIG_SUFFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_SUFFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "MEMORY_NUM_MEMORY_SLOTS",
     "_RESIDUAL_CONNECTION_OPTION",
     "_RESIDUAL_BLOCK_SIZE",
     "_RESIDUAL_RMS_NORM_EPSILON",
     "_RESIDUAL_MODEL_FLAG",
 )
-CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _config_schema_boundary] = {
     key
     for key in globals()
     if key.isupper()
