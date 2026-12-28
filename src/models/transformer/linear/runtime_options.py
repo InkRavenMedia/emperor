@@ -71,6 +71,9 @@ class TransformerStackOptions(
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
         RecurrentLayerConfig
     )
+    recurrent_variant_config: RecurrentLayerConfig | None = field(
+        default=None, kw_only=True
+    )
     recurrent_no_gradient_transition_count: int | None = None
     recurrent_reinject_original_hidden_flag: bool = False
     recurrent_latent_updates_per_answer_update: int = 2
@@ -209,6 +212,9 @@ class RecurrentControllerOptions(RecurrentRoleOptions):
     recurrent_max_steps: int = 2
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
         RecurrentLayerConfig
+    )
+    recurrent_variant_config: RecurrentLayerConfig | None = field(
+        default=None, kw_only=True
     )
     recurrent_no_gradient_transition_count: int | None = None
     recurrent_reinject_original_hidden_flag: bool = False

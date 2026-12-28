@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -7,6 +8,10 @@ from torch import Tensor
 
 from emperor._validation import DistributedForward
 from emperor.compression import CompressionAxisOptions
+from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
+from emperor.layers._composition.recurrent.runtime.runtime_state import (
+    RecurrentRuntimeStateGuard,
+)
 from emperor.layers._config import LayerConfig
 from emperor.layers._layer.validation import LayerValidator
 from emperor.layers._pipeline import LayerProcessingPipeline
@@ -58,11 +63,15 @@ class Layer(LayerModuleBase):
             config = self.compressor.configure_block(config)
             if self.compressor.axis is CompressionAxisOptions.FEATURE:
                 input_dim = output_dim = self.compressor.max_slots
-        model = self._build_from_config(
-            config,
-            input_dim=input_dim,
-            output_dim=output_dim,
-        )
+        if isinstance(config, RecurrentCompositionConfig):
+            # A fresh partial instance would also override the method's defaults.
+            model = replace(config, input_dim=input_dim, output_dim=output_dim).build()
+        else:
+            model = self._build_from_config(
+                config,
+                input_dim=input_dim,
+                output_dim=output_dim,
+            )
         self.VALIDATOR.validate_layer_model(model)
         return cast("Module", model)
 
@@ -100,6 +109,24 @@ class Layer(LayerModuleBase):
             DistributedForward.check_conditional(self)
         if self.pipeline.halting.should_skip(state):
             return state
+        if isinstance(self.layer_model_config, RecurrentCompositionConfig):
+            # Normalization can change hidden before the inner handoff starts.
+            # Publish the nested result only after outer processing succeeds.
+            pending = replace(state)
+            if (
+                self.pipeline.residual.connection is not None
+                and state.residual_state is not None
+            ):
+                pending.residual_state = state.residual_state.fork()
+            with RecurrentRuntimeStateGuard().rollback_handoff_on_failure(self):
+                result = self.__process(pending)
+                state.commit_recurrent_output(result)
+                state.halting_state = result.halting_state
+                state.residual_state = result.residual_state
+            return state
+        return self.__process(state)
+
+    def __process(self, state: LayerState) -> LayerState:
         state = self._handle_layer_input(state)
         state = self._handle_layer_processing(state)
         return self._handle_layer_output(state)
@@ -125,6 +152,10 @@ class Layer(LayerModuleBase):
         state: LayerState,
     ) -> LayerState:
         model_input = self.__prepare_model_input(state)
+        if isinstance(self.layer_model_config, RecurrentCompositionConfig):
+            state.hidden = model_input
+            with state.scoped_residual_state(None):
+                return self.model(state)
         state.hidden = self.model(model_input)
         auxiliary_loss = LayerState.raw_module_loss(self.model)
         if auxiliary_loss is None:

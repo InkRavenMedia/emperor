@@ -45,6 +45,7 @@ def configure_transformer_submodule(
             initial_iterations = recurrent.recurrent_high_cycles
         return build_recurrent_composition(
             option=recurrent.recurrent_composition_option,
+            variant_config=recurrent.recurrent_variant_config,
             input_dim=model_dim,
             output_dim=model_dim,
             block_config=model_config,

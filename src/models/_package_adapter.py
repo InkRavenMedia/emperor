@@ -97,8 +97,10 @@ class ModelPackageAdapter:
         if token_threshold is not None:
             from emperor.halting import TokenConvergenceConfig
             from emperor.layers import (
+                AppendOnlyThoughtRecurrentConfig,
                 InnerThinkingRecurrentConfig,
                 RecurrentCompositionConfig,
+                SegmentMemoryRecurrentConfig,
             )
             from models._sequence_expansion import expanded_sequence_capacity
 
@@ -111,7 +113,14 @@ class ModelPackageAdapter:
             if (
                 experiment is None
                 or not isinstance(decoder, RecurrentCompositionConfig)
-                or isinstance(decoder, InnerThinkingRecurrentConfig)
+                or isinstance(
+                    decoder,
+                    (
+                        InnerThinkingRecurrentConfig,
+                        AppendOnlyThoughtRecurrentConfig,
+                        SegmentMemoryRecurrentConfig,
+                    ),
+                )
                 or decoder.halting_config is not None
                 or expanded_sequence_capacity(decoder, 0)
                 or getattr(experiment, "hierarchical_language_model_config", None)
@@ -134,6 +143,12 @@ class ModelPackageAdapter:
     def cluster_configuration(
         self, config: ModelConfig, options: ClusterOptions
     ) -> ModelConfig:
+        from emperor.layers import (
+            AppendOnlyThoughtRecurrentConfig,
+            FlowReasoningRecurrentConfig,
+            LatentProgramRecurrentConfig,
+        )
+
         assert self.cluster_stage is not None
         experiment = config.experiment_config
         if experiment is None or config.hidden_dim is None:
@@ -143,6 +158,18 @@ class ModelPackageAdapter:
         stage = getattr(experiment, self.cluster_stage, None)
         if stage is None:
             raise ValueError(f"{self.cluster_stage} is required for Neuron clustering.")
+        if isinstance(
+            stage,
+            (
+                AppendOnlyThoughtRecurrentConfig,
+                FlowReasoningRecurrentConfig,
+                LatentProgramRecurrentConfig,
+            ),
+        ):
+            raise ValueError(
+                f"Set cluster_flag=False for {type(stage).__name__}. "
+                "Its package supplies the task context directly to the recurrent stage."
+            )
         clustered = self.build_cluster_stage(
             stage,
             config.hidden_dim,

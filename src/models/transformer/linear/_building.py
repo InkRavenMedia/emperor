@@ -177,6 +177,7 @@ def _controlled_stack(
     ) -> RecurrentCompositionConfig:
         return build_recurrent_composition(
             option=options.recurrent_composition_option,
+            variant_config=options.recurrent_variant_config,
             input_dim=runtime.model_dim,
             output_dim=runtime.model_dim,
             block_config=stack,

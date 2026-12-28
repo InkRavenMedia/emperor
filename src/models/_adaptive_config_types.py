@@ -46,11 +46,20 @@ def recurrent_config_types() -> dict[str, type]:
     import emperor.parametric as parametric
     import emperor.transformer as transformer
     from models._adaptive_linear_template import AdaptiveLinearLayerTemplateConfig
+    from models._recurrent_projection import (
+        RecurrentProjectionModelConfig,
+        RecurrentProjectionModelOptions,
+    )
 
     return (
         adaptive_config_types()
         | _exported_types(
             attention, absolute, relative, linears, parametric, transformer
         )
-        | {"AdaptiveLinearLayerTemplateConfig": AdaptiveLinearLayerTemplateConfig}
+        | {
+            "AdaptiveLinearLayerTemplateConfig": AdaptiveLinearLayerTemplateConfig,
+            "RecurrentProjectionModelConfig": RecurrentProjectionModelConfig,
+            RecurrentProjectionModelOptions.__name__: RecurrentProjectionModelOptions,
+            "RecurrentProjectionModelOptions": RecurrentProjectionModelOptions,
+        }
     )

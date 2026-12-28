@@ -11,12 +11,14 @@ from emperor.layers import (
     ResidualConfig,
 )
 from emperor.memory import DynamicMemoryConfig
+from models._recurrent_roles import validate_package_option
 from models._recurrent_variants import RecurrentVariantOptions
 
 
 def build_recurrent_composition(
     *,
     option: type[RecurrentCompositionConfig],
+    variant_config: RecurrentLayerConfig | None = None,
     input_dim: int,
     output_dim: int,
     block_config: ConfigBase,
@@ -42,6 +44,7 @@ def build_recurrent_composition(
     forward_calls_before_iteration_increment: int = 1,
     smooth_iteration_growth_flag: bool = False,
 ) -> RecurrentCompositionConfig:
+    validate_package_option(option, __name__)
     stack = RecurrentLayerConfig(
         input_dim=input_dim,
         output_dim=output_dim,
@@ -63,6 +66,7 @@ def build_recurrent_composition(
     )
     variants = RecurrentVariantOptions(
         recurrent_composition_option=option,
+        recurrent_variant_config=variant_config,
         recurrent_latent_updates_per_answer_update=latent_updates_per_answer_update,
         recurrent_answer_update_count=answer_update_count,
         recurrent_high_cycles=high_cycles,

@@ -1242,6 +1242,7 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
             selector.choices,
             (
                 "HierarchicalReasoningModelRecurrentConfig",
+                "MultiRateRecurrentConfig",
                 "RecurrentLayerConfig",
                 "TinyRecursiveModelRecurrentConfig",
             ),
@@ -1337,11 +1338,13 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
         fields = {field.key: field for field in configuration_schema(package).fields}
         variants = (
             "HierarchicalReasoningModelRecurrentConfig",
+            "MultiRateRecurrentConfig",
             "RecurrentLayerConfig",
             "TinyRecursiveModelRecurrentConfig",
         )
         restricted_types = {
             "RECURRENT_MAX_STEPS": "int",
+            "RECURRENT_VARIANT_CONFIG": "json",
             "RECURRENT_REINJECT_ORIGINAL_HIDDEN_FLAG": "bool",
             "RECURRENT_LATENT_UPDATES_PER_ANSWER_UPDATE": "int",
             "RECURRENT_ANSWER_UPDATE_COUNT": "int",
@@ -1383,17 +1386,35 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                     enabled,
                 )
                 applicable_variants = {
-                    "RECURRENT_MAX_STEPS": (variants[1],),
-                    "RECURRENT_REINJECT_ORIGINAL_HIDDEN_FLAG": (variants[1],),
-                    "RECURRENT_LATENT_UPDATES_PER_ANSWER_UPDATE": (variants[2],),
-                    "RECURRENT_ANSWER_UPDATE_COUNT": (variants[2],),
-                    "RECURRENT_HIGH_CYCLES": (variants[0],),
-                    "RECURRENT_LOW_CYCLES": (variants[0],),
-                    "RECURRENT_HIGH_BLOCK_CONFIG": (variants[0],),
-                    "RECURRENT_LOW_BLOCK_CONFIG": (variants[0],),
+                    "RECURRENT_MAX_STEPS": (
+                        "RecurrentLayerConfig",
+                        "MultiRateRecurrentConfig",
+                    ),
+                    "RECURRENT_VARIANT_CONFIG": ("MultiRateRecurrentConfig",),
+                    "RECURRENT_REINJECT_ORIGINAL_HIDDEN_FLAG": (
+                        "RecurrentLayerConfig",
+                    ),
+                    "RECURRENT_LATENT_UPDATES_PER_ANSWER_UPDATE": (
+                        "TinyRecursiveModelRecurrentConfig",
+                    ),
+                    "RECURRENT_ANSWER_UPDATE_COUNT": (
+                        "TinyRecursiveModelRecurrentConfig",
+                    ),
+                    "RECURRENT_HIGH_CYCLES": (
+                        "HierarchicalReasoningModelRecurrentConfig",
+                    ),
+                    "RECURRENT_LOW_CYCLES": (
+                        "HierarchicalReasoningModelRecurrentConfig",
+                    ),
+                    "RECURRENT_HIGH_BLOCK_CONFIG": (
+                        "HierarchicalReasoningModelRecurrentConfig",
+                    ),
+                    "RECURRENT_LOW_BLOCK_CONFIG": (
+                        "HierarchicalReasoningModelRecurrentConfig",
+                    ),
                     "RECURRENT_INITIALIZATION_STANDARD_DEVIATION": (
-                        variants[0],
-                        variants[2],
+                        "HierarchicalReasoningModelRecurrentConfig",
+                        "TinyRecursiveModelRecurrentConfig",
                     ),
                 }
 

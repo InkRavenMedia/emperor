@@ -174,7 +174,7 @@ class InspectorSchemaTests(unittest.TestCase):
                 {"key": "RECURRENT_FLAG", "values": [True]},
                 {
                     "key": "RECURRENT_COMPOSITION_OPTION",
-                    "values": ["RecurrentLayerConfig"],
+                    "values": ["RecurrentLayerConfig", "MultiRateRecurrentConfig"],
                 },
             ],
         )

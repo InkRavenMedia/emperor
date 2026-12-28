@@ -1,4 +1,6 @@
-from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar, runtime_checkable
 
 import torch
 import torch.nn as nn
@@ -12,6 +14,7 @@ from emperor.embedding.hierarchical.decoder import (
 from emperor.experiments.language_model import LanguageModelExperiment
 from emperor.halting import TaskReadout
 from emperor.layers import (
+    AppendOnlyThoughtRecurrentConfig,
     LayerConfig,
     LayerNormalizationDelegate,
     LayerNormPositionOptions,
@@ -29,9 +32,19 @@ from emperor.transformer.hierarchical import (
 )
 from emperor.transformer.sequence_expansion import SequenceExpansion
 from models.gpt._cluster import decoder_has_sequence_expansion
+from models.gpt._thoughts import ThoughtEmbedding
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
+
+
+@runtime_checkable
+class _ThoughtStep(Protocol):
+    def bind_embedding(
+        self,
+        embed: Callable[[Tensor, Tensor], Tensor],
+        normalize_feedback: Callable[[Tensor], Tensor],
+    ) -> AbstractContextManager[None]: ...
 
 
 class _EmbeddingSettings(Protocol):
@@ -202,6 +215,31 @@ class GptBackbone(LanguageModelExperiment, Generic[_Experiment, _Boundary]):
             else sequence_output.new_zeros(())
         )
         return sequence_output, auxiliary_loss
+
+    def _run_thoughts(
+        self, input_ids: Tensor, attention_mask: Tensor, align_to_input: bool
+    ) -> tuple[Tensor, Tensor]:
+        # Build a single differentiable table, even when the padding id is 0.
+        # All private endpoints index it by the number of visible tokens.
+        position = self.experiment_config.positional_embedding_config
+        padding_idx = getattr(position, "padding_idx", None)
+        if position is None or position.num_embeddings is None:
+            raise ValueError("Missing position table for private thought embeddings.")
+        length = position.num_embeddings
+        dummy = input_ids.new_full((1, length), int(padding_idx == 0))
+        embedding = ThoughtEmbedding(
+            self.positional_embedding(dummy)[0],
+            self.embedding_layer_norm,
+            self.embedding_dropout,
+            self.decoder_layer_norm,
+        )
+        positions = (attention_mask.ne(0).long().cumsum(1) - 1).clamp_min(0)
+        hidden = embedding(self.token_embedding(input_ids), positions)
+        step = self.transformer.step
+        if not isinstance(step, _ThoughtStep):
+            raise TypeError("The thought decoder must accept an embedding context.")
+        with step.bind_embedding(embedding, embedding.normalize_feedback):
+            return self._run_decoder(hidden, attention_mask, align_to_input)
 
     def _prepare_inputs(
         self,
@@ -396,10 +434,17 @@ class GptModel(GptBackbone[_Experiment, _Boundary]):
                 "HierarchicalLanguageModelBatch requires hierarchical_language_model_flag=True"
             )
         input_ids, attention_mask = self._prepare_inputs(input_ids, attention_mask)
-        hidden = self.__build_input_embeddings(input_ids)
-        sequence_output, auxiliary_loss = self._run_decoder(
-            hidden, attention_mask, align_to_input
-        )
+        if isinstance(
+            self.experiment_config.decoder_config, AppendOnlyThoughtRecurrentConfig
+        ):
+            sequence_output, auxiliary_loss = self._run_thoughts(
+                input_ids, attention_mask, align_to_input
+            )
+        else:
+            hidden = self.__build_input_embeddings(input_ids)
+            sequence_output, auxiliary_loss = self._run_decoder(
+                hidden, attention_mask, align_to_input
+            )
         logits = self.lm_head(sequence_output)
         return logits, LayerState.sum_losses(
             auxiliary_loss, LayerState.module_loss(self.positional_embedding)
