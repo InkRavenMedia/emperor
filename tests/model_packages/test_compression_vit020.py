@@ -16,6 +16,7 @@ from emperor.compression import (
     CompressionOptions,
     CrossAttentionDecoderConfig,
     DecoderQueryOptions,
+    SoftClusterCompressionConfig,
 )
 from emperor.datasets.image.classification import Cifar10
 from emperor.layers import RecurrentCompressionConfig, RecurrentLayerConfig
@@ -134,7 +135,10 @@ def test_standalone_vit_restores_both_encoders_before_each_recurrent_update(
             )
 
 
-def test_vit_explicit_adaptive_scorer_and_independent_learned_queries_round_trip():
+@pytest.mark.parametrize("concrete", [False, True], ids=["nested", "concrete"])
+def test_vit_explicit_adaptive_scorer_and_independent_learned_queries_round_trip(
+    concrete,
+):
     torch.manual_seed(21)
     scorer = AdaptiveLinearLayerConfig(
         bias_flag=False,
@@ -145,13 +149,19 @@ def test_vit_explicit_adaptive_scorer_and_independent_learned_queries_round_trip
             )
         ),
     )
-    template = RecurrentCompressionConfig(
-        option=CompressionOptions.SOFT_CLUSTER,
+    settings = dict(
         max_slots=32,
         scorer_config=scorer,
         decoder_config=CrossAttentionDecoderConfig(
             query_option=DecoderQueryOptions.LEARNED, max_positions=101, num_heads=4
         ),
+    )
+    template = (
+        SoftClusterCompressionConfig(**settings)
+        if concrete
+        else RecurrentCompressionConfig(
+            option=CompressionOptions.SOFT_CLUSTER, **settings
+        )
     )
     original = deepcopy(template)
     model = _vit(recurrent_compression_config=serialize_config_value(template))

@@ -26,6 +26,7 @@ from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import configuration_schema
 from model_runtime.inspection.model_graph import inspect_model_graph
+from model_runtime.packages import RuntimeDefaultsError
 from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import discover_model_packages, model_package
 from support.attention import build_attention_config
@@ -35,6 +36,43 @@ from tests.model_packages.test_attention_residual_options import (
     tensors,
 )
 from tests.model_packages.test_soft_moe_cli import cli_values
+
+
+@pytest.mark.parametrize("method", tuple(CompressionOptions))
+def test_concrete_json_needs_only_a_type_and_budget(method):
+    runtime = model_package("vit/linear").runtime_defaults_spec
+    name = method.name.title().replace("_", "") + "CompressionConfig"
+    payload = {"type": name, "max_slots": 5}
+    key = "stack_compression_config"
+    template = runtime.parse_overrides({key: payload})[key]
+    assert template.selected_option is method
+    assert json.loads(serialize_config_value(template)) == payload
+    for duplicate in (
+        {"option": "CompressionOptions.SOFT_SLOT"},
+        {"method_config": {"type": "SoftClusterConfig"}},
+    ):
+        with pytest.raises(RuntimeDefaultsError, match="Unknown .* fields"):
+            runtime.parse_overrides({key: payload | duplicate})
+
+
+def test_legacy_flat_selector_is_preserved_when_nested_settings_also_select_the_method():
+    package = model_package("vit/linear")
+    template = CompressionConfig(
+        max_slots=3, method_config=SoftClusterConfig(temperature=0.8)
+    )
+    config = package.build_configuration(
+        config_overrides={
+            "stack_compression_config": template,
+            "stack_compression_option": CompressionOptions.SOFT_CLUSTER,
+        }
+    )
+    bound = config.experiment_config.encoder_config.compression_config
+    assert bound.option is CompressionOptions.SOFT_CLUSTER
+    assert (
+        json.loads(serialize_config_value(bound))["option"]
+        == "CompressionOptions.SOFT_CLUSTER"
+    )
+    assert template.option is None
 
 
 def test_recurrent_config_type_survives_cli_slot_binding_and_graph_inspection():
@@ -83,6 +121,15 @@ def test_recurrent_config_type_survives_cli_slot_binding_and_graph_inspection():
 @pytest.mark.parametrize(
     "updates, error, message",
     [
+        (
+            {
+                "recurrent_compression_config": SoftClusterCompressionConfig(
+                    max_slots=3, input_dim=8.0
+                )
+            },
+            ValueError,
+            "input_dim",
+        ),
         (
             {"recurrent_compression_option": CompressionOptions.SPECTRAL},
             ValueError,
@@ -186,6 +233,7 @@ def test_catalog_compression_schema_is_specific_and_selectors_are_inert(package)
         prefix = f"{owner}_COMPRESSION"
         selector = fields[f"{prefix}_OPTION"]
         assert list(selector.choices) == expected
+        assert "SoftClusterCompressionConfig" in fields[f"{prefix}_CONFIG"].description
         assert "method_config" in fields[f"{prefix}_CONFIG"].description
         values[selector.key.lower()] = "SOFT_CLUSTER"
         if tensor:
