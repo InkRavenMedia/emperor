@@ -1,8 +1,16 @@
+include .python-version
 include LICENSE
+include NOTICE
 include README.md
 include env.ps1
 include pyproject.toml
 include mise.toml
+include package.json
+include package-lock.json
+include pyrightconfig.json
+include pyright-model-packages.json
+include tests/architecture/emperor_behavioral/module-ledger.csv
+include tests/architecture/model_runtime_coveragerc
 recursive-include constraints *.txt
 recursive-include src *.py
 recursive-include tests *.json *.py *.toml

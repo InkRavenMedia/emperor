@@ -20,17 +20,24 @@ from pathlib import Path, PurePosixPath
 from sysconfig import get_path
 
 PROJECT_FILES = (
+    ".python-version",
     "LICENSE",
     "MANIFEST.in",
+    "NOTICE",
     "README.md",
     "env.ps1",
     "mise.toml",
+    "package.json",
+    "package-lock.json",
     "pyproject.toml",
+    "pyrightconfig.json",
+    "pyright-model-packages.json",
 )
 PROJECT_TREES = (
     "constraints",
     "src",
     "tests",
+    "tools",
 )
 IGNORED_TREE_NAMES = (
     "__pycache__",
@@ -536,8 +543,12 @@ def _verify_sdist(sdist: Path) -> dict[str, int]:
     if missing:
         raise VerificationError(f"Source distribution is missing: {missing}")
     required_files = {
+        *PROJECT_FILES,
         "constraints/python-3.13-linux-x86_64-cuda-legacy.txt",
-        "env.ps1",
+        "tests/architecture/emperor_behavioral/module-ledger.csv",
+        "tests/architecture/model_runtime_coveragerc",
+        "tests/contract/fixtures/model-runtime-progress-events.json",
+        "tools/emperor_dev.py",
     }
     missing_files = sorted(required_files.difference(names))
     if missing_files:
