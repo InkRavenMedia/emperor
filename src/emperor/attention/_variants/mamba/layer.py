@@ -21,8 +21,6 @@ class MambaState(NamedTuple):
 
 
 class MambaMixer(StreamingMixer):
-    """Mamba-1 selective state-space token mixing with caller-owned caches."""
-
     VALIDATOR = MambaMixerValidator
     selection_model: nn.Module
     step_model: nn.Module
@@ -40,7 +38,6 @@ class MambaMixer(StreamingMixer):
 
     def _initialize_dynamics(self, dtype: torch.dtype | None) -> None:
         precision = torch.float64 if dtype == torch.float64 else torch.float32
-        # The algorithm's time offset is independent of the configured step child.
         step = (
             torch.empty(self.hidden_dim, dtype=precision)
             .uniform_(math.log(0.001), math.log(0.1))
@@ -59,11 +56,6 @@ class MambaMixer(StreamingMixer):
         k_padding_mask: Tensor | None = None,
         reset_mask: Tensor | None = None,
     ) -> tuple[Tensor, MambaState, Tensor | None]:
-        """Return output, (oldest-first convolution history, selective memory), and loss.
-
-        The caches use [batch, hidden, kernel_size-1] and [batch, hidden, state_dim].
-        A true reset clears both before its token. Padding alone preserves both.
-        """
         self.VALIDATOR.validate_forward_inputs(
             self, x, x, x, k_padding_mask, None, None, None
         )
@@ -95,8 +87,6 @@ class MambaMixer(StreamingMixer):
                 tokens.new_zeros(*shape, self.state_dim, dtype=dtype),
             )
         elif reset is not None:
-            # Zero both discarded caches before any arithmetic. A zero scan
-            # multiplier alone cannot cancel a nonfinite incoming state.
             discard = self._initial_reset_rows(reset, excluded).unsqueeze(-1)
             state = MambaState(
                 state[0].masked_fill(discard, 0), state[1].masked_fill(discard, 0)
@@ -127,7 +117,6 @@ class MambaMixer(StreamingMixer):
             step = F.softplus(logits.to(dtype) + self.time_bias.to(dtype))
             if excluded is not None:
                 step = step.masked_fill(excluded.unsqueeze(-1), 0)
-            # Keep zero steps exact identities even for saturated learned rates.
             max_log_rate = math.log(torch.finfo(dtype).max) - 1
             transition = -self.transition_log.to(dtype).clamp_max(max_log_rate).exp()
             scan = SelectiveScan(

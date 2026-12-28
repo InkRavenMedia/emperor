@@ -115,7 +115,6 @@ def test_feature_projection_before_compression_preserves_bias_and_padded_index()
     )
     pad = torch.tensor([0.0, -torch.inf, 0.0], dtype=x.dtype)
     result = layer(x, x, x, pad)[0]
-    # 1*(-2+2) + 3*(1+2) = 9. Compressing first and adding bias gives 3.
     torch.testing.assert_close(result, torch.full_like(x, 9.0))
     torch.testing.assert_close(
         torch.autograd.grad(result.sum(), x)[0],
@@ -131,7 +130,6 @@ def test_long_source_rank_cap_and_headwise_xavier_scale(rank, expected):
     limit = math.sqrt(6 / (73 + expected))
     for matrix in (model.processor.key_compression, model.processor.value_compression):
         assert matrix.shape == (2, expected, 73)
-        # Both endpoints of the per-head uniform interval should be populated.
         for head in matrix.detach():
             assert -limit <= head.min().item() < -0.99 * limit
             assert 0.99 * limit < head.max().item() <= limit
@@ -155,7 +153,6 @@ def test_half_precision_compression_can_exceed_half_range_before_the_read():
     query = torch.zeros(1, 1, dtype=torch.float16)
     source = torch.full((2, 1), 40000.0, dtype=query.dtype, requires_grad=True)
     result = model(query, source, source)[0]
-    # Uniform slot probabilities average 80,000 and -40,000 into a finite read.
     torch.testing.assert_close(result, torch.full_like(query, 20000.0), atol=0, rtol=0)
     (gradient,) = torch.autograd.grad(result.sum(), source)
     torch.testing.assert_close(

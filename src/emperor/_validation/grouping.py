@@ -87,7 +87,6 @@ class ConfigurationVisit:
         ancestors = ancestors | {identity}
         for key, child_path, child in children:
             boundary = boundaries.get(key)
-            # Some owners supply a default model that every active child overrides.
             if boundary == "inactive":
                 continue
             yield from cls.walk(

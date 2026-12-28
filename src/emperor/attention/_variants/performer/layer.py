@@ -4,12 +4,9 @@ from emperor.attention._variants.performer.validation import PerformerAttentionV
 
 
 class PerformerAttention(LinearAttention):
-    """FAVOR+ attention with a persistent, explicitly refreshed random feature map."""
-
     processor: PerformerAttentionProcessor
     VALIDATOR = PerformerAttentionValidator
     PROCESSOR = PerformerAttentionProcessor
 
     def redraw_features(self) -> None:
-        """Advance the private feature stream without touching the learned projections."""
         self.processor.feature_map.redraw()

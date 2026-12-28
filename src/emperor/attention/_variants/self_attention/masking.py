@@ -11,8 +11,6 @@ if TYPE_CHECKING:
 
 
 class WindowMask(Mask):
-    """Dense visibility control. Global queries and keys take the union with local edges."""
-
     cfg: "SelfAttentionConfig"
 
     def prepare_attention_masks(

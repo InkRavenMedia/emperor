@@ -1,5 +1,3 @@
-"""Independent graph compositions and exact attention factors for Graph Machine."""
-
 import math
 from copy import deepcopy
 from dataclasses import replace
@@ -77,7 +75,6 @@ def test_repeated_chain_uses_composed_addresses_and_persistent_edge_features():
     with model.step.register_forward_hook(lambda _, args, out: history.append(out)):
         result = model(state)
     assert result is state and len(history) == 2
-    # At zero logits every temperature is one. One slot composes as P @ P.
     p2 = p @ p
     p4 = p2 @ p2
     x1 = x + p2 @ x
@@ -102,7 +99,6 @@ def test_repeated_chain_uses_composed_addresses_and_persistent_edge_features():
     torch.testing.assert_close(
         result.initial_edge_features, before.initial_edge_features
     )
-    # Returned diagnostics are not initial conditions on the next call.
     result.addresses.zero_()
     result.edge_features.zero_()
     result.hidden = x
@@ -111,7 +107,6 @@ def test_repeated_chain_uses_composed_addresses_and_persistent_edge_features():
 
 def test_nonzero_temperatures_sharpen_routes_and_message_weights():
     model = _neutral()
-    # softplus(log(exp(2)-1)) = 2. The horizontal shift maps log(1+e) to two.
     with torch.no_grad():
         bias = math.log1p(math.e)
         model.step.referral.sharpen.temperature.model.bias_params.fill_(bias)
@@ -120,7 +115,6 @@ def test_nonzero_temperatures_sharpen_routes_and_message_weights():
     p = x.new_tensor([[[0.75, 0.25], [0.25, 0.75]]])
     state = EvolvingGraphLayerState(x, initial_addresses=p.unsqueeze(2))
     result = model(state)
-    # Squaring and normalizing each row yields [.9,.1] before two-hop referral.
     p2 = x.new_tensor([[[0.82, 0.18], [0.18, 0.82]]])
     message = p2.square() / (0.82**2 + 0.18**2)
     torch.testing.assert_close(result.addresses, p2.unsqueeze(2))
@@ -141,8 +135,6 @@ def test_referral_normalizes_intermediate_nodes_and_slots_jointly():
         initial_edge_features=edges,
     )
     out = model(state)
-    # First-hop masses 1/2,1/2 and second factors 3,1,1,1 give 3/6,1/6,1/6,1/6.
-    # Only the first pair leads to node zero. Two separate softmaxes would give 3/8.
     torch.testing.assert_close(out.addresses[0, 0], x.new_full((2, 2), 0.5))
     assert out.hidden[0, 0].item() == pytest.approx(6.0)
     (derivative,) = torch.autograd.grad(out.hidden[0, 0, 0], edges)

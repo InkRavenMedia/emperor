@@ -12,8 +12,6 @@ from emperor.layers._composition.recurrent.variants.synchrony.state import (
 
 
 class PairAccumulator(nn.Module):
-    """Discount selected pair products without allocating a dense neuron-by-neuron matrix."""
-
     indices: Tensor
 
     def __init__(self, count: int, offset: int) -> None:
@@ -38,8 +36,6 @@ class PairAccumulator(nn.Module):
 
 
 class PrivateNeuronModels(nn.Module):
-    """Each neuron owns independent temporal weights, tied across all ticks and sites."""
-
     def __init__(self, width: int, length: int, hidden_dim: int | None) -> None:
         super().__init__()
         self.first_weight = self._weights(width, length, hidden_dim or 1)

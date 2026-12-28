@@ -1,5 +1,3 @@
-"""STRM equations, slow-only information paths and one-segment execution."""
-
 from dataclasses import replace
 
 import pytest
@@ -41,7 +39,6 @@ def _rms(x):
 
 
 def _oracle(hidden, scale, initial, *, depth, prefix):
-    # D=5 and minimum rate 1/16 give exact successive halvings.
     coefficients = hidden.new_tensor([1, 0.5, 0.25, 0.125, 0.0625])
     working = initial.expand_as(hidden)
     history = []
@@ -52,7 +49,6 @@ def _oracle(hidden, scale, initial, *, depth, prefix):
             working = (1 - coefficients) * working + coefficients * (
                 proposal_input * scale
             )
-    # The equality boundary a=1/4 belongs to the slow set.
     return torch.nn.functional.pad(_rms(working[..., 2:]), (2, 0)), history
 
 
@@ -151,7 +147,6 @@ def test_low_precision_transition_keeps_float32_working_state():
     ):
         output = model(LayerState(x)).hidden
     assert output.dtype == torch.bfloat16
-    # This slow increment would round back to 1 in bfloat16.
     expected = torch.full((2,), 1 + 1 / 1024, dtype=torch.float32)
     torch.testing.assert_close(updates[0][:, -1], expected)
 
@@ -170,7 +165,6 @@ def test_fast_channels_are_invisible_to_immediate_readout_and_halt_but_reused():
         .eval()
     )
     gate = model.pipeline.halting.model.halting_gate_model
-    # A gate that relies entirely on the fastest coordinate detects a leak.
     _set_affine_parameters(
         gate, torch.tensor([[1.0], [0.0], [0.0], [0.0], [0.0]]), torch.zeros(1)
     )
@@ -190,7 +184,6 @@ def test_fast_channels_are_invisible_to_immediate_readout_and_halt_but_reused():
     first = torch.nn.functional.pad(_rms(torch.ones(2, 3)), (2, 0))
     torch.testing.assert_close(gate_inputs[0], first)
     torch.testing.assert_close(readouts[0], first)
-    # The next proposal sees the previous fast state in the normalization.
     inputs = model.block_model.calls[1].hidden
     assert not torch.equal(inputs[0, 2:], inputs[1, 2:])
     assert not torch.equal(readouts[1][0, 2:], readouts[1][1, 2:])
@@ -220,7 +213,6 @@ def test_rate_exponent_is_per_example_stable_across_tokens_and_ticks_and_eval_re
     assert not torch.equal(rates[3], expected)
     for actual in rates[6:]:
         torch.testing.assert_close(actual, nominal.expand_as(x))
-    # Some jittered channels cross the threshold. Only nominal rates select them.
     assert (expected[..., 2] > 0.25).any()
     assert training[..., 2:].count_nonzero() == 8 * 3 * 3
     assert training[..., :2].count_nonzero() == 0
@@ -362,7 +354,6 @@ def test_layer_width_binding_keeps_explicit_variant_defaults_and_caller_template
     result = layer(caller)
     assert result is caller
     assert caller.hidden.shape == x.shape
-    # Each of the three internal block calls contributes 0.25 exactly once.
     torch.testing.assert_close(caller.loss, loss + 0.75)
     torch.testing.assert_close(
         torch.autograd.grad(caller.loss, loss)[0], loss.new_ones(())
@@ -482,7 +473,6 @@ def test_nested_late_failure_keeps_depth_and_outer_residual_history(
     schedule = layer.model.recurrent_iteration_schedule
 
     def fail_after_residual(module, inputs, output):
-        # The inner call has advanced its schedule and the residual has run.
         assert schedule.active_iterations == 3
         raise RuntimeError("outer normalization failed")
 

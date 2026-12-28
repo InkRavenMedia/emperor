@@ -626,7 +626,6 @@ def test_expert_and_router_weight_penalties_contribute_once_with_gradients():
         for layer in model.modules()
         if isinstance(layer, RegularizedLinear)
     ]
-    # Two layers per expert in Q and output plus the single slot scorer.
     assert len(weights) == 2 * 3 * 2 + 1
     torch.testing.assert_close(loss, sum(w.square().mean() for w in weights))
     torch.testing.assert_close(
@@ -674,7 +673,6 @@ def test_slot_projection_requires_resolved_layout_and_routing_before_output():
         model.projector.compute_qkv_projections(inputs)
     assert str(error.value) == "Soft attention requires a resolved runtime layout."
 
-    # The projector can form causal query slots before the score mask is added.
     layout = model.resolve_input_layout(inputs)
     projections = model.projector.compute_qkv_projections(layout)
     assert projections.attention_mask is None
@@ -733,7 +731,6 @@ def test_soft_adaptive_templates_bind_separate_query_and_scorer_widths_before_rn
     stack.layer_config.layer_model_config = default_adaptive_projection(
         hidden_dim=8, num_layers=2, bias_flag=False
     )
-    # Only the query or the slot scorer is rectangular in each case.
     original = copy.deepcopy(cfg)
     before = torch.random.get_rng_state()
     with pytest.raises(ValueError) as error:

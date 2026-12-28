@@ -312,8 +312,6 @@ class DepthMappingValidator(AdaptiveGeneratorValidatorBase, ValidatorBase):
         if model_config.layer_config is None:
             raise ValueError("model_config.layer_config is required for depth mapping.")
         inner_config = model_config.layer_config.layer_model_config
-        # Mapping copies only the base affine fields. Converting a specialized
-        # layer would silently discard its computation and child settings.
         if type(inner_config) not in (LinearLayerConfig, DepthMappingLayerConfig):
             raise TypeError(
                 "model_config.layer_config.layer_model_config must be a "

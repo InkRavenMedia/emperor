@@ -105,8 +105,6 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
                 f"{type(mixing_model_config).__name__}."
             )
         cls._validate_required_nested_mixing_configs(mixing_model_config)
-        # Soft MoE receives a sequence per sample. Ordinary expert stacks
-        # flatten the sample and channel axes unless the caller isolates them.
         coupled = False
         for visit in ConfigurationVisit.walk(mixing_model_config, cls.MIXING_PATH):
             if isinstance(visit.config, SoftMixtureOfExpertsConfig) and not isinstance(

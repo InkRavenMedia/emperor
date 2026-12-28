@@ -116,7 +116,6 @@ def assert_public_recurrence(layer, inputs, oracle):
 
 
 def _weighted_history(layer, tokens, prior, padding, resets):
-    # Enumerate physical positions independently, storing only valid outer products.
     query, key, value = projected_inputs(layer, tokens)
     rates = tokens.new_tensor(layer.cfg.decays).reshape(-1, 1, 1)
     outputs, final = [], []
@@ -220,7 +219,6 @@ def test_preload_step_and_packed_boundaries_keep_state_local(variant, batch_firs
             (full, final), leaves, directions, retain_graph=True
         )
         torch.testing.assert_close(vjp, reference, atol=1e-10, rtol=1e-10)
-    # Check that a later chunk can reorder independently owned streams.
     prefix = inputs[:, :10] if batch_first else inputs[:10]
     _, first, _ = layer.forward_chunk(
         prefix, state=prior, k_padding_mask=padding[:, :10], reset_mask=resets[:, :10]
@@ -236,7 +234,6 @@ def test_preload_step_and_packed_boundaries_keep_state_local(variant, batch_firs
     torch.testing.assert_close(
         (rest, last), (expected, final.flip(0)), atol=1e-12, rtol=1e-12
     )
-    # Ordinary forward always starts from an empty matrix.
     out, weights, loss = layer(inputs, inputs, inputs, k_padding_mask=padding)
     reference = layer.forward_chunk(inputs, k_padding_mask=additive)[0]
     assert weights is None and loss is None
@@ -651,7 +648,6 @@ def test_padding_does_not_read_an_extreme_but_finite_memory(variant):
     out, final, _ = layer.forward_chunk(x, state=prior, k_padding_mask=padding)
     assert not out.any()
     torch.testing.assert_close(final, prior, atol=0, rtol=0)
-    # An unmasked read would overflow even if the final padded output were cleared.
     gradients = torch.autograd.grad(out.sum(), (x, prior, *layer.parameters()))
     assert all(gradient.eq(0).all() for gradient in gradients)
 
@@ -670,8 +666,6 @@ def test_zero_key_learning_signal_survives_projection_precision(variant, mode, e
     out[0, 0, 0].backward()
     assert x.grad.isfinite().all()
     assert all(p.grad.isfinite().all() for p in layer.parameters())
-    # At zero the RMS Jacobian is I / sqrt(eps). A delta write adds the
-    # strength (one half) and the linear slope below the direction floor.
     rms_offset = epsilon or 1e-5
     direction_floor = 1e-6
     if mode != "float32":
@@ -762,7 +756,6 @@ def test_reset_discards_prior_before_multiplication_and_backward(
     kwargs = dict(k_padding_mask=padding, reset_mask=resets)
     out, final, _ = layer.forward_chunk(x, state=prior, **kwargs)
     assert out.isfinite().all() and final.isfinite().all()
-    # Row one still needs its prior until its own independent packed reset.
     clean = torch.stack((torch.zeros_like(prior[0]), prior[1]))
     expected, memory, _ = layer.forward_chunk(x, state=clean, **kwargs)
     torch.testing.assert_close((out, final), (expected, memory), atol=0, rtol=0)

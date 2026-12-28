@@ -159,7 +159,6 @@ class SelfAttentionValidator(MultiHeadAttentionValidator):
         if head_dim % 2:
             raise ValueError("RoPE requires an even attention head dimension")
         if base < 1 and head_dim > 2:
-            # The last pair has the highest frequency when the base is below one.
             last_position = max(1, (config.target_sequence_length or 1) - 1)
             log_frequency = -math.log(base) * ((head_dim - 2) / head_dim)
             if log_frequency + math.log(last_position) >= math.log(sys.float_info.max):

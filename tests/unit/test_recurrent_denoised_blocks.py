@@ -1,5 +1,3 @@
-"""Blockwise reverse flow, strict historical visibility and the separate feature codec."""
-
 from dataclasses import dataclass, replace
 
 import pytest
@@ -96,7 +94,6 @@ def test_reverse_euler_order_simultaneous_slots_and_unchanged_commits(monkeypatc
     assert result.committed_blocks.flatten().tolist() == [2.25, -1.5, -3, 4.5]
     assert history[0].committed[0] is history[1].committed[0]
     assert noise.flatten().tolist() == [2, 0, 0, 4]
-    # The zero prompt reads a uniform mixture, with a differentiable earlier block.
     assert result.hidden.item() == pytest.approx(0.5625)
     gradient = torch.autograd.grad(result.hidden.sum(), noise)[0]
     torch.testing.assert_close(gradient, torch.full_like(noise, 0.09375))
@@ -110,7 +107,6 @@ def test_real_joint_attention_across_slots_and_one_way_block_dependence():
     x = noise.new_zeros(1, 1)
     out = model(DenoisedBlocksLayerState(x, initial_noise=noise))
     first = out.committed_blocks[0, 0, 0, 0]
-    # Query zero attends uniformly to the zero prompt, itself and slot two.
     assert first.item() == pytest.approx(-1)
     g = torch.autograd.grad(first, noise, retain_graph=True)[0]
     assert g[0, 0, 1, 0].item() == pytest.approx(-1 / 3)
@@ -183,7 +179,6 @@ def test_separate_interpolation_target_and_teacher_forced_codec_loss():
     ].item() == pytest.approx(-0.5)
     assert len(model.block_model.calls) == 1
     assert state.hidden.item() == 0 and state.loss is None
-    # Inference knows the prompt and controlled noise only.
     controlled = noise.expand(-1, 2, -1, -1)
     first = model(DenoisedBlocksLayerState(state.hidden, initial_noise=controlled))
     DenoisedBlocksObjective.flow_matching(

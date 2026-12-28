@@ -1,5 +1,3 @@
-"""Independent scalar predictions, ordered sweeps and local partial derivatives."""
-
 from copy import deepcopy
 from dataclasses import replace
 
@@ -75,9 +73,6 @@ def test_two_sweeps_predict_old_levels_then_apply_fresh_bottom_up_drive():
     ):
         result = model(caller)
     assert result is caller
-    # F1=2x, F2=3x, G1=u, G2=v/2 give (u,v)=(2,6) initially.
-    # Local MSE derivatives (2,1) give u'=1.75, v'=5.375. A stale
-    # feed-forward input gives 5.75. An updated target gives 5.3125.
     assert predicted == pytest.approx([2.0, 6.0, 1.75, 5.375])
     assert [s.lower.item() for s in history] == pytest.approx([1.75, 1.734375])
     assert [s.hidden.item() for s in history] == pytest.approx([5.375, 5.0546875])
@@ -99,9 +94,6 @@ def test_one_sweep_preserves_local_partial_semantics_and_mixed_derivatives():
     y = model(LayerState(x)).hidden
     lower = model.step.lower_predictor.model.weight_params
     upper = model.step.upper_predictor.model.weight_params
-    # Write p,q for the feedforward scales, a,b for predictors.
-    # u=px, v=qu, g1=2a(au-x), g2=2b(bv-u). Differentiate
-    # u'=.5px+.25bv+.25u-.25g1 and v'=.5qu'+.5v-.25g2.
     grads = torch.autograd.grad(
         y.sum(),
         (x, model.block_model.scale, model.step.upper_block_model.scale, lower, upper),
@@ -164,8 +156,6 @@ def test_mean_square_is_per_example_over_valid_sites_and_features(batch_first):
         state = AttentionLayerState(first, key_padding_mask=padding)
         with RecurrentSlotLayout.bind(3, batch_first=batch_first):
             out = model(state)
-    # The first row has two valid errors, halving both gradients. The
-    # second has one. The third must never divide by zero.
     expected = x.new_tensor(
         [[[5.875], [11.75], [0]], [[5.375], [0], [0]], [[0], [0], [0]]]
     )
@@ -185,8 +175,6 @@ def test_gradient_boundary_detaches_both_prior_levels_but_reuses_fixed_evidence(
     cost = x.new_tensor(4.0, requires_grad=True)
     result = model(LayerState(x, loss=cost))
     assert result.hidden.item() == pytest.approx(5.0546875)
-    # Last tick only. Direct F1 input and the lower prediction target x
-    # give .5*3*(.5*2+.25*2)=2.25. Earlier levels have been detached.
     dx, dcost = torch.autograd.grad(result.hidden.sum() + result.loss, (x, cost))
     assert dx.item() == pytest.approx(2.25)
     assert dcost.item() == 1.0

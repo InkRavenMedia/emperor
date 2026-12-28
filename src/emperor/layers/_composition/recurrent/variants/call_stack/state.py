@@ -14,8 +14,6 @@ from emperor.layers._state import LayerState
 
 @dataclass(frozen=True, kw_only=True)
 class CallStackSnapshot:
-    """Per-example stack storage, operation outcome and one-step return operand."""
-
     POP: ClassVar[int] = 0
     KEEP: ClassVar[int] = 1
     PUSH: ClassVar[int] = 2
@@ -79,7 +77,6 @@ class CallStackSnapshot:
         frames = self.frames
         if frame is not None:
             rows = push.nonzero().flatten()
-            # Functional writes keep every still-reachable parent differentiable.
             frames = frames.index_put((rows, depth[rows]), frame[rows])
         shape = (active.size(0),) + (1,) * (returned.ndim - 1)
         return replace(
@@ -107,8 +104,6 @@ class CallStackSnapshot:
 
 @dataclass(kw_only=True)
 class CallStackLayerState(LayerState):
-    """Optional training actions, task write schedule and final stack diagnostics."""
-
     key_padding_mask: Tensor | None = None
     action_hints: Tensor | None = None
     write_mask: Tensor | None = None

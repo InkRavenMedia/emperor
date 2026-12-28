@@ -35,8 +35,6 @@ class DeltaWrites(MatrixWrites):
         discarded: Tensor | None,
     ) -> Tensor:
         strength = self.strength[..., block, None]
-        # Expand the decayed prediction into its incoming and earlier-write parts.
-        # Each row's innovation depends only on preceding innovations.
         prediction = self._read_memory(keys, state, carry, discarded)
         residual = strength * (self.value[..., block, :] - prediction)
         if local is None:
@@ -49,8 +47,6 @@ class DeltaWrites(MatrixWrites):
 
 
 class GatedDeltaNet(RecurrentMixer):
-    """Decay, write a fraction of the prediction error, then read the updated memory."""
-
     VALIDATOR = GatedDeltaNetValidator
     DEFAULT_CHUNK_SIZE = 64
     decay_model: nn.Module
@@ -65,15 +61,11 @@ class GatedDeltaNet(RecurrentMixer):
     ) -> DeltaWrites:
         decay = self._project(tokens, self.decay_model, projections).transpose(1, 2)
         write = self._project(tokens, self.write_model, projections).transpose(1, 2)
-        # k/max(||k||, floor) writes nothing at zero but retains a learning
-        # signal. In FP16 cap this slope at 32, or 4096 together with read RMS.
         floor = (
             torch.finfo(torch.float16).eps ** 0.5
             if self.projections.uses_fp16(tokens)
             else 1e-6
         )
-        # Unit directions are scale invariant above the floor. Reduce by the
-        # largest magnitude before squaring so finite large keys stay nonzero.
         linear_algebra = cast("_LinearAlgebra", torch.linalg)
         scale = linear_algebra.vector_norm(
             key.detach(), ord=torch.inf, dim=-1, keepdim=True

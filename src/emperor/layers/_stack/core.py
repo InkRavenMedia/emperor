@@ -53,7 +53,6 @@ class LayerStack(LayerModuleBase):
 
     @classmethod
     def resolved_layer_configs(cls, cfg: LayerStackConfig) -> Iterator[LayerConfig]:
-        """Resolve the same per-layer overrides for validation without constructing parameters."""
         processing = cfg.processing_config()
         builder = LayerStackBuilder(
             processing, supports_rectangular_gate=cls._supports_rectangular_gate

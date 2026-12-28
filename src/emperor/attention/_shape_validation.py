@@ -38,8 +38,6 @@ class AttentionValidatorBase:
     def validate_bias_sum(padding: Tensor, pair: Tensor) -> None:
         if padding.is_meta:
             return
-        # The padding bias is constant across queries. Per-source extrema avoid
-        # broadcasting a shared pair mask into another dense batch-by-head tensor.
         batch = padding.size(0) if pair.ndim == 3 and pair.size(0) > 1 else 1
         values = (
             pair.detach()

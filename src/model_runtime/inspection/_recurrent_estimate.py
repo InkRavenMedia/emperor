@@ -84,8 +84,6 @@ class RecurrentEstimate:
         return estimate
 
     def _sites(self) -> int:
-        # A dense FFN width or a generator's internal size says nothing about
-        # the number of sites or channels in a recurrent state.
         if "SEQUENCE_LENGTH" in self.effective:
             return int(self.effective["SEQUENCE_LENGTH"])
         if "IMAGE_PATCH_SIZE" not in self.effective:

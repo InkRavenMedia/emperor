@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, eq=False)
 class MatrixWrites:
-    """One call's writes. State axes are [batch, head, key, value]."""
-
     key: Tensor
     value: Tensor
     log_decay: Tensor
@@ -48,20 +46,16 @@ class MatrixWrites:
             carry, local = self._decay_factors(log_decay[..., block])
             discarded = None
             if reset is not None:
-                # Cut gradients across exact zero carries, including those from
-                # the final-state loss, before differentiating the exponential.
                 discarded = carry == 0
                 carry = carry.masked_fill(discarded, 0)
             writes = self._block_writes(block, keys, state, carry, local, discarded)
             inherited = self._read_memory(queries, state, carry, discarded)
             if local is None:
-                # Expanding the single read reuses the saved incoming state.
                 weight = (queries * keys).sum(-1, keepdim=True)
                 reads.append(inherited + weight * writes)
                 state = state * carry + keys.mT @ writes
                 continue
             reads.append(inherited + ((queries @ keys.mT) * local) @ writes)
-            # Only the last row of the time weights is needed to advance the state.
             state = state * carry[..., -1:, :] + (keys.mT * local[..., -1:, :]) @ writes
         return (reads[0] if length == 1 else torch.cat(reads, dim=-2)), state
 
@@ -69,9 +63,6 @@ class MatrixWrites:
     def _read_memory(
         rows: Tensor, state: Tensor, carry: Tensor, discarded: Tensor | None
     ) -> Tensor:
-        # Scale before the contraction to avoid overflow in the forward pass.
-        # Mask the result so backward never multiplies a later segment's
-        # cotangent by a discarded, potentially huge incoming state.
         reads = (rows * carry) @ state
         if discarded is not None:
             reads.masked_fill_(discarded, 0)
@@ -81,9 +72,6 @@ class MatrixWrites:
     def _decay_factors(log_decay: Tensor) -> tuple[Tensor, Tensor | None]:
         if log_decay.size(-1) == 1:
             return log_decay.exp().unsqueeze(-1), None
-        # Column zero carries the incoming state. Column j+1 starts *after* write j.
-        # Direct lower-triangle accumulation avoids both underflowing ratios
-        # and subtracting infinite prefix sums after a reset.
         steps = log_decay.unsqueeze(-1).expand(-1, -1, -1, log_decay.size(-1) + 1)
         weights = steps.tril().cumsum(-2).exp().tril(diagonal=1)
         return weights[..., :1], weights[..., 1:]
@@ -101,16 +89,12 @@ class MatrixWrites:
 
 
 class StreamingMixer(LearnedTokenMixer):
-    """Precision and reset semantics shared by caller-owned sequence caches."""
-
     @staticmethod
     def state_dtype(x: Tensor) -> torch.dtype:
         return torch.float64 if x.dtype == torch.float64 else torch.float32
 
     @staticmethod
     def _initial_reset_rows(reset: Tensor, excluded: Tensor | None) -> Tensor:
-        # A reset before or at the first valid token discards the whole incoming
-        # cache. An entirely padded row with no reset retains its previous state.
         if excluded is None:
             return reset[:, :1]
         event = (reset | ~excluded).to(torch.int8)
@@ -118,8 +102,6 @@ class StreamingMixer(LearnedTokenMixer):
 
 
 class RecurrentMixer(StreamingMixer):
-    """Causal matrix memory with explicit, differentiable state per invocation."""
-
     VALIDATOR = RecurrentMixerValidator
     DEFAULT_CHUNK_SIZE: int
     query_model: nn.Module
@@ -150,11 +132,6 @@ class RecurrentMixer(StreamingMixer):
         k_padding_mask: Tensor | None = None,
         reset_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor | None]:
-        """Return output, final [batch, head, key, value] memory and child losses.
-
-        True resets a sample before the marked token, even on a padded step.
-        Padding alone preserves memory. Both masks are batch-first or unbatched.
-        """
         self.VALIDATOR.validate_forward_inputs(
             self, x, x, x, k_padding_mask, None, None, None
         )
@@ -204,8 +181,6 @@ class RecurrentMixer(StreamingMixer):
             key = key.masked_fill(padding, 0)
             value = value.masked_fill(padding, 0)
         writes = self._project_writes(tokens, projections, key, value)
-        # At a zero read the RMS gain is 1/sqrt(epsilon). Bound this factor
-        # by 128 when gradients return through half-precision projections.
         epsilon = self.norm_epsilon
         if self.projections.uses_fp16(tokens):
             epsilon = max(epsilon, torch.finfo(torch.float16).tiny)
@@ -230,4 +205,4 @@ class RecurrentMixer(StreamingMixer):
         key: Tensor,
         value: Tensor,
     ) -> MatrixWrites:
-        """Attach the variant's decays and any prediction correction to the writes."""
+        pass

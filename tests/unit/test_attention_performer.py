@@ -39,7 +39,6 @@ def _config(config_class=attention.PerformerAttentionConfig, **options):
 
 
 def _literal_features(tokens, matrix, floor):
-    # Evaluate each sampled coordinate independently of the factored path.
     width = tokens.size(-1)
     directions = matrix.unbind()
     scaled = tokens / sqrt(sqrt(width))
@@ -205,7 +204,6 @@ def test_invalid_settings_rejected_before_projection_rng(name, bad):
 @pytest.mark.parametrize("floor", [torch.finfo(torch.float32).tiny, exp(40)])
 def test_feature_floor_includes_both_positive_endpoints(floor):
     model = _config(feature_count=1, feature_epsilon=floor).build()
-    # A vanishing exponential isolates the additive floor.
     actual = model.processor.feature_map(torch.full((1, 4), 1e5, dtype=torch.float64))
     assert actual.item() == floor
 
@@ -217,7 +215,6 @@ def test_one_complete_block_draws_cpu_double_radii_under_a_meta_default():
     features = layer.processor.feature_map
     assert all(buf.device.type == "cpu" for buf in features.buffers())
     stream = torch.Generator(device="cpu").manual_seed(42)
-    # A single square Gaussian block supplies directions, then independent radii.
     torch.randn(4, 4, dtype=torch.float64, generator=stream)
     radii = torch.randn(4, 4, dtype=torch.float64, generator=stream).norm(dim=1)
     torch.testing.assert_close(features.projection_matrix.norm(dim=1), radii)
@@ -231,7 +228,6 @@ def test_gaussian_orthogonal_blocks_are_persistent_and_private(count):
     layer = cfg.build()
     after = torch.random.get_rng_state()
     torch.manual_seed(72)
-    # A pure ELU feature map consumes no RNG beyond the common projections.
     linear = _config(attention.LinearAttentionConfig).build()
     assert torch.equal(after, torch.random.get_rng_state())
     torch.testing.assert_close(tuple(linear.parameters()), tuple(layer.parameters()))
@@ -255,7 +251,6 @@ def test_gaussian_orthogonal_blocks_are_persistent_and_private(count):
             normalized @ normalized.T, target, atol=1e-12, rtol=1e-12
         )
     if count is None:
-        # Fixed-norm ORFs and the biased signs of raw QR both fail here.
         assert matrix.norm(dim=1).std() > 0.25
         first = matrix[::4, 0]
         assert first.amin() < 0 and first.amax() > 0
@@ -317,7 +312,6 @@ def test_softmax_approximation_on_moderate_inputs_is_separate_from_sampled_equiv
     actual, weights, loss = layer(q, k, v)
     assert weights is loss is None
     exact = torch.softmax(q @ k.T / sqrt(2), dim=1) @ v
-    # Fixed-seed, small-norm diagnostic only. This is not a uniform accuracy bound.
     assert 1e-8 < (actual - exact).abs().max() < 0.04
 
 
@@ -440,7 +434,6 @@ def test_tiny_epsilon_sampled_features_after_cast(causal, log_mass):
     layer = _identity(
         1, feature_count=1, epsilon=epsilon, causal_attention_mask_flag=causal
     ).float()
-    # With one zero direction the two feature exponents sum to -x².
     layer.processor.feature_map.projection_matrix.zero_()
     x = torch.tensor([[sqrt(-log_mass)]], requires_grad=True)
     actual = layer(x, x, x)[0]
@@ -454,8 +447,6 @@ def test_tiny_epsilon_sampled_features_after_cast(causal, log_mass):
 def test_rank_deficient_thin_qr_still_produces_orthonormal_directions():
     from emperor.attention._variants.performer.feature_map import FavorFeatureMap
 
-    # A finite draw can have a zero column. A zero diagonal of R must
-    # preserve the corresponding unit vector from Q.
     blocks = torch.tensor(
         [
             [[-2.0, 0.0], [0.0, 0.0], [0.0, 0.0]],

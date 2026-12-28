@@ -1,5 +1,3 @@
-"""Numerical contracts for a bounded damped fixed-point solve."""
-
 import pytest
 import torch
 
@@ -48,7 +46,6 @@ def _model(*, scale=0.5, initial=0.0, **options):
     [(0, 1.75, 2.0), (1, 1.50, 2.0), (2, 1.0, 1.5)],
 )
 def test_three_steps_and_truncated_derivatives(prefix, x_derivative, scale_coefficient):
-    # z0 = 0, z_{n+1} = 0.5 z_n + x. Each suffix treats its start as constant.
     model = _model(no_gradient_transition_count=prefix)
     x = torch.tensor([[2.0, -0.5]], dtype=torch.float64, requires_grad=True)
     output = model(FixedPointLayerState(hidden=x))
@@ -118,7 +115,6 @@ def test_released_and_paper_residual_axes_differ(tokenwise, expected):
 
 
 def test_equality_is_not_strict_convergence_and_zero_tolerance_forces_budget():
-    # First residual is exactly 0.5. Second iteration reduces it to 0.2.
     model = _model(steps=4, solver={"tolerance": 0.5, "epsilon": 1.0})
     x = torch.ones(1, 2, dtype=torch.float64)
     result = model(FixedPointLayerState(hidden=x))
@@ -146,7 +142,6 @@ def test_solver_waits_for_a_tracked_call_before_freezing(controls):
 
 
 def test_decay_changes_only_the_next_step_and_zero_is_checked_after_the_move():
-    # F(z, 0)=-z oscillates exactly until the next damping factor becomes 1/2.
     model = _model(
         steps=7,
         scale=-1.0,

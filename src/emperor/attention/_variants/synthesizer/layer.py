@@ -10,8 +10,6 @@ from emperor.attention._variants.synthesizer.validation import SynthesizerValida
 
 
 class SynthesizerAttention(MultiHeadAttentionAbstract):
-    """Attention scores from fixed positions or a query network, without learned keys."""
-
     cfg: SynthesizerAttentionConfig
     VALIDATOR = SynthesizerValidator
 

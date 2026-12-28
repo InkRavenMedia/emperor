@@ -7,4 +7,4 @@ from emperor.layers import MaskedSequenceLayerState
 
 @dataclass
 class AttentionLayerState(MaskedSequenceLayerState):
-    """Sequence inputs for attention modules."""
+    pass

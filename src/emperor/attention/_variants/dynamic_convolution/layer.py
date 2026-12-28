@@ -12,8 +12,6 @@ from emperor.attention._variants.dynamic_convolution.validation import (
 
 
 class DynamicConvolution(LearnedTokenMixer):
-    """Predict per-token temporal taps shared within each channel group."""
-
     VALIDATOR = DynamicConvolutionValidator
     generator_model: nn.Module
 
@@ -41,14 +39,11 @@ class DynamicConvolution(LearnedTokenMixer):
         windows = torch.unflatten(
             padded.unfold(1, self.kernel_size, 1), 2, (self.num_heads, -1)
         )
-        # A flattened batched matmul would save a contiguous copy of every
-        # overlapping window for backward. Preserve the padded storage view.
         mixed = (windows * weights.unsqueeze(-2)).sum(dim=-1)
         output = self._project(mixed.flatten(2), self.output_model, state)
         return output, state.auxiliary_loss
 
     def __normalize_taps(self, logits: Tensor, excluded: Tensor | None) -> Tensor:
-        # Keep every predicted tap through softmax, including when K exceeds T.
         if not self.valid_taps_only:
             return logits.softmax(dim=-1)
         valid = (

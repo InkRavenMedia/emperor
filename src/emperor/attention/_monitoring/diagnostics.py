@@ -95,7 +95,6 @@ class AttentionMonitorAdapter:
         if isinstance(processor, ProcessorBase) and not isinstance(
             processor, IndependentProcessor
         ):
-            # Kernel, signed and stateful methods have no softmax QK probability map.
             return AttentionMonitorAdapter(allow_approximation=False)
         return _DEFAULT_ATTENTION_MONITOR_ADAPTER
 
@@ -186,8 +185,6 @@ class AttentionDiagnostics:
             monitor_adapter,
         )
         normalized = observation.normalized_attention_weights
-        # Detach creates different Tensor objects even when dropout and the
-        # final dtype conversion both leave the same strided view intact.
         if (
             normalized is not None
             and exact_weights is not None
@@ -204,8 +201,6 @@ class AttentionDiagnostics:
             observation.raw_attention_logits
         )
         token_padding = self.__token_padding_fraction(observation.key_padding_mask)
-        # Processors expose a merged pair mask, including finite additive biases.
-        # Token mixers only mask whole tokens and never construct a pair mask.
         if processor_inputs is not None:
             mask_coverage = self.mask_coverage(processor_inputs.merged_attention_mask)
         elif token_padding is not None:
@@ -262,12 +257,10 @@ class AttentionDiagnostics:
             return None, None
         zeros = exact.detach() == 0
         weight_zeros = zeros.mean(dtype=torch.float32)
-        # Returned weights alone also reveal support when dropout is disabled.
         if normalized is None and dropout_probability == 0:
             normalized = exact
         if normalized is None or normalized.shape != exact.shape:
             return weight_zeros, None
-        # A probability that rounds to zero in the returned dtype is not observed dropout.
         eligible = normalized.detach().to(exact.dtype) > 0
         count = eligible.sum()
         if not count:

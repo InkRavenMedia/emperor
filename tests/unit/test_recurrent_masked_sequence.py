@@ -1,5 +1,3 @@
-"""Masks on layer-owned recurrent states must reach real encoder attention."""
-
 import pytest
 import torch
 

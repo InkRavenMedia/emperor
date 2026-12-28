@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class EquilibriumStatus:
-    """Detached per-example stopping evidence, including the next step size."""
-
     residual: Tensor
     converged: Tensor
     exhausted: Tensor

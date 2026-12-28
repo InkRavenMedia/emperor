@@ -36,7 +36,6 @@ class SynthesizerProcessor(MaskedAttentionProcessor):
             self.projection_roles = ("query", "value")
         elif self.mode is SynthesizerModeOptions.FACTORIZED:
             rank = cfg.rank or min(8, target, source)
-            # Unit marginal variance for each reconstructed logit.
             scale = rank**-0.25
             self.target_factor = nn.Parameter(torch.randn(heads, target, rank) * scale)
             self.source_factor = nn.Parameter(torch.randn(heads, source, rank) * scale)
