@@ -44,7 +44,23 @@ class SinkhornSelection(nn.Module):
         )
         scores = logits
         if transport:
-            plan = self.__log_plan(active.detach())
+            from emperor.supervision import SupervisionContext
+
+            groups = SupervisionContext.groups_for(logits.size(0))
+            if groups is None:
+                plan = self.__log_plan(active.detach())
+            else:
+                if mask is not None:
+                    groups = groups[mask[:, 0] != 0]
+                plan = torch.empty_like(
+                    active,
+                    dtype=torch.float64
+                    if active.dtype == torch.float64
+                    else torch.float32,
+                )
+                for group in groups.unique():
+                    selected = groups == group
+                    plan[selected] = self.__log_plan(active.detach()[selected])
             if mask is None:
                 scores = plan
             else:

@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -106,7 +107,12 @@ class SparseTopKAttentionProjector(ProjectorBase):
                 routing = self.__route_queries(query_rows, state, active)
         state.routing = routing
         projected = self.__project_expert_rows(
-            query_rows, self.query_model, routing, state, self.query_key_projection_dim
+            query_rows,
+            self.query_model,
+            routing,
+            state,
+            self.query_key_projection_dim,
+            query.size(0),
         )
         projected = routing.restore_rows(projected, token_count)
         query = projected.view(
@@ -199,11 +205,23 @@ class SparseTopKAttentionProjector(ProjectorBase):
             else compact_source
         )
         if self.use_kv_expert_models_flag:
-            projection = self.__project_expert_rows(rows, model, routing, state, width)
+            projection = self.__project_expert_rows(
+                rows, model, routing, state, width, features.size(0)
+            )
         elif rows.size(0):
             if state.active_rows:
                 state.active_rows.pop(model, None)
-            projection = self._forward_accumulating_loss(model, rows, state)
+            scope = SupervisionContext.current()
+            with (
+                scope.projection(
+                    features.size(0), batch_first=False, selected=routing.active_rows
+                )
+                if scope is not None
+                else nullcontext()
+            ):
+                # These rows are already compact. Re-inferring length from
+                # their count would discard the original position map.
+                projection = self.projections.project(model, rows, state, None)
         else:
             if state.active_rows and model in state.active_rows:
                 state.add_loss(self.projections.empty_loss(model, rows))
@@ -218,12 +236,19 @@ class SparseTopKAttentionProjector(ProjectorBase):
         routing: SparseAttentionRouting,
         state: AttentionProjectionState,
         width: int,
+        length: int,
     ) -> Tensor:
         if not rows.size(0):
             return rows.new_empty((0, self.top_k, width))
-        projection, routing.skip_mask, loss = model(
-            rows, routing.probabilities, routing.indices, routing.skip_mask
-        )
+        scope = SupervisionContext.current()
+        with (
+            scope.projection(length, batch_first=False, selected=routing.active_rows)
+            if scope is not None
+            else nullcontext()
+        ):
+            projection, routing.skip_mask, loss = model(
+                rows, routing.probabilities, routing.indices, routing.skip_mask
+            )
         state.add_loss(loss)
         return projection.view(rows.size(0), self.top_k, width)
 
@@ -246,12 +271,22 @@ class SparseTopKAttentionProjector(ProjectorBase):
                     .clone()
                 )
         assignment_rows = rows.reshape(-1, self.value_projection_dim)
-        output, _, loss = self.output_model(
-            assignment_rows,
-            routing.probabilities,
-            routing.indices,
-            routing.skip_mask,
-            preassigned=True,
-        )
+        scope = SupervisionContext.current()
+        with (
+            scope.projection(
+                token_count // max(1, scope.rows.numel()),
+                batch_first=False,
+                selected=routing.active_rows,
+            )
+            if scope is not None
+            else nullcontext()
+        ):
+            output, _, loss = self.output_model(
+                assignment_rows,
+                routing.probabilities,
+                routing.indices,
+                routing.skip_mask,
+                preassigned=True,
+            )
         state.add_loss(loss)
         return routing.restore_rows(output, token_count)

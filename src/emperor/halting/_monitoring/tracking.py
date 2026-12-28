@@ -324,18 +324,23 @@ class _HaltingAttachment:
         **kwargs: object,
     ) -> tuple["HaltingStateBase", Tensor]:
         observation = self.bindings.pending_observation(self.__new_observation)
+        from emperor.supervision import SupervisionContext
+
+        state, hidden = original(previous_state, *args, **kwargs)
+        recorded = SupervisionContext.task_state(state, hidden.size(0))
+        if recorded is None:
+            return state, hidden
         if observation is None and previous_state is None:
             self.tracker.begin_forward()
-        state, hidden = original(previous_state, *args, **kwargs)
         if observation is None:
-            self.tracker.record_step(state)
+            self.tracker.record_step(recorded)
         else:
             # A separate target starts a fresh chain. A nested target extends
             # the source chain, including the state at its provisional readout.
             if previous_state is None:
                 observation.steps.clear()
             observation.final = None
-            observation.steps.append(state)
+            observation.steps.append(recorded)
         return state, hidden
 
     def __finalize(
@@ -346,12 +351,17 @@ class _HaltingAttachment:
         *args: object,
         **kwargs: object,
     ) -> tuple[Tensor, Tensor]:
+        from emperor.supervision import SupervisionContext
+
         hidden, ponder_loss = original(state, *args, **kwargs)
+        recorded = SupervisionContext.task_state((ponder_loss, state), hidden.size(0))
+        if recorded is None:
+            return hidden, ponder_loss
         observation = self.bindings.pending_observation(self.__new_observation)
         if observation is None:
-            self.tracker.record_final(ponder_loss, state)
+            self.tracker.record_final(*recorded)
         else:
-            observation.final = ponder_loss, state
+            observation.final = recorded
         return hidden, ponder_loss
 
 

@@ -65,6 +65,11 @@ class DecayAbstract(nn.Module):
         )
         self.schedule.set_run_value(decay_counter, decay_steps[-1:])
         row_factors = factors.repeat_interleave(rows_per_call)
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        if scope is not None and scope.batch_size == row_factors.numel():
+            row_factors = row_factors[scope.rows % scope.batch_size]
         return parameters * row_factors.view(-1, *([1] * parameters.ndim))
 
     @staticmethod

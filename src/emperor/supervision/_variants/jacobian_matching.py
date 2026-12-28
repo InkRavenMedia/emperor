@@ -39,13 +39,15 @@ class JacobianMatchingSupervision(RepresentationSupervision):
         )
         clean = views.reference_input(binding)
         base = (
-            views.replay(binding, views.student, full_precision=True)
+            views.require(binding, views.student, full_precision=True)
             if mixed
             else views.live.context
         )
-        target = views.replay(binding, clean, teacher=True, full_precision=mixed)
-        left = views.replay(binding, views.student + delta, full_precision=mixed)
-        right = views.replay(binding, clean + delta, teacher=True, full_precision=mixed)
+        target = views.require(binding, clean, teacher=True, full_precision=mixed)
+        left = views.require(binding, views.student + delta, full_precision=mixed)
+        right = views.require(
+            binding, clean + delta, teacher=True, full_precision=mixed
+        )
         ordered = delta if batch_first else delta.transpose(0, 1)
         visible = ordered.flatten(1).ne(0).any(1)
         student = SupervisionContext(base.rows)

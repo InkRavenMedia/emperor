@@ -25,6 +25,7 @@ from emperor.supervision import (
     RelationalDistillationSupervisionConfig,
     RelationOptions,
     SimilarityPreservingRoutingSupervisionConfig,
+    SupervisionContext,
     SupervisionLossOptions,
     TargetOptions,
     TeacherConfig,
@@ -218,33 +219,55 @@ def compressed(**extra):
     ).network
 
 
-def test_comparison_bypasses_compression_only_on_same_masked_reference():
+@pytest.mark.parametrize("dropout", [0.0, 0.25])
+def test_comparison_bypasses_compression_only_on_same_masked_reference(dropout):
     torch.manual_seed(29)
     term = CompressionDistillationSupervisionConfig(weight=0.4, diagnostics_flag=True)
     model = compressed(compression_supervision_configs=[term])
     step = model.encoder.transformer.step
+    step.block_model.layers[
+        0
+    ].model.self_attention_layer.model.processor.dropout_probability = dropout
     lengths = []
     inputs = []
     restored = []
+    images = labeled_pair()[0]
+    mask = model.spatial_mask(images, deterministic=True)
+    state = torch.random.get_rng_state()
     with (
         model.encoder.patch.register_forward_pre_hook(
             lambda module, args: inputs.append(args[0].detach())
         ),
         step.block_model.register_forward_pre_hook(
-            lambda module, args: lengths.append(args[0].hidden.size(1))
+            lambda module, args: lengths.append(args[0].hidden.shape[:2])
         ),
         step.compressor.register_forward_hook(
-            lambda module, args, value: restored.append(value.hidden.size(1))
+            lambda module, args, value: restored.append(value.hidden.detach().clone())
         ),
     ):
-        images = labeled_pair()[0]
-        mask = model.spatial_mask(images, deterministic=True)
         _, _, aux = model(images, mask=mask)
-    assert lengths == [101, 101, 32, 32]
-    assert restored == [101] * 4
-    for incoming in inputs:
-        assert torch.equal(incoming, images.masked_fill(mask, 0))
-    assert len(inputs) == 2
+    assert lengths == [(4, 101)] * 2
+    after = torch.random.get_rng_state()
+    assert len(restored) == 2
+    for bypass in (False, True):
+        expected = []
+        torch.random.set_rng_state(state)
+        with (
+            torch.no_grad(),
+            SupervisionContext.bind(SupervisionContext(torch.arange(2), bypass=bypass)),
+            step.compressor.register_forward_hook(
+                lambda m, a, y, results=expected: results.append(y.hidden.clone())
+            ),
+        ):
+            model.encoder(images.masked_fill(mask, 0))
+        if not bypass:
+            assert torch.equal(after, torch.random.get_rng_state())
+        for actual, reference in zip(restored, expected, strict=True):
+            torch.testing.assert_close(
+                actual.chunk(2)[int(bypass)], reference, atol=3e-6, rtol=1e-5
+            )
+    (incoming,) = inputs
+    assert torch.equal(incoming, images.masked_fill(mask, 0).repeat(2, 1, 1, 1))
     assert aux.isfinite() and aux > 0
     aux.backward()
     assert any(
@@ -271,7 +294,7 @@ def test_slot_replay_and_restored_embedding_are_separate():
         lambda module, args: sizes.append(args[0].hidden.shape)
     ):
         _, _, aux = model(labeled_pair()[0])
-    assert sizes == [(2, 32, 8)] * 6
+    assert sizes == [(6, 32, 8)] * 2
     terms = [
         value
         for key, value in model.supervision.diagnostics.items()
@@ -316,10 +339,17 @@ def test_router_gradient_from_live_preferences_preserves_balancing_loss():
     torch.random.set_rng_state(initial)
     router = network.encoder.get_submodule(path)
     views = []
-    with router.register_forward_hook(
-        lambda _, args, out: views.append((args[0], out.hidden))
+    calls = []
+    with (
+        network.encoder.register_forward_pre_hook(
+            lambda m, a: calls.append(a[0].shape)
+        ),
+        router.register_forward_hook(
+            lambda _, args, out: views.append((args[0], out.hidden))
+        ),
     ):
         logits, decoded, aux = network(images, mask=mask)
+    assert calls == [images.shape]
     ((inputs, scores),) = views
     assert existing is not None and existing > 0
     torch.testing.assert_close(a, logits)
@@ -686,3 +716,73 @@ def test_manually_configured_class_consistency_requires_a_classification_head():
             )
         )
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        "vit/linear",
+        "vit/linear_adaptive",
+        "vit/expert_linear",
+        "vit/expert_linear_adaptive",
+    ],
+)
+def test_packed_vit_ema_matches_frozen_encoder_after_parameter_drift(package):
+    from copy import deepcopy
+
+    torch.manual_seed(127)
+    term = EmbeddingReconstructionSupervisionConfig(
+        teacher_config=TeacherConfig(option=TeacherOptions.EMA)
+    )
+    model = joint_model(term, package=package).network
+    reference = deepcopy(model.encoder)
+    with torch.no_grad():
+        for parameter in model.encoder.parameters():
+            parameter.add_(torch.randn_like(parameter) * 0.05)
+    images = labeled_pair()[0]
+    mask = model.spatial_mask(images, deterministic=True)
+    state = torch.random.get_rng_state()
+    packed = []
+    with model.encoder.register_forward_hook(lambda m, a, y: packed.append(y.hidden)):
+        model(images, mask=mask)
+    (hidden,) = packed
+    assert hidden.shape == (4, 26, 8)
+    with torch.no_grad():
+        torch.random.set_rng_state(state)
+        torch.testing.assert_close(hidden[2:], reference(images).hidden)
+        torch.random.set_rng_state(state)
+        torch.testing.assert_close(
+            hidden[:2], model.encoder(images.masked_fill(mask, 0)).hidden
+        )
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        dict(
+            layer_compression_option=CompressionOptions.SOFT_SLOT,
+            layer_compression_slots=8,
+        ),
+        dict(package="vit/expert_linear", num_experts=4, top_k=2),
+        dict(package="vit/expert_linear_adaptive", num_experts=4, top_k=2),
+    ],
+)
+def test_padded_compression_preserves_nested_outputs_and_expert_loss(settings):
+    torch.manual_seed(29)
+    term = CompressionDistillationSupervisionConfig(
+        weight=0.4, path="transformer.step.compressor"
+    )
+    model = compressed(compression_supervision_configs=[term], **settings)
+    images = labeled_pair()[0]
+    mask = model.spatial_mask(images, deterministic=True)
+    state = torch.random.get_rng_state()
+    packed = []
+    with model.encoder.register_forward_hook(
+        lambda m, a, y: packed.append((y.hidden, y.loss))
+    ):
+        model(images, mask=mask)
+    torch.random.set_rng_state(state)
+    expected = model.encoder(images.masked_fill(mask, 0))
+    ((hidden, loss),) = packed
+    torch.testing.assert_close(hidden[:2], expected.hidden, atol=5e-6, rtol=1e-5)
+    torch.testing.assert_close(loss, expected.loss)

@@ -72,12 +72,19 @@ class FeedForwardLayer(TransformerSublayer):
         self,
         state: LayerState,
     ) -> LayerState:
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
         if (
             isinstance(self.model, FeedForward)
             and isinstance(
                 state, (TransformerEncoderLayerState, TransformerDecoderLayerState)
             )
-            and (self.uses_soft_moe or state.sequence_expansions)
+            and (
+                self.uses_soft_moe
+                or state.sequence_expansions
+                or (scope is not None and scope.slot_dimensions is not None)
+            )
         ):
             output, loss = self.model(
                 state.hidden,

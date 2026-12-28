@@ -121,5 +121,12 @@ class LayerHaltingDelegate(Module):
         hidden, halting_loss = model.finalize_weighted_accumulation(
             halting_state, hidden
         )
+        if halting_loss.ndim:
+            from emperor.supervision import SupervisionContext
+
+            task = SupervisionContext.task_state(halting_loss, halting_loss.size(0))
+            if task is None:
+                return hidden, loss
+            halting_loss = task
         auxiliary_loss = LayerState.reduce_auxiliary_loss(halting_loss)
         return hidden, LayerState.sum_losses(loss, auxiliary_loss)

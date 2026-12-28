@@ -136,6 +136,15 @@ class BiasBalance(RoutingPolicy):
             observed = self.observation(ranked, original, indices)
             if mask is not None:
                 observed = observed[mask[:, 0] != 0]
+            from emperor.supervision import SupervisionContext
+
+            scope = SupervisionContext.current()
+            if scope is not None:
+                groups = scope.row_groups(logits.size(0))
+                if groups is not None:
+                    observed = observed[
+                        (groups if mask is None else groups[mask[:, 0] != 0]) == 0
+                    ]
             RoutingBatch.record(self, observed)
         return values, indices
 

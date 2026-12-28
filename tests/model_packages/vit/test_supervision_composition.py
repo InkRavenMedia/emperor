@@ -54,10 +54,10 @@ def run_cluster(levels, images):
     torch.manual_seed(71)
     calls = []
     with network.encoder.register_forward_pre_hook(
-        lambda _, args: calls.append(torch.is_grad_enabled())
+        lambda _, args: calls.append((torch.is_grad_enabled(), len(args[0])))
     ):
         logits, decoded, aux = network(images, mask=mask)
-    assert calls == ([False, True] if layer or recurrent or neuron else [True])
+    assert calls == [(True, len(images) * (2 if layer or recurrent or neuron else 1))]
     stats = network.supervision.diagnostics if any(levels) else {}
     terms = {
         key.split(".", 1)[1]: value
@@ -90,8 +90,8 @@ def test_nested_level_combinations_are_additive(all_levels, layer, recurrent, ne
     ]
     logits, decoded, aux, gradient, terms = all_levels[levels]
     assert existing > 0
-    torch.testing.assert_close(logits, baseline_logits, rtol=0, atol=0)
-    torch.testing.assert_close(decoded, baseline_decoder, rtol=0, atol=0)
+    torch.testing.assert_close(logits, baseline_logits, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(decoded, baseline_decoder, rtol=1e-5, atol=1e-6)
     torch.testing.assert_close(aux, existing + sum(terms.values()))
     expected = initial_grad.clone()
     for i, enabled in enumerate(levels):

@@ -9,7 +9,7 @@ import torch
 from torch import Tensor, nn
 
 from emperor.supervision._context import SupervisionContext, SupervisionSite
-from emperor.supervision._local import LocalReplay
+from emperor.supervision._local import LocalViews
 from emperor.supervision._options import SupervisionOptions
 from emperor.supervision._validation.batch import BatchValidator
 
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from emperor.compression import Compression
     from emperor.supervision._binding import Binding
     from emperor.supervision._context import SupervisionBatch
+    from emperor.supervision._operations import ViewOperations
 
 
 class Trace:
@@ -27,22 +28,17 @@ class Trace:
         batch: SupervisionBatch,
         bindings: tuple[Binding, ...],
         *,
-        context: SupervisionContext | None = None,
-        student: bool = False,
-        token_mask: Tensor | None = None,
         generator: torch.Generator | None = None,
     ) -> None:
         self.batch = batch
         self.bindings = bindings
-        self.token_mask = token_mask
-        self.student = student
-        self.context = context or SupervisionContext(
+        self.token_mask: Tensor | None = None
+        self.context = SupervisionContext(
             torch.arange(batch.support.shape[0], device=batch.support.device)
         )
         self.context.collect_cooperation = any(
             b.cfg.option is SupervisionOptions.NEURON_COOPERATION for b in bindings
         )
-        self.weights = token_mask.float().mean(-1) if token_mask is not None else None
         self.names: dict[nn.Module, str] = {}
         self.halting_layers: dict[nn.Module, str] = {}
         self.directional = any(
@@ -50,7 +46,7 @@ class Trace:
         )
         self.directional_steps: dict[nn.Module, str] = {}
         self.active_stack: list[Tensor | None] = []
-        self.local = LocalReplay(self, generator)
+        self.local = LocalViews(self, generator)
         self.slot_paths = {
             path
             for binding in bindings
@@ -88,7 +84,7 @@ class Trace:
 
     def __before(
         self, module: nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> None:
+    ) -> Any:
         if self.context is not SupervisionContext.current():
             return
         if module in self.halting_layers:
@@ -106,7 +102,8 @@ class Trace:
         if self.__thinking(module, args, kwargs):
             self.context.suspended += 1
         if not self.context.suspended and module in self.names:
-            self.local.capture(self.names[module], module, args, kwargs)
+            return self.local.begin(self.names[module], module, args, kwargs)
+        return None
 
     def __leave_layer(
         self, module: nn.Module, args: tuple[Any, ...], result: Any
@@ -120,7 +117,7 @@ class Trace:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         result: Any,
-    ) -> None:
+    ) -> Any:
         if self.context is not SupervisionContext.current():
             return
         if self.__thinking(module, args, kwargs):
@@ -133,6 +130,7 @@ class Trace:
         if module not in self.names:
             return
         path = self.names[module]
+        result = self.local.finish(path, result)
         hidden = self.hidden(result)
         router_inputs = None
         if getattr(module, "supervision_site", None) == "ROUTER":
@@ -143,14 +141,21 @@ class Trace:
             hidden = self.context.layout.aligned(hidden)
             if router_inputs is not None:
                 router_inputs = self.context.layout.aligned(router_inputs)
-        weights = self.weights[self.context.rows] if self.weights is not None else None
+        elif (
+            self.sequence_first
+            and hidden.ndim == 3
+            and hidden.size(1) == self.context.rows.numel()
+        ):
+            hidden = hidden.transpose(0, 1)
+            if router_inputs is not None:
+                router_inputs = router_inputs.transpose(0, 1)
         self.context.observe(
             path,
             hidden,
             neuron=getattr(module, "supervision_site", None) == "NEURON",
-            weights=weights,
             router_inputs=router_inputs,
         )
+        return result
 
     def __slots_call(
         self,
@@ -167,25 +172,37 @@ class Trace:
                 self.context.recurrence.active = self.context.recurrence.active.any(
                     1, keepdim=True
                 )
-            if self.context.suspended or not self.student or not self.local.by_path:
+            if self.context.suspended or not self.local.by_path:
                 return block(state)
             valid = self.local.slot_support(
                 state.hidden, sequence_first, compressor.cfg.prefix_tokens
             )
+            padding = getattr(state, "key_padding_mask", None)
+            if padding is not None:
+                valid = valid & ~padding
             previous = self.local.slot_valid
             self.local.slot_valid = valid
             try:
                 if path is None or path not in self.slot_paths:
                     return block(state)
-                self.local.capture(path, block, (state,), {}, slot_valid=valid)
-                result = block(state)
+                changed = self.local.begin(path, block, (state,), {}, slot_valid=valid)
+                result = self.local.finish(
+                    path, block(changed[0][0] if changed else state), slot=True
+                )
                 self.context.observe(path + "#slots", result.hidden, valid=valid)
                 return result
             finally:
                 self.local.slot_valid = previous
 
-    def run(self, encoder: nn.Module, inputs: Tensor, kwargs: dict[str, Any]) -> Any:
+    def run(
+        self,
+        encoder: nn.Module,
+        inputs: Tensor,
+        kwargs: dict[str, Any],
+        operations: ViewOperations | None = None,
+    ) -> Any:
         sequence_first = kwargs.get("batch_first") is False
+        self.sequence_first = sequence_first
         with ExitStack() as stack:
             stack.enter_context(SupervisionContext.bind(self.context))
             self.context.run_slots = self.__slots_call
@@ -241,7 +258,9 @@ class Trace:
                 ):
                     continue
                 stack.enter_context(
-                    module.register_forward_pre_hook(self.__before, with_kwargs=True)
+                    module.register_forward_pre_hook(
+                        self.__before, with_kwargs=True, prepend=True
+                    )
                 )
                 if path in paths or thinking or module in self.directional_steps:
                     stack.enter_context(
@@ -255,13 +274,18 @@ class Trace:
                     )
             # A standalone block is its encoder's root. Its ordinary output
             # is already observed below, so only the local fork needs a hook.
-            if "" in self.local.by_path:
-                self.local.capture("", encoder, (inputs,), kwargs)
-            result = encoder(inputs, **kwargs)
+            changed = self.local.begin("", encoder, (inputs,), kwargs)
+            if operations is not None:
+                operations.inputs = changed[0][0] if changed else inputs
+            result = encoder(
+                *(changed[0] if changed else (inputs,)),
+                **(changed[1] if changed else kwargs),
+            )
+            result = self.local.finish("", result)
             # Events use batch-first coordinates even for a sequence-first
             # feed-forward entry point. Leave the actual task output alone.
             hidden = self.hidden(result)
             if sequence_first:
                 hidden = hidden.transpose(0, 1)
-            self.context.observe("", hidden, weights=self.weights)
+            self.context.observe("", hidden)
             return result

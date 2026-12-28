@@ -354,6 +354,18 @@ class Compression(Module, ABC):
         if padding is not None and unbatched:
             padding = padding.unsqueeze(0)
 
+        scope = SupervisionContext.current()
+        if scope is not None and scope.bypass_views and batch_size:
+            bypass = torch.isin(
+                scope.rows // scope.batch_size,
+                scope.rows.new_tensor(scope.bypass_views),
+            )
+            if bypass.all():
+                return block(state)
+            if bypass.any():
+                return self.__paired_sequences(
+                    block, state, sequence_first, scope, bypass, positions
+                )
         if padding is None and batch_size:
             caller_loss = state.loss
             batch_indices = torch.arange(batch_size, device=tokens.device)
@@ -372,6 +384,68 @@ class Compression(Module, ABC):
             )
         return replace(
             state, hidden=output.squeeze(0) if unbatched else output, loss=loss
+        )
+
+    def __paired_sequences(
+        self,
+        block: _Block,
+        state: LayerState,
+        sequence_first: bool,
+        scope: SupervisionContext,
+        bypass: Tensor,
+        positions: Tensor | None,
+    ) -> LayerState:
+        """Pad compressed rows for a shared block, then restore only those rows."""
+
+        rows = (~bypass).nonzero().flatten()
+        tokens = state.hidden
+        size, length, _ = tokens.shape
+        original_width = (
+            scope.slot_dimensions[1] if scope.slot_dimensions is not None else length
+        )
+        features = tokens[rows, :original_width]
+        with scope.select_rows(rows, scope.visit):
+            slots, compression_loss, context = self._compress(features, type(state))
+        width = slots.size(1)
+        counts = getattr(context, "counts", None)
+        if not isinstance(counts, Tensor):
+            counts = rows.new_full(rows.shape, width)
+        lengths = rows.new_full((size,), length).index_copy(0, rows, counts)
+        padding = torch.arange(length, device=rows.device)[None, :] >= lengths[:, None]
+        padded = torch.nn.functional.pad(slots, (0, 0, 0, length - width))
+        hidden = tokens.index_copy(0, rows, padded)
+        if sequence_first:
+            hidden = hidden.transpose(0, 1)
+        batch = torch.arange(size, device=rows.device)
+        inner = self._slot_state(state, hidden, batch, length, sequence_first)
+        inner = inner.with_key_padding(padding)
+        with (
+            scope.padded_slots(length, width),
+            RecurrentSlotLayout.bind(length, batch_first=not sequence_first),
+        ):
+            assert scope.run_slots is not None
+            processed = scope.run_slots(self, block, inner, batch, sequence_first)
+        output = (
+            processed.hidden.transpose(0, 1) if sequence_first else processed.hidden
+        )
+        with scope.select_rows(rows, scope.visit):
+            restored, restoration_loss = self.__restore_sequence(
+                features,
+                output[rows, :width],
+                context,
+                None if positions is None else positions[rows, :original_width],
+                type(state),
+            )
+        return replace(
+            state,
+            hidden=output.index_copy(
+                0,
+                rows,
+                torch.nn.functional.pad(restored, (0, 0, 0, length - original_width)),
+            ),
+            loss=state.sum_losses(
+                state.loss, compression_loss, processed.loss, restoration_loss
+            ),
         )
 
     def _per_image_models(self) -> Iterable[nn.Module]:

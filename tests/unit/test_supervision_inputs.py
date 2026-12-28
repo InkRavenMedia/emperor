@@ -199,7 +199,8 @@ def test_extra_token_masks_and_partial_references_reuse_identical_requests():
         lambda module, args: calls.append(args[0].detach())
     ):
         result = plan(model, x, x + 1, batch=inputs)
-    masked, partial, live = calls
+    (packed,) = calls
+    live, masked, partial = packed.chunk(3)
     assert (masked == 0).all(-1).sum() == 40
     assert (partial == 0).any() and ((partial == 0) <= (masked == 0)).all()
     assert torch.equal(live, x)

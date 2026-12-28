@@ -37,12 +37,29 @@ class PriceSelection(RoutingPolicy):
         prices = self.prices
         if self.training and torch.is_grad_enabled() and k < logits.size(1):
             prices = RoutingBatch.starting_prices(self, prices)
-            active = (
-                scores.detach() if mask is None else scores.detach()[mask[:, 0] != 0]
-            )
-            if active.shape[0]:
-                prices = self.__solve(active, k, prices)
-                RoutingBatch.record(self, prices.unsqueeze(0))
+            from emperor.supervision import SupervisionContext
+
+            groups = SupervisionContext.groups_for(logits.size(0))
+            if groups is None:
+                active = (
+                    scores.detach()
+                    if mask is None
+                    else scores.detach()[mask[:, 0] != 0]
+                )
+                if active.shape[0]:
+                    prices = self.__solve(active, k, prices)
+                    RoutingBatch.record(self, prices.unsqueeze(0))
+            else:
+                initial = prices
+                prices = initial.expand_as(scores).clone()
+                for group in groups.unique():
+                    selected = groups == group
+                    valid = selected if mask is None else selected & (mask[:, 0] != 0)
+                    if valid.any():
+                        solved = self.__solve(scores.detach()[valid], k, initial)
+                        prices[selected] = solved
+                        if group == 0:
+                            RoutingBatch.record(self, solved.unsqueeze(0))
         indices = (scores.detach() - prices).argsort(
             dim=1, descending=True, stable=True
         )[:, :k]

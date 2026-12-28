@@ -149,7 +149,7 @@ def test_different_routes_match_original_row_and_neuron_after_axons():
     records = {}
 
     def choose(_router, _args, result):
-        routes = student if torch.is_grad_enabled() else clean
+        routes = torch.cat((student, clean))
         values = result.hidden.new_tensor([3.0, 1.0]).expand_as(routes)
         return replace(
             result,
@@ -160,8 +160,9 @@ def test_different_routes_match_original_row_and_neuron_after_axons():
 
     def capture(_neuron, _args, result, *, index):
         # The first visit is the only one compared. Later calls may run on smaller groups.
-        key = torch.is_grad_enabled(), index
-        records.setdefault(key, result.hidden)
+        count = (student == index).sum().item()
+        records.setdefault((True, index), result.hidden[:count])
+        records.setdefault((False, index), result.hidden[count:].detach())
 
     images = torch.randn(4, 3, 32, 32, requires_grad=True)
     mask = model.spatial_mask(images, deterministic=True)
@@ -220,7 +221,10 @@ def test_leave_one_out_credits_only_a_unique_helpful_message(tied):
             head.bias_params.zero_()
 
     def message(_neuron, _args, result, *, value):
-        hidden = result.hidden * 0 + (value if torch.is_grad_enabled() else 0.0)
+        hidden = (
+            result.hidden * 0
+            + (SupervisionContext.current().rows < 2)[:, None, None] * value
+        )
         return replace(result, hidden=hidden)
 
     with ExitStack() as stack:
@@ -308,8 +312,8 @@ def test_neuron_mask_replays_preserve_task_routes_and_counters(policy):
         torch.random.set_rng_state(rng)
         actual, reconstruction, aux = guided(images, mask=mask)
         assert torch.equal(torch.random.get_rng_state(), after)
-        torch.testing.assert_close(actual, logits, atol=0.0, rtol=0.0)
-        torch.testing.assert_close(reconstruction, pixels, atol=0.0, rtol=0.0)
+        torch.testing.assert_close(actual, logits, rtol=1e-5, atol=1e-6)
+        torch.testing.assert_close(reconstruction, pixels, rtol=1e-5, atol=1e-6)
         assert existing > 0 and aux > existing
         for before, current in zip(
             baseline.encoder.transformer.cluster.values(),
@@ -337,7 +341,8 @@ def test_sequential_neuron_selected_by_its_position_in_the_chain(step):
         lambda _, args, result: observed.append(result.hidden)
     ):
         _, _, aux = model(images, mask=mask)
-    target, source = observed
+    (packed,) = observed
+    source, target = packed.split([len(packed) - 2, 2])
     support = F.unfold(mask.float(), 8, stride=6).mean(1)
     expected = (source[:, 1:] - target[:, 1:]).square().mean(-1)
     torch.testing.assert_close(
@@ -385,7 +390,8 @@ def test_second_visit_excludes_rows_halted_only_in_the_student():
         ),
     ):
         _, _, aux = model(images, mask=mask)
-    target, source = observed
+    (packed,) = observed
+    source, target = packed.split([len(packed) - 2, 2])
     assert target.size(0) == 2 and source.size(0) == 1
     support = F.unfold(mask[:1].float(), 8, stride=6).mean(1)
     score = (target[0, 1:] - source[0, 1:]).square().mean(-1)
@@ -594,15 +600,27 @@ def test_latest_visit_reduces_simultaneous_branches_per_row(cooperation, frequen
         hidden, probs, coords, loss = result
         # Row 0 has messages from Neurons 1 and 3. Row 1 has escaped.
         choices = coords.new_tensor([[[1, 1, 1], [3, 1, 1]], [[0, 0, 0], [0, 0, 0]]])
-        return hidden, probs, choices, loss
+        return hidden, probs, choices.repeat(2, 1, 1), loss
 
     def constant(_neuron, _args, result, *, value):
         return replace(
             result,
-            hidden=result.hidden * 0 + (value if torch.is_grad_enabled() else 0.0),
+            hidden=result.hidden * 0
+            + (SupervisionContext.current().rows < 2)[:, None, None] * value,
         )
 
+    calls = []
     with ExitStack() as stack:
+        stack.enter_context(
+            model.encoder.register_forward_pre_hook(
+                lambda m, a: calls.append(a[0].shape[0])
+            )
+        )
+        stack.enter_context(
+            owner.register_forward_pre_hook(
+                lambda m, a: calls.append(a[0].hidden.size(0))
+            )
+        )
         stack.enter_context(first.terminal.register_forward_hook(depart))
         for index, neuron in enumerate(owner.cluster.values()):
             stack.enter_context(
@@ -611,6 +629,7 @@ def test_latest_visit_reduces_simultaneous_branches_per_row(cooperation, frequen
                 )
             )
         _, _, aux = model(labeled_pair()[0])
+    assert calls == [4, 4]
     if not cooperation:
         # Row 0 contributes (1²+5²)/2 from visit 2. Row 1 contributes (1²+3²)/2
         # from visit 1, the last time it produced a message.

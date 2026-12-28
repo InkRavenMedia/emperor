@@ -96,6 +96,12 @@ class SamplerUsageTrackerManager:
         usage_tracker = sampler.usage_tracker
         if usage_tracker is None:
             return
+        from emperor.supervision import SupervisionContext
+
+        task = SupervisionContext.task_state(output, output[0].size(0))
+        if task is None:
+            return
+        output = task
         values, indices, mask, loss = output
         if sampler.sampler_config.has_routing_policy:
             if mask is not None:
