@@ -28,6 +28,8 @@ const CONFIG_SUPPLEMENT_DETAIL_KEYS = new Set([
   "preservedPositions",
   "generatedPositions",
   "generatorGate",
+  "patchGrid",
+  "protectedPositions",
 ]);
 
 export function nodeBadges(details: GraphNode["details"]) {
@@ -40,6 +42,9 @@ export function nodeBadges(details: GraphNode["details"]) {
   }
   if (typeof details.restorationOption === "string") {
     badges.push(["restore", details.restorationOption]);
+  }
+  if (typeof details.decoderOption === "string") {
+    badges.push(["decoder", details.decoderOption]);
   }
   if (typeof details.activation === "string" && details.activation !== "DISABLED") {
     badges.push(["act", details.activation]);

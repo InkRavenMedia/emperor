@@ -320,7 +320,14 @@ class _CompressionDetailsAdapter:
             maxSlots=module.max_slots,
             shareParameters=bool(module.cfg.share_parameters_flag),
         )
-        length = module.cfg.sequence_length
+        decoder = module.cfg.selected_decoder
+        if module.restoration_option is RestorationOptions.DECOMPRESS:
+            context.details["decoderOption"] = decoder.name if decoder else "NATIVE"
+        layout = module.cfg.patch_layout
+        if layout is not None:
+            context.details["patchGrid"] = [layout.rows, layout.columns]
+            context.details["protectedPositions"] = module.cfg.prefix_tokens
+        length = layout.length if layout else module.cfg.sequence_length
         if length is None:
             return
         context.details["sequenceLength"] = length

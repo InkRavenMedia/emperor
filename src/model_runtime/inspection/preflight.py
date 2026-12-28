@@ -232,6 +232,13 @@ class _InspectionPreflight:
     def validate(self, minimum_estimate: int = 0) -> int:
         self._validate_maximum_declarations()
         self._validate_field_values()
+        compression = CompressionEstimate(
+            self._limits, self._configured_adaptive_head_estimate, _nested_config_sizes
+        )
+        if self._configuration is None:
+            for key, value in self._overrides.items():
+                if "compression" in key.lower() and isinstance(value, ConfigBase):
+                    compression.validate_sizes(value)
         multiplier = self._dense_parameter_multiplier()
         estimate = max(
             minimum_estimate,
@@ -240,9 +247,7 @@ class _InspectionPreflight:
             + self._role_estimate(multiplier),
         )
         estimate += self._feedback_estimate(multiplier)
-        estimate += CompressionEstimate(
-            self._limits, self._configured_adaptive_head_estimate, _nested_config_sizes
-        ).total(self._configuration, multiplier)
+        estimate += compression.total(self._configuration, multiplier)
         maximum, maximum_source = self._maximum_parameter_estimate()
         if estimate > maximum:
             raise InspectionError(

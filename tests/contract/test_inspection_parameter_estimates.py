@@ -13,6 +13,7 @@ from emperor.attention import (
 )
 from emperor.augmentations.adaptive_parameters import MatrixWeightsMixtureConfig
 from emperor.compression import (
+    Compression,
     CompressionConfig,
     CompressionOptions,
     RestorationOptions,
@@ -149,7 +150,14 @@ def test_inspection_budgets_both_arms_of_a_mirrored_compression_model(
     assert estimate - baseline == compressor_parameters
 
 
-@pytest.mark.parametrize("method", CompressionOptions)
+@pytest.mark.parametrize(
+    "method",
+    [
+        method
+        for method in CompressionOptions
+        if method is not CompressionOptions.DYNAMIC_CHUNK
+    ],
+)
 @pytest.mark.parametrize(
     ("slots", "gate", "custom"), [(2, False, False), (2, True, True), (5, True, False)]
 )
@@ -181,10 +189,42 @@ def test_append_estimate_only_budgets_generated_positions_and_an_active_gate(
     estimate = preflight_inspection_configuration(
         package, overrides, preset, effective_configuration=configuration
     )
-    inputs = plain.hidden_dim if method is CompressionOptions.SOFT_SLOT else 5
+    width = plain.hidden_dim
+    if method is CompressionOptions.TOKEN_MIXER:
+        compression = (5 + 1) * slots
+    elif method in (
+        CompressionOptions.SOFT_SLOT,
+        CompressionOptions.SOFT_CLUSTER,
+        CompressionOptions.OPTIMAL_TRANSPORT,
+    ):
+        compression = (width + 1) * slots
+    elif method is CompressionOptions.LOCAL_PROJECTION:
+        capacity = (5 + slots - 1) // slots
+        compression = (capacity * width + 1) * width
+    elif method is CompressionOptions.LATENT_RESAMPLER:
+        compression = slots * width + 4 * (width + 1) * width
+    else:
+        compression = 0
     generated = 5 - slots
-    expected = (inputs + 1) * slots + (slots + int(not custom)) * generated
+    expected = compression + (slots + int(not custom)) * generated
     assert estimate - baseline == expected + int(gate and generated > 0)
+    model = package.build_model(configuration)
+    (compressor,) = [
+        module for module in model.modules() if isinstance(module, Compression)
+    ]
+    assert estimate - baseline == sum(p.numel() for p in compressor.parameters())
+
+
+def test_variable_chunk_count_cannot_have_a_fixed_suffix() -> None:
+    config = CompressionConfig(
+        option=CompressionOptions.DYNAMIC_CHUNK,
+        max_slots=2,
+        sequence_length=5,
+        input_dim=8,
+        restoration_option=RestorationOptions.PRESERVE_AND_APPEND,
+    )
+    with pytest.raises(ValueError, match="DYNAMIC_CHUNK"):
+        config.build()
 
 
 def test_inactive_mixed_image_output_bank_does_not_inflate_encoder_estimate():
