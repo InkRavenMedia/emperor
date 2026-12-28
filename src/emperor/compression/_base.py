@@ -54,7 +54,6 @@ class OutputQueries:
 class Compression(Module, ABC):
     VALIDATOR = CompressionValidator
     METHOD_CONFIG: ClassVar[type[CompressionMethodConfig] | None] = None
-    # Attention inside a reader or decoder has its own layout, independent of the block.
     owns_internal_sequence_layout = True
 
     def __init__(
@@ -88,8 +87,6 @@ class Compression(Module, ABC):
         self.generator_gate: nn.Parameter | None = None
         self.__grouped_inputs: tuple[ConfigBase, ...] | None = None
         self.decoder: nn.Module | None = None
-        # The two original variants prepare their token-axis siblings together
-        # and register them in their existing checkpoint initialization order.
         if self.METHOD_CONFIG is not None:
             generator = None
             if self.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
@@ -108,8 +105,6 @@ class Compression(Module, ABC):
 
     @staticmethod
     def _temperature(value: float, scores: Tensor) -> float:
-        # A low-precision projection can promote its output to the input dtype.
-        # Gradients must still fit through that projection under autocast.
         dtype = torch.promote_types(scores.dtype, torch.float32)
         device = scores.device.type
         if scores.dtype == torch.float16 or (
@@ -375,8 +370,6 @@ class Compression(Module, ABC):
         )
 
     def _per_image_models(self) -> Iterable[nn.Module]:
-        # Row projections advance once per input example. Attention readers
-        # and writers execute as a batch, just like the enclosed block.
         if self.generator_model is not None:
             yield self.generator_model
         for module in self.modules():
@@ -402,8 +395,6 @@ class Compression(Module, ABC):
             compressor.METHOD_CONFIG is None and compressor.decoder is None
             for compressor in compressors
         ):
-            # Native SoftSlot historically committed a distinct batch step for
-            # each sorted valid length. Preserve that order for legacy stacks.
             yield self._batches_by_count(counts, device, ordered=False), nullcontext
             return
         ordered: frozenset[nn.Module] = frozenset()
@@ -428,8 +419,6 @@ class Compression(Module, ABC):
     def _batches_by_count(
         counts: list[int], device: torch.device, *, ordered: bool
     ) -> list[tuple[int, Tensor]]:
-        # Per-image decay needs input order. In that case batch consecutive runs
-        # of equal counts. Otherwise combine all examples of the same size.
         pairs = [(size, row) for row, size in enumerate(counts) if size]
         if not pairs:
             return []

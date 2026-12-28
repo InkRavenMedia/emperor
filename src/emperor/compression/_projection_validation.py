@@ -189,8 +189,6 @@ class TokenProjectionValidator:
 
     @classmethod
     def validate_generators(cls, config: AdaptiveLinearLayerConfig) -> None:
-        # Generator stacks have ordinary linear layers. Bind their external
-        # dimensions before validating the layers that construction will use.
         inputs = cast(int, config.input_dim)
         outputs = cast(int, config.output_dim)
         for visit in ConfigurationVisit.walk(

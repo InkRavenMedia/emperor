@@ -11,8 +11,6 @@ from emperor.compression._variants.assignments import AssignmentCompression
 
 
 class OptimalTransportCompression(AssignmentCompression):
-    """Balance each valid input against its active slots using log-domain Sinkhorn."""
-
     METHOD_CONFIG = OptimalTransportConfig
     VALIDATOR = TransportValidator
 
@@ -26,7 +24,6 @@ class OptimalTransportCompression(AssignmentCompression):
         plan = scores
         converged = None
         for _ in range(iterations):
-            # Subtracting a rounded logsumexp loses tie mass at large offsets.
             rows = plan.log_softmax(dim=2) + log_row
             updated = rows.log_softmax(dim=1) + log_column
             plan = (

@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class AssignmentCompression(SlotCompression):
-    """Pool and redistribute a call-local plan over valid tokens and slots."""
-
     VALIDATOR = AssignmentValidator
 
     def __init__(
@@ -51,12 +49,9 @@ class AssignmentCompression(SlotCompression):
         dtype = torch.float64 if tokens.dtype == torch.float64 else torch.float32
         scale = self._temperature(self.temperature, logits)
         with torch.autocast(device_type=tokens.device.type, enabled=False):
-            # A half-precision scorer or the temperature division can overflow an
-            # entire column. Leave headroom for differences of extreme scores.
             limit = torch.finfo(dtype).max / 4
             scores = logits[..., :count].to(dtype) / scale
             plan = self._log_plan(scores.clamp(-limit, limit))
-            # Normalize columns in log space even when an entire slot has tiny mass.
             pooled = plan.softmax(dim=1).transpose(1, 2) @ tokens.to(dtype)
             restore = plan.softmax(dim=2) if self.use_native_decoder else None
         return pooled.to(tokens.dtype), loss, restore

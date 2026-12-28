@@ -18,14 +18,10 @@ if TYPE_CHECKING:
 
 
 class _PatchGrid:
-    """Partition a rectangular grid into exactly the requested number of cells."""
-
     def __init__(self, rows: int, columns: int, budget: int) -> None:
         self.rows = rows
         self.columns = columns
         self.size = min(budget, rows * columns)
-        # Approximate square cells. Bound the number of row bands so every
-        # band and every cell within it can receive at least one patch.
         bands = round(math.sqrt(self.size * rows / columns))
         bands = min(rows, self.size, max(bands, math.ceil(self.size / columns)))
         width, extra = divmod(self.size, bands)
@@ -84,8 +80,6 @@ class _PatchGrid:
 
 
 class SuperTokenCompression(SlotCompression):
-    """Refine local patch associations, then reuse them for redistribution."""
-
     METHOD_CONFIG = SuperTokenConfig
     VALIDATOR = SuperTokenValidator
 
@@ -161,7 +155,6 @@ class SuperTokenCompression(SlotCompression):
         return valid.sum(dim=2) / self.valid_patches.sum(dim=1)
 
     def __associate(self, keys: Tensor, centers: Tensor, scale: float) -> Tensor:
-        # Gather K candidates once per cell, shared across its patches.
         candidates = centers[:, self.neighborhoods]
         scores = keys @ candidates.transpose(-1, -2)
         limit = torch.finfo(scores.dtype).max / 4

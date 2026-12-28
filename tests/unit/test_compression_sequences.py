@@ -140,8 +140,6 @@ def test_nested_neutral_block_preserves_sequence_first_example_isolation():
 
 
 class _MixSlots(torch.nn.Module):
-    """Make every slot depend on its peers, including the last slot."""
-
     def __init__(self, *, batch_first=True):
         super().__init__()
         self.cfg = SimpleNamespace(batch_first_flag=batch_first)
@@ -346,7 +344,6 @@ def test_dynamic_slot_buckets_keep_source_context_and_original_query_positions()
     )
     with torch.no_grad():
         model.boundary.model.weight_params.copy_(torch.tensor([[1.0], [0.0]]))
-    # NaN marks a hole. Positive logits after the first token start new chunks.
     hole = torch.nan
     logits = torch.tensor(
         [

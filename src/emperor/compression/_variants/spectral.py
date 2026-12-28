@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 
 class SpectralCompression(SlotCompression):
-    """Orthonormal DCT-II of the ordered token axis and its truncated adjoint."""
-
     METHOD_CONFIG = SpectralConfig
 
     def _pool(
@@ -25,8 +23,6 @@ class SpectralCompression(SlotCompression):
         count = min(self.slot_budget, length)
         dtype = torch.promote_types(tokens.dtype, torch.float32)
         with torch.autocast(device_type=tokens.device.type, enabled=False):
-            # cos(pi * k * (t + 1/2) / length). Reduce integer phases before
-            # conversion so high frequencies retain float32 precision.
             frequencies = torch.arange(count, device=tokens.device)
             positions = torch.arange(length, device=tokens.device)
             phase = (frequencies[:, None] * (2 * positions + 1)) % (4 * length)
@@ -43,7 +39,6 @@ class SpectralCompression(SlotCompression):
         state_type: type[LayerState],
         batch_size: int,
     ) -> tuple[Tensor, None]:
-        # Multiplying by the retained rows' transpose is zero-padded synthesis.
         basis = cast(Tensor, context)
         with torch.autocast(device_type=slots.device.type, enabled=False):
             restored = basis.T @ slots.to(basis.dtype)

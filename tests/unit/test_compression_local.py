@@ -346,7 +346,6 @@ def test_long_groups_with_implicit_width_cover_every_position(method):
     tokens = torch.arange(10.0, dtype=torch.double).view(1, 10, 1).requires_grad_()
     block = RecordingBlockConfig().build().double()
     result = module(block, LayerState(tokens))
-    # Consecutive subgroups of sizes 3, 2, 3 and 2, each represented by its mean.
     slot = tokens.new_tensor([1, 3.5, 6, 8.5]) @ weights
     torch.testing.assert_close(block.calls[0].hidden.flatten(), slot[None])
     expected = slot.expand(10)

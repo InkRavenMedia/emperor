@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class LocalPoolCompression(SlotCompression):
-    """Reduce contiguous groups, then repeat their values or interpolate centers."""
-
     METHOD_CONFIG = LocalPoolConfig
     VALIDATOR = LocalPoolValidator
 
@@ -55,8 +53,6 @@ class LocalPoolCompression(SlotCompression):
         largest_group = self.group_size or (tokens.size(1) + count - 1) // count
         width = min(self.logits.numel(), largest_group, tokens.size(1))
         packed, _ = groups.pack(tokens, width)
-        # The same within-group logits apply to every example, group and feature.
-        # Mask before normalization so padding carries no probability mass.
         padding = torch.arange(width, device=tokens.device) >= groups.sizes[:, None]
         dtype = torch.promote_types(tokens.dtype, torch.float32)
         scores = self.logits[:width].to(dtype).expand(count, width)
