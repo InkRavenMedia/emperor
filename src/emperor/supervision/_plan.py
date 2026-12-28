@@ -13,16 +13,17 @@ from emperor.supervision._config import SupervisionConfig
 from emperor.supervision._context import Stream, SupervisionBatch, SupervisionContext
 from emperor.supervision._diagnostics import TermDiagnostics
 from emperor.supervision._measurement import Measurement
-from emperor.supervision._options import SupervisionOptions
+from emperor.supervision._options import SupervisionOptions, TargetOptions
 from emperor.supervision._readout import Readouts
 from emperor.supervision._teacher import MovingAverage
+from emperor.supervision._trace import Trace
 from emperor.supervision._validation.binding import SupervisionPlanValidator
 from emperor.supervision._views import Views
 
 if TYPE_CHECKING:
     from emperor.supervision._base import Supervision
     from emperor.supervision._binding import SiteSettings
-    from emperor.supervision._context import SupervisionSite
+    from emperor.supervision._context import Event, SupervisionSite
     from emperor.supervision._validation.recurrence import AnswerWindow
 
 
@@ -40,7 +41,31 @@ class SupervisedPass:
     diagnostics: dict[str, Tensor]
     coverage: dict[str, Tensor]
     seed: int = 0
+    batch_first: bool = field(default=True, kw_only=True)
     _settled: Tensor | None = field(default=None, init=False, repr=False)
+
+    def classify(self, classifier: nn.Module) -> Tensor:
+        """Let the primary classifier share its call with aligned output views."""
+        if self.readouts is None or self.readouts.classifier is None:
+            task = Trace.hidden(self.output)
+            return classifier(task[:, 0] if self.batch_first else task[0])
+        stream = Stream("", 0)
+        views: list[tuple[Event, float | None]] = [
+            (self.context.events[stream][1], None)
+        ]
+        for binding, _, source, target in self.measurements:
+            if (
+                binding.cfg.option is not SupervisionOptions.CLASSIFICATION_CONSISTENCY
+                or "" not in binding.streams
+            ):
+                continue
+            if source is not self.context:
+                views.append((source.events[stream][1], None))
+            if binding.target is TargetOptions.CURRENT and target is not self.context:
+                views.append((target.events[stream][1], binding.decay))
+        if len(views) == 1:
+            return classifier(views[0][0].hidden[:, 0])
+        return self.readouts.packed(classifier, views)
 
     def loss(
         self, *, logits: Tensor | None = None, errors: Tensor | None = None
@@ -237,6 +262,7 @@ class SupervisionPlan(nn.Module):
                 None,
                 self.diagnostics,
                 self.coverage,
+                batch_first=kwargs.get("batch_first") is not False,
             )
         self.VALIDATOR.validate(batch)
         self.VALIDATOR.validate_input(
@@ -274,4 +300,5 @@ class SupervisionPlan(nn.Module):
             self.diagnostics,
             self.coverage,
             self.mask_seed + self.mask_step,
+            batch_first=kwargs.get("batch_first") is not False,
         )

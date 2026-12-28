@@ -227,6 +227,35 @@ def test_autocast_jacobian_preserves_dropout_precision_and_next_draw():
         assert guided.loss().isfinite()
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("supply_logits", [False, True])
+def test_grouped_classifier_reuses_the_joint_teacher_readout(reverse, supply_logits):
+    model = nn.Linear(2, 2)
+    head = nn.Linear(2, 3)
+    terms = [
+        ClassificationConsistencySupervisionConfig(
+            teacher_config=TeacherConfig(gradient=policy)
+        )
+        for policy in (GradientOptions.STUDENT, GradientOptions.BOTH)
+    ]
+    plan = SupervisionPlan.for_model(
+        model,
+        hidden_dim=2,
+        num_classes=3,
+        classifier=head,
+        settings={Site.OUTPUT: terms[::-1] if reverse else terms},
+    )
+    x = torch.randn(2, 3, 2)
+    clean = torch.randn_like(x, requires_grad=True)
+    calls = []
+    with head.register_forward_pre_hook(lambda m, a: calls.append(a[0].shape)):
+        result = plan(model, x, clean, batch=batch(x), classifier=head)
+        logits = head(result.output[:, 0]) if supply_logits else result.classify(head)
+        result.loss(logits=logits).backward()
+    assert calls == ([(2, 2)] * 2 if supply_logits else [(4, 2)])
+    assert clean.grad.abs().sum() > 0
+
+
 def test_expert_sampler_usage_is_task_only():
     from emperor.sampler import SamplerModel
     from emperor.sampler._usage import SamplerUsageTrackerManager
@@ -260,6 +289,48 @@ def test_expert_sampler_usage_is_task_only():
         )
     assert len(records[0]) == 5
     torch.testing.assert_close(*records)
+
+
+def test_ema_classification_shares_a_paired_dropout_draw():
+    from copy import deepcopy
+
+    torch.manual_seed(94)
+    model = nn.Linear(6, 6)
+    head = nn.Sequential(nn.Dropout(0.3), nn.Linear(6, 3))
+    original = deepcopy(head)
+    teacher = deepcopy(model)
+    term = ClassificationConsistencySupervisionConfig(
+        teacher_config=TeacherConfig(option=TeacherOptions.EMA)
+    )
+    plan = SupervisionPlan.for_model(
+        model,
+        hidden_dim=6,
+        num_classes=3,
+        classifier=head,
+        settings={Site.OUTPUT: [term]},
+    )
+    with torch.no_grad():
+        head[-1].weight.add_(0.25)
+        model.weight.add_(0.5)
+    x = torch.randn(3, 4, 6)
+    clean = torch.randn_like(x, requires_grad=True)
+    state = torch.random.get_rng_state()
+    expected = head(model(x)[:, 0])
+    after = torch.rand(3)
+    torch.random.set_rng_state(state)
+    target = original(teacher(clean)[:, 0])
+    torch.random.set_rng_state(state)
+    output = plan(model, x, clean, batch=batch(x), classifier=head)
+    calls = []
+    with head.register_forward_hook(lambda m, a, y: calls.append(y)):
+        logits = output.classify(head)
+        loss = output.loss(logits=logits)
+    (packed,) = calls
+    torch.testing.assert_close(logits, expected)
+    torch.testing.assert_close(packed[3:], target)
+    torch.testing.assert_close(torch.rand(3), after, atol=0, rtol=0)
+    loss.backward()
+    assert clean.grad is None
 
 
 def test_capacity_and_random_topk_use_independent_view_statistics():
@@ -306,3 +377,31 @@ def test_capacity_and_random_topk_use_independent_view_statistics():
     torch.testing.assert_close(comparisons[0].target, teacher)
     torch.testing.assert_close(torch.rand(4), after, rtol=0, atol=0)
     assert SupervisionContext.current() is None
+
+
+@pytest.mark.parametrize("training", [False, True])
+def test_time_major_label_only_classifier_selects_one_position_per_row(training):
+    class Sequence(nn.Module):
+        def forward(self, x, *, batch_first):
+            assert not batch_first
+            return x
+
+    model = Sequence().train(training)
+    head = nn.Linear(2, 3)
+    term = ClassificationConsistencySupervisionConfig(target=TargetOptions.LABELS)
+    plan = SupervisionPlan.for_model(
+        model,
+        hidden_dim=2,
+        classifier=head,
+        num_classes=3,
+        settings={Site.OUTPUT: [term]},
+    )
+    x = torch.randn(2, 5, 2)
+    result = plan(
+        model,
+        x.transpose(0, 1),
+        batch=replace(batch(x), labels=torch.tensor([1, 0])),
+        classifier=head,
+        encoder_kwargs={"batch_first": False},
+    )
+    torch.testing.assert_close(result.classify(head), head(x[:, 0]))
