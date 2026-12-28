@@ -136,6 +136,21 @@ class DistributionMetadataVerificationTests(unittest.TestCase):
             ):
                 verify_distribution._verify_wheel(wheel)
 
+    def test_wheel_requires_the_project_adapter_console_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            wheel = self._root_wheel(
+                Path(temporary),
+                runtime_requirements=verify_distribution.ROOT_RUNTIME_REQUIREMENTS,
+                dev_requirements=verify_distribution.ROOT_DEV_REQUIREMENTS,
+                adapter_target="models.project_cli:main",
+            )
+
+            with self.assertRaisesRegex(
+                verify_distribution.VerificationError,
+                "console scripts",
+            ):
+                verify_distribution._verify_wheel(wheel)
+
     def test_requirement_extras_are_part_of_the_wheel_contract(self) -> None:
         dev_requirements = (
             verify_distribution.ROOT_DEV_REQUIREMENTS - {"coverage[toml]>=7.15,<8"}
