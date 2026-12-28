@@ -1,7 +1,9 @@
 """Restoration is independent of the method used to obtain compressed slots."""
 
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -12,6 +14,7 @@ from emperor.compression import (
     CompressionAxisOptions,
     CompressionConfig,
     CompressionOptions,
+    PatchLayoutConfig,
     RestorationOptions,
 )
 from emperor.layers import LayerState
@@ -22,11 +25,20 @@ from support.layers import linear_stack_config
 from support.recurrent import RecordingBlockConfig, inner_thinking_config
 from tests.unit.test_compression_token_mixer import _expert_model, adaptive_projection
 
+APPEND_METHODS = tuple(
+    method
+    for method in CompressionOptions
+    if method is not CompressionOptions.DYNAMIC_CHUNK
+)
+
 
 def append_config(option, **settings):
     return CompressionConfig(
         **dict(
             option=option,
+            patch_layout=PatchLayoutConfig(rows=2, columns=3, prefix_tokens=1)
+            if option is CompressionOptions.SUPER_TOKEN
+            else None,
             input_dim=5,
             sequence_length=7,
             max_slots=3,
@@ -43,7 +55,9 @@ class ProcessSlots(nn.Module):
         return replace(state, hidden=self.processed, loss=state.hidden.new_tensor(0.5))
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize(
+    "option", [CompressionOptions.SOFT_SLOT, CompressionOptions.TOKEN_MIXER]
+)
 def test_default_restoration_accepts_existing_state_and_matches_known_output(option):
     config = CompressionConfig(input_dim=5, max_slots=3, option=option)
     if option is CompressionOptions.SOFT_SLOT:
@@ -92,7 +106,7 @@ def test_default_restoration_accepts_existing_state_and_matches_known_output(opt
     assert config.restoration_option is None
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 @pytest.mark.parametrize("gated", [False, True])
 def test_preserve_processed_slots_and_project_only_missing_tokens(option, gated):
     model = (
@@ -134,7 +148,7 @@ def test_preserve_processed_slots_and_project_only_missing_tokens(option, gated)
         assert model.generator_gate.grad.item() > 0
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_initial_gate_attenuates_the_ungated_suffix_in_low_precision(option):
     gated = append_config(option, generator_gate_flag=True).build().bfloat16()
     ungated = append_config(option).build().bfloat16()
@@ -151,7 +165,7 @@ def test_initial_gate_attenuates_the_ungated_suffix_in_low_precision(option):
     assert scaled.loss == plain.loss
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_autocast_preserves_the_processed_dtype_and_generator_gradients(option):
     model = append_config(option, generator_gate_flag=True).build()
     state = LayerState(torch.randn(2, 7, 5))
@@ -165,7 +179,7 @@ def test_autocast_preserves_the_processed_dtype_and_generator_gradients(option):
     assert model.generator_model.weight_params.grad.count_nonzero()
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_gate_can_silence_only_the_generated_suffix(option):
     model = append_config(option, generator_gate_flag=True).build()
     with torch.no_grad():
@@ -176,7 +190,7 @@ def test_gate_can_silence_only_the_generated_suffix(option):
     assert result.hidden[:, 3:].count_nonzero() == 0
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_no_missing_positions_bypasses_generator_and_gate(option):
     config = append_config(
         option,
@@ -249,21 +263,28 @@ def test_generator_cannot_recursively_compress_its_inputs():
         ).build()
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_fixed_layout_enforced_before_any_projection_or_processing(option):
     model = append_config(option).build()
-    projection = (
-        model.scorer
-        if option is CompressionOptions.SOFT_SLOT
-        else model.compression_model
-    )
     block = RecordingBlockConfig().build()
     calls = []
     values = torch.randn(2, 7, 5)
     padding = torch.zeros(2, 7, dtype=torch.bool)
     padding[1, 4:] = True
     causal = torch.ones(7, 7, dtype=torch.bool).triu(1)
-    with projection.register_forward_pre_hook(lambda *_: calls.append(True)):
+    with ExitStack() as stack:
+        compress = stack.enter_context(
+            patch.object(model, "_compress", wraps=model._compress)
+        )
+        if option in (CompressionOptions.SOFT_SLOT, CompressionOptions.TOKEN_MIXER):
+            projection = (
+                model.scorer
+                if option is CompressionOptions.SOFT_SLOT
+                else model.compression_model
+            )
+            stack.enter_context(
+                projection.register_forward_pre_hook(lambda *_: calls.append(True))
+            )
         for state, match in (
             (LayerState(values[0]), "batch-first"),
             (LayerState(values.unsqueeze(0)), "batch-first"),
@@ -282,7 +303,9 @@ def test_fixed_layout_enforced_before_any_projection_or_processing(option):
         block.cfg.causal_attention_mask_flag = True
         with pytest.raises(ValueError, match="causal"):
             model(block, LayerState(values))
-    assert not calls and not block.calls
+    compress.assert_not_called()
+    assert not calls
+    assert not block.calls
 
 
 def test_outer_dynamic_soft_slot_cannot_strip_masks_before_nested_append():
@@ -312,7 +335,7 @@ def test_inner_thinking_rejects_fixed_append_before_sampling():
     torch.testing.assert_close(torch.random.get_rng_state(), before)
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 def test_expert_generator_contributes_loss_once_per_image_without_gate_scaling(option):
     torch.manual_seed(29)
     model = (
@@ -341,7 +364,7 @@ def test_expert_generator_contributes_loss_once_per_image_without_gate_scaling(o
     assert torch.autograd.grad(result.loss, incoming)[0].item() == 1
 
 
-@pytest.mark.parametrize("option", CompressionOptions)
+@pytest.mark.parametrize("option", APPEND_METHODS)
 @pytest.mark.parametrize("shared", [False, True])
 def test_adaptive_suffix_respects_image_boundaries_and_recurrent_counters(
     option, shared

@@ -20,14 +20,20 @@ class _SequenceSettings(Protocol):
 
 
 def sequence_model_config(
-    settings: _SequenceSettings, experiment_config: ConfigBase
+    settings: _SequenceSettings,
+    experiment_config: ConfigBase,
+    *,
+    image_height: int | None = None,
 ) -> ModelConfig:
     from emperor.config import ModelConfig
     from models._recurrent_compression import configure_sequence_stacks
 
     compression = settings.runtime.recurrent_compression_config
     experiment_config = configure_sequence_stacks(
-        experiment_config, compression, settings.sequence_length
+        experiment_config,
+        compression,
+        settings.sequence_length,
+        image_height=image_height,
     )
     return ModelConfig(
         learning_rate=settings.learning_rate,

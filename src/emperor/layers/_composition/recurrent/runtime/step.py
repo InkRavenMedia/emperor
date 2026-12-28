@@ -73,7 +73,10 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         for field_name, block in config.transition_config_items():
             path = f"{type(config).__name__}.{field_name}"
             declares_layout = False
-            for visit in ConfigurationVisit.walk(block, path):
+            # A compressor manages the layout of its own readers and decoders.
+            for visit in ConfigurationVisit.walk(
+                block, path, stop_at=CompressionConfig
+            ):
                 if not hasattr(visit.config, "batch_first_flag"):
                     continue
                 declares_layout = True

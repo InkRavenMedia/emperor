@@ -113,11 +113,11 @@ class GptExpertLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOpt
 
         embedding_options = cast("GptEmbeddingOptions", self.embedding_options)
         if embedding_options.hierarchical_language_model_flag:
-            experiment_config.hierarchical_language_model_config = (
-                build_hierarchical_config(
-                    model_config,
-                    embedding_options,
-                )
+            cast(
+                ExperimentConfig, model_config.experiment_config
+            ).hierarchical_language_model_config = build_hierarchical_config(
+                model_config,
+                embedding_options,
             )
         return model_config
 

@@ -1,14 +1,23 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor, nn
 
 from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
+from emperor.compression._methods import (
+    CrossAttentionDecoderConfig,
+    DecoderConfig,
+    LatentResamplerConfig,
+    PatchLayoutConfig,
+    TokenFuserDecoderConfig,
+)
 from emperor.compression._options import (
     CompressionAxisOptions,
     CompressionOptions,
+    DecoderOptions,
     RestorationOptions,
 )
 from emperor.config import ConfigBase
@@ -20,12 +29,14 @@ if TYPE_CHECKING:
     )
     from emperor.compression._base import Compression
     from emperor.compression._config import CompressionConfig
-    from emperor.layers import LayerStackConfig, LayerState
+    from emperor.layers import LayerState
 
 
 class CompressionValidator:
     @classmethod
-    def validate(cls, config: CompressionConfig) -> None:
+    def validate(
+        cls, config: CompressionConfig, *, physical_length: int | None = None
+    ) -> None:
         if type(config.input_dim) is not int or config.input_dim <= 0:
             raise ValueError("Compression input_dim must be a positive feature width.")
         if type(config.max_slots) is not int or config.max_slots <= 0:
@@ -41,7 +52,8 @@ class CompressionValidator:
             raise TypeError("Compression share_parameters_flag must be a bool.")
 
         cls.validate_restoration(config)
-        cls.__validate_method(config)
+        cls.validate_selection(config)
+        cls.validate_layout(config)
         if config.axis is CompressionAxisOptions.FEATURE:
             if config.max_slots > config.input_dim:
                 raise ValueError("FEATURE max_slots cannot exceed input_dim.")
@@ -49,16 +61,275 @@ class CompressionValidator:
                 raise ValueError(
                     "FEATURE does not use sequence_length or channel sharing."
                 )
-        if config.requires_fixed_sequence and (
-            type(config.sequence_length) is not int
-            or config.sequence_length < config.max_slots
+        if (
+            config.requires_fixed_sequence
+            and config.patch_layout is None
+            and (
+                type(config.sequence_length) is not int
+                or config.sequence_length < config.max_slots
+            )
         ):
             raise ValueError(
                 "TOKEN_MIXER and PRESERVE_AND_APPEND require an integer sequence_length >= max_slots."
             )
+        owner = cast("type[Compression]", config.registry_owner())
+        owner.VALIDATOR.validate_method(config)
+        length = physical_length
+        if length is None:
+            length = (
+                config.patch_layout.length
+                if config.patch_layout
+                else config.sequence_length
+            )
+        if length is not None and isinstance(
+            config.method_config, LatentResamplerConfig
+        ):
+            attention = config.method_config.attention_config
+            if (
+                attention is not None
+                and attention.source_sequence_length is not None
+                and attention.source_sequence_length < length
+            ):
+                raise ValueError(
+                    "source_sequence_length cannot hold all latent reader inputs."
+                )
+        decoder = config.resolved_decoder()
+        if isinstance(decoder, CrossAttentionDecoderConfig):
+            from emperor.compression._cross_attention import CrossAttentionDecoder
+
+            CrossAttentionDecoder.VALIDATOR.validate(decoder)
+            if length is not None:
+                CrossAttentionDecoder.VALIDATOR.validate_length(
+                    decoder, length, config.compressed_length(length)
+                )
+        elif isinstance(decoder, TokenFuserDecoderConfig):
+            from emperor.compression._token_fuser import TokenFuserDecoder
+
+            TokenFuserDecoder.VALIDATOR.validate(decoder)
+
+    @classmethod
+    def validate_selection(cls, config: CompressionConfig) -> None:
+        option = config.option or CompressionOptions.SOFT_SLOT
+        if not isinstance(cast(object, option), CompressionOptions):
+            raise TypeError("Compression option must be a CompressionOptions member.")
+        if (
+            config.axis is CompressionAxisOptions.FEATURE
+            and not option.supports_features
+        ):
+            raise ValueError(f"{option.name} requires SEQUENCE compression.")
+        settings = cast("type[Compression]", config.registry_owner()).METHOD_CONFIG
+        if config.method_config is not None and (
+            settings is None or type(config.method_config) is not settings
+        ):
+            raise TypeError(f"method_config is incompatible with {option.name}.")
+        cls.validate_decoder(config)
+        if option in (CompressionOptions.TOKEN_MIXER, CompressionOptions.SOFT_SLOT):
+            cls.__validate_legacy_method(config)
+            return
+        if config.scorer_config is not None:
+            if not option.uses_scorer:
+                raise ValueError(f"{option.name} does not use scorer_config.")
+            if not config.uses_scorer_template:
+                raise ValueError(
+                    "Supply the scorer only once, either on compression or method_config."
+                )
+        if (
+            config.compression_model_config is not None
+            or config.decompression_model_config is not None
+        ):
+            raise ValueError(f"Use {option.name} method_config for custom projections.")
+        if (
+            config.share_parameters_flag
+            and config.restoration_option is not RestorationOptions.PRESERVE_AND_APPEND
+        ):
+            raise ValueError(
+                "Channel sharing requires TOKEN_MIXER or PRESERVE_AND_APPEND."
+            )
+        if (
+            option is CompressionOptions.DYNAMIC_CHUNK
+            and config.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
+        ):
+            raise ValueError(
+                "DYNAMIC_CHUNK has variable slot counts and cannot append a fixed suffix."
+            )
 
     @staticmethod
-    def __validate_method(config: CompressionConfig) -> None:
+    def validate_layout(config: CompressionConfig) -> None:
+        option = config.option or CompressionOptions.SOFT_SLOT
+        layout = config.patch_layout
+        if layout is None:
+            if option is CompressionOptions.SUPER_TOKEN:
+                raise ValueError("SUPER_TOKEN requires an original image patch_layout.")
+            if (
+                config.sequence_length is not None
+                and not config.requires_fixed_sequence
+            ):
+                if option not in (
+                    CompressionOptions.LOCAL_POOL,
+                    CompressionOptions.LOCAL_PROJECTION,
+                    CompressionOptions.LATENT_RESAMPLER,
+                ):
+                    raise ValueError(f"{option.name} does not use sequence_length.")
+                if (
+                    type(config.sequence_length) is not int
+                    or config.sequence_length < 1
+                ):
+                    raise ValueError(
+                        "Compression sequence_length must be a positive integer."
+                    )
+            return
+        if not isinstance(cast(object, layout), PatchLayoutConfig):
+            raise TypeError("patch_layout requires a PatchLayoutConfig.")
+        if (
+            config.axis is CompressionAxisOptions.FEATURE
+            or not option.uses_patch_layout
+        ):
+            raise ValueError(
+                "Only spatial, merge and spectral sequence methods use patch_layout."
+            )
+        for size in (layout.rows, layout.columns):
+            if type(size) is not int or size <= 0:
+                raise ValueError(
+                    "Patch layout rows and columns must be positive integers."
+                )
+        if layout.prefix_tokens is not None and (
+            type(layout.prefix_tokens) is not int or layout.prefix_tokens < 0
+        ):
+            raise ValueError("prefix_tokens must be a nonnegative integer.")
+        if config.slot_budget < 1:
+            raise ValueError(
+                "max_slots must leave at least one patch slot after protected prefix tokens."
+            )
+        if config.sequence_length is not None and (
+            type(config.sequence_length) is not int
+            or config.sequence_length != layout.length
+        ):
+            raise ValueError("sequence_length must match the patch layout.")
+        if config.restoration_option is RestorationOptions.PRESERVE_AND_APPEND and (
+            config.sequence_length is None
+            or config.slot_budget > layout.length - config.prefix_tokens
+        ):
+            raise ValueError(
+                "PRESERVE_AND_APPEND requires a fixed sequence_length >= max_slots."
+            )
+
+    @classmethod
+    def validate_decoder(cls, config: CompressionConfig) -> None:
+        if config.decoder_option is not None and not isinstance(
+            cast(object, config.decoder_option), DecoderOptions
+        ):
+            raise TypeError("decoder_option requires a DecoderOptions member.")
+        decoder = config.decoder_config
+        if (
+            isinstance(config.method_config, LatentResamplerConfig)
+            and config.method_config.output_config is not None
+        ):
+            if not config.use_native_decoder:
+                raise ValueError(
+                    "Latent output_config conflicts with the selected restoration."
+                )
+            decoder = config.method_config.output_config
+            if type(decoder) is not CrossAttentionDecoderConfig:
+                raise TypeError("output_config requires a CrossAttentionDecoderConfig.")
+        if decoder is not None:
+            cls.validate_decoder_template(decoder, config)
+        if config.decoder_option is None and decoder is None:
+            return
+        if config.axis is CompressionAxisOptions.FEATURE:
+            raise ValueError("Independent decoders require the SEQUENCE axis.")
+        if config.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
+            raise ValueError(
+                "Independent decoders cannot be combined with PRESERVE_AND_APPEND."
+            )
+        if config.decompression_model_config is not None:
+            raise ValueError(
+                "Independent decoders conflict with decompression_model_config."
+            )
+
+    @staticmethod
+    def validate_decoder_template(
+        decoder: DecoderConfig, config: CompressionConfig
+    ) -> None:
+        if not isinstance(
+            decoder, (CrossAttentionDecoderConfig, TokenFuserDecoderConfig)
+        ):
+            raise TypeError(
+                "decoder_config must be a cross-attention or token fuser configuration."
+            )
+        if (
+            config.decoder_option is not None
+            and decoder.OPTION is not config.decoder_option
+        ):
+            raise ValueError("decoder_option conflicts with decoder_config.")
+        for name in ("input_dim", "max_slots"):
+            supplied = getattr(decoder, name)
+            expected = getattr(config, name)
+            if supplied is not None and (
+                type(supplied) is not int
+                or (expected is not None and supplied != expected)
+            ):
+                raise ValueError(f"Decoder {name} must match the compression setting.")
+
+    @staticmethod
+    def validate_enclosed(compression: CompressionConfig, block: object) -> None:
+        if compression.axis is CompressionAxisOptions.FEATURE:
+            return
+        from emperor.compression._config import CompressionConfig
+
+        for visit in ConfigurationVisit.walk(
+            block, "compressed block", stop_at=CompressionConfig
+        ):
+            if not isinstance(visit.config, CompressionConfig):
+                continue
+            if visit.config.patch_layout is not None:
+                raise ValueError(
+                    f"{visit.path} cannot use an original patch grid after sequence compression."
+                )
+            if (
+                compression.option is CompressionOptions.DYNAMIC_CHUNK
+                and visit.config.requires_fixed_sequence
+            ):
+                raise ValueError(
+                    f"DYNAMIC_CHUNK cannot enclose fixed sequence compression at {visit.path}."
+                )
+
+    @staticmethod
+    def validate_local_size(size: int, length: int | None, slots: int) -> None:
+        if type(size) is not int or size < 1:
+            raise ValueError("group_size must be a positive integer.")
+        if length is not None and length > slots * size:
+            raise ValueError(
+                f"group_size={size} and {slots} slots cannot cover {length} positions."
+            )
+
+    @staticmethod
+    def validate_temperature(temperature: float | None) -> None:
+        if temperature is not None and (
+            type(temperature) not in (int, float)
+            or not math.isfinite(temperature)
+            or temperature <= 0
+        ):
+            raise ValueError("temperature must be finite and positive.")
+
+    @classmethod
+    def validate_method(cls, config: CompressionConfig) -> None:
+        from emperor.compression._projection import RowProjection, TokenProjection
+
+        if config.scorer_config is not None:
+            cls.validate_scorer(
+                config.scorer_config, config.feature_width, config.slot_budget
+            )
+            projection = (
+                TokenProjection
+                if config.option in (None, CompressionOptions.SOFT_SLOT)
+                else RowProjection
+            )
+            projection.VALIDATOR.validate_template(
+                config.scorer_config, config.feature_width, config.slot_budget
+            )
+
+    @staticmethod
+    def __validate_legacy_method(config: CompressionConfig) -> None:
         if config.option is CompressionOptions.TOKEN_MIXER:
             if config.scorer_config is not None:
                 raise ValueError("TOKEN_MIXER does not use scorer_config.")
@@ -100,6 +371,8 @@ class CompressionValidator:
     @staticmethod
     def grouping_child_boundaries(config: CompressionConfig) -> dict[str, str]:
         return {
+            "method_config": "branch",
+            "decoder_config": "branch",
             "scorer_config": "branch",
             "compression_model_config": "branch",
             "decompression_model_config": "branch",
@@ -188,6 +461,16 @@ class CompressionValidator:
             )
 
     @staticmethod
+    def validate_decoder_capacity(
+        compression: Compression, length: int, slots: int
+    ) -> None:
+        from emperor.compression._cross_attention import CrossAttentionDecoder
+
+        decoder = compression.decoder
+        if isinstance(decoder, CrossAttentionDecoder):
+            decoder.VALIDATOR.validate_length(decoder.cfg, length, slots)
+
+    @staticmethod
     def validate_fixed_sequence(
         compression: Compression,
         owner: nn.Module,
@@ -196,6 +479,17 @@ class CompressionValidator:
         implicit_causal: bool,
         length: int | None,
     ) -> None:
+        from emperor.compression._cross_attention import CrossAttentionDecoder
+
+        decoder = compression.decoder
+        if isinstance(decoder, CrossAttentionDecoder):
+            axis = -2 if batch_first or state.hidden.ndim == 2 else 0
+            decoder.VALIDATOR.validate_length(decoder.cfg, state.hidden.size(axis))
+        if (
+            compression.option is CompressionOptions.DYNAMIC_CHUNK
+            and compression.contains_fixed_sequence(owner)
+        ):
+            raise ValueError("DYNAMIC_CHUNK cannot enclose fixed sequence compression.")
         error = None
         if not batch_first or state.hidden.ndim != 3:
             error = (
@@ -281,98 +575,3 @@ class CompressionValidator:
                 raise ValueError(
                     f"Compression scorer {name} must be {expected}, got {value}."
                 )
-
-
-class TokenProjectionValidator:
-    @classmethod
-    def validate_projection(cls, config: ConfigBase, *, rows: int) -> None:
-        for visit in ConfigurationVisit.walk(config, "TOKEN_MIXER or suffix generator"):
-            child = visit.config
-            if getattr(child, "compression_config", None) is not None:
-                raise ValueError(
-                    f"{visit.path} cannot recursively compress a projection."
-                )
-            mode = getattr(child, "routing_initialization_mode", None)
-            if getattr(mode, "name", None) == "DISABLED":
-                raise ValueError(f"{visit.path} cannot use external expert routing.")
-            if (
-                getattr(child, "compute_expert_mixture_flag", None) is False
-                and getattr(child, "routing_width", None) != 1
-            ):
-                raise ValueError(f"{visit.path} must return one row per input.")
-        stack = cast("LayerStackConfig", getattr(config, "stack_config", config))
-        layer = getattr(stack, "layer_config", None)
-        if stack is config:
-            model = getattr(
-                layer if layer is not None else config, "layer_model_config", None
-            )
-            if hasattr(model, "expert_model_config"):
-                raise ValueError(
-                    "TOKEN_MIXER and suffix generator experts require a MixtureOfExpertsModelConfig."
-                )
-            if model is not None and not isinstance(model, LinearLayerConfig):
-                raise TypeError(
-                    "TOKEN_MIXER and suffix generator layer templates require a linear projection."
-                )
-        if layer is not None:
-            has_rectangular_layer = stack.input_dim != stack.output_dim or (
-                stack.num_layers != 1 and stack.input_dim != stack.hidden_dim
-            )
-            gate = layer.gate_config
-            needs_stable_width = gate is not None and not gate.parallel()
-            if has_rectangular_layer and (layer.residual_config or needs_stable_width):
-                raise ValueError(
-                    "TOKEN_MIXER and suffix generation need stable dimensions for residuals and sequential gates."
-                )
-        AdaptiveGroupingTraversal(
-            config, root="TOKEN_MIXER or suffix generator"
-        ).validate_sequence_input(sequence_length=rows, input_order="BATCH_FIRST")
-
-    @staticmethod
-    def validate_output(output: object, vectors: Tensor, width: int) -> None:
-        if (
-            not isinstance(output, Tensor)
-            or output.shape != (*vectors.shape[:2], width)
-            or output.device != vectors.device
-            or (
-                output.dtype != vectors.dtype
-                and not (
-                    vectors.dtype == torch.float32
-                    and torch.is_autocast_enabled(vectors.device.type)
-                    and output.dtype == torch.get_autocast_dtype(vectors.device.type)
-                )
-            )
-        ):
-            raise ValueError(
-                "Token-axis projections must preserve row layout, dtype and device "
-                f"and produce width {width}."
-            )
-
-    @staticmethod
-    def validate_projection_template(config: object) -> None:
-        if (
-            not isinstance(config, ConfigBase)
-            or not {"input_dim", "output_dim"}.issubset(config.__dataclass_fields__)
-            or not (
-                isinstance(config, LinearLayerConfig)
-                or callable(getattr(config.registry_owner(), "forward_sequence", None))
-            )
-        ):
-            raise TypeError(
-                "TOKEN_MIXER and suffix generation require a linear, layer stack, "
-                "expert model or recurrent composition."
-            )
-
-    @staticmethod
-    def validate_channel_sharing(shared: list[bool]) -> None:
-        if shared and not any(shared):
-            raise ValueError(
-                "share_parameters_flag needs at least one adaptive linear projection."
-            )
-
-    @staticmethod
-    def validate_shared_projection(projection: object) -> None:
-        if not isinstance(projection, LinearLayerConfig):
-            raise ValueError(
-                "Channel sharing requires linear projections or linear stacks."
-            )

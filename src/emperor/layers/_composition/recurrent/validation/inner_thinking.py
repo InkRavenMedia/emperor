@@ -5,6 +5,7 @@ from numbers import Real
 
 from torch import Tensor, nn
 
+from emperor._validation import RecurrentSequenceLayout
 from emperor.layers._composition.recurrent.config import (
     InnerThinkingRecurrentConfig,
     RecurrentLayerConfig,
@@ -53,7 +54,7 @@ class InnerThinkingRecurrentValidator(RecurrentLayerValidator):
     def validate_block_layout(block: nn.Module, hidden: Tensor) -> None:
         if hidden.ndim > 2 and any(
             getattr(module, "batch_first_flag", None) is False
-            for module in block.modules()
+            for module in RecurrentSequenceLayout.layout_modules(block)
         ):
             raise ValueError(
                 "Inner thinking requires batch-first blocks for batched token states."

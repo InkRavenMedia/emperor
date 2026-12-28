@@ -10,6 +10,7 @@ from emperor.compression import (
     CompressionAxisOptions,
     CompressionConfig,
     CompressionOptions,
+    LocalProjectionConfig,
 )
 from emperor.experts import RoutingInitializationMode
 from emperor.layers import (
@@ -56,7 +57,9 @@ def test_feature_layer_restores_width_before_the_residual():
     torch.testing.assert_close(inputs.grad, torch.ones_like(inputs))
 
 
-@pytest.mark.parametrize("method", CompressionOptions)
+@pytest.mark.parametrize(
+    "method", [method for method in CompressionOptions if method.supports_features]
+)
 @pytest.mark.parametrize(
     "stack_enabled,layer_enabled", [(True, False), (False, True), (True, True)]
 )
@@ -104,7 +107,9 @@ def test_feature_compression_uses_one_round_trip_per_owner(
 
 @pytest.mark.parametrize("outer", [None, *CompressionAxisOptions])
 @pytest.mark.parametrize("inner", CompressionAxisOptions)
-@pytest.mark.parametrize("method", CompressionOptions)
+@pytest.mark.parametrize(
+    "method", [method for method in CompressionOptions if method.supports_features]
+)
 def test_nested_sequence_and_feature_placements_preserve_image_boundaries(
     outer, inner, method
 ):
@@ -172,14 +177,26 @@ def test_sequence_compression_never_treats_the_batch_as_a_sequence(placement):
 
 
 @pytest.mark.parametrize("placement", ["layer", "stack", "in_stack", "in_recurrent"])
-def test_feature_compression_preserves_image_schedule_in_forward_sequence(placement):
+@pytest.mark.parametrize(
+    "method", [CompressionOptions.TOKEN_MIXER, CompressionOptions.LOCAL_PROJECTION]
+)
+def test_feature_compression_preserves_image_schedule_in_forward_sequence(
+    placement, method
+):
     stack = linear_stack_config(5)
     owner = stack if placement == "stack" else stack.layer_config
     owner.compression_config = CompressionConfig(
         axis=CompressionAxisOptions.FEATURE,
-        option=CompressionOptions.TOKEN_MIXER,
+        option=method,
         max_slots=3,
-        compression_model_config=adaptive_projection(),
+        compression_model_config=adaptive_projection()
+        if method is CompressionOptions.TOKEN_MIXER
+        else None,
+        method_config=LocalProjectionConfig(
+            compression_model_config=adaptive_projection()
+        )
+        if method is CompressionOptions.LOCAL_PROJECTION
+        else None,
     )
     config = owner if placement == "layer" else stack
     if placement == "in_recurrent":
@@ -210,7 +227,9 @@ def test_feature_compression_preserves_image_schedule_in_forward_sequence(placem
     torch.testing.assert_close(model.state_dict(), reference.state_dict())
 
 
-@pytest.mark.parametrize("method", CompressionOptions)
+@pytest.mark.parametrize(
+    "method", [method for method in CompressionOptions if method.supports_features]
+)
 def test_nested_feature_compression_routes_soft_experts_at_the_actual_width(method):
     config = soft_model_config(dimension=7)
     config.stack_config.compression_config = CompressionConfig(

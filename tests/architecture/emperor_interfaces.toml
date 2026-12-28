@@ -246,8 +246,8 @@ owners = ["emperor.halting._config", "emperor.halting._config", "emperor.halting
 [[interfaces]]
 module = "emperor.compression"
 kind = "runtime"
-exports = ["Compression", "CompressionConfig", "CompressionAxisOptions", "CompressionOptions", "RestorationOptions"]
-owners = ["emperor.compression._base", "emperor.compression._config", "emperor.compression._options", "emperor.compression._options", "emperor.compression._options"]
+exports = ["Compression", "CompressionConfig", "CompressionAxisOptions", "CompressionOptions", "RestorationOptions", "SoftClusterConfig", "LocalPoolConfig", "LocalProjectionConfig", "SuperTokenConfig", "LatentResamplerConfig", "TokenMergeConfig", "SpectralConfig", "OptimalTransportConfig", "DynamicChunkConfig", "CrossAttentionDecoderConfig", "TokenFuserDecoderConfig", "PatchLayoutConfig", "DecoderOptions", "DecoderQueryOptions", "LocalPoolOptions"]
+owners = ["emperor.compression._base", "emperor.compression._config", "emperor.compression._options", "emperor.compression._options", "emperor.compression._options", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._methods", "emperor.compression._options", "emperor.compression._options", "emperor.compression._options"]
 
 [[interfaces]]
 module = "emperor.layers"

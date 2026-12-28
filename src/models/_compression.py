@@ -9,6 +9,8 @@ from emperor.compression import (
     CompressionAxisOptions,
     CompressionConfig,
     CompressionOptions,
+    DecoderOptions,
+    PatchLayoutConfig,
     RestorationOptions,
 )
 from emperor.config import ConfigBase
@@ -25,7 +27,7 @@ from emperor.transformer import (
     TransformerEncoderBlockLayerConfig,
 )
 from model_runtime.packages.configuration_metadata import Section
-from models._adaptive_config_types import adaptive_config_types
+from models._adaptive_config_types import recurrent_config_types
 from models._projection_model import projection_stack_config
 from models._sequence_expansion import expansion_schedule
 
@@ -36,28 +38,49 @@ _Compression = TypeVar("_Compression", bound=CompressionConfig)
 def declare_restoration_options(
     namespace: dict[str, Any], prefix: str, *controllers: str
 ) -> None:
-    if not namespace["__name__"].startswith(("models.vit.", "models.mlp_mixer.")):
+    image = namespace["__name__"].startswith(("models.vit.", "models.mlp_mixer."))
+    features = namespace.get("_COMPRESSION_AXIS") is CompressionAxisOptions.FEATURE
+    method = f"{prefix}_OPTION"
+    if features or not image:
+        namespace.setdefault("_CONFIG_ENUM_CHOICES", {})[method] = tuple(
+            option
+            for option in CompressionOptions
+            if (
+                option.supports_features
+                if features
+                else option
+                not in (CompressionOptions.SUPER_TOKEN, CompressionOptions.TOKEN_MIXER)
+            )
+        )
+    if features:
         return
+    decoder = f"{prefix}_DECODER_OPTION"
     selector = f"{prefix}_RESTORATION_OPTION"
     gate = f"{prefix}_GENERATOR_GATE_FLAG"
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
-    method = f"{prefix}_OPTION"
-    for key, annotation in ((selector, RestorationOptions | None), (gate, bool | None)):
+    fields: dict[str, object] = {decoder: DecoderOptions | None}
+    if image:
+        fields.update({selector: RestorationOptions | None, gate: bool | None})
+    for key, annotation in fields.items():
         namespace[key] = None
         namespace["__annotations__"][key] = annotation
         aliases[key] = aliases.get(method, method)
     rules = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
     enabled = {key: (True,) for key in controllers}
-    if enabled:
-        rules[selector] = enabled
-    rules[gate] = {**enabled, selector: (RestorationOptions.PRESERVE_AND_APPEND,)}
+    if image:
+        if enabled:
+            rules[selector] = enabled
+        rules[gate] = {**enabled, selector: (RestorationOptions.PRESERVE_AND_APPEND,)}
+        rules[decoder] = {**enabled, selector: (None, RestorationOptions.DECOMPRESS)}
+    elif enabled:
+        rules[decoder] = enabled
 
 
 def restoration_updates(
     values: dict[str, Any], source: ModuleType, prefix: str
 ) -> dict[str, Any]:
     updates: dict[str, Any] = {}
-    for suffix in ("restoration_option", "generator_gate_flag"):
+    for suffix in ("restoration_option", "generator_gate_flag", "decoder_option"):
         key = f"{prefix}_{suffix}"
         if hasattr(source, key.upper()):
             updates[suffix] = values.pop(key, getattr(source, key.upper()))
@@ -80,7 +103,7 @@ def declare_stack_compression(namespace: dict[str, Any], *, tensor: bool) -> Non
             namespace["__annotations__"][key] = annotation
         namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[
             f"{owner}_COMPRESSION_CONFIG"
-        ] = adaptive_config_types()
+        ] = recurrent_config_types()
         declare_restoration_options(namespace, f"{owner}_COMPRESSION")
 
 
@@ -94,11 +117,16 @@ def resolve_compression(
     axis: CompressionAxisOptions,
     scorer: LinearLayerConfig | None = None,
     share: bool | None = None,
+    decoder_option: DecoderOptions | None = None,
     restoration_option: RestorationOptions | None = None,
     generator_gate_flag: bool | None = None,
 ) -> _Compression | None:
     if option is not None and not isinstance(cast(object, option), CompressionOptions):
         raise TypeError(f"{prefix}_option requires a CompressionOptions member.")
+    if decoder_option is not None and not isinstance(
+        cast(object, decoder_option), DecoderOptions
+    ):
+        raise TypeError(f"{prefix}_decoder_option requires a DecoderOptions member.")
     if share is not None and type(share) is not bool:
         raise TypeError(f"{prefix}_share_parameters_flag must be a boolean.")
     if (
@@ -126,6 +154,7 @@ def resolve_compression(
     for key, value in (
         ("restoration_option", restoration_option),
         ("generator_gate_flag", generator_gate_flag),
+        ("decoder_option", decoder_option),
     ):
         existing = getattr(config, key)
         if value is not None and existing is not None and value is not existing:
@@ -135,6 +164,9 @@ def resolve_compression(
         axis=axis if axis is CompressionAxisOptions.FEATURE else config.axis,
         max_slots=config.max_slots if slots is None else slots,
         option=option if option is not None else config.option,
+        decoder_option=config.decoder_option
+        if decoder_option is None
+        else decoder_option,
         scorer_config=config.scorer_config if scorer is None else scorer,
         share_parameters_flag=config.share_parameters_flag if share is None else share,
         restoration_option=(
@@ -160,7 +192,7 @@ def resolve_compression(
     if resolved.option is CompressionOptions.TOKEN_MIXER:
         if resolved.scorer_config is not None:
             raise ValueError(f"{prefix} cannot use a SoftSlot scorer with TOKEN_MIXER.")
-    elif (
+    elif resolved.option in (None, CompressionOptions.SOFT_SLOT) and (
         resolved.compression_model_config is not None
         or resolved.decompression_model_config is not None
         or (resolved.share_parameters_flag and not resolved.requires_fixed_sequence)
@@ -168,6 +200,7 @@ def resolve_compression(
         raise ValueError(
             f"{prefix} cannot use mixer models or share a SoftSlot scorer."
         )
+    Compression.VALIDATOR.validate_selection(resolved)
     return resolved
 
 
@@ -228,13 +261,19 @@ class StackCompressionOptions:
                 raise ValueError(
                     f"This processing stack requires {axis.name} compression."
                 )
+        outer = self._on_axis(self.stack_compression_config, axis)
+        inner = self._on_axis(self.layer_compression_config, axis)
+        if axis is CompressionAxisOptions.FEATURE:
+            width = block.input_dim if block.input_dim is not None else block.hidden_dim
+            if outer is not None:
+                validate_compression_width(outer, width, None)
+                width = outer.max_slots
+            if inner is not None:
+                validate_compression_width(inner, width, None)
         return replace(
             block,
-            compression_config=self._on_axis(self.stack_compression_config, axis),
-            layer_config=replace(
-                layer,
-                compression_config=self._on_axis(self.layer_compression_config, axis),
-            ),
+            compression_config=outer,
+            layer_config=replace(layer, compression_config=inner),
         )
 
     @staticmethod
@@ -247,17 +286,47 @@ class StackCompressionOptions:
 def compressed_length(
     config: CompressionConfig | None, length: int | None
 ) -> int | None:
-    if config is None or length is None or config.max_slots is None:
-        return length
-    return min(length, config.max_slots)
+    return length if config is None else config.compressed_length(length)
+
+
+def bind_patch_layout(
+    spec: _Compression,
+    layout: PatchLayoutConfig | None,
+) -> _Compression:
+    if spec.patch_layout is not None and spec.patch_layout != layout:
+        raise ValueError(
+            "Compression patch_layout must match the model's original patch grid."
+        )
+    if spec.option is CompressionOptions.SUPER_TOKEN and layout is None:
+        raise ValueError(
+            "SUPER_TOKEN requires the original image patch grid before any outer compression."
+        )
+    if layout is None or spec.option is None or not spec.option.uses_patch_layout:
+        return spec
+    return replace(spec, patch_layout=layout)
 
 
 def sequence_compression(
     spec: _Compression, model: ConfigBase, length: int | None
 ) -> _Compression:
+    uses_length = spec.option in (
+        CompressionOptions.LOCAL_POOL,
+        CompressionOptions.LOCAL_PROJECTION,
+        CompressionOptions.LATENT_RESAMPLER,
+    )
+    if uses_length and length is not None:
+        if spec.sequence_length is not None and (
+            type(spec.sequence_length) is not int or spec.sequence_length != length
+        ):
+            raise ValueError(
+                f"Compression sequence_length must match {length} input positions."
+            )
+        spec = replace(spec, sequence_length=length)
     if not spec.requires_fixed_sequence:
         return spec
     if length is None:
+        if spec.option is CompressionOptions.SUPER_TOKEN:
+            raise ValueError("SUPER_TOKEN requires the original image patch grid.")
         raise ValueError(
             "TOKEN_MIXER and PRESERVE_AND_APPEND require a fixed-length image sequence "
             "without padding or causal masks."
@@ -265,7 +334,11 @@ def sequence_compression(
     growth, _ = expansion_schedule(model)
     if growth:
         raise ValueError("Fixed sequence compression cannot wrap sequence expansion.")
-    if spec.max_slots is None or spec.max_slots > length:
+    append = spec.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
+    if spec.max_slots is None or (
+        spec.max_slots > length
+        and (append or spec.option is CompressionOptions.TOKEN_MIXER)
+    ):
         raise ValueError("Fixed sequence compression requires slots <= input length.")
     if spec.sequence_length is not None and (
         type(spec.sequence_length) is not int or spec.sequence_length != length
@@ -274,7 +347,6 @@ def sequence_compression(
             f"Compression sequence_length must match {length} input positions and be an integer."
         )
     spec = replace(spec, sequence_length=length)
-    append = spec.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
     default_mixer = (
         spec.option is CompressionOptions.TOKEN_MIXER
         and spec.compression_model_config is None
@@ -302,35 +374,62 @@ def sequence_compression(
     network.layer_config.activation = ActivationOptions.GELU
     if default_mixer:
         spec = replace(spec, compression_model_config=network)
-        if not append:
+        if spec.use_native_decoder:
             return replace(spec, decompression_model_config=deepcopy(network))
     if default_generator:
         spec = replace(spec, generator_model_config=deepcopy(network))
     return spec
 
 
-def bind_sequence_lengths(block: _Block, length: int | None) -> _Block:
+def validate_compression_width(
+    spec: CompressionConfig, width: int | None, length: int | None
+) -> None:
+    if width is None:
+        return
+    if spec.input_dim not in (None, width):
+        raise ValueError("Compression input_dim must match the processing width.")
+    Compression.VALIDATOR.validate(
+        replace(spec, input_dim=width), physical_length=length
+    )
+
+
+def bind_sequence_lengths(
+    block: _Block,
+    length: int | None,
+    layout: PatchLayoutConfig | None = None,
+    *,
+    inherited_width: int | None = None,
+) -> _Block:
     if not isinstance(
         block, (RecurrentCompositionConfig, LayerStackConfig, LayerConfig)
     ):
         return block
     spec = block.compression_config
     result = block
-    if spec is not None and spec.requires_fixed_sequence:
-        result = replace(
-            block, compression_config=sequence_compression(spec, block, length)
+    width = block.input_dim if block.input_dim is not None else inherited_width
+    if spec is not None:
+        resolved_spec = sequence_compression(
+            bind_patch_layout(spec, layout), block, length
         )
+        validate_compression_width(resolved_spec, width, length)
+        if resolved_spec is not spec:
+            result = replace(block, compression_config=resolved_spec)
+        layout = None
     inner = compressed_length(spec, length)
     if isinstance(block, RecurrentCompositionConfig):
         changes = {}
         for name, child in block.transition_config_items():
-            resolved = bind_sequence_lengths(child, inner)
+            resolved = bind_sequence_lengths(
+                child, inner, layout, inherited_width=width
+            )
             if resolved is not child:
                 changes[name] = resolved
         if changes:
             result = replace(result, **changes)
     elif isinstance(block, LayerStackConfig) and block.layer_config is not None:
-        layer = bind_sequence_lengths(block.layer_config, inner)
+        layer = bind_sequence_lengths(
+            block.layer_config, inner, layout, inherited_width=width
+        )
         if layer is not block.layer_config:
             result = replace(result, layer_config=layer)
     return result

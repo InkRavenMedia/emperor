@@ -240,6 +240,7 @@ class TranslationModel(TranslationExperiment):
                 self.decoder(
                     TransformerDecoderLayerState(
                         hidden=target_embedding,
+                        causal_prefix_flag=True,
                         target_key_padding_mask=padding_mask,
                         encoder_output=encoder_output,
                         encoder_padding_mask=source_padding_mask,

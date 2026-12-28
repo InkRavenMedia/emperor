@@ -41,6 +41,7 @@ def adaptive_config_types() -> dict[str, type]:
 def recurrent_config_types() -> dict[str, type]:
     import emperor.attention as attention
     import emperor.embedding.absolute as absolute
+    import emperor.embedding.relative as relative
     import emperor.linears as linears
     import emperor.parametric as parametric
     import emperor.transformer as transformer
@@ -48,6 +49,8 @@ def recurrent_config_types() -> dict[str, type]:
 
     return (
         adaptive_config_types()
-        | _exported_types(attention, absolute, linears, parametric, transformer)
+        | _exported_types(
+            attention, absolute, relative, linears, parametric, transformer
+        )
         | {"AdaptiveLinearLayerTemplateConfig": AdaptiveLinearLayerTemplateConfig}
     )

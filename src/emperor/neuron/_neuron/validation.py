@@ -6,7 +6,7 @@ import torch
 from torch import Tensor
 
 from emperor._validation import DistributedForward, ValidatorBase
-from emperor.compression import CompressionAxisOptions, CompressionConfig
+from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
 from emperor.layers import AttentionResidualConfig
 from emperor.neuron._axons.validation import AxonsValidator
 from emperor.neuron._nucleus.validation import NucleusValidator
@@ -64,6 +64,7 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
         from emperor.transformer import SequenceExpansion
 
         assert model_config is not None
+        Compression.VALIDATOR.validate_enclosed(compression, model_config)
         SequenceExpansion.VALIDATOR.validate_fixed_token_output(
             model_config, "Neuron sequence compression"
         )
