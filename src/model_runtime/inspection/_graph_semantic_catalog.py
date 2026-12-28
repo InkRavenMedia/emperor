@@ -704,6 +704,14 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             fallback_description="Geometry shared by attention over several expert branches.",
         ),
         _semantic_type_policy(
+            "emperor.compression._cross_attention.CrossAttention",
+            fallback_description="Keep the internal batch layout local to each projected attention model.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._projection.RowProjection",
+            fallback_description="Project the last dimension of [batch, rows, features] with row isolation.",
+        ),
+        _semantic_type_policy(
             "emperor.embedding.contextual._encoding.Utf8BitEncoder",
             fallback_description="Parameter-free, uncached UTF-8 byte-to-bit conversion.",
         ),
