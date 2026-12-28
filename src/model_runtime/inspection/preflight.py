@@ -8,6 +8,7 @@ from emperor.config import ConfigBase, ModelConfig
 from model_runtime.inspection._compression_estimate import CompressionEstimate
 from model_runtime.inspection._config_tree import ConfigTree
 from model_runtime.inspection._recurrent_estimate import RecurrentEstimate
+from model_runtime.inspection._supervision_estimate import SupervisionEstimate
 from model_runtime.inspection.errors import InspectionError
 from model_runtime.inspection.runtime_defaults import (
     RuntimeDefaultsSpec,
@@ -222,9 +223,14 @@ class _InspectionPreflight:
         compression = CompressionEstimate(
             self._limits, self._configured_adaptive_head_estimate, ConfigTree.sizes
         )
+        supervision = SupervisionEstimate(self._limits)
         if self._configuration is None:
             for key, value in self._overrides.items():
-                if "compression" in key.lower() and isinstance(value, ConfigBase):
+                if not isinstance(value, ConfigBase):
+                    continue
+                if self._spec.is_supervision_key(key):
+                    supervision.validate_sizes(value)
+                elif "compression" in key.lower():
                     compression.validate_sizes(value)
         multiplier = self._dense_parameter_multiplier()
         estimate = max(
@@ -235,6 +241,11 @@ class _InspectionPreflight:
         )
         estimate += self._feedback_estimate(multiplier)
         estimate += compression.total(self._configuration, multiplier)
+        if (
+            self._configuration is not None
+            and "OUTPUT_SUPERVISION_CONFIGS" in self._supported_keys
+        ):
+            estimate += supervision.total(self._configuration)
         maximum, maximum_source = self._maximum_parameter_estimate()
         if estimate > maximum:
             raise InspectionError(
