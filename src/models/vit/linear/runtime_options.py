@@ -27,6 +27,7 @@ from models import _attention_options, _attention_settings, _sequence_expansion
 from models._cluster_config import ClusterOptions
 from models._image_patches import ImagePatchEmbedding
 from models._stack_options import resolve_controller_options
+from models._supervision import SupervisionRuntime
 from models.vit._residual_query import VitSequenceResidualOptions
 from models.vit.linear._residual import ResidualStackOptions
 from models.vit.linear._residual import inherit_if_unset as inherit_if_unset
@@ -271,7 +272,7 @@ class VitOutputOptions:
 
 
 @dataclass(frozen=True)
-class RuntimeOptions(VitSequenceResidualOptions):
+class RuntimeOptions(VitSequenceResidualOptions, SupervisionRuntime):
     cluster_options: ClusterOptions | None = field(default=None, kw_only=True)
     batch_size: int
     learning_rate: float

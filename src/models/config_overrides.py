@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import inspect
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from model_runtime.inspection.field_descriptions import config_field_description
 from model_runtime.packages import (
@@ -28,6 +28,9 @@ from model_runtime.packages import (
     search_key_to_config_key as _search_key_to_config_key,
 )
 from models.catalog import model_package
+
+if TYPE_CHECKING:
+    from model_runtime.packages import RuntimeDefaultsSpec
 
 
 def _display_config_default(value: Any) -> str:
@@ -92,6 +95,15 @@ def _is_route_model_control(key: str) -> bool:
 
 
 class _SingleOverride(argparse.Action):
+    @staticmethod
+    def applies(defaults: RuntimeDefaultsSpec, key: str) -> bool:
+        return (
+            _is_route_model_control(key)
+            or defaults.is_supervision_key(key)
+            or defaults.is_feedback_key(key)
+            or defaults.is_gate_setting(key)
+        )
+
     def __call__(
         self,
         parser: argparse.ArgumentParser,
@@ -120,10 +132,19 @@ def add_config_override_arguments(
             ("_DECAY_OPTION", "_DECAY_RATE", "_DECAY_WARMUP_BATCHES")
         )
         role = _is_route_model_control(key)
+        supervision = defaults.is_supervision_key(key)
+        if role:
+            section = "Routing and recurrence"
+        elif supervision:
+            section = "Supervision"
+        elif is_decay_control:
+            section = "Adaptive Decay"
+        else:
+            section = "Sequence Expansion"
         parser.add_argument(
             _config_key_to_flag(key),
             action=_SingleOverride
-            if role or defaults.is_feedback_key(key) or defaults.is_gate_setting(key)
+            if _SingleOverride.applies(defaults, key)
             else "store",
             dest=dest,
             default=None,
@@ -131,16 +152,13 @@ def add_config_override_arguments(
             help=(
                 config_field_description(
                     key,
-                    section="Routing and recurrence"
-                    if role
-                    else "Adaptive Decay"
-                    if is_decay_control
-                    else "Sequence Expansion",
+                    section=section,
                     kind="unknown",
                     nullable=package.runtime_defaults_spec.current_value(key) is None,
                     default=package.runtime_defaults_spec.current_value(key),
                 )
                 if role
+                or supervision
                 or is_decay_control
                 or "SEQUENCE_EXPANSION_" in key
                 or key.endswith("GATE_COMPOSITION_OPTION")
@@ -180,11 +198,7 @@ def extract_config_overrides(
     search_overrides: dict[str, list[Any]] = {}
     for raw_search_set in getattr(args, "search_set", []) or []:
         key, values = parse_search_set(package, raw_search_set)
-        if key in search_overrides and (
-            runtime_defaults.is_feedback_key(key)
-            or _is_route_model_control(key)
-            or runtime_defaults.is_gate_setting(key)
-        ):
+        if key in search_overrides and _SingleOverride.applies(runtime_defaults, key):
             raise ValueError(f"Duplicate search axis '{key}'.")
         search_overrides[key] = values
 

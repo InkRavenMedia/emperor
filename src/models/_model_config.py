@@ -25,6 +25,8 @@ def sequence_model_config(
     *,
     image_height: int | None = None,
 ) -> ModelConfig:
+    from dataclasses import replace
+
     from emperor.config import ModelConfig
     from models._recurrent_compression import configure_sequence_stacks
 
@@ -35,6 +37,9 @@ def sequence_model_config(
         settings.sequence_length,
         image_height=image_height,
     )
+    supervision = getattr(settings.runtime, "supervision", None)
+    if supervision is not None:
+        experiment_config = replace(experiment_config, supervision=supervision)
     return ModelConfig(
         learning_rate=settings.learning_rate,
         batch_size=settings.batch_size,

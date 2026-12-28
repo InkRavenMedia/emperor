@@ -11,6 +11,7 @@ from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 from models._image_patches import ImagePatchStages
+from models._supervision import EncoderSupervisionConfig
 from models.vit._classification_reconstruction import (
     ImageClassificationReconstructionModelConfig as ImageClassificationReconstructionModelConfig,
 )
@@ -18,6 +19,11 @@ from models.vit._classification_reconstruction import (
 
 @dataclass
 class ExperimentConfig(ImagePatchStages):
+    supervision: EncoderSupervisionConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": "Training-only supervision by encoder site."},
+    )
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )
