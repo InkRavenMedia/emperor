@@ -175,8 +175,6 @@ class TokenProjection:
 
 
 class RowProjection(Module):
-    """Project the last dimension of [batch, rows, features] with row isolation."""
-
     VALIDATOR = RowProjectionValidator
 
     def __init__(

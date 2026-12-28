@@ -24,8 +24,6 @@ if TYPE_CHECKING:
 
 
 class CrossAttention(nn.Module):
-    """Keep the internal batch layout local to each projected attention model."""
-
     def __init__(
         self,
         config: LatentResamplerConfig | CrossAttentionDecoderConfig,
