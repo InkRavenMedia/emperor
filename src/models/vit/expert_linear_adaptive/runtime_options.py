@@ -45,6 +45,7 @@ from models._stack_options import (
     resolve_expert_controller,
     resolve_expert_options,
 )
+from models._supervision import SupervisionRuntime
 from models.vit._adaptive_options import (
     AdaptiveGeneratorStackOptions as AdaptiveGeneratorStackOptions,
 )
@@ -588,7 +589,9 @@ class ExpertsAdaptiveGeneratorStackOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeOptions(ResolvedRuntimeOptions, SequenceRecurrentOptions):
+class RuntimeOptions(
+    ResolvedRuntimeOptions, SequenceRecurrentOptions, SupervisionRuntime
+):
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         ResolvedRuntimeOptions.__post_init__(self)

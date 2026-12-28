@@ -11,10 +11,16 @@ from emperor.layers import (
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 from models._image_patches import ImagePatchStages
+from models._supervision import EncoderSupervisionConfig
 
 
 @dataclass
 class ExperimentConfig(ImagePatchStages):
+    supervision: EncoderSupervisionConfig | None = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": "Training-only supervision by encoder site."},
+    )
     encoder_output_normalization: NormalizationOptions = field(
         default=NormalizationOptions.LAYER_NORM, kw_only=True
     )

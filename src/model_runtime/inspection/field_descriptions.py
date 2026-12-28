@@ -21,6 +21,26 @@ class _DescriptionRule:
 
 
 class _Rule(Enum):
+    SUPERVISION_OPTION = _DescriptionRule(
+        "Choose one training objective at this site. Leave the selector empty "
+        "to disable supervision or supply a group of typed configurations.",
+        adds_caveat=False,
+    )
+    SUPERVISION_WEIGHT = _DescriptionRule(
+        "Scale this objective once after reducing its eligible positions and events. "
+        "The default is 0.1. Zero removes its contribution.",
+        adds_caveat=False,
+    )
+    SUPERVISION_LOSS = _DescriptionRule(
+        "Select a compatible criterion for the chosen objective. Leave empty for "
+        "its default. Use a typed configuration to combine criteria.",
+        adds_caveat=False,
+    )
+    SUPERVISION_CONFIGS = _DescriptionRule(
+        "Enter a SupervisionGroupConfig JSON object with a configs array. Each "
+        "entry names a concrete supervision config and its own settings.",
+        adds_caveat=False,
+    )
     INDEPENDENT = _DescriptionRule(
         "Controls whether the {context} uses its own stack settings instead of "
         "inheriting shared submodule settings."
@@ -116,6 +136,10 @@ class _Rule(Enum):
 
 
 _SUFFIX_DESCRIPTION_RULES = (
+    ("_SUPERVISION_OPTION", _Rule.SUPERVISION_OPTION),
+    ("_SUPERVISION_WEIGHT", _Rule.SUPERVISION_WEIGHT),
+    ("_SUPERVISION_LOSS", _Rule.SUPERVISION_LOSS),
+    ("_SUPERVISION_CONFIGS", _Rule.SUPERVISION_CONFIGS),
     ("_RESIDUAL_BLOCK_SIZE", _Rule.RESIDUAL_BLOCK_SIZE),
     ("_RESIDUAL_RMS_NORM_EPSILON", _Rule.RESIDUAL_RMS_NORM_EPSILON),
     ("_INDEPENDENT_FLAG", _Rule.INDEPENDENT),
