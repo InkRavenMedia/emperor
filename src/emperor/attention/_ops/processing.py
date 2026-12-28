@@ -156,7 +156,6 @@ class ProcessorBase(Module):
     def _compute_head_output(
         self, weighted_values: Tensor, attention_inputs: "MultiHeadAttentionInputs"
     ) -> Tensor:
-        """Merge [batch * heads, target, head width] into sequence-first output rows."""
         rows = weighted_values.transpose(0, 1).reshape(-1, self.value_projection_dim)
         return self._compute_attention_output(
             rows, attention_inputs.projection_state, attention_inputs.runtime_layout
@@ -213,7 +212,6 @@ class MaskedAttentionProcessor(ProcessorBase):
 
     @staticmethod
     def _apply_per_source_head(rows: Tensor, source: Tensor) -> Tensor:
-        """Let adjacent query heads read one physical source head without expanding it."""
         if rows.size(0) == source.size(0):
             return torch.bmm(rows, source)
         heads, tokens, width = rows.shape

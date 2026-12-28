@@ -1,5 +1,3 @@
-"""Feature-codec reconstruction and teacher-forced velocity targets for LaDiR."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -16,8 +14,6 @@ if TYPE_CHECKING:
 
 
 class DenoisedBlocksObjective:
-    """Supervise a feature codec and velocity field separately from rollout inference."""
-
     VALIDATOR = DenoisedBlocksObjectiveValidator
 
     @classmethod
@@ -45,7 +41,6 @@ class DenoisedBlocksObjective:
         reconstruction_weight: float = 1.0,
         kl_weight: float = 0.001,
     ) -> Tensor:
-        """Evaluate one velocity per reference block, conditioned on earlier clean codes."""
         import torch
 
         from emperor.layers import RecurrentRuntimeStateGuard

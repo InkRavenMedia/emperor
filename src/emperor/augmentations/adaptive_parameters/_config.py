@@ -57,7 +57,6 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
     def hidden_generator_shapes(
         self, input_dim: int, output_dim: int
     ) -> Iterator[tuple[str, "LayerStackConfig", tuple[int, ...]]]:
-        """Resolve the output widths of each active hidden-only generator."""
         from emperor.augmentations.adaptive_parameters._biases.config import (
             AffineTransformDynamicBiasConfig,
             MatrixBiasMixtureConfig,
@@ -116,7 +115,6 @@ class AdaptiveParameterAugmentationConfig(ConfigBase):
                 ),
             )
             rows = mask.mask_dimension_option is MaskDimensionOptions.ROW
-            # A weight-informed scorer reads the opposite axis to score the target.
             if isinstance(mask, WeightInformedScoreAxisMaskConfig):
                 rows = not rows
             widths = (input_dim if rows else output_dim,)

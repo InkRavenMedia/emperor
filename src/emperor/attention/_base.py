@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 
 class AttentionSettings:
-    """The constructor fields needed to validate a projection before allocating modules."""
-
     def __init__(self, cfg: MultiHeadAttentionConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -96,7 +94,6 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         *,
         query_padding_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
-        """Cross-attention may exclude padded target rows from projection and routing statistics."""
         attention_inputs = MultiHeadAttentionInputs(
             query=q,
             key=k,
@@ -154,8 +151,6 @@ class MultiHeadAttentionAbstract(AttentionSettings, Module):
         self.VALIDATOR.validate_projection_inputs(
             self, attention_inputs, token_mask=prepared_inputs.attention_mask
         )
-        # Decide which chunks can be read before reducing their members.
-        # The projector still needs token-only padding for routing and losses.
         memory_masks = self.masks.extend_source_memory_masks(
             prepared_inputs, memory_mask
         )

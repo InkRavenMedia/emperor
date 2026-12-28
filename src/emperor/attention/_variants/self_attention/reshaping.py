@@ -3,8 +3,6 @@ from emperor.attention._ops.reshaping import AttentionReshaper
 
 
 class SelfAttentionReshaper(AttentionReshaper):
-    """Split projected sources into their physical heads without KV repetition."""
-
     def __init__(self, cfg: SelfAttentionConfig) -> None:
         super().__init__(cfg)
         self.source_heads = cfg.num_key_value_heads or self.num_heads

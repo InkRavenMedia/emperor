@@ -41,9 +41,6 @@ class MixerProcessor(Module):
         if not self.cfg.per_sample_routing_flag:
             return self.mixing_model.forward_sequence(token_axis_vectors)
 
-        # A capacity-limited router must never compete across examples.
-        # Each sample has the same number of channel vectors, including
-        # when its token sequence was padded.
         DistributedForward.check_conditional(self)
         outputs: list[Tensor] = []
         loss = None

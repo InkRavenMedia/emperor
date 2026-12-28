@@ -1,5 +1,3 @@
-"""Suspended calls, independently returnable frames and supervised operations."""
-
 import math
 from copy import deepcopy
 from dataclasses import replace
@@ -87,8 +85,6 @@ def test_suspended_frames_appear_intact_with_different_depths_and_early_stop():
         [0, 0],
         [0, 0],
     ]
-    # Fourth operation pops the child's frame, leaving parent 2 and child result 6.
-    # The next processor call uses 2 (fixed) + 2 (parent) + 6 (child return).
     assert [call.hidden[0, 0].item() for call in model.block_model.calls] == [
         2,
         4,
@@ -127,14 +123,11 @@ def test_parent_and_child_have_separate_derivatives_and_public_table_writes():
         lambda m, args, out: frames.append(out)
     ):
         result, history = _capture(model, state)
-    # Parent is first frame 2, independent of the child's saved value 4.
     parent = history[2].stack.top[0, 0, 0]
     ga, gb = torch.autograd.grad(parent, frames[:2], retain_graph=True)
     torch.testing.assert_close(ga, x.new_tensor([[[1.0], [0.0]]]))
     assert gb.count_nonzero() == 0
     torch.testing.assert_close(history[2].stack.top, x)
-    # With a doubled return: x, 2x, 3x, 8x, 17x. Only the scheduled
-    # first token's child result and the second token's root result survive.
     torch.testing.assert_close(result.hidden, x.new_tensor([[[6.0], [51.0]]]))
     result.hidden.sum().backward()
     assert model.step.actuator.model.weight_params.grad.abs().sum() > 0

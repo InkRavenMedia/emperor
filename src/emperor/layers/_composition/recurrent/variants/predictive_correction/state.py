@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class PredictiveCorrectionState(StandardRecurrentState):
-    """fixed_input is clamped evidence, lower and hidden are corrected levels."""
-
     lower: Tensor
     padding: Tensor | None
 

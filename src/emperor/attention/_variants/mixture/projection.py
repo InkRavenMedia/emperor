@@ -45,8 +45,6 @@ class SparseTopKAttentionProjector(ProjectorBase):
         self.__track_statistics(self.experts_config.expert_model_config, expert_roles)
 
     def __track_statistics(self, template: object, roles: tuple[str, ...]) -> None:
-        # The sampler sees only Q. Per-expert controllers can also observe
-        # shared-input K/V, even when a score column has no visible edge.
         for visit in ConfigurationVisit.walk(template, "experts_config"):
             self.couples_rows |= self.VALIDATOR.couples_projection_rows(visit.config)
             if self.VALIDATOR.needs_active_queries(visit.config):
@@ -110,8 +108,6 @@ class SparseTopKAttentionProjector(ProjectorBase):
         )
         compact_key = compact_value = None
         if active is not None and state.shared_queries:
-            # Masked sources can differ even when the original rows were
-            # shared, for example when only K carries a routing penalty.
             compact_key = attention_inputs.key.reshape(
                 -1, self.embedding_dim
             ).index_select(0, active)
@@ -150,11 +146,9 @@ class SparseTopKAttentionProjector(ProjectorBase):
                 or not inputs.projection_state.shared_queries
             ):
                 return None
-            # Reuse K/V selections only when Q shares those rows.
             if inputs.projection_state.active_rows:
                 return next(iter(inputs.projection_state.active_rows.values()))[0]
             excluded = inputs.key_padding_mask.isneginf()
-        # A sampler skip mask does not remove rows from top-k loss statistics.
         valid = ~excluded
         active = valid.transpose(0, 1).reshape(-1).nonzero().flatten()
         return None if active.numel() == valid.numel() else active
@@ -201,7 +195,6 @@ class SparseTopKAttentionProjector(ProjectorBase):
         if self.use_kv_expert_models_flag:
             projection = self.__project_expert_rows(rows, model, routing, state, width)
         elif rows.size(0):
-            # Sparse query compaction has already selected the same source rows.
             if state.active_rows:
                 state.active_rows.pop(model, None)
             projection = self._forward_accumulating_loss(model, rows, state)
@@ -241,7 +234,6 @@ class SparseTopKAttentionProjector(ProjectorBase):
         if routing.active_rows is not None:
             rows = rows.index_select(0, routing.active_rows)
             if not rows.size(0):
-                # Preserve a differentiable zero without invoking an empty expert.
                 return (
                     routing.probabilities.sum()
                     .expand(token_count, self.embedding_dim)

@@ -1,5 +1,3 @@
-"""Small exact TreeQN backups, full branch expansion and readout gradients."""
-
 from dataclasses import replace
 from math import log
 

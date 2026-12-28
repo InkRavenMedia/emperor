@@ -38,8 +38,6 @@ class HyenaMixerValidator(LearnedTokenMixerValidator):
     def validate_filter(cfg: "HyenaMixerConfig") -> None:
         from emperor.sampler import SamplerConfig
 
-        # A filter is shared by the batch. Stateful lag routing would change
-        # subsequent calls according to the lengths seen in earlier batches.
         path = f"{type(cfg).__name__}.{cfg.projection_field('filter')}"
         for visit in ConfigurationVisit.walk(cfg.projection_template("filter"), path):
             if (

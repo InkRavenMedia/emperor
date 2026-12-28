@@ -246,7 +246,6 @@ class AdaptiveGeneratorValidatorBase:
             BankExpansionFactorOptions,
         )
 
-        # Also validate a resolved config before its model allocates a bank.
         config = cast("_BankConfiguration", getattr(model, "cfg", model))
         factor = config.bank_expansion_factor
         owner = config.registry_owner().__name__
@@ -532,8 +531,6 @@ class AdaptiveParameterAugmentationValidator(
                 )
 
             if isinstance(model, AdaptiveParameterAugmentationConfig):
-                # Apply the same fallback and dimensions as __build_from_config
-                # on a copy, before any of the affine parameters are allocated.
                 bound = copy(config)
                 bound.input_dim = model.input_dim
                 bound.output_dim = model.output_dim

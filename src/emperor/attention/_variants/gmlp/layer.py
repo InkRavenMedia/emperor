@@ -10,8 +10,6 @@ from emperor.attention._variants.gmlp.validation import GMLPMixerValidator
 
 
 class GateLayerNorm(nn.LayerNorm):
-    """Keep the saved inverse deviation representable after a module cast."""
-
     def forward(self, input: Tensor) -> Tensor:
         if input.dtype not in (torch.float16, torch.bfloat16):
             return super().forward(input)
@@ -25,8 +23,6 @@ class GateLayerNorm(nn.LayerNorm):
 
 
 class GMLPMixer(LearnedTokenMixer):
-    """Multiply tokenwise content by a spatial gate shared across channels."""
-
     VALIDATOR = GMLPMixerValidator
 
     def _build_mixer(self) -> None:
@@ -56,7 +52,6 @@ class GMLPMixer(LearnedTokenMixer):
         length = gate.size(1)
         normalized = self.gate_norm(gate)
         if excluded is not None:
-            # Even a zero token can acquire a nonzero projection or normalization bias.
             normalized = normalized.masked_fill(excluded.unsqueeze(-1), 0)
 
         weight = self.gate_weight[:length, :length]

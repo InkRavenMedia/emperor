@@ -28,7 +28,6 @@ class GMLPMixerValidator(LearnedTokenMixerValidator):
         initial = torch.get_default_dtype()
         dtype = cfg.target_dtype or initial
         storage_max = torch.finfo(dtype).max
-        # Parameters are first initialized in the default dtype, then converted.
         max_variance = min(storage_max, torch.finfo(initial).max)
         scale = cfg.gate_init_std
         if scale is not None and (
@@ -40,7 +39,6 @@ class GMLPMixerValidator(LearnedTokenMixerValidator):
 
         epsilon = cfg.norm_epsilon
         limits = torch.finfo(torch.float64 if dtype == torch.float64 else torch.float32)
-        # For a constant gate the saved inverse deviation is 1 / sqrt(epsilon).
         minimum = max(limits.tiny, (1 / storage_max) ** 2)
         if epsilon is not None and (
             type(epsilon) not in (int, float) or not minimum <= epsilon <= limits.max

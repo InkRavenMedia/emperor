@@ -25,7 +25,6 @@ class LinformerProcessor(ProcessorBase):
         capacity = cast(int, cfg.source_sequence_length)
         rank = cfg.rank or min(64, capacity)
         shape = (1 if cfg.share_heads_flag else self.num_heads, rank, capacity)
-        # Per-matrix Xavier limits exclude the leading head axis.
         limit = math.sqrt(6.0 / (rank + capacity))
         self.key_compression = nn.Parameter(torch.empty(shape).uniform_(-limit, limit))
         self.value_compression = nn.Parameter(
@@ -49,13 +48,11 @@ class LinformerProcessor(ProcessorBase):
                 compact,
                 dropout_p=self.dropout_probability if self.training else 0.0,
             )
-        # The softmax indexes learned slots. It cannot represent input token probabilities.
         return self._compute_head_output(
             reads.flatten(0, 1).to(value.dtype), attention_inputs
         ), None
 
     def __compress(self, features: Tensor, matrix: Tensor) -> Tensor:
-        # ProjectorBase has already zeroed excluded rows after the affine or nonlinear model.
         sequence = features.reshape(
             -1, self.num_heads, features.size(1), features.size(2)
         )

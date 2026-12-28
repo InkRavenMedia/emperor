@@ -53,7 +53,6 @@ class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
         state: LayerState,
     ) -> LayerState:
         if isinstance(state, CausalPrefixLayerState):
-            # Private prefixes cannot inherit source memory or expansion history.
             decoder = TransformerDecoderLayerState(
                 hidden=state.hidden,
                 target_attention_mask=state.target_attention_mask,

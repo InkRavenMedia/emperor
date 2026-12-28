@@ -1,5 +1,3 @@
-"""Hand-computed task-code gradients and support-only episodic search."""
-
 import math
 from contextvars import Context
 from copy import deepcopy
@@ -76,7 +74,6 @@ def test_exact_support_gradient_and_best_candidate_in_frozen_mode(
         initial = deepcopy(state)
         out = model(state)
     assert out is state
-    # Sum of the two log likelihood gradients is four. Averaging gives two.
     x = initial.hidden
     torch.testing.assert_close(out.task_code, x.new_tensor([[expected]]))
     torch.testing.assert_close(out.support_score, x.new_tensor([score]))
@@ -95,7 +92,6 @@ def test_exact_support_gradient_and_best_candidate_in_frozen_mode(
     torch.testing.assert_close(
         model.block_model.calls[1].hidden, initial.support_inputs[0] + 4 * lr
     )
-    # The only query decode is performed after selecting the winner.
     torch.testing.assert_close(model.block_model.calls[2].hidden, x + expected)
     assert not hasattr(model.block_model.calls[0], "support_outputs")
 
@@ -113,7 +109,6 @@ def test_intermediate_incumbent_beats_the_initial_and_terminal_codes():
         assert mask is None
         return torch.cat((y - y**4, torch.zeros_like(y)), dim=1)
 
-    # At zero the log-likelihood slope is 1/2. At .8 the next step overshoots.
     with TaskReadout.bind(logits):
         out = model(state)
     assert out.best_iteration.tolist() == [1]
@@ -129,7 +124,6 @@ def test_intermediate_incumbent_beats_the_initial_and_terminal_codes():
 def test_initial_encoder_averages_only_valid_pairs_and_preserves_input_gradients():
     model = _identity(step_size=2.0)
     with torch.no_grad():
-        # Select the last channel of [support input, support output].
         model.step.pair_encoder.model.weight_params[1, 0].fill_(1)
     x = torch.zeros(2, 1, dtype=torch.double)
     a = x.new_tensor([[[1], [2]], [[3], [float("nan")]]])
@@ -140,7 +134,6 @@ def test_initial_encoder_averages_only_valid_pairs_and_preserves_input_gradients
             x, support_inputs=a, support_outputs=b, support_mask=mask
         )
     )
-    # First update overshoots, second ties. The earliest candidate wins both.
     torch.testing.assert_close(result.task_code, x.new_tensor([[5], [6]]))
     assert result.best_iteration.tolist() == [0, 0]
     (gradient,) = torch.autograd.grad(result.hidden.sum(), b)
@@ -158,7 +151,6 @@ def test_each_task_keeps_its_own_winning_iteration_and_matching_score():
             x, support_inputs=a, support_outputs=b, support_mask=mask
         )
     )
-    # One support gives z1=1.6. Three give z1=4.8, a worse fit than zero.
     torch.testing.assert_close(result.task_code, x.new_tensor([[1.6], [0]]))
     torch.testing.assert_close(result.support_score, x.new_tensor([-0.08, -6]))
     assert result.best_iteration.tolist() == [1, 0]
@@ -173,7 +165,6 @@ def test_identical_stateless_residual_pipeline_scores_support_and_decodes_query(
         support_outputs=x.new_full((1, 1, 1), 4.0),
     )
     result = model(state)
-    # F(x+z)=2(x+z). The first gradient is 4, solving the support example.
     assert result.task_code.item() == pytest.approx(1.0)
     assert result.support_score.item() == pytest.approx(0.0)
     assert result.hidden.item() == pytest.approx(12.0)
@@ -412,7 +403,6 @@ def test_search_direction_stop_preserves_encoder_identity_path(stop, db, da):
     )
     out = model(state)
     assert out.hidden.item() == pytest.approx(6.0)
-    # z = b + .5 a (2 - ab), response a (5 + z), at a=1,b=0.
     bias = model.step.pair_encoder.model.bias_params
     dx, grad_b, grad_a = torch.autograd.grad(
         out.hidden.sum(), (x, bias, model.block_model.scale)

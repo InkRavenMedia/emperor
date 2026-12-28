@@ -118,8 +118,6 @@ def test_compact_shared_heads_match_repeated_oracle_including_all_vjps(
 
 
 def test_grouped_heads_ignore_length_collisions_and_honor_weight_overrides():
-    # T equals the number of source heads, S equals the number of query
-    # heads. Neither coincidence turns the compact KV layout into MHA.
     cfg = configured(groups=2, return_attention_weights_flag=False)
     layer = cfg.build(
         attention.SelfAttentionConfig(
@@ -165,8 +163,6 @@ def test_cosine_default_temperature_and_ceiling_in_score_precision(dtype):
         [[1.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], dtype=dtype
     ).repeat(1, 6)
     _, weights, _ = layer(query, keys, keys)
-    # The second source has zero cosine. Promote the stored log temperature
-    # before exponentiation, then round only the final probability.
     temperatures = torch.tensor([math.exp(initial.item()), 100.0], dtype=torch.double)
     expected = (-temperatures / math.sqrt(2)).sigmoid().to(dtype)
     torch.testing.assert_close(weights[:2, 0, 1], expected, atol=0, rtol=1e-12)
@@ -223,7 +219,6 @@ def test_cosine_scale_applied_once_bias_after_score_and_zero_vector_safe():
     torch.testing.assert_close(
         weights, expected.expand(6, -1, -1), rtol=3e-7, atol=1e-8
     )
-    # One extreme key must not rescale another below the normalization floor.
     scaled_keys = keys * torch.tensor([[1.1], [0.5], [1e20], [2.0]])
     other = layer(q * 7, scaled_keys, scaled_keys, attention_mask=additive)[1]
     torch.testing.assert_close(weights, other, rtol=1e-12, atol=1e-12)
@@ -314,8 +309,6 @@ def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores(
         _, weights, _ = layer(tokens, tokens, tokens)
     q_weight = _weight(layer.projector.query_model)
     k_weight = _weight(layer.projector.key_model)
-    # Multiplying q by conjugate(k) uses only the relative angle, so this
-    # oracle does not rotate either operand individually.
     q = torch.view_as_complex((tokens @ q_weight).view(2, 5, 6, 3, 2))
     k = torch.view_as_complex((tokens @ k_weight).view(2, 5, 2, 3, 2))
     positions = torch.arange(5, dtype=torch.float64)
@@ -339,7 +332,6 @@ def test_grouped_rotary_uses_one_phase_grid_and_matches_complex_relative_scores(
         (torch.ops.aten.cos.default, (5, 3), tokens.dtype),
         (torch.ops.aten.sin.default, (5, 3), tokens.dtype),
     ]
-    # No memory was requested. Joining an empty tail would copy Q or K.
     assert not trace.empty_joins
 
 
@@ -356,8 +348,6 @@ def test_extreme_rotary_base_preserves_finite_phase_and_gradient(base):
     for role in ("query", "key", "value", "output"):
         torch.nn.init.eye_(_weight(getattr(layer.projector, role + "_model")))
 
-    # Isolate the second pair. Its angle is representable in float32 even
-    # when the base itself would round to zero or infinity in that dtype.
     tokens = torch.zeros(1, 3, 64)
     tokens[0, :, 2:4] = torch.tensor([[2.0, 1.0], [-1.0, 2.0], [0.25, -2.0]])
     tokens.requires_grad_()
@@ -381,7 +371,6 @@ def test_extreme_rotary_base_preserves_finite_phase_and_gradient(base):
 
 
 def test_unrepresentable_rotary_frequency_rejected_before_projection_init():
-    # The last pair needs (2**-1074)**(-31/32), beyond float64 range.
     cfg = configured(rotary_base=5e-324, query_key_projection_dim=6 * 64)
     before = torch.random.get_rng_state()
     with pytest.raises(ValueError, match="rotary_base"):
@@ -390,16 +379,12 @@ def test_unrepresentable_rotary_frequency_rejected_before_projection_init():
 
 
 def test_rotary_head_width_validation_preserves_integer_parity():
-    # Validate metadata only. Floating-point division rounds this odd width
-    # down to an even integer and would allow an incomplete coordinate pair.
     cfg = configured(rotary_base=2.0, query_key_projection_dim=6 * (2**53 + 1))
     with pytest.raises(ValueError, match="even attention head dimension"):
         cfg.registry_owner().VALIDATOR.validate_config(cfg)
 
 
 def test_rotary_range_accounts_for_the_last_position():
-    # The largest frequency is exactly 2**1023. Position one is safe,
-    # while doubling that frequency for position two overflows float64.
     cfg = configured(
         rotary_base=2.0**-1056,
         query_key_projection_dim=6 * 64,
@@ -444,8 +429,6 @@ def test_rotary_pairs_match_unrotated_memory_when_heads_and_lengths_coincide():
     q_weight = _weight(projector.query_model)
     k_weight = _weight(projector.key_model)
     m_weight = _weight(projector.source_memory)
-    # With base one, adjacent complex pairs share one phase. Permuting
-    # the pairs can preserve token-only scores but changes memory scores.
     phase = torch.exp(1j * torch.arange(4, dtype=torch.double))[None, :, None, None]
     query = torch.view_as_complex((tokens @ q_weight).view(2, 4, 2, 2, 2)) * phase
     key = torch.view_as_complex((tokens @ k_weight).view(2, 4, 2, 2, 2)) * phase
@@ -557,7 +540,6 @@ def test_half_cosine_opposite_sources_have_representable_zero_query_gradient(
     out, _, _ = layer(q, source, source)
     gradients = torch.autograd.grad(out[0, 0, 0], (q, source, *layer.parameters()))
     assert all(grad.isfinite().all() for grad in gradients)
-    # Opposite keys give a slope of scale * amplitude / norm_floor.
     assert gradients[0][0, 0, 0].item() == pytest.approx(
         scale * amplitude * 32, rel=0.005
     )

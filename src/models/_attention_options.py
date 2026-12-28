@@ -105,7 +105,6 @@ def _declare_path(
         key = f"{prefix}_{name.upper()}"
         if name == "attention_option":
             key = selector or f"{prefix}_OPTION"
-            # Package discovery and CLI parsing consume unions of type[T].
             kind = getitem(
                 cast(Any, Union),
                 tuple(getitem(cast(Any, type), choice) for choice in choices),

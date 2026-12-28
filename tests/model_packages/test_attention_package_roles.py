@@ -438,7 +438,6 @@ def test_switched_attn_halting_respects_inherited_and_independent_stacks(name):
         attn_stack_halting_flag=True,
         attn_output_model_config=LinearLayerConfig(bias_flag=False),
     )
-    # A shared stack inherits its normal output bias, invalid for a stick-breaking gate.
     before = torch.random.get_rng_state()
     with pytest.raises(ValueError, match="halting_gate_config.last_layer_bias_option"):
         configuration(name, **settings)

@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class TokenMixer(Module):
-    """Self-only token transformation. The Transformer owns residuals and channel mixing."""
-
     VALIDATOR = TokenMixerValidator
 
     def __init__(
@@ -37,7 +35,7 @@ class TokenMixer(Module):
             self.to(dtype=self.cfg.target_dtype)
 
     def _build_mixer(self) -> None:
-        """Register parameters and child modules if the transform needs them."""
+        pass
 
     def _mix(
         self, tokens: Tensor, excluded: Tensor | None
@@ -104,8 +102,6 @@ class TokenMixer(Module):
 
 
 class LearnedTokenMixer(TokenMixer):
-    """Build fresh channel models from the actual roles of a self-only mixer."""
-
     cfg: "LearnedTokenMixerConfig"
     VALIDATOR = LearnedTokenMixerValidator
     input_model: nn.Module

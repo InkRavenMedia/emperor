@@ -105,7 +105,6 @@ class ProjectionTemplateValidator:
                 "qkv",
                 "key_value",
             ):
-                # The Self validator owns the existing fused-strategy error.
                 continue
             signature = (id(template), inputs, outputs)
             if signature not in checked:
@@ -162,8 +161,6 @@ class ProjectionTemplateValidator:
             )
         if type(layer) is not LayerConfig:
             return
-        # A plain Layer passes a tensor to its child. Only a recurrent
-        # composition has a special handoff for a nested LayerState.
         if isinstance(child, MixtureOfExpertsConfig):
             raise TypeError(
                 "An expert layer_model_config requires MixtureOfExpertsLayerConfig "
@@ -280,8 +277,6 @@ class ProjectionTemplateValidator:
         from emperor.halting import HaltingConfig
         from emperor.linears import LinearLayer
 
-        # The augmentation owner checks the depth mappings and matrix mixtures.
-        # These generators consume hidden values without returning a child loss.
         assert augmentation is not None
         for name, generator, widths in augmentation.hidden_generator_shapes(
             input_dim, output_dim
@@ -346,7 +341,6 @@ class ProjectionTemplateValidator:
         expert_validator.validate_expert_leaf_configuration(stack, leaf)
         stack_owner = cast(type[LayerStack], stack.registry_owner())
         if isinstance(leaf, SoftMixtureOfExpertsConfig):
-            # Mixer can route channel vectors through a Soft MoE stack.
             expert_validator.SOFT_MOE_VALIDATOR.validate_outer_stack(stack)
             for child in stack_owner.resolved_layer_configs(stack):
                 cls.validate_soft_expert_projections(
@@ -355,12 +349,10 @@ class ProjectionTemplateValidator:
             return
         assert isinstance(leaf, TokenMixtureOfExpertsConfig)
         if leaf.routing_initialization_mode is RoutingInitializationMode.SHARED:
-            # The shared router precedes both kinds of feature compression.
             owner = cast("_TokenExpertOwner", leaf.registry_owner())
             owner.VALIDATOR.validate_sampler(leaf, input_dim=input_dim)
             widths = {input_dim}
         else:
-            # The expert owner has checked the sampler on each layer.
             widths = {
                 cls.projection_layer_widths(child)[0]
                 for child in stack_owner.resolved_layer_configs(stack)
@@ -376,8 +368,6 @@ class ProjectionTemplateValidator:
         cls.validate_projection_stack(
             experts.expert_model_config, input_dim, output_dim
         )
-        # Soft routing reuses the expert's linear template in a separate
-        # scoring stack. Its output width is the total number of slots.
         resolved = replace(experts, input_dim=input_dim, output_dim=output_dim)
         router = cast("RouterConfig", resolved.resolve_router_config().router_config)
         cls.validate_independent_rows(router, "experts_config.router_config")
@@ -401,7 +391,6 @@ class ProjectionTemplateValidator:
         from emperor.layers import LayerStackConfig
 
         router = sampler.router_config
-        # The sampler owner checks its router before binding the scoring model.
         assert router is not None
         model = router.model_config
         dimensions = cast(
@@ -411,7 +400,6 @@ class ProjectionTemplateValidator:
         if isinstance(model, MixtureOfExpertsModelConfig) and isinstance(
             model.stack_config, LayerStackConfig
         ):
-            # RouterModel.build overrides top-level dimensions only.
             for field, width in (("input_dim", input_dim), ("output_dim", output_dim)):
                 if getattr(model.stack_config, field) != width:
                     raise ValueError(
@@ -499,9 +487,6 @@ class ProjectionTemplateValidator:
         from emperor.linears import LinearAbstract, LinearLayerConfig
 
         if isinstance(config, LayerStackConfig):
-            # Generator, router and expert owners supply their own outer widths.
-            # Resolve the depth and final-layer overrides at the hidden width
-            # for field checks only. Leave geometry to the binding owner.
             owner = cast(type[LayerStack], config.registry_owner())
             stack = replace(
                 config, input_dim=config.hidden_dim, output_dim=config.hidden_dim
@@ -548,7 +533,6 @@ class ProjectionTemplateValidator:
 
     @classmethod
     def validate_scoring_losses(cls, router: "RouterConfig", path: str) -> None:
-        # The sampler's scoring interface returns logits, without a child loss.
         for child in ConfigurationVisit.walk(
             router.model_config, f"{path}.model_config"
         ):

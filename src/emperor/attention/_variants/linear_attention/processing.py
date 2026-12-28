@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 
 class _CausalProduct(torch.autograd.Function):
-    """Inclusive prefix numerator with recomputation instead of saved matrix histories."""
-
     if TYPE_CHECKING:
 
         @classmethod
@@ -25,8 +23,6 @@ class _CausalProduct(torch.autograd.Function):
     def forward(
         ctx: Any, query: Tensor, key: Tensor, value: Tensor, chunk_size: int
     ) -> Tensor:
-        # Treat chunk_size as a ceiling. Even a short sequence need not
-        # allocate a full history of outer-product matrices in one tile.
         if chunk_size >= key.size(1):
             chunk_size = (key.size(1) + 1) // 2
         ctx.save_for_backward(query, key, value)
@@ -50,7 +46,6 @@ class _CausalProduct(torch.autograd.Function):
                 key[:, section], value[:, section], carry
             )
             reads.append((query[:, section].unsqueeze(-2) @ states).squeeze(-2))
-            # A view would retain the whole tile during the next allocation.
             carry = states[:, -1:].clone()
             del states
         return torch.cat(reads, dim=1)
@@ -60,8 +55,6 @@ class _CausalProduct(torch.autograd.Function):
         ctx: Any, *grad_outputs: Tensor
     ) -> tuple[Tensor, Tensor, Tensor, None]:
         (upstream,) = grad_outputs
-        # Eqs. 13–15 of Transformers are RNNs. Each key or value contributes
-        # to its own read and every later read, so both adjoints use suffixes.
         query, key, value = ctx.saved_tensors
         grad_query = _CausalProduct.__read_prefixes(
             upstream, value, key, ctx.chunk_size
@@ -71,7 +64,6 @@ class _CausalProduct(torch.autograd.Function):
         grad_values: list[Tensor] = []
         for end in range(key.size(1), 0, -ctx.chunk_size):
             section = slice(max(0, end - ctx.chunk_size), end)
-            # Reverse the vectors, avoiding reversal of a tile of outer products.
             states = _CausalProduct.__accumulate_tile(
                 query[:, section].flip(1), upstream[:, section].flip(1), suffix
             )
@@ -99,13 +91,8 @@ class LinearAttentionProcessor(ProcessorBase):
         self.feature_map = self._build_feature_map(cfg)
         self.causal = bool(cfg.causal_attention_mask_flag)
         self.epsilon = 1e-6 if cfg.epsilon is None else float(cfg.epsilon)
-        # A representable offset can still leave the mass product or the
-        # derivative of the quotient outside the accumulator's range. Keep
-        # extra precision for such offsets, even after casts or under AMP.
         single = torch.finfo(torch.float32)
         self._epsilon_needs_double = not single.tiny**0.5 <= self.epsilon <= single.max
-        # At the FP64 floor there is no wider accumulator. Rescale small
-        # queries so a pair of features near sqrt(epsilon) stays representable.
         self._query_scale_floor = (
             self.epsilon**0.5
             if self.epsilon < torch.finfo(torch.float64).tiny ** 0.5
@@ -127,7 +114,6 @@ class LinearAttentionProcessor(ProcessorBase):
             key = self.feature_map(attention_inputs.key.to(accumulation_dtype))
             value = attention_inputs.value.to(accumulation_dtype)
             if attention_inputs.merged_attention_mask is not None:
-                # The feature of an input zero is one. Mask the mapped keys.
                 excluded = attention_inputs.merged_attention_mask.transpose(
                     1, 2
                 ).isneginf()
@@ -137,8 +123,6 @@ class LinearAttentionProcessor(ProcessorBase):
         return self._compute_head_output(weighted.to(dtype), attention_inputs), None
 
     def __read_summary(self, query: Tensor, key: Tensor, value: Tensor) -> Tensor:
-        # Scale the entire ratio, including epsilon, to avoid an overflowing
-        # numerator when a large query reads a large but finite KV summary.
         scale = (
             query.detach().amax(dim=-1, keepdim=True).clamp_min(self._query_scale_floor)
         )

@@ -394,7 +394,6 @@ def test_hidden_query_keeps_its_route_for_live_sources_or_expert_statistics(
     mask = torch.zeros(5, 5, dtype=torch.bool)
     mask[2] = True
     if ponder:
-        # Neither edge is live, but the expert controller still observes this row.
         mask[:, 2] = True
     full = project_shared_rows(model, x).projection_state.routing
     hidden = project_shared_rows(model, x, attention_mask=mask).projection_state.routing
@@ -544,7 +543,6 @@ def test_padding_does_not_update_routing_balance_statistics():
     x[:, 1:, 1] = 2.0
     mask = torch.tensor([[False] + [True] * 4] * 2)
     model(x, x, x, mask)
-    # Only expert 0 received a valid query, so the three others need a boost.
     actual = model.projector.sampler.sampler_model.balance.bias
     torch.testing.assert_close(actual, torch.tensor([-0.1, 0.1, 0.1, 0.1]))
 
@@ -560,7 +558,6 @@ def test_cross_attention_padding_does_not_remove_queries():
     weight, bias = model.projector.sampler.router.parameters()
     expected = penalty_oracle(q.transpose(0, 1).flatten(0, 1), weight, bias, 2)
     torch.testing.assert_close(loss, expected, rtol=1e-12, atol=1e-12)
-    # Static K/V select a separate source even if the three dynamic inputs alias.
     static = torch.randn(4, 5, 2, dtype=torch.float64)
     _, _, static_loss = model(q, q, q, padding, static_k=static, static_v=static)
     torch.testing.assert_close(static_loss, expected, rtol=1e-12, atol=1e-12)
@@ -764,8 +761,6 @@ def test_hidden_source_does_not_change_expert_kv_ponder_losses_or_gradients(padd
         output_terms.append(result[2])
 
     def inputs_only(mask):
-        # The output expert sees a different aggregate. Remove its actual
-        # term to compare the three input objectives and the gate derivatives.
         output, _, loss = layer(x, x, x, pad, mask)
         assert output.isfinite().all() and loss is not None
         objective = loss - output_terms.pop()

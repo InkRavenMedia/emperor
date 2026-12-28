@@ -167,7 +167,6 @@ def test_two_token_impulse_reaches_full_lag_without_oversized_saved_spectra():
         out = layer(impulse, impulse, impulse)[0]
     expected = impulse.new_tensor([[1.0], [100 ** (-1 / 1.5)]])
     torch.testing.assert_close(out, expected, rtol=2e-7, atol=1e-14)
-    # Padding T positions to 2T needs at most T+1 one-sided frequency bins.
     assert bins and max(bins) <= len(impulse) + 1
     torch.testing.assert_close(
         torch.autograd.grad(out[-1].sum(), impulse)[0],

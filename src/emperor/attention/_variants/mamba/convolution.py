@@ -4,8 +4,6 @@ from torch.nn import functional as F
 
 
 class CausalConvolution(nn.Module):
-    """Past-only depthwise taps and a history of the last K-1 valid inputs."""
-
     def __init__(self, width: int, kernel_size: int) -> None:
         super().__init__()
         bound = kernel_size**-0.5
@@ -37,8 +35,6 @@ class CausalConvolution(nn.Module):
         order = None
         counts = None
         if excluded is not None:
-            # Compact valid inputs, assigning skipped rows distinct slots in the
-            # unused tail. No data-dependent allocation or host-side count.
             positions = torch.arange(signal.size(1), device=signal.device)
             counts = (~excluded).cumsum(-1)
             slots = torch.where(
@@ -55,7 +51,6 @@ class CausalConvolution(nn.Module):
         if reset is None:
             result = F.conv1d(source, weight.unsqueeze(1), bias, groups=signal.size(-1))
         else:
-            # A reset only removes taps preceding its own physical position.
             positions = torch.arange(signal.size(1), device=signal.device)
             starts = positions if counts is None else F.pad(counts[:, :-1], (1, 0))
             boundaries = (

@@ -66,8 +66,6 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
     ) -> Tensor:
         layout = attention_inputs.runtime_layout
         if self.rotary_base is not None:
-            # RoPE requires a full shared sequence. Keys can also have
-            # trailing memory slots, which carry no token position.
             cosine, sine = self.__rotary_phases(query, self.rotary_base)
             query = self.__rotate_positions(query, cosine, sine)
             key = self.__rotate_positions(key, cosine, sine)
@@ -75,7 +73,6 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
             scaled_query = self._scale_query(query)
         else:
             scale = self.logit_scale.to(query.dtype).clamp(max=math.log(100.0)).exp()
-            # Limit zero-vector gradients before returning them to half precision.
             floor = (
                 math.sqrt(torch.finfo(torch.float16).eps)
                 if attention_inputs.query.dtype == torch.float16
@@ -97,15 +94,12 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
 
     @staticmethod
     def __unit_vectors(tensor: Tensor, floor: float) -> Tensor:
-        # Rescale before taking the norm so finite large components cannot overflow it.
         magnitude = tensor.detach().abs().amax(dim=-1, keepdim=True).clamp_min(1)
         reduced = tensor / magnitude
         return F.normalize(reduced, dim=-1, eps=floor)
 
     @staticmethod
     def __rotary_phases(query: Tensor, rotary_base: float) -> tuple[Tensor, Tensor]:
-        # A small base can produce large angles, and a large base can round
-        # to infinity before exponentiation. Keep the usual grid in score dtype.
         phase_dtype = query.dtype
         if rotary_base < 1 or rotary_base > torch.finfo(torch.float32).max:
             phase_dtype = torch.float64

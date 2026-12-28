@@ -11,8 +11,6 @@ from emperor.layers._state import CausalPrefixLayerState
 
 @dataclass(frozen=True)
 class ThoughtPrefix:
-    """One private prompt per example ending at the same public input column."""
-
     hidden: Tensor
     padding: Tensor
     last: Tensor
@@ -30,8 +28,6 @@ class ThoughtPrefix:
         inserted = torch.stack([value[:, index] for value in additions], dim=1)
         raw = torch.cat((prompt[:, : index + 1], inserted), dim=1)
         invalid = pad(padding[:, : index + 1], (0, len(additions)), value=False)
-        # Stable compaction keeps valid tokens in order and the begin marker
-        # adjacent to the last valid token. All padding goes after the endpoint.
         valid_counts = (~invalid).cumsum(1)
         length = valid_counts[:, -1:]
         order = torch.where(invalid, length + invalid.cumsum(1), valid_counts) - 1

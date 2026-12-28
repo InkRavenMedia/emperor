@@ -1,5 +1,3 @@
-"""Controlled clocks, categorical decoding, supervision boundaries and package bindings."""
-
 from copy import deepcopy
 from dataclasses import replace
 
@@ -99,7 +97,6 @@ def test_carry_revises_belief_before_the_field_moves(inner):
         max_steps=1, initial_iterations=1, belief_updates_per_interval=inner
     )
     p = torch.tensor([[0.8, 0.2]], dtype=torch.double)
-    # First decoder logits are log p, the next are log p reversed.
     weights = torch.stack([(p.flip(-1).log() - p.log())[0] / 0.8, torch.zeros(2)])
     _project(model.step.solution_head, weights, p.log()[0])
     result = model(
@@ -139,7 +136,6 @@ def test_clues_padding_and_labels_do_not_leak_into_free_sites():
             torch.testing.assert_close(tensor[0, 1], tensor[1, 1])
     torch.testing.assert_close(out.hidden[:, 2], problem[:, 2])
     assert out.key_padding_mask is pad
-    # Change every withheld ID, vary another batch item, and poison only padded input.
     other_ids = ids.clone()
     other_ids[:, 1:] = 99
     other_problem = problem.clone()

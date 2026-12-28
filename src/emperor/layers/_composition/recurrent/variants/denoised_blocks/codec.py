@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class FeaturePosterior:
-    """One diagonal Gaussian per feature vector, or a deterministic code."""
-
     mean: Tensor
     log_variance: Tensor | None
 
@@ -35,8 +33,6 @@ class FeaturePosterior:
 
 
 class ThoughtBlockCodec(Module):
-    """Reusable feature encoder and decoder with an optional variational posterior."""
-
     def __init__(
         self,
         width: int,
@@ -65,7 +61,6 @@ class ThoughtBlockCodec(Module):
         mean = self.encode(features)
         log_variance = None
         if self.log_variance is not None:
-            # Keep variance and the KL term finite under reduced precision.
             precision = torch.promote_types(features.dtype, torch.float32)
             log_variance = self.log_variance(features).to(precision).clamp(-20, 10)
             mean = mean.to(precision)

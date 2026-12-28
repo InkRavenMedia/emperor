@@ -100,7 +100,6 @@ def test_zero_query_takes_the_linear_elu_branch_for_higher_derivatives():
     query = torch.zeros(1, 1, dtype=torch.float64, requires_grad=True)
     key = torch.zeros_like(query)
     output = layer(query, key, torch.full_like(query, 2.0))[0]
-    # At zero the nonnegative branch gives 2(q + 1)/(q + 2).
     first = torch.autograd.grad(output, query, create_graph=True)[0]
     second = torch.autograd.grad(first, query)[0]
     assert first.item() == 0.5
@@ -517,7 +516,6 @@ def test_causal_reads_carry_a_nonempty_prefix_across_chunks(chunk_size):
     import math
 
     layer = _identity(causal=True, epsilon=0.25, chunk_size=chunk_size)
-    # The first two tokens write total mass 5 and a weighted value sum of 8.
     values = [1.0, 2.0, -2.0, -1.0, 0.25]
     tokens = torch.tensor(values, dtype=torch.float64).unsqueeze(1)
     padding = torch.tensor([False, False, True, False, False])
@@ -569,7 +567,6 @@ def test_accumulation_precision_includes_representable_epsilon_endpoints(
 def test_small_query_features_keep_a_two_channel_mass_representable(epsilon, query):
     layer = _identity(width=2, epsilon=epsilon)
     q = torch.full((1, 2), query, dtype=torch.float64)
-    # Each channel is finite. Summing the keys before weighting would overflow.
     k = torch.full_like(q, torch.finfo(q.dtype).max * 0.75)
     v = torch.ones_like(q)
     actual = layer(q, k, v)[0]
@@ -582,7 +579,6 @@ def test_unit_query_keeps_large_value_gradients_in_float32_range():
     key = torch.full_like(query, 0.25).log().requires_grad_()
     value = torch.full_like(query, 1.1e38, requires_grad=True)
     output = layer(query, key, value)[0]
-    # With kernel mass 1/4 and epsilon 1/8 the weight is 2/3.
     dq, dk, dv = torch.autograd.grad(output, (query, key, value))
     for grad in (dq, dk):
         torch.testing.assert_close(grad, value * (2 / 9), rtol=1e-6, atol=0)
@@ -658,8 +654,6 @@ def test_tiny_epsilon_nonempty_reads_and_all_gradients(
             child.bias_params.zero_()
     x = torch.ones(1, 1, 1, dtype=dtype, requires_grad=True)
     actual = model(x, x, x)[0]
-    # One visible negative Q/K pair has log mass q + k. The logistic
-    # formula never multiplies two near-underflow feature values.
     q = _affine(x, projector.query_model).double()
     k = _affine(x, projector.key_model).double()
     v = _affine(x, projector.value_model).double()

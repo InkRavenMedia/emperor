@@ -14,16 +14,12 @@ from emperor.layers._state import LayerState
 
 @dataclass(frozen=True, kw_only=True)
 class SegmentScanState(StandardRecurrentState):
-    """Visibility is fixed across all scans and their depth handoffs."""
-
     padding: Tensor | None
     causal: bool
 
 
 @dataclass(frozen=True, kw_only=True)
 class SegmentMemoryState:
-    """Batch-first view of one segment and its incoming memory."""
-
     memory: Tensor
     content: Tensor
     padding: Tensor | None
@@ -32,7 +28,6 @@ class SegmentMemoryState:
 
     def augmented_input(self, mix: bool) -> tuple[Tensor, Tensor | None]:
         width = self.memory.size(1)
-        # Both ends use the same previous writes, including for a short tail.
         hidden = torch.cat((self.memory, self.content, self.memory), dim=1)
         padding = None
         if self.padding is not None:
@@ -71,7 +66,6 @@ class SegmentMemoryState:
         )
 
     def __mix_rows(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
-        """A pointwise model needs an explicit path from data to write positions."""
         values = hidden.to(torch.promote_types(hidden.dtype, torch.float32))
         if self.causal:
             total = values.cumsum(1)

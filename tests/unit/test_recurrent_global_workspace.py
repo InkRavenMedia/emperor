@@ -1,5 +1,3 @@
-"""Specialist isolation and the two directions of shared workspace attention."""
-
 import math
 from copy import deepcopy
 from dataclasses import replace
@@ -102,7 +100,6 @@ def test_hard_competition_keeps_the_winners_original_soft_mass(top_k, written):
     _set_role(model.step.write_query_model, math.log(3) / 8)
     x = torch.tensor([[[2.0], [6.0]]], dtype=torch.float64)
     result, slots = _forward_with_slots(model, LayerState(x))
-    # The logit difference is ln(3), so the second writer has 3/4 of the mass.
     torch.testing.assert_close(slots[0], x.new_tensor([[[written]]]))
     torch.testing.assert_close(result.hidden, x + written)
 

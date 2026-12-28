@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class DenoisedBlocksLayerState(LayerState):
-    """Optional controlled Gaussian inputs and generated codes [batch, block, slot, channel]."""
-
     key_padding_mask: Tensor | None = None
     initial_noise: Tensor | None = None
     committed_blocks: Tensor | None = field(default=None, repr=False)
@@ -28,8 +26,6 @@ class DenoisedBlocksLayerState(LayerState):
 
 @dataclass(frozen=True, kw_only=True)
 class DenoisedBlocksState(StandardRecurrentState):
-    """Fixed conditioning and an append-only sequence of differentiable commitments."""
-
     prompt: Tensor
     padding: Tensor
     noise: Tensor | None

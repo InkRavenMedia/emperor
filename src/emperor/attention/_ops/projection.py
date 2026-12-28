@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
 
 class ProjectionPlan:
-    """Compile role geometry and route only valid rows for child loss statistics."""
-
     VALIDATOR = MultiHeadAttentionValidator
 
     def __init__(self, cfg: "ProjectionTemplates") -> None:
@@ -45,7 +43,6 @@ class ProjectionPlan:
 
     @staticmethod
     def uses_fp16(tokens: Tensor) -> bool:
-        # Construction dtype alone misses both .half() and mixed precision.
         device = tokens.device.type
         return tokens.dtype == torch.float16 or (
             tokens.dtype != torch.float64
@@ -67,8 +64,6 @@ class ProjectionPlan:
     ) -> AttentionProjectionState:
         if not self.widths or (source_padding is None and query_padding is None):
             return AttentionProjectionState()
-        # Shared inputs use one selection. Rectangular attention has two
-        # independent row spaces, even if the padded lengths happen to match.
         roles: dict[Tensor, list[str]] = {}
         for role in self.widths:
             mask = (
@@ -88,7 +83,6 @@ class ProjectionPlan:
 
     @staticmethod
     def empty_loss(model: nn.Module, empty_rows: Tensor) -> Tensor:
-        # Keep standalone backward valid even if the caller's input needs no gradient.
         from emperor.sampler import SamplerModel
 
         for child in model.modules():
@@ -262,12 +256,10 @@ class ProjectorBase(Module):
             )
         else:
             state = AttentionProjectionState()
-        # Sanitization can split an aliased input into independent row tensors.
         state.shared_queries = shared
         inputs = replace(
             inputs,
             projection_state=state,
-            # Soft routing expands the query axis of the entire score mask.
             attention_mask=inputs.attention_mask
             if memory_masks is None
             else memory_masks.attention_mask,

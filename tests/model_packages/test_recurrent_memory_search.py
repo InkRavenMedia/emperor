@@ -1,5 +1,3 @@
-"""Public sequence scans, graph updates and particle paths with package stacks."""
-
 import pytest
 import torch
 

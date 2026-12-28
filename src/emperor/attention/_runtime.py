@@ -17,7 +17,6 @@ class SparseAttentionRouting:
     active_rows: Tensor | None = None
 
     def restore_rows(self, compact: Tensor, row_count: int) -> Tensor:
-        """Restore sequence-major token rows after routing only valid queries."""
         if self.active_rows is None:
             return compact
         restored = compact.new_zeros((row_count, *compact.shape[1:]))

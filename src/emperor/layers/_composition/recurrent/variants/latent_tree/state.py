@@ -11,8 +11,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class LatentTreeLayerState(LayerState):
-    """Expose the final root Q vector alongside the generic hidden readout."""
-
     key_padding_mask: Tensor | None = None
     action_values: Tensor | None = field(default=None, repr=False)
 

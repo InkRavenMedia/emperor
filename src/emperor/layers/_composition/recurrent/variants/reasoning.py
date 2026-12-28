@@ -28,8 +28,6 @@ if TYPE_CHECKING:
 
 
 class ReasoningStep(StandardRecurrentStep):
-    """Keep caller loss and residual history outside private reasoning steps."""
-
     isolate_caller_state = True
 
     def _call_transition_block(
@@ -62,8 +60,6 @@ class ReasoningStep(StandardRecurrentStep):
     def __expert_sequence(
         self, block: Module, state: LayerState, axis: int
     ) -> LayerState:
-        # The expert model's own sequence adapter chooses rows, grouped
-        # examples, or soft slots. Never route padding as evidence.
         first = state.hidden.movedim(axis, 0)
         layout = RecurrentSequenceLayout(replace(state, hidden=first))
         padding = layout.token_padding_mask()
@@ -78,8 +74,6 @@ class ReasoningStep(StandardRecurrentStep):
             cost = None
             for tokens, mask in zip(first, padding, strict=True):
                 positions = (~mask).nonzero().flatten()
-                # Keep the zero derivative of an empty row for methods that
-                # differentiate their state locally. No padded token is routed.
                 restored = tokens.masked_fill(mask.unsqueeze(-1), 0)
                 if positions.numel():
                     active = tokens.index_select(0, positions).unsqueeze(0)

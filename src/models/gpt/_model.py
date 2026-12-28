@@ -219,8 +219,6 @@ class GptBackbone(LanguageModelExperiment, Generic[_Experiment, _Boundary]):
     def _run_thoughts(
         self, input_ids: Tensor, attention_mask: Tensor, align_to_input: bool
     ) -> tuple[Tensor, Tensor]:
-        # Build a single differentiable table, even when the padding id is 0.
-        # All private endpoints index it by the number of visible tokens.
         position = self.experiment_config.positional_embedding_config
         padding_idx = getattr(position, "padding_idx", None)
         if position is None or position.num_embeddings is None:

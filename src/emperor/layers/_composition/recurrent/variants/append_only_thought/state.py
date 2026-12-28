@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 @dataclass(kw_only=True)
 class AppendOnlyThoughtLayerState(LayerState):
-    """Optional raw thought diagnostics [batch, original position, thought, width]."""
-
     key_padding_mask: Tensor | None = None
     thoughts: Tensor | None = field(default=None, repr=False)
 
@@ -27,8 +25,6 @@ class AppendOnlyThoughtLayerState(LayerState):
 
 @dataclass(frozen=True, kw_only=True)
 class AppendOnlyThoughtState(StandardRecurrentState):
-    """Private inserted embeddings are encoded once and shared by later passes."""
-
     padding: Tensor
     positions: Tensor
     begin: Tensor
