@@ -17,7 +17,7 @@ from models.config_overrides import (
 )
 
 
-def test_dense_bias_configuration_reaches_the_cli_and_workbench_schema():
+def test_dense_bias_configuration_reaches_the_cli_and_configuration_schema():
     package = model_package("linears/linear_adaptive")
     fields = {field.key: field for field in configuration_schema(package).fields}
     choice = fields["INPUT_LAYER_BIAS_OPTION"]
@@ -117,7 +117,7 @@ def test_old_decay_flags_and_disabled_choice_are_rejected():
         ("INPUT_LAYER_BIAS_MIXTURE_NORMALIZE_PROBABILITIES_FLAG", "false"),
     ],
 )
-def test_workbench_override_parser_rejects_legacy_bias_controls(key, value):
+def test_runtime_override_parser_rejects_legacy_bias_controls(key, value):
     package = model_package("linears/linear_adaptive")
     for ignore_unknown in (False, True):
         with pytest.raises(

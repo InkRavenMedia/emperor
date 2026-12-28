@@ -63,7 +63,7 @@ def soft_configs(value):
             yield from soft_configs(item)
 
 
-def test_every_declared_soft_moe_component_has_cli_and_workbench_controls():
+def test_every_declared_soft_moe_component_has_cli_and_inspection_controls():
     for package in discover_model_packages():
         spec = package.runtime_defaults_spec
         component_keys = [

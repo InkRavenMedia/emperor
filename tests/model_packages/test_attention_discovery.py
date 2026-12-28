@@ -1,4 +1,4 @@
-"""Workbench schema, CLI config object and graph discovery for the attention family."""
+"""Configuration schema, CLI config object and graph discovery for the attention family."""
 
 from typing import get_args
 
@@ -16,7 +16,7 @@ from tests.model_packages.test_mlp_mixer_source_memory import PACKAGES as MIXERS
 
 
 @pytest.mark.parametrize("name", [*PACKAGES, *MIXERS])
-def test_workbench_offers_typed_options_only_for_supported_paths(name):
+def test_inspection_offers_typed_options_only_for_supported_paths(name):
     fields = {
         field.key: field for field in configuration_schema(model_package(name)).fields
     }

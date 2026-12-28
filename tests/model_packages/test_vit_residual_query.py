@@ -121,7 +121,7 @@ def test_vit_query_controls_match_across_packages():
         assert fields(package) == reference, package.catalog_key
 
 
-def test_share_flag_in_cli_and_workbench(package):
+def test_share_flag_in_cli_and_inspection(package):
     schema = {field.key: field for field in configuration_schema(package).fields}
     field = schema["RECURRENT_RESIDUAL_SHARE_MODEL_FLAG"]
     assert field.value_type == "bool"
@@ -254,7 +254,7 @@ def test_query_scorer_weighted_residuals_are_opt_in_and_skip_the_readout(package
     assert all(torch.isfinite(weight.grad).all() for weight in weights)
 
 
-def test_query_cli_and_workbench_build_independent_adaptive_projections(package):
+def test_query_cli_and_inspection_build_independent_adaptive_projections(package):
     schema = {field.key: field for field in configuration_schema(package).fields}
     assert set(schema["RESIDUAL_QUERY_MODEL_OPTION"].choices) == {
         "LINEAR",

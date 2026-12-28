@@ -151,7 +151,7 @@ def test_explicit_stack_layer_and_rejected_controls():
         RecurrentProjection(replace(template, hidden_dim=0, num_layers=3), 4, 1)
 
 
-def test_workbench_can_use_the_four_role_names_and_canonical_enum_tokens():
+def test_config_parser_accepts_the_four_role_names_and_canonical_enum_tokens():
     from model_runtime.packages.configuration import (
         parse_config_value,
         serialize_config_value,
