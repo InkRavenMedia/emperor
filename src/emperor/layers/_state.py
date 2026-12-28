@@ -144,6 +144,23 @@ class LayerState:
             self.residual_state = enclosing_residual_state
 
 
+@dataclass
+class MaskedSequenceLayerState(LayerState):
+    """A sequence processor's input masks, independent of its implementation."""
+
+    key_padding_mask: Tensor | None = None
+    attention_mask: Tensor | None = None
+
+
+@dataclass(kw_only=True)
+class CausalPrefixLayerState(LayerState):
+    """A private prefix with explicit causal and padding masks."""
+
+    target_attention_mask: Tensor
+    target_key_padding_mask: Tensor
+    causal_prefix_flag: ClassVar[bool] = True
+
+
 @dataclass(kw_only=True)
 class _MaskedInputLayerState(LayerState):
     input_mask: Tensor

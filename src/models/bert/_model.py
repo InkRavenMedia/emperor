@@ -1,4 +1,7 @@
-from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import replace
+from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar, runtime_checkable
 
 import torch
 import torch.nn as nn
@@ -9,6 +12,7 @@ from emperor.embedding.contextual import ByteContextualEmbeddingConfig
 from emperor.experiments.bert_pretraining import BertPretrainingExperiment
 from emperor.layers import (
     ActivationOptions,
+    FlowReasoningRecurrentConfig,
     LayerConfig,
     LayerNormalizationDelegate,
     LayerNormPositionOptions,
@@ -24,6 +28,13 @@ from models._transformer_stack import encoder_output_position
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
+
+
+@runtime_checkable
+class _FlowStep(Protocol):
+    def bind_solution_decoder(
+        self, decoder: Callable[[Tensor], Tensor]
+    ) -> AbstractContextManager[None]: ...
 
 
 class _EmbeddingSettings(Protocol):
@@ -169,8 +180,38 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
         return nn.Dropout(self.boundary_config.embedding_options.dropout_probability)
 
     def _build_encoder_model(self) -> nn.Module:
-        encoder_model = self.experiment_config.encoder_config.build()
-        return encoder_model
+        encoder = self.experiment_config.encoder_config
+        if encoder is None:
+            raise ValueError("experiment_config.encoder_config is required")
+        if isinstance(encoder, FlowReasoningRecurrentConfig):
+            if (
+                getattr(self.experiment_config, "masked_word_decoder_config", None)
+                is not None
+            ):
+                raise ValueError(
+                    "Whole-answer flow requires the categorical BERT MLM decoder."
+                )
+            if encoder.solution_classes not in (None, self.cfg.output_dim):
+                raise ValueError(
+                    "BERT flow solution_classes must equal the MLM output_dim."
+                )
+            if (
+                encoder.solution_head_config is not None
+                or encoder.use_package_decoder_flag is False
+            ):
+                raise ValueError(
+                    "BERT flow uses its shared MLM decoder. Omit solution_head_config and use_package_decoder_flag."
+                )
+            if self.sequence_expansion_enabled:
+                raise ValueError(
+                    "BERT flow requires a fixed set of answer positions. Disable sequence expansion."
+                )
+            encoder = replace(
+                encoder,
+                solution_classes=self.cfg.output_dim,
+                use_package_decoder_flag=True,
+            )
+        return encoder.build()
 
     def _build_encoder_layer_norm(self) -> LayerNormalizationDelegate:
         layer_norm_position = encoder_output_position(
@@ -256,12 +297,19 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
         attention_mask: Tensor,
         align_to_input: bool = False,
     ) -> tuple[Tensor, Tensor]:
-        encoder_state = self.transformer(
-            TransformerEncoderLayerState(
-                hidden=hidden,
-                key_padding_mask=attention_mask == 0,
-            )
+        state = TransformerEncoderLayerState(
+            hidden=hidden, key_padding_mask=attention_mask == 0
         )
+        if isinstance(
+            self.experiment_config.encoder_config, FlowReasoningRecurrentConfig
+        ):
+            step = self.transformer.step
+            if not isinstance(step, _FlowStep):
+                raise TypeError("The flow encoder must accept a solution decoder.")
+            with step.bind_solution_decoder(self._flow_logits):
+                encoder_state = self.transformer(state)
+        else:
+            encoder_state = self.transformer(state)
         sequence_output = self.encoder_layer_norm.before_model(
             LayerState(hidden=encoder_state.hidden)
         ).hidden
@@ -273,6 +321,10 @@ class BertBackbone(BertPretrainingExperiment, Generic[_Experiment, _Boundary]):
             else sequence_output.new_zeros(())
         )
         return sequence_output, auxiliary_loss
+
+    def _flow_logits(self, hidden: Tensor) -> Tensor:
+        normalized = self.encoder_layer_norm.before_model(LayerState(hidden=hidden))
+        return self._build_mlm_logits(normalized.hidden)
 
     def _build_mlm_logits(self, sequence_output: Tensor) -> Tensor:
         mlm_hidden = self.mlm_dense(sequence_output)

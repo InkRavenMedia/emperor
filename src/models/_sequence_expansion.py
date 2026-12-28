@@ -138,13 +138,14 @@ def with_expansion_attention_capacity(
     source_capacity: int | None = None,
     *,
     passes: int = 1,
+    private_positions: int = 0,
 ) -> ConfigBase:
     growth, _ = expansion_schedule(config)
-    if growth == 0 and source_capacity is None:
+    if growth == 0 and source_capacity is None and private_positions == 0:
         return config
     config = deepcopy(config)
     _, layers = expansion_schedule(config)
-    capacity = input_length + passes * growth
+    capacity = input_length + passes * growth + private_positions
     for layer in layers:
         if isinstance(layer, TransformerDecoderLayerConfig):
             self_attention = layer.self_attention_config

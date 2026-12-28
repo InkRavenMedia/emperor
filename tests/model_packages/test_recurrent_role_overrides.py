@@ -90,7 +90,39 @@ def test_catalog_cli_selects_high_and_retains_native_low(name):
         conditions = {
             rule.key: rule.values for rule in schema["RECURRENT_" + key].applicable_when
         }
-        assert conditions["RECURRENT_COMPOSITION_OPTION"] == (variant.__name__,)
+        expected = (variant.__name__,)
+        if key == "MAX_STEPS":
+            expected += ("MultiRateRecurrentConfig",)
+            if family not in {"transformer", "gpt"}:
+                expected += (
+                    "FixedPointRecurrentConfig",
+                    "GlobalWorkspaceRecurrentConfig",
+                    "EnergyDescentRecurrentConfig",
+                    "GuidedParticlesRecurrentConfig",
+                    "SynchronyRecurrentConfig",
+                    "CallStackRecurrentConfig",
+                    "LatentTreeRecurrentConfig",
+                    "PredictiveCorrectionRecurrentConfig",
+                )
+        if key == "MAX_STEPS" and family == "linears":
+            expected += ("LatentProgramRecurrentConfig",)
+        if key == "MAX_STEPS" and family == "bert":
+            expected += ("FlowReasoningRecurrentConfig",)
+        if key == "MAX_STEPS" and family in {"bert", "vit", "mlp_mixer", "gpt"}:
+            expected += ("SegmentMemoryRecurrentConfig",)
+            if family != "gpt":
+                expected += ("EvolvingGraphRecurrentConfig",)
+            else:
+                expected += ("AppendOnlyThoughtRecurrentConfig",)
+        if key == "MAX_STEPS" and family in {
+            "linears",
+            "experts",
+            "parametric",
+            "bert",
+            "vit",
+        }:
+            expected += ("DenoisedBlocksRecurrentConfig",)
+        assert conditions["RECURRENT_COMPOSITION_OPTION"] == expected
 
     template = pointwise()
     options = cli_values(

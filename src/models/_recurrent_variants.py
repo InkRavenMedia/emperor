@@ -28,9 +28,12 @@ from models._compression import StackCompressionOptions, stack_compression_updat
 from models._halting import build_weighted_halting
 from models._projection_model import projection_stack_config
 from models._recurrent_roles import (
+    REASONING_OPTIONS,
     RecurrentRoleOptions,
+    bind_variant,
     declare_role_options,
     scoped_roles,
+    validate_package_option,
 )
 from models._residual_stack import build_residual_config
 
@@ -81,6 +84,7 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions, RecurrentRoleOptions
     recurrent_composition_option: type[RecurrentCompositionConfig] = (
         RecurrentLayerConfig
     )
+    recurrent_variant_config: RecurrentLayerConfig | None = None
     recurrent_latent_updates_per_answer_update: int = 2
     recurrent_answer_update_count: int = 2
     recurrent_high_cycles: int = 2
@@ -91,6 +95,10 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions, RecurrentRoleOptions
         configured = super().configure_stack(stack)
         if not isinstance(configured, RecurrentLayerConfig):
             self.validate_roles(False, self.recurrent_composition_option)
+            if self.recurrent_variant_config is not None:
+                raise ValueError(
+                    "recurrent_variant_config requires recurrent_flag=True."
+                )
             if self.recurrent_composition_option is RecurrentLayerConfig:
                 return configured
             raise ValueError(
@@ -103,6 +111,16 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions, RecurrentRoleOptions
     ) -> RecurrentCompositionConfig:
         option = cast(object, self.recurrent_composition_option)
         self.validate_roles(True, self.recurrent_composition_option)
+        if self.recurrent_composition_option in REASONING_OPTIONS:
+            return bind_variant(
+                cast(type[RecurrentLayerConfig], self.recurrent_composition_option),
+                stack,
+                self.recurrent_variant_config,
+            )
+        if self.recurrent_variant_config is not None:
+            raise ValueError(
+                "recurrent_variant_config requires a compatible reasoning option."
+            )
         if option is RecurrentLayerConfig:
             return stack
         if not isinstance(option, type) or not issubclass(
@@ -110,6 +128,10 @@ class RecurrentVariantOptions(RecurrentHaltingModelOptions, RecurrentRoleOptions
         ):
             raise TypeError(
                 "recurrent_composition_option must be a concrete RecurrentCompositionConfig subclass"
+            )
+        if stack.block_config is None:
+            raise ValueError(
+                "A recurrent composition requires the package processing stack."
             )
         values = {
             field.name: getattr(stack, field.name)
@@ -283,6 +305,7 @@ def variant_updates(
             continue
         default = getattr(base, key, getattr(source, key.upper()))
         updates[key] = values.pop(key, default)
+    validate_package_option(updates["recurrent_composition_option"], source.__name__)
     if updates["recurrent_halting_model_config"] is not None and values.get(
         "recurrent_halting_stack_independent_flag"
     ):

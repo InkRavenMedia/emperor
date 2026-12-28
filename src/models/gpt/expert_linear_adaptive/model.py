@@ -11,6 +11,7 @@ from emperor.embedding.hierarchical.decoder import (
 )
 from emperor.embedding.token_text import TokenTextAdapter
 from emperor.layers import (
+    AppendOnlyThoughtRecurrentConfig,
     LayerState,
 )
 from emperor.transformer.hierarchical import (
@@ -206,12 +207,20 @@ class Model(GptBackbone[ExperimentConfig, GptBoundaryConfig]):
                 "HierarchicalLanguageModelBatch requires hierarchical_language_model_flag=True"
             )
         input_ids, attention_mask = self._prepare_inputs(input_ids, attention_mask)
-        hidden, embedding_loss = self.__build_input_embeddings(
-            input_ids, attention_mask
-        )
-        sequence_output, auxiliary_loss = self._run_decoder(
-            hidden, attention_mask, align_to_input
-        )
+        if isinstance(
+            self.experiment_config.decoder_config, AppendOnlyThoughtRecurrentConfig
+        ):
+            embedding_loss = None
+            sequence_output, auxiliary_loss = self._run_thoughts(
+                input_ids, attention_mask, align_to_input
+            )
+        else:
+            hidden, embedding_loss = self.__build_input_embeddings(
+                input_ids, attention_mask
+            )
+            sequence_output, auxiliary_loss = self._run_decoder(
+                hidden, attention_mask, align_to_input
+            )
         logits = self.lm_head(sequence_output)
         return logits, LayerState.sum_losses(
             auxiliary_loss,

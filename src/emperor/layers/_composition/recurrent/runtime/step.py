@@ -43,6 +43,7 @@ RecurrentStateT = TypeVar("RecurrentStateT", bound=RecurrentState)
 
 
 class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
+    isolate_caller_state: ClassVar[bool] = False
     VALIDATOR: ClassVar[
         type[RecurrentLayerValidator]
         | type[TinyRecursiveModelRecurrentValidator]
@@ -98,6 +99,12 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         self.VALIDATOR.validate_enclosing_layout(
             state.hidden, self.__batch_first, self.__layout_path
         )
+
+    def _batch_axis(self, hidden: Tensor) -> int:
+        batch_first = self.__batch_first
+        if batch_first is None:
+            batch_first = RecurrentSlotLayout.current_batch_first()
+        return 1 if hidden.ndim == 3 and batch_first is False else 0
 
     def _build_transition_model(
         self, block_config: ConfigBase | None, *, role: str = "block_config"

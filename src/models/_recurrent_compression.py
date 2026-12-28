@@ -27,6 +27,7 @@ from models._compression import (
     validate_compression_width,
 )
 from models._image_patches import ImagePatchStages
+from models._recurrent_roles import restrict_sequence_controls
 from models._recurrent_variants import (
     RecurrentResidualOptions,
     RecurrentVariantOptions,
@@ -94,6 +95,7 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
     object_types["RECURRENT_COMPRESSION_CONFIG"] = recurrent_config_types()
     object_types["RECURRENT_COMPRESSION_SCORER_CONFIG"] = adaptive_config_types()
     declare_restoration_options(namespace, "RECURRENT_COMPRESSION", "RECURRENT_FLAG")
+    restrict_sequence_controls(namespace)
 
 
 def declare_sequence_options(

@@ -83,19 +83,28 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> LayerState:
         transitioning = self.schedule.transitioning
+        # A plain Layer used as the transition may have its own residual
+        # history. Start it inside the run, separate from the enclosing stack.
+        if self.step.isolate_caller_state and state.residual_state is not None:
+            state = replace(state, residual_state=None)
+        # Adding a differentiable caller loss inside an untracked prefix
+        # would silently sever its gradient. Legacy steps own their loss.
+        defer_loss = transitioning or self.step.isolate_caller_state
         initial = self.step.initialize_recurrent_state(
-            state, include_caller_loss=not transitioning
+            state, include_caller_loss=not defer_loss
         )
         initial = replace(initial, fixed_input_source=state)
         if not transitioning:
             branch = self.schedule.stable_branch
             initial = replace(initial, transition_limit=branch.transition_count)
-            return self.step.finalize(self.__run_steps(initial, branch))
-
-        blended = self.__run_depth_plan(
-            initial, self.schedule.execution_plan(), runtime_modules
-        )
-        return replace(blended, loss=LayerState.sum_losses(state.loss, blended.loss))
+            result = self.step.finalize(self.__run_steps(initial, branch))
+        else:
+            result = self.__run_depth_plan(
+                initial, self.schedule.execution_plan(), runtime_modules
+            )
+        if defer_loss:
+            return replace(result, loss=LayerState.sum_losses(state.loss, result.loss))
+        return result
 
     def __run_depth_plan(
         self,

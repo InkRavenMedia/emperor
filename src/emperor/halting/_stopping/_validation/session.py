@@ -10,11 +10,6 @@ if TYPE_CHECKING:
 
 class TaskReadoutValidator:
     @staticmethod
-    def validate_readout_binding(binding: object) -> None:
-        if binding is None:
-            raise ValueError("Prediction stopping requires a bound task readout.")
-
-    @staticmethod
     def validate_stopping_policy(history: object, valid: Tensor | None) -> None:
         if isinstance(history, ContinuousHistory) != (valid is not None):
             raise ValueError("Stopping policy does not match the task readout.")

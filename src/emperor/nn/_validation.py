@@ -91,6 +91,13 @@ class SoftSlotRoutingValidator:
             )
 
 
+class TaskReadoutContextValidator:
+    @staticmethod
+    def validate_readout_binding(binding: object, operation: str) -> None:
+        if binding is None:
+            raise ValueError(f"{operation} requires a bound task readout.")
+
+
 class ForwardScheduleValidator:
     @staticmethod
     def validate_counter(counter: object, counter_type: type[Enum]) -> None:
