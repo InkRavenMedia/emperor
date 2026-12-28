@@ -23,6 +23,7 @@ from models._cluster_controls import (
 )
 from models._projection_model import ProjectionModelOptions, projection_stack_config
 from models._recurrent_compression import sequence_updates
+from models._recurrent_roles import restrict_halting_controls
 from models._runtime_binding import bind_runtime_options
 from models.vit._role_adaptive import (
     adaptive_projection,
@@ -92,6 +93,7 @@ def declare_role_models(namespace: dict[str, Any]) -> None:
             namespace["_CONFIG_OBJECT_TYPES"][key] = adaptive_config_types()
             rules[key] = {**conditions, selector: (None,)}
     declare_role_adaptive(namespace)
+    restrict_halting_controls(namespace)
 
 
 def _stack_values(

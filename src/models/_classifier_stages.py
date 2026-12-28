@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final, Protocol, cast
 
 import torch
@@ -7,7 +8,13 @@ from emperor.config import ConfigBase, ModelConfig
 from emperor.experiments.classifier import ClassifierExperiment
 from emperor.experts import MixtureOfExpertsModelConfig, SoftMixtureOfExpertsConfig
 from emperor.halting import TaskReadout
-from emperor.layers import Layer, LayerState, RecurrentCompositionConfig
+from emperor.layers import (
+    LatentProgramLayerState,
+    LatentProgramRecurrentConfig,
+    Layer,
+    LayerState,
+    RecurrentCompositionConfig,
+)
 from emperor.nn import Module
 
 
@@ -26,6 +33,14 @@ class _DimensionOverrides(Protocol):
 def build_stage(
     stage: ConfigBase, *, input_dim: int | None, output_dim: int | None
 ) -> Module:
+    if isinstance(stage, RecurrentCompositionConfig):
+        # A fresh subclass instance would reset method-specific defaults while
+        # binding the two dimensions. Preserve every caller-selected option.
+        return replace(
+            stage,
+            input_dim=stage.input_dim if input_dim is None else input_dim,
+            output_dim=stage.output_dim if output_dim is None else output_dim,
+        ).build()
     overrides_type = cast(_DimensionOverrides, type(stage))
     overrides = overrides_type(input_dim=input_dim, output_dim=output_dim)
     return stage.build(overrides=overrides)
@@ -57,9 +72,24 @@ class ThreeStageFeatures(nn.Module):
             input_dim=config.input_dim,
             output_dim=config.hidden_dim,
         )
-        self.single_token_sequence = uses_soft_experts(stages.model_config)
+        main = stages.model_config
+        self.program: LatentProgramRecurrentConfig | None = None
+        if isinstance(main, LatentProgramRecurrentConfig):
+            if config.output_dim is None or main.num_classes not in (
+                None,
+                config.output_dim,
+            ):
+                raise ValueError("num_classes must match the classifier output_dim.")
+            main = replace(
+                main,
+                num_classes=config.output_dim,
+                input_dim=config.hidden_dim,
+                output_dim=config.hidden_dim,
+            )
+            self.program = main
+        self.single_token_sequence = uses_soft_experts(main)
         self.main_model = build_stage(
-            stages.model_config,
+            main,
             input_dim=config.hidden_dim,
             output_dim=config.hidden_dim,
         )
@@ -101,10 +131,108 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
         return Layer.run_model_from_hidden(self.output_model, hidden).hidden
 
     def forward(self, X: Tensor) -> Tensor | tuple[Tensor, Tensor]:
+        if self.program is not None:
+            raise ValueError(
+                "Latent program search requires support pairs. Use forward_episode."
+            )
         with TaskReadout.bind(self._predict, modules=(self.output_model,)):
             features = super().forward(X.to(self.device))
+        return self._classify(features)
+
+    def _classify(self, features: LayerState) -> Tensor | tuple[Tensor, Tensor]:
         output_state = Layer.run_model_from_hidden(self.output_model, features.hidden)
         loss = LayerState.sum_losses(features.loss, output_state.loss)
         if loss is None:
             return output_state.hidden
         return output_state.hidden, loss
+
+    def _score_support(self, hidden: Tensor, padding: Tensor | None) -> Tensor:
+        result = Layer.run_model_from_hidden(self.output_model, hidden)
+        if result.loss is not None:
+            raise ValueError(
+                "The support readout must return logits without an auxiliary loss."
+            )
+        return result.hidden
+
+    def forward_episode(
+        self,
+        X: Tensor,
+        support_inputs: Tensor,
+        support_outputs: Tensor,
+        support_mask: Tensor | None = None,
+    ) -> Tensor | tuple[Tensor, Tensor]:
+        """Classify one query per row from that row's valid demonstrations."""
+        program = self.program
+        if program is None or program.output_dim is None or program.num_classes is None:
+            raise ValueError("forward_episode requires LatentProgramRecurrentConfig.")
+        if any(module.training for module in self.modules()):
+            raise ValueError("Use eval() for support-set search with fixed weights.")
+        if (
+            X.ndim < 2
+            or X.numel() == 0
+            or not X.is_floating_point()
+            or support_inputs.ndim != X.ndim + 1
+            or support_inputs.size(0) != X.size(0)
+            or support_inputs.shape[2:] != X.shape[1:]
+            or support_inputs.dtype != X.dtype
+        ):
+            raise ValueError(
+                "support_inputs must match the floating query batch and features in [B,S,...] order."
+            )
+        batch, size = support_inputs.shape[:2]
+        if not 1 <= size <= program.max_support_pairs:
+            raise ValueError(
+                "The episode must have between one and max_support_pairs demonstrations."
+            )
+        if (
+            max(
+                support_inputs.numel(),
+                batch * size * (program.output_dim + program.num_classes),
+            )
+            > program.max_episode_elements
+        ):
+            raise ValueError("The episode exceeds max_episode_elements.")
+        if support_outputs.dtype != torch.long or support_outputs.shape != (
+            batch,
+            size,
+        ):
+            raise ValueError("support_outputs must contain int64 class labels [B,S].")
+        if support_mask is None:
+            support_mask = torch.ones(batch, size, dtype=torch.bool, device=self.device)
+        if (
+            support_mask.shape != (batch, size)
+            or support_mask.dtype != torch.bool
+            or not support_mask.any(1).all()
+        ):
+            raise ValueError(
+                "support_mask must be boolean [B,S] with a valid pair in each row."
+            )
+        mask = support_mask.to(self.device)
+        valid = mask.flatten().nonzero(as_tuple=True)[0]
+        # Padding must never enter an adaptive generator, including in backward.
+        rows = (
+            support_inputs.to(self.device)
+            .reshape(batch * size, -1)
+            .index_select(0, valid)
+        )
+        support = Layer.run_model_from_hidden(self.input_model, rows)
+        if support.loss is not None:
+            raise ValueError(
+                "The support encoder must return features without an auxiliary loss."
+            )
+        encoded = support.hidden.new_zeros(batch * size, program.output_dim).index_copy(
+            0, valid, support.hidden
+        )
+        query = Layer.run_model_from_hidden(
+            self.input_model, X.to(self.device).flatten(1)
+        )
+        episode = LatentProgramLayerState(
+            hidden=query.hidden,
+            loss=query.loss,
+            support_inputs=encoded.reshape(batch, size, -1),
+            support_outputs=support_outputs.to(self.device),
+            support_mask=mask,
+        )
+        with TaskReadout.bind(self._score_support, modules=(self.output_model,)):
+            features = self.main_model(episode)
+        return self._classify(features)

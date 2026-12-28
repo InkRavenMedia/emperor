@@ -73,6 +73,19 @@ class _ModuleBufferSnapshot:
             module, tuple(buffers), frozenset(module._non_persistent_buffers_set)
         )
 
+    def unchanged(self) -> bool:
+        if tuple(self.module._buffers) != tuple(saved.name for saved in self.buffers):
+            return False
+        for saved in self.buffers:
+            current = self.module._buffers[saved.name]
+            snapshot = saved.snapshot
+            if snapshot is None:
+                if current is not None:
+                    return False
+            elif current is not snapshot.buffer or not snapshot.matches_saved_bytes():
+                return False
+        return True
+
     def restore(self) -> None:
         self.module._buffers.clear()
         self.module._non_persistent_buffers_set.clear()
@@ -113,6 +126,18 @@ class _RecurrentRuntimeStateSnapshot:
             ),
         )
 
+    def unchanged(self) -> bool:
+        if not torch.equal(self.cpu_rng_state, torch.get_rng_state()):
+            return False
+        if self.cuda_rng_states is not None:
+            current = torch.cuda.get_rng_state_all()
+            if any(
+                not torch.equal(old, new)
+                for old, new in zip(self.cuda_rng_states, current, strict=True)
+            ):
+                return False
+        return all(snapshot.unchanged() for snapshot in self.module_buffers)
+
     def restore(self) -> None:
         for module_buffers in self.module_buffers:
             module_buffers.restore()
@@ -123,6 +148,14 @@ class _RecurrentRuntimeStateSnapshot:
 
 class RecurrentRuntimeStateGuard:
     VALIDATOR = RecurrentRuntimeValidator
+
+    @classmethod
+    @contextmanager
+    def repeatable_map(cls, module: nn.Module) -> Generator[None, None, None]:
+        # The enclosing handoff restores the snapshot on any violation.
+        before = _RecurrentRuntimeStateSnapshot.capture(module)
+        yield
+        cls.VALIDATOR.validate_repeatable_map(before.unchanged())
 
     @classmethod
     @contextmanager

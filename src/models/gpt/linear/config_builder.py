@@ -5,6 +5,7 @@ from models import _attention_settings, _sequence_expansion
 from models._model_config import sequence_model_config
 from models._positional_embedding import build_position_config
 from models.gpt._hierarchical_config import build_hierarchical_config
+from models.gpt._thoughts import prepare_thought_decoder
 from models.gpt.linear._boundary_config_factory import (
     BoundaryConfigDependencies,
     BoundaryConfigFactory,
@@ -103,7 +104,7 @@ class GptLinearConfigBuilder(_attention_settings.RuntimeBuilder[RuntimeOptions])
                     options,
                 )
             )
-        return model_config
+        return prepare_thought_decoder(model_config)
 
     def __positional_embedding_config(self) -> AbsolutePositionalEmbeddingConfig:
         options = self.positional_embedding_options

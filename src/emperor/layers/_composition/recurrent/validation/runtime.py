@@ -12,6 +12,13 @@ if TYPE_CHECKING:
 
 class RecurrentRuntimeValidator:
     @staticmethod
+    def validate_repeatable_map(unchanged: bool) -> None:
+        if not unchanged:
+            raise ValueError(
+                "A repeatable map cannot draw random values or modify registered buffers during a probe."
+            )
+
+    @staticmethod
     def validate_checkpoint_scalar(value: object) -> None:
         if value is not None and not isinstance(value, (str, int, float, bool)):
             raise TypeError(

@@ -235,9 +235,13 @@ def declare_advanced_cluster_defaults(
         if namespace.get("__name__", "").startswith(
             ("models.parametric.", "models.transformer.")
         ):
-            applicability["RECURRENT_STACK_HALTING_FLAG"] = {"RECURRENT_FLAG": (True,)}
+            applicability.setdefault("RECURRENT_STACK_HALTING_FLAG", {}).update(
+                {"RECURRENT_FLAG": (True,)}
+            )
             for key in ("RECURRENT_HALTING_OPTION", "RECURRENT_HALTING_THRESHOLD"):
-                applicability[key] = {"RECURRENT_STACK_HALTING_FLAG": (True,)}
+                applicability.setdefault(key, {}).update(
+                    {"RECURRENT_STACK_HALTING_FLAG": (True,)}
+                )
             if "HALTING_OPTION" in namespace:
                 applicability["HALTING_OPTION"] = {"STACK_HALTING_FLAG": (True,)}
         for field in _HALTING_OPTIONS:

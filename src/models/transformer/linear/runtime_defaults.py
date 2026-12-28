@@ -133,6 +133,9 @@ def _recurrent_from_config(
         recurrent_composition_option=getattr(
             config_module, f"{prefix}_RECURRENT_COMPOSITION_OPTION"
         ),
+        recurrent_variant_config=getattr(
+            config_module, f"{prefix}_RECURRENT_VARIANT_CONFIG"
+        ),
         recurrent_no_gradient_transition_count=getattr(
             config_module,
             f"{prefix}_RECURRENT_NO_GRADIENT_TRANSITION_COUNT",
@@ -390,6 +393,7 @@ def _path_field_map(*, attention: bool) -> dict[str, tuple[str, ...]]:
                 "recurrent_flag",
                 "recurrent_max_steps",
                 "recurrent_composition_option",
+                "recurrent_variant_config",
                 "recurrent_no_gradient_transition_count",
                 "recurrent_reinject_original_hidden_flag",
                 "recurrent_latent_updates_per_answer_update",
@@ -564,6 +568,7 @@ def runtime_from_config() -> RuntimeOptions:
             config.RECURRENT_SMOOTH_ITERATION_GROWTH_FLAG
         ),
         recurrent_composition_option=config.RECURRENT_COMPOSITION_OPTION,
+        recurrent_variant_config=getattr(config, "RECURRENT_VARIANT_CONFIG", None),
         recurrent_no_gradient_transition_count=(
             config.RECURRENT_NO_GRADIENT_TRANSITION_COUNT
         ),

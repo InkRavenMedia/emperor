@@ -1,7 +1,6 @@
 from typing import cast
 
-from emperor.attention import AttentionLayerState
-from emperor.layers import LayerState
+from emperor.layers import CausalPrefixLayerState, LayerState, MaskedSequenceLayerState
 from emperor.transformer._state import (
     TransformerDecoderLayerState,
     TransformerEncoderLayerState,
@@ -22,7 +21,7 @@ class TransformerEncoderBlockLayer(SequenceExpansionBlockLayer):
     ) -> LayerState:
         source_key_padding_mask = None
         attention_mask = None
-        if isinstance(state, AttentionLayerState):
+        if isinstance(state, MaskedSequenceLayerState):
             source_key_padding_mask = state.key_padding_mask
             attention_mask = state.attention_mask
         expansion_context = (
@@ -53,18 +52,26 @@ class TransformerDecoderBlockLayer(SequenceExpansionBlockLayer):
         self,
         state: LayerState,
     ) -> LayerState:
-        self.VALIDATOR.validate_model_input_state(
-            state, TransformerDecoderLayerState, "TransformerDecoderBlockLayer"
-        )
-        state = cast(TransformerDecoderLayerState, state)
+        if isinstance(state, CausalPrefixLayerState):
+            # Private prefixes cannot inherit source memory or expansion history.
+            decoder = TransformerDecoderLayerState(
+                hidden=state.hidden,
+                target_attention_mask=state.target_attention_mask,
+                target_key_padding_mask=state.target_key_padding_mask,
+            )
+        else:
+            self.VALIDATOR.validate_model_input_state(
+                state, TransformerDecoderLayerState, "TransformerDecoderBlockLayer"
+            )
+            decoder = cast(TransformerDecoderLayerState, state)
         output, loss = self.model(
-            state.hidden,
-            encoder_output=state.encoder_output,
-            key_padding_mask=state.target_key_padding_mask,
-            encoder_padding_mask=state.encoder_padding_mask,
-            attention_mask=state.target_attention_mask,
-            encoder_attention_mask=state.cross_attention_mask,
-            **state.expansion_context,
+            decoder.hidden,
+            encoder_output=decoder.encoder_output,
+            key_padding_mask=decoder.target_key_padding_mask,
+            encoder_padding_mask=decoder.encoder_padding_mask,
+            attention_mask=decoder.target_attention_mask,
+            encoder_attention_mask=decoder.cross_attention_mask,
+            **decoder.expansion_context,
         )
         state.loss = self._accumulate_auxiliary_loss(
             state.loss,

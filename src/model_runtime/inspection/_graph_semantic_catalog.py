@@ -327,6 +327,145 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Abstract recurrent composition Interface; use a concrete recurrent config.",
         ),
         _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.multi_rate.core.MultiRateRecurrent",
+            "Reuses one block with per-channel update rates and exposes the slow channels to readout and halting.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.multi_rate.config.MultiRateRecurrentConfig",
+            "Configures logarithmic rates, per-example training jitter and the nominal slow-channel cutoff.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.fixed_point.core.FixedPointRecurrent",
+            "Reuses one conditioned map and freezes each example when its undamped residual meets tolerance or its step size is exhausted.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.fixed_point.config.FixedPointRecurrentConfig",
+            "Configures the bounded fixed-point solve and its initial state.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.fixed_point.config.DampedFixedPointSolverConfig",
+            "Controls convergence, patience, residual reduction and mode-dependent damping.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.global_workspace.core.GlobalWorkspaceRecurrent",
+            "Competes for shared slots and broadcasts the updated workspace to private processors.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.global_workspace.config.GlobalWorkspaceRecurrentConfig",
+            "Selects workspace capacity, competition, gating and independent write and read models.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.energy_descent.core.EnergyDescentRecurrent",
+            "Differentiates a learned energy with respect to the latent state and projects the updated state.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.energy_descent.config.EnergyDescentRecurrentConfig",
+            "Selects the scalar head, noise, step size and normalization axes for bounded energy descent.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.flow_reasoning.core.FlowReasoningRecurrent",
+            "Revises a whole categorical belief at fixed physical times and integrates the field toward that belief.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.flow_reasoning.config.FlowReasoningRecurrentConfig",
+            "Selects the solution alphabet, time and field encoders, revision count and decoder.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.segment_memory.core.SegmentMemoryRecurrent",
+            "Scans bounded segments and passes their write slots to the next segment as read memory.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.segment_memory.config.SegmentMemoryRecurrentConfig",
+            "Selects segment length, slot count, memory gradient policy and pointwise mixing.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.evolving_graph.core.EvolvingGraphRecurrent",
+            "Updates edge addresses by two-hop referral and routes node messages over the resulting graph.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.evolving_graph.config.EvolvingGraphRecurrentConfig",
+            "Selects edge slots, features, graph limits and learned message and referral projections.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.guided_particles.core.GuidedParticlesRecurrent",
+            "Runs bounded evaluation trajectories, copies complete ancestral state and selects one guided answer per problem.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.guided_particles.config.GuidedParticlesRecurrentConfig",
+            "Chooses population size, guide projection, resampling policy, noise and proposal count.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.synchrony.core.SynchronyRecurrent",
+            "Queries evidence from prior action synchrony and produces answers from the updated private neuron histories.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.synchrony.config.SynchronyRecurrentConfig",
+            "Selects memory length, pair sets and independent observation, synapse input and answer projections.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.latent_program.core.LatentProgramRecurrent",
+            "Refine a task code against valid demonstration pairs before decoding held-out inputs.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.latent_program.config.LatentProgramRecurrentConfig",
+            "Configure the pair encoder and bounded support likelihood search.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.call_stack.core.CallStackRecurrent",
+            "Execute an independent differentiable frame stack for each example.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.call_stack.config.CallStackRecurrentConfig",
+            "Configure the four-action controller, return pathway, frame geometry and stack limits.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.append_only_thought.core.AppendOnlyThoughtRecurrent",
+            "Append continuous hidden vectors to private causal prefixes for aligned predictions.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.append_only_thought.config.AppendOnlyThoughtRecurrentConfig",
+            "Configure the marker initialization, pause control, embedding ownership and causal prefix budgets.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.latent_tree.core.LatentTreeRecurrent",
+            "Expand action-conditioned states and back up discounted values before each readout.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.latent_tree.config.LatentTreeRecurrentConfig",
+            "Configure the lookahead, shared action and score projections and complete tree limits.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.predictive_correction.core.PredictiveCorrectionRecurrent",
+            "Alternate top-down predictions with two levels of corrected bottom-up evidence.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.predictive_correction.config.PredictiveCorrectionRecurrentConfig",
+            "Configure independent encoders, predictor roles and local error correction weights.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.denoised_blocks.core.DenoisedBlocksRecurrent",
+            "Denoise a block of latent slots jointly while conditioning on fixed earlier blocks.",
+        ),
+        _semantic_type_policy(
+            "emperor.layers._composition.recurrent.variants.denoised_blocks.config.DenoisedBlocksRecurrentConfig",
+            "Configure the feature codec, velocity model, reverse integration and retained history limits.",
+            residual_field_descriptions=_RECURRENT_RESIDUAL_DESCRIPTIONS,
+        ),
+        _semantic_type_policy(
             "emperor.layers._composition.recurrent.variants.tiny_recursive_model.core."
             "TinyRecursiveModelRecurrent",
             "Reuses one transition block for Tiny Recursive Model latent and answer updates across a fixed answer-update schedule.",

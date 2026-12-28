@@ -57,6 +57,7 @@ from models.gpt._expert_capacity import apply_feed_forward_capacity
 from models.gpt._hierarchical_config import (
     build_hierarchical_config,
 )
+from models.gpt._thoughts import prepare_thought_decoder
 from models.gpt.expert_linear_adaptive._base_config_builder import (
     GptBackendConfigBuilder,
 )
@@ -112,7 +113,7 @@ class GptExpertLinearAdaptiveConfigBuilder(
                     self.embedding_options,
                 )
             )
-        return model_config
+        return prepare_thought_decoder(model_config)
 
     def _build_hierarchical_embedding_config(self) -> HierarchicalByteEmbeddingConfig:
         options = self.embedding_options
