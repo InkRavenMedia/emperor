@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from itertools import chain
 from typing import cast
 
 import torch
@@ -103,37 +105,89 @@ class _RecurrentSmoothHandoffRuntime(_RecurrentIterationRuntime):
     transition_weight: float
 
 
+@dataclass(frozen=True)
+class _IterationBounds:
+    """Static depth and gradient policy shared by execution and configuration checks."""
+
+    iteration_unit: str
+    maximum_iterations: int
+    transitions_per_iteration: int
+    initial_iterations: int
+    iteration_increment: int
+    prefix: int | None
+    suffix: int | None
+
+    def untracked(self, active_transition_count: int) -> int:
+        if self.prefix is not None:
+            return self.prefix
+        if self.suffix is None:
+            return 0
+        return active_transition_count - self.suffix
+
+    @property
+    def maximum_tracked_updates(self) -> int:
+        # A partial prefix cycle still ends in a tracked answer.
+        prefix = self.untracked(
+            self.maximum_iterations * self.transitions_per_iteration
+        )
+        return self.maximum_iterations - prefix // self.transitions_per_iteration
+
+    def tracked_answer_windows(self) -> Iterator[range]:
+        """One-based differentiable answer indices across reachable forward depths."""
+        growth = range(
+            self.initial_iterations, self.maximum_iterations, self.iteration_increment
+        )
+        for depth in chain(growth, (self.maximum_iterations,)):
+            prefix = self.untracked(depth * self.transitions_per_iteration)
+            yield range(1 + prefix // self.transitions_per_iteration, depth + 1)
+
+
 class RecurrentIterationSchedule(nn.Module):
     VALIDATOR = RecurrentIterationScheduleValidator
+
+    @classmethod
+    def describe(cls, config: RecurrentCompositionConfig) -> _IterationBounds:
+        """Resolve answer units and gradient defaults without allocating a schedule."""
+        cls.VALIDATOR.validate_config(config)
+        if isinstance(config, RecurrentLayerConfig):
+            unit, maximum, transitions = "transition", config.max_steps, 1
+            default_suffix = None
+        elif isinstance(config, TinyRecursiveModelRecurrentConfig):
+            unit, maximum = "answer_cycle", config.answer_update_count
+            transitions = cast(int, config.latent_updates_per_answer_update) + 1
+            default_suffix = transitions
+        else:
+            hierarchical = cast(HierarchicalReasoningModelRecurrentConfig, config)
+            unit, maximum = "high_cycle", hierarchical.high_cycles
+            transitions = cast(int, hierarchical.low_cycles) + 1
+            default_suffix = 2
+        cls.VALIDATOR.validate_iteration_controls(
+            config, cast(int, maximum), transitions
+        )
+        suffix = config.gradient_transition_count
+        return _IterationBounds(
+            unit,
+            cast(int, maximum),
+            transitions,
+            cast(int, config.initial_iterations),
+            cast(int, config.iteration_increment),
+            config.no_gradient_transition_count,
+            default_suffix if suffix is None else suffix,
+        )
 
     def __init__(self, config: RecurrentCompositionConfig) -> None:
         super().__init__()
         self.cfg = config
-        self.VALIDATOR.validate_config(self.cfg)
-        if isinstance(self.cfg, RecurrentLayerConfig):
-            self.iteration_unit = "transition"
-            self.maximum_iterations: int = self.cfg.max_steps
-            self.transitions_per_iteration: int = 1
-            self.__default_gradient_transition_count: int | None = None
-        elif isinstance(self.cfg, TinyRecursiveModelRecurrentConfig):
-            self.iteration_unit = "answer_cycle"
-            self.maximum_iterations = self.cfg.answer_update_count
-            self.transitions_per_iteration = (
-                self.cfg.latent_updates_per_answer_update + 1
-            )
-            self.__default_gradient_transition_count = self.transitions_per_iteration
-        else:
-            hierarchical = cast(HierarchicalReasoningModelRecurrentConfig, self.cfg)
-            self.iteration_unit = "high_cycle"
-            self.maximum_iterations = hierarchical.high_cycles
-            self.transitions_per_iteration = hierarchical.low_cycles + 1
-            self.__default_gradient_transition_count = 2
+        self.bounds = self.describe(config)
+        self.iteration_unit = self.bounds.iteration_unit
+        self.maximum_iterations = self.bounds.maximum_iterations
+        self.transitions_per_iteration = self.bounds.transitions_per_iteration
         self.maximum_transition_count = (
             self.maximum_iterations * self.transitions_per_iteration
         )
-        self.initial_iterations: int = self.cfg.initial_iterations
+        self.initial_iterations = self.bounds.initial_iterations
         self.gradient_transition_count = self.cfg.gradient_transition_count
-        self.iteration_increment: int = self.cfg.iteration_increment
+        self.iteration_increment = self.bounds.iteration_increment
         self.forward_calls_before_iteration_increment: int = (
             self.cfg.forward_calls_before_iteration_increment
         )
@@ -143,12 +197,9 @@ class RecurrentIterationSchedule(nn.Module):
             if self.smooth_iteration_growth
             else 0
         )
-        self.__configured_no_gradient_transition_count = (
-            self.cfg.no_gradient_transition_count
-        )
         self.__full_gradient_smooth_handoff = (
             self.smooth_iteration_growth
-            and self.__configured_no_gradient_transition_count == 0
+            and self.bounds.prefix == 0
             and self.gradient_transition_count is None
         )
         self.__saturation_progress = self.__compute_saturation_progress()
@@ -227,7 +278,7 @@ class RecurrentIterationSchedule(nn.Module):
             active_iterations=target_depth,
             active_transition_count=active_transition_count,
             no_gradient_transition_count=(
-                self.__no_gradient_transition_count(active_transition_count)
+                self.bounds.untracked(active_transition_count)
             ),
             complete=False,
             source_iterations=source_depth,
@@ -243,21 +294,10 @@ class RecurrentIterationSchedule(nn.Module):
             active_iterations=depth,
             active_transition_count=active_transition_count,
             no_gradient_transition_count=(
-                self.__no_gradient_transition_count(active_transition_count)
+                self.bounds.untracked(active_transition_count)
             ),
             complete=depth == self.maximum_iterations,
         )
-
-    def __no_gradient_transition_count(self, active_transition_count: int) -> int:
-        configured_no_gradient_count = self.__configured_no_gradient_transition_count
-        if configured_no_gradient_count is not None:
-            return configured_no_gradient_count
-        gradient_transition_count = self.gradient_transition_count
-        if gradient_transition_count is None:
-            gradient_transition_count = self.__default_gradient_transition_count
-        if gradient_transition_count is None:
-            return 0
-        return active_transition_count - gradient_transition_count
 
     def __current_runtime(self) -> _RecurrentIterationRuntime:
         return self.__runtime_for_progress(self.__current_progress())
@@ -271,10 +311,7 @@ class RecurrentIterationSchedule(nn.Module):
 
     @property
     def maximum_tracked_updates(self) -> int:
-        # A partial prefix cycle still ends in a tracked answer. Earlier
-        # caps cannot expose more answers with a fixed prefix or suffix.
-        prefix = self.__no_gradient_transition_count(self.maximum_transition_count)
-        return self.maximum_iterations - prefix // self.transitions_per_iteration
+        return self.bounds.maximum_tracked_updates
 
     @property
     def active_iterations(self) -> int:
@@ -362,9 +399,7 @@ class RecurrentIterationSchedule(nn.Module):
         )
         source_branch = RecurrentBranchExecutionPlan(
             transition_count=source_transition_count,
-            no_gradient_transition_count=self.__no_gradient_transition_count(
-                source_transition_count
-            ),
+            no_gradient_transition_count=self.bounds.untracked(source_transition_count),
         )
         if self.__full_gradient_smooth_handoff:
             return RecurrentNestedSmoothHandoffExecutionPlan(
