@@ -471,6 +471,14 @@ print(build_sdist('artifacts'))
 def _verify_wheel(wheel: Path) -> dict[str, int | list[str]]:
     with zipfile.ZipFile(wheel) as archive:
         names = [name for name in archive.namelist() if not name.endswith("/")]
+        console_scripts = _wheel_console_scripts(archive)
+        if console_scripts != {
+            "emperor": "models.project_cli:main",
+            "emperor-project-adapter": "models.adapter_cli:main",
+        }:
+            raise VerificationError(
+                f"Unexpected Emperor console scripts: {console_scripts}"
+            )
         dependency_manifest = _verify_direct_dependencies(
             archive,
             distribution_name="emperor",
