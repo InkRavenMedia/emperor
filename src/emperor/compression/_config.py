@@ -32,6 +32,7 @@ from emperor.config import ConfigBase, optional_field
 from emperor.linears import LinearLayerConfig
 
 if TYPE_CHECKING:
+    from emperor.attention import MultiHeadAttentionConfig
     from emperor.compression._base import Compression
 
 
@@ -183,6 +184,27 @@ class CompressionConfig(ConfigBase):
     def method_or_default(self, settings: type[_Settings]) -> _Settings:
         configured = self.settings
         return cast(_Settings, configured) if configured is not None else settings()
+
+    @staticmethod
+    def bind_attention(
+        config: LatentResamplerConfig | CrossAttentionDecoderConfig,
+        input_dim: int,
+        max_slots: int,
+    ) -> MultiHeadAttentionConfig | None:
+        """Bind the latent side of a custom read or write, preserving default attention."""
+        template = config.attention_config
+        if template is None:
+            return None
+        read = isinstance(config, LatentResamplerConfig)
+        target = template.target_sequence_length
+        source = template.source_sequence_length
+        return replace(
+            template,
+            embedding_dim=input_dim,
+            num_heads=config.num_heads or template.num_heads or 1,
+            target_sequence_length=max_slots if read and target is None else target,
+            source_sequence_length=max_slots if not read and source is None else source,
+        )
 
     def resolved_decoder(self) -> DecoderConfig | None:
         decoder = self.decoder_config

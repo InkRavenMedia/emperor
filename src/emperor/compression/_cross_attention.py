@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -11,6 +10,7 @@ from torch import Tensor, nn
 
 from emperor._validation import RecurrentSlotLayout
 from emperor.compression._attention_validation import CrossAttentionDecoderValidator
+from emperor.compression._config import CompressionConfig
 from emperor.compression._methods import (
     CrossAttentionDecoderConfig,
     DecoderConfig,
@@ -20,7 +20,6 @@ from emperor.compression._options import DecoderQueryOptions
 from emperor.nn import Module
 
 if TYPE_CHECKING:
-    from emperor.attention import MultiHeadAttentionConfig
     from emperor.layers import LayerState
 
 
@@ -35,33 +34,14 @@ class CrossAttention(nn.Module):
     ) -> None:
         super().__init__()
         self.model: nn.Module
-        if config.attention_config is None:
+        template = CompressionConfig.bind_attention(config, input_dim, max_slots)
+        if template is None:
             self.model = nn.MultiheadAttention(
                 input_dim, config.num_heads or 1, batch_first=True
             )
         else:
-            template = self.bind_template(config, input_dim, max_slots)
             self.batch_first = template.batch_first_flag is not False
             self.model = template.build()
-
-    @staticmethod
-    def bind_template(
-        config: LatentResamplerConfig | CrossAttentionDecoderConfig,
-        input_dim: int,
-        max_slots: int,
-    ) -> MultiHeadAttentionConfig:
-        template = config.attention_config
-        assert template is not None
-        read = isinstance(config, LatentResamplerConfig)
-        target = template.target_sequence_length
-        source = template.source_sequence_length
-        return replace(
-            template,
-            embedding_dim=input_dim,
-            num_heads=config.num_heads or template.num_heads or 1,
-            target_sequence_length=max_slots if read and target is None else target,
-            source_sequence_length=max_slots if not read and source is None else source,
-        )
 
     def forward(self, query: Tensor, source: Tensor) -> tuple[Tensor, Tensor | None]:
         if isinstance(self.model, nn.MultiheadAttention):

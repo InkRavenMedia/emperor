@@ -10,8 +10,11 @@ from torch.nn import functional as F
 from emperor.attention import (
     AttentionLayerState,
     DifferentialAttentionConfig,
+    GMLPMixerConfig,
     IndependentAttentionConfig,
     LinearAttentionConfig,
+    LinformerAttentionConfig,
+    PerformerAttentionConfig,
     SelfAttentionConfig,
     SelfAttentionProjectionStrategy,
     SparseTopKAttentionConfig,
@@ -184,6 +187,8 @@ def test_cross_attention_restores_by_original_position_after_compacting_padding(
     ("attention_type", "batch_first"),
     [
         (IndependentAttentionConfig, None),
+        (LinformerAttentionConfig, False),
+        (PerformerAttentionConfig, True),
         (SelfAttentionConfig, False),
         (SparseTopKAttentionConfig, True),
     ],
@@ -329,6 +334,20 @@ def test_invalid_cross_attention_fails_before_initialization(changes, message):
     before = torch.random.get_rng_state()
     with pytest.raises((TypeError, ValueError), match=message):
         _latent(**changes).build()
+    torch.testing.assert_close(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("reader", [True, False])
+def test_token_mixers_are_not_cross_attention_templates(reader):
+    mixer = GMLPMixerConfig()
+    config = (
+        _latent(attention_config=mixer)
+        if reader
+        else _latent(output_config=CrossAttentionDecoderConfig(attention_config=mixer))
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(TypeError, match="attention_config.*independent queries"):
+        config.build()
     torch.testing.assert_close(before, torch.random.get_rng_state())
 
 
