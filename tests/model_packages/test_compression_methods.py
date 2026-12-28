@@ -7,6 +7,11 @@ import json
 import pytest
 import torch
 
+from emperor.attention import LinearAttentionConfig
+from emperor.augmentations.adaptive_parameters import (
+    AdaptiveLinearLayerConfig,
+    AdditiveDynamicBiasConfig,
+)
 from emperor.compression import (
     Compression,
     CompressionConfig,
@@ -35,7 +40,41 @@ from tests.model_packages.test_attention_residual_options import (
     synthetic_input,
     tensors,
 )
+from tests.model_packages.test_attention_source_memory import configuration, run_model
 from tests.model_packages.test_soft_moe_cli import cli_values
+
+
+@pytest.mark.parametrize("name", ["vit/linear_adaptive", "vit/expert_linear_adaptive"])
+def test_compressed_vit_respects_bias_free_attention_and_adaptive_feed_forward(name):
+    config = configuration(
+        name,
+        attention_option=LinearAttentionConfig,
+        attn_source_memory_flag=False,
+        attn_source_memory_chunk_size=None,
+        attn_bias_flag=False,
+        bias_option_flag=True,
+        bias_option=AdditiveDynamicBiasConfig,
+        ff_bias_flag=True,
+        stack_compression_config=SoftClusterCompressionConfig(
+            max_slots=3, temperature=0.7
+        ),
+    )
+    model = model_package(name).build_model(config).eval()
+    assert model.transformer.compressor.temperature == 0.7
+    block = model.transformer.layers[0].model
+    projector = block.self_attention_layer.model.projector
+    projection = projector.query_model.layers[0].model.cfg
+    assert projection.bias_flag is False
+    assert projection.adaptive_augmentation_config.bias_config is None
+    assert any(
+        isinstance(getattr(child, "cfg", None), AdaptiveLinearLayerConfig)
+        and isinstance(
+            child.cfg.adaptive_augmentation_config.bias_config,
+            AdditiveDynamicBiasConfig,
+        )
+        for child in block.feed_forward_layer.modules()
+    )
+    assert run_model(model, name)[0].isfinite().all()
 
 
 @pytest.mark.parametrize("method", tuple(CompressionOptions))
