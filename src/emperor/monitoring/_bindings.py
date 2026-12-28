@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial, update_wrapper
 from typing import TypeVar, cast
@@ -57,6 +58,11 @@ class _ObservedMethod:
 
     def __call__(self, *args: object, **kwargs: object) -> object:
         return self._dispatch(*args, **kwargs)
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Callable[..., object]:
+        # A copied model must call its own implementation, without retaining
+        # registrations or trainer callbacks that belong to the live model.
+        return deepcopy(self._original, memo)
 
 
 class MonitorMethodBindings:
