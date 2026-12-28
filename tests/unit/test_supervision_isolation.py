@@ -1,6 +1,8 @@
 """Reference passes must preserve the state owned by the primary execution."""
 
 from dataclasses import replace
+from threading import Lock
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -11,7 +13,9 @@ from emperor.experiments.classifier import ImageHeadOptions
 from emperor.layers import (
     AttentionResidualConfig,
     LayerState,
+    RecurrentLayerMonitorCallback,
 )
+from emperor.linears import LinearMonitorCallback
 from emperor.nn import ForwardSchedule
 from emperor.supervision import (
     ClassificationConsistencySupervisionConfig,
@@ -22,6 +26,7 @@ from emperor.supervision import (
     MaskingScopeOptions,
     PredictorConfig,
     PredictorOptions,
+    SupervisionContext,
     SupervisionPlan,
     SupervisionSite,
     TeacherConfig,
@@ -34,6 +39,37 @@ from tests.model_packages.vit.test_classification_reconstruction import ENCODER,
 from tests.model_packages.vit.test_supervision import joint_model, labeled_pair
 from tests.unit.test_layer_residual_variants import _coefficient_stack_config
 from tests.unit.test_supervision_engine import batch
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_monitor_hooks_and_trainer_remain_attached_only_to_live_modules(local):
+    term = Embedding()
+    if local:
+        term = replace(term, mask_config=MaskingConfig(scope=MaskingScopeOptions.LOCAL))
+    model = joint_model(
+        layer_supervision_configs=[term],
+        recurrent_flag=True,
+        recurrent_initial_iterations=2,
+        recurrent_max_steps=2,
+        recurrent_no_gradient_transition_count=0,
+    )
+    trainer = SimpleNamespace(global_step=0, training=True, lock=Lock())
+    callback = LinearMonitorCallback(log_every_n_steps=1)
+    recurrence = RecurrentLayerMonitorCallback(log_every_n_steps=1)
+    callback.on_fit_start(trainer, model)
+    callback.on_train_batch_start(trainer, model, None, 0)
+    recurrence.on_fit_start(trainer, model)
+    try:
+        forward = model.network.encoder.transformer.forward
+        for _ in range(2):
+            loss = model.training_step(labeled_pair(), 0)
+            assert loss.isfinite()
+            loss.backward()
+            assert model.network.encoder.transformer.forward is forward
+            assert SupervisionContext.current() is None
+    finally:
+        callback.on_fit_end(trainer, model)
+        recurrence.on_fit_end(trainer, model)
 
 
 class ResidualStack(nn.Module):
