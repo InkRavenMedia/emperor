@@ -392,12 +392,17 @@ class RuntimeDefaultsSpec:
 
     is_gate_setting = staticmethod(gate_setting)
 
+    @staticmethod
+    def is_supervision_key(key: str) -> bool:
+        return "_supervision_" in normalize_key(key)
+
     @classmethod
     def requires_unique_override(cls, key: str) -> bool:
         normalized = normalize_key(key)
         return (
             cls.is_feedback_key(key)
             or cls.is_gate_setting(key)
+            or cls.is_supervision_key(key)
             or normalized.startswith(
                 (
                     "cluster_stopping_",

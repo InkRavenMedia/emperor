@@ -1,9 +1,10 @@
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import Any, cast
 
+import torch
 from torch import Tensor, nn
 
 from emperor.augmentations.adaptive_parameters import (
@@ -32,11 +33,18 @@ from emperor.experiments.classifier import (
 from emperor.layers import LayerState
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import LocalLearningBatch
+from emperor.supervision import SupervisionConfig, SupervisionPlan, SupervisionTask
 from model_runtime.packages import ImageClassifierPresetsBase
 from models._masked_image import MaskedImageReadout
 from models._masked_image_decoder import resolve_reconstruction_head
 from models._projection_model import projection_stack_config
+from models._supervision import (
+    EncoderSupervisionConfig,
+    supervision_requested,
+    supervision_settings,
+)
 from models.vit._classifier import ImageTokenBackbone
+from models.vit._supervision import PatchTargets
 
 
 @dataclass
@@ -50,6 +58,14 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
     classifier_head_config: LinearLayerConfig | None = None
     reconstruction_head_config: LinearLayerConfig | None = None
     reconstruction_loss_weight: float = 1.0
+    supervision_configs: tuple[SupervisionConfig, ...] | None = field(
+        default=None,
+        kw_only=True,
+        repr=False,
+        metadata={
+            "help": "Training-only supervision on the completed image encoder output."
+        },
+    )
 
     @property
     def reconstruction_enabled(self) -> bool:
@@ -113,6 +129,22 @@ class ImageClassificationReconstructionModelConfig(MaskedImageModelConfig):
         reconstruct = (
             objective is not ImageClassificationReconstructionObjective.CLASSIFICATION
         )
+        supervision = supervision_settings(backbone)
+        if supervision and not reconstruct:
+            raise ValueError("ViT supervision requires masked reconstruction.")
+        if supervision and not classify:
+            from emperor.supervision import SupervisionOptions
+
+            for site, terms in supervision.items():
+                for term in terms:
+                    if term.option in (
+                        SupervisionOptions.CLASSIFICATION_CONSISTENCY,
+                        SupervisionOptions.IMPROVEMENT_PREDICTION,
+                        SupervisionOptions.AUXILIARY_TASK_DISCOVERY,
+                    ):
+                        raise ValueError(
+                            f"{site.name} {term.option} requires a classifier. Set OBJECTIVE=BOTH."
+                        )
         settings = (
             _reconstruction_settings(reconstruction_settings) if reconstruct else {}
         )
@@ -208,18 +240,37 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
     def __init__(self, config: ImageClassificationReconstructionModelConfig) -> None:
         super().__init__()
         self.cfg = config
+        settings = EncoderSupervisionConfig.for_encoder(config)
+        self._local_learning = LocalLearningBatch.cluster_for(config) is not None
+        if settings is not None and (
+            self._local_learning or config.reconstruction_head_config is None
+        ):
+            raise ValueError(
+                "ViT supervision requires masked reconstruction with ordinary backpropagation."
+            )
         if config.reconstruction_head_config is not None:
             config.validate_patch_reconstruction(
                 output_dim=config.reconstruction_head_config.output_dim
             )
         self.encoder = ImageTokenBackbone()
         self.encoder.build_backbone(config)
-        self._local_learning = LocalLearningBatch.cluster_for(config) is not None
         class_head = config.classifier_head_config
         self.classifier = class_head.build() if class_head is not None else None
         self.decoder = None
         if config.reconstruction_head_config is not None:
             self._build_image_decoder(config, config.reconstruction_head_config)
+        assert config.hidden_dim is not None
+        self.supervision = (
+            None
+            if settings is None
+            else SupervisionPlan.for_model(
+                self.encoder,
+                hidden_dim=config.hidden_dim,
+                classifier=self.classifier,
+                num_classes=config.output_dim if self.classifier is not None else None,
+                settings=settings,
+            )
+        )
 
     def forward(
         self,
@@ -237,9 +288,31 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
             )
         if decoder is not None and mask is None:
             mask = self.spatial_mask(images, deterministic=not self.training)
-        encoded = self.encoder(
-            images if mask is None else self._mask_image(images, mask)
-        )
+        student = images if mask is None else self._mask_image(images, mask)
+        guidance = targets = None
+        if (
+            self.supervision is not None
+            and self.training
+            and torch.is_grad_enabled()
+            and mask is not None
+            and (task := SupervisionTask.current(self, images)).enabled
+        ):
+            if self.supervision.needs_errors and decoder is None:
+                raise ValueError(
+                    "Difficulty supervision requires reconstruction during a masked training call."
+                )
+            assert self.patch_geometry is not None
+            targets = PatchTargets(self.patch_geometry, mask)
+            guidance = self.supervision(
+                self.encoder,
+                student,
+                images,
+                batch=targets.batch(self.mask_ratio, task.labels),
+                classifier=self.classifier,
+            )
+            encoded = guidance.output
+        else:
+            encoded = self.encoder(student)
         logits = reconstruction = None
         class_auxiliary = reconstruction_auxiliary = None
         if classifier is not None:
@@ -251,6 +324,16 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
             )
             reconstruction = self._decode_image(features, images)
             reconstruction_auxiliary = LayerState.module_loss(decoder)
+        if guidance is not None:
+            assert self.supervision is not None and targets is not None
+            errors = (
+                targets.errors(reconstruction, images)
+                if self.supervision.needs_errors and reconstruction is not None
+                else None
+            )
+            encoded.loss = LayerState.sum_losses(
+                encoded.loss, guidance.loss(logits=logits, errors=errors)
+            )
         auxiliary = LayerState.sum_losses(
             encoded.loss, class_auxiliary, reconstruction_auxiliary
         )
@@ -279,6 +362,10 @@ class VitImageObjectivePresetsBase(ImageClassifierPresetsBase):
             for key in IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS
         }
         if experiment_task is not ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
+            if supervision_requested(values, config):
+                raise ValueError(
+                    "ViT supervision requires the image classification and reconstruction task."
+                )
             return super()._build_for_dataset(
                 dataset, values, build, experiment_task=experiment_task
             )

@@ -35,6 +35,7 @@ from models import _attention_options, _attention_settings, _sequence_expansion
 from models._adaptive_parameters import BiasOption
 from models._image_patches import ImagePatchEmbedding
 from models._stack_options import resolve_controller_options
+from models._supervision import SupervisionRuntime
 from models.vit._adaptive_options import (
     AdaptiveGeneratorStackOptions as AdaptiveGeneratorStackOptions,
 )
@@ -300,7 +301,9 @@ class VitOutputOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeOptions(ResolvedRuntimeOptions, VitSequenceResidualOptions):
+class RuntimeOptions(
+    ResolvedRuntimeOptions, VitSequenceResidualOptions, SupervisionRuntime
+):
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         ResolvedRuntimeOptions.__post_init__(self)

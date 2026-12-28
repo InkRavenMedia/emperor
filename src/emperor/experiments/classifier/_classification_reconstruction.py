@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -22,6 +23,7 @@ from emperor.experiments._tasks import (
 from emperor.experiments.classifier._reconstruction_validation import (
     ImageClassificationReconstructionValidator,
 )
+from emperor.supervision import SupervisionPlan, SupervisionTask
 
 if TYPE_CHECKING:
     from emperor.linears import LinearLayerConfig
@@ -112,6 +114,9 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
             self._checkpoint_identity.update(
                 mask_ratio=self.cfg.mask_ratio, mask_block_size=self.cfg.mask_block_size
             )
+        supervision = self._supervision
+        if supervision is not None:
+            self._checkpoint_identity["supervision"] = supervision.identity
         if objective is ImageClassificationReconstructionObjective.BOTH:
             self._checkpoint_identity["reconstruction_loss_weight"] = (
                 self._reconstruction_weight
@@ -210,11 +215,16 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
                 classify = bool(labeled.any())
                 if self._pending_updates is not None and stage == "train":
                     self._pending_updates.supervised_rows = labeled
-            logits, prediction, auxiliary = self(
-                inputs,
-                mask=mask,
-                classify=classify,
-            )
+            context = nullcontext()
+            if self._supervision is not None:
+                labels = targets if images.size(0) else targets.new_full((1,), -1)
+                context = SupervisionTask(
+                    labels, enabled=stage == "train", owner=self.network, inputs=inputs
+                ).bind()
+            with context:
+                logits, prediction, auxiliary = self(
+                    inputs, mask=mask, classify=classify
+                )
             count = images.size(0)
             assert prediction is not None
             errors = (prediction[:count] - images).masked_select(mask[:count]).abs()
@@ -419,9 +429,31 @@ class ImageClassificationReconstructionExperiment(ClusterExperiment):
 
     def configure_optimizers(self):
         self.VALIDATOR.validate_optimizer_learning_rate(self.cfg.learning_rate)
-        return torch.optim.Adam(
+        optimizer = torch.optim.Adam(
             self._outer_parameters(), lr=cast(float, self.cfg.learning_rate)
         )
+        supervision = self._supervision
+        if supervision is not None and supervision.decays:
+            optimizer.register_step_post_hook(self._update_teacher)
+        return optimizer
+
+    @property
+    def _supervision(self) -> SupervisionPlan | None:
+        return getattr(self.network, "supervision", None)
+
+    def _update_teacher(
+        self,
+        _optimizer: torch.optim.Optimizer,
+        _args: tuple[Any, ...],
+        _kwargs: dict[str, Any],
+    ) -> None:
+        supervision = self._supervision
+        assert supervision is not None
+        if not self.training:
+            return
+        encoder = getattr(self.network, "encoder", None)
+        assert encoder is not None
+        supervision.update_teacher(encoder, getattr(self.network, "classifier", None))
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         checkpoint[_CHECKPOINT_IDENTITY] = deepcopy(self._checkpoint_identity)

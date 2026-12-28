@@ -110,6 +110,10 @@ def declare_sequence_options(
         options = TranslationVariantOptions
     declare_variant_options(namespace, options)
     declare_compression_options(namespace)
+    if namespace["__name__"].startswith("models.vit."):
+        from models._supervision import declare_supervision_options
+
+        declare_supervision_options(namespace)
 
 
 def compression_from_config(source: ModuleType) -> CompressionConfig | None:
@@ -168,9 +172,14 @@ def sequence_updates(
     | TranslationRecurrentOptions
     | None,
 ) -> dict[str, Any]:
-    return variant_updates(values, source, base) | {
+    updates = variant_updates(values, source, base) | {
         "recurrent_compression_config": _compression_from_values(values, source, base)
     }
+    if hasattr(source, "_SUPERVISION_FIELDS"):
+        from models._supervision import supervision_updates
+
+        updates.update(supervision_updates(values, source))
+    return updates
 
 
 def sequence_options_from_config(source: ModuleType) -> dict[str, Any]:

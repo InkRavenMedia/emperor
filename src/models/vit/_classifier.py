@@ -34,6 +34,7 @@ class _EncoderStages(ImageStages, Protocol):
 
 
 class ImageTokenBackbone(nn.Module):
+    single_pass_encoder = True
     patch: nn.Module
     positional_embedding: nn.Module
     transformer: nn.Module

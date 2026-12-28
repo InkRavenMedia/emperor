@@ -18,6 +18,13 @@ def _exported_types(*modules: ModuleType) -> dict[str, type]:
 
 
 @cache
+def supervision_config_types() -> dict[str, type]:
+    import emperor.supervision as supervision
+
+    return _exported_types(supervision)
+
+
+@cache
 def adaptive_config_types() -> dict[str, type]:
     import emperor.compression as compression
     import emperor.experts as experts
@@ -26,15 +33,19 @@ def adaptive_config_types() -> dict[str, type]:
     import emperor.memory as memory
     import emperor.sampler as sampler
 
-    return _exported_types(
-        adaptive_parameters,
-        compression,
-        experts,
-        halting,
-        layers,
-        memory,
-        sampler,
-    ) | {"LinearLayerConfig": LinearLayerConfig}
+    return (
+        _exported_types(
+            adaptive_parameters,
+            compression,
+            experts,
+            halting,
+            layers,
+            memory,
+            sampler,
+        )
+        | supervision_config_types()
+        | {"LinearLayerConfig": LinearLayerConfig}
+    )
 
 
 @cache
