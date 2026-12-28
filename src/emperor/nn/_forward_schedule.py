@@ -31,12 +31,15 @@ _batched_calls: ContextVar[tuple[int, int] | None] = ContextVar(
 
 
 class _ScheduleGroups:
-    def __init__(self) -> None:
+    def __init__(self, ordered: frozenset[nn.Module] = frozenset()) -> None:
         self.parent = _active_group.get()
+        self.ordered = ordered
         self.initial: dict[_CounterKey, Tensor] = {}
         self.completed: dict[_CounterKey, Tensor] = {}
 
     def read_initial(self, key: _CounterKey) -> Tensor:
+        if key[0] in self.ordered and key in self.completed:
+            return self.completed[key]
         if key not in self.initial:
             module, counter = key
             value = (
@@ -121,10 +124,12 @@ class ForwardSchedule:
             _batched_calls.reset(token)
 
     @staticmethod
-    def independent_calls() -> tuple[int, int] | None:
-        if _active_run.get() is not None or _frozen.get():
-            return None
-        return _batched_calls.get()
+    def advances_per_call() -> bool:
+        return _active_run.get() is None and not _frozen.get()
+
+    @classmethod
+    def independent_calls(cls) -> tuple[int, int] | None:
+        return _batched_calls.get() if cls.advances_per_call() else None
 
     def set_run_value(
         self, counter: ForwardScheduleCounterOptions, value: Tensor | int
@@ -145,10 +150,11 @@ class ForwardSchedule:
 
     @staticmethod
     @contextmanager
-    def grouped_calls() -> Generator[
-        Callable[[], AbstractContextManager[None]], None, None
-    ]:
-        groups = _ScheduleGroups()
+    def grouped_calls(
+        *, ordered: frozenset[nn.Module] = frozenset()
+    ) -> Generator[Callable[[], AbstractContextManager[None]], None, None]:
+        """Replay the same batch step in each group except for per-example counters."""
+        groups = _ScheduleGroups(ordered)
         yield groups.group
         groups.commit()
 

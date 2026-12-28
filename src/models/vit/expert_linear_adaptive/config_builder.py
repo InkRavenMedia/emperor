@@ -214,7 +214,8 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
         self.adaptive_augmentation_config = self.__adaptive_augmentation_config()
 
     def build(self) -> "ModelConfig":
-        patch_config = self.__patch_config()
+        patch_factory = self.__patch_config_factory()
+        patch_config = patch_factory.build_patch_config()
         positional_embedding_config = self.__positional_embedding_config()
         encoder_config = self.__encoder_config()
         output_config = self.__output_config()
@@ -228,7 +229,11 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
             output_config=output_config,
             encoder_output_normalization=encoder_output_normalization,
         )
-        return sequence_model_config(self, experiment_config)
+        return sequence_model_config(
+            self,
+            experiment_config,
+            image_height=patch_factory.patch_options.image_height,
+        )
 
     def __adaptive_augmentation_config(self):
         adaptive_dependencies = self.__adaptive_augmentation_dependencies()
@@ -248,9 +253,6 @@ class _VitExpertLinearAdaptiveConfigBuilderImplementation:
             hidden_adaptive_diagonal_options=self.hidden_adaptive_diagonal_options,
             hidden_adaptive_mask_options=self.hidden_adaptive_mask_options,
         )
-
-    def __patch_config(self):
-        return self.__patch_config_factory().build_patch_config()
 
     def __patch_config_factory(self) -> PatchConfigFactory:
         patch_config_dependencies = self.__patch_config_dependencies()

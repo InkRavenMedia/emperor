@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
 from emperor.compression._base import Compression
 from emperor.compression._options import CompressionAxisOptions, RestorationOptions
 
 if TYPE_CHECKING:
-    from torch import Tensor
+    from torch import Tensor, nn
 
     from emperor.compression._config import CompressionConfig
     from emperor.layers import LayerState
@@ -26,24 +27,28 @@ class TokenMixerCompression(Compression):
             self.cfg.compression_model_config, self.__width, self.max_slots
         )
         append = self.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
-        restore = (
-            self._prepare_generator()
-            if append
-            else self._projection.prepare(
+        restore = None
+        if append:
+            restore = self._prepare_generator()
+        elif self.use_native_decoder:
+            restore = self._projection.prepare(
                 self.cfg.decompression_model_config, self.max_slots, self.__width
             )
-        )
         self._projection.bind_channel_sharing(compress, restore)
         self.compression_model = compress.build()
         self.__batch_compression = self._projection.can_batch(self.compression_model)
-        if append:
-            self._build_generator(restore)
-        else:
-            assert restore is not None
+        self._build_restoration(restore if append else None)
+        if not append and restore is not None:
             self.decompression_model = restore.build()
             self.__batch_decompression = self._projection.can_batch(
                 self.decompression_model
             )
+
+    def _per_image_models(self) -> Iterable[nn.Module]:
+        yield from super()._per_image_models()
+        yield self.compression_model
+        if self.use_native_decoder:
+            yield self.decompression_model
 
     def _compress(
         self, hidden: Tensor, state_type: type[LayerState]
@@ -55,6 +60,7 @@ class TokenMixerCompression(Compression):
             state_type,
             self.__batch_compression,
         )
+        slots = self._projection.block_input(self.compression_model, slots)
         return slots, loss, None
 
     def _decompress(

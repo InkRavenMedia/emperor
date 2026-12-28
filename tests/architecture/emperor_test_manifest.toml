@@ -385,6 +385,10 @@ focused_tests = [
 integration_tests = [
   "tests/model_packages/test_compression.py",
   "tests/model_packages/test_compression_restoration.py",
+  "tests/model_packages/test_compression_methods.py",
+  "tests/model_packages/test_compression_catalog.py",
+  "tests/model_packages/test_compression_vit020.py",
+  "tests/contract/test_compression_estimates.py",
 ]
 mutation_scope = ["src/emperor/compression/*"]
 environment = ["cpu", "float32"]
@@ -394,13 +398,35 @@ review_evidence = ""
 blocked_reason = ""
 modules = [
   "src/emperor/compression/__init__.py",
+  "src/emperor/compression/_attention_validation.py",
   "src/emperor/compression/_base.py",
   "src/emperor/compression/_config.py",
+  "src/emperor/compression/_cross_attention.py",
+  "src/emperor/compression/_decoder_validation.py",
+  "src/emperor/compression/_methods.py",
   "src/emperor/compression/_options.py",
   "src/emperor/compression/_projection.py",
+  "src/emperor/compression/_projection_validation.py",
+  "src/emperor/compression/_slots.py",
+  "src/emperor/compression/_token_fuser.py",
   "src/emperor/compression/_validation.py",
   "src/emperor/compression/_variants/__init__.py",
+  "src/emperor/compression/_variants/assignment_validation.py",
+  "src/emperor/compression/_variants/assignments.py",
+  "src/emperor/compression/_variants/dynamic_chunk.py",
+  "src/emperor/compression/_variants/dynamic_validation.py",
+  "src/emperor/compression/_variants/latent_resampler.py",
+  "src/emperor/compression/_variants/local_groups.py",
+  "src/emperor/compression/_variants/local_pool.py",
+  "src/emperor/compression/_variants/local_projection.py",
+  "src/emperor/compression/_variants/local_validation.py",
+  "src/emperor/compression/_variants/optimal_transport.py",
+  "src/emperor/compression/_variants/soft_cluster.py",
   "src/emperor/compression/_variants/soft_slot.py",
+  "src/emperor/compression/_variants/spatial_validation.py",
+  "src/emperor/compression/_variants/spectral.py",
+  "src/emperor/compression/_variants/super_token.py",
+  "src/emperor/compression/_variants/token_merge.py",
   "src/emperor/compression/_variants/token_mixer.py",
 ]
 

@@ -53,6 +53,7 @@ class ConfigurationVisit:
         expert_path: str | None = None,
         row_scope: str = "",
         restored_template: bool = False,
+        stop_at: type[ConfigBase] | None = None,
     ) -> Iterator[ConfigurationVisit]:
         identity = id(value)
         if identity in ancestors:
@@ -62,6 +63,8 @@ class ConfigurationVisit:
         if isinstance(value, ConfigBase):
             visit = cls(path, value, expert_path, row_scope, restored_template)
             yield visit
+            if stop_at is not None and isinstance(value, stop_at):
+                return
             boundaries = visit.__child_boundaries()
             children = (
                 (field.name, f"{path}.{field.name}", getattr(value, field.name))
@@ -94,6 +97,7 @@ class ConfigurationVisit:
                 expert_path=child_path if boundary == "expert" else expert_path,
                 row_scope=child_path if boundary else row_scope,
                 restored_template=boundary == "restored_template",
+                stop_at=stop_at,
             )
 
     def __child_boundaries(self) -> Mapping[object, str]:

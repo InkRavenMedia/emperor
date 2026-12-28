@@ -1559,6 +1559,8 @@ class TestLinearPresetsAndMetadata(unittest.TestCase):
         package = model_package("linears/linear")
         for placement, recurrent in (("stack", False), ("layer", True)):
             for method in CompressionOptions:
+                if not method.supports_features:
+                    continue
                 with self.subTest(placement=placement, method=method):
                     configuration = package.build_configuration(
                         config_overrides={

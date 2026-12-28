@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
-from contextlib import nullcontext
+from collections.abc import Callable, Generator, Iterable
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import copy, deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from itertools import groupby
+from operator import itemgetter
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 import torch
 from torch import Tensor, nn
@@ -18,15 +20,16 @@ from emperor._validation import (
     RecurrentSlotLayout,
 )
 from emperor.compression._config import CompressionConfig
+from emperor.compression._methods import CompressionMethodConfig
 from emperor.compression._options import (
     CompressionAxisOptions,
     CompressionOptions,
     RestorationOptions,
 )
-from emperor.compression._projection import TokenProjection
+from emperor.compression._projection import RowProjection, TokenProjection
 from emperor.compression._validation import CompressionValidator
 from emperor.config import ConfigBase
-from emperor.nn import Module
+from emperor.nn import ForwardSchedule, Module
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
@@ -35,16 +38,31 @@ if TYPE_CHECKING:
     from emperor.layers import LayerState
 
     _Block = Callable[[LayerState], LayerState]
+    _Groups = tuple[
+        list[tuple[int, Tensor]], Callable[[], AbstractContextManager[None]]
+    ]
+
+    class _CountVector(Protocol):
+        def tolist(self) -> list[int]: ...
+
+
+@dataclass(frozen=True)
+class OutputQueries:
+    original: Tensor
+    positions: Tensor | None = None
 
 
 class Compression(Module, ABC):
     VALIDATOR = CompressionValidator
+    METHOD_CONFIG: ClassVar[type[CompressionMethodConfig] | None] = None
+    # Attention inside a reader or decoder has its own layout, independent of the block.
+    owns_internal_sequence_layout = True
 
     def __init__(
         self, config: CompressionConfig, overrides: CompressionConfig | None = None
     ) -> None:
         super().__init__()
-        self.cfg = self._override_config(config, overrides)
+        self.cfg = deepcopy(self._override_config(config, overrides))
         self.VALIDATOR.validate(self.cfg)
         self.input_dim = cast(int, self.cfg.input_dim)
         self.max_slots = cast(int, self.cfg.max_slots)
@@ -56,6 +74,11 @@ class Compression(Module, ABC):
         self.__fixed_length = (
             self.cfg.sequence_length if self.cfg.requires_fixed_sequence else None
         )
+        if self.cfg.patch_layout is not None:
+            self.__fixed_length = self.cfg.patch_layout.length
+        self.use_native_decoder = self.cfg.use_native_decoder
+        self.feature_width = self.cfg.feature_width
+        self.slot_budget = self.cfg.slot_budget
         self._projection = TokenProjection(
             channels=self.input_dim,
             sequence=self.axis is CompressionAxisOptions.SEQUENCE,
@@ -64,6 +87,15 @@ class Compression(Module, ABC):
         self.generator_model: nn.Module | None = None
         self.generator_gate: nn.Parameter | None = None
         self.__grouped_inputs: tuple[ConfigBase, ...] | None = None
+        self.decoder: nn.Module | None = None
+        # The two original variants prepare their token-axis siblings together
+        # and register them in their existing checkpoint initialization order.
+        if self.METHOD_CONFIG is not None:
+            generator = None
+            if self.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
+                generator = self._prepare_generator()
+                self._projection.bind_channel_sharing(generator)
+            self._build_restoration(generator)
 
     def _prepare_generator(self) -> ConfigBase | None:
         assert self.cfg.sequence_length is not None
@@ -74,18 +106,44 @@ class Compression(Module, ABC):
             self.cfg.generator_model_config, self.max_slots, self.__suffix_length
         )
 
-    def _build_generator(self, config: ConfigBase | None) -> None:
-        if config is None:
+    @staticmethod
+    def _temperature(value: float, scores: Tensor) -> float:
+        # A low-precision projection can promote its output to the input dtype.
+        # Gradients must still fit through that projection under autocast.
+        dtype = torch.promote_types(scores.dtype, torch.float32)
+        device = scores.device.type
+        if scores.dtype == torch.float16 or (
+            scores.dtype != torch.float64
+            and torch.is_autocast_enabled(device)
+            and torch.get_autocast_dtype(device) == torch.float16
+        ):
+            dtype = torch.float16
+        return max(value, torch.finfo(dtype).eps)
+
+    def _build_restoration(self, generator: ConfigBase | None) -> None:
+        decoder = self.cfg.resolved_decoder()
+        if decoder is not None:
+            self.decoder = decoder.build()
+        if generator is None:
             return
-        self.generator_model = config.build()
+        self.generator_model = generator.build()
         self.__batch_generator = self._projection.can_batch(self.generator_model)
         if self.cfg.generator_gate_flag:
             self.generator_gate = nn.Parameter(torch.tensor(0.01))
 
     def __restore_sequence(
-        self, processed: Tensor, context: object, state_type: type[LayerState]
+        self,
+        original: Tensor,
+        processed: Tensor,
+        context: object,
+        positions: Tensor | None,
+        state_type: type[LayerState],
     ) -> tuple[Tensor, Tensor | None]:
+        if self.decoder is not None and not self.use_native_decoder:
+            return self.decoder(original, processed, positions, state_type)
         if self.restoration_option is RestorationOptions.DECOMPRESS:
+            if positions is not None and isinstance(context, OutputQueries):
+                context = replace(context, positions=positions)
             return self._decompress(processed, context, state_type)
         if self.generator_model is None:
             return processed, None
@@ -218,12 +276,21 @@ class Compression(Module, ABC):
     def __process_features(self, block: _Block, state: LayerState) -> LayerState:
         if state.hidden.numel() == 0:
             return state
-        slots, compression_loss, context = self._compress(state.hidden, type(state))
+        sequence_first = (
+            state.hidden.ndim >= 3
+            and RecurrentSlotLayout.current_batch_first() is False
+        )
+        features = state.hidden.transpose(0, 1) if sequence_first else state.hidden
+        slots, compression_loss, context = self._compress(features, type(state))
         inner = copy(state)
-        inner.hidden = slots
+        inner.hidden = slots.transpose(0, 1) if sequence_first else slots
         inner.loss = inner.residual_state = inner.halting_state = None
         layout = (
-            RecurrentSlotLayout.bind(slots.size(-2), batch_first=True)
+            RecurrentSlotLayout.bind(
+                slots.size(-2),
+                batch_first=not sequence_first,
+                position_ids=RecurrentSlotLayout.current_positions(),
+            )
             if slots.ndim >= 3
             else nullcontext()
         )
@@ -231,18 +298,21 @@ class Compression(Module, ABC):
             self.VALIDATOR.validate_grouped_inputs(
                 self.__block_groupings(block),
                 slots.size(-2) if slots.ndim >= 3 else 1,
-                batch_first=True,
+                batch_first=not sequence_first,
             )
+            block_input = inner.hidden
             result = block(inner)
-        self.VALIDATOR.validate_block_output(result, slots)
+        self.VALIDATOR.validate_block_output(result, block_input)
         hidden, decompression_loss = self._decompress(
-            result.hidden, context, type(state)
+            result.hidden.transpose(0, 1) if sequence_first else result.hidden,
+            context,
+            type(state),
         )
         loss = state.sum_losses(
             state.loss, compression_loss, result.loss, decompression_loss
         )
         restored = copy(result)
-        restored.hidden = hidden
+        restored.hidden = hidden.transpose(0, 1) if sequence_first else hidden
         restored.loss = loss
         restored.residual_state = state.residual_state
         restored.halting_state = state.halting_state
@@ -277,6 +347,9 @@ class Compression(Module, ABC):
         unbatched = state.hidden.ndim == 2
         tokens = state.hidden.unsqueeze(0) if unbatched else state.hidden
         batch_size, token_count, _ = tokens.shape
+        positions = RecurrentSlotLayout.current_positions()
+        if positions is not None:
+            positions = positions[..., :token_count].reshape(batch_size, token_count)
         padding = RecurrentSequenceLayout(state).token_padding_mask()
         if padding is not None and unbatched:
             padding = padding.unsqueeze(0)
@@ -285,7 +358,7 @@ class Compression(Module, ABC):
             caller_loss = state.loss
             batch_indices = torch.arange(batch_size, device=tokens.device)
             output, bucket_loss = self._run_bucket(
-                block, state, tokens, batch_indices, sequence_first
+                block, state, tokens, batch_indices, sequence_first, positions
             )
             loss = state.sum_losses(caller_loss, bucket_loss)
         else:
@@ -295,11 +368,77 @@ class Compression(Module, ABC):
                 else tokens.new_ones((batch_size, token_count), dtype=torch.bool)
             )
             output, loss = self.__run_length_buckets(
-                block, state, tokens, valid_tokens, sequence_first
+                block, state, tokens, valid_tokens, sequence_first, positions
             )
         return replace(
             state, hidden=output.squeeze(0) if unbatched else output, loss=loss
         )
+
+    def _per_image_models(self) -> Iterable[nn.Module]:
+        # Row projections advance once per input example. Attention readers
+        # and writers execute as a batch, just like the enclosed block.
+        if self.generator_model is not None:
+            yield self.generator_model
+        for module in self.modules():
+            if isinstance(module, RowProjection):
+                yield module
+
+    @contextmanager
+    def _count_groups(
+        self, block: _Block, counts: list[int], device: torch.device
+    ) -> Generator[_Groups, None, None]:
+        if len(set(counts)) < 2:
+            yield self._batches_by_count(counts, device, ordered=False), nullcontext
+            return
+        owner = (
+            block if isinstance(block, nn.Module) else getattr(block, "__self__", None)
+        )
+        compressors = [
+            compressor
+            for compressor in self.__conditional_modules(block, owner)
+            if isinstance(compressor, Compression)
+        ]
+        if all(c.METHOD_CONFIG is None and c.decoder is None for c in compressors):
+            # Native SoftSlot historically committed a distinct batch step for
+            # each sorted valid length. Preserve that order for legacy stacks.
+            yield self._batches_by_count(counts, device, ordered=False), nullcontext
+            return
+        ordered: frozenset[nn.Module] = frozenset()
+        if ForwardSchedule.advances_per_call():
+            ordered = frozenset(
+                child
+                for compressor in compressors
+                for model in compressor._per_image_models()
+                for child in model.modules()
+                if child.training
+                and isinstance(getattr(child, "schedule", None), ForwardSchedule)
+            )
+        batches = self._batches_by_count(counts, device, ordered=bool(ordered))
+        with ForwardSchedule.grouped_calls(ordered=ordered) as group:
+            yield batches, group
+
+    @staticmethod
+    def _count_values(counts: Tensor) -> list[int]:
+        return cast("_CountVector", counts).tolist()
+
+    @staticmethod
+    def _batches_by_count(
+        counts: list[int], device: torch.device, *, ordered: bool
+    ) -> list[tuple[int, Tensor]]:
+        # Per-image decay needs input order. In that case batch consecutive runs
+        # of equal counts. Otherwise combine all examples of the same size.
+        pairs = [(size, row) for row, size in enumerate(counts) if size]
+        if not pairs:
+            return []
+        if not ordered:
+            pairs.sort()
+        sizes: list[int] = []
+        lengths: list[int] = []
+        for size, entries in groupby(pairs, key=itemgetter(0)):
+            sizes.append(size)
+            lengths.append(sum(1 for _ in entries))
+        rows = torch.tensor([row for _, row in pairs], device=device)
+        return list(zip(sizes, rows.split_with_sizes(lengths), strict=True))
 
     def __run_length_buckets(
         self,
@@ -308,30 +447,31 @@ class Compression(Module, ABC):
         tokens: Tensor,
         valid_tokens: Tensor,
         sequence_first: bool,
+        positions: Tensor | None,
     ) -> tuple[Tensor, Tensor | None]:
         loss = state.loss
-        sequence_lengths = valid_tokens.sum(-1)
+        lengths = self._count_values(valid_tokens.sum(-1))
         output = tokens.masked_fill(~valid_tokens[..., None], 0)
-        bucket_lengths = sorted({int(length) for length in sequence_lengths.cpu()})
-        for length in bucket_lengths:
-            if length == 0:
-                continue
-            batch_indices = (sequence_lengths == length).nonzero(as_tuple=True)[0]
-            token_positions = valid_tokens[batch_indices].nonzero(as_tuple=True)[1]
-            token_indices = (
-                batch_indices[:, None],
-                token_positions.reshape(-1, length),
-            )
-            bucket_tokens = tokens[token_indices]
-            bucket_output, bucket_loss = self._run_bucket(
-                block,
-                state,
-                bucket_tokens,
-                batch_indices,
-                sequence_first,
-            )
-            output = output.index_put(token_indices, bucket_output)
-            loss = state.sum_losses(loss, bucket_loss)
+        with self._count_groups(block, lengths, tokens.device) as (batches, group):
+            for length, batch_indices in batches:
+                token_positions = valid_tokens[batch_indices].nonzero(as_tuple=True)[1]
+                token_indices = (
+                    batch_indices[:, None],
+                    token_positions.reshape(-1, length),
+                )
+                with group():
+                    bucket_output, bucket_loss = self._run_bucket(
+                        block,
+                        state,
+                        tokens[token_indices],
+                        batch_indices,
+                        sequence_first,
+                        positions=token_indices[1]
+                        if positions is None
+                        else positions[token_indices],
+                    )
+                output.index_put_(token_indices, bucket_output)
+                loss = state.sum_losses(loss, bucket_loss)
         return output, loss
 
     def _run_bucket(
@@ -341,9 +481,35 @@ class Compression(Module, ABC):
         features: Tensor,
         batch: Tensor,
         sequence_first: bool,
+        positions: Tensor | None = None,
     ) -> tuple[Tensor, Tensor | None]:
         slots, compression_loss, context = self._compress(features, type(state))
+        return self._run_slots(
+            block,
+            state,
+            features,
+            batch,
+            sequence_first,
+            slots,
+            context,
+            positions,
+            compression_loss,
+        )
+
+    def _run_slots(
+        self,
+        block: _Block,
+        state: LayerState,
+        features: Tensor,
+        batch: Tensor,
+        sequence_first: bool,
+        slots: Tensor,
+        context: object,
+        positions: Tensor | None,
+        compression_loss: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor | None]:
         slot_count = slots.size(1)
+        self.VALIDATOR.validate_decoder_capacity(self, features.size(1), slot_count)
         unbatched = state.hidden.ndim == 2
         if unbatched:
             slot_hidden = slots.squeeze(0)
@@ -370,7 +536,7 @@ class Compression(Module, ABC):
         else:
             processed_slots = result.hidden
         restored_tokens, restoration_loss = self.__restore_sequence(
-            processed_slots, context, type(state)
+            features, processed_slots, context, positions, type(state)
         )
         return restored_tokens, state.sum_losses(
             compression_loss, result.loss, restoration_loss

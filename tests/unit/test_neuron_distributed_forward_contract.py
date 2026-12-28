@@ -12,7 +12,11 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from emperor.compression import CompressionOptions, RestorationOptions
+from emperor.compression import (
+    CompressionOptions,
+    PatchLayoutConfig,
+    RestorationOptions,
+)
 from emperor.halting import HaltingHiddenStateModeOptions
 from emperor.layers import (
     LayerNormPositionOptions,
@@ -175,14 +179,24 @@ def test_unconditional_encoders_allow_synchronized_children(path, calls):
             assert reduced.call_count == calls
 
 
-@pytest.mark.parametrize("method", list(CompressionOptions))
-@pytest.mark.parametrize("restoration", list(RestorationOptions))
+@pytest.mark.parametrize(
+    "method,restoration",
+    [
+        (method, restoration)
+        for method in CompressionOptions
+        for restoration in RestorationOptions
+        if method is not CompressionOptions.DYNAMIC_CHUNK
+        or restoration is RestorationOptions.DECOMPRESS
+    ],
+)
 def test_compressed_sequential_routes_reject_conditional_collectives_before_visits(
     method, restoration
 ):
     compression = RecurrentCompressionConfig(
         max_slots=2, option=method, restoration_option=restoration
     )
+    if method is CompressionOptions.SUPER_TOKEN:
+        compression.patch_layout = PatchLayoutConfig(rows=1, columns=3)
     if compression.requires_fixed_sequence:
         compression.sequence_length = 3
     parent = _sequential_parent(compression=compression, growth=99)

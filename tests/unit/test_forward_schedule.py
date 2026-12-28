@@ -22,6 +22,20 @@ def decay_policy(config_type=ExponentialDecayConfig, warmup=0):
 
 
 class ForwardScheduleTests(unittest.TestCase):
+    def test_partitioned_calls_advance_only_per_example_schedules_in_order(self):
+        image = decay_policy()
+        block = decay_policy()
+        counter = ForwardScheduleCounterOptions.DECAY_STEP
+        with ForwardSchedule.grouped_calls(ordered=frozenset({image})) as group:
+            for step in (0, 1, 2):
+                with group():
+                    self.assertEqual(image.schedule.value(counter).item(), step)
+                    self.assertEqual(block.schedule.value(counter).item(), 0)
+                    image(torch.ones(1))
+                    block(torch.ones(1))
+        self.assertEqual(image.decay_step.item(), 3)
+        self.assertEqual(block.decay_step.item(), 1)
+
     def test_subgroups_replay_the_parent_counter_in_its_buffer_dtype(self) -> None:
         module = torch.nn.Module()
         counter = ForwardScheduleCounterOptions.DECAY_STEP

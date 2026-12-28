@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, ClassVar
 
 from emperor.compression import (
     CompressionConfig,
-    CompressionOptions,
 )
 from emperor.config import ConfigBase, optional_field
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
@@ -32,10 +31,7 @@ class RecurrentCompressionConfig(CompressionConfig):
     ) -> RecurrentCompressionConfig:
         from emperor.layers._config import LayerConfig
 
-        if (
-            self.scorer_config is not None
-            or self.option is CompressionOptions.TOKEN_MIXER
-        ):
+        if self.scorer_config is not None or not self.uses_scorer_template:
             return self
         template = LayerConfig.find_processing_linear_template(model_config)
         return self.with_scorer_template(template, input_dim)

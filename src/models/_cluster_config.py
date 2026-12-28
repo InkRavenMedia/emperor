@@ -13,6 +13,7 @@ from emperor.compression import (
     CompressionAxisOptions,
     CompressionConfig,
     CompressionOptions,
+    DecoderOptions,
     RestorationOptions,
 )
 from emperor.config import ConfigBase
@@ -55,7 +56,7 @@ from model_runtime.packages.configuration_metadata import Section
 from model_runtime.packages.runtime_defaults import RuntimeDefaultsSpec
 from model_runtime.packages.runtime_values import validate_runtime_default_value_types
 from models import _sequence_expansion
-from models._adaptive_config_types import adaptive_config_types
+from models._adaptive_config_types import recurrent_config_types
 from models._attention_settings import strict_float_validation
 from models._compression import (
     declare_restoration_options,
@@ -63,6 +64,7 @@ from models._compression import (
     resolve_compression,
     restoration_updates,
     sequence_compression,
+    validate_compression_width,
 )
 from models._local_learning import LocalLearningOptions
 from models._stopping import ClusterStoppingOptions
@@ -115,6 +117,9 @@ class ClusterOptions:
         default=None, kw_only=True
     )
     nucleus_compression_option: CompressionOptions | None = field(
+        default=None, kw_only=True
+    )
+    nucleus_compression_decoder_option: DecoderOptions | None = field(
         default=None, kw_only=True
     )
     nucleus_compression_share_parameters_flag: bool | None = field(
@@ -340,7 +345,7 @@ def declare_cluster_defaults(
         }
         namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[
             "CLUSTER_NUCLEUS_COMPRESSION_CONFIG"
-        ] = adaptive_config_types()
+        ] = recurrent_config_types()
         for suffix in ("CONFIG", "OPTION", "SHARE_PARAMETERS_FLAG", "SLOTS"):
             namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[
                 f"CLUSTER_NUCLEUS_COMPRESSION_{suffix}"
@@ -656,6 +661,7 @@ def build_cluster_config(
             options.nucleus_compression_option,
             axis=CompressionAxisOptions.SEQUENCE,
             share=options.nucleus_compression_share_parameters_flag,
+            decoder_option=options.nucleus_compression_decoder_option,
             restoration_option=options.nucleus_compression_restoration_option,
             generator_gate_flag=options.nucleus_compression_generator_gate_flag,
         )
@@ -763,9 +769,13 @@ def build_position_preserving_cluster(
     assert cluster.neuron_config is not None
     spec = cluster.neuron_config.sequence_compression_config
     if not fixed_image and spec is not None and spec.requires_fixed_sequence:
+        if spec.option is CompressionOptions.SUPER_TOKEN:
+            raise ValueError("SUPER_TOKEN requires the original image patch grid.")
         raise ValueError(
             "TOKEN_MIXER and PRESERVE_AND_APPEND require a fixed-length image sequence."
         )
+    if not fixed_image and spec is not None:
+        validate_compression_width(spec, width, sequence_length)
     cluster.sequence_preserve_positions = True
     return cluster
 

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
-from emperor._validation import DistributedForward, RecurrentSequenceLayout
+from emperor._validation import (
+    DistributedForward,
+    RecurrentSequenceLayout,
+    RecurrentSlotLayout,
+)
 from emperor.layers._composition.recurrent.validation import (
     InnerThinkingRecurrentValidator,
 )
@@ -182,7 +187,21 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
             selection.apply_compression_masks(state, sampled_state)
         selected_state = state.select_recurrent_tokens(sampled_state)
         selected_context = replace(selected_state)
-        output_state = self._run_block(selected_state, complete_prefix=complete_prefix)
+        positions = selection.indices
+        original = RecurrentSlotLayout.current_positions()
+        if original is not None:
+            positions = original.gather(-1, positions)
+        layout = (
+            RecurrentSlotLayout.bind(
+                positions.size(-1), batch_first=True, position_ids=positions
+            )
+            if self.requires_sequence_input
+            else nullcontext()
+        )
+        with layout:
+            output_state = self._run_block(
+                selected_state, complete_prefix=complete_prefix
+            )
         return selected_context, output_state
 
     def __attention_heads(self, state: LayerState) -> int:
@@ -197,7 +216,7 @@ class InnerThinkingRecurrentStep(StandardRecurrentStep):
             return 1
         head_counts = {
             module.num_heads
-            for module in self.block_model.modules()
+            for module in RecurrentSequenceLayout.layout_modules(self.block_model)
             if hasattr(module, "num_heads")
         }
         self.VALIDATOR.validate_attention_heads(head_counts)
