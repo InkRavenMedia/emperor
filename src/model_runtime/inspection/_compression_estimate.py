@@ -58,8 +58,6 @@ class CompressionEstimate:
                 total += self._block(stage, width)
                 continue
             model = neuron.nucleus_config.model_config
-            # Some packages have no dense product limit. The effective cluster
-            # still instantiates an independent compressor at each initial site.
             copies = sites
             if isinstance(cluster, NeuronClusterConfig):
                 x = cluster.initial_x_axis_total_neurons or cluster.x_axis_total_neurons
@@ -126,8 +124,6 @@ class CompressionEstimate:
         if spec.max_slots is None or spec.max_slots <= 0:
             raise InspectionError("Compression requires a positive max_slots.")
         slots = spec.max_slots
-        # Stack and layer configs are still templates until the enclosing module
-        # supplies its effective width. In particular FEATURE groups use that width.
         spec = replace(spec, input_dim=width)
         if (
             owner is not None
@@ -191,8 +187,6 @@ class CompressionEstimate:
             and spec.selected_option is CompressionOptions.SUPER_TOKEN
             and spec.max_slots is not None
         ):
-            # The flattened neighborhood buffer exists even for a parameter-free
-            # method. Bound its indices across all copies before constructing it.
             centers = min(spec.slot_budget, layout.length - spec.prefix_tokens)
             neighbors = spec.method_or_default(SuperTokenConfig).neighbors or 9
             entries = copies * centers * min(centers, neighbors)
@@ -254,7 +248,6 @@ class CompressionEstimate:
             return 0
         if method is CompressionOptions.LATENT_RESAMPLER:
             reader = spec.method_or_default(LatentResamplerConfig)
-            # Refinement reuses the same learned latents and projected reader.
             return slots * width + self._attention(reader, width, slots, copies)
         if method is CompressionOptions.DYNAMIC_CHUNK:
             boundary = spec.method_or_default(DynamicChunkConfig)
@@ -294,7 +287,6 @@ class CompressionEstimate:
 
         attention = CompressionConfig.bind_attention(config, width, slots)
         if attention is None:
-            # torch.nn.MultiheadAttention uses four biased projections.
             return 4 * (width + 1) * width
         from emperor.attention import (
             AttentionScoreOptions,
@@ -318,18 +310,14 @@ class CompressionEstimate:
         ):
             estimate += heads
         if isinstance(attention, DifferentialAttentionConfig):
-            # Two learned query/key multipliers and one per-head value scale.
             estimate += (2 * query + value) // heads
         if isinstance(attention, LinformerAttentionConfig):
-            # Key and value tables span the configured source capacity. The
-            # writer inherits the slot budget when its source length is unset.
             source = attention.source_sequence_length
             if source is None:
                 raise InspectionError("Linformer requires a source sequence length.")
             rank = attention.rank or min(64, source)
             estimate += 2 * (1 if attention.share_heads_flag else heads) * rank * source
         if isinstance(attention, PerformerAttentionConfig):
-            # Random features share a non-parameter projection across heads.
             entries = copies * (attention.feature_count or 64) * (query // heads)
             if entries > self.limits.maximum_sequence_length:
                 raise InspectionError(
@@ -427,8 +415,6 @@ class CompressionEstimate:
     ) -> int:
         from emperor.layers import LayerStack
 
-        # Bound the topology before resolving a layer list, including for
-        # inherited templates outside the user's compression configuration.
         depth = stack.num_layers
         if type(depth) is not int or not 1 <= depth <= self.limits.maximum_layer_count:
             raise InspectionError(
@@ -447,8 +433,6 @@ class CompressionEstimate:
             layer_inputs, layer_outputs = layer.input_dim, layer.output_dim
             if layer_inputs is None or layer_outputs is None:
                 raise InspectionError("Unresolved compression projection dimensions.")
-            # A mirrored stack selects its expansion gate here. All other
-            # shared controllers require identical dimensions across sites.
             if index == depth - 1:
                 estimate += self._gate(
                     stack.shared_gate_config, layer_inputs, layer_outputs
@@ -554,7 +538,6 @@ class CompressionEstimate:
             return 0
         gate = config.halting_gate_config
         if gate is None:
-            # SoftHalting's default is a biased hidden layer and two logits.
             return width * (width + 1) + 2 * width
         return self._model(gate, width, gate.output_dim or 1)
 

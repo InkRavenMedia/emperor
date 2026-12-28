@@ -7,8 +7,6 @@ from emperor.compression._variants.assignments import AssignmentCompression
 
 
 class SoftClusterCompression(AssignmentCompression):
-    """Each token competes across slots before computing slot centroids."""
-
     METHOD_CONFIG = SoftClusterConfig
 
     def _log_plan(self, scores: Tensor) -> Tensor:

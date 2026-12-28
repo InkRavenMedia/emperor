@@ -60,7 +60,6 @@ class RecurrentSequenceLayout:
 
     @staticmethod
     def layout_modules(module: nn.Module) -> Iterator[nn.Module]:
-        """Visit children that consume the enclosing layout, once per shared module."""
         pending = [module]
         seen: set[int] = set()
         while pending:
@@ -92,7 +91,6 @@ class RecurrentSequenceLayout:
                 layouts.add(batch_first)
             implicit_causal |= getattr(cfg, "causal_attention_mask_flag", False) is True
         cls.VALIDATOR.validate_block_layouts(layouts)
-        # A layout-neutral nested block still consumes the enclosing slot layout.
         inherited = RecurrentSlotLayout.current_batch_first()
         return next(iter(layouts), inherited is not False), implicit_causal
 
@@ -149,7 +147,6 @@ class RecurrentSequenceLayout:
             if endpoint_padding is not None:
                 endpoint = endpoint.masked_fill(endpoint_padding, 0)
             else:
-                # Do not keep full restored prefixes alive through endpoint views.
                 endpoint = endpoint.clone()
             endpoints.append(endpoint)
         return replace(state, hidden=torch.cat(endpoints, dim=-2), loss=loss)

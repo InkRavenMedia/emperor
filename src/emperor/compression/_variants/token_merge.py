@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class TokenMergeCompression(SlotCompression):
-    """Merge similar adjacent groups and track their original members."""
-
     METHOD_CONFIG = TokenMergeConfig
     VALIDATOR = TokenMergeValidator
 
@@ -41,8 +39,6 @@ class TokenMergeCompression(SlotCompression):
         self, tokens: Tensor, state_type: type[LayerState], batch_size: int
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
         if tokens.size(1) <= self.slot_budget:
-            # The block can update slots in place. Keep caller inputs and
-            # original-position decoder queries independent of those writes.
             return tokens.clone(), None, None
         descriptors, loss = (
             self.similarity_model(tokens, state_type, batch_size=batch_size)
@@ -60,7 +56,6 @@ class TokenMergeCompression(SlotCompression):
                     mappings.append(mapping)
             pooled = totals[..., 1 : 1 + self.feature_width] / totals[..., :1]
 
-        # Compose from the shortest map backwards so each index is read once.
         membership = mappings.pop() if mappings else None
         while mappings and membership is not None:
             membership = membership.gather(1, mappings.pop())
@@ -69,8 +64,6 @@ class TokenMergeCompression(SlotCompression):
     def __weighted_totals(
         self, tokens: Tensor, descriptors: Tensor | None, scale: float
     ) -> Tensor:
-        # Each row stores its mass, weighted values and (if different) weighted
-        # matching features. Learned masses give a gradient despite hard matches.
         if descriptors is None:
             return torch.cat((torch.ones_like(tokens[..., :1]), tokens), dim=-1)
         keys = self._similarity_keys(descriptors, tokens.dtype)
@@ -91,8 +84,6 @@ class TokenMergeCompression(SlotCompression):
         if length % 2 == 0:
             right = F.pad(right, (0, 1), value=torch.inf)
 
-        # Odd sources can only merge into even destinations. Prefer the left
-        # destination on ties and earlier sources when the budget cuts a round.
         selected = torch.ones_like(left, dtype=torch.bool)
         remaining = None
         if merge_count < length // 2:
@@ -101,8 +92,6 @@ class TokenMergeCompression(SlotCompression):
             selected.scatter_(1, remaining, False)
         to_right = selected & (right < left)
 
-        # Add each neighbor separately, avoiding unordered floating-point
-        # scatter sums when two sources choose the same destination.
         even, odd = totals[:, ::2], totals[:, 1::2]
         from_right = odd.masked_fill((~selected | to_right).unsqueeze(-1), 0)
         from_left = odd.masked_fill(~to_right.unsqueeze(-1), 0)

@@ -153,7 +153,6 @@ class ForwardSchedule:
     def grouped_calls(
         *, ordered: frozenset[nn.Module] = frozenset()
     ) -> Generator[Callable[[], AbstractContextManager[None]], None, None]:
-        """Replay the same batch step in each group except for per-example counters."""
         groups = _ScheduleGroups(ordered)
         yield groups.group
         groups.commit()

@@ -58,7 +58,6 @@ def test_native_output_queries_are_call_local_between_latent_reads():
 
 
 def _attention(model, query, source):
-    """Direct projection, softmax and head concatenation reference."""
     heads = model.num_heads
     head_dim = query.size(-1) // heads
     weights = model.in_proj_weight.chunk(3)

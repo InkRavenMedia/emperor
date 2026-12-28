@@ -46,8 +46,6 @@ class TransformerDecoderLayerState(SequenceExpansionState):
     encoder_padding_mask: Tensor | None = None
     cross_attention_mask: Tensor | None = None
     controller_state: object | None = None
-    # A custom recurrent role may not contain any attention module from which
-    # to infer the decoder's causal contract.
     causal_prefix_flag: bool = False
 
     @property

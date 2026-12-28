@@ -100,7 +100,6 @@ class CompressionConfig(ConfigBase):
 
     @property
     def selected_option(self) -> CompressionOptions:
-        """Resolve the current settings without copying an inferred choice into the template."""
         self.VALIDATOR.validate_option(self.option)
         if self.option is not None:
             return self.option
@@ -114,7 +113,6 @@ class CompressionConfig(ConfigBase):
 
     @property
     def settings(self) -> CompressionMethodConfig | None:
-        """Read method fields directly on a concrete config or from a nested template."""
         return self if isinstance(self, CompressionMethodConfig) else self.method_config
 
     @property
@@ -134,7 +132,6 @@ class CompressionConfig(ConfigBase):
         return cast(int, self.max_slots) - self.prefix_tokens
 
     def compressed_length(self, length: int | None) -> int | None:
-        """Return the physical slot count when the input length determines it."""
         if (
             length is None
             or self.max_slots is None
@@ -191,7 +188,6 @@ class CompressionConfig(ConfigBase):
         input_dim: int,
         max_slots: int,
     ) -> MultiHeadAttentionConfig | None:
-        """Bind the latent side of a custom read or write, preserving default attention."""
         template = config.attention_config
         if template is None:
             return None
@@ -274,8 +270,6 @@ class CompressionConfig(ConfigBase):
 
 @dataclass(kw_only=True)
 class _ConcreteCompressionConfig(CompressionConfig, CompressionMethodConfig):
-    """The concrete class fixes the pair. Only its inputs belong in a saved config."""
-
     option: CompressionOptions | None = field(default=None, init=False, repr=False)
     method_config: CompressionMethodConfig | None = field(
         default=None, init=False, repr=False
@@ -295,7 +289,6 @@ class _ConcreteCompressionConfig(CompressionConfig, CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class _SlotCompressionConfig(_ConcreteCompressionConfig):
-    # The method fields take precedence for assignment and local projection configs.
     scorer_config: ConfigBase | None = field(default=None, init=False, repr=False)
     compression_model_config: ConfigBase | None = field(
         default=None, init=False, repr=False
@@ -419,7 +412,6 @@ class DynamicChunkCompressionConfig(DynamicChunkConfig, _SlotCompressionConfig):
         return DynamicChunkCompression
 
 
-# Enum-based templates and CLI flags use the same owners as concrete configs.
 _CONFIG_TYPES = {
     config.OPTION: config
     for config in (

@@ -44,8 +44,6 @@ from tests.model_packages.test_attention_residual_options import (
 )
 from tests.model_packages.test_recurrent_role_overrides import HRM_OPTIONS, pointwise
 
-# Ordered from innermost to outermost. Distinct budgets make a misplaced option
-# observable even when the final output still has the classifier's expected shape.
 _PLACEMENTS = ("layer", "stack", "recurrent", "cluster_nucleus")
 _METHODS = {
     "linears": ("SOFT_CLUSTER", "LOCAL_PROJECTION"),
@@ -166,7 +164,6 @@ def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package, co
     compressors = [m for m in model.modules() if isinstance(m, Compression)]
     expected = Counter(methods)
     if family == "transformer":
-        # Only the encoder has a cluster. Both sides own the other stages.
         expected.update(methods[:3])
     assert Counter(c.option.name for c in compressors) == expected
 
@@ -241,8 +238,6 @@ def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package, co
         (outer,) = [c for c in compressors if c.max_slots == 5]
         assert outer.cfg.patch_layout == layout
         original_size = layout.length
-    # Prefix calls can be shorter. The longest call must use exactly the next
-    # outer budget, except for the outermost boundary of each model stage.
     expected_sizes = [*range(3, len(methods) + 2), original_size]
     if family == "transformer":
         expected_sizes.extend((3, 4, 6))
@@ -338,8 +333,6 @@ def _assert_no_future_embeddings(model, translation):
     embedded = []
 
     def capture_target(module, args, output):
-        # Translation ties the embedding and readout weights. Observe the actual
-        # target activations so source and vocabulary gradients cannot mask a leak.
         if args[0] is target:
             embedded.append(output)
 

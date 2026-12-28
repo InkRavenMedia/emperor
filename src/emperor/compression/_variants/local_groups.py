@@ -8,8 +8,6 @@ from torch import Tensor
 
 @dataclass(frozen=True)
 class LocalGroups:
-    """Consecutive, nonempty intervals starting at ceil(i * length / slots)."""
-
     membership: Tensor
     starts: Tensor
     sizes: Tensor
@@ -30,7 +28,6 @@ class LocalGroups:
         return cls(positions * slots // length, boundaries[:-1], boundaries.diff())
 
     def pack(self, tokens: Tensor, width: int) -> tuple[Tensor, Tensor]:
-        """Pad short groups on the right, returning the exact inverse index map."""
         batch, length, features = tokens.shape
         count = self.sizes.numel()
         positions = torch.arange(length, device=tokens.device)
@@ -39,9 +36,6 @@ class LocalGroups:
         offsets = positions - self.starts.index_select(0, self.membership)
         overflow = length > count * width
         if overflow:
-            # Only implicit widths can overflow. Subdivide long groups into
-            # balanced contiguous bins. Average each bin and reuse its expanded
-            # value at every original member, so every position contributes.
             offsets = offsets * width // self.sizes.index_select(0, self.membership)
         indices = self.membership * width + offsets
         if overflow:
@@ -53,7 +47,6 @@ class LocalGroups:
 
     @staticmethod
     def reduce(tokens: Tensor, indices: Tensor, count: int, reduction: str) -> Tensor:
-        # Half-precision sums can overflow even with representable group means.
         dtype = torch.promote_types(tokens.dtype, torch.float32)
         values = tokens.to(dtype)
         pooled = values.new_full(
@@ -67,18 +60,14 @@ class LocalGroups:
             reduce=reduction,
             include_self=False,
         )
-        # ScatterReduceBackward saves the pooled values. The block may update
-        # its compact input in-place, so give it independent storage.
         return pooled.to(tokens.dtype, copy=pooled.requires_grad)
 
     def interpolate(self, slots: Tensor) -> Tensor:
-        """Linearly interpolate the nearest group centers, clamping the ends."""
         dtype = torch.promote_types(slots.dtype, torch.float32)
         centers = self.starts.to(dtype) + (self.sizes.to(dtype) - 1) / 2
         positions = torch.arange(
             self.membership.numel(), device=slots.device, dtype=dtype
         )
-        # Each token lies between its own center and at most one neighbor.
         before = positions < centers.index_select(0, self.membership)
         left = torch.where(before, self.membership - 1, self.membership)
         left = left.clamp(0, slots.size(1) - 2)

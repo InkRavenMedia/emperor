@@ -80,8 +80,6 @@ class TokenFuserDecoderConfig(DecoderConfig):
 
 @dataclass(kw_only=True)
 class CompressionMethodConfig(ConfigBase):
-    """Fields shared by a concrete compressor and its nested settings form."""
-
     OPTION: ClassVar[CompressionOptions | None] = None
 
 
@@ -208,8 +206,6 @@ class TokenMergeConfig(CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class SpectralConfig(CompressionMethodConfig):
-    """Orthonormal DCT-II in sequence order, retaining the lowest frequencies."""
-
     OPTION = CompressionOptions.SPECTRAL
 
 

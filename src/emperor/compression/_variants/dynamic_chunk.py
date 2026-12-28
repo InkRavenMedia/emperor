@@ -35,8 +35,6 @@ class ChunkLayout:
 
 
 class DynamicChunkCompression(Compression):
-    """Route hard contiguous chunks and learn boundary confidence through pooling."""
-
     METHOD_CONFIG = DynamicChunkConfig
     VALIDATOR = DynamicChunkValidator
 
@@ -52,8 +50,6 @@ class DynamicChunkCompression(Compression):
     def __layout(
         self, logits: Tensor, probabilities: Tensor, capacity: int
     ) -> ChunkLayout:
-        # Rank before sigmoid saturation can tie distinct scores. The first
-        # position starts a chunk, and equal logits favor earlier boundaries.
         order = logits[:, 1:].argsort(dim=1, descending=True, stable=True)[
             :, : capacity - 1
         ]
@@ -75,8 +71,6 @@ class DynamicChunkCompression(Compression):
         scores = logits.squeeze(-1).to(dtype)
         probabilities = (scores / scale).sigmoid()
         layout = self.__layout(scores, probabilities, capacity)
-        # Hard decisions have no derivative. The same scores weight values within
-        # each chunk, providing a differentiable path to the boundary model.
         weights = 1 + probabilities
         masses = weights.new_zeros(layout.lengths.shape)
         masses.scatter_add_(1, layout.membership, weights)
@@ -121,8 +115,6 @@ class DynamicChunkCompression(Compression):
         with self._count_groups(block, counts, features.device) as (batches, group):
             for size, rows in batches:
                 with group():
-                    # Native restoration only needs membership. Avoid materializing
-                    # a second full-resolution input for each subset.
                     restored, group_loss = self._run_slots(
                         block,
                         state,
