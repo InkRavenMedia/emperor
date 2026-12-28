@@ -72,3 +72,14 @@ class AttentionResidualState(ResidualState):
         forked._partial_count = self._partial_count
         forked._next_source_padding = self.next_source_padding
         return forked
+
+    def masked_fork(self, mask: Tensor) -> AttentionResidualState:
+        """Do not reveal an erased input through a source saved by an earlier layer."""
+        branch = self.fork()
+        branch.initial_source = self.initial_source.masked_fill(mask, 0)
+        branch._completed_blocks = [
+            value.masked_fill(mask, 0) for value in self._completed_blocks
+        ]
+        if self._partial_block is not None:
+            branch._partial_block = self._partial_block.masked_fill(mask, 0)
+        return branch

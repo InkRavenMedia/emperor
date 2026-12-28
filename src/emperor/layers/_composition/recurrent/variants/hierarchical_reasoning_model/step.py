@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 
 class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelState]):
+    supervision_state_fields = ("high", "low", "fixed_input")
     VALIDATOR = HierarchicalReasoningModelRecurrentValidator
 
     if TYPE_CHECKING:
@@ -94,7 +95,7 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
         recurrent_state: HierarchicalReasoningModelState,
         target_state: HierarchicalReasoningModelState | None = None,
     ) -> LayerState:
-        if self.__updates_high(recurrent_state.transition_index):
+        if self.updates_answer(recurrent_state.transition_index):
             high_input = recurrent_state.high + recurrent_state.low
             high_index = recurrent_state.transition_index // (self.low_cycles + 1)
             return self.pipeline.process_recurrent_transition(
@@ -111,7 +112,7 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
             recurrent_state.layer_state_for_transition(low_input), update_high=False
         )
 
-    def __updates_high(self, transition_index: int) -> bool:
+    def updates_answer(self, transition_index: int) -> bool:
         phase_index = transition_index % (self.low_cycles + 1)
         return phase_index >= self.low_cycles
 
@@ -130,7 +131,7 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
         tracks_gradients: bool,
         observe_transition: bool = True,
     ) -> HierarchicalReasoningModelState:
-        updates_high = self.__updates_high(recurrent_state.transition_index)
+        updates_high = self.updates_answer(recurrent_state.transition_index)
         previous_hidden = recurrent_state.high if updates_high else recurrent_state.low
         update_halting = tracks_gradients and updates_high
         halting_update = self._apply_halting(

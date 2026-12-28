@@ -9,6 +9,7 @@ from emperor.compression import (
 from emperor.config import ConfigBase, optional_field
 from emperor.layers._options import LayerNormPositionOptions, NormalizationOptions
 from emperor.layers._validation.common import LayerCompressionValidator
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,6 +41,17 @@ class RecurrentCompressionConfig(CompressionConfig):
 @dataclass
 class RecurrentCompositionConfig(ConfigBase):
     VALIDATOR = LayerCompressionValidator
+
+    supervision_configs: (
+        tuple[SupervisionConfig, ...] | list[SupervisionConfig] | None
+    ) = field(
+        default=None,
+        kw_only=True,
+        repr=False,
+        metadata={
+            "help": "Training objectives at this boundary, evaluated by the enclosing supervised task."
+        },
+    )
 
     _TRANSITION_CONFIG_FIELDS: ClassVar[tuple[str, ...]] = ()
 

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 
 class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
+    supervision_state_fields = ("answer", "latent", "fixed_input")
     VALIDATOR = TinyRecursiveModelRecurrentValidator
 
     def __init__(
@@ -72,7 +73,7 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         recurrent_state: TinyRecursiveModelState,
         target_state: TinyRecursiveModelState | None = None,
     ) -> LayerState:
-        if self.__updates_answer(recurrent_state.transition_index):
+        if self.updates_answer(recurrent_state.transition_index):
             answer_input = recurrent_state.answer + recurrent_state.latent
             answer_index = recurrent_state.transition_index // (
                 self.latent_updates_per_answer_update + 1
@@ -92,7 +93,7 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         transition_state = recurrent_state.layer_state_for_transition(transition_input)
         return self.__run_block(transition_state)
 
-    def __updates_answer(self, transition_index: int) -> bool:
+    def updates_answer(self, transition_index: int) -> bool:
         phase_index = transition_index % (self.latent_updates_per_answer_update + 1)
         return phase_index >= self.latent_updates_per_answer_update
 
@@ -106,7 +107,7 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         tracks_gradients: bool,
         observe_transition: bool = True,
     ) -> TinyRecursiveModelState:
-        updates_answer = self.__updates_answer(recurrent_state.transition_index)
+        updates_answer = self.updates_answer(recurrent_state.transition_index)
         previous_hidden = (
             recurrent_state.answer if updates_answer else recurrent_state.latent
         )

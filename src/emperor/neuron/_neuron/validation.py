@@ -12,6 +12,7 @@ from emperor.neuron._axons.validation import AxonsValidator
 from emperor.neuron._nucleus.validation import NucleusValidator
 from emperor.neuron._terminal.validation import Validator
 from emperor.neuron._validation.common import NeuronValidationMixin
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
@@ -27,6 +28,7 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     OPTIONAL_FIELDS = {
         "coordinate_embedding_flag",
         "sequence_compression_config",
+        "supervision_configs",
         "sequence_residual_config",
     }
 
@@ -34,6 +36,11 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     def validate(cls, cfg: NeuronConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
+        if cfg.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                cfg.supervision_configs,
+                location=f"{type(cfg).__name__}.supervision_configs",
+            )
         cls.validate_coordinate_embedding_options(cfg)
         cls.validate_nucleus_model_dimensions(cfg)
         assert cfg.terminal_config is not None and cfg.nucleus_config is not None

@@ -43,6 +43,7 @@ RecurrentStateT = TypeVar("RecurrentStateT", bound=RecurrentState)
 
 
 class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
+    supervision_site = "RECURRENT"
     isolate_caller_state: ClassVar[bool] = False
     VALIDATOR: ClassVar[
         type[RecurrentLayerValidator]
@@ -104,6 +105,19 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         if batch_first is None:
             batch_first = RecurrentSlotLayout.current_batch_first()
         return 1 if hidden.ndim == 3 and batch_first is False else 0
+
+    def halted_positions(self, state: RecurrentStateT) -> Tensor | None:
+        """Report positions already halted on entry in batch-major order."""
+        if state.halting_state is None:
+            return None
+        mask = state.halting_state.halt_mask
+        if (
+            mask is not None
+            and mask.ndim == 2
+            and self._batch_axis(state.output_hidden) == 1
+        ):
+            return mask.transpose(0, 1)
+        return mask
 
     def _build_transition_model(
         self, block_config: ConfigBase | None, *, role: str = "block_config"

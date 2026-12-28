@@ -29,6 +29,7 @@ from emperor.compression._projection import RowProjection, TokenProjection
 from emperor.compression._validation import CompressionValidator
 from emperor.config import ConfigBase
 from emperor.nn import ForwardSchedule, Module
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from emperor.augmentations.adaptive_parameters import (
@@ -52,6 +53,7 @@ class OutputQueries:
 
 
 class Compression(Module, ABC):
+    supervision_site = "COMPRESSION"
     VALIDATOR = CompressionValidator
     METHOD_CONFIG: ClassVar[type[CompressionMethodConfig] | None] = None
     owns_internal_sequence_layout = True
@@ -209,6 +211,9 @@ class Compression(Module, ABC):
         self, block: _Block, state: LayerState, *, complete_prefix: bool = False
     ) -> LayerState:
         self.VALIDATOR.validate_input(state, self.input_dim, self.axis)
+        scope = SupervisionContext.current()
+        if scope is not None and scope.bypass:
+            return block(state)
         owner = (
             block if isinstance(block, nn.Module) else getattr(block, "__self__", None)
         )
@@ -503,12 +508,9 @@ class Compression(Module, ABC):
         slot_count = slots.size(1)
         self.VALIDATOR.validate_decoder_capacity(self, features.size(1), slot_count)
         unbatched = state.hidden.ndim == 2
-        if unbatched:
-            slot_hidden = slots.squeeze(0)
-        elif sequence_first:
+        slot_hidden = slots.squeeze(0) if unbatched else slots
+        if sequence_first:
             slot_hidden = slots.transpose(0, 1)
-        else:
-            slot_hidden = slots
         slot_state = self._slot_state(
             state, slot_hidden, batch, slot_count, sequence_first
         )
@@ -518,15 +520,16 @@ class Compression(Module, ABC):
                 slot_count,
                 batch_first=not sequence_first,
             )
-            result = block(slot_state)
+            scope = SupervisionContext.current()
+            if scope is not None and scope.run_slots is not None:
+                result = scope.run_slots(self, block, slot_state, batch, sequence_first)
+            else:
+                result = block(slot_state)
         self.VALIDATOR.validate_block_output(result, slot_hidden)
 
-        if unbatched:
-            processed_slots = result.hidden.unsqueeze(0)
-        elif sequence_first:
+        processed_slots = result.hidden.unsqueeze(0) if unbatched else result.hidden
+        if sequence_first:
             processed_slots = result.hidden.transpose(0, 1)
-        else:
-            processed_slots = result.hidden
         restored_tokens, restoration_loss = self.__restore_sequence(
             features, processed_slots, context, positions, type(state)
         )

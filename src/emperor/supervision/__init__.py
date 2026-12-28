@@ -45,6 +45,10 @@ from emperor.supervision._options import (
     TargetOptions,
     TeacherOptions,
 )
+from emperor.supervision._plan import (
+    SupervisedPass,
+    SupervisionPlan,
+)
 
 __all__ = (
     "Supervision",
@@ -82,4 +86,6 @@ __all__ = (
     "NeuronCooperationSupervisionConfig",
     "AuxiliaryTaskDiscoverySupervisionConfig",
     "SimilarityPreservingRoutingSupervisionConfig",
+    "SupervisionPlan",
+    "SupervisedPass",
 )

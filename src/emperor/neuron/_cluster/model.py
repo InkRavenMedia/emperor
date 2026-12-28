@@ -58,6 +58,7 @@ class NeuronGrid(ModuleDict):
 
 
 class NeuronCluster(Module):
+    supervision_cluster = True
     VALIDATOR = NeuronClusterValidator
     __last_visit_batch: VisitBatchToken | None = None
 

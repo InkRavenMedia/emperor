@@ -9,6 +9,7 @@ from emperor.experts._validation.soft import SoftMoEValidator
 from emperor.layers import LayerState
 from emperor.nn import Module, SoftSlotRouting
 from emperor.sampler import RouterConfig, RouterModel
+from emperor.supervision import SupervisionContext
 
 
 class SoftRoutingResult(NamedTuple):
@@ -105,7 +106,14 @@ class SoftMoERouter(Module):
             normalized_features, skip_mask
         )
         with torch.autocast(device_type=rows.device.type, enabled=False):
-            scores = self.__score_rows(rows, input_mask)
+            scope = SupervisionContext.current()
+            if scope is None:
+                scores = self.__score_rows(rows, input_mask)
+            else:
+                with scope.projection(
+                    token_count, batch_first=True, selected=active_indices
+                ):
+                    scores = self.__score_rows(rows, input_mask)
         logits = scores.hidden
         if active_indices is not None:
             all_rows = logits.new_zeros(batch_size * token_count, self.num_slots)

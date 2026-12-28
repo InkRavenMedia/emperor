@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 
 class LayerStack(LayerModuleBase):
+    supervision_site = "STACK"
     VALIDATOR = LayerStackValidator
 
     _supports_rectangular_gate = False

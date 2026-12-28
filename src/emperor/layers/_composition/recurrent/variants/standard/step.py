@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 
 class StandardRecurrentStep(RecurrentStep[StandardRecurrentState]):
+    supervision_state_fields = ("hidden", "fixed_input")
     VALIDATOR = RecurrentLayerValidator
 
     def __init__(self, cfg: RecurrentLayerConfig) -> None:

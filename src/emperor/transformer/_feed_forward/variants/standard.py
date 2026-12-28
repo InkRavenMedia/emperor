@@ -14,6 +14,7 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.nn import Module
+from emperor.supervision import SupervisionContext
 from emperor.transformer._feed_forward.config import FeedForwardConfig
 from emperor.transformer._feed_forward.validation import FeedForwardValidator
 from emperor.transformer._grouping import GroupedConsumers
@@ -116,7 +117,19 @@ class FeedForward(Module):
             valid_rows = ~excluded.reshape(-1)
             rows = rows[valid_rows]
 
-        state = Layer.run_model_from_hidden(self.model, rows)
+        scope = SupervisionContext.current()
+        if scope is None or inputs.ndim != 3:
+            state = Layer.run_model_from_hidden(self.model, rows)
+        else:
+            selected = (
+                valid_rows.nonzero().flatten() if valid_rows is not None else None
+            )
+            with scope.projection(
+                inputs.size(1 if batch_first else 0),
+                batch_first=batch_first,
+                selected=selected,
+            ):
+                state = Layer.run_model_from_hidden(self.model, rows)
         output = state.hidden
         if valid_rows is not None:
             restored = output.new_zeros(valid_rows.numel(), self.output_dim)
