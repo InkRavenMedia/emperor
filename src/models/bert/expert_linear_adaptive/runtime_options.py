@@ -47,6 +47,7 @@ from models import _attention_options, _attention_settings, _sequence_expansion
 from models._adaptive_parameters import BiasOption
 from models._recurrent_compression import SequenceRecurrentOptions
 from models._stack_options import resolve_expert_controller, resolve_expert_options
+from models._supervision import SupervisionRuntime
 from models.bert.expert_linear_adaptive import _generation
 from models.bert.expert_linear_adaptive._generation import (
     BiasGenerationOptions,
@@ -773,7 +774,9 @@ class ConstructionOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeOptions(ResolvedRuntimeOptions, SequenceRecurrentOptions):
+class RuntimeOptions(
+    ResolvedRuntimeOptions, SequenceRecurrentOptions, SupervisionRuntime
+):
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         ResolvedRuntimeOptions.__post_init__(self)

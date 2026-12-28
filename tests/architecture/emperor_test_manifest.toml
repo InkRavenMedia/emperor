@@ -1090,12 +1090,14 @@ modules = [
 status = "partial"
 focused_tests = ["tests/unit/test_supervision*.py"]
 integration_tests = [
+  "tests/model_packages/test_supervision_runtime.py",
   "tests/model_packages/vit/test_supervision.py",
   "tests/model_packages/vit/test_supervision_composition.py",
   "tests/model_packages/vit/test_supervision_depth.py",
   "tests/model_packages/vit/test_supervision_distributed.py",
   "tests/model_packages/vit/test_supervision_neuron.py",
   "tests/model_packages/vit/test_supervision_precision.py",
+  "tests/model_packages/bert/test_supervision.py",
 ]
 mutation_scope = ["src/emperor/supervision/*"]
 environment = ["cpu", "float32", "float64", "bfloat16-autocast", "gloo-distributed"]

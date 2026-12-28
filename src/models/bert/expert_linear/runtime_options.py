@@ -41,6 +41,7 @@ from models._stack_options import (
     resolve_expert_controller,
     resolve_expert_options,
 )
+from models._supervision import SupervisionRuntime
 from models.bert.expert_linear._residual import ResidualStackOptions
 from models.bert.expert_linear._residual import inherit_if_unset as inherit_if_unset
 
@@ -579,7 +580,9 @@ class _ConstructionOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeOptions(ResolvedRuntimeOptions, SequenceResidualOptions):
+class RuntimeOptions(
+    ResolvedRuntimeOptions, SequenceResidualOptions, SupervisionRuntime
+):
     def __post_init__(self) -> None:
         validation = _attention_settings.strict_float_validation(__package__)
         ResolvedRuntimeOptions.__post_init__(self)
