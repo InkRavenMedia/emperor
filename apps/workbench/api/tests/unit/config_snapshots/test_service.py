@@ -117,6 +117,38 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
         self.assertEqual(saved.overrides["STACK_COMPRESSION_OPTION"], "TOKEN_MIXER")
         self.assertEqual(saved.overrides["LAYER_COMPRESSION_OPTION"], "SOFT_SLOT")
 
+    def test_typed_compression_and_decoder_snapshot_reopens_for_inspection(
+        self,
+    ) -> None:
+        template = {
+            "type": "CompressionConfig",
+            "max_slots": 5,
+            "option": "CompressionOptions.SOFT_CLUSTER",
+            "method_config": {"type": "SoftClusterConfig", "temperature": 0.8},
+            "decoder_config": {
+                "type": "TokenFuserDecoderConfig",
+                "mix_slots_flag": True,
+            },
+        }
+        snapshot = self.service.create_snapshot(
+            model="vit/linear",
+            preset="baseline",
+            name="Cluster then fuse",
+            overrides={"STACK_COMPRESSION_CONFIG": json.dumps(template)},
+        )
+        (reopened,) = self.service.list_snapshots(snapshot.model)
+        settings = self.service.canonical_overrides(reopened)
+        self.assertEqual(json.loads(settings["STACK_COMPRESSION_CONFIG"]), template)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=settings, dataset="Mnist"
+        )
+        nodes = {node.path: node for node in result.nodes}
+        details = nodes["transformer.compressor"].details
+        self.assertEqual(details["compression_method"], "SOFT_CLUSTER")
+        self.assertEqual(details["decoder_option"], "TOKEN_FUSER")
+        self.assertIn("transformer.compressor.decoder.scorer", nodes)
+
     def test_append_snapshot_reopens_with_its_custom_generator_and_gate(self) -> None:
         template = {
             "type": "CompressionConfig",

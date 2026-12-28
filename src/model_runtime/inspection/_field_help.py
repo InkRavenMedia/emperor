@@ -1,5 +1,21 @@
 EXPLICIT_FIELD_DESCRIPTIONS = {
     **{
+        f"{prefix}RECURRENT_VARIANT_CONFIG": (
+            "Optional JSON settings for the selected reasoning method. "
+            'Use its class name as "type" and put role projections or an optional '
+            'replacement "block_config" inside this object. Set the iteration '
+            "schedule on the package. Leave blank for method defaults."
+        )
+        for prefix in ("", "ATTN_", "FF_")
+    },
+    **{
+        f"{prefix}RECURRENT_COMPOSITION_OPTION": (
+            "Choose how the recurrent state evolves. Compatible reasoning methods "
+            "reuse the processing stack selected for this stage."
+        )
+        for prefix in ("", "ATTN_", "FF_")
+    },
+    **{
         f"{prefix}RECURRENT_{role}_BLOCK_CONFIG": (
             f"Optional HRM {role.lower()} transition. Supply a JSON configuration "
             "with a registered type and matching feature width and layout. "
@@ -63,16 +79,18 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     ),
     **{
         f"{prefix}_COMPRESSION_OPTION": (
-            "SOFT_SLOT pools inputs using learned scores. TOKEN_MIXER projects the "
-            "selected axis into slots. Sequence mixing requires fixed, unpadded image "
-            "positions. Selecting a method alone leaves compression disabled."
+            "Choose how to form compact slots. SOFT_SLOT is the default. TOKEN_MIXER "
+            "on sequences needs fixed, unpadded image positions. SUPER_TOKEN needs "
+            "the original patch grid. Selecting a method alone leaves compression disabled."
         )
         for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
     },
     **{
         f"{prefix}_COMPRESSION_CONFIG": (
-            "Set scorer_config for SOFT_SLOT or compression_model_config for TOKEN_MIXER. "
-            "TOKEN_MIXER uses decompression_model_config for ordinary restoration. "
+            "Set max_slots and option. Use method_config for typed settings such as "
+            "LocalProjectionConfig, or scorer_config for a linear assignment model. "
+            "Sequence decoder_config accepts CrossAttentionDecoderConfig or TokenFuserDecoderConfig. "
+            "TOKEN_MIXER uses compression_model_config and decompression_model_config. "
             "For fixed images with PRESERVE_AND_APPEND, set generator_model_config "
             "to customize the model that generates the remaining positions."
         )
@@ -82,7 +100,15 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         f"{prefix}_COMPRESSION_RESTORATION_OPTION": (
             "DECOMPRESS restores all positions by default. PRESERVE_AND_APPEND keeps "
             "the processed slots first and generates the remaining positions from them. "
-            "Both compression methods support this choice on fixed, unpadded images."
+            "Appending requires fixed, unpadded images and a fixed slot count."
+        )
+        for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
+    },
+    **{
+        f"{prefix}_COMPRESSION_DECODER_OPTION": (
+            "Leave blank for the method's native recovery. CROSS_ATTENTION reads processed "
+            "slots from original-position queries. TOKEN_FUSER predicts independent sigmoid "
+            "gates for each slot. Both require DECOMPRESS."
         )
         for prefix in ("LAYER", "STACK", "RECURRENT", "CLUSTER_NUCLEUS")
     },
@@ -103,7 +129,7 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     "LAYER_COMPRESSION_SLOTS": "Positive feature width or token count inside each processing layer. Leave blank to disable.",
     "STACK_COMPRESSION_SLOTS": "Positive feature width or token count for one round trip around the whole processing stack.",
     "RECURRENT_COMPRESSION_SLOTS": "Positive slot count inside each recurrent transition. Requires recurrence.",
-    "CLUSTER_NUCLEUS_COMPRESSION_SLOTS": "Token count inside the Nucleus on each Neuron visit. SoftSlot caps this at the available length.",
+    "CLUSTER_NUCLEUS_COMPRESSION_SLOTS": "Maximum tokens inside the Nucleus on each Neuron visit, including any protected positions.",
     "RECURRENT_HALTING_MODEL_CONFIG": (
         "Supply a LayerStackConfig for the recurrent ACT gate. Its layers can use plain or adaptive linear models. "
         "It predicts one logit per active position. Leave blank to use the existing halting stack."

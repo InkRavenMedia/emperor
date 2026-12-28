@@ -404,6 +404,32 @@ class InspectionAdapterEquivalenceTests(unittest.TestCase):
                     self.assertEqual(template.type, "json")
                     self.assertFalse(template.hasFlatControls)
                     self.assertIn("generator_model_config", template.description)
+                    self.assertIn("method_config", template.description)
+                    decoder = fields[f"{prefix}_DECODER_OPTION"]
+                    self.assertEqual(
+                        decoder.choices, ["CROSS_ATTENTION", "TOKEN_FUSER"]
+                    )
+                    self.assertIn("native", decoder.description)
+
+    def test_compression_decoder_is_visible_in_the_inspection_graph(self) -> None:
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            self.catalog().select("vit/linear"),
+            preset="baseline",
+            dataset="Mnist",
+            overrides={
+                "IMAGE_PATCH_SIZE": "14",
+                "STACK_COMPRESSION_OPTION": "SUPER_TOKEN",
+                "STACK_COMPRESSION_SLOTS": "3",
+                "STACK_COMPRESSION_DECODER_OPTION": "TOKEN_FUSER",
+            },
+        )
+        nodes = {node.path: node for node in inspection_response(result).nodes}
+        details = nodes["transformer.compressor"].details
+        self.assertEqual(details["compressionMethod"], "SUPER_TOKEN")
+        self.assertEqual(details["decoderOption"], "TOKEN_FUSER")
+        self.assertEqual(details["restorationOption"], "DECOMPRESS")
+        self.assertEqual(details["patchGrid"], [2, 2])
+        self.assertIn("transformer.compressor.decoder", nodes)
 
     def test_image_compression_graph_exposes_the_preserved_prefix(self) -> None:
         result = InspectionService(InProcessInspectionExecutor()).inspect(

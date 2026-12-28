@@ -155,10 +155,20 @@ class RecurrentDetails:
             if option is not None:
                 recurrent[f"{component}Config"] = type(option).__name__
         compression = getattr(config, "compression_config", None)
-        method = getattr(compression, "option", None)
-        if compression is not None and method is not None:
-            recurrent["compressionMethod"] = method.name
+        if compression is not None:
+            from emperor.compression import CompressionOptions, RestorationOptions
+
+            recurrent["compressionMethod"] = (
+                compression.option or CompressionOptions.SOFT_SLOT
+            ).name
             recurrent["compressionSlots"] = compression.max_slots
+            restoration = (
+                compression.restoration_option or RestorationOptions.DECOMPRESS
+            )
+            recurrent["restorationOption"] = restoration.name
+            if restoration is RestorationOptions.DECOMPRESS:
+                decoder = compression.selected_decoder
+                recurrent["decoderOption"] = decoder.name if decoder else "NATIVE"
         threshold = getattr(getattr(config, "halting_config", None), "threshold", None)
         if threshold is not None:
             recurrent["haltingThreshold"] = threshold

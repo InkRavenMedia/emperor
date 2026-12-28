@@ -140,6 +140,23 @@ describe("detailText", () => {
 });
 
 describe("nodeDetailEntries", () => {
+  it("distinguishes the native and independently selected decoders", () => {
+    const details = {
+      compressionMethod: "SOFT_CLUSTER",
+      restorationOption: "DECOMPRESS",
+      decoderOption: "CROSS_ATTENTION",
+    };
+    expect(nodeBadges(details)).toEqual([
+      ["compress", "SOFT_CLUSTER"],
+      ["restore", "DECOMPRESS"],
+      ["decoder", "CROSS_ATTENTION"],
+    ]);
+    expect(nodeBadges({ ...details, decoderOption: "NATIVE" })).toContainEqual([
+      "decoder",
+      "NATIVE",
+    ]);
+  });
+
   it("shows effective restoration and appended position counts beside the template", () => {
     const details = {
       compressionMethod: "SOFT_SLOT",

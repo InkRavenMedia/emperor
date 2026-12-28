@@ -21,6 +21,7 @@ from emperor.compression import (
 from emperor.embedding.relative import DynamicPositionalBiasConfig
 from emperor.linears import LinearLayerConfig
 from model_runtime.inspection import configuration_schema
+from model_runtime.inspection.model_graph import inspect_model_graph
 from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import discover_model_packages, model_package
 from support.attention import build_attention_config
@@ -144,6 +145,13 @@ def test_vit_package_methods_run_real_compact_blocks(method, decoder):
             and layout.prefix_tokens == 1
             and layout.length == config.sequence_length
         )
+    nodes = {node.path: node for node in inspect_model_graph(model).nodes}
+    details = nodes["transformer.compressor"].details
+    assert details["compression_method"] == method.name
+    assert details["restoration_option"] == "DECOMPRESS"
+    assert details["decoder_option"] == (decoder.name if decoder else "NATIVE")
+    if decoder:
+        assert "transformer.compressor.decoder" in nodes
     (image,) = synthetic_input(package)
     image.requires_grad_()
     output = tensors(model(image))[0]

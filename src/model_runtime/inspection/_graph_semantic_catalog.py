@@ -262,6 +262,50 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
             "Projects the selected axis into slots and restores the input shape after processing.",
         ),
         _semantic_type_policy(
+            "emperor.compression._variants.soft_cluster.SoftClusterCompression",
+            "Pools each slot by its assigned mass and redistributes processed centroids.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.local_pool.LocalPoolCompression",
+            "Pools neighboring positions and restores groups by repetition or interpolation.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.local_projection.LocalProjectionCompression",
+            "Projects local groups into individual slots and expands processed slots back into groups.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.super_token.SuperTokenCompression",
+            "Refines local patch assignments on the original image grid and preserves special tokens.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.latent_resampler.LatentResamplerCompression",
+            "Uses learned latent queries to read the input and aligned output queries to recover it.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.token_merge.TokenMergeCompression",
+            "Combines similar neighbors and tracks membership across successive merges.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.spectral.SpectralCompression",
+            "Processes low-frequency cosine coefficients and synthesizes the original positions.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.optimal_transport.OptimalTransportCompression",
+            "Balances valid tokens and slots with entropy-regularized transport.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._variants.dynamic_chunk.DynamicChunkCompression",
+            "Predicts contiguous groups and runs the block at each actual group count.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._cross_attention.CrossAttentionDecoder",
+            "Queries the processed slots once per original position.",
+        ),
+        _semantic_type_policy(
+            "emperor.compression._token_fuser.TokenFuserDecoder",
+            "Combines processed slots with independently predicted sigmoid gates.",
+        ),
+        _semantic_type_policy(
             "emperor.layers._stack.core.LayerStack",
             "Runs an ordered stack of Layer blocks, with shared dimensions and optional shared gate, halting, or memory modules.",
         ),
@@ -508,7 +552,7 @@ SEMANTIC_TYPE_CATALOG = SemanticTypeCatalog(
         ),
         _semantic_type_policy(
             "emperor.layers._composition.recurrent.config.RecurrentCompressionConfig",
-            fallback_description="Infer a SoftSlot scoring template from recurrent transition models.",
+            fallback_description="Compress recurrent transition inputs and recover their original positions.",
         ),
         _semantic_type_policy(
             "emperor.layers._pipeline.delegates.normalization_variants.DynamicErf",
