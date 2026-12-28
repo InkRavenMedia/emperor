@@ -321,7 +321,6 @@ def _venv_recreation_reason(
     marker: dict[str, Any] | None,
     profile: str,
     platform_key: str,
-    signature: str,
     version: tuple[int, int] | None,
 ) -> str | None:
     if version is not None and version != SUPPORTED_PYTHON:
@@ -330,8 +329,8 @@ def _venv_recreation_reason(
         return None
     if marker.get("profile") != profile or marker.get("platform") != platform_key:
         return "the selected platform/profile changed"
-    if marker.get("signature") != signature:
-        return "the verified setup inputs changed"
+    # Refresh changed dependencies in place. Only Python/platform/profile changes
+    # require a different interpreter or binary environment.
     return None
 
 
@@ -563,7 +562,6 @@ def setup(profile: str = "cpu") -> int:
         marker=marker,
         profile=profile,
         platform_key=spec.key,
-        signature=signature,
         version=version,
     )
     if recreation_reason is not None:
@@ -592,7 +590,9 @@ def setup(profile: str = "cpu") -> int:
             ]
         )
         pytorch_command = _pytorch_install_command(python, profile, spec)
-        if pytorch_command is not None:
+        if pytorch_command is not None and not _torch_install_matches_profile(
+            python, profile, spec, lock
+        ):
             _run_checked(pytorch_command)
         _run_checked(
             [

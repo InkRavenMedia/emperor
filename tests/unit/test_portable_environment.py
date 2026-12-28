@@ -308,32 +308,34 @@ class PortableEnvironmentProfileTests(unittest.TestCase):
         self.assertNotEqual(baseline, changed_index)
         self.assertNotEqual(baseline, changed_validation)
 
-    def test_setup_recreates_owned_venv_when_verified_inputs_change(self) -> None:
+    def test_setup_recreates_environment_only_for_incompatible_profiles_or_python(
+        self,
+    ) -> None:
         marker = {
             "platform": self.linux.key,
             "profile": "cpu",
             "signature": "current",
         }
 
-        self.assertIsNone(
-            emperor_dev._venv_recreation_reason(
-                marker=marker,
-                profile="cpu",
-                platform_key=self.linux.key,
-                signature="current",
-                version=emperor_dev.SUPPORTED_PYTHON,
-            )
-        )
-        self.assertEqual(
-            emperor_dev._venv_recreation_reason(
-                marker=marker,
-                profile="cpu",
-                platform_key=self.linux.key,
-                signature="changed",
-                version=emperor_dev.SUPPORTED_PYTHON,
+        for profile, version, expected in (
+            ("cpu", emperor_dev.SUPPORTED_PYTHON, None),
+            (
+                "cuda",
+                emperor_dev.SUPPORTED_PYTHON,
+                "the selected platform/profile changed",
             ),
-            "the verified setup inputs changed",
-        )
+            ("cpu", (3, 12), "Python 3.12 is not 3.13"),
+        ):
+            with self.subTest(profile=profile, version=version):
+                self.assertEqual(
+                    emperor_dev._venv_recreation_reason(
+                        marker=marker,
+                        profile=profile,
+                        platform_key=self.linux.key,
+                        version=version,
+                    ),
+                    expected,
+                )
 
     def test_cuda_legacy_lock_is_standalone_sorted_and_cu126_only(self) -> None:
         base_path = PROJECT_ROOT / "constraints" / "python-3.13-linux-x86_64.txt"
