@@ -23,6 +23,12 @@ class CentroidState(RoutingPolicy):
     def observe(self, rows: Tensor, ids: Tensor, mask: Tensor | None) -> None:
         if not self.training or not torch.is_grad_enabled():
             return
+        from emperor.supervision import SupervisionContext
+
+        task = SupervisionContext.task_state((rows, ids, mask), rows.size(0))
+        if task is None:
+            return
+        rows, ids, mask = task
         if mask is not None:
             active = mask[:, 0] != 0
             rows, ids = rows[active], ids[active]

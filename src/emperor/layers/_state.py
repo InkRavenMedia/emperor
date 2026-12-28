@@ -90,6 +90,11 @@ class LayerState:
             return active[1]
         return None
 
+    def with_key_padding(self, padding: Tensor) -> LayerState:
+        if isinstance(self, MaskedSequenceLayerState):
+            return replace(self, key_padding_mask=padding)
+        return MaskedSequenceLayerState(hidden=self.hidden, key_padding_mask=padding)
+
     def tensor_output(self, module: Module) -> Tensor:
         record_loss = self.loss_recorder(module)
         if record_loss is not None:

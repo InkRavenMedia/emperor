@@ -1,5 +1,6 @@
 import math
-from typing import cast
+from contextlib import nullcontext
+from typing import Any, cast
 
 import torch
 from torch import Tensor
@@ -23,6 +24,34 @@ class ExpertCapacityHandler:
         if self.capacity_factor == 0:
             return positions, positions[:0]
 
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        groups = scope.row_groups(batch_size) if scope is not None else None
+        if groups is not None and positions.numel():
+            owners = groups[positions // self.top_k]
+            active: list[Tensor] = []
+            overflow: list[Tensor] = []
+            # Preserve the task's permutation even when other groups overflow.
+            for group in sorted(cast(Any, owners).unique().tolist(), reverse=True):
+                with (
+                    SupervisionContext.isolated_rng(positions.device)
+                    if group
+                    else nullcontext()
+                ):
+                    kept, dropped = self._split(
+                        positions[owners == group],
+                        int((groups == group).sum()),
+                        training,
+                    )
+                active.append(kept)
+                overflow.append(dropped)
+            return torch.cat(active[::-1]), torch.cat(overflow[::-1])
+        return self._split(positions, batch_size, training)
+
+    def _split(
+        self, positions: Tensor, batch_size: int, training: bool
+    ) -> tuple[Tensor, Tensor]:
         count = positions.numel()
         capacity = self.__capacity(batch_size, count)
         if count <= capacity:

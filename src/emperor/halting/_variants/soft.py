@@ -396,6 +396,13 @@ class SoftHalting(HaltingBase[SoftHaltingState]):
             "current_hidden",
         )
         valid_weight = state.valid_mask & state.advanced_mask
+        from emperor.supervision import SupervisionContext
+
+        groups = SupervisionContext.groups_for(valid_weight.size(0))
+        if groups is not None:
+            valid_weight = valid_weight & (groups == 0).reshape(
+                -1, *([1] * (valid_weight.ndim - 1))
+            )
         optional_step_count = (state.step_count - (self.min_steps - 1)).clamp_min(0)
         remaining_cost = self._ponder_step_cost(
             state.continuation_probability,

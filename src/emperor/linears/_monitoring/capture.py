@@ -214,6 +214,16 @@ class _LinearCaptureLifecycle:
         input_tensor = inputs[0] if inputs and torch.is_tensor(inputs[0]) else None
         if input_tensor is None and torch.is_tensor(kwargs.get("X")):
             input_tensor = kwargs["X"]
+        from emperor.supervision import SupervisionContext
+
+        if isinstance(input_tensor, torch.Tensor) and input_tensor.ndim:
+            task = SupervisionContext.task_indices(input_tensor.size(0))
+            if task is not None:
+                if not task.numel():
+                    return
+                input_tensor = input_tensor[task]
+                if isinstance(output, torch.Tensor):
+                    output = output[task]
         if input_tensor is not None:
             self.__activation_moments(target_step, module_key, "input").add(
                 input_tensor

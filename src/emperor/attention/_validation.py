@@ -255,8 +255,18 @@ class MultiHeadAttentionValidator(
         runtime_layout = attention_inputs.runtime_layout
         if runtime_layout is None:
             raise RuntimeError("Attention runtime layout has not been resolved.")
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        logical_batch = runtime_layout.batch_size
+        if (
+            scope is not None
+            and scope.batch_size
+            and logical_batch == scope.rows.numel()
+        ):
+            logical_batch = min(logical_batch, scope.batch_size)
         configured_and_actual = (
-            ("batch_size", model.batch_size, runtime_layout.batch_size),
+            ("batch_size", model.batch_size, logical_batch),
             (
                 "target_sequence_length",
                 model.target_sequence_length,

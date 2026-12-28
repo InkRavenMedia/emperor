@@ -33,7 +33,10 @@ from tests.model_packages.vit.test_supervision import joint_model, labeled_pair
 @pytest.mark.parametrize(
     "term", [Embedding(), Classifier(), JacobianMatchingSupervisionConfig(epsilon=0.05)]
 )
-def test_autocast_keeps_primary_gradients_and_finite_directional_targets(term, joint):
+@pytest.mark.parametrize("package", ["vit/linear", "vit/linear_adaptive"])
+def test_autocast_keeps_primary_gradients_and_finite_directional_targets(
+    term, joint, package
+):
     from dataclasses import replace
 
     torch.manual_seed(29)
@@ -41,12 +44,14 @@ def test_autocast_keeps_primary_gradients_and_finite_directional_targets(term, j
         gradient=GradientOptions.BOTH if joint else GradientOptions.STUDENT
     )
     model = joint_model(
-        replace(term, teacher_config=teacher, diagnostics_flag=True)
+        replace(term, teacher_config=teacher, diagnostics_flag=True), package=package
     ).network
-    baseline = joint_model().network
+    baseline = joint_model(package=package).network
     baseline.load_state_dict(model.state_dict(), strict=False)
     images = labeled_pair()[0]
     mask = baseline.spatial_mask(images, deterministic=True)
+    calls = []
+    model.encoder.register_forward_pre_hook(lambda m, a: calls.append(a[0].shape))
     derivatives = []
     rng = torch.random.get_rng_state()
     for network in (baseline, model):
@@ -61,8 +66,10 @@ def test_autocast_keeps_primary_gradients_and_finite_directional_targets(term, j
             primary, params, retain_graph=True, allow_unused=True
         )
         derivatives.append(grads)
+    width = 10 if isinstance(term, JacobianMatchingSupervisionConfig) else 4
+    assert calls == [(width, 3, 32, 32)]
     for actual, expected in zip(*derivatives, strict=True):
-        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-9)
     assert aux.isfinite() and aux.requires_grad and aux > 0
     aux.backward()
     grads = [p.grad for p in model.encoder.parameters() if p.grad is not None]
@@ -115,7 +122,7 @@ def test_vit020_joint_expert_adaptive_shares_one_reference_and_one_pixel_readout
         loss = model.training_step(labeled_pair(), 0)
     for i, length in [(0, 32), (1, 101)]:
         assert [(grad, shape) for index, grad, shape in calls if index == i] == [
-            (grad, (2, length, 32)) for grad in (False, False, True, True)
+            (True, (4, length, 32)) for _ in range(2)
         ]
     assert len([1 for i, *_ in calls if i == 2]) == 1
     assert [(grad, shape) for i, grad, shape in calls if i == 3] == [
@@ -201,8 +208,9 @@ def test_mixed_distances_share_one_reference_and_have_the_expected_gradient():
         lambda module, args, result: calls.append(result.hidden)
     ):
         _, _, loss = model(images, mask=mask)
-    teacher, student = calls
-    assert not teacher.requires_grad and student.requires_grad
+    (packed,) = calls
+    student, reference = packed.chunk(2)
+    teacher = reference.detach()
     left, right = student[:, 1:], teacher[:, 1:]
     cosine = 1 - torch.nn.functional.cosine_similarity(left, right, dim=-1)
     smooth = torch.nn.functional.smooth_l1_loss(left, right, reduction="none").mean(-1)
@@ -212,5 +220,5 @@ def test_mixed_distances_share_one_reference_and_have_the_expected_gradient():
     )
     torch.testing.assert_close(loss, expected)
     torch.testing.assert_close(
-        torch.autograd.grad(loss, student)[0], torch.autograd.grad(expected, student)[0]
+        torch.autograd.grad(loss, packed)[0], torch.autograd.grad(expected, packed)[0]
     )

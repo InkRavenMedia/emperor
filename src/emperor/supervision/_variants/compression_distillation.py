@@ -17,7 +17,7 @@ class CompressionDistillationSupervision(RepresentationSupervision):
         self, views: Views, binding: Binding
     ) -> tuple[SupervisionContext, SupervisionContext]:
         student, mask = views.masked(binding)
-        restored_reference = views.replay(
+        restored_reference = views.require(
             binding, views.student, mask=mask, teacher=True, bypass=True
         )
         return student, restored_reference

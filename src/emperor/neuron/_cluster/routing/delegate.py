@@ -438,11 +438,21 @@ class ClusterRoutingDelegate:
             batch_index_tensor = torch.tensor(
                 batch_indices, dtype=torch.long, device=route_state.hidden.device
             )
-            route_probabilities, route_coords, neuron_loss = self.route_neuron(
-                self.__owner.cluster[neuron_name],
-                route_state.hidden.index_select(0, batch_index_tensor),
-                observe_routes=observe_routes,
+            from emperor.supervision import SupervisionContext
+
+            scope = SupervisionContext.current()
+            selection = (
+                scope.select_rows(batch_index_tensor, scope.visit)
+                if scope is not None
+                and scope.rows.numel() == route_state.hidden.size(0)
+                else nullcontext()
             )
+            with selection:
+                route_probabilities, route_coords, neuron_loss = self.route_neuron(
+                    self.__owner.cluster[neuron_name],
+                    route_state.hidden.index_select(0, batch_index_tensor),
+                    observe_routes=observe_routes,
+                )
             probabilities, selected_coords = self.__state.ensure_route_buffers(
                 probabilities,
                 selected_coords,

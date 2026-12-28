@@ -300,6 +300,13 @@ class NeuronHaltingLifecycle:
         advanced_mask = getattr(halting_state, "advanced_mask", None)
         cls.VALIDATOR.validate_ponder_loss_mask(ponder_loss, advanced_mask)
         valid_slot_mask = cast(Tensor, advanced_mask).bool()
+        from emperor.supervision import SupervisionContext
+
+        groups = SupervisionContext.groups_for(valid_slot_mask.size(0))
+        if groups is not None:
+            valid_slot_mask = valid_slot_mask & (groups == 0).reshape(
+                -1, *([1] * (valid_slot_mask.ndim - 1))
+            )
         if beam_path_probabilities is not None:
             cls.VALIDATOR.validate_beam_probabilities(
                 ponder_loss, beam_path_probabilities

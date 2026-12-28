@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
 import torch
 from torch import Tensor
 
 from emperor.config import BaseOptions
+from emperor.nn import ForwardSchedule
 from emperor.supervision._layout import ProjectionLayout
 from emperor.supervision._recurrence import RecurrentObservation
 
@@ -133,6 +134,28 @@ class SupervisionContext:
     halts: dict[Stream, int | None] = field(default_factory=dict[Stream, int | None])
     run_slots: Callable[..., Any] | None = None
     layout: ProjectionLayout | None = None
+    assignment_groups: Tensor | None = None
+    low_precision: Callable[[Tensor], bool] | None = None
+    attention_dropout: bool = False
+    batch_size: int = 0
+    view_count: int = 1
+    bypass_views: tuple[int, ...] = ()
+    slot_dimensions: tuple[int, int] | None = None
+
+    @contextmanager
+    def padded_slots(self, length: int, width: int) -> Generator[None, None, None]:
+        previous = self.slot_dimensions
+        self.slot_dimensions = (length, width)
+        try:
+            yield
+        finally:
+            self.slot_dimensions = previous
+
+    @staticmethod
+    def isolated_rng(device: torch.device) -> Any:
+        from emperor.supervision._teacher import Reference
+
+        return Reference.isolate(device, gradients=False)
 
     @contextmanager
     def projection(
@@ -167,7 +190,12 @@ class SupervisionContext:
         try:
             if active is not None:
                 self.recurrence.active = active.index_select(0, indices)
-            yield
+            with (
+                ForwardSchedule.freeze()
+                if self.batch_size and not (self.rows < self.batch_size).any()
+                else nullcontext()
+            ):
+                yield
         finally:
             self.rows, self.visit = previous, old_visit
             self.recurrence.active = active
@@ -263,3 +291,129 @@ class SupervisionContext:
                 for branch in branches
             )
             self.mixtures.append(Mixture(hidden.detach(), probabilities, messages))
+
+    def extract(
+        self,
+        packed: SupervisionContext,
+        index: int,
+        paths: set[str],
+        mask: Tensor | None,
+        gradients: bool,
+    ) -> None:
+        """Recover view-relative examples even when a route reordered or omitted rows."""
+        size = self.rows.numel()
+        start = index * size
+        end = start + size
+        weights = mask.float().mean(-1) if mask is not None else None
+        self.halts.update(packed.halts)
+        for stream, events in packed.events.items():
+            if (
+                stream.path
+                and stream.path not in paths
+                and not (self.collect_cooperation and stream.path == "#cooperation")
+            ):
+                continue
+            for step, event in events.items():
+                selected: Tensor | slice
+                if event.rows is packed.rows:
+                    selected = slice(start, end)
+                    rows = self.rows
+                    event_weights = weights
+                else:
+                    selected = (
+                        ((event.rows >= start) & (event.rows < end)).nonzero().flatten()
+                    )
+                    if not selected.numel() and size:
+                        continue
+                    rows = event.rows[selected] - start
+                    event_weights = None if weights is None else weights[rows]
+                hidden = event.hidden[selected]
+                self.events.setdefault(stream, {})[step] = replace(
+                    event,
+                    rows=rows,
+                    hidden=hidden if gradients else hidden.detach(),
+                    valid=None if event.valid is None else event.valid[selected],
+                    active=None if event.active is None else event.active[selected],
+                    weights=event_weights,
+                    router_inputs=None
+                    if event.router_inputs is None
+                    else event.router_inputs[selected],
+                )
+        if self.collect_cooperation and index == 0:
+            for mixture in packed.mixtures:
+                messages: list[Message] = []
+                for message in mixture.messages:
+                    keep = message.rows < size
+                    if keep.any():
+                        messages.append(
+                            Message(
+                                message.rows[keep],
+                                message.slots[keep],
+                                message.hidden[keep],
+                            )
+                        )
+                if messages:
+                    self.mixtures.append(
+                        Mixture(
+                            mixture.hidden[:size], mixture.gates[:size], tuple(messages)
+                        )
+                    )
+
+    def row_groups(self, count: int) -> Tensor | None:
+        """Map physical rows (including compact projections) to independent views."""
+        if not self.batch_size or not self.rows.numel():
+            return None
+        if (
+            self.assignment_groups is not None
+            and count == self.assignment_groups.numel()
+        ):
+            return self.assignment_groups
+        groups = self.rows // self.batch_size
+        layout = self.layout
+        if layout is not None and count == (
+            layout.selected.numel()
+            if layout.selected is not None
+            else layout.rows * layout.length
+        ):
+            return layout.flatten(
+                groups[:, None, None].expand(-1, layout.length, 1)
+            ).flatten()
+        if count % self.rows.numel() == 0:
+            return groups.repeat_interleave(count // self.rows.numel())
+        return None
+
+    @classmethod
+    def task_state(cls, state: Any, count: int) -> Any:
+        from emperor.supervision._packing import Batch
+
+        task = cls.task_indices(count)
+        if task is None:
+            return state
+        return Batch.take(state, count, task) if task.numel() else None
+
+    @classmethod
+    def groups_for(cls, count: int) -> Tensor | None:
+        scope = cls.current()
+        return scope.row_groups(count) if scope is not None else None
+
+    @classmethod
+    def task_indices(cls, count: int) -> Tensor | None:
+        scope = cls.current()
+        if scope is None:
+            return None
+        groups = scope.row_groups(count)
+        return None if groups is None else (groups == 0).nonzero().flatten()
+
+    @contextmanager
+    def assignments(self, groups: Tensor | None) -> Generator[None, None, None]:
+        previous = self.assignment_groups
+        self.assignment_groups = groups
+        try:
+            with (
+                ForwardSchedule.freeze()
+                if groups is not None and not (groups == 0).any()
+                else nullcontext()
+            ):
+                yield
+        finally:
+            self.assignment_groups = previous

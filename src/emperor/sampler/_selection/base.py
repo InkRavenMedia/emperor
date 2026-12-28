@@ -78,13 +78,29 @@ class SamplerBase(Module):
         selected_probabilities, selected_expert_indices = (
             self._sample_probabilities_and_indices(masked_full_probabilities)
         )
-        auxiliary_loss = self._compute_loss(
-            masked_router_logits,
-            masked_full_probabilities,
-            selected_probabilities,
-            selected_expert_indices,
-            skip_mask,
-        )
+        from emperor.supervision import SupervisionContext
+
+        task = SupervisionContext.task_indices(masked_router_logits.size(0))
+        if task is None:
+            auxiliary_loss = self._compute_loss(
+                masked_router_logits,
+                masked_full_probabilities,
+                selected_probabilities,
+                selected_expert_indices,
+                skip_mask,
+            )
+        elif task.numel():
+            auxiliary_loss = self._compute_loss(
+                masked_router_logits[task],
+                masked_full_probabilities[task],
+                selected_probabilities[task],
+                None
+                if selected_expert_indices is None
+                else selected_expert_indices[task],
+                None if skip_mask is None else skip_mask[task],
+            )
+        else:
+            auxiliary_loss = self.default_loss
         normalized_selected_probabilities = self._normalize_probabilities(
             selected_probabilities
         )
@@ -140,6 +156,12 @@ class SamplerBase(Module):
         return values, indices, mask, self.default_loss
 
     def set_updated_skip_mask(self, updated_skip_mask: Tensor | None) -> None:
+        if updated_skip_mask is not None:
+            from emperor.supervision import SupervisionContext
+
+            updated_skip_mask = SupervisionContext.task_state(
+                updated_skip_mask, updated_skip_mask.size(0)
+            )
         self.updated_skip_mask = updated_skip_mask
 
     def set_auxiliary_loss(self, loss: Tensor) -> None:

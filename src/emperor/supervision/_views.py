@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -11,8 +10,10 @@ from torch import Tensor, nn
 
 from emperor.supervision._context import SupervisionContext
 from emperor.supervision._masking import RepresentationMask
-from emperor.supervision._options import MaskingOptions
-from emperor.supervision._teacher import MovingAverage, Reference
+from emperor.supervision._operations import ViewOperations
+from emperor.supervision._options import MaskingOptions, SupervisionOptions
+from emperor.supervision._packing import Batch
+from emperor.supervision._teacher import MovingAverage
 from emperor.supervision._trace import Trace
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class Replay:
+class InputView:
     inputs: Tensor
     mask: Tensor | None
     context: SupervisionContext
@@ -32,30 +33,9 @@ class Replay:
     full_precision: bool
     bindings: list[Binding] = field(default_factory=list["Binding"])
 
-    def run(self, views: Views) -> None:
-        device = self.inputs.device
-        precision = (
-            torch.autocast(device_type=device.type, enabled=False)
-            if self.full_precision
-            else nullcontext()
-        )
-        with Reference.isolate(device, gradients=self.gradients), precision:
-            average = None
-            if self.decay is not None:
-                index = views.plan.decays.index(self.decay)
-                average = cast(MovingAverage, views.plan.encoder_averages[index])
-            replica = Reference.replica(views.encoder, average)
-            trace = Trace(
-                views.batch,
-                tuple(self.bindings),
-                context=self.context,
-                token_mask=self.mask,
-            )
-            trace.run(replica, self.inputs, views.kwargs)
-
 
 class Views:
-    """One forward's input masks, isolated runs and ordinary student computation."""
+    """One forward's input masks, aligned references and ordinary student computation."""
 
     def __init__(
         self,
@@ -80,16 +60,101 @@ class Views:
             for b in plan.bindings
             if b.local or b.mask.option is MaskingOptions.SPATIAL
         )
-        self.live = Trace(batch, live_sites, student=True, generator=self.generator)
+        self.live = Trace(batch, live_sites, generator=self.generator)
         self.masks: dict[tuple[MaskingOptions, float], Tensor] = {}
         self.partial_masks: dict[tuple[int, float], Tensor] = {}
-        self.replays: dict[tuple[int, int, float | None, bool, bool, bool], Replay] = {}
+        self.extra: dict[tuple[int, int, float | None, bool, bool], InputView] = {}
         self.differences: list[DirectionalResponse] = []
 
     def run(self) -> Any:
-        for replay in self.replays.values():
-            replay.run(self)
-        output = self.live.run(self.encoder, self.student, self.kwargs)
+        if not self.extra and not self.live.local.by_path:
+            return self.live.run(self.encoder, self.student, self.kwargs)
+        axis = int(self.kwargs.get("batch_first") is False)
+        count = self.student.size(axis)
+        task = self.live.context
+        views = [
+            InputView(
+                self.student, None, task, None, True, False, list(self.live.bindings)
+            ),
+            *self.extra.values(),
+        ]
+        groups = len(views)
+        packed = Trace(self.batch, self.plan.bindings, generator=self.generator)
+        packed.local = self.live.local
+        packed.local.owner(packed)
+        packed.context.rows = torch.arange(count * groups, device=self.student.device)
+        masks = [v.mask for v in views]
+        if any(mask is not None for mask in masks):
+            width = max(m.size(-1) for m in masks if m is not None)
+            empty = self.batch.valid.new_zeros((*self.batch.valid.shape, width))
+            packed.token_mask = torch.cat(
+                [empty if m is None else m.expand_as(empty) for m in masks]
+            )
+        if groups > 1:
+            inputs = torch.cat(
+                [v.inputs if v.gradients else v.inputs.detach() for v in views],
+                dim=axis,
+            )
+            kwargs = {
+                key: torch.cat([value] * groups)
+                if isinstance(value, Tensor) and value.ndim and value.size(0) == count
+                else value
+                for key, value in self.kwargs.items()
+            }
+        else:
+            inputs, kwargs = self.student, self.kwargs
+        packed.context.batch_size = count
+        packed.context.view_count = groups
+        packed.context.bypass_views = tuple(
+            i for i, v in enumerate(views) if v.context.bypass
+        )
+        averages = {
+            decay: dict[int, Tensor](
+                cast(MovingAverage, average).bindings(self.encoder)
+            )
+            for decay, average in zip(
+                self.plan.decays, self.plan.encoder_averages, strict=True
+            )
+        }
+        operations = ViewOperations(
+            packed.context,
+            [averages[v.decay] if v.decay is not None else {} for v in views],
+            [v.full_precision for v in views],
+            axis,
+            inputs,
+            self.differences[0].paths[0] if self.differences else None,
+        )
+        if operations.mixed:
+            packed.context.low_precision = operations.low_precision
+        try:
+            with operations:
+                output = packed.run(self.encoder, inputs, kwargs, operations)
+        finally:
+            packed.context.low_precision = None
+        low = id(packed.hidden(output)) in operations.low
+        for index, view in enumerate(views):
+            paths = {
+                path
+                for binding in view.bindings
+                for path in (*binding.paths, binding.target_path)
+                if path is not None
+            }
+            paths.update(path + "#slots" for path in packed.slot_paths if index == 0)
+            view.context.collect_cooperation = any(
+                b.cfg.option is SupervisionOptions.NEURON_COOPERATION
+                for b in view.bindings
+            )
+            view.context.extract(
+                packed.context, index, paths, view.mask, view.gradients
+            )
+        if groups > 1:
+            output = Batch.take(output, groups * count, slice(0, count), axis)
+            if low:
+                dtype = torch.get_autocast_dtype(inputs.device.type)
+                if isinstance(output, Tensor):
+                    output = output.to(dtype)
+                else:
+                    output.hidden = output.hidden.to(dtype)
         for response in self.differences:
             response.compute()
         return output
@@ -112,7 +177,7 @@ class Views:
                 template, self.batch.valid, option, ratio, generator=self.generator
             )
         mask = self.masks[key]
-        return self.replay(binding, self.student, mask=mask), mask
+        return self.require(binding, self.student, mask=mask), mask
 
     def reference_input(self, binding: Binding) -> Tensor:
         fraction = binding.teacher.mask_fraction or 0.0
@@ -140,9 +205,9 @@ class Views:
                 )
                 self.partial_masks[key] = token_mask & (draw < fraction)
             partial = self.partial_masks[key]
-        return self.replay(binding, inputs, teacher=True, mask=partial)
+        return self.require(binding, inputs, teacher=True, mask=partial)
 
-    def replay(
+    def require(
         self,
         binding: Binding,
         inputs: Tensor,
@@ -154,12 +219,13 @@ class Views:
     ) -> SupervisionContext:
         decay = binding.decay if teacher else None
         gradients = not teacher or binding.joint
-        key = (id(inputs), id(mask), decay, gradients, bypass, full_precision)
-        if key not in self.replays:
+        key = (id(inputs), id(mask), decay, bypass, full_precision)
+        if key not in self.extra:
             context = SupervisionContext(self.live.context.rows, bypass=bypass)
-            self.replays[key] = Replay(
+            self.extra[key] = InputView(
                 inputs, mask, context, decay, gradients, full_precision
             )
-        replay = self.replays[key]
-        replay.bindings.append(binding)
-        return replay.context
+        view = self.extra[key]
+        view.gradients |= gradients
+        view.bindings.append(binding)
+        return view.context
