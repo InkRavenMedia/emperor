@@ -90,7 +90,7 @@ def test_list_config_prints_the_independent_output_bank_default(capsys):
 
 
 @pytest.mark.training
-def test_offline_cli_writes_workbench_curves_and_pair_accuracy(tmp_path, monkeypatch):
+def test_offline_cli_writes_metric_curves_and_pair_accuracy(tmp_path, monkeypatch):
     arguments = shlex.split(
         "--model-type vit --model expert_linear_adaptive "
         "--experiment-task mixed-image-classification --preset baseline "

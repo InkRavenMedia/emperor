@@ -446,7 +446,7 @@ def _site_conditions(
 
 
 def declare_supervision_options(namespace: dict[str, Any]) -> None:
-    """Keep shorthand settings and the native group on one Workbench branch per site."""
+    """Keep shorthand settings and the native group on one configuration branch per site."""
     image = namespace["__name__"].startswith("models.vit.")
     sites = tuple(SupervisionSite) if image else _TEXT_SITES
     annotations = namespace["__annotations__"]

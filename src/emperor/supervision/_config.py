@@ -162,7 +162,7 @@ class SupervisionConfig(ConfigBase):
             if setting.init and setting.name != "option"
             if (value := getattr(source, setting.name)) is not None
         }
-        # Workbench JSON may supply ordinary arrays instead of tagged tuples.
+        # JSON input may use ordinary arrays instead of tagged tuples.
         for name in ("prediction_horizons", "future_weights", "steps", "event_weights"):
             if isinstance(items := arguments.get(name), list):
                 arguments[name] = tuple(cast(list[object], items))

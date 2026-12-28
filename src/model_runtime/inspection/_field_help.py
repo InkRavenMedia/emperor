@@ -635,11 +635,11 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     ),
     "TRAINER_ENABLE_PROGRESS_BAR": (
         "Controls whether PyTorch Lightning renders a progress bar. Disable it "
-        "for quieter logs in automated or Workbench-launched runs."
+        "for quieter logs in automated or background runs."
     ),
     "TRAINER_ENABLE_CHECKPOINTING": (
         "Controls Lightning's built-in checkpointing behavior. This is separate "
-        "from explicit Workbench or callback checkpoint settings."
+        "from explicit run or callback checkpoint settings."
     ),
     "TRAINER_ENABLE_MODEL_SUMMARY": (
         "Controls whether the trainer prints a model summary before training. "
