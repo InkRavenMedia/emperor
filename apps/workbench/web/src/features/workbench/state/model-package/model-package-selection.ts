@@ -58,6 +58,7 @@ function vitImageFieldsForTask(fields: ConfigField[], task: string): ConfigField
     if (
       key === "OBJECTIVE" ||
       key.startsWith("CLASSIFIER_HEAD_") ||
+      key.includes("_SUPERVISION_") ||
       key === "RECONSTRUCTION_LOSS_WEIGHT"
     ) {
       return joint ? field : { ...field, inactiveForTask: true };
