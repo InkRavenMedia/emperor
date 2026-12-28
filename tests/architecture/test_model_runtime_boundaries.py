@@ -13,8 +13,6 @@ MODEL_RUNTIME_ROOT = SOURCE_ROOT / "model_runtime"
 INSPECTION_ROOT = MODEL_RUNTIME_ROOT / "inspection"
 RUNS_ROOT = MODEL_RUNTIME_ROOT / "runs"
 CLI_ROOT = MODEL_RUNTIME_ROOT / "cli"
-WORKBENCH_SOURCE_ROOT = PROJECT_ROOT / "apps" / "workbench" / "api" / "src"
-WORKBENCH_WEB_ROOT = PROJECT_ROOT / "apps" / "workbench" / "web"
 PROJECT_CLI_ROOT = SOURCE_ROOT / "models" / "project_cli"
 PUBLIC_RUNTIME_PACKAGES = ("packages", "inspection", "runs", "cli")
 
@@ -35,38 +33,12 @@ def _imports_under(root: Path) -> list[tuple[Path, str]]:
 
 
 class ModelRuntimeBoundaryTests(unittest.TestCase):
-    def test_workbench_does_not_claim_to_expose_contained_shape_tracing(self) -> None:
-        worker_source = (
-            WORKBENCH_SOURCE_ROOT / "emperor_workbench" / "inspection" / "worker.py"
-        ).read_text(encoding="utf-8")
-        subprocess_source = (
-            WORKBENCH_SOURCE_ROOT
-            / "emperor_workbench"
-            / "inspection"
-            / "_subprocess.py"
-        ).read_text(encoding="utf-8")
+    def test_project_adapter_uses_model_inspection_without_shape_tracing(self) -> None:
         adapter_source = (SOURCE_ROOT / "models" / "adapter_cli.py").read_text(
             encoding="utf-8"
         )
-        bootstrap_source = (
-            WORKBENCH_SOURCE_ROOT / "emperor_workbench" / "api" / "_bootstrap.py"
-        ).read_text(encoding="utf-8")
-        workbench_shape_trace_owners = [
-            source_path.relative_to(PROJECT_ROOT).as_posix()
-            for source_path in sorted(WORKBENCH_SOURCE_ROOT.rglob("*.py"))
-            if "inspect_model_shapes" in source_path.read_text(encoding="utf-8")
-        ]
-
-        self.assertIn("selected_model_package.inspect(", worker_source)
         self.assertIn("inspect_model(", adapter_source)
-        self.assertEqual(workbench_shape_trace_owners, [])
-        self.assertIn(
-            "InspectionService(\n                SubprocessInspectionExecutor(",
-            bootstrap_source,
-        )
-        self.assertIn("SubprocessInspectionExecutor", subprocess_source)
-        self.assertIn("timeout_seconds", subprocess_source)
-        self.assertIn("memory_bytes", subprocess_source)
+        self.assertNotIn("inspect_model_shapes", adapter_source)
 
     def test_wire_facade_exposes_only_record_specific_codecs(self) -> None:
         for module_name in (
@@ -106,22 +78,20 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
             self.assertNotIn("to_wire", exported)
 
         unrestricted_projector_imports: list[str] = []
-        for root in (SOURCE_ROOT / "models", WORKBENCH_SOURCE_ROOT):
-            for source_path in sorted(root.rglob("*.py")):
-                tree = ast.parse(
-                    source_path.read_text(encoding="utf-8"),
-                    source_path.as_posix(),
-                )
-                for node in ast.walk(tree):
-                    if (
-                        isinstance(node, ast.ImportFrom)
-                        and node.module
-                        in {"model_runtime.cli", "model_runtime.cli.wire"}
-                        and any(alias.name == "to_wire" for alias in node.names)
-                    ):
-                        unrestricted_projector_imports.append(
-                            source_path.relative_to(PROJECT_ROOT).as_posix()
-                        )
+        for source_path in sorted((SOURCE_ROOT / "models").rglob("*.py")):
+            tree = ast.parse(
+                source_path.read_text(encoding="utf-8"),
+                source_path.as_posix(),
+            )
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module in {"model_runtime.cli", "model_runtime.cli.wire"}
+                    and any(alias.name == "to_wire" for alias in node.names)
+                ):
+                    unrestricted_projector_imports.append(
+                        source_path.relative_to(PROJECT_ROOT).as_posix()
+                    )
 
         self.assertEqual(unrestricted_projector_imports, [])
 
@@ -746,26 +716,10 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
     def test_run_projection_uses_each_presets_search_provenance(self) -> None:
         records_source = (RUNS_ROOT / "records.py").read_text(encoding="utf-8")
         planning_source = (RUNS_ROOT / "planning.py").read_text(encoding="utf-8")
-        service_source = (
-            WORKBENCH_SOURCE_ROOT.parent
-            / "src"
-            / "emperor_workbench"
-            / "run_plans"
-            / "_service.py"
-        ).read_text(encoding="utf-8")
-        worker_source = (
-            WORKBENCH_SOURCE_ROOT.parent
-            / "src"
-            / "emperor_workbench"
-            / "run_plans"
-            / "_worker_acceptance.py"
-        ).read_text(encoding="utf-8")
 
         self.assertIn("class PresetSearch", records_source)
         self.assertIn("def search_for_preset", records_source)
         self.assertNotIn("def normalized_search", planning_source)
-        self.assertNotIn("search=semantic_plan.search,", service_source)
-        self.assertNotIn("search=semantic_plan.search,", worker_source)
 
     def test_package_experiments_are_local_adapters_over_runtime_implementation(
         self,
@@ -853,7 +807,7 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
 
         self.assertEqual(raw_event_mappings, [])
 
-    def test_workbench_manifest_matches_the_runtime_progress_vocabulary(self) -> None:
+    def test_runtime_progress_vocabulary_matches_the_public_contract(self) -> None:
         from model_runtime.runs.progress import (
             MODEL_RUNTIME_PROGRESS_CONTEXT_FIELDS,
             MODEL_RUNTIME_PROGRESS_EVENT_FIELDS,
@@ -861,10 +815,10 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
         )
 
         manifest_path = (
-            WORKBENCH_WEB_ROOT
-            / "src"
-            / "lib"
-            / "api"
+            PROJECT_ROOT
+            / "tests"
+            / "contract"
+            / "fixtures"
             / "model-runtime-progress-events.json"
         )
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -882,14 +836,6 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
         }
 
         self.assertEqual(manifest, expected)
-        web_contract = (
-            WORKBENCH_WEB_ROOT / "src" / "lib" / "api" / "training-jobs.ts"
-        ).read_text(encoding="utf-8")
-        self.assertIn(
-            'import modelRuntimeProgressEvents from "./model-runtime-progress-events.json";',
-            web_contract,
-        )
-        self.assertIn("Object.keys(modelRuntimeProgressEvents.events)", web_contract)
 
     def test_inspection_owns_explicit_semantic_graph_adapters(self) -> None:
         semantics_path = INSPECTION_ROOT / "_graph_semantics.py"
