@@ -477,8 +477,9 @@ class CheckpointWorkerProtocolTests(unittest.TestCase):
 import sys
 import model_runtime.runs._continuation.worker_protocol
 import model_runtime.runs._continuation.worker
-for prefix in ('torch', 'lightning', 'models', 'emperor', 'emperor_workbench'):
+for prefix in ('torch', 'lightning', 'models', 'emperor'):
     assert not any(name == prefix or name.startswith(prefix + '.') for name in sys.modules), prefix
+assert not any(name.startswith('emperor_') for name in sys.modules)
 """
         subprocess.run(  # noqa: S603 - fixed interpreter and test script
             [sys.executable, "-P", "-c", script],
@@ -509,10 +510,9 @@ with tempfile.TemporaryDirectory() as tmp:
         policy=CheckpointAdmissionPolicy(),
     ))
     def controls(*_args):
-        forbidden = ('torch', 'lightning', 'models', 'emperor', 'emperor_workbench')
+        forbidden = ('torch', 'lightning', 'models', 'emperor')
         dirty = any(
-            name == prefix or name.startswith(prefix + '.')
-            for prefix in forbidden
+            name.partition('.')[0] in forbidden or name.startswith('emperor_')
             for name in sys.modules
         )
         marker.write_text('dirty' if dirty else 'clean', encoding='utf-8')
