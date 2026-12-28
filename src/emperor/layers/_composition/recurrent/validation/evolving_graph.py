@@ -31,22 +31,24 @@ class EvolvingGraphValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(EvolvingGraphRecurrentConfig, cfg)
         for key in ("edge_slots", "edge_dim", "max_nodes", "max_referral_elements"):
             cls.ITERATION_VALIDATOR.validate_positive_integer(key, getattr(config, key))
         cls.validate_finite("address_epsilon", config.address_epsilon)
-        if not torch.finfo(torch.float32).tiny <= config.address_epsilon < 1:
+        if (
+            not torch.finfo(torch.float32).tiny
+            <= cast(float, config.address_epsilon)
+            < 1
+        ):
             raise ValueError(
                 "address_epsilon must be positive, representable in float32 and below one."
             )
-        dim = config.edge_dim
+        dim = cast(int, config.edge_dim)
         width = cast(int, config.output_dim)
-        slots = config.edge_slots
-        # The largest role may map from either feature space to k*d or k*3.
+        slots = cast(int, config.edge_slots)
         largest = max(dim, width) * max(slots * dim, slots * 3, width)
-        if largest > config.max_referral_elements:
+        if largest > cast(int, config.max_referral_elements):
             raise ValueError(
                 "Graph projection dimensions exceed max_referral_elements."
             )
@@ -83,20 +85,20 @@ class EvolvingGraphValidator(ReasoningValidator):
     @staticmethod
     def validate_budget(config: EvolvingGraphRecurrentConfig, nodes: Tensor) -> None:
         batch, count, width = nodes.shape
-        if count > config.max_nodes:
+        if count > cast(int, config.max_nodes):
             raise ValueError("Input node count exceeds max_nodes.")
-        slots = config.edge_slots
+        slots = cast(int, config.edge_slots)
         largest = (
             batch
             * count
             * max(
                 count * slots**2,
-                slots**2 * config.edge_dim,
+                slots**2 * cast(int, config.edge_dim),
                 3 * slots,
                 width,
             )
         )
-        if largest > config.max_referral_elements:
+        if largest > cast(int, config.max_referral_elements):
             raise ValueError("Dense graph update exceeds max_referral_elements.")
 
     @staticmethod
@@ -131,10 +133,10 @@ class EvolvingGraphValidator(ReasoningValidator):
                 "allowed_destinations must permit a destination for each valid source."
             )
         batch, count = active.shape
-        axes = (batch, count, config.edge_slots)
+        axes = (batch, count, cast(int, config.edge_slots))
         for name, width in (
             ("initial_addresses", count),
-            ("initial_edge_features", config.edge_dim),
+            ("initial_edge_features", cast(int, config.edge_dim)),
         ):
             tensor = getattr(state, name)
             if tensor is not None and (

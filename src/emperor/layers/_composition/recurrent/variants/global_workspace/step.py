@@ -49,7 +49,7 @@ class GlobalWorkspaceStep(ReasoningStep):
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
         self.scale = width**-0.5
-        self.max_workspace_elements = cfg.max_workspace_elements
+        self.max_workspace_elements = cast(int, cfg.max_workspace_elements)
         self.top_k = cfg.top_k
         self.private_sequence = self.requires_sequence_input or any(
             hasattr(visit.config, "batch_first_flag")
@@ -57,10 +57,9 @@ class GlobalWorkspaceStep(ReasoningStep):
             for visit in ConfigurationVisit.walk(cfg.block_config, "block_config")
         )
         self.attention_limits = self.__reserve_private_attention()
-        # Sequence callers must retain the specialist axis until after broadcast.
         self.requires_sequence_input = True
         self.initial_slots = nn.Parameter(
-            torch.randn(cfg.workspace_slots, width) * self.scale
+            torch.randn(cast(int, cfg.workspace_slots), width) * self.scale
         )
         self.write_query_model = RecurrentProjection(cfg.write_config, width, width)
         self.write_key_model = RecurrentProjection(cfg.write_config, width, width)
@@ -68,7 +67,7 @@ class GlobalWorkspaceStep(ReasoningStep):
         self.read_query_model = RecurrentProjection(cfg.read_config, width, width)
         self.read_key_model = RecurrentProjection(cfg.read_config, width, width)
         self.read_value_model = RecurrentProjection(cfg.read_config, width, width)
-        self.gated_workspace = cfg.gated_workspace_flag
+        self.gated_workspace = cast(bool, cfg.gated_workspace_flag)
         if self.gated_workspace:
             gate = cfg.gate_projection_config
             self.gate_input_model = RecurrentProjection(gate, width, width)
@@ -78,8 +77,6 @@ class GlobalWorkspaceStep(ReasoningStep):
         validator.validate_private_modules(self)
 
     def __reserve_private_attention(self) -> tuple[tuple[int, int], ...]:
-        # Convert B sequences of up to N sites into at most B*N singleton
-        # sequences. Keep checking both original limits on the public input.
         limits: list[tuple[int, int]] = []
         for module in RecurrentSequenceLayout.layout_modules(self.block_model):
             expand = getattr(type(module), "expand_attention_batch_capacity", None)
@@ -164,7 +161,6 @@ class GlobalWorkspaceStep(ReasoningStep):
         scores = (queries @ keys.transpose(1, 2)) * self.scale
         if padding is not None:
             scores = scores.masked_fill(padding.unsqueeze(1), -torch.inf)
-            # A row without writers has no softmax distribution. Keep its old slots.
             scores = scores.masked_fill(padding.all(1)[:, None, None], 0)
         weights = scores.softmax(-1)
         if self.top_k is not None and self.top_k < weights.size(-1):
@@ -201,7 +197,6 @@ class GlobalWorkspaceStep(ReasoningStep):
             if active.numel() == 0:
                 return state
             rows = rows.index_select(0, active)
-        # A sequence-aware processor may attend only to this specialist's row.
         private = rows.unsqueeze(1 - axis) if self.private_sequence else rows
         with RecurrentSlotLayout.bind(1, batch_first=axis == 0):
             result = self._run_block(LayerState(hidden=private, loss=state.loss))

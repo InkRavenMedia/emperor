@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch.nn.functional import logsigmoid
@@ -24,20 +24,18 @@ if TYPE_CHECKING:
 
 
 class ParticleSearch(Module):
-    """Update posterior mass and copy a complete, per-example cloud of parents."""
-
     VALIDATOR = GuidedParticlesValidator
 
     def __init__(self, cfg: GuidedParticlesRecurrentConfig) -> None:
         super().__init__()
-        self.guide_strength = cfg.guide_strength
-        self.threshold = cfg.resampling_threshold
-        self.terminal_only = cfg.terminal_only_flag
+        self.guide_strength = cast(float, cfg.guide_strength)
+        self.threshold = cast(float, cfg.resampling_threshold)
+        self.terminal_only = cast(bool, cfg.terminal_only_flag)
         self.can_resample = (
             not self.terminal_only
-            and self.threshold > 1 / cfg.particle_count
+            and self.threshold > 1 / cast(int, cfg.particle_count)
             and self.guide_strength > 0
-            and cfg.noise_scale > 0
+            and cast(float, cfg.noise_scale) > 0
         )
 
     @staticmethod
@@ -46,8 +44,6 @@ class ParticleSearch(Module):
         identity = torch.arange(count, device=weights.device).expand(batch, -1)
         if not eligible:
             return identity
-        # Reserve one offset per problem on each eligible round. Skipping the
-        # draw based on a different row's ESS would shift future proposal noise.
         offset = torch.rand((batch, 1), device=weights.device, dtype=weights.dtype)
         grid = (identity + offset) / count
         parents = torch.searchsorted(weights.cumsum(1), grid, right=True).clamp_max(
@@ -70,8 +66,6 @@ class ParticleSearch(Module):
             self.VALIDATOR.validate_scores(log_weights)
             log_weights = log_weights.log_softmax(1)
         weights = log_weights.exp()
-        # Centered ESS is exactly one for equal scores, including populations
-        # for which exp(-log(count)) cannot be represented exactly.
         centered = weights - weights.mean(1, keepdim=True)
         relative = (1 + centered.square().sum(1) * count).reciprocal()
         eligible = self.can_resample and not terminal

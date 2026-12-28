@@ -28,8 +28,7 @@ class EnergyDescentValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(EnergyDescentRecurrentConfig, cfg)
         cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation

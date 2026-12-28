@@ -46,7 +46,8 @@ class FixedPointStep(ReasoningStep):
         self.register_buffer(
             "initial_state",
             FixedPointState.new_initial_buffer(
-                cast(int, cfg.output_dim), cfg.initialization_standard_deviation
+                cast(int, cfg.output_dim),
+                cast(float, cfg.initialization_standard_deviation),
             ),
         )
         self.solver = DampedFixedPointSolver(
@@ -85,7 +86,6 @@ class FixedPointStep(ReasoningStep):
         target_state: StandardRecurrentState | None = None,
     ) -> LayerState:
         recurrent_state = cast(FixedPointState, recurrent_state)
-        # A map probe only contributes its own cost. Finalization selects the last one.
         source = replace(recurrent_state, loss=None)
         with RecurrentRuntimeStateGuard.repeatable_map(self):
             proposal = super().compute_output(source)

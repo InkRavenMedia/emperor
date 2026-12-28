@@ -1,19 +1,190 @@
-"""Cross-variant tests for the shared handoff and independent conditioning."""
+from copy import deepcopy
+from dataclasses import fields, replace
 
 import pytest
 import torch
 
+from emperor.compression import CompressionConfig
 from emperor.layers import (
+    AppendOnlyThoughtRecurrentConfig,
+    CallStackRecurrentConfig,
+    DampedFixedPointSolverConfig,
+    DenoisedBlocksRecurrentConfig,
     EnergyDescentRecurrentConfig,
+    EvolvingGraphRecurrentConfig,
     FixedPointRecurrentConfig,
     FlowReasoningRecurrentConfig,
     GlobalWorkspaceRecurrentConfig,
+    GuidedParticlesRecurrentConfig,
+    LatentProgramRecurrentConfig,
+    LatentTreeRecurrentConfig,
     LayerNormPositionOptions,
     LayerState,
     MultiRateRecurrentConfig,
     NormalizationOptions,
+    PredictiveCorrectionRecurrentConfig,
+    SegmentMemoryRecurrentConfig,
+    SynchronyRecurrentConfig,
 )
+from support.layers import linear_stack_config
 from support.recurrent import RecordingBlockConfig
+
+_TEMPLATES = (
+    MultiRateRecurrentConfig(
+        minimum_rate=0.25,
+        jitter_factor=1.2,
+        rms_epsilon=0.01,
+        initialization_standard_deviation=0.0,
+    ),
+    FixedPointRecurrentConfig(initialization_standard_deviation=0.25),
+    GlobalWorkspaceRecurrentConfig(workspace_slots=3, gated_workspace_flag=False),
+    EnergyDescentRecurrentConfig(step_size=0.2, noise_scale=0.04),
+    FlowReasoningRecurrentConfig(solution_classes=3, belief_updates_per_interval=3),
+    SegmentMemoryRecurrentConfig(segment_length=3, detach_memory_flag=True),
+    EvolvingGraphRecurrentConfig(edge_slots=2, edge_dim=5),
+    GuidedParticlesRecurrentConfig(particle_count=2, resampling_threshold=0.0),
+    SynchronyRecurrentConfig(history_length=3),
+    LatentProgramRecurrentConfig(max_support_pairs=5, stop_update_gradient_flag=False),
+    CallStackRecurrentConfig(max_stack_depth=7, teacher_forcing_probability=0.0),
+    AppendOnlyThoughtRecurrentConfig(constant_pause_flag=True, max_prefix_calls=1024),
+    LatentTreeRecurrentConfig(discount=0.0, normalize_latents_flag=False),
+    DenoisedBlocksRecurrentConfig(intervals_per_block=2, block_slots=3),
+    PredictiveCorrectionRecurrentConfig(feedback_weight=0.0, upper_step_size=0.5),
+)
+
+
+@pytest.mark.parametrize(
+    "config_type",
+    [type(template) for template in _TEMPLATES] + [DampedFixedPointSolverConfig],
+)
+def test_empty_reasoning_template_has_only_documented_omissions(config_type):
+    template = config_type()
+    for field in fields(template):
+        assert field.metadata["help"].strip(), field.name
+        assert field.default is None, field.name
+        assert getattr(template, field.name) is None, field.name
+
+
+def test_method_defaults_leave_processor_binding_to_the_caller():
+    for config in (AppendOnlyThoughtRecurrentConfig(), SegmentMemoryRecurrentConfig()):
+        assert not config.with_defaults().native_sequence_block()
+    correction = PredictiveCorrectionRecurrentConfig().with_defaults()
+    assert correction.missing_transition_config_fields() == ("block_config",)
+    block = linear_stack_config(4, bias_flag=False)
+    bound = replace(correction, block_config=block)
+    assert bound.missing_transition_config_fields() == ()
+    assert bound.upper_block_config is None
+
+
+def test_method_defaults_preserve_the_inherited_compression_scorer():
+    compression = CompressionConfig(max_slots=2)
+    template = MultiRateRecurrentConfig(
+        output_dim=4,
+        block_config=linear_stack_config(4, bias_flag=False),
+        compression_config=compression,
+    )
+    effective = template.with_defaults()
+    resolved = effective.resolve_compression_config()
+    scorer = resolved.scorer_config
+    assert (scorer.input_dim, scorer.output_dim, scorer.bias_flag) == (4, 2, False)
+    assert template.minimum_rate is None and effective.minimum_rate == 1 / 49
+    assert compression.scorer_config is None
+
+
+@pytest.mark.parametrize("template", _TEMPLATES, ids=lambda cfg: type(cfg).__name__)
+def test_dimension_only_override_preserves_all_supplied_reasoning_options(template):
+    base = replace(
+        template,
+        input_dim=4,
+        output_dim=4,
+        initial_iterations=2,
+        max_steps=2,
+        iteration_increment=1,
+        forward_calls_before_iteration_increment=1,
+        recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
+        recurrent_normalization=NormalizationOptions.RMS_NORM,
+        block_config=linear_stack_config(4, bias_flag=True),
+    )
+    override = type(base)(output_dim=4)
+    original = deepcopy((base, override))
+    owner = base.registry_owner()
+    owner.VALIDATOR.validate_config(base)
+    direct = base.build()
+    rebound = replace(base, output_dim=None).build(override)
+    assert (base, override) == original
+    for field in fields(template):
+        supplied = getattr(template, field.name)
+        if supplied is not None:
+            assert getattr(rebound.cfg, field.name) == supplied, field.name
+    assert rebound.cfg == direct.cfg
+    assert (
+        rebound.state_dict()._metadata[""]["emperor_recurrent_v1"]
+        == (direct.state_dict()._metadata[""]["emperor_recurrent_v1"])
+    )
+
+
+def test_partial_solver_override_and_nested_policy_replacement_have_distinct_scopes():
+    policy = DampedFixedPointSolverConfig(
+        tolerance=0.0, patience=33, tokenwise_residual_flag=False
+    )
+    changed = policy.build(DampedFixedPointSolverConfig(damping=0.5))
+    assert changed.initial_damping == 0.5
+    assert changed.tolerance == 0.0 and changed.patience == 33
+    assert changed.tokenwise is False
+    assert policy.damping is None
+
+    template = FixedPointRecurrentConfig(
+        input_dim=4,
+        output_dim=4,
+        max_steps=1,
+        initial_iterations=1,
+        iteration_increment=1,
+        forward_calls_before_iteration_increment=1,
+        recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
+        recurrent_normalization=NormalizationOptions.RMS_NORM,
+        block_config=RecordingBlockConfig(),
+        solver_config=policy,
+        initialization_standard_deviation=0.5,
+    )
+    replacement = DampedFixedPointSolverConfig(damping=0.5)
+    model = template.build(FixedPointRecurrentConfig(solver_config=replacement))
+    assert model.cfg.initialization_standard_deviation == 0.5
+    assert model.cfg.solver_config.damping == 0.5
+    assert model.cfg.solver_config.tolerance == 1e-4
+    assert model.cfg.solver_config.patience == 5
+    assert replacement.tolerance is None and policy.tolerance == 0.0
+
+
+def test_explicit_false_and_zero_override_only_the_selected_tree_settings():
+    base = LatentTreeRecurrentConfig(
+        input_dim=4,
+        output_dim=4,
+        max_steps=1,
+        initial_iterations=1,
+        iteration_increment=1,
+        forward_calls_before_iteration_increment=1,
+        recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
+        recurrent_normalization=NormalizationOptions.RMS_NORM,
+        block_config=RecordingBlockConfig(),
+        tree_depth=3,
+        discount=0.75,
+        normalize_latents_flag=True,
+        residual_transition_flag=False,
+    )
+    assert LatentTreeRecurrentConfig().bounded_node_count() == 7
+    assert base.bounded_node_count() == 15
+    changed = base.build(
+        LatentTreeRecurrentConfig(discount=0.0, normalize_latents_flag=False)
+    )
+    assert changed.cfg.tree_depth == 3 and changed.cfg.action_count == 2
+    assert changed.cfg.discount == 0.0 and changed.cfg.normalize_latents_flag is False
+    assert changed.cfg.residual_transition_flag is False
+    reset_depth = base.build(LatentTreeRecurrentConfig(tree_depth=2))
+    assert reset_depth.cfg.tree_depth == 2 and reset_depth.cfg.discount == 0.75
+    assert base.tree_depth == 3
+    assert base.action_count is None and base.discount == 0.75
+    with pytest.raises((TypeError, ValueError), match="tree_depth"):
+        base.build(LatentTreeRecurrentConfig(tree_depth=0))
 
 
 @pytest.mark.parametrize(

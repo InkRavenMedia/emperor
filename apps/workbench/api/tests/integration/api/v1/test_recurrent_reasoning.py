@@ -1,5 +1,3 @@
-"""Round-trip a typed reasoning configuration through the live Workbench API."""
-
 from __future__ import annotations
 
 import json
@@ -81,6 +79,8 @@ class RecurrentReasoningSnapshotTests(unittest.IsolatedAsyncioTestCase):
             stored = record["overrides"]
             encoded = json.loads(stored["RECURRENT_VARIANT_CONFIG"])
             self.assertEqual(encoded["discount"], 0.0)
+            self.assertNotIn("action_count", encoded)
+            self.assertEqual(encoded["tree_depth"], 2)
             self.assertIs(encoded["normalize_latents_flag"], False)
             self.assertEqual(encoded["value_config"]["generator_hidden_dim"], 12)
             body = {**target, "dataset": "Mnist"}

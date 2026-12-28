@@ -1,13 +1,12 @@
-"""Role templates bind dimensions independently without losing model settings."""
-
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import pytest
 import torch
 
 from emperor.layers import (
     ActivationOptions,
+    GlobalWorkspaceRecurrentConfig,
     LayerNormPositionOptions,
     NormalizationOptions,
 )
@@ -18,6 +17,70 @@ from models._recurrent_projection import (
     RecurrentProjectionModelOptions,
 )
 from support.layers import linear_stack_config
+
+
+def test_dimension_overrides_inherit_the_selected_projection_stack():
+    choice = RecurrentProjectionModelOptions.ADAPTIVE_LINEAR_STACK
+    template = RecurrentProjectionModelConfig(
+        model_option=choice,
+        stack_hidden_dim=9,
+        stack_num_layers=2,
+        generator_num_layers=2,
+        generator_hidden_dim=5,
+    )
+    override = RecurrentProjectionModelConfig(input_dim=4, output_dim=3)
+    model = template.build(override)
+    assert len(model.layers) == 2 and model.layers[0].output_dim == 9
+    assert model.layers[0].model.adaptive_behaviour.bias_model is not None
+    assert template.model_option is choice and template.input_dim is None
+    assert override.model_option is None
+    assert all(
+        f.default is None and f.metadata["help"].strip() for f in fields(template)
+    )
+    default = RecurrentProjectionModelConfig().build(override)
+    assert default.weight_params.shape == (4, 3)
+
+
+def test_projection_defaults_require_bound_widths_and_a_valid_selection():
+    template = RecurrentProjectionModelConfig(input_dim=4)
+    with pytest.raises(ValueError, match="dimensions"):
+        template.build()
+    with pytest.raises(TypeError, match="model_option"):
+        template.build(RecurrentProjectionModelConfig(output_dim=3, model_option=False))
+    with pytest.raises(ValueError, match="stack option"):
+        template.build(
+            RecurrentProjectionModelConfig(
+                output_dim=3, activation=ActivationOptions.TANH
+            )
+        )
+    assert template.output_dim is None and template.model_option is None
+
+
+def test_implicit_linear_projection_and_explicit_default_share_checkpoint_identity():
+    role = RecurrentProjectionModelConfig()
+    template = GlobalWorkspaceRecurrentConfig(
+        input_dim=4,
+        output_dim=4,
+        initial_iterations=1,
+        max_steps=1,
+        iteration_increment=1,
+        forward_calls_before_iteration_increment=1,
+        recurrent_layer_norm_position=LayerNormPositionOptions.DISABLED,
+        recurrent_normalization=NormalizationOptions.RMS_NORM,
+        block_config=linear_stack_config(4, bias_flag=True),
+        write_config=role,
+    )
+    explicit = replace(
+        template,
+        write_config=replace(role, model_option=RecurrentProjectionModelOptions.LINEAR),
+    )
+    implicit_state = template.build().state_dict()
+    explicit_state = explicit.build().state_dict()
+    assert (
+        implicit_state._metadata[""]["emperor_recurrent_v1"]
+        == (explicit_state._metadata[""]["emperor_recurrent_v1"])
+    )
+    assert role.model_option is None
 
 
 def test_role_binds_a_tensor_model_per_projection_without_changing_the_template():

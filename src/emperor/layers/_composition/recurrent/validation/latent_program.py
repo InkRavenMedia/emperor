@@ -35,11 +35,10 @@ class LatentProgramValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(LatentProgramRecurrentConfig, cfg)
         cls.validate_finite("step_size", config.step_size)
-        if config.step_size <= 0:
+        if cast(float, config.step_size) <= 0:
             raise ValueError("step_size must be positive.")
         if type(config.stop_update_gradient_flag) is not bool:
             raise TypeError("stop_update_gradient_flag must be a boolean.")
@@ -55,7 +54,7 @@ class LatentProgramValidator(ReasoningValidator):
                 )
         width = cast(int, config.output_dim)
         pair_width = width + (config.num_classes or width)
-        if width * pair_width > config.max_episode_elements:
+        if width * pair_width > cast(int, config.max_episode_elements):
             raise ValueError("Pair encoder dimensions exceed max_episode_elements.")
         if config.pair_encoder_config is not None:
             try:
@@ -148,13 +147,12 @@ class LatentProgramValidator(ReasoningValidator):
                 "support_inputs must match the query's batch, width, dtype and device in [B,S,D] order."
             )
         n, s, d = inputs.shape
-        if s == 0 or s > config.max_support_pairs:
+        if s == 0 or s > cast(int, config.max_support_pairs):
             raise ValueError(
                 "Each episode requires between one and max_support_pairs demonstrations."
             )
-        if (
-            max(x.numel(), n * s * (d + (config.num_classes or d)))
-            > config.max_episode_elements
+        if max(x.numel(), n * s * (d + (config.num_classes or d))) > cast(
+            int, config.max_episode_elements
         ):
             raise ValueError(
                 "Query or support feature tensors exceed max_episode_elements."

@@ -32,8 +32,7 @@ class LatentTreeValidator(ReasoningValidator):
     }
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(LatentTreeRecurrentConfig, cfg)
         width = cast(int, config.output_dim)
         for key in (
@@ -43,7 +42,8 @@ class LatentTreeValidator(ReasoningValidator):
             "max_tree_elements",
         ):
             cls.ITERATION_VALIDATOR.validate_positive_integer(key, getattr(config, key))
-        if config.action_count < 2:
+        actions = cast(int, config.action_count)
+        if actions < 2:
             raise ValueError("action_count must be at least two for a branching plan.")
         for key in ("discount", "backup_mix"):
             value = getattr(config, key)
@@ -54,12 +54,13 @@ class LatentTreeValidator(ReasoningValidator):
             if type(getattr(config, key)) is not bool:
                 raise TypeError(f"{key} must be boolean.")
         nodes = config.bounded_node_count()
-        if nodes > config.max_tree_nodes:
+        if nodes > cast(int, config.max_tree_nodes):
             raise ValueError(
                 "The complete tree including its root exceeds max_tree_nodes."
             )
-        actions = config.action_count
-        if max(nodes * width, actions * width * width) > config.max_tree_elements:
+        if max(nodes * width, actions * width * width) > cast(
+            int, config.max_tree_elements
+        ):
             raise ValueError(
                 "Even a single site or its action projection exceeds max_tree_elements."
             )

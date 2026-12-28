@@ -34,17 +34,15 @@ if TYPE_CHECKING:
 
 
 class CallStackStep(ReasoningStep):
-    """Read the visible frame, process one instruction and commit its stack action."""
-
     VALIDATOR = CallStackValidator
 
     def __init__(self, cfg: CallStackRecurrentConfig) -> None:
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
-        self.capacity = cfg.max_stack_depth
-        self.pooled = cfg.pooled_frames_flag
-        self.teacher_forcing = cfg.teacher_forcing_probability
-        self.action_loss_weight = cfg.action_loss_weight
+        self.capacity = cast(int, cfg.max_stack_depth)
+        self.pooled = cast(bool, cfg.pooled_frames_flag)
+        self.teacher_forcing = cast(float, cfg.teacher_forcing_probability)
+        self.action_loss_weight = cast(float, cfg.action_loss_weight)
         self.controller = RecurrentProjection(cfg.controller_config, width, 4)
         self.frame = RecurrentProjection(cfg.frame_config, width, width)
         self.actuator = (
@@ -54,7 +52,6 @@ class CallStackStep(ReasoningStep):
         )
 
     def has_conditional_transitions(self, schedule: RecurrentIterationSchedule) -> bool:
-        # A PUSH or valid POP also conditionally invokes a learned role.
         return True
 
     def initialize_recurrent_state(
@@ -75,7 +72,6 @@ class CallStackStep(ReasoningStep):
             validator.validate_task(
                 first, cast(int, config.max_steps), hints, write_mask, self.training
             )
-            # The processor never receives action labels, write schedules or old frames.
             context = replace(state, action_hints=None, write_mask=None, stack=None)
         valid = (
             torch.ones(first.shape[:-1], dtype=torch.bool, device=fixed.device)
@@ -176,7 +172,6 @@ class CallStackStep(ReasoningStep):
             inputs = MaskedSequenceLayerState(
                 operands, loss=inputs.loss, key_padding_mask=inputs.key_padding_mask
             )
-        # Residuals, when enabled, receive the same operands as the processor.
         output = self.pipeline.process_recurrent_transition(
             inputs,
             run_model=self._run_block,

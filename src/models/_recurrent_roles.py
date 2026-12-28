@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from emperor.config import ConfigBase
 from emperor.layers import (
@@ -34,8 +34,6 @@ from emperor.transformer import (
 )
 from models._adaptive_config_types import recurrent_config_types
 
-# These are choices offered by Model Packages. Construction still belongs to
-# the selected configuration's registry owner.
 _SHARED_OPTIONS = (MultiRateRecurrentConfig,)
 _FULL_CONTEXT_OPTIONS = (
     FixedPointRecurrentConfig,
@@ -68,7 +66,6 @@ REASONING_OPTIONS = (
 def _supported_options(
     module_name: str, translation: bool = False
 ) -> tuple[type[RecurrentLayerConfig], ...]:
-    # Encoder-decoder packages share one selector and must support both streams.
     family = module_name.partition(".")[2].partition(".")[0]
     if translation or family == "transformer":
         return _SHARED_OPTIONS
@@ -87,7 +84,6 @@ def _supported_options(
 
 
 def validate_package_option(option: object, module_name: str) -> None:
-    """Apply the selector contract to typed Python overrides as well as CLI names."""
     if (
         isinstance(option, type)
         and option in REASONING_OPTIONS
@@ -100,7 +96,6 @@ def validate_package_option(option: object, module_name: str) -> None:
 
 
 def restrict_sequence_controls(namespace: dict[str, Any]) -> None:
-    """Keep restoration conditions while excluding methods that own their sites."""
     supported = _supported_options(namespace["__name__"])
     fixed_sites = (
         GlobalWorkspaceRecurrentConfig,
@@ -122,8 +117,6 @@ def restrict_sequence_controls(namespace: dict[str, Any]) -> None:
     )
     rules = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
     skipped = namespace.get("CONFIG_SCHEMA_SKIP_KEYS", ())
-    # GPT's only two private-sequence methods own the stopping boundary.
-    # The translation selectors have no such options.
     stopping = rules.get("DECODER_TOKEN_KL_THRESHOLD")
     if stopping is not None and AppendOnlyThoughtRecurrentConfig in supported:
         stopping["RECURRENT_COMPOSITION_OPTION"] = methods
@@ -137,7 +130,6 @@ def restrict_sequence_controls(namespace: dict[str, Any]) -> None:
 def restrict_halting_controls(
     namespace: dict[str, Any], prefix: str = "RECURRENT_"
 ) -> None:
-    """Apply the controller's restrictions to its visible projection fields."""
     rules = namespace["CONFIG_FIELD_APPLICABILITY"]
     enabled = rules.get(prefix + "STACK_HALTING_FLAG", {})
     if prefix + "COMPOSITION_OPTION" not in enabled:
@@ -158,7 +150,6 @@ def bind_variant(
     stack: RecurrentLayerConfig,
     template: RecurrentLayerConfig | None,
 ) -> RecurrentLayerConfig:
-    """Bind package-owned scheduling and width to the selected method."""
     if stack.block_config is None:
         raise ValueError("A reasoning option requires the package processing stack.")
     values = {
@@ -202,14 +193,13 @@ def bind_variant(
                 raise ValueError(
                     f"Set {field.name} on the package, outside recurrent_variant_config."
                 )
-    bound = option(**values)
+    bound = option(**values).with_defaults()
     if template is not None and template.block_config is not None:
-        return bound  # The caller owns an explicitly supplied processor's limits.
+        return bound
     return _reserve_private_positions(bound)
 
 
 def _reserve_private_positions(bound: RecurrentLayerConfig) -> RecurrentLayerConfig:
-    """Size native package attention for augmented calls only, keeping public sites fixed."""
     if not isinstance(
         bound, (SegmentMemoryRecurrentConfig, DenoisedBlocksRecurrentConfig)
     ):
@@ -228,9 +218,11 @@ def _reserve_private_positions(bound: RecurrentLayerConfig) -> RecurrentLayerCon
     if not isinstance(length, int):
         return bound
     if isinstance(bound, SegmentMemoryRecurrentConfig):
-        required = min(length, bound.segment_length) + 2 * bound.memory_slots
+        required = min(length, cast(int, bound.segment_length)) + 2 * cast(
+            int, bound.memory_slots
+        )
     else:
-        required = bound.block_slots
+        required = cast(int, bound.block_slots)
     if required <= length:
         return bound
     from models._sequence_expansion import with_expansion_attention_capacity
@@ -349,9 +341,6 @@ def declare_role_options(
     supported = _supported_options(namespace.get("__name__", ""), translation)
     for option in supported:
         namespace[option.__name__] = option
-    # A solver, search or private sequence has its own completion rule.
-    # Only methods yielding a complete answer at each step can be halted or
-    # blended with the next depth by the shared runtime.
     own_completion = (
         AppendOnlyThoughtRecurrentConfig,
         CallStackRecurrentConfig,

@@ -33,8 +33,7 @@ class DenoisedBlocksValidator(ReasoningValidator):
     }
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(DenoisedBlocksRecurrentConfig, cfg)
         for key in (
             "block_slots",
@@ -49,9 +48,8 @@ class DenoisedBlocksValidator(ReasoningValidator):
             )
         if type(config.variational_codec_flag) is not bool:
             raise TypeError("variational_codec_flag must be a boolean.")
-        if (
-            cast(int, config.max_steps) * config.intervals_per_block
-            > config.max_denoiser_calls
+        if cast(int, config.max_steps) * cast(int, config.intervals_per_block) > cast(
+            int, config.max_denoiser_calls
         ):
             raise ValueError("Block and interval counts exceed max_denoiser_calls.")
         cls.validate_capacity(config, 1, 1)
@@ -78,7 +76,7 @@ class DenoisedBlocksValidator(ReasoningValidator):
                 "An outer residual history cannot follow successive active blocks."
             )
         for visit in ConfigurationVisit.walk(config, "denoised_blocks"):
-            cls.validate_processor(visit, config.block_slots)
+            cls.validate_processor(visit, cast(int, config.block_slots))
 
     @staticmethod
     def validate_processor(visit: ConfigurationVisit, slots: int) -> None:
@@ -120,7 +118,7 @@ class DenoisedBlocksValidator(ReasoningValidator):
     ) -> None:
         width = cast(int, config.output_dim)
         channels = config.latent_dim or width
-        slots = config.block_slots
+        slots = cast(int, config.block_slots)
         length = slots * cast(int, config.max_steps)
         peak = max(
             batch * max(sites, length) * max(channels, width),
@@ -128,7 +126,7 @@ class DenoisedBlocksValidator(ReasoningValidator):
             batch * sites * length,
             channels * width,
         )
-        if peak > config.max_block_elements:
+        if peak > cast(int, config.max_block_elements):
             raise ValueError(
                 "The codec, private block history or attention workspace exceeds max_block_elements."
             )

@@ -23,8 +23,7 @@ class SegmentMemoryValidator(ReasoningValidator):
     OPTIONAL_FIELDS = {*ReasoningValidator.OPTIONAL_FIELDS, "pointwise_mixing_flag"}
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(SegmentMemoryRecurrentConfig, cfg)
         for field in (
             "memory_slots",
@@ -35,7 +34,9 @@ class SegmentMemoryValidator(ReasoningValidator):
             cls.ITERATION_VALIDATOR.validate_positive_integer(
                 field, getattr(config, field)
             )
-        if config.segment_length + 2 * config.memory_slots > config.max_segment_tokens:
+        if cast(int, config.segment_length) + 2 * cast(int, config.memory_slots) > cast(
+            int, config.max_segment_tokens
+        ):
             raise ValueError(
                 "segment_length + twice memory_slots exceeds max_segment_tokens."
             )
@@ -84,7 +85,8 @@ class SegmentMemoryValidator(ReasoningValidator):
         padding: Tensor | None,
         causal: bool,
     ) -> None:
-        if hidden.size(1) > cfg.max_segments * cfg.segment_length:
+        segment_length = cast(int, cfg.segment_length)
+        if hidden.size(1) > cast(int, cfg.max_segments) * segment_length:
             raise ValueError(
                 "Input exceeds max_segments. Increase the segment length or segment bound."
             )
@@ -94,7 +96,9 @@ class SegmentMemoryValidator(ReasoningValidator):
             raise ValueError(
                 "Global stopping_config can leak future evidence into causal positions."
             )
-        augmented = min(hidden.size(1), cfg.segment_length) + 2 * cfg.memory_slots
+        augmented = min(hidden.size(1), segment_length) + 2 * cast(
+            int, cfg.memory_slots
+        )
         for visit in ConfigurationVisit.walk(cfg.block_config, "block_config"):
             component = visit.config
             if hasattr(component, "mixing_model_config"):
