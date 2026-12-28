@@ -66,9 +66,10 @@ cd emperor
 mise run setup --profile cpu
 ```
 
-Mise provisions the pinned Python and Node versions. Setup installs the
-project environment in `torchenv/`. Run the remaining commands from the
-repository root. The CPU profile supports Ubuntu 24.04 x64, WSL2 with
+Mise provisions the pinned Python and Node versions. Setup installs Emperor
+in `torchenv/` and the project type checker.
+Run the remaining commands from the repository root.
+The CPU profile supports Ubuntu 24.04 x64, WSL2 with
 Ubuntu 24.04 x64, Windows 11 x64 with PowerShell, and macOS 15 or later on
 Apple Silicon.
 
