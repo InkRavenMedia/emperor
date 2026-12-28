@@ -165,7 +165,7 @@ def test_cli_shorthand_and_group_json_have_identical_runtime_and_experiment_sett
     assert supervision_settings(direct) == supervision_settings(settings)
 
 
-def test_native_workbench_object_and_conflicts_are_checked_by_one_resolver():
+def test_native_json_object_and_conflicts_are_checked_by_one_resolver():
     package = model_package("vit/expert_linear_adaptive")
     assert package is not None
     group = SupervisionGroupConfig(
@@ -334,7 +334,7 @@ def test_cli_documents_supervision_and_rejects_repeated_flags_and_search_axes(
         ),
     ],
 )
-def test_workbench_rejects_missing_supervision_inputs_without_building_parameters(
+def test_inspection_rejects_missing_supervision_inputs_without_building_parameters(
     name: str, overrides: dict[str, object], reason: str
 ) -> None:
     package = model_package(name)
@@ -351,7 +351,7 @@ def test_workbench_rejects_missing_supervision_inputs_without_building_parameter
 
 
 @pytest.mark.parametrize("name", PACKAGES)
-def test_workbench_finds_real_nested_recurrent_and_neuron_sites(name: str) -> None:
+def test_inspection_finds_real_nested_recurrent_and_neuron_sites(name: str) -> None:
     package = model_package(name)
     assert package is not None
     overrides = {
@@ -370,7 +370,7 @@ def test_workbench_finds_real_nested_recurrent_and_neuron_sites(name: str) -> No
     validate_configuration(package, request)
 
 
-def test_workbench_accepts_reconstruction_only_and_a_layer_owned_compressor() -> None:
+def test_inspection_accepts_reconstruction_only_and_a_layer_owned_compressor() -> None:
     package = model_package("vit/linear")
     assert package is not None
     overrides = {
@@ -387,7 +387,7 @@ def test_workbench_accepts_reconstruction_only_and_a_layer_owned_compressor() ->
 
 
 @pytest.mark.parametrize("site", ["OUTPUT", "COMPRESSION"])
-def test_workbench_limits_nested_supervision_predictors_before_construction(
+def test_inspection_limits_nested_supervision_predictors_before_construction(
     site: str,
 ) -> None:
     package = model_package("vit/linear")
@@ -415,7 +415,7 @@ def test_workbench_limits_nested_supervision_predictors_before_construction(
         )
 
 
-def test_workbench_charges_each_supervision_head_once_across_recurrences() -> None:
+def test_inspection_charges_each_supervision_head_once_across_recurrences() -> None:
     package = model_package("vit/linear")
     assert package is not None
     preset = package.default_preset
@@ -493,7 +493,7 @@ def test_slot_shorthand_uses_local_mask_and_typed_sites_require_explicit_alignme
         package.bind_runtime_defaults({"linear_supervision_configs": unnamed})
 
 
-def test_native_json_arrays_in_workbench_and_cli_bind_a_real_temporal_predictor():
+def test_native_json_arrays_in_inspection_and_cli_bind_a_real_temporal_predictor():
     package = model_package("vit/linear")
     assert package is not None
     group = {

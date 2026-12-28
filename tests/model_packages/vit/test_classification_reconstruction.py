@@ -67,7 +67,7 @@ def test_joint_task_registration_and_default_dataset(package):
         package.build_configuration(experiment_task=TASK, dataset=Cifar10)
 
 
-def test_joint_workbench_fields_match_reference_including_visibility(
+def test_joint_inspection_fields_match_reference_including_visibility(
     package, reference_fields
 ):
     keys = {

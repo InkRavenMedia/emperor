@@ -10,7 +10,7 @@ from models.catalog import discover_model_packages, model_package
 from tests.model_packages.test_soft_moe_cli import cli_values
 
 
-def test_image_package_output_bank_cli_and_workbench_round_trip():
+def test_image_package_output_bank_cli_and_inspection_round_trip():
     key = "OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS"
     for package in discover_model_packages():
         spec = package.runtime_defaults_spec

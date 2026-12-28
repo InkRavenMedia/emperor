@@ -112,7 +112,7 @@ def test_mixed_head_keeps_native_preset_locks():
         ("vit/expert_linear_adaptive", True),
     ],
 )
-def test_workbench_metadata_and_cli_construct_a_trainable_shared_head(name, clustered):
+def test_inspection_metadata_and_cli_construct_a_trainable_shared_head(name, clustered):
     package = model_package(name)
     metadata = package_metadata_to_wire(package)
     group = next(
