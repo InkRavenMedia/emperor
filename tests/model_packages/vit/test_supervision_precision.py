@@ -126,8 +126,7 @@ def test_vit020_joint_expert_adaptive_shares_one_reference_and_one_pixel_readout
         ]
     assert len([1 for i, *_ in calls if i == 2]) == 1
     assert [(grad, shape) for i, grad, shape in calls if i == 3] == [
-        (True, (2, 1140)),
-        (False, (2, 1140)),
+        (True, (4, 1140)),
     ]
     assert len(model.network.supervision.coverage) == 2
     assert loss.isfinite()

@@ -316,7 +316,11 @@ class ImageClassificationReconstruction(MaskedImageReadout, nn.Module):
         logits = reconstruction = None
         class_auxiliary = reconstruction_auxiliary = None
         if classifier is not None:
-            logits = classifier(encoded.hidden[:, 0, :])
+            logits = (
+                guidance.classify(classifier)
+                if guidance is not None
+                else classifier(encoded.hidden[:, 0, :])
+            )
             class_auxiliary = LayerState.module_loss(classifier)
         if decoder is not None:
             features = (
