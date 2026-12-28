@@ -10,11 +10,16 @@ import torch
 
 from emperor.experiments import ExperimentTask
 from emperor.supervision import (
+    AuxiliaryTaskDiscoverySupervisionConfig,
+    DifficultyPredictionSupervisionConfig,
     EmbeddingReconstructionSupervisionConfig,
     FuturePredictionSupervisionConfig,
+    ImprovementPredictionSupervisionConfig,
     LossConfig,
     MaskingConfig,
     MaskingScopeOptions,
+    PredictorConfig,
+    PredictorOptions,
     SupervisionGroupConfig,
     SupervisionLossOptions,
     SupervisionOptions,
@@ -26,6 +31,7 @@ from model_runtime.inspection import (
     configuration_schema,
     validate_configuration,
 )
+from model_runtime.inspection.preflight import preflight_inspection_configuration
 from model_runtime.packages import RuntimeDefaultsError, serialize_config_value
 from models._supervision import supervision_settings
 from models.catalog import model_package
@@ -378,6 +384,85 @@ def test_workbench_accepts_reconstruction_only_and_a_layer_owned_compressor() ->
         package,
         InspectionRequest("baseline", overrides, experiment_task=TASK.command_name),
     )
+
+
+@pytest.mark.parametrize("site", ["OUTPUT", "COMPRESSION"])
+def test_workbench_limits_nested_supervision_predictors_before_construction(
+    site: str,
+) -> None:
+    package = model_package("vit/linear")
+    assert package is not None
+    limit = package.inspection_construction_limits.maximum_hidden_dimension
+    overrides = {
+        f"{site}_SUPERVISION_CONFIGS": {
+            "type": "SupervisionGroupConfig",
+            "configs": [
+                {
+                    "type": "EmbeddingReconstructionSupervisionConfig",
+                    "predictor_config": {
+                        "type": "PredictorConfig",
+                        "option": "PredictorOptions.MLP",
+                        "hidden_dim": limit + 1,
+                    },
+                }
+            ],
+        }
+    }
+    with pytest.raises(InspectionError, match="Supervision field 'hidden_dim'"):
+        validate_configuration(
+            package,
+            InspectionRequest("baseline", overrides, experiment_task=TASK.command_name),
+        )
+
+
+def test_workbench_charges_each_supervision_head_once_across_recurrences() -> None:
+    package = model_package("vit/linear")
+    assert package is not None
+    preset = package.default_preset
+    base = dict(
+        hidden_dim=8,
+        stack_num_layers=1,
+        attn_num_heads=2,
+        recurrent_flag=True,
+        recurrent_max_steps=3,
+        recurrent_initial_iterations=3,
+        recurrent_no_gradient_transition_count=0,
+    )
+    guided = base | {
+        "output_supervision_configs": SupervisionGroupConfig(
+            configs=(
+                EmbeddingReconstructionSupervisionConfig(
+                    predictor_config=PredictorConfig(
+                        option=PredictorOptions.MLP, hidden_dim=11
+                    )
+                ),
+                DifficultyPredictionSupervisionConfig(),
+                AuxiliaryTaskDiscoverySupervisionConfig(),
+            )
+        ),
+        "recurrent_supervision_configs": SupervisionGroupConfig(
+            configs=(
+                EmbeddingReconstructionSupervisionConfig(
+                    predictor_config=PredictorConfig(option=PredictorOptions.RESIDUAL)
+                ),
+                ImprovementPredictionSupervisionConfig(),
+            )
+        ),
+    }
+    plain = package.build_configuration(experiment_task=TASK, config_overrides=base)
+    config = package.build_configuration(experiment_task=TASK, config_overrides=guided)
+    before = preflight_inspection_configuration(
+        package, base, preset, effective_configuration=plain
+    )
+    after = preflight_inspection_configuration(
+        package, guided, preset, effective_configuration=config
+    )
+    with _cpu_seed(33):
+        model = package.build_model(config)
+    cost = sum(
+        p.numel() for name, p in model.named_parameters() if "supervision." in name
+    )
+    assert after - before == cost > 0
 
 
 def test_slot_shorthand_uses_local_mask_and_typed_sites_require_explicit_alignment():
