@@ -62,6 +62,56 @@ function snapshot(overrides: Partial<ConfigSnapshot> & Pick<ConfigSnapshot, "id"
 }
 
 describe("target selection", () => {
+  it("keeps a supervision group or one objective only while its site is active", () => {
+    const option = "RECURRENT_SUPERVISION_OPTION";
+    const configs = "RECURRENT_SUPERVISION_CONFIGS";
+    const weight = "RECURRENT_SUPERVISION_WEIGHT";
+    const recurrent = [{ key: "RECURRENT_FLAG", values: [true] }];
+    const choices = ["FUTURE_PREDICTION"];
+    const schema = [
+      field({ key: "RECURRENT_FLAG", type: "bool", default: false }),
+      { ...field({ key: option, nullable: true, type: "enum", choices, applicableWhen: recurrent }), default: null },
+      field({ key: configs, type: "json", applicableWhen: [...recurrent, { key: option, values: [null] }] }),
+      field({ key: weight, type: "float", applicableWhen: [{ key: option, values: choices }] }),
+    ];
+    const grouped = {
+      RECURRENT_FLAG: "true",
+      [configs]: JSON.stringify({
+        type: "SupervisionGroupConfig",
+        configs: [{ type: "FuturePredictionSupervisionConfig", weight: 0.05 }],
+      }),
+    };
+    const single = { RECURRENT_FLAG: "true", [option]: choices[0], [weight]: "0.025" };
+    expect(applicableConfigFields(schema, {}).map((entry) => entry.key)).toEqual(["RECURRENT_FLAG"]);
+    expect(runtimeDefaultsEditor.replace(schema, grouped)).toEqual(grouped);
+    expect(runtimeDefaultsEditor.normalize(schema, { ...grouped, ...single })).toEqual(single);
+    expect(runtimeDefaultsEditor.normalize(schema, { ...grouped, RECURRENT_FLAG: "false" }))
+      .toEqual({ RECURRENT_FLAG: "false" });
+  });
+
+  it("only keeps ViT supervision defaults for reconstruction-enabled joint tasks", () => {
+    const option = "OUTPUT_SUPERVISION_OPTION";
+    const configs = "LAYER_SUPERVISION_CONFIGS";
+    const reconstruct = [{ key: "OBJECTIVE", values: ["RECONSTRUCTION", "BOTH"] }];
+    const schemaFields = [
+      field({ key: "OBJECTIVE", type: "enum", default: "BOTH" }),
+      field({ key: option, type: "enum", applicableWhen: reconstruct }),
+      field({ key: configs, type: "json", applicableWhen: reconstruct }),
+    ];
+    function visible(experimentTask: string, objective: string) {
+      const { configFields } = deriveModelPackageSelection({
+        schemaFields, configSnapshots: [], experimentTask,
+        selectedModelType: "vit", selectedModel: "linear", selectedPreset: "baseline",
+      });
+      return applicableConfigFields(configFields, { OBJECTIVE: objective }).map((entry) => entry.key);
+    }
+    const joint = "image-classification-reconstruction";
+    expect(visible(joint, "BOTH")).toEqual(["OBJECTIVE", option, configs]);
+    expect(visible(joint, "CLASSIFICATION")).toEqual(["OBJECTIVE"]);
+    expect(visible("image-classification", "BOTH")).toEqual([]);
+    expect(visible("masked-image-pretraining", "RECONSTRUCTION")).toEqual([]);
+  });
+
   it("scopes ViT readouts to the image task and active objective", () => {
     const reconstruct = [{ key: "OBJECTIVE", values: ["RECONSTRUCTION", "BOTH"] }];
     const schemaFields = [
@@ -105,6 +155,8 @@ describe("target selection", () => {
       HIDDEN_DIM: "32",
       OBJECTIVE: "BOTH",
       MASK_RATIO: "0.25",
+      OUTPUT_SUPERVISION_OPTION: "EMBEDDING_RECONSTRUCTION",
+      LAYER_SUPERVISION_CONFIGS: '{"type":"SupervisionGroupConfig","configs":[]}',
       MIXED_IMAGE_SOURCES: "mnist,cifar10",
       MIXED_IMAGE_HEAD_OPTION: "ADAPTIVE_LINEAR",
       OUTPUT_WEIGHT_MIXTURE_NUM_EXPERTS: "3",
