@@ -1,5 +1,6 @@
 from abc import ABC
 from collections.abc import Callable
+from dataclasses import replace
 from types import ModuleType
 from typing import Final, Generic, Protocol, TypeVar
 
@@ -31,6 +32,9 @@ class AdaptiveBackendStackFactory(LinearStackFactory, ABC):
             return self.build_plain_linear_layer_config(bias_flag=bias_flag)
         if self.enable_bias_for_adaptive_bias:
             bias_flag = bias_flag or augmentation.bias_config is not None
+        elif bias_flag is False and augmentation.bias_config is not None:
+            # A bias-free projection opts out of the inherited generator only here.
+            augmentation = replace(augmentation, bias_config=None)
         return self.layer_template_type(
             bias_flag=bias_flag, adaptive_augmentation_config=augmentation
         )
