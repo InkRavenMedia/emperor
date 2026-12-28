@@ -87,8 +87,10 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     },
     **{
         f"{prefix}_COMPRESSION_CONFIG": (
-            "Set max_slots and option. Use method_config for typed settings such as "
-            "LocalProjectionConfig, or scorer_config for a linear assignment model. "
+            "Choose a concrete type such as SoftClusterCompressionConfig or "
+            "LocalProjectionCompressionConfig and set max_slots. The type selects "
+            "compression and native restoration. CompressionConfig also accepts "
+            "option and nested method_config settings. "
             "Sequence decoder_config accepts CrossAttentionDecoderConfig or TokenFuserDecoderConfig. "
             "TOKEN_MIXER uses compression_model_config and decompression_model_config. "
             "For fixed images with PRESERVE_AND_APPEND, set generator_model_config "

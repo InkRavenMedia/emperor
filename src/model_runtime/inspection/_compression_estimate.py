@@ -181,7 +181,7 @@ class CompressionEstimate:
             )
         if (
             layout is not None
-            and spec.option is CompressionOptions.SUPER_TOKEN
+            and spec.selected_option is CompressionOptions.SUPER_TOKEN
             and spec.max_slots is not None
         ):
             # The flattened neighborhood buffer exists even for a parameter-free
@@ -203,21 +203,15 @@ class CompressionEstimate:
             LocalPoolConfig,
             LocalPoolOptions,
             LocalProjectionConfig,
-            OptimalTransportConfig,
-            SoftClusterConfig,
             SuperTokenConfig,
             TokenMergeConfig,
         )
 
-        method = spec.option or CompressionOptions.SOFT_SLOT
+        method = spec.selected_option
         features = spec.feature_width
-        settings = spec.method_config
+        settings = spec.settings
         if method.uses_scorer:
-            scorer: ConfigBase | None = spec.scorer_config
-            if isinstance(settings, (SoftClusterConfig, OptimalTransportConfig)):
-                if settings.scorer_config is not None:
-                    scorer = settings.scorer_config
-            return self._model(scorer, features, slots)
+            return self._model(spec.resolved_scorer, features, slots)
         if method is CompressionOptions.TOKEN_MIXER:
             length = spec.sequence_length or width
             estimate = self._model(spec.compression_model_config, length, slots)

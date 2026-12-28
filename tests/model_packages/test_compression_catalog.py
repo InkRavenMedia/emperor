@@ -1,5 +1,6 @@
 """Exercise the compression boundaries of real catalog models on synthetic inputs."""
 
+import json
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 
@@ -100,7 +101,7 @@ def _small_model(package, settings, *, dataset=None):
     return package.build_model(config).eval()
 
 
-def _nested_settings(family):
+def _nested_settings(family, *, concrete=False):
     methods = _METHODS[family]
     settings = {}
     if len(methods) >= 3:
@@ -112,12 +113,20 @@ def _nested_settings(family):
     for index, method in enumerate(methods):
         placement = _PLACEMENTS[index]
         prefix = placement + "_compression"
+        decoder = _DECODERS.get(placement) if len(methods) >= 3 else None
+        if concrete:
+            payload = json.loads(serialize_config_value(_SETTINGS[method]))
+            payload["type"] = method.title().replace("_", "") + "CompressionConfig"
+            payload["max_slots"] = index + 2
+            if decoder is not None:
+                payload["decoder_config"] = json.loads(serialize_config_value(decoder))
+            settings[prefix + "_config"] = payload
+            continue
         config_type = (
             RecurrentCompressionConfig
             if placement == "recurrent"
             else CompressionConfig
         )
-        decoder = _DECODERS.get(placement) if len(methods) >= 3 else None
         template = config_type(method_config=_SETTINGS[method], decoder_config=decoder)
         settings[prefix + "_config"] = serialize_config_value(template)
         settings[prefix + "_slots"] = index + 2
@@ -134,11 +143,12 @@ def _tokens():
 @pytest.mark.parametrize(
     "package", discover_model_packages(), ids=lambda p: p.catalog_key
 )
-def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package):
+@pytest.mark.parametrize("concrete", [False, True], ids=["nested", "concrete"])
+def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package, concrete):
     torch.manual_seed(19)
     family = package.identity.model_type
     methods = _METHODS[family]
-    model = _small_model(package, _nested_settings(family))
+    model = _small_model(package, _nested_settings(family, concrete=concrete))
     feature = family in {"linears", "experts", "parametric"}
     axis = -1 if feature else -2
     text = family in {"gpt", "bert", "transformer"}
@@ -190,7 +200,20 @@ def test_nested_catalog_compression_reaches_real_blocks_and_decoders(package):
             assert compressor.max_slots == index + 2
             method_config = _SETTINGS[methods[index]]
             assert compressor.METHOD_CONFIG is type(method_config)
-            assert compressor.cfg.method_config == method_config
+            if concrete:
+                assert (
+                    type(compressor.cfg).__name__
+                    == type(compressor).__name__ + "Config"
+                )
+                assert compressor.cfg.method_config is None
+                saved = json.loads(serialize_config_value(compressor.cfg))
+                assert "option" not in saved and "method_config" not in saved
+                supplied = json.loads(serialize_config_value(method_config))
+                supplied.pop("type")
+                for key, value in supplied.items():
+                    assert saved[key] == value
+            else:
+                assert compressor.cfg.method_config == method_config
             expected_decoder = None if feature else _DECODERS.get(_PLACEMENTS[index])
             assert compressor.cfg.decoder_config == expected_decoder
             hooks.enter_context(compressor.register_forward_hook(restored))

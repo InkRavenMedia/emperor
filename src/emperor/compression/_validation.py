@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import fields
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -8,10 +9,14 @@ from torch import Tensor, nn
 
 from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 from emperor.compression._methods import (
+    CompressionMethodConfig,
     CrossAttentionDecoderConfig,
     DecoderConfig,
     LatentResamplerConfig,
+    LocalProjectionConfig,
+    OptimalTransportConfig,
     PatchLayoutConfig,
+    SoftClusterConfig,
     TokenFuserDecoderConfig,
 )
 from emperor.compression._options import (
@@ -35,7 +40,11 @@ if TYPE_CHECKING:
 class CompressionValidator:
     @classmethod
     def validate(
-        cls, config: CompressionConfig, *, physical_length: int | None = None
+        cls,
+        config: CompressionConfig,
+        *,
+        physical_length: int | None = None,
+        implementation: type[Compression] | None = None,
     ) -> None:
         if type(config.input_dim) is not int or config.input_dim <= 0:
             raise ValueError("Compression input_dim must be a positive feature width.")
@@ -73,6 +82,10 @@ class CompressionValidator:
                 "TOKEN_MIXER and PRESERVE_AND_APPEND require an integer sequence_length >= max_slots."
             )
         owner = cast("type[Compression]", config.registry_owner())
+        if implementation is not None and not issubclass(implementation, owner):
+            raise TypeError(
+                f"{implementation.__name__} cannot build the configured {owner.__name__} method."
+            )
         owner.VALIDATOR.validate_method(config)
         length = physical_length
         if length is None:
@@ -81,10 +94,9 @@ class CompressionValidator:
                 if config.patch_layout
                 else config.sequence_length
             )
-        if length is not None and isinstance(
-            config.method_config, LatentResamplerConfig
-        ):
-            attention = config.method_config.attention_config
+        settings = config.settings
+        if length is not None and isinstance(settings, LatentResamplerConfig):
+            attention = settings.attention_config
             if (
                 attention is not None
                 and attention.source_sequence_length is not None
@@ -109,9 +121,7 @@ class CompressionValidator:
 
     @classmethod
     def validate_selection(cls, config: CompressionConfig) -> None:
-        option = config.option or CompressionOptions.SOFT_SLOT
-        if not isinstance(cast(object, option), CompressionOptions):
-            raise TypeError("Compression option must be a CompressionOptions member.")
+        option = config.selected_option
         if (
             config.axis is CompressionAxisOptions.FEATURE
             and not option.supports_features
@@ -123,6 +133,14 @@ class CompressionValidator:
         ):
             raise TypeError(f"method_config is incompatible with {option.name}.")
         cls.validate_decoder(config)
+        if (
+            config.scorer_config is not None
+            and not isinstance(config.scorer_config, LinearLayerConfig)
+            and not isinstance(config, (SoftClusterConfig, OptimalTransportConfig))
+        ):
+            raise TypeError(
+                "Compression scorer_config must be a linear or adaptive linear config."
+            )
         if option in (CompressionOptions.TOKEN_MIXER, CompressionOptions.SOFT_SLOT):
             cls.__validate_legacy_method(config)
             return
@@ -133,7 +151,7 @@ class CompressionValidator:
                 raise ValueError(
                     "Supply the scorer only once, either on compression or method_config."
                 )
-        if (
+        if not isinstance(config, LocalProjectionConfig) and (
             config.compression_model_config is not None
             or config.decompression_model_config is not None
         ):
@@ -155,7 +173,7 @@ class CompressionValidator:
 
     @staticmethod
     def validate_layout(config: CompressionConfig) -> None:
-        option = config.option or CompressionOptions.SOFT_SLOT
+        option = config.selected_option
         layout = config.patch_layout
         if layout is None:
             if option is CompressionOptions.SUPER_TOKEN:
@@ -220,15 +238,16 @@ class CompressionValidator:
         ):
             raise TypeError("decoder_option requires a DecoderOptions member.")
         decoder = config.decoder_config
+        settings = config.settings
         if (
-            isinstance(config.method_config, LatentResamplerConfig)
-            and config.method_config.output_config is not None
+            isinstance(settings, LatentResamplerConfig)
+            and settings.output_config is not None
         ):
             if not config.use_native_decoder:
                 raise ValueError(
                     "Latent output_config conflicts with the selected restoration."
                 )
-            decoder = config.method_config.output_config
+            decoder = settings.output_config
             if type(decoder) is not CrossAttentionDecoderConfig:
                 raise TypeError("output_config requires a CrossAttentionDecoderConfig.")
         if decoder is not None:
@@ -286,7 +305,7 @@ class CompressionValidator:
                     f"{visit.path} cannot use an original patch grid after sequence compression."
                 )
             if (
-                compression.option is CompressionOptions.DYNAMIC_CHUNK
+                compression.selected_option is CompressionOptions.DYNAMIC_CHUNK
                 and visit.config.requires_fixed_sequence
             ):
                 raise ValueError(
@@ -313,24 +332,19 @@ class CompressionValidator:
 
     @classmethod
     def validate_method(cls, config: CompressionConfig) -> None:
-        from emperor.compression._projection import RowProjection, TokenProjection
+        from emperor.compression._projection import TokenProjection
 
         if config.scorer_config is not None:
             cls.validate_scorer(
                 config.scorer_config, config.feature_width, config.slot_budget
             )
-            projection = (
-                TokenProjection
-                if config.option in (None, CompressionOptions.SOFT_SLOT)
-                else RowProjection
-            )
-            projection.VALIDATOR.validate_template(
+            TokenProjection.VALIDATOR.validate_template(
                 config.scorer_config, config.feature_width, config.slot_budget
             )
 
     @staticmethod
     def __validate_legacy_method(config: CompressionConfig) -> None:
-        if config.option is CompressionOptions.TOKEN_MIXER:
+        if config.selected_option is CompressionOptions.TOKEN_MIXER:
             if config.scorer_config is not None:
                 raise ValueError("TOKEN_MIXER does not use scorer_config.")
         elif (
@@ -373,6 +387,10 @@ class CompressionValidator:
         return {
             "method_config": "branch",
             "decoder_config": "branch",
+            "attention_config": "branch",
+            "output_config": "branch",
+            "similarity_model_config": "branch",
+            "boundary_model_config": "branch",
             "scorer_config": "branch",
             "compression_model_config": "branch",
             "decompression_model_config": "branch",
@@ -547,16 +565,38 @@ class CompressionValidator:
             )
 
     @staticmethod
-    def validate_token_mixer_option(option: object) -> None:
-        if option is not CompressionOptions.TOKEN_MIXER:
+    def validate_option(option: object) -> None:
+        if option is not None and not isinstance(option, CompressionOptions):
             raise TypeError("Compression option must be a CompressionOptions member.")
 
     @staticmethod
-    def validate_overrides(overrides: object) -> None:
+    def validate_assignment(
+        config: CompressionMethodConfig, name: str, value: object
+    ) -> None:
+        if name == "option":
+            if value is not type(config).OPTION:
+                raise ValueError("Cannot change a concrete compression method.")
+        elif value is not None:
+            raise ValueError(f"{type(config).__name__} does not accept {name}.")
+
+    @classmethod
+    def validate_overrides(cls, config: CompressionConfig, overrides: object) -> None:
         from emperor.compression._config import CompressionConfig
 
-        if overrides is not None and not isinstance(overrides, CompressionConfig):
+        if overrides is None:
+            return
+        if not isinstance(overrides, CompressionConfig):
             raise TypeError("Compression overrides must be a CompressionConfig.")
+        if isinstance(overrides, CompressionMethodConfig) and type(
+            overrides
+        ) is not type(config):
+            raise ValueError("Concrete overrides must match the compression method.")
+        if isinstance(config, CompressionMethodConfig):
+            for setting in fields(config):
+                if not setting.init:
+                    value = getattr(overrides, setting.name, None)
+                    if value is not None:
+                        cls.validate_assignment(config, setting.name, value)
 
     @staticmethod
     def validate_scorer(
@@ -571,7 +611,7 @@ class CompressionValidator:
             ("output_dim", max_slots),
         ):
             value = getattr(scorer_config, name)
-            if value is not None and value != expected:
+            if value is not None and (type(value) is not int or value != expected):
                 raise ValueError(
                     f"Compression scorer {name} must be {expected}, got {value}."
                 )

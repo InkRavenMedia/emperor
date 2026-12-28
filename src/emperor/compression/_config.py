@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Self, TypeVar, cast
 
 from emperor.compression._methods import (
     CompressionMethodConfig,
     CrossAttentionDecoderConfig,
     DecoderConfig,
+    DynamicChunkConfig,
     LatentResamplerConfig,
     LocalGroupConfig,
+    LocalPoolConfig,
+    LocalProjectionConfig,
+    OptimalTransportConfig,
     PatchLayoutConfig,
+    SoftClusterConfig,
+    SpectralConfig,
+    SuperTokenConfig,
     TokenFuserDecoderConfig,
+    TokenMergeConfig,
 )
 from emperor.compression._options import (
     CompressionAxisOptions,
@@ -40,7 +48,7 @@ class CompressionConfig(ConfigBase):
     max_slots: int | None = optional_field(
         "Compressed width or token count. A slot budget includes protected positions."
     )
-    scorer_config: LinearLayerConfig | None = optional_field(
+    scorer_config: ConfigBase | None = optional_field(
         "SOFT_SLOT, SOFT_CLUSTER or OPTIMAL_TRANSPORT linear or adaptive scorer. Scores each input token, or each "
         "scalar for FEATURE. Defaults to an inherited template or a biased linear."
     )
@@ -77,7 +85,7 @@ class CompressionConfig(ConfigBase):
     )
 
     method_config: CompressionMethodConfig | None = optional_field(
-        "Optional typed settings for the selected method. The method owns its defaults."
+        "Nested settings also select the method when option is omitted."
     )
     decoder_option: DecoderOptions | None = optional_field(
         "Override native sequence recovery with CROSS_ATTENTION or TOKEN_FUSER."
@@ -88,6 +96,25 @@ class CompressionConfig(ConfigBase):
     patch_layout: PatchLayoutConfig | None = optional_field(
         "Original patch grid and leading special positions for spatial or ordered methods."
     )
+
+    @property
+    def selected_option(self) -> CompressionOptions:
+        """Resolve the current settings without copying an inferred choice into the template."""
+        self.VALIDATOR.validate_option(self.option)
+        if self.option is not None:
+            return self.option
+        settings = self.method_config
+        if (
+            isinstance(settings, CompressionMethodConfig)
+            and settings.OPTION is not None
+        ):
+            return settings.OPTION
+        return CompressionOptions.SOFT_SLOT
+
+    @property
+    def settings(self) -> CompressionMethodConfig | None:
+        """Read method fields directly on a concrete config or from a nested template."""
+        return self if isinstance(self, CompressionMethodConfig) else self.method_config
 
     @property
     def feature_width(self) -> int:
@@ -110,11 +137,12 @@ class CompressionConfig(ConfigBase):
         if (
             length is None
             or self.max_slots is None
-            or self.option is CompressionOptions.DYNAMIC_CHUNK
+            or self.selected_option is CompressionOptions.DYNAMIC_CHUNK
         ):
             return None
-        if isinstance(self.method_config, LocalGroupConfig):
-            size = self.method_config.group_size
+        settings = self.settings
+        if isinstance(settings, LocalGroupConfig):
+            size = settings.group_size
             if size is not None:
                 self.VALIDATOR.validate_local_size(size, length, self.max_slots)
                 return (length + size - 1) // size
@@ -122,9 +150,19 @@ class CompressionConfig(ConfigBase):
 
     @property
     def uses_scorer_template(self) -> bool:
-        return (self.option or CompressionOptions.SOFT_SLOT).uses_scorer and (
+        return self.selected_option.uses_scorer and (
             getattr(self.method_config, "scorer_config", None) is None
         )
+
+    @property
+    def resolved_scorer(self) -> ConfigBase | None:
+        settings = self.method_config
+        if (
+            isinstance(settings, (SoftClusterConfig, OptimalTransportConfig))
+            and settings.scorer_config is not None
+        ):
+            return settings.scorer_config
+        return self.scorer_config
 
     @property
     def use_native_decoder(self) -> bool:
@@ -143,11 +181,8 @@ class CompressionConfig(ConfigBase):
         return self.decoder_option
 
     def method_or_default(self, settings: type[_Settings]) -> _Settings:
-        return (
-            cast(_Settings, self.method_config)
-            if self.method_config is not None
-            else settings()
-        )
+        configured = self.settings
+        return cast(_Settings, configured) if configured is not None else settings()
 
     def resolved_decoder(self) -> DecoderConfig | None:
         decoder = self.decoder_config
@@ -157,7 +192,7 @@ class CompressionConfig(ConfigBase):
             elif self.decoder_option is DecoderOptions.CROSS_ATTENTION:
                 decoder = CrossAttentionDecoderConfig()
             elif (
-                self.option is CompressionOptions.LATENT_RESAMPLER
+                self.selected_option is CompressionOptions.LATENT_RESAMPLER
                 and self.use_native_decoder
             ):
                 decoder = (
@@ -171,75 +206,31 @@ class CompressionConfig(ConfigBase):
     @property
     def requires_fixed_sequence(self) -> bool:
         return self.axis is not CompressionAxisOptions.FEATURE and (
-            self.option
+            self.selected_option
             in (CompressionOptions.TOKEN_MIXER, CompressionOptions.SUPER_TOKEN)
             or self.patch_layout is not None
             or self.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
         )
 
     def _registry_owner(self) -> type[Compression]:
-        if self.option is None or self.option is CompressionOptions.SOFT_SLOT:
-            from emperor.compression._variants.soft_slot import SoftSlotCompression
-
-            return SoftSlotCompression
-        if self.option is CompressionOptions.SOFT_CLUSTER:
-            from emperor.compression._variants.soft_cluster import (
-                SoftClusterCompression,
-            )
-
-            return SoftClusterCompression
-        if self.option is CompressionOptions.LOCAL_POOL:
-            from emperor.compression._variants.local_pool import LocalPoolCompression
-
-            return LocalPoolCompression
-        if self.option is CompressionOptions.LOCAL_PROJECTION:
-            from emperor.compression._variants.local_projection import (
-                LocalProjectionCompression,
-            )
-
-            return LocalProjectionCompression
-        if self.option is CompressionOptions.SUPER_TOKEN:
-            from emperor.compression._variants.super_token import SuperTokenCompression
-
-            return SuperTokenCompression
-        if self.option is CompressionOptions.LATENT_RESAMPLER:
-            from emperor.compression._variants.latent_resampler import (
-                LatentResamplerCompression,
-            )
-
-            return LatentResamplerCompression
-        if self.option is CompressionOptions.TOKEN_MERGE:
-            from emperor.compression._variants.token_merge import TokenMergeCompression
-
-            return TokenMergeCompression
-        if self.option is CompressionOptions.SPECTRAL:
-            from emperor.compression._variants.spectral import SpectralCompression
-
-            return SpectralCompression
-        if self.option is CompressionOptions.OPTIMAL_TRANSPORT:
-            from emperor.compression._variants.optimal_transport import (
-                OptimalTransportCompression,
-            )
-
-            return OptimalTransportCompression
-        if self.option is CompressionOptions.DYNAMIC_CHUNK:
-            from emperor.compression._variants.dynamic_chunk import (
-                DynamicChunkCompression,
-            )
-
-            return DynamicChunkCompression
-        self.VALIDATOR.validate_token_mixer_option(self.option)
-        from emperor.compression._variants.token_mixer import TokenMixerCompression
-
-        return TokenMixerCompression
+        config_type = _CONFIG_TYPES[self.selected_option]
+        return cast("type[Compression]", config_type().registry_owner())
 
     def build(self, overrides: ConfigBase | None = None) -> Compression:
-        self.VALIDATOR.validate_overrides(overrides)
-        overrides = cast(CompressionConfig | None, overrides)
         selection = self
-        if overrides is not None and overrides.option is not None:
-            selection = replace(self, option=overrides.option)
+        if isinstance(overrides, CompressionConfig) and not isinstance(
+            self, CompressionMethodConfig
+        ):
+            if overrides.option is not None or (
+                self.option is None and overrides.method_config is not None
+            ):
+                selection = overrides
         return selection.registry_owner()(self, overrides)
+
+    def update(self, other: ConfigBase) -> Self:
+        self.VALIDATOR.validate_overrides(self, other)
+        super().update(other)
+        return self
 
     def with_scorer_template(
         self, template: LinearLayerConfig | None, input_dim: int | None
@@ -257,3 +248,169 @@ class CompressionConfig(ConfigBase):
             bias_flag=True if template.bias_flag is None else template.bias_flag,
         )
         return replace(self, scorer_config=scorer)
+
+
+@dataclass(kw_only=True)
+class _ConcreteCompressionConfig(CompressionConfig, CompressionMethodConfig):
+    """The concrete class fixes the pair. Only its inputs belong in a saved config."""
+
+    option: CompressionOptions | None = field(default=None, init=False, repr=False)
+    method_config: CompressionMethodConfig | None = field(
+        default=None, init=False, repr=False
+    )
+    patch_layout: PatchLayoutConfig | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.option = self.OPTION
+        super().__post_init__()
+
+    def __setattr__(self, name: str, value: object) -> None:
+        setting = self.__dataclass_fields__.get(name)
+        if setting is not None and not setting.init:
+            self.VALIDATOR.validate_assignment(self, name, value)
+        super().__setattr__(name, value)
+
+
+@dataclass(kw_only=True)
+class _SlotCompressionConfig(_ConcreteCompressionConfig):
+    # The method fields take precedence for assignment and local projection configs.
+    scorer_config: ConfigBase | None = field(default=None, init=False, repr=False)
+    compression_model_config: ConfigBase | None = field(
+        default=None, init=False, repr=False
+    )
+    decompression_model_config: ConfigBase | None = field(
+        default=None, init=False, repr=False
+    )
+
+
+@dataclass(kw_only=True)
+class _PatchCompressionConfig(_SlotCompressionConfig):
+    patch_layout: PatchLayoutConfig | None = optional_field(
+        "Original patch grid and leading special positions supplied by the image model."
+    )
+
+
+@dataclass(kw_only=True)
+class SoftSlotCompressionConfig(_ConcreteCompressionConfig):
+    OPTION = CompressionOptions.SOFT_SLOT
+
+    compression_model_config: ConfigBase | None = field(
+        default=None, init=False, repr=False
+    )
+    decompression_model_config: ConfigBase | None = field(
+        default=None, init=False, repr=False
+    )
+
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.soft_slot import SoftSlotCompression
+
+        return SoftSlotCompression
+
+
+@dataclass(kw_only=True)
+class TokenMixerCompressionConfig(_ConcreteCompressionConfig):
+    OPTION = CompressionOptions.TOKEN_MIXER
+
+    scorer_config: ConfigBase | None = field(default=None, init=False, repr=False)
+
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.token_mixer import TokenMixerCompression
+
+        return TokenMixerCompression
+
+
+@dataclass(kw_only=True)
+class SoftClusterCompressionConfig(SoftClusterConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.soft_cluster import SoftClusterCompression
+
+        return SoftClusterCompression
+
+
+@dataclass(kw_only=True)
+class LocalPoolCompressionConfig(LocalPoolConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.local_pool import LocalPoolCompression
+
+        return LocalPoolCompression
+
+
+@dataclass(kw_only=True)
+class LocalProjectionCompressionConfig(LocalProjectionConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.local_projection import (
+            LocalProjectionCompression,
+        )
+
+        return LocalProjectionCompression
+
+
+@dataclass(kw_only=True)
+class SuperTokenCompressionConfig(SuperTokenConfig, _PatchCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.super_token import SuperTokenCompression
+
+        return SuperTokenCompression
+
+
+@dataclass(kw_only=True)
+class LatentResamplerCompressionConfig(LatentResamplerConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.latent_resampler import (
+            LatentResamplerCompression,
+        )
+
+        return LatentResamplerCompression
+
+
+@dataclass(kw_only=True)
+class TokenMergeCompressionConfig(TokenMergeConfig, _PatchCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.token_merge import TokenMergeCompression
+
+        return TokenMergeCompression
+
+
+@dataclass(kw_only=True)
+class SpectralCompressionConfig(SpectralConfig, _PatchCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.spectral import SpectralCompression
+
+        return SpectralCompression
+
+
+@dataclass(kw_only=True)
+class OptimalTransportCompressionConfig(OptimalTransportConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.optimal_transport import (
+            OptimalTransportCompression,
+        )
+
+        return OptimalTransportCompression
+
+
+@dataclass(kw_only=True)
+class DynamicChunkCompressionConfig(DynamicChunkConfig, _SlotCompressionConfig):
+    def _registry_owner(self) -> type[Compression]:
+        from emperor.compression._variants.dynamic_chunk import DynamicChunkCompression
+
+        return DynamicChunkCompression
+
+
+# Enum-based templates and CLI flags use the same owners as concrete configs.
+_CONFIG_TYPES = {
+    config.OPTION: config
+    for config in (
+        SoftSlotCompressionConfig,
+        TokenMixerCompressionConfig,
+        SoftClusterCompressionConfig,
+        LocalPoolCompressionConfig,
+        LocalProjectionCompressionConfig,
+        SuperTokenCompressionConfig,
+        LatentResamplerCompressionConfig,
+        TokenMergeCompressionConfig,
+        SpectralCompressionConfig,
+        OptimalTransportCompressionConfig,
+        DynamicChunkCompressionConfig,
+    )
+}

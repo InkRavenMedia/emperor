@@ -131,7 +131,11 @@ def module_configuration(
     if config is None:
         return None
 
+    from emperor.compression import CompressionConfig
+
     config_fields = fields(config)
+    if isinstance(config, CompressionConfig):
+        config_fields = tuple(setting for setting in config_fields if setting.init)
     if len(config_fields) > limits.maximum_configuration_fields:
         raise InspectionError(
             "Inspection configuration field limit of "

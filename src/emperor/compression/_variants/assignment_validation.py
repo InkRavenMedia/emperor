@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from emperor.compression._methods import OptimalTransportConfig, SoftClusterConfig
 from emperor.compression._projection import RowProjection
 from emperor.compression._validation import CompressionValidator
+from emperor.linears import LinearLayerConfig
 
 if TYPE_CHECKING:
     from emperor.compression._config import CompressionConfig
@@ -14,13 +15,16 @@ if TYPE_CHECKING:
 class AssignmentValidator(CompressionValidator):
     @classmethod
     def validate_method(cls, config: CompressionConfig) -> None:
-        super().validate_method(config)
-        settings = config.method_config
+        settings = config.settings
         if isinstance(settings, (SoftClusterConfig, OptimalTransportConfig)):
             cls.validate_temperature(settings.temperature)
-            RowProjection.VALIDATOR.validate_template(
-                settings.scorer_config, config.feature_width, config.slot_budget
+        if isinstance(config.scorer_config, LinearLayerConfig):
+            cls.validate_scorer(
+                config.scorer_config, config.feature_width, config.slot_budget
             )
+        RowProjection.VALIDATOR.validate_template(
+            config.resolved_scorer, config.feature_width, config.slot_budget
+        )
 
 
 class TransportValidator(AssignmentValidator):

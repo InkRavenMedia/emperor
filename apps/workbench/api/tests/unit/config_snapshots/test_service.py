@@ -149,6 +149,30 @@ class ConfigSnapshotServiceAdaptiveValidationTests(unittest.TestCase):
         self.assertEqual(details["decoder_option"], "TOKEN_FUSER")
         self.assertIn("transformer.compressor.decoder.scorer", nodes)
 
+    def test_concrete_compression_snapshot_reopens_with_native_recovery(self) -> None:
+        template = {
+            "type": "LocalPoolCompressionConfig",
+            "max_slots": 10,
+            "group_size": 5,
+            "interpolation_flag": True,
+        }
+        snapshot = self.service.create_snapshot(
+            model="vit/linear",
+            preset="baseline",
+            name="Pool five positions per slot",
+            overrides={"STACK_COMPRESSION_CONFIG": json.dumps(template)},
+        )
+        (reopened,) = self.service.list_snapshots(snapshot.model)
+        settings = self.service.canonical_overrides(reopened)
+        self.assertEqual(json.loads(settings["STACK_COMPRESSION_CONFIG"]), template)
+        package = ModelPackageCatalog(project_adapter_client()).select(snapshot.model)
+        result = InspectionService(InProcessInspectionExecutor()).inspect(
+            package, preset="baseline", overrides=settings, dataset="Mnist"
+        )
+        node = next(n for n in result.nodes if n.path == "transformer.compressor")
+        self.assertEqual(node.details["compression_method"], "LOCAL_POOL")
+        self.assertEqual(node.details["decoder_option"], "NATIVE")
+
     def test_append_snapshot_reopens_with_its_custom_generator_and_gate(self) -> None:
         template = {
             "type": "CompressionConfig",
