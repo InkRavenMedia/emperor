@@ -141,6 +141,8 @@ def resolve_compression(
         config = config_type()
     if not isinstance(cast(object, config), CompressionConfig):
         raise TypeError(f"{prefix}_config must be a CompressionConfig.")
+    if config.input_dim is not None and type(config.input_dim) is not int:
+        raise ValueError(f"{prefix}_config input_dim must be an integer.")
     if config.axis is not None and config.axis is not axis:
         raise ValueError(f"{prefix} requires the {axis.name} axis for this model.")
     if slots is not None and config.max_slots not in (None, slots):
@@ -150,10 +152,12 @@ def resolve_compression(
             f"{prefix}_share_parameters_flag conflicts with the configured sharing."
         )
     if option is not None:
-        if config.option is None and config.method_config is None:
-            config = replace(config, option=option)
-        elif config.selected_option is not option:
+        if (
+            config.option is not None or config.method_config is not None
+        ) and config.selected_option is not option:
             raise ValueError(f"{prefix}_option conflicts with the configured method.")
+        if config.option is None:
+            config = replace(config, option=option)
     if scorer is not None:
         if not isinstance(cast(object, scorer), LinearLayerConfig):
             raise TypeError(
