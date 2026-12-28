@@ -2675,8 +2675,8 @@ ATTN_GROUPING_ATTENTION_HIDDEN_DIM: Annotated[int | None, _attn_grouping] = None
 ATTN_GROUPING_RMS_NORM_EPSILON: Annotated[float | None, _attn_grouping] = None
 
 
-_workbench_config_schema_boundary = Section(("Workbench Config Schema Boundary",))
-_PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+_config_schema_boundary = Section(("Config Schema Boundary",))
+_PUBLIC_CONFIG_KEYS: Annotated[set[str], _config_schema_boundary] = {
     "RESIDUAL_COEFFICIENT_ACTIVATION",
     "SOFT_MOE_CONFIG",
     "GENERATOR_DEPTH",
@@ -2689,9 +2689,7 @@ _PUBLIC_CONFIG_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
     "LEARNING_RATE",
     "NUM_EPOCHS",
 }
-_PUBLIC_CONFIG_PREFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_PREFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "ATTN_SOURCE_MEMORY_",
     "ADAPTIVE_GENERATOR_STACK_",
     "WEIGHT_",
@@ -2723,9 +2721,7 @@ _PUBLIC_CONFIG_PREFIXES: Annotated[
     "MONITOR_",
     "RESIDUAL_STACK_",
 )
-_PUBLIC_CONFIG_SUFFIXES: Annotated[
-    tuple[str, ...], _workbench_config_schema_boundary
-] = (
+_PUBLIC_CONFIG_SUFFIXES: Annotated[tuple[str, ...], _config_schema_boundary] = (
     "MEMORY_NUM_MEMORY_SLOTS",
     "_GROUP_COUNT",
     "_CHUNK_SIZE",
@@ -2736,7 +2732,7 @@ _PUBLIC_CONFIG_SUFFIXES: Annotated[
     "_RESIDUAL_RMS_NORM_EPSILON",
     "_RESIDUAL_MODEL_FLAG",
 )
-CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _workbench_config_schema_boundary] = {
+CONFIG_SCHEMA_SKIP_KEYS: Annotated[set[str], _config_schema_boundary] = {
     key
     for key in globals()
     if key.isupper()
