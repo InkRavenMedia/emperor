@@ -28,21 +28,19 @@ if TYPE_CHECKING:
 
 
 class LatentTreeStep(ReasoningStep):
-    """Expand one breadth-first tree and reduce it to one answer event."""
-
     VALIDATOR = LatentTreeValidator
 
     def __init__(self, cfg: LatentTreeRecurrentConfig) -> None:
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
-        self.depth = cfg.tree_depth
-        self.actions = cfg.action_count
+        self.depth = cast(int, cfg.tree_depth)
+        self.actions = cast(int, cfg.action_count)
         self.nodes = cfg.bounded_node_count()
-        self.max_elements = cfg.max_tree_elements
-        self.discount = cfg.discount
-        self.backup_mix = cfg.backup_mix
-        self.residual_transition = cfg.residual_transition_flag
-        self.normalize_latents = cfg.normalize_latents_flag
+        self.max_elements = cast(int, cfg.max_tree_elements)
+        self.discount = cast(float, cfg.discount)
+        self.backup_mix = cast(float, cfg.backup_mix)
+        self.residual_transition = cast(bool, cfg.residual_transition_flag)
+        self.normalize_latents = cast(bool, cfg.normalize_latents_flag)
         self.action = RecurrentProjection(
             cfg.action_config, width, self.actions * width
         )
@@ -51,7 +49,6 @@ class LatentTreeStep(ReasoningStep):
         self.readout = RecurrentProjection(cfg.readout_config, self.actions, width)
 
     def backup(self, rewards: tuple[Tensor, ...], values: tuple[Tensor, ...]) -> Tensor:
-        """Reduce [...,parent,action] rewards and [...,child] values to root Q."""
         descendants = values[-1]
         for level in range(self.depth - 1, 0, -1):
             q = rewards[level] + self.discount * descendants.reshape_as(rewards[level])
@@ -78,8 +75,6 @@ class LatentTreeStep(ReasoningStep):
         inputs = replace(state.layer_state_for_transition(parent.clone()), loss=None)
         if not isinstance(inputs, LatentTreeLayerState):
             return inputs
-        # The public Q vector is an output only. Preserve padding in the
-        # processor's masked input even for a typed planning caller.
         return MaskedSequenceLayerState(
             hidden=inputs.hidden,
             key_padding_mask=inputs.key_padding_mask,
@@ -110,8 +105,6 @@ class LatentTreeStep(ReasoningStep):
         for level in range(self.depth):
             rewards.append(self.reward(frontier))
             children: list[Tensor] = []
-            # Keep the original batch and token axes intact for each parent.
-            # A sibling never consumes another sibling's loss or private state.
             for parent in frontier.unbind(-2):
                 inputs = self._branch_input(recurrent_state, parent)
                 result = self.pipeline.process_recurrent_transition(

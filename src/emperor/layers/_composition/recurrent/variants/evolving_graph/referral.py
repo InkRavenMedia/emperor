@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor, nn
@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 class EdgeAddresses(Module):
-    """Sharpen legal target masses, keeping padded source rows exactly zero."""
-
     def __init__(self, template: ConfigBase | None, dim: int, epsilon: float) -> None:
         super().__init__()
         self.temperature = RecurrentProjection(template, dim, 1)
@@ -27,7 +25,6 @@ class EdgeAddresses(Module):
 
     @staticmethod
     def positive(logits: Tensor) -> Tensor:
-        # The paper shifts the input so zero logits yield a factor of one.
         return softplus(logits + math.log(math.expm1(1.0)))
 
     @staticmethod
@@ -45,16 +42,14 @@ class EdgeAddresses(Module):
 
 
 class EdgeReferral(Module):
-    """Each outgoing slot attends jointly to an intermediate node and one of its edges."""
-
     def __init__(self, config: EvolvingGraphRecurrentConfig, width: int) -> None:
         super().__init__()
-        dim = config.edge_dim
-        slots = config.edge_slots
+        dim = cast(int, config.edge_dim)
+        slots = cast(int, config.edge_slots)
         self.axes = (slots, dim)
         self.scale = dim**-0.5
         role = config.referral_config
-        self.sharpen = EdgeAddresses(role, dim, config.address_epsilon)
+        self.sharpen = EdgeAddresses(role, dim, cast(float, config.address_epsilon))
         self.node_query = RecurrentProjection(role, width, slots * dim)
         self.factors = RecurrentProjection(role, width, slots * 3)
         self.first_key = RecurrentProjection(role, dim, slots * dim)
@@ -73,8 +68,6 @@ class EdgeReferral(Module):
     def _weights(
         self, nodes: Tensor, edges: Tensor, addresses: Tensor, allowed: Tensor
     ) -> tuple[Tensor, Tensor]:
-        # i and j are source and intermediate nodes. h is the output slot,
-        # a indexes a previous outgoing slot of either i or j.
         precision = addresses.dtype
         query = (
             self.node_query(nodes).unflatten(-1, self.axes).to(precision) * self.scale
@@ -119,7 +112,6 @@ class EdgeReferral(Module):
     ) -> tuple[Tensor, Tensor]:
         previous = self.sharpen(addresses, edges, allowed)
         source_weights, joint = self._weights(nodes, edges, previous, allowed)
-        # One matrix product over the joint (node, slot) axis composes both hops.
         targets = torch.bmm(joint.flatten(1, 2).flatten(-2), previous.flatten(1, 2))
         updated = self._update_features(nodes, edges, source_weights, joint)
         updated = updated.masked_fill(~allowed.any(-1)[:, :, None, None], 0)
@@ -127,14 +119,12 @@ class EdgeReferral(Module):
 
 
 class EdgeAugmentedAttention(Module):
-    """A node's content logits and mixed edge addresses jointly weight its messages."""
-
     def __init__(self, config: EvolvingGraphRecurrentConfig, width: int) -> None:
         super().__init__()
-        dim = config.edge_dim
+        dim = cast(int, config.edge_dim)
         role = config.message_config
         self.scale = dim**-0.5
-        self.sharpen = EdgeAddresses(role, dim, config.address_epsilon)
+        self.sharpen = EdgeAddresses(role, dim, cast(float, config.address_epsilon))
         self.node_query = RecurrentProjection(role, width, dim)
         self.node_key = RecurrentProjection(role, width, dim)
         self.edge_key = RecurrentProjection(role, dim, dim)

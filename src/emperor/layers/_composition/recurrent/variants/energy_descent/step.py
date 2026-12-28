@@ -35,21 +35,20 @@ class EnergyDescentStep(ReasoningStep):
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
         self.energy_head = (
-            # A final additive bias vanishes from the state derivative.
             nn.Sequential(
                 nn.Linear(width, width), nn.SiLU(), nn.Linear(width, 1, bias=False)
             )
             if cfg.energy_head_config is None
             else RecurrentProjection(cfg.energy_head_config, width, 1)
         )
-        self.step_size = cfg.step_size
-        self.noise_scale = cfg.noise_scale
-        self.initial_scale = cfg.initialization_standard_deviation
-        self.joint_projection = cfg.projection_over_sequence_flag
+        self.step_size = cast(float, cfg.step_size)
+        self.noise_scale = cast(float, cfg.noise_scale)
+        self.initial_scale = cast(float, cfg.initialization_standard_deviation)
+        self.joint_projection = cast(bool, cfg.projection_over_sequence_flag)
         self.requires_sequence_input = (
             self.requires_sequence_input or self.joint_projection
         )
-        self.epsilon = cfg.rms_epsilon
+        self.epsilon = cast(float, cfg.rms_epsilon)
 
     def initialize_recurrent_state(
         self, state: LayerState, include_caller_loss: bool = True
@@ -98,8 +97,6 @@ class EnergyDescentStep(ReasoningStep):
 
     @staticmethod
     def _ordinary_context(state: LayerState) -> LayerState:
-        # A mask or encoder tensor created inside inference_mode cannot be
-        # saved for the local backward pass. Preserve the caller's objects.
         copies = {
             field.name: value.clone()
             for field in fields(state)
@@ -134,8 +131,6 @@ class EnergyDescentStep(ReasoningStep):
             and target_state is None
             and recurrent_state.residual_state is not None
         ):
-            # Local autograd consumes the probe's graph. Advance the persistent
-            # residual history with detached values, as at a depth handoff.
             target_state = recurrent_state
             recurrent_state = cast(EnergyDescentState, self.fork(recurrent_state))
         output = self.pipeline.process_recurrent_transition(
@@ -169,8 +164,6 @@ class EnergyDescentStep(ReasoningStep):
         if self.noise_scale:
             point = point + self.noise_scale * torch.randn_like(point)
 
-        # The local derivative is with respect to the perturbed point, not
-        # the previous state. Tracked ticks also need mixed second derivatives.
         tracked = torch.is_grad_enabled() and not torch.is_inference_mode_enabled()
         with (
             torch.inference_mode(False),

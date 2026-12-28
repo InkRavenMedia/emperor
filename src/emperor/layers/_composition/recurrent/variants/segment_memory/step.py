@@ -28,15 +28,13 @@ if TYPE_CHECKING:
 
 
 class SegmentMemoryStep(ReasoningStep):
-    """One outer step scans all segments, always starting from fresh read slots."""
-
     VALIDATOR = SegmentMemoryValidator
 
     def __init__(self, cfg: SegmentMemoryRecurrentConfig) -> None:
         super().__init__(cfg)
         self.requires_sequence_input = True
-        self.segment_length = cfg.segment_length
-        self.detach_memory = cfg.detach_memory_flag
+        self.segment_length = cast(int, cfg.segment_length)
+        self.detach_memory = cast(bool, cfg.detach_memory_flag)
         self.native_sequence = cfg.native_sequence_block()
         self.mix_rows = (
             not self.native_sequence
@@ -49,7 +47,7 @@ class SegmentMemoryStep(ReasoningStep):
         )
         width = cast(int, cfg.output_dim)
         self.initial_memory = nn.Parameter(
-            torch.randn(cfg.memory_slots, width) * width**-0.5
+            torch.randn(cast(int, cfg.memory_slots), width) * width**-0.5
         )
 
     def initialize_recurrent_state(
@@ -140,7 +138,6 @@ class SegmentMemoryStep(ReasoningStep):
         rows = inputs.reshape(-1, inputs.size(-1))
         active = None
         if padding is not None:
-            # Read and write slots are always valid, even for an empty example.
             active = (~padding).flatten().nonzero().flatten()
             rows = rows.index_select(0, active)
         result = self._run_block(LayerState(rows))

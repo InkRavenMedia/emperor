@@ -33,14 +33,6 @@ class _DimensionOverrides(Protocol):
 def build_stage(
     stage: ConfigBase, *, input_dim: int | None, output_dim: int | None
 ) -> Module:
-    if isinstance(stage, RecurrentCompositionConfig):
-        # A fresh subclass instance would reset method-specific defaults while
-        # binding the two dimensions. Preserve every caller-selected option.
-        return replace(
-            stage,
-            input_dim=stage.input_dim if input_dim is None else input_dim,
-            output_dim=stage.output_dim if output_dim is None else output_dim,
-        ).build()
     overrides_type = cast(_DimensionOverrides, type(stage))
     overrides = overrides_type(input_dim=input_dim, output_dim=output_dim)
     return stage.build(overrides=overrides)
@@ -86,7 +78,7 @@ class ThreeStageFeatures(nn.Module):
                 input_dim=config.hidden_dim,
                 output_dim=config.hidden_dim,
             )
-            self.program = main
+            self.program = main.with_defaults()
         self.single_token_sequence = uses_soft_experts(main)
         self.main_model = build_stage(
             main,
@@ -161,7 +153,6 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
         support_outputs: Tensor,
         support_mask: Tensor | None = None,
     ) -> Tensor | tuple[Tensor, Tensor]:
-        """Classify one query per row from that row's valid demonstrations."""
         program = self.program
         if program is None or program.output_dim is None or program.num_classes is None:
             raise ValueError("forward_episode requires LatentProgramRecurrentConfig.")
@@ -180,17 +171,14 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
                 "support_inputs must match the floating query batch and features in [B,S,...] order."
             )
         batch, size = support_inputs.shape[:2]
-        if not 1 <= size <= program.max_support_pairs:
+        if not 1 <= size <= cast(int, program.max_support_pairs):
             raise ValueError(
                 "The episode must have between one and max_support_pairs demonstrations."
             )
-        if (
-            max(
-                support_inputs.numel(),
-                batch * size * (program.output_dim + program.num_classes),
-            )
-            > program.max_episode_elements
-        ):
+        if max(
+            support_inputs.numel(),
+            batch * size * (program.output_dim + program.num_classes),
+        ) > cast(int, program.max_episode_elements):
             raise ValueError("The episode exceeds max_episode_elements.")
         if support_outputs.dtype != torch.long or support_outputs.shape != (
             batch,
@@ -209,7 +197,6 @@ class ThreeStageClassifier(ThreeStageFeatures, ClassifierExperiment):
             )
         mask = support_mask.to(self.device)
         valid = mask.flatten().nonzero(as_tuple=True)[0]
-        # Padding must never enter an adaptive generator, including in backward.
         rows = (
             support_inputs.to(self.device)
             .reshape(batch * size, -1)

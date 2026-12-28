@@ -26,6 +26,7 @@ class RecurrentLayer(RecurrentCompositionAbstract):
     ) -> None:
         super().__init__(cfg, overrides)
         self.cfg: RecurrentLayerConfig
+        self.cfg = self.cfg.with_defaults()
         self.recurrent_iteration_schedule = RecurrentIterationSchedule(self.cfg)
         self.max_steps: int = self.cfg.max_steps
         self.block_config: ConfigBase = self.cfg.block_config

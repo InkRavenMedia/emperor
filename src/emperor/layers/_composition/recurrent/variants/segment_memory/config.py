@@ -1,48 +1,42 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from emperor._validation import ConfigurationVisit
 from emperor.config import optional_field
-from emperor.layers._composition.recurrent.config import RecurrentLayerConfig
+from emperor.layers._composition.recurrent.config import (
+    RecurrentDefaults,
+    RecurrentLayerConfig,
+)
 
 
 @dataclass
 class SegmentMemoryRecurrentConfig(RecurrentLayerConfig):
-    """Scan a sequence with shared read and write memory at segment boundaries."""
-
-    segment_length: int = field(
-        default=2,
-        metadata={
-            "help": "Positive number of public tokens per segment, excluding memory."
-        },
+    segment_length: int | None = optional_field(
+        "Positive number of public tokens per segment, excluding memory."
     )
-    memory_slots: int = field(
-        default=1,
-        metadata={
-            "help": "Positive number of memory tokens prepended and appended to every segment."
-        },
+    memory_slots: int | None = optional_field(
+        "Positive number of memory tokens prepended and appended to every segment."
     )
-    max_segments: int = field(
-        default=512,
-        metadata={
-            "help": "Maximum shared processor invocations per full sequence scan."
-        },
+    max_segments: int | None = optional_field(
+        "Maximum shared processor invocations per full sequence scan."
     )
-    max_segment_tokens: int = field(
-        default=4096,
-        metadata={
-            "help": "Maximum augmented segment length, including both banks of memory slots."
-        },
+    max_segment_tokens: int | None = optional_field(
+        "Maximum augmented segment length, including both banks of memory slots."
     )
-    detach_memory_flag: bool = field(
-        default=False,
-        metadata={
-            "help": "Stop gradients through write slots before the next segment."
-        },
+    detach_memory_flag: bool | None = optional_field(
+        "Stop gradients through write slots before the next segment."
     )
     pointwise_mixing_flag: bool | None = optional_field(
         "Add a masked mean to each augmented input, using prefix means for causal "
         "models. Defaults to enabled for pointwise stacks and disabled for "
         "native sequence processors."
+    )
+
+    DEFAULTS = RecurrentDefaults(
+        segment_length=2,
+        memory_slots=1,
+        max_segments=512,
+        max_segment_tokens=4096,
+        detach_memory_flag=False,
     )
 
     def native_sequence_block(self) -> bool:

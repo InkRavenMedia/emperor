@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar
+from dataclasses import dataclass, field, fields, replace
+from typing import TYPE_CHECKING, ClassVar, Protocol, Self, TypeVar, runtime_checkable
 
 from emperor.compression import (
     CompressionConfig,
@@ -166,6 +166,39 @@ class RecurrentCompositionConfig(ConfigBase):
                 setattr(self, field_name, transform(transition_config))
 
 
+@runtime_checkable
+class _RecurrentRoleTemplate(Protocol):
+    def with_recurrent_defaults(self) -> ConfigBase: ...
+
+
+_Template = TypeVar("_Template", bound=ConfigBase)
+
+
+class RecurrentDefaults:
+    def __init__(self, **values: float | int | bool) -> None:
+        self._values = tuple(values.items())
+
+    def resolve(self, template: _Template) -> _Template:
+        if not self._values:
+            return template
+        changes: dict[str, object] = {
+            name: value
+            for name, value in self._values
+            if getattr(template, name) is None
+        }
+        for item in fields(template):
+            if item.name in RecurrentLayerConfig.__dataclass_fields__:
+                continue
+            role = getattr(template, item.name)
+            if isinstance(role, ConfigBase) and isinstance(
+                role, _RecurrentRoleTemplate
+            ):
+                resolved = role.with_recurrent_defaults()
+                if resolved is not role:
+                    changes[item.name] = resolved
+        return replace(template, **changes) if changes else template
+
+
 @dataclass
 class RecurrentLayerConfig(RecurrentCompositionConfig):
     _TRANSITION_CONFIG_FIELDS: ClassVar[tuple[str, ...]] = ("block_config",)
@@ -181,6 +214,11 @@ class RecurrentLayerConfig(RecurrentCompositionConfig):
         "consume and return LayerState-compatible values and declare input_dim and "
         "output_dim fields."
     )
+
+    DEFAULTS = RecurrentDefaults()
+
+    def with_defaults(self) -> Self:
+        return self.DEFAULTS.resolve(self)
 
     def _registry_owner(self) -> type:
         from emperor.layers._composition.recurrent.variants.standard import (

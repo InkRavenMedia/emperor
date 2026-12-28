@@ -27,8 +27,7 @@ class GlobalWorkspaceValidator(ReasoningValidator):
     OPTIONAL_FIELDS = {*ReasoningValidator.OPTIONAL_FIELDS, *ROLE_FIELDS, "top_k"}
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(GlobalWorkspaceRecurrentConfig, cfg)
         cls.ITERATION_VALIDATOR.validate_positive_integer(
             "workspace_slots", config.workspace_slots
@@ -40,8 +39,8 @@ class GlobalWorkspaceValidator(ReasoningValidator):
             1,
             1,
             cast(int, config.output_dim),
-            config.workspace_slots,
-            config.max_workspace_elements,
+            cast(int, config.workspace_slots),
+            cast(int, config.max_workspace_elements),
         )
         if config.top_k is not None:
             cls.ITERATION_VALIDATOR.validate_positive_integer("top_k", config.top_k)

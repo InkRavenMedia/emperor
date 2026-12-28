@@ -35,8 +35,6 @@ _Binding = tuple[_Embedding, _Normalizer | None]
 
 
 class AppendOnlyThoughtStep(ReasoningStep):
-    """Feed each valid endpoint back once, keeping the previous inputs immutable."""
-
     VALIDATOR = AppendOnlyThoughtValidator
     _bindings: ClassVar[ContextVar[dict[AppendOnlyThoughtStep, _Binding]]] = ContextVar(
         "thought_position_embeddings"
@@ -46,7 +44,7 @@ class AppendOnlyThoughtStep(ReasoningStep):
         super().__init__(cfg)
         self.requires_sequence_input = True
         self.use_package_embedding = bool(cfg.use_package_embedding_flag)
-        self.pause = cfg.constant_pause_flag
+        self.pause = cast(bool, cfg.constant_pause_flag)
         self.native = cfg.native_sequence_block()
         self.mix = (
             not self.native
@@ -54,7 +52,7 @@ class AppendOnlyThoughtStep(ReasoningStep):
             else cfg.pointwise_mixing_flag
         )
         width = cast(int, cfg.output_dim)
-        spread = cfg.initialization_standard_deviation
+        spread = cast(float, cfg.initialization_standard_deviation)
         self.begin_marker = nn.Parameter(
             AppendOnlyThoughtState.new_initial_buffer(width, spread)
         )
@@ -66,7 +64,6 @@ class AppendOnlyThoughtStep(ReasoningStep):
     def bind_embedding(
         self, embed: _Embedding, normalize_feedback: _Normalizer | None = None
     ) -> Generator[None]:
-        """Borrow the caller's position and normalization rules for one decoder call."""
         validator = cast(type[AppendOnlyThoughtValidator], self.VALIDATOR)
         validator.validate_binding(
             self.use_package_embedding, embed, normalize_feedback
@@ -147,8 +144,6 @@ class AppendOnlyThoughtStep(ReasoningStep):
         hidden = state.hidden.movedim(axis, 0)
         padding = cast(CausalPrefixLayerState, state).target_key_padding_mask
         rows = hidden[~padding]
-        # A pointwise affine under autocast produces the active low precision.
-        # Bind the same dtype at both sides of the recurrent block contract.
         device_type = rows.device.type
         if rows.dtype == torch.float32 and torch.is_autocast_enabled(device_type):
             rows = rows.to(torch.get_autocast_dtype(device_type))

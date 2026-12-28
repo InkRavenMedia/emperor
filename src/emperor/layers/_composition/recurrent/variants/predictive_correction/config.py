@@ -1,14 +1,15 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import ClassVar
 
 from emperor.config import ConfigBase, optional_field
-from emperor.layers._composition.recurrent.config import RecurrentLayerConfig
+from emperor.layers._composition.recurrent.config import (
+    RecurrentDefaults,
+    RecurrentLayerConfig,
+)
 
 
 @dataclass
 class PredictiveCorrectionRecurrentConfig(RecurrentLayerConfig):
-    """Two bottom-up encoders with local prediction-error corrections."""
-
     _TRANSITION_CONFIG_FIELDS: ClassVar[tuple[str, ...]] = (
         "block_config",
         "upper_block_config",
@@ -23,37 +24,35 @@ class PredictiveCorrectionRecurrentConfig(RecurrentLayerConfig):
     upper_predictor_config: ConfigBase | None = optional_field(
         "Pointwise D-to-D predictor of the lower representation from the upper one."
     )
-    lower_feedforward_weight: float = field(
-        default=0.33,
-        metadata={"help": "Fraction of new lower activity from feedforward drive."},
+    lower_feedforward_weight: float | None = optional_field(
+        "Fraction of new lower activity from feedforward drive."
     )
-    upper_feedforward_weight: float = field(
-        default=0.33,
-        metadata={
-            "help": "Fraction of new upper activity from the corrected lower representation."
-        },
+    upper_feedforward_weight: float | None = optional_field(
+        "Fraction of new upper activity from the corrected lower representation."
     )
-    feedback_weight: float = field(
-        default=0.33,
-        metadata={
-            "help": "Lower-level weight on the previous top-down prediction. The upper level has no feedback term."
-        },
+    feedback_weight: float | None = optional_field(
+        "Lower-level weight on the previous top-down prediction. The upper level has no feedback term."
     )
-    lower_step_size: float = field(
-        default=0.01, metadata={"help": "Nonnegative lower local MSE correction step."}
+    lower_step_size: float | None = optional_field(
+        "Nonnegative lower local MSE correction step."
     )
-    upper_step_size: float = field(
-        default=0.01, metadata={"help": "Nonnegative upper local MSE correction step."}
+    upper_step_size: float | None = optional_field(
+        "Nonnegative upper local MSE correction step."
     )
-    max_level_elements: int = field(
-        default=16_777_216,
-        metadata={
-            "help": "Maximum elements in one representation or a dense predictor weight matrix."
-        },
+    max_level_elements: int | None = optional_field(
+        "Maximum elements in one representation or a dense predictor weight matrix."
+    )
+
+    DEFAULTS = RecurrentDefaults(
+        lower_feedforward_weight=0.33,
+        upper_feedforward_weight=0.33,
+        feedback_weight=0.33,
+        lower_step_size=0.01,
+        upper_step_size=0.01,
+        max_level_elements=16_777_216,
     )
 
     def missing_transition_config_fields(self) -> tuple[str, ...]:
-        # An absent upper template inherits the lower template at construction.
         return ("block_config",) if self.block_config is None else ()
 
     def _registry_owner(self) -> type:

@@ -63,15 +63,11 @@ class Layer(LayerModuleBase):
             config = self.compressor.configure_block(config)
             if self.compressor.axis is CompressionAxisOptions.FEATURE:
                 input_dim = output_dim = self.compressor.max_slots
-        if isinstance(config, RecurrentCompositionConfig):
-            # A fresh partial instance would also override the method's defaults.
-            model = replace(config, input_dim=input_dim, output_dim=output_dim).build()
-        else:
-            model = self._build_from_config(
-                config,
-                input_dim=input_dim,
-                output_dim=output_dim,
-            )
+        model = self._build_from_config(
+            config,
+            input_dim=input_dim,
+            output_dim=output_dim,
+        )
         self.VALIDATOR.validate_layer_model(model)
         return cast("Module", model)
 
@@ -110,8 +106,6 @@ class Layer(LayerModuleBase):
         if self.pipeline.halting.should_skip(state):
             return state
         if isinstance(self.layer_model_config, RecurrentCompositionConfig):
-            # Normalization can change hidden before the inner handoff starts.
-            # Publish the nested result only after outer processing succeeds.
             pending = replace(state)
             if (
                 self.pipeline.residual.connection is not None

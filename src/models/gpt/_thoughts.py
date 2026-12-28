@@ -1,6 +1,5 @@
-"""Private causal positions share the language model's embedding and output layers."""
-
 from dataclasses import dataclass, replace
+from typing import cast
 
 from torch import Tensor, nn
 
@@ -18,6 +17,7 @@ def prepare_thought_decoder(config: ModelConfig) -> ModelConfig:
     decoder = getattr(stages, "decoder_config", None)
     if not isinstance(decoder, AppendOnlyThoughtRecurrentConfig):
         return config
+    decoder = decoder.with_defaults()
     if stages is None or any(
         getattr(stages, field, None) is not None
         for field in (
@@ -40,17 +40,19 @@ def prepare_thought_decoder(config: ModelConfig) -> ModelConfig:
         )
     extra = decoder.max_steps + 2
     capacity = config.sequence_length + extra
-    if capacity > decoder.max_prefix_tokens:
+    if capacity > cast(int, decoder.max_prefix_tokens):
         raise ValueError(
             "The configured GPT context and thoughts exceed max_prefix_tokens."
         )
-    if config.sequence_length * (decoder.max_steps + 1) > decoder.max_prefix_calls:
+    if config.sequence_length * (decoder.max_steps + 1) > cast(
+        int, decoder.max_prefix_calls
+    ):
         raise ValueError(
             "The GPT context and all end-marker passes exceed max_prefix_calls."
         )
     if (config.batch_size or 1) * config.sequence_length * decoder.max_steps * (
         config.hidden_dim or 1
-    ) > decoder.max_thought_elements:
+    ) > cast(int, decoder.max_thought_elements):
         raise ValueError("The configured GPT batch exceeds max_thought_elements.")
     augmented = with_expansion_attention_capacity(
         replace(decoder, use_package_embedding_flag=True),

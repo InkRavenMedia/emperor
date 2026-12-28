@@ -32,8 +32,6 @@ _Decoder = Callable[[Tensor], Tensor]
 
 
 class FlowReasoningStep(ReasoningStep):
-    """Advance the transport clock once after revising a clean categorical belief."""
-
     VALIDATOR = FlowReasoningValidator
     _decoders: ClassVar[ContextVar[dict[FlowReasoningStep, _Decoder]]] = ContextVar(
         "flow_solution_decoders"
@@ -44,9 +42,9 @@ class FlowReasoningStep(ReasoningStep):
         width = cast(int, cfg.output_dim)
         classes = cast(int, cfg.solution_classes)
         self.solution_classes = classes
-        self.belief_updates_per_interval = cfg.belief_updates_per_interval
-        self.max_solution_elements = cfg.max_solution_elements
-        self.max_denoiser_calls = cfg.max_denoiser_calls
+        self.belief_updates_per_interval = cast(int, cfg.belief_updates_per_interval)
+        self.max_solution_elements = cast(int, cfg.max_solution_elements)
+        self.max_denoiser_calls = cast(int, cfg.max_denoiser_calls)
         self.field_projection = RecurrentProjection(
             cfg.field_projection_config, classes, width
         )
@@ -62,7 +60,6 @@ class FlowReasoningStep(ReasoningStep):
 
     @contextmanager
     def bind_solution_decoder(self, decoder: _Decoder) -> Generator[None]:
-        """Borrow an existing package head without registering its parameters twice."""
         validator = cast(type[FlowReasoningValidator], self.VALIDATOR)
         validator.validate_decoder_binding(self.solution_head is None, decoder)
         token = self._decoders.set({**self._decoders.get({}), self: decoder})
@@ -105,7 +102,6 @@ class FlowReasoningStep(ReasoningStep):
             if known is not None and state.known_ids is not None:
                 ids = state.known_ids.masked_fill(~known, 0)
                 values = one_hot(ids, self.solution_classes).to(precision)
-            # Never pass withheld IDs or stale answer diagnostics to a custom block.
             context = replace(
                 state,
                 initial_noise=None,
@@ -151,7 +147,6 @@ class FlowReasoningStep(ReasoningStep):
             or state.key_padding_mask is None
         ):
             return super()._run_block(state, complete_prefix=complete_prefix)
-        # Encoder blocks recognize padding through the sequence input contract.
         context = MaskedSequenceLayerState(
             state.hidden,
             loss=state.loss,
@@ -164,7 +159,6 @@ class FlowReasoningStep(ReasoningStep):
     def evaluate_belief(
         self, current: FlowReasoningState, time: float | Tensor
     ) -> tuple[FlowReasoningState, Tensor]:
-        """One denoiser call shared by transport and supervised forcing."""
         problem = current.fixed_input
         clock = torch.as_tensor(time, dtype=problem.dtype, device=problem.device)
         model_input = (
@@ -213,7 +207,6 @@ class FlowReasoningStep(ReasoningStep):
         with self._observe_model(observe_transition):
             for _ in range(self.belief_updates_per_interval):
                 current, _ = self.evaluate_belief(current, time)
-        # Uniform Euler has dt/(1-t) = 1/(M-i). The final endpoint is exact.
         remaining = horizon - recurrent_state.transition_index
         field = current.solution_probabilities
         if remaining > 1:

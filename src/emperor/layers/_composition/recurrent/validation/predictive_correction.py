@@ -35,14 +35,13 @@ class PredictiveCorrectionValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(PredictiveCorrectionRecurrentConfig, cfg)
         cls.ITERATION_VALIDATOR.validate_positive_integer(
             "max_level_elements", config.max_level_elements
         )
         width = cast(int, config.output_dim)
-        if width * width > config.max_level_elements:
+        if width * width > cast(int, config.max_level_elements):
             raise ValueError("Predictor dimensions exceed max_level_elements.")
         for key in (
             "lower_feedforward_weight",
@@ -55,11 +54,15 @@ class PredictiveCorrectionValidator(ReasoningValidator):
             cls.validate_finite(key, value)
             if value < 0:
                 raise ValueError(f"{key} must be nonnegative.")
-        if config.lower_feedforward_weight + config.feedback_weight > 1:
+        if (
+            cast(float, config.lower_feedforward_weight)
+            + cast(float, config.feedback_weight)
+            > 1
+        ):
             raise ValueError(
                 "lower_feedforward_weight plus feedback_weight must be at most one."
             )
-        if config.upper_feedforward_weight > 1:
+        if cast(float, config.upper_feedforward_weight) > 1:
             raise ValueError("upper_feedforward_weight must be at most one.")
         if isinstance(config.residual_config, AttentionResidualConfig):
             raise ValueError(

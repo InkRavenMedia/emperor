@@ -25,8 +25,7 @@ class FixedPointValidator(ReasoningValidator):
     OPTIONAL_FIELDS = {*ReasoningValidator.OPTIONAL_FIELDS, "solver_config"}
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(FixedPointRecurrentConfig, cfg)
         cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation
@@ -59,6 +58,7 @@ class FixedPointValidator(ReasoningValidator):
     def validate_solver(cls, policy: object) -> None:
         if not isinstance(policy, DampedFixedPointSolverConfig):
             raise TypeError("solver_config must be a DampedFixedPointSolverConfig.")
+        policy = policy.with_recurrent_defaults()
         cls.ITERATION_VALIDATOR.validate_positive_integer("patience", policy.patience)
         if type(policy.tokenwise_residual_flag) is not bool:
             raise TypeError("tokenwise_residual_flag must be a boolean.")
@@ -81,7 +81,7 @@ class FixedPointValidator(ReasoningValidator):
                 raise ValueError(
                     f"{key} must be nonnegative and epsilon must be positive."
                 )
-        if policy.minimum_damping >= policy.damping:
+        if cast(float, policy.minimum_damping) >= cast(float, policy.damping):
             raise ValueError("minimum_damping must be smaller than damping.")
 
     @staticmethod

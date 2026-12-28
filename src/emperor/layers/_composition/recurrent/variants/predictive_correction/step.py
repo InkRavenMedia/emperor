@@ -28,8 +28,6 @@ if TYPE_CHECKING:
 
 
 class PredictiveCorrectionStep(ReasoningStep):
-    """Correct two representations by local errors and ordered feedforward drive."""
-
     VALIDATOR = PredictiveCorrectionValidator
 
     def __init__(self, cfg: PredictiveCorrectionRecurrentConfig) -> None:
@@ -55,12 +53,12 @@ class PredictiveCorrectionStep(ReasoningStep):
             self.lower_predictor,
             self.upper_predictor,
         )
-        self.lower_weight = cfg.lower_feedforward_weight
-        self.upper_weight = cfg.upper_feedforward_weight
-        self.feedback_weight = cfg.feedback_weight
-        self.lower_step = cfg.lower_step_size
-        self.upper_step = cfg.upper_step_size
-        self.max_level_elements = cfg.max_level_elements
+        self.lower_weight = cast(float, cfg.lower_feedforward_weight)
+        self.upper_weight = cast(float, cfg.upper_feedforward_weight)
+        self.feedback_weight = cast(float, cfg.feedback_weight)
+        self.lower_step = cast(float, cfg.lower_step_size)
+        self.upper_step = cast(float, cfg.upper_step_size)
+        self.max_level_elements = cast(int, cfg.max_level_elements)
 
     @property
     def _validator(self) -> type[PredictiveCorrectionValidator]:
@@ -83,8 +81,6 @@ class PredictiveCorrectionStep(ReasoningStep):
         upper: bool,
         target_state: StandardRecurrentState | None = None,
     ) -> LayerState:
-        # Keep the evidence and both prior representations out of reach of
-        # processors that replace or mutate their input state.
         source = self._valid(value, state.padding)
         context = replace(
             state.context_state, hidden=source.clone(), loss=None, halting_state=None
@@ -169,8 +165,6 @@ class PredictiveCorrectionStep(ReasoningStep):
             )
         )
         with torch.inference_mode(False), torch.enable_grad():
-            # A separate point makes this a local partial. Its target stays
-            # fixed for this derivative but participates in outer derivatives.
             point = source.clone() if tracked else source.detach().clone()
             point.requires_grad_(True)
             prediction = decoder(point)
@@ -188,7 +182,6 @@ class PredictiveCorrectionStep(ReasoningStep):
         target_state: StandardRecurrentState | None = None,
     ) -> CorrectionSweep:
         state = cast(PredictiveCorrectionState, recurrent_state)
-        # Both feedback signals are determined at the OLD representations.
         _, lower_gradient = self._predict(
             self.lower_predictor, state.lower, state.fixed_input, state.padding
         )
@@ -206,7 +199,6 @@ class PredictiveCorrectionStep(ReasoningStep):
         )
         lower = self._valid(lower, state.padding)
         self._validator.validate_level(lower, state.lower)
-        # Only the feedforward branch of the upper correction sees the new lower level.
         upper_drive = self._drive(state, lower, upper=True, target_state=target_state)
         upper = (
             self.upper_weight * upper_drive.hidden
