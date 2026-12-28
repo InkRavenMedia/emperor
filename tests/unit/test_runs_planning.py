@@ -26,6 +26,8 @@ from model_runtime.runs import (
     RunRequest,
     SearchAxisSelection,
     SearchSpec,
+    SubmittedRun,
+    accept_run_plan,
     plan_runs,
 )
 from models.catalog import model_package
@@ -66,6 +68,25 @@ def _gpt_linear_adaptive():
     if package is None:
         raise AssertionError("Expected the gpt/linear_adaptive Model Package.")
     return package
+
+
+def _recurrent_vit_supervision_case(task: str) -> tuple[ModelPackage, RunRequest]:
+    package = model_package("vit/expert_linear_adaptive")
+    if package is None:
+        raise AssertionError("Expected the vit/expert_linear_adaptive Model Package.")
+    return package, RunRequest(
+        presets=("baseline",),
+        datasets=("MixedImagePretrainingExtended",),
+        experiment_task=task,
+        overrides={
+            "objective": "BOTH",
+            "cluster_flag": False,
+            "recurrent_flag": True,
+            "recurrent_stack_halting_flag": True,
+            "recurrent_halting_option": "AdaptiveComputationTimeConfig",
+            "output_supervision_option": "EMBEDDING_RECONSTRUCTION",
+        },
+    )
 
 
 class _SearchMetadataAdapter:
@@ -646,6 +667,26 @@ class RunsPlanningTests(unittest.TestCase):
                     experiment_task="causal-language-modeling",
                 ),
             )
+
+    def test_standalone_recurrent_vit_supervision_preserves_joint_task(self) -> None:
+        task = "image-classification-reconstruction"
+        package, request = _recurrent_vit_supervision_case(task)
+
+        (run,) = plan_runs(package, request).runs
+        self.assertEqual(run.experiment_task, task)
+
+        submitted = SubmittedRun(run.id, run.preset, run.dataset, run.overrides)
+        (accepted,) = accept_run_plan(package, request, (submitted,)).runs
+        self.assertEqual(accepted.experiment_task, task)
+
+    def test_recurrent_vit_supervision_rejects_masked_image_pretraining(self) -> None:
+        package, request = _recurrent_vit_supervision_case("masked-image-pretraining")
+
+        with self.assertRaisesRegex(
+            InvalidRunRequest,
+            "ViT supervision requires the image classification and reconstruction task",
+        ):
+            plan_runs(package, request)
 
     def test_no_search_tracer_materializes_one_immutable_run(self) -> None:
         request = RunRequest(

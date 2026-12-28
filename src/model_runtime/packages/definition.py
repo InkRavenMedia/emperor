@@ -406,9 +406,7 @@ class ModelPackage:
                 self.resolve_preset(preset_name),
                 dataset,
                 config_overrides=parsed,
-                experiment_task=experiment_task
-                if parsed.get("cluster_stopping_option") is not None
-                else None,
+                experiment_task=experiment_task,
             )
         elif local:
             self.bind_runtime_defaults(
