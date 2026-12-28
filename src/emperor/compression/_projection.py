@@ -7,14 +7,21 @@ import torch
 from torch import Tensor, nn
 
 from emperor._validation import (
+    AdaptiveGroupingTraversal,
     RecurrentSlotLayout,
 )
-from emperor.compression._validation import TokenProjectionValidator
+from emperor.compression._projection_validation import (
+    RowProjectionValidator,
+    TokenProjectionValidator,
+)
 from emperor.config import ConfigBase
 from emperor.linears import LinearAbstract, LinearLayer, LinearLayerConfig
-from emperor.nn import ForwardSchedule, TokenAxisModel
+from emperor.nn import ForwardSchedule, Module, TokenAxisModel
 
 if TYPE_CHECKING:
+    from emperor.augmentations.adaptive_parameters import (
+        AdaptiveParameterAugmentationConfig,
+    )
     from emperor.layers import LayerState
 
     class _SequenceModel(Protocol):
@@ -29,6 +36,14 @@ class TokenProjection:
 
     VALIDATOR = TokenProjectionValidator
 
+    @staticmethod
+    def block_input(model: nn.Module, slots: Tensor) -> Tensor:
+        # A custom stack's final activation can save its output for backward.
+        # An enclosed block is free to operate on those slots in-place.
+        if slots.requires_grad and type(model) is not LinearLayer:
+            return slots.clone()
+        return slots
+
     def prepare(self, config: object, input_dim: int, output_dim: int) -> ConfigBase:
         if config is None:
             config = LinearLayerConfig(bias_flag=True)
@@ -39,6 +54,7 @@ class TokenProjection:
         self.VALIDATOR.validate_projection(
             projection, rows=self.channels if self.sequence else 1
         )
+        self.VALIDATOR.validate_bound_model(projection)
         return projection
 
     def bind_channel_sharing(self, *models: ConfigBase | None) -> None:
@@ -108,33 +124,49 @@ class TokenProjection:
             if self.sequence
             else hidden.reshape(-1, 1, hidden.size(-1))
         )
-        with RecurrentSlotLayout.bind(vectors.size(1), batch_first=True):
-            if batch_calls:
-                rows = (
-                    vectors.size(1)
-                    if self.sequence
-                    else vectors.size(0) // hidden.size(0)
-                )
-                with ForwardSchedule.batched_calls(
-                    hidden.size(0), 1 if self.shared else rows
-                ):
-                    result = self.__run_model(model, vectors, state_type)
-                output, loss = result.hidden, result.loss
-            else:
-                results = [
-                    self.__run_model(model, image, state_type)
-                    for image in vectors.chunk(hidden.size(0))
-                ]
-                output = torch.cat([result.hidden for result in results])
-                loss = state_type.sum_losses(*(result.loss for result in results))
-        self.VALIDATOR.validate_output(output, vectors, width)
-        output = output.to(vectors.dtype)
+        output, loss = self.run_vectors(
+            model, vectors, width, state_type, batch_calls, hidden.size(0)
+        )
         restored = (
             output.transpose(1, 2).contiguous()
             if self.sequence
             else output.reshape(*hidden.shape[:-1], width)
         )
         return restored, loss
+
+    def run_vectors(
+        self,
+        model: nn.Module,
+        vectors: Tensor,
+        width: int,
+        state_type: type[LayerState],
+        batch_calls: bool,
+        batch_size: int,
+    ) -> tuple[Tensor, Tensor | None]:
+        with RecurrentSlotLayout.bind(vectors.size(1), batch_first=True):
+            if batch_calls:
+                rows = vectors.size(1) * (vectors.size(0) // batch_size)
+                with ForwardSchedule.batched_calls(
+                    batch_size, 1 if self.shared else rows
+                ):
+                    result = self.__run_model(model, vectors, state_type)
+                output, loss = result.hidden, result.loss
+            else:
+                results: list[LayerState] = []
+                for image in vectors.chunk(batch_size):
+                    if not self.sequence or image.size(0) == 1:
+                        results.append(self.__run_model(model, image, state_type))
+                        continue
+                    # Several independent feature rows still belong to one image.
+                    with ForwardSchedule.once_per_recurrent_run():
+                        results.extend(
+                            self.__run_model(model, row.unsqueeze(0), state_type)
+                            for row in image
+                        )
+                output = torch.cat([result.hidden for result in results])
+                loss = state_type.sum_losses(*(result.loss for result in results))
+        self.VALIDATOR.validate_output(output, vectors, width)
+        return output.to(vectors.dtype), loss
 
     @staticmethod
     def __run_model(
@@ -143,3 +175,56 @@ class TokenProjection:
         if isinstance(model, LinearAbstract):
             return state_type.run_tensor_module(model, vectors)
         return cast("_SequenceModel", model).forward_sequence(vectors)
+
+
+class RowProjection(Module):
+    """Project the last dimension of [batch, rows, features] with row isolation."""
+
+    VALIDATOR = RowProjectionValidator
+
+    def __init__(
+        self, config: ConfigBase | None, input_dim: int, output_dim: int
+    ) -> None:
+        super().__init__()
+        template = config if config is not None else LinearLayerConfig(bias_flag=True)
+        self.VALIDATOR.validate_projection_template(template)
+        self.cfg = TokenAxisModel(input_dim, output_dim).prepare(template)
+        self.VALIDATOR.validate_projection(self.cfg, rows=None)
+        self.output_dim = output_dim
+        self.groupings = tuple(
+            child
+            for _, child in AdaptiveGroupingTraversal(
+                self.cfg, root="compression projection"
+            ).configs(direct_only=True)
+        )
+        for child in self.groupings:
+            augmentation = cast("AdaptiveParameterAugmentationConfig", child)
+            grouping = augmentation.grouping_config
+            assert grouping is not None
+            augmentation.grouping_config = grouping.for_recurrent_slots()
+        self.model = self.cfg.build()
+        self._projection = TokenProjection(channels=1, sequence=True, shared=False)
+        self._batch_calls = self._projection.can_batch(self.model)
+
+    def forward(
+        self,
+        vectors: Tensor,
+        state_type: type[LayerState],
+        *,
+        batch_size: int | None = None,
+    ) -> tuple[Tensor, Tensor | None]:
+        if self.groupings:
+            with RecurrentSlotLayout.bind(vectors.size(1), batch_first=True):
+                AdaptiveGroupingTraversal(
+                    self.groupings, root="compression projection"
+                ).validate_sequence_input(
+                    sequence_length=vectors.size(1), input_order="BATCH_FIRST"
+                )
+        return self._projection.run_vectors(
+            self.model,
+            vectors,
+            self.output_dim,
+            state_type,
+            self._batch_calls,
+            vectors.size(0) if batch_size is None else batch_size,
+        )

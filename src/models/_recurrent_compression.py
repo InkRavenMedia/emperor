@@ -2,7 +2,11 @@ from dataclasses import dataclass, replace
 from types import ModuleType
 from typing import Any
 
-from emperor.compression import CompressionAxisOptions, CompressionOptions
+from emperor.compression import (
+    CompressionAxisOptions,
+    CompressionOptions,
+    PatchLayoutConfig,
+)
 from emperor.config import ConfigBase
 from emperor.layers import (
     RecurrentCompositionConfig,
@@ -10,14 +14,17 @@ from emperor.layers import (
 )
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import NeuronClusterConfig
-from models._adaptive_config_types import adaptive_config_types
+from emperor.patch import PatchConfig
+from models._adaptive_config_types import adaptive_config_types, recurrent_config_types
 from models._compression import (
+    bind_patch_layout,
     bind_sequence_lengths,
     compressed_length,
     declare_restoration_options,
     resolve_compression,
     restoration_updates,
     stack_compression_updates,
+    validate_compression_width,
 )
 from models._image_patches import ImagePatchStages
 from models._recurrent_variants import (
@@ -84,8 +91,8 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
         namespace["__annotations__"][key] = field_type | None
         aliases[key] = "RECURRENT_FLAG"
     object_types = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
-    for key in ("RECURRENT_COMPRESSION_CONFIG", "RECURRENT_COMPRESSION_SCORER_CONFIG"):
-        object_types[key] = adaptive_config_types()
+    object_types["RECURRENT_COMPRESSION_CONFIG"] = recurrent_config_types()
+    object_types["RECURRENT_COMPRESSION_SCORER_CONFIG"] = adaptive_config_types()
     declare_restoration_options(namespace, "RECURRENT_COMPRESSION", "RECURRENT_FLAG")
 
 
@@ -175,8 +182,18 @@ def configure_sequence_stacks(
     experiment: ConfigBase,
     compression: RecurrentCompressionConfig | None,
     sequence_length: int | None = None,
+    *,
+    image_height: int | None = None,
 ) -> ConfigBase:
     image_length = sequence_length if isinstance(experiment, ImagePatchStages) else None
+    image_layout = None
+    patch = getattr(experiment, "patch_config", None)
+    if image_height is not None and isinstance(patch, PatchConfig):
+        geometry = patch.geometry()
+        rows, columns = geometry.grid(image_height, image_height)
+        image_layout = PatchLayoutConfig(
+            rows=rows, columns=columns, prefix_tokens=geometry.prefix_tokens
+        )
     changes = {}
     attached = False
     for name in ("encoder_config", "decoder_config", "neuron_cluster_config"):
@@ -185,27 +202,36 @@ def configure_sequence_stacks(
             continue
         block = stage
         length = image_length
+        layout = image_layout
+        outer = None
         if isinstance(stage, NeuronClusterConfig):
             neuron = stage.neuron_config
             assert neuron is not None and neuron.nucleus_config is not None
             nucleus = neuron.nucleus_config
             block = nucleus.model_config
-            length = compressed_length(neuron.sequence_compression_config, length)
+            if neuron.sequence_compression_config is not None:
+                outer = bind_patch_layout(neuron.sequence_compression_config, layout)
+                validate_compression_width(outer, outer.input_dim, length)
+                length = compressed_length(outer, length)
+                layout = None
         if block is None:
             continue
         resolved = block
         if compression is not None and isinstance(block, RecurrentCompositionConfig):
             resolved = replace(block, compression_config=compression)
             attached = True
-        resolved = bind_sequence_lengths(resolved, length)
-        if resolved is block:
+        resolved = bind_sequence_lengths(resolved, length, layout)
+        if resolved is block and outer is None:
             continue
         if isinstance(stage, NeuronClusterConfig):
             neuron = stage.neuron_config
             assert neuron is not None and neuron.nucleus_config is not None
             nucleus = replace(neuron.nucleus_config, model_config=resolved)
             changes[name] = replace(
-                stage, neuron_config=replace(neuron, nucleus_config=nucleus)
+                stage,
+                neuron_config=replace(
+                    neuron, nucleus_config=nucleus, sequence_compression_config=outer
+                ),
             )
         else:
             changes[name] = resolved

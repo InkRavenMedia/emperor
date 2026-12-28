@@ -19,6 +19,7 @@ from emperor.nn import Module
 from emperor.patch import PatchConfig
 from emperor.transformer import TransformerEncoderLayerState
 from models import _attention_settings
+from models._image_patches import spatial_grid, validate_spatial_grid
 
 
 class ImageStages(Protocol):
@@ -49,6 +50,7 @@ class ImageTokenBackbone(nn.Module):
         self.patch = stages.patch_config.build()
         self.positional_embedding = stages.positional_embedding_config.build()
         self.transformer = self._build_encoder(stages)
+        self._spatial_grid = spatial_grid(self.transformer)
         self.encoder_layer_norm = LayerNormalizationDelegate(
             LayerConfig(
                 input_dim=hidden_dim,
@@ -62,6 +64,7 @@ class ImageTokenBackbone(nn.Module):
         return cast(_EncoderStages, stages).encoder_config.build()
 
     def encode_image(self, images: Tensor) -> TransformerEncoderLayerState:
+        validate_spatial_grid(self._spatial_grid, self.patch, images)
         patches = LayerState.run_tensor_module(self.patch, images)
         tokens = self.positional_embedding(patches.hidden)
         position_loss = LayerState.module_loss(self.positional_embedding)

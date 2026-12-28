@@ -49,7 +49,9 @@ class MlpMixerExpertLinearConfigBuilder:
             output_config=output_layer_config,
             encoder_output_normalization=runtime.encoder_output_normalization,
         )
-        return sequence_model_config(self, experiment_config)
+        return sequence_model_config(
+            self, experiment_config, image_height=runtime.image_height
+        )
 
 
 __all__ = ["MlpMixerExpertLinearConfigBuilder"]

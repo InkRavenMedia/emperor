@@ -326,7 +326,8 @@ class _VitLinearAdaptiveConfigBuilderImplementation:
         )
 
     def build(self) -> "ModelConfig":
-        patch_config = self.__patch_config()
+        patch_factory = PatchConfigFactory(self.__patch_config_dependencies())
+        patch_config = patch_factory.build_patch_config()
         positional_embedding_config = self.__positional_embedding_config()
         encoder_config = self.__encoder_config()
         output_config = self.__output_config()
@@ -340,12 +341,11 @@ class _VitLinearAdaptiveConfigBuilderImplementation:
             output_config=output_config,
             encoder_output_normalization=encoder_output_normalization,
         )
-        return sequence_model_config(self, experiment_config)
-
-    def __patch_config(self):
-        patch_config_dependencies = self.__patch_config_dependencies()
-        patch_config_factory = PatchConfigFactory(patch_config_dependencies)
-        return patch_config_factory.build_patch_config()
+        return sequence_model_config(
+            self,
+            experiment_config,
+            image_height=patch_factory.patch_options.image_height,
+        )
 
     def __patch_config_dependencies(self) -> PatchConfigDependencies:
         linear_layer_config_factory = self.__plain_linear_layer_config_factory()

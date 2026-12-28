@@ -1,5 +1,8 @@
 from enum import StrEnum
 
+from torch import Tensor, nn
+
+from emperor.compression import Compression, CompressionOptions
 from emperor.config import ConfigBase
 from emperor.layers import (
     ActivationOptions,
@@ -11,13 +14,41 @@ from emperor.layers import (
     RecurrentCompositionConfig,
 )
 from emperor.neuron import NeuronClusterConfig
-from emperor.patch import Conv2dLayerConfig, ConvPatchEmbeddingConfig, PatchConfig
+from emperor.patch import (
+    Conv2dLayerConfig,
+    ConvPatchEmbeddingConfig,
+    PatchBase,
+    PatchConfig,
+)
 from models._sequence_expansion import expansion_schedule
 
 
 class ImagePatchEmbedding(StrEnum):
     LINEAR = "linear"
     CNN = "cnn"
+
+
+def spatial_grid(encoder: nn.Module) -> tuple[int, int] | None:
+    for module in encoder.modules():
+        if (
+            isinstance(module, Compression)
+            and module.option is CompressionOptions.SUPER_TOKEN
+        ):
+            layout = module.cfg.patch_layout
+            assert layout and layout.rows and layout.columns
+            return layout.rows, layout.columns
+    return None
+
+
+def validate_spatial_grid(
+    expected: tuple[int, int] | None, patch: nn.Module, images: Tensor
+) -> None:
+    if expected is None or images.ndim != 4:
+        return
+    assert isinstance(patch, PatchBase) and patch.geometry is not None
+    actual = patch.geometry.grid(images.size(2), images.size(3))
+    if actual != expected:
+        raise ValueError(f"SUPER_TOKEN expected patch grid {expected}, got {actual}.")
 
 
 class ImagePatchStages(ConfigBase):

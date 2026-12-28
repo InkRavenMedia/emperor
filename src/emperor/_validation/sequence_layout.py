@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
@@ -58,11 +58,26 @@ class RecurrentSequenceLayout:
 
     state: LayerState
 
+    @staticmethod
+    def layout_modules(module: nn.Module) -> Iterator[nn.Module]:
+        """Visit children that consume the enclosing layout, once per shared module."""
+        pending = [module]
+        seen: set[int] = set()
+        while pending:
+            current = pending.pop()
+            if id(current) in seen or getattr(
+                current, "owns_internal_sequence_layout", False
+            ):
+                continue
+            seen.add(id(current))
+            yield current
+            pending.extend(current.children())
+
     @classmethod
     def block_layout(cls, block: nn.Module, hidden: Tensor) -> tuple[bool, bool]:
         layouts: set[bool] = set()
         implicit_causal = False
-        for module in block.modules():
+        for module in cls.layout_modules(block):
             cfg = getattr(module, "cfg", None)
             batch_first = getattr(cfg, "batch_first_flag", None)
             if (
@@ -77,7 +92,9 @@ class RecurrentSequenceLayout:
                 layouts.add(batch_first)
             implicit_causal |= getattr(cfg, "causal_attention_mask_flag", False) is True
         cls.VALIDATOR.validate_block_layouts(layouts)
-        return next(iter(layouts), True), implicit_causal
+        # A layout-neutral nested block still consumes the enclosing slot layout.
+        inherited = RecurrentSlotLayout.current_batch_first()
+        return next(iter(layouts), inherited is not False), implicit_causal
 
     def token_padding_mask(self) -> Tensor | None:
         state = self.state
@@ -128,8 +145,12 @@ class RecurrentSequenceLayout:
                 result = transition(self.__prefix_state(end))
                 endpoint = result.hidden[..., -1:, :]
                 loss = state.sum_losses(loss, result.loss)
+                del result
             if endpoint_padding is not None:
                 endpoint = endpoint.masked_fill(endpoint_padding, 0)
+            else:
+                # Do not keep full restored prefixes alive through endpoint views.
+                endpoint = endpoint.clone()
             endpoints.append(endpoint)
         return replace(state, hidden=torch.cat(endpoints, dim=-2), loss=loss)
 

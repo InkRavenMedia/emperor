@@ -26,6 +26,7 @@ class RecurrentSlotLayout:
 
     length: int
     batch_first: bool | None
+    position_ids: Tensor | None = None
 
     _active: ClassVar[ContextVar[RecurrentSlotLayout | None]] = ContextVar(
         "recurrent_slot_layout", default=None
@@ -34,9 +35,13 @@ class RecurrentSlotLayout:
     @classmethod
     @contextmanager
     def bind(
-        cls, length: int, *, batch_first: bool | None = None
+        cls,
+        length: int,
+        *,
+        batch_first: bool | None = None,
+        position_ids: Tensor | None = None,
     ) -> Generator[None, None, None]:
-        token = cls._active.set(cls(length, batch_first))
+        token = cls._active.set(cls(length, batch_first, position_ids))
         try:
             yield
         finally:
@@ -51,6 +56,11 @@ class RecurrentSlotLayout:
     def current_batch_first(cls) -> bool | None:
         layout = cls._active.get()
         return layout.batch_first if layout is not None else None
+
+    @classmethod
+    def current_positions(cls) -> Tensor | None:
+        layout = cls._active.get()
+        return layout.position_ids if layout is not None else None
 
     @classmethod
     def resolve_batch_first(

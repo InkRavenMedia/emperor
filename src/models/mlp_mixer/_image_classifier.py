@@ -20,6 +20,7 @@ from emperor.layers import (
 from emperor.neuron import NeuronClusterConfig
 from emperor.patch import PatchConfig
 from emperor.transformer import TransformerEncoderLayerState
+from models._image_patches import spatial_grid, validate_spatial_grid
 
 if TYPE_CHECKING:
     from emperor.config import ModelConfig
@@ -46,6 +47,7 @@ class MixerImageFeatures(nn.Module):
         self.experiment_config: _MixerStages = stages
         self.patch = stages.patch_config.build()
         self.transformer = stages.encoder_config.build()
+        self._spatial_grid = spatial_grid(self.transformer)
         layer_config = LayerConfig(
             input_dim=config.hidden_dim,
             output_dim=config.hidden_dim,
@@ -59,6 +61,7 @@ class MixerImageFeatures(nn.Module):
         return self.transformer
 
     def forward(self, X: Tensor) -> TransformerEncoderLayerState:
+        validate_spatial_grid(self._spatial_grid, self.patch, X)
         patch_state = LayerState.run_tensor_module(self.patch, X)
         encoder_state = self.transformer(
             TransformerEncoderLayerState(hidden=patch_state.hidden)

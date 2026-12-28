@@ -187,6 +187,7 @@ class GptBackbone(LanguageModelExperiment, Generic[_Experiment, _Boundary]):
             decoder_state = self.transformer(
                 TransformerDecoderLayerState(
                     hidden=hidden,
+                    causal_prefix_flag=True,
                     target_key_padding_mask=attention_mask == 0,
                 )
             )

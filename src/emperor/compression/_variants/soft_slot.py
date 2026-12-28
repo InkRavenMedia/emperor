@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -31,7 +32,11 @@ class SoftSlotCompression(Compression):
         )
         self.scorer = self.__build_scorer(self.cfg.scorer_config, feature_dim)
         self._batch_scores = getattr(self.scorer, "supports_batched_scoring", False)
-        self._build_generator(generator)
+        self._build_restoration(generator)
+
+    def _per_image_models(self) -> Iterable[nn.Module]:
+        yield from super()._per_image_models()
+        yield self.scorer
 
     def __build_scorer(self, scorer_config: object, feature_dim: int) -> nn.Module:
         if scorer_config is None:
@@ -52,7 +57,7 @@ class SoftSlotCompression(Compression):
         scored = self._score(features, state_type, image_count=hidden.size(0))
         logits = scored.hidden[..., : min(features.size(1), self.max_slots)]
         routing = SoftSlotRouting()
-        if self.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
+        if not self.use_native_decoder:
             dispatch = routing.compute_dispatch_weights(logits)
             slots = routing.pool_tokens_with_dispatch_weights(features, dispatch)
             return slots, scored.loss, None

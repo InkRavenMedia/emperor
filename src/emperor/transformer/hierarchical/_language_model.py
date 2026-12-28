@@ -208,7 +208,9 @@ class HierarchicalLanguageModel(HierarchicalConstructionMixin, Module):
             normalized_input = self.input_normalization.after_model(normalized_input)
             normalized_input = self.input_normalization.after_residual(normalized_input)
         backbone_features = self.dropout(normalized_input.hidden)
-        backbone_input = TransformerDecoderLayerState(hidden=backbone_features)
+        backbone_input = TransformerDecoderLayerState(
+            hidden=backbone_features, causal_prefix_flag=True
+        )
         decoded_state: LayerState = self.backbone(backbone_input)
         output_state = LayerState(hidden=decoded_state.hidden, loss=decoded_state.loss)
         if self.output_normalization is not None:

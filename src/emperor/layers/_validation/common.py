@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING, TypeGuard, cast
 import torch
 
 from emperor._validation import AdaptiveGroupingTraversal
-from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
+from emperor.compression import (
+    Compression,
+    CompressionAxisOptions,
+    CompressionConfig,
+)
 from emperor.config import ConfigBase
 
 if TYPE_CHECKING:
@@ -57,7 +61,14 @@ class LayerCompressionValidator:
             )
         )
         outer = stack.compression_config
-        length = layer.compression_config.sequence_length
+        inner = layer.compression_config
+        if not inner.requires_fixed_sequence:
+            return
+        if outer is not None:
+            Compression.VALIDATOR.validate_enclosed(outer, inner)
+        length = (
+            inner.patch_layout.length if inner.patch_layout else inner.sequence_length
+        )
         if (
             outer is None
             or outer.axis is CompressionAxisOptions.FEATURE
@@ -65,8 +76,11 @@ class LayerCompressionValidator:
         ):
             return
         assert outer.max_slots is not None
+        outer_length = (
+            outer.patch_layout.length if outer.patch_layout else outer.sequence_length
+        )
         if length > outer.max_slots or (
-            outer.sequence_length is not None and length != outer.max_slots
+            outer_length is not None and length != outer.compressed_length(outer_length)
         ):
             raise ValueError(
                 "Layer sequence_length is incompatible with stack compression."
@@ -94,6 +108,7 @@ class LayerCompressionValidator:
         if getattr(layer, "sequence_expansion_config", None) is not None:
             raise ValueError("Compression does not support sequence expansion.")
         model = layer.layer_model_config
+        Compression.VALIDATOR.validate_enclosed(compression, model)
         validator = getattr(layer.registry_owner(), "VALIDATOR", None)
         is_spatial_model = getattr(
             validator, "is_spatial_model", Layer.VALIDATOR.is_spatial_model

@@ -15,6 +15,7 @@ from emperor._validation import (
     ValidatorBase,
 )
 from emperor.compression import (
+    Compression,
     CompressionConfig,
 )
 from emperor.layers._composition.gate.config import (
@@ -219,6 +220,10 @@ class RecurrentCompositionValidator(LayerSequenceValidator, ValidatorBase, ABC):
         config: RecurrentCompositionConfig, owner_name: str
     ) -> None:
         variable_length = isinstance(config, InnerThinkingRecurrentConfig)
+        if isinstance(config.compression_config, CompressionConfig):
+            Compression.VALIDATOR.validate_enclosed(
+                config.compression_config, config.transition_configs()
+            )
         for visit in ConfigurationVisit.walk(config, owner_name):
             if (
                 variable_length
