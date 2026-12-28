@@ -293,7 +293,14 @@ class Neuron(Module):
     def process_sequence(self, state: SequenceState) -> SequenceState:
         self.VALIDATOR.validate_sequence_state("Neuron input", state)
         self.VALIDATOR.validate_sequence_input(self, state.hidden)
-        if self.training:
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        if self.training and (
+            scope is None
+            or not scope.batch_size
+            or (scope.rows < scope.batch_size).any()
+        ):
             self.batch_counter += 1
         local = replace(
             state,

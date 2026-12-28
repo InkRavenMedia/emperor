@@ -1,4 +1,4 @@
-"""Isolate reference execution, including non-tensor state and training counters."""
+"""Own EMA parameter banks and isolate deferred classifier readouts."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ class Reference:
 
     @classmethod
     def __isolate_monitors(cls, child: nn.Module, memo: dict[int, Any]) -> None:
-        # A replay never loads or saves a model. Copying these bound hooks
+        # A classifier readout never loads or saves a model. Copying these bound hooks
         # creates cycles that retain auxiliary graphs until the next GC.
         for name in (
             "_state_dict_hooks",

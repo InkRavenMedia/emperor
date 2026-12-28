@@ -102,6 +102,13 @@ class ComparisonValidator:
 
 class DirectionalValidator(ComparisonValidator):
     @staticmethod
+    def validate_decision(decisions: Tensor, path: str) -> None:
+        if not (decisions == decisions[0]).all():
+            raise ValueError(
+                f"Directional supervision at {path} requires the same route and shape before and after perturbation."
+            )
+
+    @staticmethod
     def validate_direction(inputs: Tensor, mask: Tensor | None) -> None:
         if inputs.dtype not in (torch.float32, torch.float64):
             raise ValueError(

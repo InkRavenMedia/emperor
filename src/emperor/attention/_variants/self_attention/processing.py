@@ -56,7 +56,14 @@ class SelfAttentionProcessor(MaskedAttentionProcessor):
         attention_inputs: "MultiHeadAttentionInputs",
     ) -> Tensor:
         query, key = attention_inputs.query, attention_inputs.key
-        if query.dtype in (torch.float16, torch.bfloat16):
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        if query.dtype in (torch.float16, torch.bfloat16) or (
+            scope is not None
+            and scope.low_precision is not None
+            and scope.low_precision(query)
+        ):
             with self._accumulation_context(query):
                 return self.__scores(query.float(), key.float(), attention_inputs)
         return self.__scores(query, key, attention_inputs)

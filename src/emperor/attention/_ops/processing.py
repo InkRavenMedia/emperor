@@ -269,7 +269,18 @@ class MaskedAttentionProcessor(ProcessorBase):
     ) -> Tensor:
         logits = self._compute_raw_masked_attention_logits(attention_inputs)
         weights = self._compute_normalized_attention_weights(logits)
-        weights = F.dropout(weights, p=self.dropout_probability, training=self.training)
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        if scope is not None:
+            scope.attention_dropout = True
+        try:
+            weights = F.dropout(
+                weights, p=self.dropout_probability, training=self.training
+            )
+        finally:
+            if scope is not None:
+                scope.attention_dropout = False
         return weights.to(dtype=attention_inputs.value.dtype)
 
     def _compute_raw_masked_attention_logits(

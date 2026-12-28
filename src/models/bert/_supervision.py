@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class BertEncoderView(nn.Module):
-    """Borrow only the encoder modules so replay never copies the training task."""
+    """Run aligned token views through the task’s shared encoder modules."""
 
     single_pass_encoder = True
 

@@ -36,11 +36,18 @@ class RecurrentObservation:
         self._source: tuple[DepthBranch, ...] = ()
         self._target: tuple[DepthBranch, ...] = ()
         self.before: (
-            Callable[[nn.Module, tuple[Any, ...], dict[str, Any]], None] | None
+            Callable[[nn.Module, tuple[Any, ...], dict[str, Any]], Any] | None
         ) = None
         self.after: (
-            Callable[[nn.Module, tuple[Any, ...], dict[str, Any], Any], None] | None
+            Callable[[nn.Module, tuple[Any, ...], dict[str, Any], Any], Any] | None
         ) = None
+
+    @staticmethod
+    def task_state(state: Any, packed: Tensor, ordinary: Tensor) -> Any:
+        from emperor.supervision._packing import Batch
+
+        axis = int(packed.shape[0] == ordinary.shape[0])
+        return Batch.take(state, packed.size(axis), slice(0, ordinary.size(axis)), axis)
 
     def exclude_halted(
         self, halted: Tensor | None, layout: ProjectionLayout | None
@@ -89,7 +96,7 @@ class RecurrentObservation:
 
     def begin_shared(
         self, step: nn.Module, state: Any, tracks_gradients: bool, *, answer: int
-    ) -> None:
+    ) -> Any:
         # compute_output is shared between branches and bypasses module hooks.
         # The longer trajectory explicitly detaches this update.
         self.branches = self._source + tuple(
@@ -97,15 +104,21 @@ class RecurrentObservation:
         )
         self.answers += (answer,)
         if self.before is not None:
-            self.before(step, (state, tracks_gradients, False), {})
+            packed = self.before(step, (state, tracks_gradients, False), {})
+            if packed is not None:
+                return packed[0][0]
+        return state
 
     def commit_source(
         self, step: nn.Module, state: Any, tracks_gradients: bool, output: Any
-    ) -> None:
+    ) -> Any:
         if self.after is not None:
-            self.after(step, (state, tracks_gradients, False), {}, output)
+            observed = self.after(step, (state, tracks_gradients, False), {}, output)
+            if observed is not None:
+                output = observed
         self.answers = self.answers[:-1]
         self.branches = self._source
+        return output
 
     def continue_target(self) -> None:
         self.branches = self._target

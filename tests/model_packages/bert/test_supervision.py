@@ -109,12 +109,23 @@ def test_full_task_adds_guidance_once_without_changing_student_logits(package_na
     expected = 0.4 * (row_a + row_b) / 2
     torch.random.set_rng_state(state)
     heads = _Capture()
-    with model.mlm_dense.register_forward_pre_hook(heads.before):
+    stack = _Capture()
+    with (
+        model.mlm_dense.register_forward_pre_hook(heads.before),
+        model.transformer.register_forward_pre_hook(stack.before),
+    ):
         result = model._model_step_outputs(batch)
+    (packed,) = stack.inputs
+    assert packed.hidden.shape == (4, 10, 8)
+    assert torch.equal(packed.key_padding_mask, ~attention.bool().repeat(2, 1))
     assert len(heads.inputs) == 1
     torch.testing.assert_close(torch.random.get_rng_state(), after_task)
-    torch.testing.assert_close(result.mlm_logits, ordinary.mlm_logits, rtol=0, atol=0)
-    torch.testing.assert_close(result.nsp_logits, ordinary.nsp_logits, rtol=0, atol=0)
+    torch.testing.assert_close(
+        result.mlm_logits, ordinary.mlm_logits, rtol=1e-5, atol=3e-6
+    )
+    torch.testing.assert_close(
+        result.nsp_logits, ordinary.nsp_logits, rtol=1e-5, atol=3e-6
+    )
     torch.testing.assert_close(result.mlm_labels, labels)
     torch.testing.assert_close(
         result.mlm_loss, F.cross_entropy(result.mlm_logits.transpose(1, 2), labels)
@@ -258,8 +269,8 @@ def test_explicit_input_mask_is_a_separate_view_with_real_mlm_loss(policy):
         assert columns.numel() == 2
         if policy is MaskingOptions.SPAN:
             assert columns[1] == columns[0] + 1
-    torch.testing.assert_close(result.mlm_logits, logits, rtol=0, atol=0)
-    torch.testing.assert_close(result.nsp_logits, nsp_logits, rtol=0, atol=0)
+    torch.testing.assert_close(result.mlm_logits, logits, rtol=1e-5, atol=3e-6)
+    torch.testing.assert_close(result.nsp_logits, nsp_logits, rtol=1e-5, atol=3e-6)
     assert result.auxiliary_loss > 0
     result.total_loss.backward()
     assert model.token_embedding.weight.grad.abs().sum().item() > 0
@@ -306,8 +317,8 @@ def test_local_span_keeps_task_dropout_and_step_identity_on_resume():
     torch.random.set_rng_state(state)
     result = model._model_step_outputs(batch)
     torch.testing.assert_close(torch.rand(3), next_draw)
-    torch.testing.assert_close(result.mlm_logits, ordinary[0], rtol=0, atol=0)
-    torch.testing.assert_close(result.nsp_logits, ordinary[1], rtol=0, atol=0)
+    torch.testing.assert_close(result.mlm_logits, ordinary[0], rtol=1e-5, atol=3e-6)
+    torch.testing.assert_close(result.nsp_logits, ordinary[1], rtol=1e-5, atol=3e-6)
     assert result.auxiliary_loss > 0
     result.auxiliary_loss.backward()
     assert model.token_embedding.weight.grad.abs().sum() > 0
@@ -547,3 +558,36 @@ def test_ema_follows_successful_adam_step_once():
         optimizer.step()
     for before, after in zip(before_invalid, model.supervision.buffers(), strict=True):
         torch.testing.assert_close(before, after)
+
+
+@pytest.mark.parametrize("package_name", PACKAGES)
+def test_ema_drift_respects_compacted_attention_rows(package_name):
+    from copy import deepcopy
+
+    from models.bert._supervision import BertEncoderView
+
+    torch.manual_seed(47)
+    term = EmbeddingReconstructionSupervisionConfig(
+        teacher_config=TeacherConfig(option=TeacherOptions.EMA)
+    )
+    model = _build(term, package_name=package_name)
+    encoder = BertEncoderView(model)
+    reference = deepcopy(encoder)
+    with torch.no_grad():
+        for param in encoder.parameters():
+            param.add_(torch.randn_like(param) * 0.05)
+    ids, labels, attention, segments, _ = _batch()
+    clean = torch.where(labels != -100, labels, ids)
+    capture = _Capture()
+    initial = torch.random.get_rng_state()
+    with model.supervision.objectives[0].register_forward_pre_hook(capture.before):
+        model._model_step_outputs(_batch())
+    (comparison,) = capture.inputs
+    with torch.no_grad():
+        for view, tokens, expected in (
+            (encoder, ids, comparison.student),
+            (reference, clean, comparison.target),
+        ):
+            torch.random.set_rng_state(initial)
+            result = view(tokens, attention_mask=attention, token_type_ids=segments)
+            torch.testing.assert_close(result.hidden, expected)

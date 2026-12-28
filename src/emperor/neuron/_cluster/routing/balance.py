@@ -47,6 +47,13 @@ class NeuronRoutingBalance(SwitchLoss):
         )
 
     def observe(self, logits: Tensor, candidates: Tensor, selected: Tensor) -> None:
+        from emperor.supervision import SupervisionContext
+
+        task = SupervisionContext.task_indices(logits.size(0))
+        if task is not None:
+            if not task.numel():
+                return
+            logits, selected = logits[task], selected[task]
         count = self.live_ids.numel()
         candidate_ids = self._destination_indices(candidates)
         selected_ids = self._destination_indices(selected)

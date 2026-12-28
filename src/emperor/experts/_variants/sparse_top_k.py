@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import cast
 
@@ -72,11 +73,26 @@ class SparseTopKExperts(TokenExperts):
         weights = probabilities.flatten() if self.weighting.before else None
         total_loss = retained[0].samples.new_zeros(())
         outputs: list[Tensor] = []
+        from emperor.supervision import SupervisionContext
+
+        scope = SupervisionContext.current()
+        groups = (
+            scope.row_groups(probabilities.numel() // self.top_k)
+            if scope is not None
+            else None
+        )
         for batch in retained:
             samples = self.__weighted_inputs(batch, weights)
-            expert_output, expert_loss = self._run_expert(batch.expert_index, samples)
+            selected = (
+                groups[batch.positions // self.top_k] if groups is not None else None
+            )
+            with scope.assignments(selected) if scope is not None else nullcontext():
+                expert_output, expert_loss = self._run_expert(
+                    batch.expert_index, samples
+                )
             outputs.append(expert_output)
-            total_loss = total_loss + expert_loss
+            if selected is None or (selected == 0).any():
+                total_loss = total_loss + expert_loss
         outputs.extend(self.__weighted_inputs(batch, weights) for batch in dropped)
 
         positions = torch.cat([batch.positions for batch in retained + dropped])
