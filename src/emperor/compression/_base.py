@@ -23,7 +23,6 @@ from emperor.compression._config import CompressionConfig
 from emperor.compression._methods import CompressionMethodConfig
 from emperor.compression._options import (
     CompressionAxisOptions,
-    CompressionOptions,
     RestorationOptions,
 )
 from emperor.compression._projection import RowProjection, TokenProjection
@@ -62,12 +61,13 @@ class Compression(Module, ABC):
         self, config: CompressionConfig, overrides: CompressionConfig | None = None
     ) -> None:
         super().__init__()
+        self.VALIDATOR.validate_overrides(config, overrides)
         self.cfg = deepcopy(self._override_config(config, overrides))
-        self.VALIDATOR.validate(self.cfg)
+        self.VALIDATOR.validate(self.cfg, implementation=type(self))
         self.input_dim = cast(int, self.cfg.input_dim)
         self.max_slots = cast(int, self.cfg.max_slots)
         self.axis = self.cfg.axis or CompressionAxisOptions.SEQUENCE
-        self.option = self.cfg.option or CompressionOptions.SOFT_SLOT
+        self.option = self.cfg.selected_option
         self.restoration_option = (
             self.cfg.restoration_option or RestorationOptions.DECOMPRESS
         )

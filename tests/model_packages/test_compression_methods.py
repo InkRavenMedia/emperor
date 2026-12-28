@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import torch
 
@@ -13,8 +15,10 @@ from emperor.compression import (
     DecoderOptions,
     DecoderQueryOptions,
     LatentResamplerConfig,
+    LocalPoolCompressionConfig,
     LocalPoolConfig,
     LocalProjectionConfig,
+    SoftClusterCompressionConfig,
     SoftClusterConfig,
     TokenFuserDecoderConfig,
 )
@@ -31,6 +35,87 @@ from tests.model_packages.test_attention_residual_options import (
     tensors,
 )
 from tests.model_packages.test_soft_moe_cli import cli_values
+
+
+def test_recurrent_config_type_survives_cli_slot_binding_and_graph_inspection():
+    package = model_package("vit/linear")
+    template = SoftClusterCompressionConfig(
+        max_slots=8,
+        temperature=0.7,
+        decoder_config=CrossAttentionDecoderConfig(num_heads=2),
+    )
+    saved = serialize_config_value(template)
+    assert json.loads(saved) == {
+        "type": "SoftClusterCompressionConfig",
+        "max_slots": 8,
+        "temperature": 0.7,
+        "decoder_config": {"type": "CrossAttentionDecoderConfig", "num_heads": 2},
+    }
+    parsed = cli_values(package, ["--recurrent-compression-config", saved])
+    assert parsed["recurrent_compression_config"] == template
+    _, options = small_overrides(package)
+    options.update(
+        recurrent_flag=True,
+        recurrent_initial_iterations=1,
+        recurrent_max_steps=1,
+        recurrent_compression_slots=3,
+    )
+    config = package.build_configuration(config_overrides=options | parsed)
+    model = package.build_model(config).eval()
+    compressor = model.transformer.step.compressor
+    assert isinstance(compressor.cfg, SoftClusterCompressionConfig)
+    assert compressor.max_slots == 3 and compressor.temperature == 0.7
+    assert type(compressor.decoder) is template.decoder_config.registry_owner()
+    assert serialize_config_value(parsed["recurrent_compression_config"]) == saved
+    node = next(
+        n for n in inspect_model_graph(model).nodes if n.path.endswith(".compressor")
+    )
+    assert node.configuration.type_name == "SoftClusterCompressionConfig"
+    fields = {field.key: field.value for field in node.configuration.fields}
+    assert fields["temperature"] == 0.7
+    assert fields["max_slots"] == 3
+    assert (
+        not {"option", "method_config", "compression_model_config", "patch_layout"}
+        & fields.keys()
+    )
+
+
+@pytest.mark.parametrize(
+    "updates, error, message",
+    [
+        (
+            {"recurrent_compression_option": CompressionOptions.SPECTRAL},
+            ValueError,
+            "conflicts",
+        ),
+        (
+            {"recurrent_compression_scorer_config": LinearLayerConfig(input_dim=99999)},
+            ValueError,
+            "scorer input_dim",
+        ),
+        (
+            {
+                "recurrent_compression_config": CompressionConfig(
+                    max_slots=3, option="unknown"
+                ),
+                "recurrent_compression_scorer_config": LinearLayerConfig(),
+            },
+            TypeError,
+            "CompressionOptions",
+        ),
+    ],
+)
+def test_recurrent_conflicts_are_rejected_before_allocation(updates, error, message):
+    package = model_package("vit/linear")
+    _, options = small_overrides(package)
+    options.update(
+        recurrent_flag=True,
+        recurrent_compression_config=SoftClusterCompressionConfig(max_slots=3),
+    )
+    before = torch.random.get_rng_state()
+    with pytest.raises(error, match=message):
+        package.build_configuration(config_overrides=options | updates)
+    assert torch.equal(before, torch.random.get_rng_state())
 
 
 @pytest.mark.parametrize(
@@ -101,13 +186,14 @@ def test_catalog_compression_schema_is_specific_and_selectors_are_inert(package)
         prefix = f"{owner}_COMPRESSION"
         selector = fields[f"{prefix}_OPTION"]
         assert list(selector.choices) == expected
+        assert "method_config" in fields[f"{prefix}_CONFIG"].description
         values[selector.key.lower()] = "SOFT_CLUSTER"
         if tensor:
             assert f"{prefix}_DECODER_OPTION" not in fields
             continue
         decoder = fields[f"{prefix}_DECODER_OPTION"]
         assert list(decoder.choices) == ["CROSS_ATTENTION", "TOKEN_FUSER"]
-        assert decoder.nullable
+        assert decoder.nullable and "native" in decoder.description
         assert (f"{prefix}_RESTORATION_OPTION" in fields) is image
         values[decoder.key.lower()] = "CROSS_ATTENTION"
     _, options = small_overrides(package)
@@ -275,18 +361,28 @@ def test_nested_dynamic_slots_reject_fixed_and_spatial_children():
             package.build_configuration(config_overrides=overrides)
 
 
-def test_fixed_child_uses_actual_explicit_local_group_count():
+@pytest.mark.parametrize(
+    "outer",
+    [
+        CompressionConfig(
+            option=CompressionOptions.LOCAL_POOL,
+            max_slots=8,
+            method_config=LocalPoolConfig(group_size=4),
+        ),
+        CompressionConfig(
+            max_slots=8, method_config=LocalProjectionConfig(group_size=4)
+        ),
+        LocalPoolCompressionConfig(max_slots=8, group_size=4),
+    ],
+)
+def test_fixed_child_uses_actual_explicit_local_group_count(outer):
     package = model_package("vit/linear")
     _, options = small_overrides(package)
     config = package.build_configuration(
         config_overrides=options
         | {
             "image_patch_size": 7,
-            "stack_compression_config": CompressionConfig(
-                option=CompressionOptions.LOCAL_POOL,
-                max_slots=8,
-                method_config=LocalPoolConfig(group_size=4),
-            ),
+            "stack_compression_config": outer,
             "layer_compression_slots": 2,
             "layer_compression_option": CompressionOptions.TOKEN_MIXER,
         }

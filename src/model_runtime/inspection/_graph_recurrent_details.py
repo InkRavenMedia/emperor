@@ -156,11 +156,9 @@ class RecurrentDetails:
                 recurrent[f"{component}Config"] = type(option).__name__
         compression = getattr(config, "compression_config", None)
         if compression is not None:
-            from emperor.compression import CompressionOptions, RestorationOptions
+            from emperor.compression import RestorationOptions
 
-            recurrent["compressionMethod"] = (
-                compression.option or CompressionOptions.SOFT_SLOT
-            ).name
+            recurrent["compressionMethod"] = compression.selected_option.name
             recurrent["compressionSlots"] = compression.max_slots
             restoration = (
                 compression.restoration_option or RestorationOptions.DECOMPRESS

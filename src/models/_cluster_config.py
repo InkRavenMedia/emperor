@@ -769,7 +769,7 @@ def build_position_preserving_cluster(
     assert cluster.neuron_config is not None
     spec = cluster.neuron_config.sequence_compression_config
     if not fixed_image and spec is not None and spec.requires_fixed_sequence:
-        if spec.option is CompressionOptions.SUPER_TOKEN:
+        if spec.selected_option is CompressionOptions.SUPER_TOKEN:
             raise ValueError("SUPER_TOKEN requires the original image patch grid.")
         raise ValueError(
             "TOKEN_MIXER and PRESERVE_AND_APPEND require a fixed-length image sequence."

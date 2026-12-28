@@ -4,6 +4,7 @@ from typing import Any
 
 from emperor.compression import (
     CompressionAxisOptions,
+    CompressionConfig,
     CompressionOptions,
     PatchLayoutConfig,
 )
@@ -40,7 +41,7 @@ from models._runtime_binding import bind_runtime_options
 
 @dataclass(frozen=True, kw_only=True)
 class RecurrentCompressionOptions:
-    recurrent_compression_config: RecurrentCompressionConfig | None = None
+    recurrent_compression_config: CompressionConfig | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -80,7 +81,7 @@ def declare_compression_options(namespace: dict[str, Any]) -> None:
         if visible:
             namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[key] = visible
     fields = {
-        "RECURRENT_COMPRESSION_CONFIG": RecurrentCompressionConfig,
+        "RECURRENT_COMPRESSION_CONFIG": CompressionConfig,
         "RECURRENT_COMPRESSION_SLOTS": int,
         "RECURRENT_COMPRESSION_OPTION": CompressionOptions,
         "RECURRENT_COMPRESSION_SHARE_PARAMETERS_FLAG": bool,
@@ -111,13 +112,13 @@ def declare_sequence_options(
     declare_compression_options(namespace)
 
 
-def compression_from_config(source: ModuleType) -> RecurrentCompressionConfig | None:
+def compression_from_config(source: ModuleType) -> CompressionConfig | None:
     return _compression_from_values({}, source, None)
 
 
 def _compression_from_values(
     values: dict[str, Any], source: ModuleType, base: RecurrentCompressionOptions | None
-) -> RecurrentCompressionConfig | None:
+) -> CompressionConfig | None:
     compression = values.pop(
         "recurrent_compression_config",
         getattr(base, "recurrent_compression_config", None)
@@ -126,7 +127,7 @@ def _compression_from_values(
     slots = values.pop(
         "recurrent_compression_slots", source.RECURRENT_COMPRESSION_SLOTS
     )
-    if slots is not None and isinstance(compression, RecurrentCompressionConfig):
+    if slots is not None and isinstance(compression, CompressionConfig):
         compression = replace(compression, max_slots=slots)
     return resolve_compression(
         RecurrentCompressionConfig,
@@ -182,7 +183,7 @@ def bind_sequence_options(config: ModuleType):
 
 def configure_sequence_stacks(
     experiment: ConfigBase,
-    compression: RecurrentCompressionConfig | None,
+    compression: CompressionConfig | None,
     sequence_length: int | None = None,
     *,
     image_height: int | None = None,

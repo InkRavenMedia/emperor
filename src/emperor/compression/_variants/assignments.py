@@ -26,18 +26,15 @@ class AssignmentCompression(SlotCompression):
     ) -> None:
         super().__init__(config, overrides)
         settings = cast(
-            SoftClusterConfig | OptimalTransportConfig | None, self.cfg.method_config
+            SoftClusterConfig | OptimalTransportConfig | None, self.cfg.settings
         )
         self.temperature = (
             settings.temperature
             if settings and settings.temperature is not None
             else 1.0
         )
-        template = self.cfg.scorer_config
         self.scorer = RowProjection(
-            settings.scorer_config
-            if settings and settings.scorer_config is not None
-            else template,
+            self.cfg.resolved_scorer,
             self.feature_width,
             self.slot_budget,
         )
