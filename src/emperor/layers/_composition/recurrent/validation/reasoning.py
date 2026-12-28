@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from abc import abstractmethod
 from numbers import Real
 from typing import ClassVar
 
@@ -11,16 +12,14 @@ from emperor.layers._composition.recurrent.validation.standard import (
 
 
 class ReasoningValidator(RecurrentLayerValidator):
-    """Bounded reasoning updates define their own conditioning on the fixed input."""
-
     SUPPORTS_CAUSAL: ClassVar[bool] = False
     CONFIG: ClassVar[type[RecurrentLayerConfig]]
 
     @classmethod
     def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        config = cfg
-        if not isinstance(config, cls.CONFIG):
+        if not isinstance(cfg, cls.CONFIG):
             raise TypeError(f"Expected {cls.CONFIG.__name__}.")
+        config = cfg.with_defaults()
         super().validate_config(config)
         for key in ("input_dim", "output_dim", "max_steps"):
             cls.ITERATION_VALIDATOR.validate_positive_integer(key, getattr(config, key))
@@ -29,6 +28,12 @@ class ReasoningValidator(RecurrentLayerValidator):
                 f"{cls.CONFIG.__name__} owns input conditioning. "
                 "Disable reinject_original_hidden_flag."
             )
+        cls._validate_reasoning(config)
+
+    @classmethod
+    @abstractmethod
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
+        pass
 
     @classmethod
     def validate_state(cls, state: object, expected_feature_dim: int) -> None:

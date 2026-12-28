@@ -30,8 +30,7 @@ class GuidedParticlesValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(GuidedParticlesRecurrentConfig, cfg)
         for key in (
             "particle_count",
@@ -48,21 +47,22 @@ class GuidedParticlesValidator(ReasoningValidator):
             cls.validate_finite(key, number)
             if number < 0:
                 raise ValueError(f"{key} must be nonnegative.")
-        if config.resampling_threshold > 1:
+        if cast(float, config.resampling_threshold) > 1:
             raise ValueError("resampling_threshold must be in [0,1].")
         if type(config.terminal_only_flag) is not bool:
             raise TypeError("terminal_only_flag must be a boolean.")
+        particles = cast(int, config.particle_count)
         calls = (
             cast(int, config.max_steps)
-            * config.particle_count
-            * (config.latent_updates_per_answer + 1)
+            * particles
+            * (cast(int, config.latent_updates_per_answer) + 1)
         )
-        if calls > config.max_proposal_calls:
+        if calls > cast(int, config.max_proposal_calls):
             raise ValueError(
                 "Population and depth require more than max_proposal_calls."
             )
         width = cast(int, config.output_dim)
-        if 2 * config.particle_count * width > config.max_particle_elements:
+        if 2 * particles * width > cast(int, config.max_particle_elements):
             raise ValueError("Even a single site exceeds max_particle_elements.")
         if config.guide_config is not None:
             cls.PROJECTION_VALIDATOR.validate_template(config.guide_config, width, 1)

@@ -1,12 +1,10 @@
-"""Model Package shorthand for layer-owned independent reasoning projections."""
-
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
-from emperor.config import ConfigBase
+from emperor.config import ConfigBase, optional_field
 from emperor.layers import (
     ActivationOptions,
     LayerNormPositionOptions,
@@ -27,25 +25,31 @@ if TYPE_CHECKING:
 
 @dataclass
 class RecurrentProjectionModelConfig(ConfigBase):
-    """Expand one of the four existing model choices at the role's bound width."""
-
-    input_dim: int | None = None
-    output_dim: int | None = None
-    model_option: RecurrentProjectionModelOptions = (
-        RecurrentProjectionModelOptions.LINEAR
+    input_dim: int | None = optional_field("Input feature width bound by the role.")
+    output_dim: int | None = optional_field("Output feature width bound by the role.")
+    model_option: RecurrentProjectionModelOptions | None = optional_field(
+        "Projection family. Omit for a single linear layer."
     )
-    bias_flag: bool | None = None
-    stack_num_layers: int | None = None
-    stack_hidden_dim: int | None = None
-    generator_num_layers: int | None = None
-    generator_hidden_dim: int | None = None
-    activation: ActivationOptions | None = None
-    layer_norm_position: LayerNormPositionOptions | None = None
-    normalization: NormalizationOptions | None = None
+    bias_flag: bool | None = optional_field("Enable the projection bias.")
+    stack_num_layers: int | None = optional_field("Number of layers in a stack.")
+    stack_hidden_dim: int | None = optional_field("Hidden width of a stack.")
+    generator_num_layers: int | None = optional_field(
+        "Number of layers in the adaptive bias generator."
+    )
+    generator_hidden_dim: int | None = optional_field(
+        "Hidden width of the adaptive bias generator."
+    )
+    activation: ActivationOptions | None = optional_field(
+        "Activation of the projection stack."
+    )
+    layer_norm_position: LayerNormPositionOptions | None = optional_field(
+        "Normalization position inside each stack layer."
+    )
+    normalization: NormalizationOptions | None = optional_field(
+        "Normalization used by the projection stack."
+    )
 
     def __post_init__(self) -> None:
-        # Keep hand-written Workbench JSON as convenient as flat package
-        # selectors. Canonical serialization still uses the typed enum value.
         for key, enum_type in (
             ("model_option", RecurrentProjectionModelOptions),
             ("activation", ActivationOptions),
@@ -61,11 +65,17 @@ class RecurrentProjectionModelConfig(ConfigBase):
                     raise ValueError(f"{key} must select one of {names}.") from error
         super().__post_init__()
 
+    def with_recurrent_defaults(self) -> Self:
+        if self.model_option is not None:
+            return self
+        return replace(self, model_option=RecurrentProjectionModelOptions.LINEAR)
+
     def resolve(self, width: int) -> ConfigBase:
-        if type(self.model_option) is not RecurrentProjectionModelOptions:
+        option = self.with_recurrent_defaults().model_option
+        if type(option) is not RecurrentProjectionModelOptions:
             raise TypeError("model_option must select a recurrent projection model.")
         controls = SequenceExpansionFlatOptions(
-            sequence_expansion_model_option=self.model_option,
+            sequence_expansion_model_option=option,
             sequence_expansion_model_bias_flag=self.bias_flag,
             sequence_expansion_model_stack_num_layers=self.stack_num_layers,
             sequence_expansion_model_stack_hidden_dim=self.stack_hidden_dim,

@@ -34,8 +34,7 @@ class SynchronyValidator(ReasoningValidator):
     }
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(SynchronyRecurrentConfig, cfg)
         width = cast(int, config.output_dim)
         for key in (
@@ -66,9 +65,9 @@ class SynchronyValidator(ReasoningValidator):
             2 * width,
             incoming,
             outgoing,
-            2 * config.history_length * (config.neuron_hidden_dim or 1),
+            2 * cast(int, config.history_length) * (config.neuron_hidden_dim or 1),
         )
-        if width * peak > config.max_synchrony_elements:
+        if width * peak > cast(int, config.max_synchrony_elements):
             raise ValueError(
                 "Private or projection weights exceed max_synchrony_elements."
             )

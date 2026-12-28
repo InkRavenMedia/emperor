@@ -37,8 +37,7 @@ class FlowReasoningValidator(ReasoningValidator):
     }
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(FlowReasoningRecurrentConfig, cfg)
         for key in (
             "solution_classes",
@@ -51,10 +50,12 @@ class FlowReasoningValidator(ReasoningValidator):
         width = cast(int, config.output_dim)
         if classes < 2:
             raise ValueError("solution_classes must be at least two.")
-        calls = cast(int, config.max_steps) * config.belief_updates_per_interval
-        if calls > config.max_denoiser_calls:
+        calls = cast(int, config.max_steps) * cast(
+            int, config.belief_updates_per_interval
+        )
+        if calls > cast(int, config.max_denoiser_calls):
             raise ValueError("Interval and belief counts exceed max_denoiser_calls.")
-        if classes * width > config.max_solution_elements:
+        if classes * width > cast(int, config.max_solution_elements):
             raise ValueError("Vocabulary projection exceeds max_solution_elements.")
         if (
             config.use_package_decoder_flag is not None

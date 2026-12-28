@@ -31,15 +31,13 @@ class CallStackValidator(ReasoningValidator):
     PROJECTION_VALIDATOR = RecurrentProjectionValidator
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(CallStackRecurrentConfig, cfg)
         for key in ("max_stack_depth", "max_stack_elements"):
             cls.ITERATION_VALIDATOR.validate_positive_integer(key, getattr(config, key))
         width = cast(int, config.output_dim)
-        if (
-            width * max(4, width, config.max_stack_depth + 1)
-            > config.max_stack_elements
+        if width * max(4, width, cast(int, config.max_stack_depth) + 1) > cast(
+            int, config.max_stack_elements
         ):
             raise ValueError("A stack or projection exceeds max_stack_elements.")
         if type(config.pooled_frames_flag) is not bool:
@@ -47,10 +45,10 @@ class CallStackValidator(ReasoningValidator):
         cls.validate_finite(
             "teacher_forcing_probability", config.teacher_forcing_probability
         )
-        if not 0 <= config.teacher_forcing_probability <= 1:
+        if not 0 <= cast(float, config.teacher_forcing_probability) <= 1:
             raise ValueError("teacher_forcing_probability must be in [0,1].")
         cls.validate_finite("action_loss_weight", config.action_loss_weight)
-        if config.action_loss_weight < 0:
+        if cast(float, config.action_loss_weight) < 0:
             raise ValueError("action_loss_weight must be nonnegative.")
         for key in cls.ROLE_FIELDS:
             template = getattr(config, key)
@@ -118,7 +116,9 @@ class CallStackValidator(ReasoningValidator):
             if config.pooled_frames_flag
             else first.numel()
         )
-        if frame * (config.max_stack_depth + 1) > config.max_stack_elements:
+        if frame * (cast(int, config.max_stack_depth) + 1) > cast(
+            int, config.max_stack_elements
+        ):
             raise ValueError(
                 "The allocated frames, including the sentinel, exceed max_stack_elements."
             )

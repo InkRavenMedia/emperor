@@ -44,13 +44,12 @@ class SynchronyStep(ReasoningStep):
         self.initial_activation = nn.Parameter(
             torch.empty(width).uniform_(-self.scale, self.scale)
         )
-        bound = 1 / math.sqrt(width + cfg.history_length)
+        history_length = cast(int, cfg.history_length)
+        bound = 1 / math.sqrt(width + history_length)
         self.initial_history = nn.Parameter(
-            torch.empty(width, cfg.history_length).uniform_(-bound, bound)
+            torch.empty(width, history_length).uniform_(-bound, bound)
         )
-        self.neurons = PrivateNeuronModels(
-            width, cfg.history_length, cfg.neuron_hidden_dim
-        )
+        self.neurons = PrivateNeuronModels(width, history_length, cfg.neuron_hidden_dim)
         action_count = cfg.selected_neurons(True)
         self.action = PairAccumulator(action_count, width - action_count)
         self.answer = PairAccumulator(cfg.selected_neurons(False), 0)
@@ -65,11 +64,11 @@ class SynchronyStep(ReasoningStep):
         self.readout = RecurrentProjection(
             cfg.readout_config, self.answer.indices.size(1), width
         )
-        self.max_elements = cfg.max_synchrony_elements
+        self.max_elements = cast(int, cfg.max_synchrony_elements)
         self.per_site = max(
             self.action.indices.size(1),
             self.answer.indices.size(1),
-            width * cfg.history_length,
+            width * history_length,
             2 * width * (cfg.neuron_hidden_dim or 1),
         )
 
@@ -113,8 +112,6 @@ class SynchronyStep(ReasoningStep):
         scores = (queries @ self.key(bank).transpose(-1, -2)) * self.scale
         if padding is not None:
             scores = scores.masked_fill(padding.unsqueeze(1), -torch.inf)
-        # A zero-valued alternative allows action-dependent observations
-        # for one-site banks and finite attention for fully padded items.
         scores = torch.cat((scores, torch.zeros_like(scores[..., :1])), dim=-1)
         attended = scores.softmax(-1)[..., :-1] @ self.value(bank)
         return attended.reshape_as(first).movedim(0, axis)

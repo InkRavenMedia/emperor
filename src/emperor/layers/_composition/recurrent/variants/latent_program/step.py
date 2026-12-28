@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 
 
 class LatentProgramStep(ReasoningStep):
-    """Refine the per-task code without changing decoder parameters."""
-
     VALIDATOR = LatentProgramValidator
 
     def __init__(self, cfg: LatentProgramRecurrentConfig) -> None:
@@ -44,8 +42,8 @@ class LatentProgramStep(ReasoningStep):
         self._validator.validate_row_model(self.block_model)
         width = cast(int, cfg.output_dim)
         self.classes = cfg.num_classes
-        self.step_size = cfg.step_size
-        self.stop_update_gradient = cfg.stop_update_gradient_flag
+        self.step_size = cast(float, cfg.step_size)
+        self.stop_update_gradient = cast(bool, cfg.stop_update_gradient_flag)
         pair_width = width + (self.classes or width)
         self.pair_encoder = (
             nn.Sequential(
@@ -115,8 +113,6 @@ class LatentProgramStep(ReasoningStep):
         )
 
     def _decode(self, state: LatentProgramState, conditioned: Tensor) -> LayerState:
-        # Use the same pointwise processor and stateless outer pipeline on
-        # valid support rows and held-out queries. Never pass labels to F.
         return self.pipeline.process_recurrent_transition(
             LayerState(hidden=conditioned),
             run_model=self._run_block,
@@ -126,8 +122,6 @@ class LatentProgramStep(ReasoningStep):
 
     @staticmethod
     def _readout(features: Tensor) -> Tensor:
-        # A classifier head is borrowed for this call and lives outside the
-        # recurrent module's own snapshot. Roll back its buffers on rejection.
         readout = TaskReadoutContext.require()
         guard = RecurrentRuntimeStateGuard()
         with ExitStack() as checks:
@@ -162,8 +156,6 @@ class LatentProgramStep(ReasoningStep):
             and not torch.is_inference_mode_enabled()
         )
         with torch.inference_mode(False), torch.enable_grad():
-            # The derivative is local to the support task. A detached working
-            # copy also keeps requires_grad flags on frozen inputs untouched.
             point = (
                 state.code
                 if differentiate and state.code.requires_grad
@@ -212,7 +204,6 @@ class LatentProgramStep(ReasoningStep):
                 return replace(
                     state, code=code, incumbent=best, transition_index=index + 1
                 )
-            # Terminal scoring compares K+1 candidates for K gradient updates.
             with torch.no_grad():
                 final_score = self._score(state, state.pairs, code)
             best = ProgramCandidate.select(best, code, final_score, index + 1)

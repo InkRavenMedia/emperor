@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -22,8 +22,6 @@ if TYPE_CHECKING:
 
 
 class DampedFixedPointSolver(Module):
-    """One numerical update. No parameters or cross-forward solver state."""
-
     VALIDATOR = FixedPointValidator
 
     def __init__(
@@ -36,14 +34,15 @@ class DampedFixedPointSolver(Module):
         if overrides is not None:
             policy.update(overrides)
         self.VALIDATOR.validate_solver(policy)
-        self.tolerance = policy.tolerance
-        self.epsilon = policy.epsilon
-        self.initial_damping = policy.damping
-        self.minimum_damping = policy.minimum_damping
-        self.patience = policy.patience
-        self.training_decay = policy.training_decay
-        self.evaluation_decay = policy.evaluation_decay
-        self.tokenwise = policy.tokenwise_residual_flag
+        policy = policy.with_recurrent_defaults()
+        self.tolerance = cast(float, policy.tolerance)
+        self.epsilon = cast(float, policy.epsilon)
+        self.initial_damping = cast(float, policy.damping)
+        self.minimum_damping = cast(float, policy.minimum_damping)
+        self.patience = cast(int, policy.patience)
+        self.training_decay = cast(float, policy.training_decay)
+        self.evaluation_decay = cast(float, policy.evaluation_decay)
+        self.tokenwise = cast(bool, policy.tokenwise_residual_flag)
 
     def initialize(self, hidden: Tensor) -> EquilibriumStatus:
         shape = (hidden.size(0),)

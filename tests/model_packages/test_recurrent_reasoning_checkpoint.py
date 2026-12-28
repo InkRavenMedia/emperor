@@ -1,5 +1,4 @@
-"""Continuation, run planning and graph identity for every reasoning option."""
-
+import json
 from dataclasses import replace
 from importlib.metadata import version
 from types import SimpleNamespace
@@ -10,6 +9,7 @@ import torch
 import emperor.layers as layers
 from model_runtime.inspection.model_graph import inspect_model_graph
 from model_runtime.inspection.overrides import parse_overrides
+from model_runtime.packages.configuration import serialize_config_value
 from model_runtime.runs import (
     CheckpointContinuation,
     InvalidCheckpointContinuation,
@@ -20,8 +20,6 @@ from model_runtime.runs.checkpoints import CheckpointContinuationLifecycle
 from models.catalog import model_package
 from tests.model_packages.test_recurrent_reasoning import run_package, select_variant
 
-# Every alternate value changes a semantic choice without changing the state_dict
-# tensor shapes. Shape and key checks alone must not accept these checkpoints.
 CASES = (
     (layers.MultiRateRecurrentConfig(), dict(jitter_factor=1.0)),
     (
@@ -65,6 +63,30 @@ def _predict(package, config, model, template):
                 torch.tensor([[1, 0], [0, 1]]),
             )
         return run_package(package, config, model)
+
+
+def test_sparse_solver_template_round_trips_only_explicit_settings():
+    policy = layers.DampedFixedPointSolverConfig(
+        patience=5, tolerance=0.0, tokenwise_residual_flag=False
+    )
+    template = layers.FixedPointRecurrentConfig(solver_config=policy)
+    encoded = serialize_config_value(template)
+    assert json.loads(encoded) == {
+        "type": "FixedPointRecurrentConfig",
+        "solver_config": {
+            "type": "DampedFixedPointSolverConfig",
+            "patience": 5,
+            "tolerance": 0.0,
+            "tokenwise_residual_flag": False,
+        },
+    }
+    package = model_package("linears/linear")
+    config = select_variant(package, template, input_dim=8, hidden_dim=8, output_dim=4)
+    owner = package.build_model(config).main_model
+    assert owner.cfg.solver_config.damping == 1.0
+    assert owner.cfg.solver_config.tolerance == 0.0
+    assert owner.cfg.solver_config.tokenwise_residual_flag is False
+    assert serialize_config_value(template) == encoded and policy.damping is None
 
 
 @pytest.mark.parametrize(
@@ -127,8 +149,8 @@ def test_planning_and_strict_continuation_use_the_typed_method(
     )
     expected = _predict(package, config, source, template)
     for altered in (False, True):
-        other = replace(template, **change) if altered else template
-        chosen = select_variant(package, other, **sizes) if altered else config
+        other = replace(template, **change) if altered else template.with_defaults()
+        chosen = select_variant(package, other, **sizes)
         target = package.build_model(chosen).eval()
         assert {k: v.shape for k, v in target.state_dict().items()} == {
             k: v.shape for k, v in source.state_dict().items()

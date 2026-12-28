@@ -1,9 +1,7 @@
-"""Conservative bounds on additional learned roles and inner operations."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from model_runtime.inspection.errors import InspectionError
 
@@ -33,7 +31,7 @@ class ReasoningEstimate:
     def _size(self, key: str, default: int = 1) -> int:
         return int(self.effective.get(key, default))
 
-    def _bound(self, field: str, size: int, maximum: int) -> int:
+    def _bound(self, field: str, size: int | None, maximum: int) -> int:
         if type(size) is not int or not 1 <= size <= maximum:
             raise InspectionError(
                 f"Reasoning {field} must be a positive integer no larger than {maximum}, got {size}."
@@ -43,9 +41,6 @@ class ReasoningEstimate:
     def _calls(self, inner: int, maximum: int | None = None, extra: int = 0) -> None:
         outer = self._size(self.prefix + "MAX_STEPS")
         if self.smooth and self._size(self.prefix + "INITIAL_ITERATIONS") < outer:
-            # At the last depth handoff both branches share their untracked
-            # prefix. A fixed gradient suffix starts one step earlier on the
-            # shallow path, so its remaining tracked steps must run separately.
             tracked = self._size(self.prefix + "GRADIENT_TRANSITION_COUNT", 0)
             outer += max(0, tracked - 1)
         limit = self.limits.maximum_recurrent_steps
@@ -75,6 +70,7 @@ class ReasoningEstimate:
             SynchronyRecurrentConfig,
         )
 
+        config = config.with_defaults()
         width = self.width
         batch = self._size("BATCH_SIZE")
         length = self.sites
@@ -93,7 +89,7 @@ class ReasoningEstimate:
                 batch * max(width, length) * slots,
                 min(
                     self.limits.maximum_parameter_estimate,
-                    config.max_workspace_elements,
+                    cast(int, config.max_workspace_elements),
                 ),
             )
             estimate += slots * width
@@ -106,7 +102,10 @@ class ReasoningEstimate:
             if config.energy_head_config is None:
                 estimate += width * (width + 1)
         elif isinstance(config, FlowReasoningRecurrentConfig):
-            self._calls(config.belief_updates_per_interval, config.max_denoiser_calls)
+            self._calls(
+                cast(int, config.belief_updates_per_interval),
+                config.max_denoiser_calls,
+            )
             classes = self._size("OUTPUT_DIM", self._size("VOCAB_SIZE"))
             if config.solution_classes is not None:
                 classes = max(classes, config.solution_classes)
@@ -114,7 +113,8 @@ class ReasoningEstimate:
                 "solution field elements",
                 max(batch * length, width) * classes,
                 min(
-                    self.limits.maximum_parameter_estimate, config.max_solution_elements
+                    self.limits.maximum_parameter_estimate,
+                    cast(int, config.max_solution_elements),
                 ),
             )
             estimate += self._role(config.field_projection_config, classes, width)
@@ -123,16 +123,17 @@ class ReasoningEstimate:
         elif isinstance(config, EvolvingGraphRecurrentConfig):
             estimate += self._graph(config, batch, length)
         elif isinstance(config, GuidedParticlesRecurrentConfig):
-            particles = config.particle_count
+            particles = cast(int, config.particle_count)
             self._calls(
-                particles * (config.latent_updates_per_answer + 1),
+                particles * (cast(int, config.latent_updates_per_answer) + 1),
                 config.max_proposal_calls,
             )
             self._bound(
                 "particle population elements",
                 2 * batch * particles * length * width,
                 min(
-                    self.limits.maximum_parameter_estimate, config.max_particle_elements
+                    self.limits.maximum_parameter_estimate,
+                    cast(int, config.max_particle_elements),
                 ),
             )
             estimate += self._role(config.guide_config, width, 1)
@@ -149,26 +150,27 @@ class ReasoningEstimate:
             )
             action_pairs = action * (action + 1) // 2
             answer_pairs = answer * (answer + 1) // 2
+            history_length = cast(int, config.history_length)
             hidden = config.neuron_hidden_dim or 1
             peak = max(
                 length + 1,
                 action_pairs,
                 answer_pairs,
                 2 * width * hidden,
-                width * config.history_length,
+                width * history_length,
             )
             self._bound(
                 "synchrony elements",
                 max(
                     batch * length * peak,
                     2 * width * width,
-                    2 * width * hidden * config.history_length,
+                    2 * width * hidden * history_length,
                     width * max(action_pairs, answer_pairs),
                 ),
-                config.max_synchrony_elements,
+                cast(int, config.max_synchrony_elements),
             )
             estimate += action_pairs + answer_pairs
-            estimate += width * (1 + config.history_length) * (1 + 2 * hidden)
+            estimate += width * (1 + history_length) * (1 + 2 * hidden)
             if config.neuron_hidden_dim is not None:
                 estimate += 2 * width * (hidden + 1)
             estimate += self._role(config.query_config, action_pairs, width)
@@ -181,18 +183,25 @@ class ReasoningEstimate:
             self._bound(
                 "private prefix tokens",
                 length + thoughts + 2,
-                min(config.max_prefix_tokens, self.limits.maximum_sequence_length),
+                min(
+                    cast(int, config.max_prefix_tokens),
+                    self.limits.maximum_sequence_length,
+                ),
             )
             self._bound(
                 "thought elements",
                 batch * length * width * thoughts,
                 min(
-                    config.max_thought_elements, self.limits.maximum_parameter_estimate
+                    cast(int, config.max_thought_elements),
+                    self.limits.maximum_parameter_estimate,
                 ),
             )
             estimate += (thoughts + 4) * width
         elif isinstance(config, DenoisedBlocksRecurrentConfig):
-            self._calls(config.intervals_per_block, config.max_denoiser_calls)
+            self._calls(
+                cast(int, config.intervals_per_block),
+                config.max_denoiser_calls,
+            )
             blocks = self._size(self.prefix + "MAX_STEPS")
             dim = (
                 width
@@ -204,7 +213,9 @@ class ReasoningEstimate:
                 )
             )
             slots = self._bound(
-                "block_slots", config.block_slots, self.limits.maximum_sequence_length
+                "block_slots",
+                config.block_slots,
+                self.limits.maximum_sequence_length,
             )
             history = slots * blocks
             self._bound(
@@ -215,7 +226,10 @@ class ReasoningEstimate:
                     batch * length * history,
                     width * dim,
                 ),
-                min(self.limits.maximum_parameter_estimate, config.max_block_elements),
+                min(
+                    self.limits.maximum_parameter_estimate,
+                    cast(int, config.max_block_elements),
+                ),
             )
             estimate += (1 + int(bool(config.variational_codec_flag))) * self._role(
                 config.codec_encoder_config, width, dim
@@ -231,7 +245,10 @@ class ReasoningEstimate:
             self._bound(
                 "level elements",
                 max(width * width, batch * length * width),
-                min(config.max_level_elements, self.limits.maximum_parameter_estimate),
+                min(
+                    cast(int, config.max_level_elements),
+                    self.limits.maximum_parameter_estimate,
+                ),
             )
             upper = config.upper_block_config or config.block_config
             estimate += (
@@ -254,7 +271,7 @@ class ReasoningEstimate:
                     width * (width + classes),
                     batch * max(self._size("INPUT_DIM"), width + classes),
                 ),
-                config.max_episode_elements,
+                cast(int, config.max_episode_elements),
             )
             estimate += self._role(config.pair_encoder_config, width + classes, width)
             if config.pair_encoder_config is None:
@@ -263,47 +280,65 @@ class ReasoningEstimate:
             frame = width * batch * (1 if config.pooled_frames_flag else length)
             self._bound(
                 "stack elements",
-                max(width * max(width, 4), (config.max_stack_depth + 1) * frame),
-                min(config.max_stack_elements, self.limits.maximum_parameter_estimate),
+                max(
+                    width * max(width, 4),
+                    (cast(int, config.max_stack_depth) + 1) * frame,
+                ),
+                min(
+                    cast(int, config.max_stack_elements),
+                    self.limits.maximum_parameter_estimate,
+                ),
             )
             estimate += self._role(config.frame_config, width, width)
             estimate += self._role(config.controller_config, width, 4)
             if config.actuator_config is not None:
                 estimate += self._role(config.actuator_config, width, width)
         elif isinstance(config, SegmentMemoryRecurrentConfig):
+            memory_slots = cast(int, config.memory_slots)
+            max_tokens = cast(int, config.max_segment_tokens)
             size = self._bound(
-                "segment_length", config.segment_length, config.max_segment_tokens
+                "segment_length",
+                config.segment_length,
+                max_tokens,
             )
             self._bound(
                 "augmented segment",
-                size + 2 * config.memory_slots,
-                min(config.max_segment_tokens, self.limits.maximum_sequence_length),
+                size + 2 * memory_slots,
+                min(
+                    max_tokens,
+                    self.limits.maximum_sequence_length,
+                ),
             )
             count = self._bound(
-                "segment count", (length + size - 1) // size, config.max_segments
+                "segment count",
+                (length + size - 1) // size,
+                cast(int, config.max_segments),
             )
             self._calls(count)
-            estimate += width * config.memory_slots
+            estimate += width * memory_slots
         return estimate
 
     def _tree(self, config: LatentTreeRecurrentConfig, batch: int, length: int) -> int:
         width = self.width
         limit = self.limits.maximum_recurrent_steps
+        max_nodes = cast(int, config.max_tree_nodes)
         actions = self._bound(
-            "action_count", config.action_count, config.max_tree_nodes
+            "action_count",
+            config.action_count,
+            max_nodes,
         )
         if actions < 2:
             raise InspectionError("action_count must be at least two.")
         self._bound("tree_depth", config.tree_depth, limit)
-        nodes = self._bound(
-            "tree nodes", config.bounded_node_count(), config.max_tree_nodes
-        )
-        # Each non-root node has one incoming edge, A edges per parent.
+        nodes = self._bound("tree nodes", config.bounded_node_count(), max_nodes)
         self._calls((nodes - 1) // actions)
         self._bound(
             "tree elements",
             max(batch * length * width * nodes, actions * width**2),
-            min(config.max_tree_elements, self.limits.maximum_parameter_estimate),
+            min(
+                cast(int, config.max_tree_elements),
+                self.limits.maximum_parameter_estimate,
+            ),
         )
         return (
             self._role(config.action_config, width, actions * width)
@@ -315,8 +350,12 @@ class ReasoningEstimate:
     def _graph(
         self, config: EvolvingGraphRecurrentConfig, batch: int, length: int
     ) -> int:
-        width, dim, slots = self.width, config.edge_dim, config.edge_slots
-        self._bound("referral nodes", length, config.max_nodes)
+        width, dim, slots = (
+            self.width,
+            cast(int, config.edge_dim),
+            cast(int, config.edge_slots),
+        )
+        self._bound("referral nodes", length, cast(int, config.max_nodes))
         self._bound(
             "referral elements",
             max(
@@ -325,10 +364,11 @@ class ReasoningEstimate:
                 * max(length * slots**2, slots**2 * dim, 3 * slots, width),
                 max(width, dim) * max(slots * dim, 3 * slots, width),
             ),
-            min(self.limits.maximum_parameter_estimate, config.max_referral_elements),
+            min(
+                self.limits.maximum_parameter_estimate,
+                cast(int, config.max_referral_elements),
+            ),
         )
-        # The source, intermediate and destination have independent key/value
-        # projections. Each attention path also owns an address temperature.
         edge = config.referral_config
         message = config.message_config
         estimate = slots * dim

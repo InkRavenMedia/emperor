@@ -40,15 +40,14 @@ class EvolvingGraphStep(ReasoningStep):
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
         self.requires_sequence_input = True
+        edge_dim = cast(int, cfg.edge_dim)
         self.initial_edges = nn.Parameter(
-            torch.randn(cfg.edge_slots, cfg.edge_dim) * cfg.edge_dim**-0.5
+            torch.randn(cast(int, cfg.edge_slots), edge_dim) * edge_dim**-0.5
         )
         self.referral = EdgeReferral(cfg, width)
         self.message = EdgeAugmentedAttention(cfg, width)
 
     def _local_addresses(self, allowed: Tensor, precision: torch.dtype) -> Tensor:
-        # Seed self, left and right when available. Further or missing slots
-        # start with equal mass on legal destinations for this source.
         batch, count, _ = allowed.shape
         slot = torch.arange(self.initial_edges.size(0), device=allowed.device)
         offset = (slot == 2).long() - (slot == 1).long()
@@ -89,8 +88,6 @@ class EvolvingGraphStep(ReasoningStep):
             validator.validate_topology(config, state, active, allowed)
             addresses = state.initial_addresses
             edges = state.initial_edge_features
-            # The processor needs the node context. Keep graph inputs and
-            # diagnostics out of its mutable state and off the next trajectory.
             context = replace(
                 state,
                 initial_addresses=None,
@@ -126,7 +123,6 @@ class EvolvingGraphStep(ReasoningStep):
             state.key_padding_mask is None and state.attention_mask is None
         ):
             return super()._run_block(state, complete_prefix=complete_prefix)
-        # Sequence processors consume masks through the sequence input contract.
         context = MaskedSequenceLayerState(
             state.hidden,
             loss=state.loss,

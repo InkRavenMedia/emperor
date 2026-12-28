@@ -31,19 +31,15 @@ from emperor.layers._state import LayerState
 
 
 class DenoisedBlocksStep(ReasoningStep):
-    """Solve one joint reverse flow, then publish its immutable block and answer."""
-
     VALIDATOR = DenoisedBlocksValidator
 
     def __init__(self, cfg: DenoisedBlocksRecurrentConfig) -> None:
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
         channels = cfg.latent_dim or width
-        self.slots = cfg.block_slots
+        self.slots = cast(int, cfg.block_slots)
         self.channels = channels
-        self.intervals = cfg.intervals_per_block
-        # A row processor can require a matrix even though the latent slots
-        # have already exchanged information. Preserve native sequence blocks.
+        self.intervals = cast(int, cfg.intervals_per_block)
         self.pointwise = getattr(
             self.block_model, "requires_sequence_input", None
         ) is False and not any(
@@ -57,7 +53,7 @@ class DenoisedBlocksStep(ReasoningStep):
             channels,
             cfg.codec_encoder_config,
             cfg.codec_decoder_config,
-            variational=cfg.variational_codec_flag,
+            variational=cast(bool, cfg.variational_codec_flag),
         )
         self.time_projection = RecurrentProjection(
             cfg.time_projection_config, 1, channels
@@ -139,8 +135,6 @@ class DenoisedBlocksStep(ReasoningStep):
         block: Tensor,
         noise_fraction: float,
     ) -> tuple[Tensor, Tensor | None]:
-        # Only prior commitments and the current block enter the attention bank.
-        # All slots observe the same pre-update snapshot, including one another.
         time = self.time_projection(block.new_full((1, 1), noise_fraction))
         query = (
             block

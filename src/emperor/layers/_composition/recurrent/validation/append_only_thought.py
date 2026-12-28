@@ -28,8 +28,7 @@ class AppendOnlyThoughtValidator(ReasoningValidator):
     }
 
     @classmethod
-    def validate_config(cls, cfg: RecurrentLayerConfig) -> None:
-        super().validate_config(cfg)
+    def _validate_reasoning(cls, cfg: RecurrentLayerConfig) -> None:
         config = cast(AppendOnlyThoughtRecurrentConfig, cfg)
         cls._validate_initialization_standard_deviation(
             config.initialization_standard_deviation
@@ -114,15 +113,15 @@ class AppendOnlyThoughtValidator(ReasoningValidator):
     ) -> None:
         steps = cast(int, config.max_steps)
         augmented = length + steps + 2
-        if augmented > config.max_prefix_tokens:
+        if augmented > cast(int, config.max_prefix_tokens):
             raise ValueError(
                 "Prompt, thoughts and both markers exceed max_prefix_tokens."
             )
-        if length * (steps + 1) > config.max_prefix_calls:
+        if length * (steps + 1) > cast(int, config.max_prefix_calls):
             raise ValueError(
                 "Prompt prefixes and final passes exceed max_prefix_calls."
             )
-        if batch * length * steps * width > config.max_thought_elements:
+        if batch * length * steps * width > cast(int, config.max_thought_elements):
             raise ValueError("Per-position thought bank exceeds max_thought_elements.")
         for visit in ConfigurationVisit.walk(config.block_config, "block_config"):
             limit = getattr(visit.config, "target_sequence_length", None)

@@ -38,17 +38,17 @@ class MultiRateStep(ReasoningStep):
         self.register_buffer(
             "initial_state",
             MultiRateState.new_initial_buffer(
-                width, cfg.initialization_standard_deviation
+                width, cast(float, cfg.initialization_standard_deviation)
             ),
         )
-        self.rms_epsilon = cfg.rms_epsilon
-        self.jitter_factor = cfg.jitter_factor
+        self.rms_epsilon = cast(float, cfg.rms_epsilon)
+        self.jitter_factor = cast(float, cfg.jitter_factor)
+        minimum_rate = cast(float, cfg.minimum_rate)
         cutoff = cfg.slow_readout_threshold
         if cutoff is None:
-            cutoff = math.sqrt(cfg.minimum_rate)
-        # Keep the threshold independent of jitter and model precision conversions.
+            cutoff = math.sqrt(minimum_rate)
         self.nominal_rates = tuple(
-            cfg.minimum_rate ** (channel / (width - 1)) for channel in range(width)
+            minimum_rate ** (channel / (width - 1)) for channel in range(width)
         )
         self.fast_channels = sum(
             rate > cutoff * (1 + 1e-6) for rate in self.nominal_rates

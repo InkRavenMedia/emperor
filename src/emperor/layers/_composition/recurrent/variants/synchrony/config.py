@@ -1,18 +1,16 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from emperor.config import ConfigBase, optional_field
-from emperor.layers._composition.recurrent.config import RecurrentLayerConfig
+from emperor.layers._composition.recurrent.config import (
+    RecurrentDefaults,
+    RecurrentLayerConfig,
+)
 
 
 @dataclass
 class SynchronyRecurrentConfig(RecurrentLayerConfig):
-    """Continuous Thought Machine with a shared synapse and private neuron histories."""
-
-    history_length: int = field(
-        default=4,
-        metadata={
-            "help": "Number of recent preactivations consumed independently by each neuron."
-        },
+    history_length: int | None = optional_field(
+        "Number of recent preactivations consumed independently by each neuron."
     )
     neuron_hidden_dim: int | None = optional_field(
         "Private hidden width for two GLU stages. Omit for a single gated linear unit."
@@ -35,11 +33,13 @@ class SynchronyRecurrentConfig(RecurrentLayerConfig):
     readout_config: ConfigBase | None = optional_field(
         "Project answer synchrony to the original feature width."
     )
-    max_synchrony_elements: int = field(
-        default=16_777_216,
-        metadata={
-            "help": "Maximum elements per trace, pair, attention score or private model tensor."
-        },
+    max_synchrony_elements: int | None = optional_field(
+        "Maximum elements per trace, pair, attention score or private model tensor."
+    )
+
+    DEFAULTS = RecurrentDefaults(
+        history_length=4,
+        max_synchrony_elements=16_777_216,
     )
 
     def selected_neurons(self, action: bool) -> int:

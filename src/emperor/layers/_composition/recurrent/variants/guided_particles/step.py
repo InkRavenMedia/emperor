@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
 
 class GuidedParticlesStep(ReasoningStep):
-    """Propose every particle using a shared processor, then rank within examples."""
-
     VALIDATOR = GuidedParticlesValidator
     answer_initial: Tensor
     latent_initial: Tensor
@@ -45,13 +43,13 @@ class GuidedParticlesStep(ReasoningStep):
     def __init__(self, cfg: GuidedParticlesRecurrentConfig) -> None:
         super().__init__(cfg)
         width = cast(int, cfg.output_dim)
-        self.particle_count = cfg.particle_count
-        self.latent_updates = cfg.latent_updates_per_answer
-        self.noise_scale = cfg.noise_scale
-        self.max_particle_elements = cfg.max_particle_elements
+        self.particle_count = cast(int, cfg.particle_count)
+        self.latent_updates = cast(int, cfg.latent_updates_per_answer)
+        self.noise_scale = cast(float, cfg.noise_scale)
+        self.max_particle_elements = cast(int, cfg.max_particle_elements)
         for name in ("answer_initial", "latent_initial"):
             initial = GuidedParticlesState.new_initial_buffer(
-                width, cfg.initialization_standard_deviation
+                width, cast(float, cfg.initialization_standard_deviation)
             )
             self.register_buffer(name, initial)
         self.guide = RecurrentProjection(cfg.guide_config, width, 1)
@@ -124,8 +122,6 @@ class GuidedParticlesStep(ReasoningStep):
     def _propose(
         self, state: GuidedParticlesState, answer: Tensor, latent: Tensor
     ) -> tuple[Tensor, Tensor, Tensor | None]:
-        # Match the TRM split. Latent calls use the tied block, and only answer
-        # calls apply the additional recurrent processing pipeline.
         loss = None
         for _ in range(self.latent_updates):
             inputs = self._context(state, state.fixed_input + answer + latent)
@@ -144,8 +140,6 @@ class GuidedParticlesStep(ReasoningStep):
         return answer, latent, LayerState.sum_losses(loss, output.loss)
 
     def _score(self, answer: Tensor, state: GuidedParticlesState, axis: int) -> Tensor:
-        # Keep a separate graph only for explicit guide supervision. The search
-        # decision itself treats the guide output as fixed evidence.
         with RecurrentRuntimeStateGuard.repeatable_map(self.guide):
             logits = self.guide(answer.detach()).squeeze(-1)
         scores = logits.to(state.population.log_weights.dtype).movedim(axis, 0)
