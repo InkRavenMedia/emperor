@@ -18,7 +18,7 @@ keeping the dataset and training procedure fixed.
 [Installation](#environment-setup) · [Quick start](#quick-start) ·
 [Experiments](#running-experiments) ·
 [Growing neuron cluster example](#growing-neuron-cluster-example) ·
-[Workbench](#workbench) · [Results and logs](#results-and-logs)
+[Results and logs](#results-and-logs)
 
 ## About the author
 
@@ -549,23 +549,6 @@ mise run experiment -- \
 [paper-sut]: https://aclanthology.org/2023.emnlp-main.12/
 [paper-trm]: https://arxiv.org/abs/2510.04871v1
 
-## Workbench
-
-Start the local Workbench from the repository root after installing the
-environment.
-
-```text
-mise run workbench:start
-```
-
-Open [localhost:9000](http://localhost:9000). The **Model** workspace displays
-the architecture for a selected package and preset. In **Training**, select
-the presets and datasets, review the run plan, and launch the job. Use **Logs**
-to compare recorded metrics and inspect run artifacts. [Workbench guide](apps/workbench/README.md)
-
-Use `mise run workbench:status` to check the services and
-`mise run workbench:stop` to stop them.
-
 ## Results and logs
 
 Each training run writes a directory under `logs/`. For the MNIST quick start,
@@ -595,7 +578,6 @@ for an archive of all logs, run `mise run logs:archive -- logs emperor_logs.zip`
 | [`src/emperor/`](src/emperor/)             | Reusable neural network components, datasets, training helpers, and monitoring callbacks |
 | [`src/models/`](src/models/)               | Runnable model packages and experiment presets                                           |
 | [`src/model_runtime/`](src/model_runtime/) | Shared interfaces for model inspection and experiment execution                          |
-| [`apps/workbench/`](apps/workbench/)       | Browser interface and local API for inspecting models and managing runs                  |
 
 ## License
 
