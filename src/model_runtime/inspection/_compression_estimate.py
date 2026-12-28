@@ -8,11 +8,14 @@ from model_runtime.inspection.errors import InspectionError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from emperor.attention import MultiHeadAttentionConfig
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterAugmentationConfig,
     )
-    from emperor.compression import CompressionConfig
+    from emperor.compression import (
+        CompressionConfig,
+        CrossAttentionDecoderConfig,
+        LatentResamplerConfig,
+    )
     from emperor.config import ConfigBase, ModelConfig
     from emperor.experts import TokenMixtureOfExpertsConfig
     from emperor.halting import HaltingConfig
@@ -134,7 +137,7 @@ class CompressionEstimate:
             spec = spec.with_scorer_template(
                 LayerConfig.find_processing_linear_template(owner), width
             )
-        estimate = self._method(spec, width, slots)
+        estimate = self._method(spec, width, slots, copies)
         if spec.restoration_option is RestorationOptions.PRESERVE_AND_APPEND:
             if spec.sequence_length is None or spec.sequence_length < slots:
                 raise InspectionError(
@@ -145,7 +148,7 @@ class CompressionEstimate:
                 estimate += self._model(spec.generator_model_config, slots, generated)
                 estimate += int(bool(spec.generator_gate_flag))
             return estimate
-        return estimate + self._decoder(spec, width, slots)
+        return estimate + self._decoder(spec, width, slots, copies)
 
     def validate_sizes(self, spec: ConfigBase, *, copies: int = 1) -> None:
         from emperor.compression import (
@@ -166,7 +169,11 @@ class CompressionEstimate:
                 limit = self.limits.maximum_sequence_length
             elif name in {"iterations", "read_iterations", "refinement_iterations"}:
                 limit = self.limits.maximum_recurrent_steps
-            elif name in {"query_key_projection_dim", "value_projection_dim"}:
+            elif name in {
+                "query_key_projection_dim",
+                "value_projection_dim",
+                "feature_count",
+            }:
                 limit = self.limits.maximum_hidden_dimension
             if limit is not None and value > limit:
                 raise InspectionError(
@@ -195,7 +202,9 @@ class CompressionEstimate:
                     f"the Inspection limit of {self.limits.maximum_sequence_length}."
                 )
 
-    def _method(self, spec: CompressionConfig, width: int, slots: int) -> int:
+    def _method(
+        self, spec: CompressionConfig, width: int, slots: int, copies: int
+    ) -> int:
         from emperor.compression import (
             CompressionOptions,
             DynamicChunkConfig,
@@ -246,15 +255,15 @@ class CompressionEstimate:
         if method is CompressionOptions.LATENT_RESAMPLER:
             reader = spec.method_or_default(LatentResamplerConfig)
             # Refinement reuses the same learned latents and projected reader.
-            return slots * width + self._attention(
-                reader.attention_config, width, reader.num_heads
-            )
+            return slots * width + self._attention(reader, width, slots, copies)
         if method is CompressionOptions.DYNAMIC_CHUNK:
             boundary = spec.method_or_default(DynamicChunkConfig)
             return self._model(boundary.boundary_model_config, width, 1)
         raise InspectionError(f"Unknown compression method {method}.")
 
-    def _decoder(self, spec: CompressionConfig, width: int, slots: int) -> int:
+    def _decoder(
+        self, spec: CompressionConfig, width: int, slots: int, copies: int
+    ) -> int:
         from emperor.compression import (
             CrossAttentionDecoderConfig,
             DecoderQueryOptions,
@@ -268,35 +277,65 @@ class CompressionEstimate:
             mixing = slots * slots if decoder.mix_slots_flag else 0
             return self._model(decoder.scorer_config, width, slots) + mixing
         if isinstance(decoder, CrossAttentionDecoderConfig):
-            estimate = self._attention(
-                decoder.attention_config, width, decoder.num_heads
-            )
+            estimate = self._attention(decoder, width, slots, copies)
             if decoder.query_option is DecoderQueryOptions.LEARNED:
                 estimate += (decoder.max_positions or 0) * width
             return estimate
         raise InspectionError(f"Unknown compression decoder {type(decoder).__name__}.")
 
     def _attention(
-        self, template: MultiHeadAttentionConfig | None, width: int, heads: int | None
+        self,
+        config: LatentResamplerConfig | CrossAttentionDecoderConfig,
+        width: int,
+        slots: int,
+        copies: int,
     ) -> int:
+        from emperor.compression import CompressionConfig
+
+        attention = CompressionConfig.bind_attention(config, width, slots)
+        if attention is None:
+            # torch.nn.MultiheadAttention uses four biased projections.
+            return 4 * (width + 1) * width
         from emperor.attention import (
+            AttentionScoreOptions,
             DifferentialAttentionConfig,
+            LinformerAttentionConfig,
+            PerformerAttentionConfig,
+            SelfAttentionConfig,
             SparseTopKAttentionConfig,
         )
 
-        if template is None:
-            # torch.nn.MultiheadAttention uses four biased projections.
-            return 4 * (width + 1) * width
-        attention = replace(template, embedding_dim=width)
+        heads = attention.num_heads or 1
         estimate = sum(
             self._model(attention.projection_template(role), inputs, outputs)
             for role, (inputs, outputs) in attention.projection_shapes().items()
         )
         query = attention.query_key_projection_dim or width
         value = attention.value_projection_dim or width
+        if (
+            isinstance(attention, SelfAttentionConfig)
+            and attention.score_mode is AttentionScoreOptions.COSINE
+        ):
+            estimate += heads
         if isinstance(attention, DifferentialAttentionConfig):
             # Two learned query/key multipliers and one per-head value scale.
-            estimate += (2 * query + value) // (heads or attention.num_heads or 1)
+            estimate += (2 * query + value) // heads
+        if isinstance(attention, LinformerAttentionConfig):
+            # Key and value tables span the configured source capacity. The
+            # writer inherits the slot budget when its source length is unset.
+            source = attention.source_sequence_length
+            if source is None:
+                raise InspectionError("Linformer requires a source sequence length.")
+            rank = attention.rank or min(64, source)
+            estimate += 2 * (1 if attention.share_heads_flag else heads) * rank * source
+        if isinstance(attention, PerformerAttentionConfig):
+            # Random features share a non-parameter projection across heads.
+            entries = copies * (attention.feature_count or 64) * (query // heads)
+            if entries > self.limits.maximum_sequence_length:
+                raise InspectionError(
+                    f"Performer projection requires {entries} entries, above "
+                    f"the Inspection limit of {self.limits.maximum_sequence_length}."
+                )
         if isinstance(attention, SparseTopKAttentionConfig):
             experts = attention.experts_config
             if experts is not None:
