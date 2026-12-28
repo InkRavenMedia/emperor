@@ -108,9 +108,9 @@ def declare_stack_compression(namespace: dict[str, Any], *, tensor: bool) -> Non
 
 
 def resolve_compression(
-    config_type: type[_Compression],
+    config_type: type[CompressionConfig],
     prefix: str,
-    config: _Compression | None,
+    config: CompressionConfig | None,
     slots: int | None,
     option: CompressionOptions | None,
     *,
@@ -120,7 +120,7 @@ def resolve_compression(
     decoder_option: DecoderOptions | None = None,
     restoration_option: RestorationOptions | None = None,
     generator_gate_flag: bool | None = None,
-) -> _Compression | None:
+) -> CompressionConfig | None:
     if option is not None and not isinstance(cast(object, option), CompressionOptions):
         raise TypeError(f"{prefix}_option requires a CompressionOptions member.")
     if decoder_option is not None and not isinstance(
@@ -139,8 +139,8 @@ def resolve_compression(
         return None
     if config is None:
         config = config_type()
-    if not isinstance(config, config_type):
-        raise TypeError(f"{prefix}_config must be a {config_type.__name__}.")
+    if not isinstance(cast(object, config), CompressionConfig):
+        raise TypeError(f"{prefix}_config must be a CompressionConfig.")
     if config.axis is not None and config.axis is not axis:
         raise ValueError(f"{prefix} requires the {axis.name} axis for this model.")
     if slots is not None and config.max_slots not in (None, slots):
@@ -149,8 +149,21 @@ def resolve_compression(
         raise ValueError(
             f"{prefix}_share_parameters_flag conflicts with the configured sharing."
         )
-    if option is not None and config.option not in (None, option):
-        raise ValueError(f"{prefix}_option conflicts with the configured method.")
+    if option is not None:
+        if config.option is None and config.method_config is None:
+            config = replace(config, option=option)
+        elif config.selected_option is not option:
+            raise ValueError(f"{prefix}_option conflicts with the configured method.")
+    if scorer is not None:
+        if not isinstance(cast(object, scorer), LinearLayerConfig):
+            raise TypeError(
+                f"{prefix}_scorer_config requires a linear or adaptive linear configuration."
+            )
+        if not config.selected_option.uses_scorer:
+            raise ValueError(
+                f"{prefix} cannot use a scorer with {config.selected_option.name}."
+            )
+        config = replace(config, scorer_config=scorer)
     for key, value in (
         ("restoration_option", restoration_option),
         ("generator_gate_flag", generator_gate_flag),
@@ -163,11 +176,9 @@ def resolve_compression(
         config,
         axis=axis if axis is CompressionAxisOptions.FEATURE else config.axis,
         max_slots=config.max_slots if slots is None else slots,
-        option=option if option is not None else config.option,
         decoder_option=config.decoder_option
         if decoder_option is None
         else decoder_option,
-        scorer_config=config.scorer_config if scorer is None else scorer,
         share_parameters_flag=config.share_parameters_flag if share is None else share,
         restoration_option=(
             config.restoration_option
@@ -183,16 +194,10 @@ def resolve_compression(
     if type(resolved.max_slots) is not int or resolved.max_slots <= 0:
         raise ValueError(f"{prefix}_slots must be a positive integer.")
     Compression.VALIDATOR.validate_restoration(resolved)
-    if resolved.scorer_config is not None and not isinstance(
-        cast(object, resolved.scorer_config), LinearLayerConfig
-    ):
-        raise TypeError(
-            f"{prefix}_scorer_config requires a linear or adaptive linear configuration."
-        )
-    if resolved.option is CompressionOptions.TOKEN_MIXER:
+    if resolved.selected_option is CompressionOptions.TOKEN_MIXER:
         if resolved.scorer_config is not None:
             raise ValueError(f"{prefix} cannot use a SoftSlot scorer with TOKEN_MIXER.")
-    elif resolved.option in (None, CompressionOptions.SOFT_SLOT) and (
+    elif resolved.selected_option is CompressionOptions.SOFT_SLOT and (
         resolved.compression_model_config is not None
         or resolved.decompression_model_config is not None
         or (resolved.share_parameters_flag and not resolved.requires_fixed_sequence)
@@ -297,11 +302,11 @@ def bind_patch_layout(
         raise ValueError(
             "Compression patch_layout must match the model's original patch grid."
         )
-    if spec.option is CompressionOptions.SUPER_TOKEN and layout is None:
+    if spec.selected_option is CompressionOptions.SUPER_TOKEN and layout is None:
         raise ValueError(
             "SUPER_TOKEN requires the original image patch grid before any outer compression."
         )
-    if layout is None or spec.option is None or not spec.option.uses_patch_layout:
+    if layout is None or not spec.selected_option.uses_patch_layout:
         return spec
     return replace(spec, patch_layout=layout)
 
@@ -309,7 +314,7 @@ def bind_patch_layout(
 def sequence_compression(
     spec: _Compression, model: ConfigBase, length: int | None
 ) -> _Compression:
-    uses_length = spec.option in (
+    uses_length = spec.selected_option in (
         CompressionOptions.LOCAL_POOL,
         CompressionOptions.LOCAL_PROJECTION,
         CompressionOptions.LATENT_RESAMPLER,
@@ -325,7 +330,7 @@ def sequence_compression(
     if not spec.requires_fixed_sequence:
         return spec
     if length is None:
-        if spec.option is CompressionOptions.SUPER_TOKEN:
+        if spec.selected_option is CompressionOptions.SUPER_TOKEN:
             raise ValueError("SUPER_TOKEN requires the original image patch grid.")
         raise ValueError(
             "TOKEN_MIXER and PRESERVE_AND_APPEND require a fixed-length image sequence "
@@ -337,7 +342,7 @@ def sequence_compression(
     append = spec.restoration_option is RestorationOptions.PRESERVE_AND_APPEND
     if spec.max_slots is None or (
         spec.max_slots > length
-        and (append or spec.option is CompressionOptions.TOKEN_MIXER)
+        and (append or spec.selected_option is CompressionOptions.TOKEN_MIXER)
     ):
         raise ValueError("Fixed sequence compression requires slots <= input length.")
     if spec.sequence_length is not None and (
@@ -348,7 +353,7 @@ def sequence_compression(
         )
     spec = replace(spec, sequence_length=length)
     default_mixer = (
-        spec.option is CompressionOptions.TOKEN_MIXER
+        spec.selected_option is CompressionOptions.TOKEN_MIXER
         and spec.compression_model_config is None
         and spec.decompression_model_config is None
     )

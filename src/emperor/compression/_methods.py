@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from emperor.compression._options import (
     CompressionAxisOptions,
+    CompressionOptions,
     DecoderOptions,
     DecoderQueryOptions,
     LocalPoolOptions,
@@ -79,11 +80,15 @@ class TokenFuserDecoderConfig(DecoderConfig):
 
 @dataclass(kw_only=True)
 class CompressionMethodConfig(ConfigBase):
-    """Settings consumed by the owning CompressionConfig during construction."""
+    """Fields shared by a concrete compressor and its nested settings form."""
+
+    OPTION: ClassVar[CompressionOptions | None] = None
 
 
 @dataclass(kw_only=True)
 class SoftClusterConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.SOFT_CLUSTER
+
     temperature: float | None = optional_field(
         "Positive temperature for competition across slots. Default 1."
     )
@@ -94,6 +99,8 @@ class SoftClusterConfig(CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class OptimalTransportConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.OPTIMAL_TRANSPORT
+
     temperature: float | None = optional_field(
         "Positive entropic regularization for the transport plan. Default 1."
     )
@@ -131,6 +138,8 @@ class LocalGroupConfig(CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class LocalPoolConfig(LocalGroupConfig):
+    OPTION = CompressionOptions.LOCAL_POOL
+
     pooling: LocalPoolOptions | None = optional_field(
         "Reduction over neighboring positions. MEAN (default), MAX, or LEARNED."
     )
@@ -141,6 +150,8 @@ class LocalPoolConfig(LocalGroupConfig):
 
 @dataclass(kw_only=True)
 class LocalProjectionConfig(LocalGroupConfig):
+    OPTION = CompressionOptions.LOCAL_PROJECTION
+
     compression_model_config: ConfigBase | None = optional_field(
         "Model projecting packed group features to one slot vector."
     )
@@ -151,6 +162,8 @@ class LocalProjectionConfig(LocalGroupConfig):
 
 @dataclass(kw_only=True)
 class SuperTokenConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.SUPER_TOKEN
+
     neighbors: int | None = optional_field(
         "Local center candidates per patch. Default 9."
     )
@@ -165,6 +178,8 @@ class SuperTokenConfig(CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class LatentResamplerConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.LATENT_RESAMPLER
+
     num_heads: int | None = optional_field(
         "Latent read attention heads. Defaults to one."
     )
@@ -181,6 +196,8 @@ class LatentResamplerConfig(CompressionMethodConfig):
 
 @dataclass(kw_only=True)
 class TokenMergeConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.TOKEN_MERGE
+
     similarity_model_config: ConfigBase | None = optional_field(
         "Optional learned transform for matching and weighting merged tokens."
     )
@@ -193,9 +210,13 @@ class TokenMergeConfig(CompressionMethodConfig):
 class SpectralConfig(CompressionMethodConfig):
     """Orthonormal DCT-II in sequence order, retaining the lowest frequencies."""
 
+    OPTION = CompressionOptions.SPECTRAL
+
 
 @dataclass(kw_only=True)
 class DynamicChunkConfig(CompressionMethodConfig):
+    OPTION = CompressionOptions.DYNAMIC_CHUNK
+
     boundary_model_config: ConfigBase | None = optional_field(
         "Row model producing a boundary logit per position. Defaults to a biased linear."
     )

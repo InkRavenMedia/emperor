@@ -1,5 +1,18 @@
 from emperor.compression._base import Compression
-from emperor.compression._config import CompressionConfig
+from emperor.compression._config import (
+    CompressionConfig,
+    DynamicChunkCompressionConfig,
+    LatentResamplerCompressionConfig,
+    LocalPoolCompressionConfig,
+    LocalProjectionCompressionConfig,
+    OptimalTransportCompressionConfig,
+    SoftClusterCompressionConfig,
+    SoftSlotCompressionConfig,
+    SpectralCompressionConfig,
+    SuperTokenCompressionConfig,
+    TokenMergeCompressionConfig,
+    TokenMixerCompressionConfig,
+)
 from emperor.compression._methods import (
     CrossAttentionDecoderConfig,
     DynamicChunkConfig,
@@ -26,6 +39,17 @@ from emperor.compression._options import (
 __all__ = (
     "Compression",
     "CompressionConfig",
+    "SoftSlotCompressionConfig",
+    "TokenMixerCompressionConfig",
+    "SoftClusterCompressionConfig",
+    "LocalPoolCompressionConfig",
+    "LocalProjectionCompressionConfig",
+    "SuperTokenCompressionConfig",
+    "LatentResamplerCompressionConfig",
+    "TokenMergeCompressionConfig",
+    "SpectralCompressionConfig",
+    "OptimalTransportCompressionConfig",
+    "DynamicChunkCompressionConfig",
     "CompressionAxisOptions",
     "CompressionOptions",
     "RestorationOptions",

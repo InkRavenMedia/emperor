@@ -25,12 +25,16 @@ from emperor.compression import (
     DecoderOptions,
     DecoderQueryOptions,
     DynamicChunkConfig,
+    LatentResamplerCompressionConfig,
     LatentResamplerConfig,
     LocalPoolConfig,
     LocalPoolOptions,
+    LocalProjectionCompressionConfig,
     LocalProjectionConfig,
     OptimalTransportConfig,
+    SoftClusterCompressionConfig,
     SoftClusterConfig,
+    SuperTokenCompressionConfig,
     SuperTokenConfig,
     TokenFuserDecoderConfig,
     TokenMergeConfig,
@@ -193,6 +197,38 @@ def test_custom_method_and_fuser_models_are_independent(method, settings):
             ),
         )
     )
+    assert estimate == actual
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        SoftClusterCompressionConfig(
+            max_slots=3, scorer_config=make_projection_model_config(2, 11)
+        ),
+        LocalProjectionCompressionConfig(
+            max_slots=3,
+            group_size=2,
+            compression_model_config=make_projection_model_config(2, 11),
+            decompression_model_config=make_projection_model_config(2, 13),
+        ),
+        SuperTokenCompressionConfig(
+            max_slots=3,
+            neighbors=2,
+            similarity_model_config=make_projection_model_config(2, 13),
+        ),
+        LatentResamplerCompressionConfig(
+            max_slots=3,
+            num_heads=2,
+            output_config=CrossAttentionDecoderConfig(
+                query_option=DecoderQueryOptions.LEARNED,
+                max_positions=5,
+            ),
+        ),
+    ],
+)
+def test_concrete_configs_count_custom_models_on_both_sides(spec):
+    estimate, actual = _counts(stack_compression_config=spec)
     assert estimate == actual
 
 

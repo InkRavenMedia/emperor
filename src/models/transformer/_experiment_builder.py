@@ -1,13 +1,13 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final, Protocol, TypeVar, cast
 
+from emperor.compression import CompressionConfig
 from emperor.config import ConfigBase
 from emperor.embedding.absolute import AbsolutePositionalEmbeddingConfig
 from emperor.layers import (
     LayerStackConfig,
     NormalizationOptions,
     RecurrentCompositionConfig,
-    RecurrentCompressionConfig,
 )
 from models import _sequence_expansion
 from models._positional_embedding import supported_position_fields
@@ -148,7 +148,7 @@ def assemble_experiment(
 
 
 class _TranslationSettings(Protocol):
-    recurrent_compression_config: Final[RecurrentCompressionConfig | None]
+    recurrent_compression_config: Final[CompressionConfig | None]
     batch_size: Final[int]
     learning_rate: Final[float]
     vocab_size: Final[int]
