@@ -1,1 +1,0 @@
-"""Project Adapter owner tests."""

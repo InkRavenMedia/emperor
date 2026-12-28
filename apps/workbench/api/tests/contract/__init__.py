@@ -1,1 +1,0 @@
-"""Public behavior contracts."""

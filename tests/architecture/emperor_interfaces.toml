@@ -4,8 +4,6 @@ migration_complete = true
 external_interface_scopes = [
   "src/model_runtime",
   "src/models",
-  "apps/workbench/api/src",
-  "apps/workbench/api/tests",
   "tests/contract",
   "tests/integration",
   "tests/model_packages",
@@ -13,7 +11,7 @@ external_interface_scopes = [
   "tools",
 ]
 
-documentation_scopes = ["README.md", "docs", "apps/workbench/README.md"]
+documentation_scopes = ["README.md", "docs"]
 
 retired_modules = [
   "emperor.convs",

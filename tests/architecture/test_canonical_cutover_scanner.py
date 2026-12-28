@@ -12,10 +12,6 @@ _OWNED_DIRECTORY_ROOTS = (
     Path("tests"),
     Path("tools"),
     Path("docs"),
-    Path("apps/workbench/api/src"),
-    Path("apps/workbench/api/tests"),
-    Path("apps/workbench/web/src"),
-    Path("apps/workbench/web/tests"),
 )
 _OWNED_ROOT_FILES = (
     Path("CONTEXT.md"),
@@ -24,12 +20,6 @@ _OWNED_ROOT_FILES = (
     Path("env.ps1"),
     Path("mise.toml"),
     Path("pyproject.toml"),
-    Path("apps/workbench/README.md"),
-    Path("apps/workbench/api/pyproject.toml"),
-    Path("apps/workbench/web/eslint.config.mjs"),
-    Path("apps/workbench/web/next.config.ts"),
-    Path("apps/workbench/web/package.json"),
-    Path("apps/workbench/web/tsconfig.json"),
 )
 _TEXT_SUFFIXES = {
     ".in",
@@ -84,16 +74,10 @@ def _relative(path: Path) -> Path:
 
 
 def _implementation_files() -> tuple[Path, ...]:
-    roots = (
-        PROJECT_ROOT / "src",
-        PROJECT_ROOT / "apps/workbench/api/src",
-        PROJECT_ROOT / "apps/workbench/web/src",
-    )
     return tuple(
         path
         for path in _owned_text_files()
-        if any(path.is_relative_to(root) for root in roots)
-        and ".test." not in path.name
+        if path.is_relative_to(PROJECT_ROOT / "src") and ".test." not in path.name
     )
 
 

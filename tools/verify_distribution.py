@@ -8,15 +8,10 @@ import json
 import os
 import re
 import shutil
-import signal
-import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.request
 import venv
 import zipfile
 from email.parser import BytesParser
@@ -70,7 +65,7 @@ ROOT_DEV_DEPENDENCIES = frozenset(
         "build",
         "coverage",
         "mutmut",
-        "psutil",
+        "pytest",
         "ruff",
     }
 )
@@ -89,7 +84,7 @@ ROOT_RUNTIME_REQUIREMENTS = frozenset(
         "tokenizers",
         "torch",
         "torchmetrics",
-        "torchtext",
+        "torchtext==0.6.0",
         "torchvision",
     }
 )
@@ -98,50 +93,6 @@ ROOT_DEV_REQUIREMENTS = frozenset(
         "build>=1.2,<2",
         "coverage[toml]>=7.15,<8",
         "mutmut>=3.6,<4",
-        "psutil>=7,<8",
-        "ruff>=0.8,<0.14",
-    }
-)
-WORKBENCH_RUNTIME_DEPENDENCIES = frozenset(
-    {
-        "emperor",
-        "fastapi",
-        "pydantic",
-        "pydantic-settings",
-        "pywin32",
-        "starlette",
-        "tensorboard",
-        "torch",
-        "typing-extensions",
-        "uvicorn",
-    }
-)
-WORKBENCH_DEV_DEPENDENCIES = frozenset(
-    {
-        "httpx",
-        "psutil",
-        "pytest",
-        "ruff",
-    }
-)
-WORKBENCH_RUNTIME_REQUIREMENTS = frozenset(
-    {
-        "emperor>=0.1,<0.2",
-        "fastapi>=0.139,<0.140",
-        "pydantic-settings",
-        "pydantic>=2.7,<3",
-        "pywin32>=311; sys_platform == 'win32'",
-        "starlette>=1.3,<1.4",
-        "tensorboard",
-        "torch",
-        "typing-extensions>=4.8,<5",
-        "uvicorn[standard]>=0.51,<0.52",
-    }
-)
-WORKBENCH_DEV_REQUIREMENTS = frozenset(
-    {
-        "httpx>=0.28,<0.29",
-        "psutil>=7,<8",
         "pytest>=9,<10",
         "ruff>=0.8,<0.14",
     }
@@ -155,76 +106,20 @@ ROOT_IMPORT_DEPENDENCIES = {
     "lightning": "lightning",
     "matplotlib": "matplotlib",
     "numpy": "numpy",
+    "scipy": "scipy",
+    "tensorboard": "tensorboard",
     "tokenizers": "tokenizers",
     "torch": "torch",
     "torchmetrics": "torchmetrics",
     "torchtext": "torchtext",
     "torchvision": "torchvision",
 }
-WORKBENCH_IMPORT_DEPENDENCIES = {
-    "emperor": "emperor",
-    "fastapi": "fastapi",
-    "model_runtime": "emperor",
-    "models": "emperor",
-    "ntsecuritycon": "pywin32",
-    "pydantic": "pydantic",
-    "pydantic_settings": "pydantic-settings",
-    "pywintypes": "pywin32",
-    "starlette": "starlette",
-    "tensorboard": "tensorboard",
-    "torch": "torch",
-    "typing_extensions": "typing-extensions",
-    "uvicorn": "uvicorn",
-    "win32api": "pywin32",
-    "win32con": "pywin32",
-    "win32event": "pywin32",
-    "win32file": "pywin32",
-    "win32job": "pywin32",
-    "win32process": "pywin32",
-    "win32security": "pywin32",
-}
 _DEPENDENCY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _EXTRA_MARKER = re.compile(r"\bextra\s*==\s*(['\"])(?P<extra>[^'\"]+)\1")
 FIRST_PARTY_IMPORT_NAMES = (
     "emperor",
-    "emperor_workbench",
     "model_runtime",
     "models",
-)
-WORKBENCH_WORKER_MODULES = (
-    "emperor_workbench.inspection.worker",
-    "emperor_workbench.training_jobs.worker",
-    "emperor_workbench.training_jobs.cgroup_worker",
-)
-WORKBENCH_REQUIRED_WORKER_MEMBERS = frozenset(
-    f"{module_name.replace('.', '/')}.py" for module_name in WORKBENCH_WORKER_MODULES
-)
-WORKBENCH_REQUIRED_WHEEL_MEMBERS = frozenset(
-    {
-        "emperor_workbench/__init__.py",
-        "emperor_workbench/__main__.py",
-        "emperor_workbench/api/__init__.py",
-        "emperor_workbench/cli.py",
-        "emperor_workbench/inspection/__init__.py",
-        "emperor_workbench/training_jobs/__init__.py",
-        *WORKBENCH_REQUIRED_WORKER_MEMBERS,
-    }
-)
-WORKBENCH_REQUIRED_SDIST_MEMBERS = frozenset(
-    {
-        "MANIFEST.in",
-        "README.md",
-        "pyproject.toml",
-        "tests/__init__.py",
-        "tests/e2e/browser_performance_server.py",
-        "tests/e2e/contract_server.py",
-        "tests/fixtures/inspection_contract_v1.json",
-        "tests/support/http.py",
-        "tests/support/inspection.py",
-        "tests/support/model_packages.py",
-        "tests/support/training_jobs.py",
-        *(f"src/{member}" for member in WORKBENCH_REQUIRED_WHEEL_MEMBERS),
-    }
 )
 
 
@@ -532,43 +427,6 @@ def _run(
     return completed.stdout.strip()
 
 
-def _run_bounded_probe(
-    command: list[str],
-    *,
-    cwd: Path,
-    env: dict[str, str],
-    expected_returncodes: tuple[int, ...] = (0,),
-    input_text: str | None = None,
-    timeout_seconds: float = 30.0,
-) -> subprocess.CompletedProcess[str]:
-    try:
-        completed = subprocess.run(  # noqa: S603 - installed artifact probe
-            command,
-            cwd=cwd,
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-            input=input_text,
-            timeout=timeout_seconds,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise VerificationError(
-            "Installed-artifact probe exceeded "
-            f"{timeout_seconds:g} seconds: {' '.join(command)}"
-        ) from exc
-    if completed.returncode not in expected_returncodes:
-        output = "\n".join(
-            part for part in (completed.stdout, completed.stderr) if part
-        )
-        raise VerificationError(
-            "Installed-artifact probe returned "
-            f"{completed.returncode}, expected "
-            f"{sorted(expected_returncodes)}: {' '.join(command)}\n{output}"
-        )
-    return completed
-
-
 def _copy_project(repository: Path, destination: Path) -> None:
     destination.mkdir(parents=True)
     for relative_name in PROJECT_FILES:
@@ -579,20 +437,6 @@ def _copy_project(repository: Path, destination: Path) -> None:
             destination / relative_name,
             ignore=shutil.ignore_patterns(*IGNORED_TREE_NAMES),
         )
-
-
-def _copy_workbench(repository: Path, destination: Path) -> None:
-    shutil.copytree(
-        repository / "apps" / "workbench",
-        destination,
-        ignore=shutil.ignore_patterns(
-            *IGNORED_TREE_NAMES,
-            ".next",
-            ".runtime",
-            "node_modules",
-            "web",
-        ),
-    )
 
 
 def _build_artifacts(source: Path, artifact_root: Path) -> tuple[Path, Path]:
@@ -628,13 +472,7 @@ def _verify_wheel(wheel: Path) -> dict[str, int | list[str]]:
             expected_runtime_requirements=ROOT_RUNTIME_REQUIREMENTS,
             expected_dev_requirements=ROOT_DEV_REQUIREMENTS,
             package_prefixes=("emperor/", "model_runtime/", "models/"),
-            first_party_imports=frozenset(
-                {
-                    "emperor",
-                    "model_runtime",
-                    "models",
-                }
-            ),
+            first_party_imports=frozenset(FIRST_PARTY_IMPORT_NAMES),
             import_dependencies=ROOT_IMPORT_DEPENDENCIES,
         )
 
@@ -706,12 +544,10 @@ def _verify_sdist(sdist: Path) -> dict[str, int]:
         raise VerificationError(
             f"Source distribution is missing required files: {missing_files}"
         )
-    leaked_workbench = sorted(
-        name for name in names if name.startswith(("apps/workbench/", "workbench/"))
-    )
-    if leaked_workbench:
+    app_files = sorted(name for name in names if name.startswith("apps/"))
+    if app_files:
         raise VerificationError(
-            f"Workbench leaked into Emperor source distribution: {leaked_workbench}"
+            f"App files leaked into Emperor source distribution: {app_files}"
         )
     return {
         "constraints": sum(name.startswith("constraints/") for name in names),
@@ -723,115 +559,9 @@ def _verify_sdist(sdist: Path) -> dict[str, int]:
     }
 
 
-def _verify_workbench_wheel(wheel: Path) -> dict[str, int | list[str]]:
-    with zipfile.ZipFile(wheel) as archive:
-        names = [name for name in archive.namelist() if not name.endswith("/")]
-        console_scripts = _wheel_console_scripts(archive)
-        dependency_manifest = _verify_direct_dependencies(
-            archive,
-            distribution_name="emperor-workbench",
-            expected_runtime=WORKBENCH_RUNTIME_DEPENDENCIES,
-            expected_dev=WORKBENCH_DEV_DEPENDENCIES,
-            expected_runtime_requirements=WORKBENCH_RUNTIME_REQUIREMENTS,
-            expected_dev_requirements=WORKBENCH_DEV_REQUIREMENTS,
-            package_prefixes=("emperor_workbench/",),
-            first_party_imports=frozenset({"emperor_workbench"}),
-            import_dependencies=WORKBENCH_IMPORT_DEPENDENCIES,
-        )
-    expected_console_scripts = {
-        "emperor-workbench": "emperor_workbench.cli:main",
-    }
-    if console_scripts != expected_console_scripts:
-        raise VerificationError(
-            "Workbench console scripts differ from the canonical entry-point "
-            f"contract: expected={expected_console_scripts}, "
-            f"actual={console_scripts}."
-        )
-
-    unexpected = sorted(
-        name
-        for name in names
-        if not (
-            name.startswith("emperor_workbench/")
-            or (name.startswith("emperor_workbench-") and ".dist-info/" in name)
-        )
-    )
-    if unexpected:
-        raise VerificationError(f"Unexpected Workbench wheel members: {unexpected}")
-    executable_tests = sorted(
-        name
-        for name in names
-        if PurePosixPath(name).name.startswith("test") and name.endswith(".py")
-    )
-    if executable_tests:
-        raise VerificationError(
-            f"Tests leaked into Workbench wheel: {executable_tests}"
-        )
-    missing = sorted(WORKBENCH_REQUIRED_WHEEL_MEMBERS.difference(names))
-    if missing:
-        raise VerificationError(f"Workbench wheel is missing: {missing}")
-    forbidden = {"emperor_workbench/launch.py"}.intersection(names)
-    if forbidden:
-        raise VerificationError(
-            f"Legacy Workbench launcher leaked into wheel: {sorted(forbidden)}"
-        )
-    counts = {
-        "emperor_workbench": sum(
-            name.startswith("emperor_workbench/") for name in names
-        ),
-        "metadata": sum(".dist-info/" in name for name in names),
-        "total": len(names),
-    }
-    return {
-        **counts,
-        **dependency_manifest,
-        "console_scripts": sorted(
-            f"{name}={target}" for name, target in console_scripts.items()
-        ),
-        "required_members": sorted(WORKBENCH_REQUIRED_WHEEL_MEMBERS),
-    }
-
-
-def _verify_workbench_sdist(sdist: Path) -> dict[str, int]:
-    with tarfile.open(sdist, mode="r:gz") as archive:
-        names = {
-            _strip_sdist_root(member.name)
-            for member in archive.getmembers()
-            if member.isfile()
-        }
-    missing = sorted(WORKBENCH_REQUIRED_SDIST_MEMBERS.difference(names))
-    if missing:
-        raise VerificationError(f"Workbench sdist is missing: {missing}")
-    forbidden = {"src/emperor_workbench/launch.py"}.intersection(names)
-    if forbidden:
-        raise VerificationError(
-            f"Legacy Workbench launcher leaked into sdist: {sorted(forbidden)}"
-        )
-    leaked = sorted(
-        name
-        for name in names
-        if name.startswith(
-            (
-                "apps/workbench/web/",
-                "frontend/",
-                "web/",
-            )
-        )
-    )
-    if leaked:
-        raise VerificationError(f"Frontend leaked into Workbench sdist: {leaked}")
-    return {
-        "emperor_workbench": sum(
-            name.startswith("src/emperor_workbench/") for name in names
-        ),
-        "tests": sum(name.startswith("tests/") for name in names),
-        "total": len(names),
-    }
-
-
 def _create_environment(path: Path) -> Path:
     venv.EnvBuilder(with_pip=True).create(path)
-    python = path / "bin" / "python"
+    python = path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     environment_site_packages = Path(
         _run(
             [
@@ -1028,394 +758,6 @@ def _installed_contract(python: Path, outside: Path, test_root: Path) -> None:
     )
 
 
-def _available_loopback_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
-def _stop_smoke_process(process: subprocess.Popen[str]) -> str:
-    if process.poll() is None:
-        try:
-            if os.name == "posix":
-                os.killpg(process.pid, signal.SIGTERM)
-            else:
-                process.terminate()
-            process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            try:
-                if os.name == "posix":
-                    os.killpg(process.pid, signal.SIGKILL)
-                else:
-                    process.kill()
-            except OSError:
-                pass
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-    output, _stderr = process.communicate()
-    return output
-
-
-def _installed_workbench_cli_smoke(
-    python: Path,
-    outside: Path,
-    state_root: Path,
-) -> dict[str, object]:
-    executable = python.parent / (
-        "emperor-workbench.exe" if os.name == "nt" else "emperor-workbench"
-    )
-    if not executable.is_file():
-        raise VerificationError(
-            f"Installed Workbench console script is missing: {executable}"
-        )
-    environment = _isolated_environment()
-    environment["EMPEROR_PROJECT_ADAPTER_COMMAND"] = (
-        f"{python} -P -m models.adapter_cli"
-    )
-    environment["WORKBENCH_API_LOGS_ROOT"] = str(state_root / "logs")
-    environment["WORKBENCH_API_SNAPSHOTS_ROOT"] = str(state_root / "snapshots")
-    environment["WORKBENCH_API_STATE_ROOT"] = str(state_root / "state")
-    environment["WORKBENCH_API_TRAINING_JOBS_ROOT"] = str(state_root / "training-jobs")
-    console_help = _run(
-        [str(executable), "--help"],
-        cwd=outside,
-        env=environment,
-    )
-    module_help = _run(
-        [str(python), "-P", "-m", "emperor_workbench", "--help"],
-        cwd=outside,
-        env=environment,
-    )
-    expected_help = "Run the Emperor Workbench API."
-    if expected_help not in console_help or expected_help not in module_help:
-        raise VerificationError(
-            "Installed Workbench launchers did not expose the canonical CLI help."
-        )
-
-    port = _available_loopback_port()
-    popen_options: dict[str, object] = {
-        "cwd": outside,
-        "env": environment,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.STDOUT,
-        "text": True,
-    }
-    if os.name == "posix":
-        popen_options["start_new_session"] = True
-    elif os.name == "nt":
-        popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    process = subprocess.Popen(  # noqa: S603 - installed artifact under verification
-        [
-            str(executable),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ],
-        **popen_options,
-    )
-    deadline = time.monotonic() + 30.0
-    status: int | None = None
-    output = ""
-    try:
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                break
-            try:
-                with urllib.request.urlopen(  # noqa: S310 - loopback smoke probe
-                    f"http://127.0.0.1:{port}/health",
-                    timeout=0.5,
-                ) as response:
-                    status = response.status
-                    break
-            except (OSError, urllib.error.URLError):
-                time.sleep(0.1)
-    finally:
-        output = _stop_smoke_process(process)
-    if status != 200:
-        raise VerificationError(
-            "Installed emperor-workbench server did not become healthy. "
-            f"exit={process.returncode}, output={output}"
-        )
-    return {
-        "console_help": True,
-        "module_help": True,
-        "server_health_status": status,
-    }
-
-
-def _installed_workbench_worker_smoke(
-    python: Path,
-    outside: Path,
-    state_root: Path,
-) -> dict[str, object]:
-    state_root.mkdir(parents=True)
-    environment = _isolated_environment()
-    module_probe_code = f"""
-import importlib
-import json
-
-module_paths = {{}}
-for module_name in {WORKBENCH_WORKER_MODULES!r}:
-    module = importlib.import_module(module_name)
-    module_paths[module_name] = module.__file__
-print(json.dumps(module_paths, sort_keys=True))
-"""
-    module_probe = _run_bounded_probe(
-        [str(python), "-P", "-c", module_probe_code],
-        cwd=outside,
-        env=environment,
-    )
-    try:
-        module_paths = json.loads(module_probe.stdout)
-    except json.JSONDecodeError as exc:
-        raise VerificationError(
-            "Installed Workbench worker module probe returned invalid JSON."
-        ) from exc
-    if not isinstance(module_paths, dict):
-        raise VerificationError(
-            "Installed Workbench worker module probe returned a non-object."
-        )
-
-    inspection_probe = _run_bounded_probe(
-        [
-            str(python),
-            "-P",
-            "-m",
-            "emperor_workbench.inspection.worker",
-        ],
-        cwd=outside,
-        env=environment,
-        input_text="[]",
-    )
-    try:
-        inspection_envelope = json.loads(inspection_probe.stdout)
-    except json.JSONDecodeError as exc:
-        raise VerificationError(
-            "Installed Inspection worker returned an invalid error envelope."
-        ) from exc
-    expected_inspection_envelope = {
-        "ok": False,
-        "failure": "internal",
-        "detail": "Inspection worker failed.",
-        "failureKind": "unavailable",
-    }
-    if inspection_envelope != expected_inspection_envelope:
-        raise VerificationError(
-            "Installed Inspection worker error protocol differs from the "
-            f"canonical contract: {inspection_envelope!r}"
-        )
-
-    training_root = state_root / "training"
-    training_root.mkdir()
-    payload_path = training_root / "payload.json"
-    progress_path = training_root / "progress.jsonl"
-    payload_path.write_text("{}", encoding="utf-8")
-    _run_bounded_probe(
-        [
-            str(python),
-            "-P",
-            "-m",
-            "emperor_workbench.training_jobs.worker",
-            "--payload",
-            str(payload_path),
-            "--progress",
-            str(progress_path),
-        ],
-        cwd=outside,
-        env=environment,
-        expected_returncodes=(1,),
-    )
-    try:
-        training_events = [
-            json.loads(line)
-            for line in progress_path.read_text(encoding="utf-8").splitlines()
-            if line
-        ]
-    except (json.JSONDecodeError, OSError) as exc:
-        raise VerificationError(
-            "Installed Training worker did not write a valid error marker."
-        ) from exc
-    if (
-        len(training_events) != 1
-        or not isinstance(training_events[0], dict)
-        or training_events[0].get("type") != "error"
-        or training_events[0].get("status") != "failed"
-        or "non-empty materialized run plan" not in str(training_events[0].get("error"))
-    ):
-        raise VerificationError(
-            "Installed Training worker did not stop on the bounded pre-training "
-            f"error path: {training_events!r}"
-        )
-
-    cgroup_root = state_root / "cgroup"
-    cgroup_root.mkdir()
-    cgroup_process_path = cgroup_root / "cgroup.procs"
-    cgroup_process_path.write_text("", encoding="utf-8")
-    ready_path = state_root / "cgroup-ready"
-    command_marker_path = state_root / "cgroup-command"
-    command_marker_code = (
-        "from pathlib import Path; import sys; "
-        "Path(sys.argv[1]).write_text('executed', encoding='utf-8')"
-    )
-    _run_bounded_probe(
-        [
-            str(python),
-            "-P",
-            "-m",
-            "emperor_workbench.training_jobs.cgroup_worker",
-            "--cgroup",
-            str(cgroup_root),
-            "--ready",
-            str(ready_path),
-            "--",
-            str(python),
-            "-P",
-            "-c",
-            command_marker_code,
-            str(command_marker_path),
-        ],
-        cwd=outside,
-        env=environment,
-    )
-    try:
-        cgroup_pid = int(cgroup_process_path.read_text(encoding="utf-8"))
-        ready_pid = int(ready_path.read_text(encoding="utf-8"))
-        command_marker = command_marker_path.read_text(encoding="utf-8")
-    except (OSError, ValueError) as exc:
-        raise VerificationError(
-            "Installed cgroup worker did not write its marker files."
-        ) from exc
-    if cgroup_pid < 1 or ready_pid != cgroup_pid or command_marker != "executed":
-        raise VerificationError(
-            "Installed cgroup worker marker protocol differs from the canonical "
-            f"contract: cgroup_pid={cgroup_pid!r}, ready_pid={ready_pid!r}, "
-            f"command_marker={command_marker!r}"
-        )
-
-    return {
-        "module_paths": module_paths,
-        "modules": sorted(module_paths),
-        "inspection_error_protocol": True,
-        "training_pre_execution_error_marker": True,
-        "cgroup_ready_and_command_markers": True,
-    }
-
-
-def _workbench_smoke(
-    python: Path,
-    outside: Path,
-    state_root: Path,
-) -> dict[str, object]:
-    smoke_code = """
-import asyncio
-import json
-import os
-from importlib.metadata import version
-
-from fastapi.routing import APIRoute, iter_route_contexts
-from emperor_workbench.api import app as global_app, create_app
-from emperor_workbench.model_packages import ModelPackageCatalog
-from emperor_workbench.settings import WorkbenchApiSettings
-import emperor_workbench
-
-settings = WorkbenchApiSettings(
-    logs_root=os.environ['WORKBENCH_SMOKE_LOGS'],
-    snapshots_root=os.environ['WORKBENCH_SMOKE_SNAPSHOTS'],
-    state_root=os.environ['WORKBENCH_SMOKE_STATE'],
-    training_cancellation_mode='process-group',
-)
-app = create_app(settings)
-routes = sorted(
-    [method, context.path]
-    for context in iter_route_contexts(app.routes)
-    if isinstance(context.original_route, APIRoute)
-    for method in context.methods or ()
-)
-
-async def catalog_identities():
-    async with app.router.lifespan_context(app):
-        return ModelPackageCatalog(
-            app.state.workbench_container.project_adapter
-        ).identities()
-
-catalog = asyncio.run(catalog_identities())
-print(json.dumps({
-    'catalog_count': len(catalog),
-    'route_count': len(routes),
-    'asgi_title': global_app.title,
-    'title': app.title,
-    'version': version('emperor-workbench'),
-    'emperor_workbench_path': emperor_workbench.__file__,
-}, sort_keys=True))
-"""
-    env = _isolated_environment()
-    env["EMPEROR_PROJECT_ADAPTER_COMMAND"] = f"{python} -P -m models.adapter_cli"
-    env["WORKBENCH_SMOKE_LOGS"] = str(state_root / "logs")
-    env["WORKBENCH_SMOKE_SNAPSHOTS"] = str(state_root / "snapshots")
-    env["WORKBENCH_SMOKE_STATE"] = str(state_root / "state")
-    env["WORKBENCH_API_LOGS_ROOT"] = env["WORKBENCH_SMOKE_LOGS"]
-    env["WORKBENCH_API_SNAPSHOTS_ROOT"] = env["WORKBENCH_SMOKE_SNAPSHOTS"]
-    env["WORKBENCH_API_STATE_ROOT"] = env["WORKBENCH_SMOKE_STATE"]
-    output = _run([str(python), "-P", "-c", smoke_code], cwd=outside, env=env)
-    payload = json.loads(output.splitlines()[-1])
-    payload.update(
-        _installed_workbench_cli_smoke(
-            python,
-            outside,
-            state_root / "cli",
-        )
-    )
-    return payload
-
-
-def _require_workbench_path_under(payload: dict[str, object], root: Path) -> None:
-    installed_path = Path(str(payload["emperor_workbench_path"])).resolve()
-    if not installed_path.is_relative_to(root.resolve()):
-        raise VerificationError(
-            "emperor_workbench_path resolved outside the expected install: "
-            f"{installed_path}"
-        )
-
-
-def _require_workbench_worker_paths_under(
-    payload: dict[str, object],
-    root: Path,
-) -> None:
-    module_paths = payload.get("module_paths")
-    if not isinstance(module_paths, dict):
-        raise VerificationError(
-            "Installed Workbench worker probe did not report module paths."
-        )
-    if set(module_paths) != set(WORKBENCH_WORKER_MODULES):
-        raise VerificationError(
-            "Installed Workbench worker probe reported the wrong modules: "
-            f"{sorted(module_paths)}"
-        )
-    resolved_root = root.resolve()
-    for module_name, raw_path in module_paths.items():
-        module_path = Path(str(raw_path)).resolve()
-        if not module_path.is_relative_to(resolved_root):
-            raise VerificationError(
-                f"{module_name} resolved outside the regular wheel install: "
-                f"{module_path}"
-            )
-
-
-def _workbench_worker_semantic_payload(
-    payload: dict[str, object],
-) -> dict[str, object]:
-    return {key: value for key, value in payload.items() if key != "module_paths"}
-
-
-def _workbench_semantic_payload(payload: dict[str, object]) -> dict[str, object]:
-    return {
-        key: value for key, value in payload.items() if key != "emperor_workbench_path"
-    }
-
-
 def _semantic_payload(payload: dict[str, object]) -> dict[str, object]:
     return {
         key: value
@@ -1433,37 +775,19 @@ def _require_path_under(payload: dict[str, object], root: Path) -> None:
             )
 
 
-def verify(
-    repository: Path,
-    *,
-    include_workbench_smoke: bool = True,
-) -> dict[str, object]:
+def verify(repository: Path) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="emperor-distribution-") as temporary:
         root = Path(temporary)
         build_source = root / "build-source"
         editable_source = root / "editable-source"
-        workbench_checkout = root / "workbench-source"
-        workbench_source = workbench_checkout / "api"
         outside = root / "outside"
         outside.mkdir()
         _copy_project(repository, build_source)
         _copy_project(repository, editable_source)
-        if include_workbench_smoke:
-            _copy_workbench(repository, workbench_checkout)
 
         wheel, sdist = _build_artifacts(build_source, root / "artifacts")
         wheel_manifest = _verify_wheel(wheel)
         sdist_manifest = _verify_sdist(sdist)
-        workbench_wheel: Path | None = None
-        workbench_wheel_manifest: dict[str, int | list[str]] | None = None
-        workbench_sdist_manifest: dict[str, int] | None = None
-        if include_workbench_smoke:
-            workbench_wheel, workbench_sdist = _build_artifacts(
-                workbench_source,
-                root / "workbench-artifacts",
-            )
-            workbench_wheel_manifest = _verify_workbench_wheel(workbench_wheel)
-            workbench_sdist_manifest = _verify_workbench_sdist(workbench_sdist)
 
         editable_environment = root / "editable-environment"
         regular_environment = root / "regular-environment"
@@ -1481,10 +805,6 @@ def verify(
         )
         _install_editable(editable_python, editable_source, outside)
         _install_wheel(regular_python, wheel, outside)
-        if include_workbench_smoke:
-            assert workbench_wheel is not None
-            _install_editable(editable_python, workbench_source, outside)
-            _install_wheel(regular_python, workbench_wheel, outside)
         _pip_check(editable_python, outside)
         _pip_check(regular_python, outside)
 
@@ -1500,7 +820,7 @@ def verify(
                 f"editable={editable_payload}\nregular={regular_payload}"
             )
 
-        result = {
+        return {
             "install_contract": _semantic_payload(editable_payload),
             "installed_contract_tests": 3,
             "installed_dependency_checks": {
@@ -1510,44 +830,6 @@ def verify(
             "sdist_manifest": sdist_manifest,
             "wheel_manifest": wheel_manifest,
         }
-        if include_workbench_smoke:
-            editable_workbench = _workbench_smoke(
-                editable_python,
-                outside,
-                root / "editable-workbench-state",
-            )
-            regular_workbench = _workbench_smoke(
-                regular_python,
-                outside,
-                root / "regular-workbench-state",
-            )
-            regular_workbench_workers = _installed_workbench_worker_smoke(
-                regular_python,
-                outside,
-                root / "regular-workbench-worker-state",
-            )
-            _require_workbench_path_under(editable_workbench, workbench_source)
-            _require_workbench_path_under(regular_workbench, regular_environment)
-            _require_workbench_worker_paths_under(
-                regular_workbench_workers,
-                regular_environment,
-            )
-            if _workbench_semantic_payload(
-                editable_workbench
-            ) != _workbench_semantic_payload(regular_workbench):
-                raise VerificationError(
-                    "Workbench startup differs between installs:\n"
-                    f"editable={editable_workbench}\nregular={regular_workbench}"
-                )
-            result["workbench_sdist_manifest"] = workbench_sdist_manifest
-            result["workbench_startup"] = _workbench_semantic_payload(
-                editable_workbench
-            )
-            result["workbench_workers"] = _workbench_worker_semantic_payload(
-                regular_workbench_workers
-            )
-            result["workbench_wheel_manifest"] = workbench_wheel_manifest
-        return result
 
 
 def main() -> None:
@@ -1561,16 +843,8 @@ def main() -> None:
         type=Path,
         default=Path(__file__).resolve().parents[1],
     )
-    parser.add_argument(
-        "--skip-workbench-smoke",
-        action="store_true",
-        help="Verify only the root distribution and installed consumer contract.",
-    )
     args = parser.parse_args()
-    result = verify(
-        args.repository.resolve(),
-        include_workbench_smoke=not args.skip_workbench_smoke,
-    )
+    result = verify(args.repository.resolve())
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
