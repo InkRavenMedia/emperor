@@ -205,6 +205,25 @@ class SourceDistributionVerificationTests(unittest.TestCase):
         self.assertEqual(manifest["models"], 1)
         self.assertEqual(manifest["model_runtime"], 1)
 
+    def test_root_sdist_rejects_a_missing_setup_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            sdist = Path(temporary) / "emperor-0.1.0.tar.gz"
+            for missing in (
+                "env.ps1",
+                "package.json",
+                "package-lock.json",
+                "tools/emperor_dev.py",
+            ):
+                with self.subTest(missing=missing):
+                    _write_sdist(
+                        sdist, "emperor-0.1.0", self.REQUIRED_MEMBERS - {missing}
+                    )
+                    with self.assertRaises(
+                        verify_distribution.VerificationError
+                    ) as raised:
+                        verify_distribution._verify_sdist(sdist)
+                    self.assertIn(missing, str(raised.exception))
+
     def test_root_sdist_rejects_app_files_and_registrations(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             sdist = Path(temporary) / "emperor-0.1.0.tar.gz"
@@ -221,6 +240,27 @@ class SourceDistributionVerificationTests(unittest.TestCase):
                         "App files leaked",
                     ):
                         verify_distribution._verify_sdist(sdist)
+
+    def test_distribution_copy_needs_only_framework_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repository = root / "repository"
+            for relative_path in self.REQUIRED_MEMBERS:
+                source = repository / relative_path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.touch()
+            destination = root / "copy"
+
+            verify_distribution._copy_project(repository, destination)
+
+            self.assertEqual(
+                {
+                    path.relative_to(destination).as_posix()
+                    for path in destination.rglob("*")
+                    if path.is_file()
+                },
+                self.REQUIRED_MEMBERS,
+            )
 
 
 class DependencyBridgeVerificationTests(unittest.TestCase):
