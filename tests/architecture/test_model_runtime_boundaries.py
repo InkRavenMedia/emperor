@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ast
 import json
+import re
+import sys
 import tomllib
 import unittest
 from pathlib import Path
@@ -27,7 +29,11 @@ def _imports_under(root: Path) -> list[tuple[Path, str]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imports.extend((source_path, alias.name) for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and not node.level
+                and node.module is not None
+            ):
                 imports.append((source_path, node.module))
     return imports
 
@@ -1045,35 +1051,27 @@ class ModelRuntimeBoundaryTests(unittest.TestCase):
         )
         self.assertNotIn("_snapshot_preset_lock", packages_facade)
 
-    def test_emperor_has_no_outward_project_imports(self) -> None:
-        forbidden = [
-            (path, module)
-            for path, module in _imports_under(EMPEROR_ROOT)
-            if module == "model_runtime"
-            or module.startswith("model_runtime.")
-            or module == "models"
-            or module.startswith("models.")
-            or module == "workbench"
-            or module.startswith("workbench.")
-            or module == "emperor_workbench"
-            or module.startswith("emperor_workbench.")
-        ]
+    def test_core_layers_only_import_declared_dependencies(self) -> None:
+        with (PROJECT_ROOT / "pyproject.toml").open("rb") as project_file:
+            dependencies = tomllib.load(project_file)["project"]["dependencies"]
+        import_names = {"ipython": "IPython", "pillow": "PIL"}
+        external = set()
+        for requirement in dependencies:
+            package = re.split(r"[^a-zA-Z0-9._-]", requirement, maxsplit=1)[0].lower()
+            external.add(import_names.get(package, package.replace("-", "_")))
 
-        self.assertEqual(forbidden, [])
-
-    def test_generic_runtime_has_no_project_or_workbench_imports(self) -> None:
-        forbidden = [
-            (path, module)
-            for path, module in _imports_under(MODEL_RUNTIME_ROOT)
-            if module == "models"
-            or module.startswith("models.")
-            or module == "workbench"
-            or module.startswith("workbench.")
-            or module == "emperor_workbench"
-            or module.startswith("emperor_workbench.")
-        ]
-
-        self.assertEqual(forbidden, [])
+        for root, internal in (
+            (EMPEROR_ROOT, {"emperor"}),
+            (MODEL_RUNTIME_ROOT, {"emperor", "model_runtime"}),
+        ):
+            with self.subTest(package=root.name):
+                allowed = sys.stdlib_module_names | external | internal
+                forbidden = [
+                    (path, module)
+                    for path, module in _imports_under(root)
+                    if module.partition(".")[0] not in allowed
+                ]
+                self.assertEqual(forbidden, [])
 
 
 if __name__ == "__main__":
