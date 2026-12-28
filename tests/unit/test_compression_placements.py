@@ -16,6 +16,8 @@ from emperor.experts import RoutingInitializationMode
 from emperor.layers import (
     ActivationOptions,
     AdditiveResidualConfig,
+    Layer,
+    LayerConfig,
     LayerNormPositionOptions,
     LayerState,
 )
@@ -32,6 +34,54 @@ from tests.unit.test_mirrored_layer_stack import (
 )
 from tests.unit.test_parametric import ParametricPresetMixin
 from tests.unit.test_transformer import encoder_stack
+
+
+@pytest.mark.parametrize("spatial_override", [False, True])
+def test_custom_layer_validation_keeps_independent_compression_and_layout_hooks(
+    spatial_override,
+):
+    calls = []
+
+    class CustomChecks:
+        validate = Layer.VALIDATOR.validate
+        validate_layer_model = Layer.VALIDATOR.validate_layer_model
+
+        @staticmethod
+        def validate_compression(layer, compression):
+            calls.append(compression.max_slots)
+
+    class SpatialChecks(CustomChecks):
+        @staticmethod
+        def is_spatial_model(model):
+            return True
+
+    class CustomLayer(Layer):
+        VALIDATOR = SpatialChecks if spatial_override else CustomChecks
+
+    class CustomLayerConfig(LayerConfig):
+        def _registry_owner(self):
+            return CustomLayer
+
+    config = linear_stack_config(4)
+    config.layer_config = CustomLayerConfig(
+        input_dim=4,
+        output_dim=4,
+        activation=ActivationOptions.DISABLED,
+        dropout_probability=0.0,
+        layer_norm_position=LayerNormPositionOptions.DISABLED,
+        layer_model_config=config.layer_config.layer_model_config,
+    )
+    config.compression_config = CompressionConfig(max_slots=2)
+    if spatial_override:
+        before = torch.random.get_rng_state()
+        with pytest.raises(ValueError, match="feature-last"):
+            config.build()
+        torch.testing.assert_close(before, torch.random.get_rng_state())
+        assert not calls
+    else:
+        stack = config.build()
+        assert calls == [2]
+        assert stack(LayerState(torch.randn(2, 7, 4))).hidden.shape == (2, 7, 4)
 
 
 def test_feature_layer_restores_width_before_the_residual():

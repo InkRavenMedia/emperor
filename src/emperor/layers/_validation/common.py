@@ -122,7 +122,6 @@ class LayerCompressionValidator:
                 "Feature compression requires a model with configurable "
                 "input_dim and output_dim."
             )
-        validator = getattr(layer.registry_owner(), "VALIDATOR", None)
         validate = getattr(validator, "validate_compression", None)
         if callable(validate):
             validate(layer, compression)
@@ -350,7 +349,6 @@ class LayerHaltingValidator:
 class LayerSequenceValidator:
     @staticmethod
     def is_spatial_model(model: object) -> bool:
-        # A token convolution can have a kernel while retaining feature-last layout.
         return callable(getattr(model, "kernel_parameters", None))
 
     @staticmethod
