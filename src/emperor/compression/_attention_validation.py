@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 from torch import Tensor
 
 from emperor._validation import AdaptiveGroupingTraversal
+from emperor.compression._config import CompressionConfig
 from emperor.compression._decoder_validation import DecoderValidator
 from emperor.compression._methods import (
     CrossAttentionDecoderConfig,
@@ -20,7 +21,6 @@ from emperor.nn import TokenAxisModel
 
 if TYPE_CHECKING:
     from emperor.attention import MultiHeadAttentionConfig
-    from emperor.compression._config import CompressionConfig
     from emperor.experts import SparseTopKMixtureOfExpertsConfig
 
     class _AttentionChecks(Protocol):
@@ -35,6 +35,13 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class _AttentionProjections(Protocol):
+    # Token mixers also expose projection models, but have no independent
+    # query and source capacities.
+    embedding_dim: int | None
+    num_heads: int | None
+    source_sequence_length: int | None
+    target_sequence_length: int | None
+
     def projection_shapes(self) -> dict[str, tuple[int, int]]: ...
     def projection_roots(self) -> dict[str, object]: ...
 
@@ -64,12 +71,10 @@ class CrossAttentionValidator:
         if template is None:
             return
 
-        from emperor.compression._cross_attention import CrossAttention
-
         if not isinstance(cast(object, template), _AttentionProjections):
             raise TypeError(
-                "attention_config requires an IndependentAttentionConfig, "
-                "SelfAttentionConfig or SparseTopKAttentionConfig."
+                "attention_config requires a projected attention model with "
+                "independent queries, such as IndependentAttentionConfig."
             )
         if template.embedding_dim is not None and (
             type(template.embedding_dim) is not int
@@ -85,7 +90,8 @@ class CrossAttentionValidator:
                 "attention_config.num_heads must be positive and match num_heads."
             )
 
-        bound = CrossAttention.bind_template(config, input_dim, max_slots)
+        bound = CompressionConfig.bind_attention(config, input_dim, max_slots)
+        assert bound is not None
         cls.validate_child(bound)
 
     @classmethod
