@@ -48,8 +48,6 @@ class CrossAttention(nn.Module):
             output, _ = self.model(query, source, source, need_weights=False)
             return output, None
 
-        # A supplied attention can own a different target dtype. Follow the actual
-        # weights after a later model.to(...) conversion too.
         dtype = next(self.model.parameters(), source).dtype
         query = query.to(dtype=dtype)
         source = source.to(dtype=dtype)

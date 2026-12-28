@@ -16,12 +16,8 @@ if TYPE_CHECKING:
 
 
 class SlotCompression(Compression):
-    """Run the same aggregation on valid token rows or independent feature vectors."""
-
     @staticmethod
     def _similarity_keys(features: Tensor, dtype: torch.dtype) -> Tensor:
-        # Leave room for squared distances, dot products and sums. A narrow
-        # similarity projection may already have overflowed before promotion.
         limit = math.sqrt(
             torch.finfo(dtype).max / (4 * features.size(-1) * features.size(1))
         )
@@ -33,8 +29,6 @@ class SlotCompression(Compression):
     ) -> None:
         super().__init__(config, overrides)
         if self.axis is CompressionAxisOptions.FEATURE:
-            # Shape-only checkpoint readers must distinguish a compressed inner
-            # width from the external one, even for methods without parameters.
             self.register_buffer(
                 "feature_dimensions", torch.tensor([self.input_dim, self.max_slots])
             )

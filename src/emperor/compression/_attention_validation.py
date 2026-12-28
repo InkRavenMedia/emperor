@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class _AttentionProjections(Protocol):
-    # Token mixers also expose projection models, but have no independent
-    # query and source capacities.
     embedding_dim: int | None
     num_heads: int | None
     source_sequence_length: int | None
@@ -105,8 +103,6 @@ class CrossAttentionValidator:
         validator.validate_required_fields(bound)
         validator.validate_field_types(bound)
         cls.validate_cross_attention_template(bound)
-        # Run the selected owner's full preflight with the same configuration
-        # fields its constructor exposes, before allocating either attention.
         validator.validate(SimpleNamespace(cfg=bound, **vars(bound)))
         cls.validate_projection_rows(bound, validator)
         shapes: set[tuple[int, int, int]] = set()

@@ -16,8 +16,6 @@ if TYPE_CHECKING:
 
 
 class LocalProjectionCompression(SlotCompression):
-    """Pack neighboring vectors into rows and learn independent read and write maps."""
-
     METHOD_CONFIG = LocalProjectionConfig
     VALIDATOR = LocalProjectionValidator
 

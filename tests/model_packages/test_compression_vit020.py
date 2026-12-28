@@ -102,7 +102,6 @@ def test_standalone_vit_restores_both_encoders_before_each_recurrent_update(
         events.append(("restored", output.hidden.shape))
 
     def updated(module, args, output):
-        # With no outer residual or normalization the update consumes this exact tensor.
         assert output.hidden is restored[-1]
         events.append(("update", output.hidden.shape))
 
@@ -180,7 +179,6 @@ def test_vit_explicit_adaptive_scorer_and_independent_learned_queries_round_trip
 
 def test_nested_vit_compresses_recurrent_stack_and_each_encoder_separately():
     torch.manual_seed(22)
-    # This decoder is sequence-first inside a batch-first image encoder.
     writer_config = build_attention_config(
         batch_size=2,
         num_heads=4,

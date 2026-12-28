@@ -201,8 +201,6 @@ def test_partitioning_an_adaptive_block_replays_one_batch_step(
         AttentionLayerState(values[permutation], key_padding_mask=padding[permutation]),
     )
     result.hidden.sum().backward()
-    # One logical batch consumes warmup in the block. The independent
-    # projection advances once per example, across both kinds of partitions.
     for module, expected in [(block, 0), (model, 5 if adaptive_decoder else None)]:
         counts = [
             v.item() for k, v in module.named_buffers() if k.endswith("decay_step")

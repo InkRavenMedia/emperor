@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
 
 class TokenFuserDecoder(Module):
-    """Predict independent sigmoid gates at original positions, with optional slot mixing."""
-
     VALIDATOR = TokenFuserValidator
 
     def __init__(

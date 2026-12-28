@@ -33,7 +33,6 @@ class AdaptiveBackendStackFactory(LinearStackFactory, ABC):
         if self.enable_bias_for_adaptive_bias:
             bias_flag = bias_flag or augmentation.bias_config is not None
         elif bias_flag is False and augmentation.bias_config is not None:
-            # A bias-free projection opts out of the inherited generator only here.
             augmentation = replace(augmentation, bias_config=None)
         return self.layer_template_type(
             bias_flag=bias_flag, adaptive_augmentation_config=augmentation

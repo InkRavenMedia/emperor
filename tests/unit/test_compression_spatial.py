@@ -122,7 +122,6 @@ def test_super_token_refines_spatial_centers_and_reuses_final_assignments():
     tokens.requires_grad_()
     actual = module(block, LayerState(tokens)).hidden
 
-    # The left two columns and rightmost column form the two initial cells.
     centers = torch.stack(
         (tokens[:, [0, 1, 3, 4]].mean(1), tokens[:, [2, 5]].mean(1)), dim=1
     )
@@ -227,7 +226,6 @@ def test_token_merge_composes_multiple_passes_by_mass_and_membership():
     with torch.no_grad():
         block.scale.fill_(0.5)
     actual = module(block, LayerState(tokens)).hidden
-    # One round gives masses [1, 2, 2, 3], the second [3, 5].
     groups = torch.stack(
         (tokens[:, 0], tokens[:, 1:4].mean(1), tokens[:, 4:].mean(1)), dim=1
     )

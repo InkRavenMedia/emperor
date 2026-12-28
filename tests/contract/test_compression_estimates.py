@@ -451,7 +451,6 @@ def test_attention_counts_per_head_parameters(reader, kind, shared):
     if isinstance(config, LinformerAttentionConfig):
         config.share_heads_flag = shared
         config.rank = 2 if shared else None
-        # A writer inherits the slot budget when no source length is supplied.
         if not reader:
             config.source_sequence_length = None
     settings = (

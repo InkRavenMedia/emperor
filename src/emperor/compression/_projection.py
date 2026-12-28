@@ -38,8 +38,6 @@ class TokenProjection:
 
     @staticmethod
     def block_input(model: nn.Module, slots: Tensor) -> Tensor:
-        # A custom stack's final activation can save its output for backward.
-        # An enclosed block is free to operate on those slots in-place.
         if slots.requires_grad and type(model) is not LinearLayer:
             return slots.clone()
         return slots
@@ -157,7 +155,6 @@ class TokenProjection:
                     if not self.sequence or image.size(0) == 1:
                         results.append(self.__run_model(model, image, state_type))
                         continue
-                    # Several independent feature rows still belong to one image.
                     with ForwardSchedule.once_per_recurrent_run():
                         results.extend(
                             self.__run_model(model, row.unsqueeze(0), state_type)
