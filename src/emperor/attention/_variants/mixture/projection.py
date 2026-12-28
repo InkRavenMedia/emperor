@@ -15,6 +15,7 @@ from emperor.attention._variants.mixture.validation import SparseTopKAttentionVa
 from emperor.experts import (
     SparseTopKMixtureOfExpertsConfig,
 )
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from emperor.attention._memory.model import AttentionSourceMemory
@@ -97,7 +98,12 @@ class SparseTopKAttentionProjector(ProjectorBase):
         active = self.__active_query_rows(attention_inputs)
         if active is not None:
             query_rows = query_rows.index_select(0, active)
-        routing = self.__route_queries(query_rows, state, active)
+        scope = SupervisionContext.current()
+        if scope is None:
+            routing = self.__route_queries(query_rows, state, active)
+        else:
+            with scope.projection(query.size(0), batch_first=False, selected=active):
+                routing = self.__route_queries(query_rows, state, active)
         state.routing = routing
         projected = self.__project_expert_rows(
             query_rows, self.query_model, routing, state, self.query_key_projection_dim

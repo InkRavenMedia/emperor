@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 
 class LinearAbstract(Module):
+    supervision_site = "LINEAR"
     VALIDATOR = LinearValidator
 
     def __init__(

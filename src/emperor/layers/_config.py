@@ -14,6 +14,7 @@ from emperor.layers._options import (
     LayerNormPositionOptions,
     NormalizationOptions,
 )
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingConfig
@@ -90,6 +91,16 @@ class _GateActivation:
 
 @dataclass
 class LayerConfig(ConfigBase):
+    supervision_configs: (
+        tuple[SupervisionConfig, ...] | list[SupervisionConfig] | None
+    ) = field(
+        default=None,
+        kw_only=True,
+        repr=False,
+        metadata={
+            "help": "Training objectives at this boundary, evaluated by the enclosing supervised task."
+        },
+    )
     GATE_VALIDATOR = LayerGateValidator
 
     def __new__(cls, *args: object, **kwargs: object) -> Self:
@@ -254,6 +265,17 @@ class LayerConfig(ConfigBase):
 
 @dataclass
 class LayerStackConfig(ConfigBase):
+    supervision_configs: (
+        tuple[SupervisionConfig, ...] | list[SupervisionConfig] | None
+    ) = field(
+        default=None,
+        kw_only=True,
+        repr=False,
+        metadata={
+            "help": "Training objectives at this boundary, evaluated by the enclosing supervised task."
+        },
+    )
+
     def __post_init__(self) -> None:
         super().__post_init__()
         if (

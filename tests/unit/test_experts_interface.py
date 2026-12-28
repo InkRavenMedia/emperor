@@ -68,6 +68,7 @@ MIXTURE_CONFIG_FIELDS = (
 MODEL_CONFIG_FIELDS = ("input_dim", "output_dim", "stack_config")
 
 LAYER_CONFIG_FIELDS = (
+    "supervision_configs",
     "input_dim",
     "output_dim",
     "activation",
@@ -424,6 +425,10 @@ print(json.dumps({
             tuple(field.name for field in fields(MixtureOfExpertsLayerConfig)),
             LAYER_CONFIG_FIELDS,
         )
+        supervision = fields(MixtureOfExpertsLayerConfig)[0]
+        self.assertTrue(supervision.kw_only)
+        self.assertIsNone(supervision.default)
+        self.assertFalse(supervision.repr)
         self.assertEqual(
             tuple(field.name for field in fields(MixtureOfExpertsLayerState)),
             STATE_FIELDS,

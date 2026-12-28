@@ -20,6 +20,7 @@ from emperor.layers._validation.common import (
     LayerHaltingValidator,
     LayerSequenceValidator,
 )
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.layers._stack import LayerStack
@@ -36,6 +37,7 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
 
     OPTIONAL_FIELDS = {
         "compression_config",
+        "supervision_configs",
         "layer_type",
         "shared_gate_config",
         "shared_halting_config",
@@ -51,6 +53,11 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
     def validate_config(cls, cfg: LayerStackConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
+        if cfg.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                cfg.supervision_configs,
+                location=f"{type(cfg).__name__}.supervision_configs",
+            )
         cls.validate_dimensions(
             input_dim=cfg.input_dim,
             hidden_dim=cfg.hidden_dim,

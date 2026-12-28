@@ -23,6 +23,7 @@ from emperor.neuron._validation.configuration import (
     NeuronClusterConfigValidator,
 )
 from emperor.sampler import SamplerConfig
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from emperor.memory import DynamicMemoryConfig
@@ -112,6 +113,16 @@ class TerminalConfig(ConfigBase):
 
 @dataclass
 class NeuronConfig(ConfigBase):
+    supervision_configs: (
+        tuple[SupervisionConfig, ...] | list[SupervisionConfig] | None
+    ) = field(
+        default=None,
+        kw_only=True,
+        repr=False,
+        metadata={
+            "help": "Training objectives at this boundary, evaluated by the enclosing supervised task."
+        },
+    )
     nucleus_config: NucleusConfig | None = optional_field(
         "Nucleus stage configuration."
     )

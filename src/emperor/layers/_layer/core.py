@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 
 class Layer(LayerModuleBase):
+    supervision_site = "LAYER"
     VALIDATOR = LayerValidator
 
     def __init__(

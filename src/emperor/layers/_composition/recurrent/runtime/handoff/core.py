@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic, cast
 
@@ -27,6 +28,7 @@ from emperor.layers._composition.recurrent.validation.runtime import (
 from emperor.layers._state import LayerState
 from emperor.monitoring import MonitorMethodBindings
 from emperor.nn import ForwardSchedule
+from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -108,14 +110,18 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         plan: RecurrentIterationExecutionPlan,
         runtime_modules: Callable[[], Iterable[nn.Module]],
     ) -> LayerState:
-        if isinstance(plan, RecurrentNestedSmoothHandoffExecutionPlan):
-            return self.__run_nested_depths(recurrent_state, plan)
-        self.VALIDATOR.validate_branched_handoff(plan)
-        return self.__run_branched_depths(
-            recurrent_state,
-            cast(RecurrentSmoothHandoffExecutionPlan, plan),
-            runtime_modules,
-        )
+        if not isinstance(plan, RecurrentNestedSmoothHandoffExecutionPlan):
+            self.VALIDATOR.validate_branched_handoff(plan)
+            plan = cast(RecurrentSmoothHandoffExecutionPlan, plan)
+        scope = SupervisionContext.current()
+        with (
+            scope.recurrence.handoff(plan.transition_weight)
+            if scope is not None
+            else nullcontext()
+        ):
+            if isinstance(plan, RecurrentNestedSmoothHandoffExecutionPlan):
+                return self.__run_nested_depths(recurrent_state, plan)
+            return self.__run_branched_depths(recurrent_state, plan, runtime_modules)
 
     def __run_steps(
         self,
@@ -123,6 +129,7 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         branch: RecurrentBranchExecutionPlan,
         observe_transitions: bool = True,
     ) -> RecurrentStateT:
+        scope = SupervisionContext.current()
         while (
             recurrent_state.transition_index < branch.transition_count
             and not recurrent_state.all_items_halted
@@ -131,7 +138,12 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
                 recurrent_state = recurrent_state.start_gradient_suffix()
             transition_index = recurrent_state.transition_index
             tracks_gradients = branch.tracks_gradients(transition_index)
-            with branch.gradient_context(transition_index):
+            active = nullcontext()
+            if scope is not None:
+                halted = self.step.halted_positions(recurrent_state)
+                answer = transition_index // self.schedule.transitions_per_iteration + 1
+                active = scope.recurrence.advancing(answer, halted, scope.layout)
+            with branch.gradient_context(transition_index), active:
                 recurrent_state = self.step(
                     recurrent_state, tracks_gradients, observe_transitions
                 )
@@ -150,6 +162,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         if recurrent_state.all_items_halted:
             return source_result
         source_transition_index = recurrent_state.transition_index
+        scope = SupervisionContext.current()
+        if scope is not None:
+            scope.recurrence.continue_target()
         recurrent_state = self.__run_steps(recurrent_state, plan.target_branch)
         if recurrent_state.transition_index == source_transition_index:
             return source_result
@@ -175,6 +190,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         target_state = replace(
             target_state, transition_limit=plan.target_branch.transition_count
         )
+        scope = SupervisionContext.current()
+        if scope is not None:
+            scope.recurrence.continue_target()
         target_state = self.__run_steps(target_state, plan.target_branch)
         target_result = self.step.finalize(target_state)
         return RecurrentBranchBlend(plan.transition_weight).combine(
@@ -196,6 +214,15 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         tracks_gradients = source_branch.tracks_gradients(transition_index)
         with source_branch.gradient_context(transition_index):
             target_state = self.step.fork(recurrent_state)
+            scope = SupervisionContext.current()
+            if scope is not None:
+                scope.recurrence.begin_shared(
+                    self.step,
+                    recurrent_state,
+                    tracks_gradients,
+                    answer=transition_index // self.schedule.transitions_per_iteration
+                    + 1,
+                )
             output_state = self.step.compute_output(
                 recurrent_state, target_state=target_state
             )
@@ -229,6 +256,11 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         source_state = self.step.update_state(
             recurrent_state, output_state, tracks_gradients, observe_transition=False
         )
+        scope = SupervisionContext.current()
+        if scope is not None:
+            scope.recurrence.commit_source(
+                self.step, recurrent_state, tracks_gradients, source_state
+            )
         source_state = self.step.fork(source_state)
         source_state = self.__run_steps(
             source_state, source_branch, observe_transitions=False

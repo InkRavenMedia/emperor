@@ -22,6 +22,7 @@ from emperor.layers._validation.common import (
     LayerSequenceValidator,
 )
 from emperor.layers._validation.state import LayerInputValidationMixin
+from emperor.supervision import SupervisionConfig
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -57,6 +58,7 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
 
     OPTIONAL_FIELDS = {
         "compression_config",
+        "supervision_configs",
         "gate_config",
         "halting_config",
         "memory_config",
@@ -74,6 +76,11 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
     def validate_template_fields(cls, cfg: LayerConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
+        if cfg.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                cfg.supervision_configs,
+                location=f"{type(cfg).__name__}.supervision_configs",
+            )
         cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)
         cls._validate_dropout_probability(cast(float, cfg.dropout_probability))
         cls._validate_model_config(cfg.layer_model_config)
@@ -82,6 +89,11 @@ class LayerValidator(LayerSequenceValidator, LayerInputValidationMixin, Validato
     def validate_config(cls, cfg: LayerConfig) -> None:
         cls.validate_required_fields(cfg)
         cls.validate_field_types(cfg)
+        if cfg.supervision_configs is not None:
+            SupervisionConfig.resolve_many(
+                cfg.supervision_configs,
+                location=f"{type(cfg).__name__}.supervision_configs",
+            )
         cls.NORMALIZATION_VALIDATOR.validate_normalization_option(cfg.normalization)
         cls.validate_dimensions(input_dim=cfg.input_dim, output_dim=cfg.output_dim)
         cls._validate_dropout_probability(cast(float, cfg.dropout_probability))
