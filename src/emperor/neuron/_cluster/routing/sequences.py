@@ -138,6 +138,11 @@ class SequenceRouting:
         names = sorted(self.owner.cluster, key=self.topology.parse_neuron_name)
         scope = SupervisionContext.current()
         for visit, name in enumerate(names, start=1):
+            if self.owner.sequence_expansion is not None:
+                compact = not state.sequence_expansions
+                self.owner.sequence_expansion.grow(state, visit)
+                if history and compact and state.sequence_expansions:
+                    SequenceTokens.compact_history(history)
             context.called_neuron_names.add(name)
             neuron = self.owner.cluster[name]
             if scope is None:

@@ -87,6 +87,9 @@ class RecurrentDepthHandoff(Generic[RecurrentStateT]):
         transitioning = self.schedule.transitioning
         if self.step.isolate_caller_state and state.residual_state is not None:
             state = replace(state, residual_state=None)
+        growth = self.step.sequence_expansion
+        if growth is not None and growth.policy is not None and growth.policy.on_entry:
+            state = growth.grow(replace(state), 1)
         defer_loss = transitioning or self.step.isolate_caller_state
         initial = self.step.initialize_recurrent_state(
             state, include_caller_loss=not defer_loss

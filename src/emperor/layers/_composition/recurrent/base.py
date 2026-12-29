@@ -55,6 +55,11 @@ class _RecurrentCheckpointIdentity:
                     (field.name, cls._value(getattr(value, field.name)))
                     for field in fields(value)
                     if field.init
+                    and not (
+                        field.name == "policy"
+                        and getattr(value, field.name) is None
+                        and type(value).__name__ == "SequenceExpansionConfig"
+                    )
                     # Preserve the pre-supervision identity of existing checkpoints.
                     and (
                         field.name != "supervision_configs"

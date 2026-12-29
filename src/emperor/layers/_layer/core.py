@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 from torch import Tensor
 
 from emperor._validation import DistributedForward
-from emperor.compression import CompressionAxisOptions
+from emperor.compression import Compression, CompressionAxisOptions
 from emperor.layers._composition.recurrent.config import RecurrentCompositionConfig
 from emperor.layers._composition.recurrent.runtime.runtime_state import (
     RecurrentRuntimeStateGuard,
@@ -29,6 +29,24 @@ if TYPE_CHECKING:
     from emperor.layers._composition.gate.config import GateCompositionConfig
     from emperor.memory import MemoryInterface
     from emperor.nn import Module
+
+
+class _CompressedLayerModel(LayerModuleBase):
+    """Call-local adapter for nested compressors. Only the leaf runs the model."""
+
+    def __init__(
+        self,
+        compressor: Compression,
+        block: Callable[[LayerState], LayerState],
+        owner: Module,
+    ) -> None:
+        super().__init__()
+        self.compressor = compressor
+        self.block = block
+        self.owner = owner
+
+    def forward(self, state: LayerState) -> LayerState:
+        return self.compressor(self.block, state)
 
 
 class Layer(LayerModuleBase):
@@ -101,7 +119,21 @@ class Layer(LayerModuleBase):
     def forward(
         self,
         state: LayerState,
+        *,
+        compressors: tuple[Compression, ...] = (),
     ) -> LayerState:
+        if compressors:
+            block = self._handle_model_processing
+            chain = (
+                (*compressors, self.compressor)
+                if self.compressor is not None
+                else compressors
+            )
+            for compressor in reversed(chain[1:]):
+                block = _CompressedLayerModel(compressor, block, self.model)
+            return self.pipeline.process_normal_layer(
+                state, run_model=partial(self._run_compressed_block, chain[0], block)
+            )
         if self.pipeline.halting.model is not None and state.halting_state is not None:
             DistributedForward.check_conditional(self)
         if self.pipeline.halting.should_skip(state):

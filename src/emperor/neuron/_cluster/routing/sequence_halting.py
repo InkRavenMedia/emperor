@@ -100,6 +100,21 @@ class SequenceHalting:
         self._soft_raw: Tensor | None = None
         self._soft_output: SequenceTokens | None = None
 
+    def compact_history(self, source: SequenceTokens) -> None:
+        if self.accumulated is None:
+            return
+        order = source.padding.long().argsort(dim=1, stable=True)
+        index = order.unsqueeze(-1).expand_as(source.hidden)
+        self.accumulated = self.accumulated.gather(1, index)
+        if self._soft_raw is not None and self._soft_output is not None:
+            self._soft_raw = self._soft_raw.gather(1, index)
+            previous = self._soft_output
+            self._soft_output = replace(
+                previous,
+                hidden=previous.hidden.gather(1, index),
+                padding=previous.padding.gather(1, order),
+            )
+
     def gather_rows(self, parents: Tensor, usable: Tensor) -> None:
         self.state = NeuronHaltingLifecycle.gather_state_rows(
             self.state, parents, usable

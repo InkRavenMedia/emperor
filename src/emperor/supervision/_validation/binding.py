@@ -135,6 +135,14 @@ class BindingValidator(ClusterSupervisionValidationMixin, SiteValidationMixin):
                 if not name or name == path or name == owner:
                     continue
                 if name.startswith(owner + "."):
+                    # With scheduled layer growth each block encloses the
+                    # compressor and exposes its restored output to observers.
+                    if (
+                        getattr(modules[owner], "sequence_expansion", None) is not None
+                        and name.startswith(owner + ".layers.")
+                        and getattr(modules[name], "supervision_site", None) == "BLOCK"
+                    ):
+                        continue
                     if binding.local:
                         if (
                             binding.cfg.option

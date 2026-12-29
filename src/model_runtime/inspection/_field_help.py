@@ -381,17 +381,26 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Selects the scorer for attention grouping or the statistics projection for "
         "mean/std grouping. Choose LINEAR for either learned grouping method."
     ),
+    "SEQUENCE_EXPANSION_OWNER": "Choose LAYER before blocks, RECURRENT at entry or completed updates, NEURON before whole-sequence visits, or DISABLED. Blank retains legacy per-block prediction.",
+    "SEQUENCE_EXPANSION_FIRST": "First eligible one-based layer, completed update or visit. Layers restart at one on stack reentry.",
+    "SEQUENCE_EXPANSION_SKIP": "Number of events skipped between additions. Zero enables every event.",
+    "SEQUENCE_EXPANSION_CUTOFF": "Last eligible event, inclusive. Later events keep refining the sequence.",
+    "SEQUENCE_EXPANSION_BUDGET": "Maximum total number of latent positions added per example across the hierarchy.",
+    "SEQUENCE_EXPANSION_MAX_LENGTH": "Absolute ceiling on valid context plus latent positions. No input is truncated.",
+    "SEQUENCE_EXPANSION_FIXED_COUNT": "Request this many positions at each eligible event. Blank uses a learned predictor.",
+    "SEQUENCE_EXPANSION_ON_ENTRY": "Expand once on recurrent entry before any transitions. Leave off to grow after completed updates.",
+    "SEQUENCE_EXPANSION_ALLOW_STOP": "Allow the predictor to choose zero and stop adding positions for this example.",
+    "SEQUENCE_EXPANSION_EXPLORATION": "Training probability of forcing the entire available count for adaptive supervision.",
     "SEQUENCE_EXPANSION_FLAG": (
-        "Enables count prediction and latent-token expansion before each transformer "
-        "block invocation, including supported recurrent passes. Defaults to false."
+        "Enables latent positions. With no schedule each transformer block predicts its own count. "
+        "Set an owner to share one schedule and budget. Defaults to false."
     ),
     "SEQUENCE_EXPANSION_CONFIG": (
         "Supplies a complete SequenceExpansionConfig as structured configuration JSON. "
         "Individual expansion settings override the corresponding fields."
     ),
     "SEQUENCE_EXPANSION_MAX_NEW_TOKENS": (
-        "Sets the per-invocation maximum. Each sample adds the most probable count "
-        "from 1 through this value; it is not an overall sequence-length limit."
+        "Sets the maximum additions per eligible event before budget and length limits."
     ),
     "SEQUENCE_EXPANSION_MODEL_CONFIG": (
         "Preserves a structured count-predictor configuration from an existing setup. "
@@ -406,8 +415,8 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     ),
     "SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG": (
         "Optionally supplies learned or sinusoidal text positions for generated tokens "
-        "as structured JSON. None leaves positions disabled unless the complete "
-        "expansion configuration supplies them."
+        "as structured JSON. Scheduled expansion uses scaled sinusoids without an explicit table. "
+        "Legacy blocks omit position signals by default."
     ),
     "SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_OPTION": (
         "Selects learned or sinusoidal positions for newly generated tokens. "

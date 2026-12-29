@@ -93,6 +93,10 @@ class TinyRecursiveModelStep(RecurrentStep[TinyRecursiveModelState]):
         transition_state = recurrent_state.layer_state_for_transition(transition_input)
         return self.__run_block(transition_state)
 
+    @property
+    def transitions_per_answer(self) -> int:
+        return self.latent_updates_per_answer_update + 1
+
     def updates_answer(self, transition_index: int) -> bool:
         phase_index = transition_index % (self.latent_updates_per_answer_update + 1)
         return phase_index >= self.latent_updates_per_answer_update

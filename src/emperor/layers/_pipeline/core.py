@@ -136,6 +136,9 @@ class LayerProcessingPipeline(Module):
         aligned_previous = model_output.align_recurrent_hidden(
             previous_hidden, source_state=recurrent_state.context_state
         )
+        state.align_residual_history(
+            recurrent_state.residual_state, recurrent_state.context_state
+        )
         state = self.residual.apply_recurrent_residual(
             state,
             aligned_previous,

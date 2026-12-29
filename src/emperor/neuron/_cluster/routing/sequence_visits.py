@@ -10,6 +10,7 @@ from emperor.layers import LayerState
 from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
 from emperor.neuron._cluster.routing.state import (
     CollectedRoutes,
+    DestinationGroups,
     NeuronClusterRouteState,
 )
 from emperor.supervision import SupervisionContext
@@ -144,8 +145,11 @@ class SequenceVisits:
         coordinates: Tensor,
         active: Tensor,
         history: list[SequenceTokens],
+        *,
+        groups: DestinationGroups | None = None,
     ) -> SequenceBranches:
-        groups = self.routing.group_valid_process_calls(coordinates, active)
+        if groups is None:
+            groups = self.routing.group_valid_process_calls(coordinates, active)
         scope = SupervisionContext.current()
         self.__visit_index += 1
         outputs: list[OccupiedBranch] = []

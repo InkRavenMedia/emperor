@@ -8,6 +8,7 @@ from emperor.embedding.absolute import (
     TextSinusoidalPositionalEmbeddingConfig,
 )
 from emperor.linears import LinearLayerConfig
+from emperor.transformer.sequence_expansion import ExpansionOwner, ExpansionPolicy
 from models._projection_model import (
     ProjectionModelOptions,
     default_adaptive_projection,
@@ -31,6 +32,16 @@ class SequenceExpansionPositionalEmbeddingOptions(Enum):
 
 @dataclass(frozen=True, kw_only=True)
 class SequenceExpansionFlatOptions:
+    sequence_expansion_owner: ExpansionOwner | None = None
+    sequence_expansion_first: int | None = None
+    sequence_expansion_skip: int | None = None
+    sequence_expansion_cutoff: int | None = None
+    sequence_expansion_budget: int | None = None
+    sequence_expansion_max_length: int | None = None
+    sequence_expansion_fixed_count: int | None = None
+    sequence_expansion_on_entry: bool | None = None
+    sequence_expansion_allow_stop: bool | None = None
+    sequence_expansion_exploration: float | None = None
     sequence_expansion_model_option: SequenceExpansionModelOptions | None = None
     sequence_expansion_model_bias_flag: bool | None = None
     sequence_expansion_model_stack_num_layers: int | None = None
@@ -60,6 +71,9 @@ _FLAT_FIELDS = fields(SequenceExpansionFlatOptions)
 
 
 def declare_sequence_expansion_defaults(namespace: dict[str, Any]) -> None:
+    namespace.setdefault("ExpansionPolicy", ExpansionPolicy)
+    namespace.setdefault("ExpansionOwner", ExpansionOwner)
+    rules = namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})
     annotations = namespace.setdefault("__annotations__", {})
     aliases = namespace.setdefault("_CONFIG_FIELD_METADATA_ALIASES", {})
     for owner in tuple(namespace):
@@ -74,6 +88,20 @@ def declare_sequence_expansion_defaults(namespace: dict[str, Any]) -> None:
             if field.name.startswith(_POSITION_PREFIX):
                 owner_key = f"{prefix}SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG"
             aliases[key] = owner_key
+            if not field.name.startswith(
+                ("sequence_expansion_model_", _POSITION_PREFIX)
+            ):
+                rules[key] = {prefix + "SEQUENCE_EXPANSION_FLAG": (True,)}
+                if field.name == "sequence_expansion_on_entry":
+                    rules[key][prefix + "SEQUENCE_EXPANSION_OWNER"] = (
+                        ExpansionOwner.RECURRENT,
+                        None,
+                    )
+                if field.name in (
+                    "sequence_expansion_allow_stop",
+                    "sequence_expansion_exploration",
+                ):
+                    rules[key][prefix + "SEQUENCE_EXPANSION_FIXED_COUNT"] = (None,)
 
 
 def prefer_scoped_sequence_controls(
@@ -89,7 +117,7 @@ def prefer_scoped_sequence_controls(
                 and name == f"{_POSITION_PREFIX}auto_expand_flag"
             ):
                 updates.setdefault(name, None)
-        elif (
+        elif name.startswith("sequence_expansion_model_") and (
             has_model_config
             or (
                 name.startswith(_STACK_PREFIX)

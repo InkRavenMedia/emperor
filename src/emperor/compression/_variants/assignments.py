@@ -45,7 +45,7 @@ class AssignmentCompression(SlotCompression):
         self, tokens: Tensor, state_type: type[LayerState], batch_size: int
     ) -> tuple[Tensor, Tensor | None, object]:
         logits, loss = self.scorer(tokens, state_type, batch_size=batch_size)
-        count = min(tokens.size(1), self.slot_budget)
+        count = self._active_slots(tokens.size(1))
         dtype = torch.float64 if tokens.dtype == torch.float64 else torch.float32
         scale = self._temperature(self.temperature, logits)
         with torch.autocast(device_type=tokens.device.type, enabled=False):

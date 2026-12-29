@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
+from emperor.compression import Compression
 from emperor.layers import Layer, LayerConfig, LayerState
 from emperor.transformer.sequence_expansion._model import SequenceExpansion
 from emperor.transformer.sequence_expansion._state import SequenceExpansionState
@@ -27,6 +28,12 @@ class SequenceExpansionBlockLayer(Layer):
         self.sequence_expansion_config: SequenceExpansionConfig | None = getattr(
             self.cfg, "sequence_expansion_config", None
         )
+        if (
+            self.sequence_expansion_config is not None
+            and self.sequence_expansion_config.policy is not None
+            and not self.sequence_expansion_config.policy.enabled
+        ):
+            self.sequence_expansion_config = None
         self.sequence_expansion = cast(
             SequenceExpansion | None,
             self._build_from_config(
@@ -34,10 +41,15 @@ class SequenceExpansionBlockLayer(Layer):
             ),
         )
 
-    def forward(self, state: LayerState) -> LayerState:
+    def forward(
+        self, state: LayerState, *, compressors: tuple[Compression, ...] = ()
+    ) -> LayerState:
         if self.sequence_expansion is None:
-            return super().forward(state)
+            return super().forward(state, compressors=compressors)
 
+        if self.sequence_expansion.policy is not None:
+            self.sequence_expansion.grow(state, 1)
+            return super().forward(state, compressors=compressors)
         self.VALIDATOR.validate_expansion_state(state)
         expanded = super().forward(replace(state))
         state.commit_recurrent_context(expanded)
@@ -46,7 +58,10 @@ class SequenceExpansionBlockLayer(Layer):
         return state
 
     def _handle_layer_input(self, state: LayerState) -> LayerState:
-        if self.sequence_expansion is None:
+        if (
+            self.sequence_expansion is None
+            or self.sequence_expansion.policy is not None
+        ):
             return state
         expanding = cast(SequenceExpansionState, state)
         result = self.sequence_expansion(

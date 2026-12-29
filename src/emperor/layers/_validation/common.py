@@ -105,8 +105,15 @@ class LayerCompressionValidator:
         Compression.VALIDATOR.validate(replace(compression, input_dim=owner.input_dim))
         layer = owner.layer_config if isinstance(owner, LayerStackConfig) else owner
         assert layer is not None
-        if getattr(layer, "sequence_expansion_config", None) is not None:
-            raise ValueError("Compression does not support sequence expansion.")
+        expansion = getattr(layer, "sequence_expansion_config", None)
+        if expansion is not None and (
+            getattr(expansion, "policy", None) is None
+            or compression.requires_fixed_sequence
+            or compression.axis is CompressionAxisOptions.FEATURE
+        ):
+            raise ValueError(
+                "Compression with sequence expansion requires a scheduled owner and variable sequence restoration."
+            )
         model = layer.layer_model_config
         Compression.VALIDATOR.validate_enclosed(compression, model)
         validator = getattr(layer.registry_owner(), "VALIDATOR", None)

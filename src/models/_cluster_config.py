@@ -532,8 +532,13 @@ def sequence_router_template(
     stage: ConfigBase, options: ClusterOptions
 ) -> LayerStackConfig | None:
     growth, layers = _sequence_expansion.expansion_schedule(stage)
-    if growth:
-        raise ValueError("This cluster mode requires a fixed token sequence length.")
+    expansion = _sequence_expansion.expansion_config(stage)
+    if growth and (
+        not expansion or not expansion.policy or not expansion.policy.before_neuron
+    ):
+        raise ValueError(
+            "This cluster mode requires a fixed token sequence length or NEURON expansion."
+        )
     if any(
         getattr(
             getattr(layer, "attention_config", None),
@@ -620,6 +625,16 @@ def build_cluster_config(
     tensor: bool = False,
     sequence_length: int | None = None,
 ) -> NeuronClusterConfig:
+    expansion = _sequence_expansion.expansion_config(encoder)
+    if expansion and expansion.policy:
+        if tensor or not expansion.policy.before_neuron:
+            raise ValueError(
+                "Whole-sequence clustering requires the NEURON expansion owner."
+            )
+        if sequence_length is not None:
+            encoder = _sequence_expansion.with_expansion_attention_capacity(
+                encoder, sequence_length, passes=options.max_visits
+            )
     xy_range = options.terminal_xy_axis_range
     z_range = options.terminal_z_axis_range
     connections = (2 * xy_range.value + 1) ** 2 * (2 * z_range.value + 1)
@@ -722,6 +737,8 @@ def build_cluster_config(
         pruning_threshold=options.pruning_threshold,
         neuron_config=neuron_config,
     )
+    if expansion is not None and expansion.policy is not None:
+        _sequence_expansion.bind_expansion_compression_capacity(cluster)
     if options.local_learning_options is not None:
         cluster = options.local_learning_options.configure(
             cluster,

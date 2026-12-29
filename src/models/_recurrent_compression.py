@@ -233,6 +233,17 @@ def configure_sequence_stacks(
             resolved = replace(block, compression_config=compression)
             attached = True
         resolved = bind_sequence_lengths(resolved, length, layout)
+        if compression is not None and isinstance(resolved, RecurrentCompositionConfig):
+            from models._sequence_expansion import (
+                bind_expansion_compression_capacity,
+                expansion_config,
+            )
+
+            if expansion_config(resolved) is not None:
+                from copy import deepcopy
+
+                resolved = deepcopy(resolved)
+                bind_expansion_compression_capacity(resolved)
         if resolved is block and outer is None:
             continue
         if isinstance(stage, NeuronClusterConfig):
