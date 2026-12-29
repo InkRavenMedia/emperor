@@ -104,6 +104,19 @@ class SequenceTokens:
             else None,
         )
 
+    @staticmethod
+    def compact_history(history: list[SequenceTokens]) -> None:
+        """Match the first append's stable compaction of nontrailing padding."""
+        for index, source in enumerate(history):
+            order = source.padding.long().argsort(dim=1, stable=True)
+            history[index] = replace(
+                source,
+                hidden=source.hidden.gather(
+                    1, order.unsqueeze(-1).expand_as(source.hidden)
+                ),
+                padding=source.padding.gather(1, order),
+            )
+
     def pad_to(self, length: int) -> SequenceTokens:
         extra = length - self.hidden.shape[1]
         if extra == 0:

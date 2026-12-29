@@ -55,7 +55,7 @@ class SoftSlotCompression(Compression):
         by_feature = self.axis is CompressionAxisOptions.FEATURE
         features = hidden.reshape(-1, self.input_dim, 1) if by_feature else hidden
         scored = self._score(features, state_type, image_count=hidden.size(0))
-        logits = scored.hidden[..., : min(features.size(1), self.max_slots)]
+        logits = scored.hidden[..., : self._active_slots(features.size(1))]
         routing = SoftSlotRouting()
         if not self.use_native_decoder:
             dispatch = routing.compute_dispatch_weights(logits)

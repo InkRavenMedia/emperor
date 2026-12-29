@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, cast
 
 from emperor._validation import ConfigurationVisit, RecurrentSlotLayout
-from emperor.compression import CompressionConfig
+from emperor.compression import Compression, CompressionConfig
 from emperor.layers._composition.recurrent.runtime.runtime_state import (
     RecurrentRuntimeStateGuard,
 )
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         RecurrentIterationSchedule,
     )
     from emperor.layers._state import LayerState
+    from emperor.transformer.sequence_expansion import SequenceExpansion
 
     class _BlockDimensions(Protocol):
         input_dim: int | None
@@ -55,6 +56,17 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         super().__init__()
         self.cfg = cfg
         self.__batch_first, self.__layout_path = self.__resolve_transition_layout(cfg)
+        declarations = ConfigurationVisit.expansions(cfg.transition_configs())
+        expansion = declarations[0] if declarations else None
+        self.sequence_expansion: SequenceExpansion | None = None
+        self.expands_layers = False
+        if expansion is not None and expansion.policy is not None:
+            self.expands_layers = expansion.policy.before_layer
+            if expansion.policy.recurrent:
+                self.sequence_expansion = cast(
+                    "SequenceExpansion",
+                    replace(expansion, embedding_dim=cfg.output_dim).build(),
+                )
         self.pipeline = LayerProcessingPipeline(self.cfg)
         self.stopping_config = cfg.stopping_config
         compression = cfg.resolve_compression_config()
@@ -63,6 +75,10 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
             if compression is not None
             else None
         )
+        if (
+            self.expands_layers or self.sequence_expansion is not None
+        ) and self.compressor is not None:
+            Compression.bind_expanding_sequence(self.compressor)
         self.requires_sequence_input = self.compressor is not None
         self.diagnostic_observer: Callable[[Tensor, Tensor], None] | None = None
         self.__diagnostic_suppression_depth = 0
@@ -127,6 +143,8 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         # Keep template-only bindings and isolate nested settings between roles.
         assert block_config is not None
         resolved = deepcopy(block_config)
+        if self.sequence_expansion is not None:
+            ConfigurationVisit.expansions(resolved, claim=True)
         dimensions = cast("_BlockDimensions", resolved)
         dimensions.input_dim = dimensions.output_dim = self.cfg.output_dim
         try:
@@ -134,6 +152,8 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
                 resolved = self.compressor.configure_block(resolved)
             model = resolved.build()
             self.VALIDATOR.validate_built_block(model)
+            if self.sequence_expansion is not None:
+                Compression.bind_expanding_sequence(model)
         except (TypeError, ValueError) as error:
             raise type(error)(f"{type(self.cfg).__name__}.{role}: {error}") from error
         if getattr(model, "requires_sequence_input", False):
@@ -153,11 +173,17 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         source = replace(state)
         try:
             with RecurrentRuntimeStateGuard.preserve_transition_context(source):
-                output = (
-                    block(state)
-                    if self.compressor is None
-                    else self.compressor(block, state, complete_prefix=complete_prefix)
-                )
+                if self.compressor is None:
+                    output = block(state)
+                elif (
+                    self.expands_layers
+                    and getattr(block, "sequence_expansion", None) is not None
+                ):
+                    output = block(state, outer_compressor=self.compressor)
+                else:
+                    output = self.compressor(
+                        block, state, complete_prefix=complete_prefix
+                    )
             self.VALIDATOR.validate_transition_output(
                 output, source.hidden, cast(int, self.cfg.output_dim)
             )
@@ -175,9 +201,43 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
     ) -> RecurrentStateT:
         with self._observe_model(observe_transition):
             output_state = self.compute_output(recurrent_state)
+            if self.sequence_expansion is not None:
+                output_state = self.__expand_completed_answer(
+                    recurrent_state, output_state
+                )
         return self.update_state(
             recurrent_state, output_state, tracks_gradients, observe_transition
         )
+
+    def __expand_completed_answer(
+        self, recurrent: RecurrentStateT, output: LayerState
+    ) -> LayerState:
+        expansion = self.sequence_expansion
+        assert expansion is not None and expansion.policy is not None
+        completed = recurrent.transition_index + 1
+        if expansion.policy.on_entry or completed % self.transitions_per_answer:
+            return output
+        previous = replace(output)
+        expanded = expansion.grow(output, completed // self.transitions_per_answer)
+        if not output.grew_since(previous):
+            return output
+        output.align_residual_history(recurrent.residual_state, previous)
+        # A last-step birth has no subsequent transition to contextualize it.
+        # Run the answer block once without advancing the controller or schedule.
+        if (
+            completed == recurrent.transition_limit
+            and expanded.sequence_expansions[-1].selected_counts.any()
+        ):
+            return self._call_transition_block(self.answer_block, output)
+        return output
+
+    @property
+    def transitions_per_answer(self) -> int:
+        return 1
+
+    @property
+    def answer_block(self) -> Module:
+        return cast(Module, self.block_model)
 
     @abstractmethod
     def initialize_recurrent_state(
@@ -230,6 +290,13 @@ class RecurrentStep(Module, Generic[RecurrentStateT], ABC):
         update_enabled: bool,
         observe_transition: bool,
     ) -> tuple[HaltingStateBase | None, Tensor]:
+        if (
+            self.expands_layers
+            and (recurrent_state.transition_index + 1) % self.transitions_per_answer
+        ):
+            output_state.align_residual_history(
+                recurrent_state.residual_state, recurrent_state.context_state
+            )
         halting_state, output_hidden = self.__maybe_update_halting(
             recurrent_state.halting_state,
             output_state,

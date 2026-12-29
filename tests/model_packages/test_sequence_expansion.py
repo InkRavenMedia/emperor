@@ -23,7 +23,7 @@ from emperor.transformer import (
     TransformerDecoderBlockLayer,
     TransformerEncoderBlockLayer,
 )
-from emperor.transformer.sequence_expansion import SequenceExpansion
+from emperor.transformer.sequence_expansion import ExpansionOwner, SequenceExpansion
 from model_runtime.inspection.schema import configuration_schema
 from model_runtime.packages.configuration import serialize_config_value
 from model_runtime.task_behavior import experiment_task_behavior
@@ -851,3 +851,35 @@ def test_hierarchical_outputs_reject_expansion_before_execution(variant):
         behavior.validate_configuration(config)
     with pytest.raises(ValueError, match="requires unchanged token positions"):
         package.build_model(config)
+
+
+@pytest.mark.parametrize("package_name", PACKAGES)
+def test_scheduled_layer_expansion_in_public_package(package_name):
+    cfg = configuration(
+        package_name,
+        dict(
+            sequence_expansion_flag=True,
+            sequence_expansion_owner=ExpansionOwner.LAYER,
+            sequence_expansion_fixed_count=2,
+            sequence_expansion_max_new_tokens=2,
+            sequence_expansion_budget=3,
+        ),
+    )
+    model = model_package(package_name).build_model(cfg).eval()
+    records = []
+    hooks = [
+        module.register_forward_hook(
+            lambda m, args, result: records.append(result.expansion)
+        )
+        for module in expansions(model)
+    ]
+    try:
+        execute(model, package_name)
+    finally:
+        for hook in hooks:
+            hook.remove()
+    assert records
+    for record in records:
+        assert record.owner is ExpansionOwner.LAYER
+        assert (record.selected_counts + record.prior_counts <= 3).all()
+        assert record.selected_counts.max() > 0

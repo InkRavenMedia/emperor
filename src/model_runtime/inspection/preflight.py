@@ -533,7 +533,12 @@ class _InspectionPreflight:
             sum(_positive_ints_ending_with(effective, "num_layers")),
         )
         expansion_position_counts = _positive_ints_ending_with(
-            effective, "sequence_expansion_positional_embedding_num_embeddings"
+            effective,
+            (
+                "sequence_expansion_positional_embedding_num_embeddings",
+                "sequence_expansion_max_new_tokens",
+                "sequence_expansion_budget",
+            ),
         )
         byte_positions = _positive_ints_ending_with(
             effective, "hierarchical_max_token_bytes"
@@ -796,6 +801,10 @@ def preflight_inspection_configuration(
         ).validate()
         if validated_configuration is None:
             return raw_estimate
+        try:
+            package.validate_expansion(validated_configuration)
+        except (ValueError, TypeError) as error:
+            raise InspectionError(str(error)) from error
         return _InspectionPreflight(
             package,
             overrides,

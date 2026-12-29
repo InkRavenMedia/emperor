@@ -107,6 +107,14 @@ class LayerState:
     def validate_recurrent_context(self, output: LayerState) -> None:
         self.VALIDATOR.validate_recurrent_context(self, output)
 
+    def grew_since(self, source: LayerState) -> bool:
+        return False
+
+    def align_residual_history(
+        self, history: ResidualState | None, source: LayerState
+    ) -> None:
+        pass
+
     def align_recurrent_hidden(
         self,
         hidden: Tensor,

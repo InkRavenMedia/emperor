@@ -11,12 +11,13 @@ from emperor.transformer.sequence_expansion._validation.state import (
 
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
-    from emperor.layers import LayerConfig
+    from emperor.layers import LayerConfig, LayerStackConfig
     from emperor.nn import Module
     from emperor.transformer._config import (
         TransformerDecoderLayerConfig,
         TransformerEncoderLayerConfig,
     )
+    from emperor.transformer.sequence_expansion import SequenceExpansionConfig
 
 
 class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidator):
@@ -62,6 +63,18 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
             expansion_config, embedding_dim=block_config.input_dim
         )
         SequenceExpansion.VALIDATOR.validate_config(effective_expansion)
+        if effective_expansion.policy is not None:
+            from emperor.transformer.sequence_expansion import ExpansionOwner
+
+            if effective_expansion.policy.owner is ExpansionOwner.DISABLED:
+                return
+            if (
+                effective_expansion.policy.owner is not ExpansionOwner.LAYER
+                or effective_expansion.policy.first != 1
+            ):
+                raise ValueError(
+                    "A standalone transformer block requires LAYER ownership at event 1."
+                )
         transformer = block_config.layer_model_config
         cls.validate_transformer_layer(block_config, transformer)
         transformer = cast(
@@ -70,6 +83,48 @@ class TransformerExpansionBlockValidator(Layer.VALIDATOR, ExpansionStateValidato
         cls.validate_expansion_components(transformer)
         cls._validate_token_stream(block_config)
         cls._validate_additive_residual(transformer.residual_config)
+
+    @classmethod
+    def validate_scheduled_stack(
+        cls, stack: LayerStackConfig, expansion: SequenceExpansionConfig
+    ) -> None:
+        from emperor.transformer.sequence_expansion import (
+            ExpansionOwner,
+            SequenceExpansion,
+        )
+
+        SequenceExpansion.VALIDATOR.validate_template(expansion)
+        assert (
+            expansion.policy is not None
+            and stack.layer_config is not None
+            and stack.num_layers is not None
+        )
+        if expansion.policy.owner is ExpansionOwner.DISABLED:
+            return
+        if expansion.policy.owner is not ExpansionOwner.LAYER:
+            raise ValueError(
+                "Expansion requires the selected recurrent or neuron owner above this stack."
+            )
+        if stack.input_dim != stack.output_dim or (
+            stack.num_layers > 1 and stack.input_dim != stack.hidden_dim
+        ):
+            raise ValueError("Scheduled expansion requires a constant stack width.")
+        if expansion.policy.first > stack.num_layers:
+            raise ValueError("No eligible layer in the expansion schedule.")
+        cls.validate_expansion_components(
+            cast(
+                "TransformerEncoderLayerConfig | TransformerDecoderLayerConfig",
+                stack.layer_config.layer_model_config,
+            )
+        )
+        for controller in ("halting_config", "memory_config", "gate_config"):
+            if (
+                getattr(stack.layer_config, controller) is not None
+                or getattr(stack, "shared_" + controller) is not None
+            ):
+                raise ValueError(
+                    f"Scheduled expansion cannot resize layer {controller}."
+                )
 
     @classmethod
     def validate_expansion_components(

@@ -61,9 +61,31 @@ class LearnedSequence:
         steps: list[NeuronClusterTraceStep] = []
         scope = SupervisionContext.current()
 
+        logical = replace(state, loss=None)
         hop = 0
         while True:
-            branches = visits.process(path.tokens, coordinates, path.active, history)
+            groups = visits.routing.group_valid_process_calls(coordinates, path.active)
+            if owner.sequence_expansion is not None:
+                logical = replace(
+                    logical,
+                    hidden=path.tokens.hidden,
+                    key_padding_mask=path.tokens.key_padding_mask(),
+                    loss=None,
+                )
+                compact = not logical.sequence_expansions
+                owner.sequence_expansion.grow(
+                    logical, hop + 1, path.active & groups.valid.any(1)
+                )
+                if compact and logical.sequence_expansions:
+                    path.tokens.compact_history(history)
+                    halting.compact_history(path.tokens)
+                loss = LayerState.sum_losses(loss, logical.loss)
+                path.tokens = type(path.tokens).from_state(
+                    logical, preserve_positions=True
+                )
+            branches = visits.process(
+                path.tokens, coordinates, path.active, history, groups=groups
+            )
             path.raw = path.__mix_branches(branches, probabilities)
             if scope is not None and torch.is_grad_enabled():
                 scope.mixture(path.raw.hidden, probabilities, branches.outputs)
@@ -118,6 +140,13 @@ class LearnedSequence:
         loss = LayerState.sum_losses(loss, ponder)
         if winner_config is None or entry_active.any():
             loss = visits.context.add_routing_loss(loss)
+        if owner.sequence_expansion is not None:
+            return replace(
+                logical,
+                hidden=tokens.hidden,
+                key_padding_mask=tokens.padding,
+                loss=loss,
+            ), steps
         return replace(tokens.state(), loss=loss), steps
 
     def __advance(

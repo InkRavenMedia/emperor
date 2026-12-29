@@ -11,6 +11,8 @@ from emperor.config import ConfigBase
 if TYPE_CHECKING:
     from torch import Tensor
 
+    from emperor.transformer.sequence_expansion import SequenceExpansionConfig
+
     class _SequenceGrouping(Protocol):
         def validate_grouping_sequence_input(
             self,
@@ -23,6 +25,9 @@ if TYPE_CHECKING:
 
     class _GroupingOwner(Protocol):
         VALIDATOR: _SequenceGrouping
+
+    class _ExpansionBlock(Protocol):
+        sequence_expansion_config: SequenceExpansionConfig | None
 
     class _GroupedConfig(Protocol):
         grouping_config: object | None
@@ -44,6 +49,22 @@ class ConfigurationVisit:
             return None
 
     @classmethod
+    def expansions(
+        cls, value: object, *, claim: bool = False
+    ) -> list[SequenceExpansionConfig]:
+        """Find declarations on blocks. Claim only private copies of child templates."""
+        declarations: list[SequenceExpansionConfig] = []
+        for visit in cls.walk(value, "transition", resolve_boundaries=False):
+            expansion = getattr(visit.config, "sequence_expansion_config", None)
+            if expansion is not None:
+                if claim:
+                    cast(
+                        "_ExpansionBlock", visit.config
+                    ).sequence_expansion_config = None
+                declarations.append(expansion)
+        return declarations
+
+    @classmethod
     def walk(
         cls,
         value: object,
@@ -54,6 +75,7 @@ class ConfigurationVisit:
         row_scope: str = "",
         restored_template: bool = False,
         stop_at: type[ConfigBase] | None = None,
+        resolve_boundaries: bool = True,
     ) -> Iterator[ConfigurationVisit]:
         identity = id(value)
         if identity in ancestors:
@@ -65,7 +87,8 @@ class ConfigurationVisit:
             yield visit
             if stop_at is not None and isinstance(value, stop_at):
                 return
-            boundaries = visit.__child_boundaries()
+            if resolve_boundaries:
+                boundaries = visit.__child_boundaries()
             children = (
                 (field.name, f"{path}.{field.name}", getattr(value, field.name))
                 for field in fields(value)
@@ -97,6 +120,7 @@ class ConfigurationVisit:
                 row_scope=child_path if boundary else row_scope,
                 restored_template=boundary == "restored_template",
                 stop_at=stop_at,
+                resolve_boundaries=resolve_boundaries,
             )
 
     def __child_boundaries(self) -> Mapping[object, str]:

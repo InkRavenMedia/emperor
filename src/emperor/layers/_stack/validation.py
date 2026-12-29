@@ -49,6 +49,15 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
     def validate(cls, model: LayerStack) -> None:
         cls.validate_config(model.cfg)
 
+    @staticmethod
+    def validate_expansion(stack: LayerStackConfig, expansion: object) -> None:
+        assert stack.layer_config is not None
+        validator = getattr(stack.layer_config.registry_owner(), "VALIDATOR", None)
+        validate = getattr(validator, "validate_scheduled_stack", None)
+        if not callable(validate):
+            raise ValueError("Scheduled expansion requires an expansion-aware layer.")
+        validate(stack, expansion)
+
     @classmethod
     def validate_config(cls, cfg: LayerStackConfig) -> None:
         cls.validate_required_fields(cfg)
@@ -64,6 +73,9 @@ class LayerStackValidator(LayerSequenceValidator, ValidatorBase):
             output_dim=cfg.output_dim,
             num_layers=cfg.num_layers,
         )
+        expansion = getattr(cfg.layer_config, "sequence_expansion_config", None)
+        if getattr(expansion, "policy", None) is not None:
+            cls.validate_expansion(cfg, expansion)
         cls.COMPRESSION_VALIDATOR.validate_stack(cfg)
         cls._validate_gate_config(cfg)
         cls._validate_halting_config(cfg)

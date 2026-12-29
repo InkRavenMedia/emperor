@@ -225,6 +225,14 @@ class RecurrentCompositionValidator(LayerSequenceValidator, ValidatorBase, ABC):
             Compression.VALIDATOR.validate_enclosed(
                 config.compression_config, config.transition_configs()
             )
+        expansions = ConfigurationVisit.expansions(config.transition_configs())
+        if any(
+            getattr(candidate, "policy", None) is not None for candidate in expansions
+        ):
+            if any(candidate != expansions[0] for candidate in expansions):
+                raise ValueError(
+                    "A processing hierarchy must have one consistent expansion owner, schedule and predictor."
+                )
         for visit in ConfigurationVisit.walk(config, owner_name):
             if (
                 variable_length
