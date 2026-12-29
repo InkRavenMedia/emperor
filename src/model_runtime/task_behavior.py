@@ -115,6 +115,13 @@ class ExperimentTaskBehavior:
             decoder = getattr(experiment, "masked_word_decoder_config", None)
             if decoder is not None:
                 arguments["max_token_bytes"] = decoder.max_token_bytes
+                if experiment is not None and getattr(
+                    experiment, "continuation_length", 0
+                ):
+                    arguments.update(
+                        continuation_length=experiment.continuation_length,
+                        mlm_probability=experiment.context_mask_probability,
+                    )
         if self.task in (
             ExperimentTask.MIXED_IMAGE_CLASSIFICATION,
             ExperimentTask.MASKED_IMAGE_PRETRAINING,
@@ -219,6 +226,17 @@ def _token_inputs(_dataset: type, configuration: Any) -> tuple[Any, ...]:
     if masked_word_decoder is not None:
         from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
 
+        if experiment is not None and getattr(experiment, "continuation_length", 0):
+            from emperor.datasets.text.bert_pretraining import BertPredictiveBatch
+
+            example = BertPredictiveBatch.collate(
+                [["a"] * sequence_length],
+                sequence_length=sequence_length,
+                continuation_length=experiment.continuation_length,
+                max_token_bytes=masked_word_decoder.max_token_bytes,
+                mlm_probability=1.0,
+            )
+            return (example.context,)
         return (
             BertMaskedWordBatch.collate(
                 [(("a",), ("b",), 0)],
@@ -295,6 +313,7 @@ _VALIDATION_BLEU = RankingMetric(
     key="validation/bleu",
 )
 
+_BERT_FUTURE_RECALL = RankingMetric(1.0, "validation/continuation/exact_word_recall")
 _BERT_EXACT_WORD_ACCURACY = RankingMetric(1.0, "validation/mlm/exact_word_accuracy")
 _BERT_MASKED_TOKEN_ACCURACY = RankingMetric(1.0, "validation/mlm/masked_accuracy")
 _VALIDATION_CLASS_ACCURACY = RankingMetric(1.0, "validation/class_accuracy")
@@ -343,8 +362,21 @@ def bert_dataset_uses_masked_words(dataset_type: type[object]) -> bool:
     return flag
 
 
-def bert_validation_metric(dataset_type: type) -> str:
+def predictive_bert_metric(
+    masked_word_weight: float, context_mask_probability: float
+) -> str:
+    if masked_word_weight == 0 or context_mask_probability == 0:
+        return _BERT_FUTURE_RECALL.key
+    return _BERT_EXACT_WORD_ACCURACY.key
+
+
+def bert_validation_metric(dataset_type: type, configuration: Any = None) -> str:
     if bert_dataset_uses_masked_words(dataset_type):
+        experiment = getattr(configuration, "experiment_config", None)
+        if experiment is not None and getattr(experiment, "continuation_length", 0):
+            return predictive_bert_metric(
+                experiment.masked_word_weight, experiment.context_mask_probability
+            )
         return _BERT_EXACT_WORD_ACCURACY.key
     return _BERT_MASKED_TOKEN_ACCURACY.key
 
@@ -380,10 +412,20 @@ _BERT_PRETRAINING_RESULT_METRIC_KEYS = (
         "mlm/masked_top_5_accuracy",
         "mlm/byte_reconstruction_loss",
         "mlm/oversized_words",
+        "continuation/loss",
+        "continuation/coverage",
+        "expansion/count",
+        "expansion/count_loss",
+        "expansion/effective_length",
+        "representation/loss",
         "nsp/loss",
         "nsp/accuracy",
         "auxiliary/loss",
     ),
+    "validation/continuation/exact_word_accuracy",
+    "test/continuation/exact_word_accuracy",
+    "validation/continuation/exact_word_recall",
+    "test/continuation/exact_word_recall",
     "validation/mlm/exact_word_accuracy",
     "test/mlm/exact_word_accuracy",
 )
@@ -493,7 +535,11 @@ _DECLARED_BEHAVIORS = (
         task=ExperimentTask.BERT_PRETRAINING,
         synthetic_input_builder=_token_inputs,
         dataset_arguments=(_BATCH_SIZE, _SEQUENCE_LENGTH),
-        ranking_metrics=(_BERT_EXACT_WORD_ACCURACY, _BERT_MASKED_TOKEN_ACCURACY),
+        ranking_metrics=(
+            _BERT_EXACT_WORD_ACCURACY,
+            _BERT_MASKED_TOKEN_ACCURACY,
+            _BERT_FUTURE_RECALL,
+        ),
         core_result_metric_keys=_BERT_PRETRAINING_RESULT_METRIC_KEYS,
     ),
     ExperimentTaskBehavior(
@@ -562,6 +608,7 @@ __all__ = [
     "SyntheticInputError",
     "bert_dataset_uses_masked_words",
     "bert_validation_metric",
+    "predictive_bert_metric",
     "experiment_task_behavior",
     "validate_language_model_dataset",
 ]

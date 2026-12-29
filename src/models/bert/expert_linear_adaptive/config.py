@@ -2829,6 +2829,14 @@ SEQUENCE_EXPANSION_POSITIONAL_EMBEDDING_CONFIG: Annotated[
 
 _component_defaults.declare_component_defaults(globals())
 
+_predictive = Section(("Predictive BERT",))
+CONTINUATION_LENGTH: Annotated[int, _predictive] = 0
+CONTEXT_MASK_PROBABILITY: Annotated[float, _predictive] = 0.15
+MASKED_WORD_WEIGHT: Annotated[float, _predictive] = 0.5
+CONTINUATION_WEIGHT: Annotated[float, _predictive] = 0.5
+COUNT_LOSS_WEIGHT: Annotated[float, _predictive] = 1.0
+COUNT_COST: Annotated[float, _predictive] = 0.1
+
 HIERARCHICAL_MASKED_WORD_FLAG: Annotated[bool, _sequence_expansion] = False
 
 _recurrent_compression.declare_sequence_options(globals())

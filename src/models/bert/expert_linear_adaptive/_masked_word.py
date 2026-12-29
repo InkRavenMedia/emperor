@@ -63,6 +63,7 @@ def _decoder_projection(input_dim: int, output_dim: int) -> LayerStackConfig:
 
 def build_masked_word_decoder(
     encoder: HierarchicalByteEmbeddingConfig,
+    extra_words: int = 0,
 ) -> HierarchicalByteDecoderConfig:
     transformer = cast(TransformerConfig, encoder.encoder_config)
     stack = cast(LayerStackConfig, transformer.encoder_stack_config)
@@ -74,7 +75,11 @@ def build_masked_word_decoder(
         layer.attention_config,
     )
     causal_attention_config = replace(
-        encoder_attention, causal_attention_mask_flag=True
+        encoder_attention,
+        causal_attention_mask_flag=True,
+        batch_size=None
+        if encoder_attention.batch_size is None
+        else encoder_attention.batch_size + extra_words,
     )
     decoder_layer = TransformerDecoderLayerConfig(
         embedding_dim=embedding_dim,

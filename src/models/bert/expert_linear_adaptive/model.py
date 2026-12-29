@@ -1,17 +1,24 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
 from torch import Tensor
 from torchmetrics.classification import BinaryAccuracy
 
-from emperor.datasets.text.bert_pretraining import BertMaskedWordBatch
+from emperor.datasets.text.bert_pretraining import (
+    BertMaskedWordBatch,
+    BertPredictiveBatch,
+    BertWordContext,
+)
 from emperor.embedding.hierarchical.decoder import HierarchicalByteDecoderOutput
+from emperor.experiments.bert_pretraining import PredictiveEpoch, PredictiveWords
 from emperor.layers import (
     LayerState,
 )
+from emperor.supervision import SupervisionBatch
 from models import _sequence_expansion
 from models._supervision import EncoderSupervisionConfig
+from models.bert._supervision import BertWordEncoderView
 from models.bert.expert_linear_adaptive._boundary_config_factory import (
     BertBoundaryConfig,
 )
@@ -54,6 +61,7 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         )
         self.boundary_config: BertBoundaryConfig = boundary_config
         self._validate_pretraining_dimensions()
+        experiment_config.validate_prediction(sequence_length=config.sequence_length)
         supervision = EncoderSupervisionConfig.for_encoder(config)
         decoder_config = experiment_config.masked_word_decoder_config
         if decoder_config is None:
@@ -98,18 +106,35 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
                     for stage in ("validation", "test")
                 }
             )
-        self.pooler = self._build_pooler()
-        self.pooler_activation = self._build_pooler_activation()
-        self.nsp_head = self._build_nsp_head()
+        if not experiment_config.continuation_length:
+            self.pooler = self._build_pooler()
+            self.pooler_activation = self._build_pooler_activation()
+            self.nsp_head = self._build_nsp_head()
+        self.predictive_epochs = nn.ModuleDict()
+        if experiment_config.continuation_length:
+            for stage in ("validation", "test"):
+                self.predictive_epochs[stage] = PredictiveEpoch(
+                    experiment_config.continuation_length,
+                    experiment_config.masked_word_weight,
+                    experiment_config.continuation_weight,
+                )
         self._init_supervision(supervision)
 
     def forward(
         self,
-        input_ids: Tensor | BertMaskedWordBatch,
+        input_ids: Tensor | BertMaskedWordBatch | BertWordContext | BertPredictiveBatch,
         attention_mask: Tensor | None = None,
         token_type_ids: Tensor | None = None,
         align_to_input: bool = False,
-    ) -> tuple[Tensor | HierarchicalByteDecoderOutput, Tensor, Tensor]:
+    ) -> (
+        tuple[Tensor | HierarchicalByteDecoderOutput, Tensor, Tensor] | PredictiveWords
+    ):
+        if self.experiment_config.continuation_length:
+            if isinstance(input_ids, BertPredictiveBatch):
+                input_ids = input_ids.context
+            if not isinstance(input_ids, BertWordContext):
+                raise TypeError("Predictive BERT needs an observed BertWordContext.")
+            return self.__predictive_words(input_ids)
         if isinstance(input_ids, BertMaskedWordBatch):
             predictions, nsp_logits, auxiliary_loss, _ = self.__masked_word_outputs(
                 input_ids
@@ -119,6 +144,8 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
             raise TypeError(
                 "Hierarchical masked-word BERT requires BertMaskedWordBatch."
             )
+        if isinstance(input_ids, (BertPredictiveBatch, BertWordContext)):
+            raise TypeError("Predictive inputs require a positive continuation_length.")
         input_ids, attention_mask, token_type_ids = self._prepare_model_inputs(
             input_ids,
             attention_mask,
@@ -146,23 +173,148 @@ class Model(BertBackbone[ExperimentConfig, BertBoundaryConfig]):
         )
         return mlm_logits, nsp_logits, total_auxiliary_loss
 
+    def __predictive_words(
+        self, context: BertWordContext, clean: tuple[tuple[str, ...], ...] | None = None
+    ) -> PredictiveWords:
+        view = BertWordEncoderView(self)
+        representation = None
+        if (
+            clean is not None
+            and self.supervision is not None
+            and self.training
+            and torch.is_grad_enabled()
+        ):
+            guided = self.supervision.aligned_prefix(
+                view,
+                context.attention_mask,
+                student={"words": context.input_words},
+                clean={"words": clean},
+                batch=SupervisionBatch(
+                    valid=context.attention_mask,
+                    support=context.prediction_mask.float(),
+                    input_mask=context.prediction_mask,
+                ),
+            )
+            state = guided.output
+            representation = guided.loss()
+        else:
+            state = view(context.attention_mask, words=context.input_words)
+        return PredictiveWords(
+            state,
+            state.gather_input_tokens(state.hidden),
+            state.gather_generated_tokens(state.hidden),
+            state.generated_indices,
+            state.loss,
+            representation,
+        )
+
+    @torch.no_grad()
+    def predict_words(self, context: BertWordContext) -> Tensor:
+        decoder = self.experiment_config.masked_word_decoder_config
+        if (
+            decoder is None
+            or self.word_decoder is None
+            or decoder.max_token_bytes is None
+            or not self.experiment_config.continuation_length
+        ):
+            raise ValueError("Prediction requires a predictive BERT configuration.")
+        result = self(context)
+        valid = torch.cat((context.prediction_mask, result.generated_indices >= 0), 1)
+        return result.generate(self.word_decoder, valid, decoder.max_token_bytes)
+
+    def __predictive_step(self, stage: str, batch: BertPredictiveBatch) -> Tensor:
+        batch = batch.to(self.device)
+        result = self.__predictive_words(
+            batch.context, batch.clean_words if stage == "train" else None
+        )
+        assert self.word_decoder is not None
+        epoch = (
+            cast(PredictiveEpoch, self.predictive_epochs[stage])
+            if stage in self.predictive_epochs
+            else None
+        )
+        metrics = result.objective(
+            self.word_decoder,
+            batch,
+            self.experiment_config,
+            evaluate=stage != "train",
+            epoch=epoch,
+        )
+        # Conditional routes and learned stops can yield different event keys on each rank.
+        distributed = torch.distributed.is_initialized()
+        values = {
+            f"{stage}/{key}": v
+            for key, v in metrics.items()
+            if (not distributed or not key.startswith("expansion/events/"))
+            and (epoch is None or key.startswith(("compression/", "expansion/")))
+        }
+        self.log_dict(values, batch_size=len(batch.clean_words), sync_dist=True)
+        if distributed:
+            events = {
+                f"{stage}/{key}": v
+                for key, v in metrics.items()
+                if key.startswith("expansion/events/")
+            }
+            self.log_dict(
+                events, batch_size=len(batch.clean_words), rank_zero_only=True
+            )
+        return metrics["loss"]
+
+    def on_validation_epoch_start(self) -> None:
+        if "validation" in self.predictive_epochs:
+            cast(PredictiveEpoch, self.predictive_epochs["validation"]).reset()
+
+    def on_test_epoch_start(self) -> None:
+        if "test" in self.predictive_epochs:
+            cast(PredictiveEpoch, self.predictive_epochs["test"]).reset()
+
+    def on_validation_epoch_end(self) -> None:
+        self.__finish_prediction("validation")
+
+    def on_test_epoch_end(self) -> None:
+        self.__finish_prediction("test")
+
+    def __finish_prediction(self, stage: str) -> None:
+        if stage in self.predictive_epochs:
+            # TorchMetrics has already summed the fixed-shape state across ranks.
+            values = cast(PredictiveEpoch, self.predictive_epochs[stage]).compute()
+            self.log_dict(
+                {f"{stage}/{key}": value for key, value in values.items()},
+                on_step=False,
+                on_epoch=True,
+                sync_dist=False,
+                batch_size=1,
+            )
+
     def _training_loss(
-        self, batch: tuple[Tensor, ...] | BertMaskedWordBatch, batch_idx: int
+        self,
+        batch: tuple[Tensor, ...] | BertMaskedWordBatch | BertPredictiveBatch,
+        batch_idx: int,
     ) -> Tensor:
+        if isinstance(batch, BertPredictiveBatch):
+            return self.__predictive_step("train", batch)
         if isinstance(batch, BertMaskedWordBatch):
             return self.__masked_word_step("train", batch)
         return super()._training_loss(batch, batch_idx)
 
     def validation_step(
-        self, batch: tuple[Tensor, ...] | BertMaskedWordBatch, batch_idx: int
+        self,
+        batch: tuple[Tensor, ...] | BertMaskedWordBatch | BertPredictiveBatch,
+        batch_idx: int,
     ) -> Tensor:
+        if isinstance(batch, BertPredictiveBatch):
+            return self.__predictive_step("validation", batch)
         if isinstance(batch, BertMaskedWordBatch):
             return self.__masked_word_step("validation", batch)
         return super().validation_step(batch, batch_idx)
 
     def test_step(
-        self, batch: tuple[Tensor, ...] | BertMaskedWordBatch, batch_idx: int
+        self,
+        batch: tuple[Tensor, ...] | BertMaskedWordBatch | BertPredictiveBatch,
+        batch_idx: int,
     ) -> Tensor:
+        if isinstance(batch, BertPredictiveBatch):
+            return self.__predictive_step("test", batch)
         if isinstance(batch, BertMaskedWordBatch):
             return self.__masked_word_step("test", batch)
         return super().test_step(batch, batch_idx)

@@ -375,6 +375,9 @@ class ModelPackage:
 
         experiment = getattr(configuration, "experiment_config", None)
         SequenceExpansion.VALIDATOR.validate_hierarchy(experiment)
+        validate = getattr(experiment, "validate_prediction", None)
+        if callable(validate):
+            validate(sequence_length=getattr(configuration, "sequence_length", None))
 
     def build_model(self, configuration: ModelConfig) -> Any:
         from emperor.experiments.classifier import (
@@ -405,6 +408,7 @@ class ModelPackage:
         local = any(map(defaults.is_feedback_key, overrides))
         needs_build = any(
             "sequence_expansion_" in key.lower()
+            or key.lower() == "continuation_length"
             or key.lower().startswith(_ROUTING_FIELDS)
             or key.lower().endswith(("halting_option", "gate_composition_option"))
             for key in overrides

@@ -668,6 +668,12 @@ class TransformerFeedForwardOptions:
 
 @dataclass(frozen=True, slots=True)
 class BertEmbeddingOptions:
+    continuation_length: int = field(default=0, kw_only=True)
+    context_mask_probability: float = field(default=0.15, kw_only=True)
+    masked_word_weight: float = field(default=0.5, kw_only=True)
+    continuation_weight: float = field(default=0.5, kw_only=True)
+    count_loss_weight: float = field(default=1.0, kw_only=True)
+    count_cost: float = field(default=0.1, kw_only=True)
     hierarchical_masked_word_flag: bool = field(default=False, kw_only=True)
     contextual_embedding_config: ByteContextualEmbeddingConfig | None = field(
         default=None, kw_only=True

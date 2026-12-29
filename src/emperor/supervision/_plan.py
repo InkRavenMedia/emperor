@@ -15,7 +15,7 @@ from emperor.supervision._diagnostics import TermDiagnostics
 from emperor.supervision._measurement import Measurement
 from emperor.supervision._options import SupervisionOptions, TargetOptions
 from emperor.supervision._readout import Readouts
-from emperor.supervision._teacher import MovingAverage
+from emperor.supervision._teacher import MovingAverage, Reference
 from emperor.supervision._trace import Trace
 from emperor.supervision._validation.binding import SupervisionPlanValidator
 from emperor.supervision._views import Views
@@ -240,6 +240,58 @@ class SupervisionPlan(nn.Module):
                 pending.append((average, average.prepare(module, role)))
         for average, update in pending:
             average.commit(update)
+
+    def aligned_prefix(
+        self,
+        encoder: nn.Module,
+        visible: Tensor,
+        *,
+        student: dict[str, Any],
+        clean: dict[str, Any],
+        batch: SupervisionBatch,
+    ) -> SupervisedPass:
+        """Isolate variable-length references and align events on observed input coordinates."""
+        self.VALIDATOR.validate(batch)
+        self.diagnostics = {}
+        self.coverage = {}
+        live = Trace(batch, self.bindings)
+        live.observed_prefix = True
+        references: dict[tuple[float | None, bool], SupervisionContext] = {}
+        measurements: list[
+            tuple[Binding, Supervision, SupervisionContext, SupervisionContext]
+        ] = []
+        for binding, objective in zip(self.bindings, self.objectives, strict=True):
+            key = (binding.decay, binding.joint)
+            if key not in references:
+                average = (
+                    None
+                    if binding.decay is None
+                    else cast(
+                        MovingAverage,
+                        self.encoder_averages[self.decays.index(binding.decay)],
+                    )
+                )
+                with Reference.isolate(visible.device, gradients=binding.joint):
+                    replica = Reference.replica(encoder, average)
+                    reference = Trace(batch, self.bindings)
+                    reference.observed_prefix = True
+                    reference.run(replica, visible, clean)
+                    references[key] = reference.context
+            measurements.append(
+                (binding, cast("Supervision", objective), live.context, references[key])
+            )
+        output = live.run(encoder, visible, student)
+        self.mask_step += 1
+        return SupervisedPass(
+            output,
+            live.context,
+            batch,
+            measurements,
+            Readouts(live.context, None, {}),
+            self.diagnostics,
+            self.coverage,
+            self.mask_seed + self.mask_step,
+        )
 
     def forward(
         self,

@@ -538,6 +538,7 @@ class _InspectionPreflight:
                 "sequence_expansion_positional_embedding_num_embeddings",
                 "sequence_expansion_max_new_tokens",
                 "sequence_expansion_budget",
+                "continuation_length",
             ),
         )
         byte_positions = _positive_ints_ending_with(

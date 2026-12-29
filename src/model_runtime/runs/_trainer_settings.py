@@ -19,6 +19,7 @@ from model_runtime.runs._terminal_checkpoint import (
 from model_runtime.task_behavior import (
     experiment_task_behavior,
     image_classification_reconstruction_ranking_metric,
+    predictive_bert_metric,
 )
 
 
@@ -211,6 +212,21 @@ class TrainerCallbackSettings:
         runtime_defaults: RuntimeDefaultsSpec,
         config_overrides: dict[str, Any],
     ) -> tuple[str, Literal["min", "max"]]:
+        if (
+            self.experiment_task is ExperimentTask.BERT_PRETRAINING
+            and self._trainer_config_value(
+                runtime_defaults, config_overrides, "CONTINUATION_LENGTH", 0
+            )
+            and "callback_early_stopping_metric" not in config_overrides
+        ):
+            return predictive_bert_metric(
+                self._trainer_config_value(
+                    runtime_defaults, config_overrides, "MASKED_WORD_WEIGHT", 0.5
+                ),
+                self._trainer_config_value(
+                    runtime_defaults, config_overrides, "CONTEXT_MASK_PROBABILITY", 0.15
+                ),
+            ), "max"
         if self.experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
             objective = config_overrides.get(
                 "objective", runtime_defaults.current_value("OBJECTIVE")

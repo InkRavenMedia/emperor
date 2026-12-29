@@ -568,6 +568,12 @@ def _bert_embedding_options_from_kwargs(
         dropout_probability=config_module.EMBEDDING_DROPOUT_PROBABILITY,
         hierarchical_embedding_config=config_module.HIERARCHICAL_EMBEDDING_CONFIG,
         contextual_embedding_config=config_module.CONTEXTUAL_EMBEDDING_CONFIG,
+        continuation_length=config_module.CONTINUATION_LENGTH,
+        context_mask_probability=config_module.CONTEXT_MASK_PROBABILITY,
+        masked_word_weight=config_module.MASKED_WORD_WEIGHT,
+        continuation_weight=config_module.CONTINUATION_WEIGHT,
+        count_loss_weight=config_module.COUNT_LOSS_WEIGHT,
+        count_cost=config_module.COUNT_COST,
         hierarchical_masked_word_flag=config_module.HIERARCHICAL_MASKED_WORD_FLAG,
     )
     updates = _pop_updates(
@@ -579,6 +585,12 @@ def _bert_embedding_options_from_kwargs(
             "embedding_dropout_probability": "dropout_probability",
             "hierarchical_embedding_config": "hierarchical_embedding_config",
             "contextual_embedding_config": "contextual_embedding_config",
+            "continuation_length": "continuation_length",
+            "context_mask_probability": "context_mask_probability",
+            "masked_word_weight": "masked_word_weight",
+            "continuation_weight": "continuation_weight",
+            "count_loss_weight": "count_loss_weight",
+            "count_cost": "count_cost",
             "hierarchical_masked_word_flag": "hierarchical_masked_word_flag",
         },
     )
