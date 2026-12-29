@@ -44,10 +44,15 @@ class BertPretrainingValidator(DataModuleValidator):
         max_token_bytes: int,
         mlm_probability: float,
         random_next_probability: float,
+        continuation_length: int = 0,
     ) -> None:
+        if type(continuation_length) is not int or continuation_length < 0:
+            raise ValueError("continuation_length must be a nonnegative integer.")
         if type(batch_size) is not int or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer.")
-        if type(sequence_length) is not int or sequence_length < 5:
+        if type(sequence_length) is not int or sequence_length < (
+            1 if continuation_length else 5
+        ):
             raise ValueError("sequence_length must be at least 5 for BERT pairs.")
         if type(max_token_bytes) is not int or max_token_bytes < max(
             map(len, BERT_SPECIAL_TOKENS)
@@ -57,6 +62,13 @@ class BertPretrainingValidator(DataModuleValidator):
             raise ValueError("mlm_probability must be between 0 and 1.")
         if not 0.0 <= random_next_probability <= 1.0:
             raise ValueError("random_next_probability must be between 0 and 1.")
+
+    @staticmethod
+    def validate_prediction_length(length: int) -> None:
+        if length < 1:
+            raise ValueError(
+                "continuation_length must be positive for predictive batches."
+            )
 
 
 class BertPairValidator:

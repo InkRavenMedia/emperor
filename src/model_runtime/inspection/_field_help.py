@@ -391,6 +391,12 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     "SEQUENCE_EXPANSION_ON_ENTRY": "Expand once on recurrent entry before any transitions. Leave off to grow after completed updates.",
     "SEQUENCE_EXPANSION_ALLOW_STOP": "Allow the predictor to choose zero and stop adding positions for this example.",
     "SEQUENCE_EXPANSION_EXPLORATION": "Training probability of forcing the entire available count for adaptive supervision.",
+    "CONTINUATION_LENGTH": "Positive values select joint hierarchical BERT with this many next words. Sequence length sets the observed prefix. Zero retains existing pretraining.",
+    "CONTEXT_MASK_PROBABILITY": "Probability of masking each eligible observed word in predictive BERT.",
+    "MASKED_WORD_WEIGHT": "Loss weight for reconstructing masked context words.",
+    "CONTINUATION_WEIGHT": "Loss weight for predicting held-out words.",
+    "COUNT_LOSS_WEIGHT": "Loss weight for the adaptive expansion count predictor.",
+    "COUNT_COST": "Per-position penalty subtracted from the geometric mean correct-byte probability for adaptive counts.",
     "SEQUENCE_EXPANSION_FLAG": (
         "Enables latent positions. With no schedule each transformer block predicts its own count. "
         "Set an owner to share one schedule and budget. Defaults to false."

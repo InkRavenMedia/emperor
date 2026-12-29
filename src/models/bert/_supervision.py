@@ -8,6 +8,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from emperor.compression import Compression
 from emperor.layers import LayerState
 from emperor.supervision import SupervisionBatch
 from emperor.transformer import TransformerEncoderLayerState
@@ -16,10 +17,12 @@ if TYPE_CHECKING:
     from models.bert._model import BertBackbone
 
 
-class BertEncoderView(nn.Module):
+class _SharedEncoderView(nn.Module):
     """Run aligned token views through the task’s shared encoder modules."""
 
     single_pass_encoder = True
+    # The byte encoder runs on packed spellings, outside the word-coordinate space.
+    supervision_roots = ("transformer",)
 
     def __init__(self, model: BertBackbone[Any, Any]) -> None:
         super().__init__()
@@ -31,6 +34,8 @@ class BertEncoderView(nn.Module):
         self.transformer = model.transformer
         self.encoder_layer_norm = model.encoder_layer_norm
 
+
+class BertEncoderView(_SharedEncoderView):
     def forward(
         self, input_ids: Tensor, *, attention_mask: Tensor, token_type_ids: Tensor
     ) -> LayerState:
@@ -92,3 +97,41 @@ class BertTokenTargets:
             reduction="none",
         )
         return errors
+
+
+class BertWordEncoderView(_SharedEncoderView):
+    """Expose the restored sequence at the task boundary, including new positions."""
+
+    def __init__(self, model: BertBackbone[Any, Any]) -> None:
+        super().__init__(model)
+        self.padding_idx = (
+            model.experiment_config.positional_embedding_config.padding_idx
+        )
+
+    def forward(
+        self, visible: Tensor, *, words: tuple[tuple[str, ...], ...]
+    ) -> TransformerEncoderLayerState:
+        embedding = self.token_embedding(words, visible)
+        tokens = torch.where(
+            visible, 0 if self.padding_idx == 1 else 1, self.padding_idx or 0
+        )
+        positions = embedding.hidden + self.positional_embedding(tokens)
+        hidden = positions + self.token_type_embedding(torch.zeros_like(tokens))
+        embedded = self.embedding_layer_norm.before_model(LayerState(hidden))
+        with Compression.capture_lengths() as sizes:
+            encoded = self.transformer(
+                TransformerEncoderLayerState(
+                    self.embedding_dropout(embedded.hidden), key_padding_mask=~visible
+                )
+            )
+        encoded.compression_lengths = tuple(sizes)
+        encoded.hidden = self.encoder_layer_norm.before_model(
+            LayerState(encoded.hidden)
+        ).hidden
+        encoded.loss = LayerState.sum_losses(
+            encoded.hidden.new_zeros(()),
+            encoded.loss,
+            embedding.loss,
+            LayerState.module_loss(self.positional_embedding),
+        )
+        return encoded

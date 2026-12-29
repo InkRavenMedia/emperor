@@ -31,6 +31,7 @@ class Trace:
         generator: torch.Generator | None = None,
     ) -> None:
         self.batch = batch
+        self.observed_prefix = False
         self.bindings = bindings
         self.token_mask: Tensor | None = None
         self.context = SupervisionContext(
@@ -131,7 +132,7 @@ class Trace:
             return
         path = self.names[module]
         result = self.local.finish(path, result)
-        hidden = self.hidden(result)
+        hidden = self.__observed_hidden(result)
         router_inputs = None
         if getattr(module, "supervision_site", None) == "ROUTER":
             router_inputs = (args[0] if args else kwargs["input_batch"]).detach()
@@ -156,6 +157,21 @@ class Trace:
             router_inputs=router_inputs,
         )
         return result
+
+    def __observed_hidden(self, result: Any) -> Tensor:
+        hidden = self.hidden(result)
+        if not self.observed_prefix:
+            return hidden
+        state = getattr(result, "context_state", result)
+        gather = getattr(state, "gather_input_tokens", None)
+        if callable(gather):
+            hidden = cast(Tensor, gather(hidden))
+        # Routed subsets may have compacted trailing padding. Only original
+        # input coordinates receive support, even if a future fills that gap.
+        width = self.batch.valid.size(1)
+        return torch.nn.functional.pad(
+            hidden[:, :width], (0, 0, 0, max(0, width - hidden.size(1)))
+        )
 
     def __slots_call(
         self,
@@ -284,7 +300,7 @@ class Trace:
             result = self.local.finish("", result)
             # Events use batch-first coordinates even for a sequence-first
             # feed-forward entry point. Leave the actual task output alone.
-            hidden = self.hidden(result)
+            hidden = self.__observed_hidden(result)
             if sequence_first:
                 hidden = hidden.transpose(0, 1)
             self.context.observe("", hidden)

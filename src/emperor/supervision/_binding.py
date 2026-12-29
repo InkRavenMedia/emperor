@@ -97,7 +97,10 @@ class SiteSelection:
             cast("Iterator[tuple[str,nn.Module]]", encoder.named_modules())
         )
         self.sites: dict[SupervisionSite, list[str]] = {}
+        roots: tuple[str, ...] = getattr(encoder, "supervision_roots", ())
         for path, module in self.modules.items():
+            if roots and path and path.split(".", 1)[0] not in roots:
+                continue
             site = self.__site(module)
             if site is not None:
                 self.sites.setdefault(site, []).append(path)
