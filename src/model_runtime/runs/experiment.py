@@ -327,6 +327,15 @@ class ExperimentBase(TrainerCallbackSettings):
         if self.experiment_task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
             configuration: Any = state.training_run.config
             overrides = {**overrides, "objective": configuration.objective}
+        if self.experiment_task is ExperimentTask.BERT_PRETRAINING:
+            experiment = getattr(state.training_run.config, "experiment_config", None)
+            if experiment is not None and getattr(experiment, "continuation_length", 0):
+                overrides = {
+                    **overrides,
+                    "continuation_length": experiment.continuation_length,
+                    "masked_word_weight": experiment.masked_word_weight,
+                    "context_mask_probability": experiment.context_mask_probability,
+                }
         trainer_config = self._load_trainer_config(overrides)
         runtime_config = self._load_runtime_config(state.training_run.config_overrides)
         if runtime_config["seed"] is not None:
@@ -444,7 +453,8 @@ class ExperimentBase(TrainerCallbackSettings):
         if runtime.runtime_config["run_test_after_fit"] and getattr(
             runtime.dataset, "supports_test", True
         ):
-            if state.training_run.experiment_task.uses_image_bundle:
+            task = state.training_run.experiment_task
+            if task.uses_image_bundle or task is ExperimentTask.BERT_PRETRAINING:
                 state.fit_metrics = dict(trainer.callback_metrics)
             trainer.test(runtime.model, datamodule=runtime.dataset)
 
@@ -580,7 +590,9 @@ class ExperimentBase(TrainerCallbackSettings):
             **({"resumedFrom": dict(resumed_from)} if resumed_from is not None else {}),
         }
         if training_run.experiment_task is ExperimentTask.BERT_PRETRAINING:
-            result["rankingMetric"] = bert_validation_metric(training_run.dataset_type)
+            result["rankingMetric"] = bert_validation_metric(
+                training_run.dataset_type, getattr(training_run, "config", None)
+            )
         elif training_run.experiment_task is ExperimentTask.MASKED_IMAGE_PRETRAINING:
             result["rankingMetric"] = (
                 experiment_task_behavior(training_run.experiment_task)

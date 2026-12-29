@@ -23,7 +23,7 @@ from ._examples import BertPretrainingExample
 BertWordPair = tuple[Sequence[str], Sequence[str], int]
 
 
-class _TransferOptions(TypedDict, total=False):
+class TransferOptions(TypedDict, total=False):
     dtype: torch.dtype
     non_blocking: bool
     copy: bool
@@ -45,7 +45,7 @@ class BertMaskedWordBatch:
     oversized_word_count: int
 
     def to(
-        self, device: torch.device | str | int, **kwargs: Unpack[_TransferOptions]
+        self, device: torch.device | str | int, **kwargs: Unpack[TransferOptions]
     ) -> BertMaskedWordBatch:
         return replace(
             self,

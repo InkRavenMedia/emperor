@@ -125,6 +125,30 @@ class EncoderSupervisionValidator:
         from emperor.layers import FlowReasoningRecurrentConfig
         from emperor.transformer import SequenceExpansionConfig
 
+        if getattr(experiment, "continuation_length", 0):
+            from emperor.supervision import MaskingOptions
+
+            for group in groups:
+                for objective in SupervisionConfig.resolve_many(group):
+                    if (
+                        objective.option
+                        is not SupervisionOptions.EMBEDDING_RECONSTRUCTION
+                    ):
+                        raise ValueError(
+                            "Predictive BERT supports aligned embedding reconstruction supervision."
+                        )
+                    mask = objective.mask_config
+                    if (
+                        mask is None
+                        or objective.teacher_config is None
+                        or mask.scope is not MaskingScopeOptions.INPUT
+                        or mask.option is not MaskingOptions.SPATIAL
+                        or objective.teacher_config.mask_fraction
+                    ):
+                        raise ValueError(
+                            "Predictive supervision uses the same input mask and a clean context. Fresh local masks can expose saved history."
+                        )
+            return
         boundary = getattr(experiment, "boundary_config", None)
         embeddings = getattr(boundary, "embedding_options", None)
         if (
@@ -438,6 +462,13 @@ def _site_conditions(
                 "CONFIG_SCHEMA_SKIP_KEYS", ()
             ):
                 conditions[key] = (False,)
+    if "CONTINUATION_LENGTH" in namespace and site is not SupervisionSite.LINEAR:
+        for key in (
+            "SEQUENCE_EXPANSION_FLAG",
+            "HIERARCHICAL_EMBEDDING_FLAG",
+            "HIERARCHICAL_MASKED_WORD_FLAG",
+        ):
+            conditions.pop(key, None)
     if site is SupervisionSite.RECURRENT:
         conditions["RECURRENT_FLAG"] = (True,)
     if site is SupervisionSite.NEURON:

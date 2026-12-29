@@ -328,8 +328,8 @@ owners = ["emperor.datasets.image.classification._mnist", "emperor.datasets.imag
 [[interfaces]]
 module = "emperor.datasets.text.bert_pretraining"
 kind = "runtime"
-exports = ["BERT_PRETRAINING_TARGET_VOCAB_SIZE", "BertMaskedWordBatch", "PennTreebankBertPretraining", "WikiText2BertPretraining", "WikiText103BertHierarchical", "WikiText2BertHierarchical"]
-owners = ["emperor.datasets.text.bert_pretraining", "emperor.datasets.text.bert_pretraining._masked_words", "emperor.datasets.text.bert_pretraining._datasets", "emperor.datasets.text.bert_pretraining._datasets", "emperor.datasets.text.bert_pretraining._wiki_text_103", "emperor.datasets.text.bert_pretraining._wiki_text_103"]
+exports = ["BERT_PRETRAINING_TARGET_VOCAB_SIZE", "BertMaskedWordBatch", "PennTreebankBertPretraining", "WikiText2BertPretraining", "WikiText103BertHierarchical", "WikiText2BertHierarchical", "BertWordContext", "BertPredictiveBatch"]
+owners = ["emperor.datasets.text.bert_pretraining", "emperor.datasets.text.bert_pretraining._masked_words", "emperor.datasets.text.bert_pretraining._datasets", "emperor.datasets.text.bert_pretraining._datasets", "emperor.datasets.text.bert_pretraining._wiki_text_103", "emperor.datasets.text.bert_pretraining._wiki_text_103", "emperor.datasets.text.bert_pretraining._predictive", "emperor.datasets.text.bert_pretraining._predictive"]
 
 [[interfaces]]
 module = "emperor.datasets.text.language_modeling"
@@ -346,8 +346,8 @@ owners = ["emperor.datasets.text.translation._adapter", "emperor.datasets.text.t
 [[interfaces]]
 module = "emperor.experiments.bert_pretraining"
 kind = "runtime"
-exports = ["BertPretrainingExperiment"]
-owners = ["emperor.experiments.bert_pretraining._experiment"]
+exports = ["BertPretrainingExperiment", "PredictiveWords", "PredictiveEpoch"]
+owners = ["emperor.experiments.bert_pretraining._experiment", "emperor.experiments.bert_pretraining._predictive", "emperor.experiments.bert_pretraining._predictive_metrics"]
 
 [[interfaces]]
 module = "emperor.experiments.classifier"

@@ -13,6 +13,7 @@ from emperor.layers import (
     LayerNormPositionOptions,
     LayerStackConfig,
     NormalizationOptions,
+    RecurrentCompositionConfig,
     RecurrentLayerConfig,
     ResidualConfig,
 )
@@ -57,13 +58,15 @@ from ._residual import build_residual_config
 if TYPE_CHECKING:
     from emperor.config import ConfigBase, ModelConfig
 
+    from .experiment_config import ExperimentConfig
+
 
 class BertBackendConfigBuilder(ABC):
     def __init__(
         self,
         options: ConstructionOptions,
         *,
-        experiment_config_type: type["ConfigBase"],
+        experiment_config_type: type["ExperimentConfig"],
     ) -> None:
         self.batch_size = options.batch_size
         self.learning_rate = options.learning_rate
@@ -136,11 +139,23 @@ class BertBackendConfigBuilder(ABC):
         encoder_config = _sequence_expansion.with_expansion_attention_capacity(
             self.runtime.configure_stack(resolved_encoder_config), self.sequence_length
         )
+        if not isinstance(
+            encoder_config, (LayerStackConfig, RecurrentCompositionConfig)
+        ):
+            raise TypeError(
+                "Predictive encoder must use an encoder stack or recurrent composition."
+            )
         masked_word_decoder_config = self._build_masked_word_decoder()
         encoder_output_normalization = config.ENCODER_OUTPUT_NORMALIZATION
         if self.encoder_options is not None:
             encoder_output_normalization = self.encoder_options.output_normalization
         experiment_config = self.experiment_config_type(
+            continuation_length=self.embedding_options.continuation_length,
+            context_mask_probability=self.embedding_options.context_mask_probability,
+            masked_word_weight=self.embedding_options.masked_word_weight,
+            continuation_weight=self.embedding_options.continuation_weight,
+            count_loss_weight=self.embedding_options.count_loss_weight,
+            count_cost=self.embedding_options.count_cost,
             positional_embedding_config=positional_embedding_config,
             boundary_config=boundary_config,
             encoder_config=encoder_config,
@@ -151,6 +166,9 @@ class BertBackendConfigBuilder(ABC):
                 if self.encoder_options is not None
                 else config.LAYER_NORM_POSITION
             ),
+        )
+        experiment_config.validate_prediction(
+            pending_cluster=True, sequence_length=self.sequence_length
         )
         return sequence_model_config(self, experiment_config)
 
@@ -170,7 +188,9 @@ class BertBackendConfigBuilder(ABC):
             raise ValueError(
                 "Masked-word BERT requires disabling vocabulary-head weight tying."
             )
-        return build_masked_word_decoder(embedding)
+        return build_masked_word_decoder(
+            embedding, self.batch_size * self.embedding_options.continuation_length
+        )
 
     def _build_boundary_config(self):
         boundary_config_dependencies = BoundaryConfigDependencies(
