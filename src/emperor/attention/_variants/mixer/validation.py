@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
@@ -106,7 +107,7 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             )
         cls._validate_required_nested_mixing_configs(mixing_model_config)
         coupled = False
-        for visit in ConfigurationVisit.walk(mixing_model_config, cls.MIXING_PATH):
+        for visit in cls._mixing_components(mixing_model_config):
             if isinstance(visit.config, SoftMixtureOfExpertsConfig) and not isinstance(
                 mixing_model_config, MixtureOfExpertsModelConfig
             ):
@@ -124,6 +125,26 @@ class MixerAttentionValidator(ProjectionTemplateValidator, ValidatorBase):
             )
         if isinstance(mixing_model_config, LayerStackConfig):
             cls.validate_projection_state(mixing_model_config, cls.MIXING_PATH)
+
+    @classmethod
+    def _mixing_components(cls, config: object) -> Iterator[ConfigurationVisit]:
+        from emperor.experts import SoftMixtureOfExpertsConfig
+
+        # The stored scoring template intentionally leaves its linear layer
+        # empty. Inspect the same inherited expert projection used at build.
+        for visit in ConfigurationVisit.walk(
+            config, cls.MIXING_PATH, stop_at=SoftMixtureOfExpertsConfig
+        ):
+            yield visit
+            if isinstance(visit.config, SoftMixtureOfExpertsConfig):
+                yield from ConfigurationVisit.walk(
+                    visit.config.expert_model_config,
+                    visit.path + ".expert_model_config",
+                )
+                router = visit.config.resolve_router_config()
+                yield from ConfigurationVisit.walk(
+                    router.router_config, visit.path + ".router_config"
+                )
 
     @classmethod
     def _validate_required_nested_mixing_configs(cls, config: object) -> None:
