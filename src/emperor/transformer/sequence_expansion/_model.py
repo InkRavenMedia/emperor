@@ -7,11 +7,15 @@ from emperor.config import ConfigBase
 from emperor.layers import Layer, LayerState
 from emperor.linears import LinearAbstract
 from emperor.nn import Module
-from emperor.transformer.sequence_expansion._config import SequenceExpansionConfig
+from emperor.transformer.sequence_expansion._config import (
+    ExpansionOwner,
+    SequenceExpansionConfig,
+)
 from emperor.transformer.sequence_expansion._layout import ExpandedTokenLayout
 from emperor.transformer.sequence_expansion._state import (
     SequenceExpansionRecord,
     SequenceExpansionResult,
+    SequenceExpansionState,
 )
 from emperor.transformer.sequence_expansion._validation import (
     SequenceExpansionValidator,
@@ -35,11 +39,23 @@ class SequenceExpansion(Module):
         self.cfg = self._override_config(cfg, overrides)
         self.VALIDATOR.validate_config(self.cfg)
         self.embedding_dim = cast(int, self.cfg.embedding_dim)
-        self.max_new_tokens = cast(int, self.cfg.max_new_tokens)
+        self.max_new_tokens = self.cfg.max_new_tokens or 0
         self.model_config = cast(ConfigBase, self.cfg.model_config)
         self.positional_embedding_config = self.cfg.positional_embedding_config
 
-        self.count_predictor = self.__build_count_predictor()
+        self.policy = self.cfg.policy
+        self.minimum = 0 if self.policy and self.policy.allow_stop else 1
+        self.count_classes = self.max_new_tokens + 1 - self.minimum
+        self.fixed_count = self.policy.fixed_count if self.policy else None
+        if self.policy and not self.policy.enabled:
+            self.count_predictor = None
+            self.position_embedding = None
+            return
+        self.count_predictor = (
+            self.__build_count_predictor() if self.fixed_count is None else None
+        )
+        if self.policy and self.positional_embedding_config is None:
+            self.position_scale = nn.Parameter(torch.ones(self.embedding_dim))
         self.new_position_vector = nn.Parameter(torch.empty(self.embedding_dim))
         self.position_embedding = self.__build_position_embedding()
         padding_idx = (
@@ -54,7 +70,7 @@ class SequenceExpansion(Module):
         predictor = self._build_from_config(
             self.model_config,
             input_dim=self.embedding_dim,
-            output_dim=self.max_new_tokens,
+            output_dim=self.count_classes,
         )
         self.VALIDATOR.validate_model(predictor)
         return cast(Module, predictor)
@@ -64,22 +80,109 @@ class SequenceExpansion(Module):
             self.positional_embedding_config, embedding_dim=self.embedding_dim
         )
 
+    def grow(
+        self, state: LayerState, event: int, active: Tensor | None = None
+    ) -> SequenceExpansionState:
+        policy = self.policy
+        assert policy is not None
+        self.VALIDATOR.validate_growth_state(state)
+        self.VALIDATOR.validate_event(state.hidden, event, active=active)
+        sequence = cast(SequenceExpansionState, state)
+        lengths = sequence.logical_lengths
+        spent = sequence.spent
+        capacity = sequence.remaining_capacity(policy, self.max_new_tokens)
+        if active is not None:
+            capacity = capacity.masked_fill(~active, 0)
+        if not policy.eligible(event):
+            status = "skipped"
+        elif not capacity.any():
+            status = "stop" if sequence.stopped.all() else "exhausted"
+        else:
+            result = self(
+                sequence.hidden,
+                sequence.expansion_padding_mask,
+                position_offset=lengths,
+                event=event,
+                capacity=capacity,
+                spent=spent,
+                explore=sequence.exploration,
+            )
+            status = "expanded" if result.expansion.selected_counts.any() else "stop"
+            sequence.apply_expansion(result)
+            if result.loss is not None:
+                sequence.loss = LayerState.sum_losses(
+                    sequence.loss, LayerState.reduce_auxiliary_loss(result.loss)
+                )
+        sequence.expansion_events += ((policy.owner, event, status),)
+        return sequence
+
     def forward(
         self,
         hidden: Tensor,
         key_padding_mask: Tensor | None = None,
         position_offset: Tensor | None = None,
+        *,
+        event: int = 1,
+        capacity: Tensor | None = None,
+        spent: Tensor | None = None,
+        explore: bool | None = None,
     ) -> SequenceExpansionResult:
         self.VALIDATOR.validate_inputs(self, hidden, key_padding_mask)
+        self.VALIDATOR.validate_event(
+            hidden, event, capacity=capacity, spent=spent, explore=explore
+        )
         padding_mask = self.__normalize_padding_mask(hidden, key_padding_mask)
         self.VALIDATOR.validate_position_offset(hidden, padding_mask, position_offset)
         valid_token_counts, pooled_context = self.__pool_valid_context(
             hidden, padding_mask
         )
-        count_prediction = self._predict_count(pooled_context)
-        selected_counts, selected_probabilities = self.__select_counts(
-            count_prediction.hidden
-        )
+        if self.policy and not self.policy.enabled:
+            empty = hidden.new_empty(hidden.size(0), 0)
+            return SequenceExpansionResult(
+                hidden,
+                padding_mask,
+                SequenceExpansionRecord(
+                    input_padding_mask=padding_mask,
+                    selected_counts=torch.zeros_like(valid_token_counts),
+                    selected_probabilities=empty.new_zeros(hidden.size(0)),
+                    count_logits=empty,
+                    position_ids=empty.long(),
+                    owner=ExpansionOwner.DISABLED,
+                    event=event,
+                ),
+            )
+        if self.fixed_count is None:
+            count_prediction = self._predict_count(pooled_context)
+            selected_counts, selected_probabilities = self.__select_counts(
+                count_prediction.hidden
+            )
+        else:
+            count_prediction = LayerState(hidden=hidden.new_empty(hidden.size(0), 0))
+            selected_counts = torch.full_like(valid_token_counts, self.fixed_count)
+            selected_probabilities = hidden.new_ones(hidden.size(0))
+        explored = False
+        proposed = selected_counts
+        if self.policy is not None:
+            if spent is None:
+                spent = torch.zeros_like(valid_token_counts)
+            lengths = valid_token_counts if position_offset is None else position_offset
+            bound = self.policy.capacity(lengths, spent, self.max_new_tokens)
+            capacity = (
+                bound if capacity is None else bound.minimum(capacity).clamp_min(0)
+            )
+            if not self.policy.eligible(event):
+                capacity = torch.zeros_like(capacity)
+            proposed = selected_counts.minimum(capacity)
+            explored = bool(
+                self.training
+                and self.policy.exploration
+                and (
+                    torch.rand(()) < self.policy.exploration
+                    if explore is None
+                    else explore
+                )
+            )
+            selected_counts = capacity if explored else proposed
         generated_mask, position_ids = self.__prepare_generated_positions(
             selected_counts, valid_token_counts, position_offset, hidden.device
         )
@@ -88,6 +191,13 @@ class SequenceExpansion(Module):
         )
         expansion_record = SequenceExpansionRecord(
             input_padding_mask=padding_mask,
+            event=event,
+            owner=self.policy.owner if self.policy else ExpansionOwner.LAYER,
+            capacity=capacity,
+            proposed_counts=proposed,
+            explored=explored,
+            minimum=self.minimum,
+            prior_counts=spent,
             selected_counts=selected_counts,
             count_logits=count_prediction.hidden,
             selected_probabilities=selected_probabilities,
@@ -127,6 +237,7 @@ class SequenceExpansion(Module):
         return prediction
 
     def __run_count_predictor(self, context: Tensor) -> LayerState:
+        assert self.count_predictor is not None
         if isinstance(self.count_predictor, LinearAbstract):
             prediction = LayerState(hidden=self.count_predictor(context))
             get_auxiliary_loss = getattr(
@@ -145,7 +256,7 @@ class SequenceExpansion(Module):
         )
         probabilities = count_logits.softmax(dim=-1, dtype=probability_dtype)
         count_indices = probabilities.argmax(dim=-1)
-        selected_counts = count_indices + 1
+        selected_counts = count_indices + self.minimum
         selected_probabilities = probabilities.gather(
             1, count_indices.unsqueeze(-1)
         ).squeeze(-1)
@@ -178,7 +289,16 @@ class SequenceExpansion(Module):
         generated_hidden = self.new_position_vector.to(hidden.dtype).expand(
             *position_ids.shape, -1
         )
-        if self.position_embedding is not None:
+        if self.policy is not None and self.position_embedding is None:
+            dims = torch.arange(self.embedding_dim, device=hidden.device)
+            angles = position_ids[..., None].float() * 10000.0 ** (
+                -2 * (dims // 2) / self.embedding_dim
+            )
+            signal = torch.where(dims % 2 == 0, angles.sin(), angles.cos())
+            generated_hidden = generated_hidden + (signal * self.position_scale).to(
+                hidden.dtype
+            )
+        if self.position_embedding is not None and position_ids.numel():
             active_position_ids = position_ids.masked_fill(~generated_mask, 0)
             generated_hidden = generated_hidden + self.__encode_positions(
                 self.position_embedding, active_position_ids

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         HierarchicalReasoningModelRecurrentConfig,
     )
     from emperor.layers._state import LayerState
+    from emperor.nn import Module
 
 
 class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelState]):
@@ -111,6 +112,14 @@ class HierarchicalReasoningModelStep(RecurrentStep[HierarchicalReasoningModelSta
         return self.__run_block(
             recurrent_state.layer_state_for_transition(low_input), update_high=False
         )
+
+    @property
+    def transitions_per_answer(self) -> int:
+        return self.low_cycles + 1
+
+    @property
+    def answer_block(self) -> Module:
+        return self.high_model
 
     def updates_answer(self, transition_index: int) -> bool:
         phase_index = transition_index % (self.low_cycles + 1)

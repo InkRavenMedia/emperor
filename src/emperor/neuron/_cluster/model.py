@@ -10,7 +10,8 @@ import torch
 from torch import Tensor
 from torch.nn import ModuleDict
 
-from emperor._validation import DistributedForward
+from emperor._validation import ConfigurationVisit, DistributedForward
+from emperor.compression import Compression
 from emperor.neuron._cluster.checkpointing import ClusterCheckpointDelegate
 from emperor.neuron._cluster.entry import EntrySampler
 from emperor.neuron._cluster.plasticity import ClusterPlasticityDelegate
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
         TransformerDecoderLayerState,
         TransformerEncoderLayerState,
     )
+    from emperor.transformer.sequence_expansion import SequenceExpansion
 
     class _ModuleState(Protocol):
         def __setstate__(self, state: dict[str, object]) -> None: ...
@@ -105,6 +107,7 @@ class NeuronCluster(Module):
         terminal = self.neuron_config.terminal_config
         assert terminal is not None and terminal.input_dim is not None
         self.input_dim = terminal.input_dim
+        self.sequence_expansion = self.__claim_expansion()
 
         self.__initialize_buffers()
         self.__initialize_delegates()
@@ -113,6 +116,22 @@ class NeuronCluster(Module):
         self.halting_model = self.__build_halting_model()
         self.__initialize_checkpoint_state()
         DistributedForward.register(self)
+
+    def __claim_expansion(self) -> SequenceExpansion | None:
+        from emperor.transformer.sequence_expansion import SequenceExpansionConfig
+
+        declarations = ConfigurationVisit.expansions(self.neuron_config.nucleus_config)
+        if not declarations or declarations[0].policy is None:
+            return None
+        declaration = declarations[0]
+        ConfigurationVisit.expansions(self.neuron_config.nucleus_config, claim=True)
+        if declaration.policy is None or not declaration.policy.enabled:
+            return None
+        self.sequence_preserve_positions = True
+        return cast(
+            "SequenceExpansion",
+            declaration.build(SequenceExpansionConfig(embedding_dim=self.input_dim)),
+        )
 
     def __initialize_grid_dimensions(self) -> None:
         assert self.cfg.x_axis_total_neurons is not None
@@ -277,6 +296,8 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = cast(Neuron, neuron_config.build())
+        if self.sequence_expansion is not None:
+            Compression.bind_expanding_sequence(initialized_neuron)
         self.__reserve_beam_capacity(initialized_neuron)
         if self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
             assert self.halting_config is not None

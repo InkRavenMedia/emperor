@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar
 from copy import copy, deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
@@ -57,6 +58,31 @@ class Compression(Module, ABC):
     VALIDATOR = CompressionValidator
     METHOD_CONFIG: ClassVar[type[CompressionMethodConfig] | None] = None
     owns_internal_sequence_layout = True
+    stable_slots = False
+    _lengths: ClassVar[ContextVar[list[tuple[int, int, int]] | None]] = ContextVar(
+        "compression_lengths", default=None
+    )
+
+    @classmethod
+    @contextmanager
+    def capture_lengths(cls) -> Generator[list[tuple[int, int, int]], None, None]:
+        """Collect actual input, processing and restored lengths per valid-length bucket."""
+        lengths: list[tuple[int, int, int]] = []
+        token = cls._lengths.set(lengths)
+        try:
+            yield lengths
+        finally:
+            cls._lengths.reset(token)
+
+    @classmethod
+    def bind_expanding_sequence(cls, owner: nn.Module) -> None:
+        """Keep learned soft slots stable even for prefixes shorter than the slot bank."""
+        for child in owner.modules():
+            if isinstance(child, cls) and child.axis is CompressionAxisOptions.SEQUENCE:
+                child.stable_slots = True
+
+    def _active_slots(self, length: int) -> int:
+        return self.slot_budget if self.stable_slots else min(length, self.slot_budget)
 
     def __init__(
         self, config: CompressionConfig, overrides: CompressionConfig | None = None
@@ -607,6 +633,9 @@ class Compression(Module, ABC):
         restored_tokens, restoration_loss = self.__restore_sequence(
             features, processed_slots, context, positions, type(state)
         )
+        lengths = self._lengths.get()
+        if lengths is not None:
+            lengths.append((features.size(1), slot_count, restored_tokens.size(1)))
         return restored_tokens, state.sum_losses(
             compression_loss, result.loss, restoration_loss
         )

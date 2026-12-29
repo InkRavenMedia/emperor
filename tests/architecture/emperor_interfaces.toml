@@ -316,8 +316,8 @@ owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.
 [[interfaces]]
 module = "emperor.transformer.sequence_expansion"
 kind = "runtime"
-exports = ["SequenceExpansion", "SequenceExpansionConfig", "SequenceExpansionRecord", "SequenceExpansionResult"]
-owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.sequence_expansion._config", "emperor.transformer.sequence_expansion._state", "emperor.transformer.sequence_expansion._state"]
+exports = ["SequenceExpansion", "SequenceExpansionConfig", "SequenceExpansionRecord", "SequenceExpansionResult", "ExpansionOwner", "ExpansionPolicy"]
+owners = ["emperor.transformer.sequence_expansion._model", "emperor.transformer.sequence_expansion._config", "emperor.transformer.sequence_expansion._state", "emperor.transformer.sequence_expansion._state", "emperor.transformer.sequence_expansion._config", "emperor.transformer.sequence_expansion._config"]
 
 [[interfaces]]
 module = "emperor.datasets.image.classification"

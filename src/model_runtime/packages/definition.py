@@ -363,9 +363,18 @@ class ModelPackage:
                 },
                 **(kwargs.get("config_overrides") or {}),
             }
-        return self._adapter.build_configuration(
+        configuration = self._adapter.build_configuration(
             self.presets, selected_preset, selected_dataset, **kwargs
         )
+        self.validate_expansion(configuration)
+        return configuration
+
+    @staticmethod
+    def validate_expansion(configuration: ModelConfig) -> None:
+        from emperor.transformer.sequence_expansion import SequenceExpansion
+
+        experiment = getattr(configuration, "experiment_config", None)
+        SequenceExpansion.VALIDATOR.validate_hierarchy(experiment)
 
     def build_model(self, configuration: ModelConfig) -> Any:
         from emperor.experiments.classifier import (
@@ -375,6 +384,7 @@ class ModelPackage:
             MixedImageClassifierConfig,
         )
 
+        self.validate_expansion(configuration)
         model = self._adapter.build_model(configuration)
         if isinstance(configuration, MixedImageClassifierConfig):
             return MixedImageClassifier(model)
@@ -394,7 +404,8 @@ class ModelPackage:
         defaults = self.runtime_defaults_spec
         local = any(map(defaults.is_feedback_key, overrides))
         needs_build = any(
-            key.lower().startswith(_ROUTING_FIELDS)
+            "sequence_expansion_" in key.lower()
+            or key.lower().startswith(_ROUTING_FIELDS)
             or key.lower().endswith(("halting_option", "gate_composition_option"))
             for key in overrides
         )
