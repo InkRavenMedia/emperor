@@ -9,7 +9,9 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
 from emperor.config import ConfigBase
+from model_runtime.packages._cluster_regions import normalized_regions, regional_keys
 from model_runtime.packages._gate_fields import gate_setting, validate_gate_edits
+from model_runtime.packages._routing_fields import UNIQUE_ROUTING_FIELDS
 from model_runtime.packages.annotations import annotation_is_nullable
 from model_runtime.packages.configuration import (
     abstract_config_class_error,
@@ -205,6 +207,8 @@ class RuntimeDefaultsSpec:
         )
 
     def parse_value(self, config_key: str, raw_value: Any) -> Any:
+        if config_key == "CLUSTER_REGIONS":
+            return normalized_regions(self, raw_value)
         if raw_value is None:
             value = "None" if self.accepts_none(config_key) else ""
         elif isinstance(raw_value, Mapping):
@@ -403,17 +407,7 @@ class RuntimeDefaultsSpec:
             cls.is_feedback_key(key)
             or cls.is_gate_setting(key)
             or cls.is_supervision_key(key)
-            or normalized.startswith(
-                (
-                    "cluster_stopping_",
-                    "cluster_nucleus_acceleration_threshold",
-                    "decoder_token_kl_threshold",
-                    "cluster_halting_",
-                    "cluster_residual_query_",
-                    "recurrent_halting_",
-                    "residual_query_",
-                )
-            )
+            or normalized.startswith(UNIQUE_ROUTING_FIELDS)
             or normalized.endswith(
                 (
                     "halting_option",
@@ -451,7 +445,9 @@ class RuntimeDefaultsSpec:
         if not overrides:
             return {}
         return {
-            key: value
+            key: self._parse_override_value(key, key, value)
+            if key == "CLUSTER_REGIONS"
+            else value
             for _, key, value in self._resolved_overrides(
                 self._migrate_legacy_overrides(overrides), ignore_unknown=ignore_unknown
             )
@@ -553,7 +549,10 @@ class RuntimeDefaultsSpec:
         parsed_overrides: Mapping[str, Any] | None,
     ) -> None:
         locks = self.preset_locks(preset_name)
-        locked_keys = sorted(set(parsed_overrides or {}) & set(locks))
+        keys = set(parsed_overrides or {})
+        if parsed_overrides and parsed_overrides.get("cluster_regions") is not None:
+            keys.update(regional_keys(parsed_overrides["cluster_regions"]))
+        locked_keys = sorted(keys & set(locks))
         if not locked_keys:
             return
         details = ", ".join(f"{key} ({locks[key].reason})" for key in locked_keys)
