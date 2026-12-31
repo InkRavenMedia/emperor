@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
@@ -325,16 +326,45 @@ def _check_recurrent_identity(
                 "Cannot verify recurrent checkpoint metadata."
             )
         current = state_dict()
-    # A grown grid may materialize additional sites during load. Compare existing
-    # owners first, then let each cluster restore and validate its grid topology.
     expected = _recurrent_identities(current)
-    if not expected or any(
-        recorded.get(path) != value for path, value in expected.items()
-    ):
+    if expected == recorded:
+        return
+    if isinstance(model, torch.nn.Module):
+        # A newly occupied site, a prepared student or a promoted nucleus can
+        # introduce a recurrent owner absent from the initial architecture.
+        # Compare the exact proposed tree before copying even the first weight.
+        try:
+            expected = _preview_recurrent_identities(model, checkpoint_state, expected)
+        except (RuntimeError, ValueError, TypeError) as exc:
+            detail = _bounded_text(str(exc), _DIAGNOSTIC_TEXT_BYTES)
+            raise InvalidCheckpointContinuation(
+                f"Cannot verify recurrent checkpoint topology: {detail}"
+            ) from exc
+    if expected != recorded:
         raise InvalidCheckpointContinuation(
             "Checkpoint recurrent configuration differs from the selected model. "
             "Match the transition blocks, clocks, schedule and gradient window."
         )
+
+
+def _preview_recurrent_identities(
+    model: torch.nn.Module,
+    checkpoint_state: Mapping[str, Any],
+    current: dict[str, str],
+) -> dict[str, str]:
+    from emperor.neuron import NeuronCluster
+
+    with ExitStack() as previews:
+        staged = False
+        modules = cast(Iterator[tuple[str, torch.nn.Module]], model.named_modules())
+        for name, module in modules:
+            if isinstance(module, NeuronCluster):
+                prefix = f"{name}." if name else ""
+                previews.enter_context(
+                    module.preview_checkpoint_topology(checkpoint_state, prefix)
+                )
+                staged = True
+        return _recurrent_identities(model.state_dict()) if staged else current
 
 
 def _classify_model_load_failure(

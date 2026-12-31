@@ -1,10 +1,13 @@
 """Verify regional admission, placement and checkpoint portability."""
 
 import json
+from importlib.metadata import version
+from types import SimpleNamespace
 
 import pytest
 import torch
 
+from emperor.transformer import TransformerEncoderLayerState
 from model_runtime.cli import (
     PROTOCOL_VERSION,
     inspection_result_from_wire,
@@ -15,10 +18,13 @@ from model_runtime.cli import (
 from model_runtime.inspection import InspectionError, InspectionRequest
 from model_runtime.inspection.materialization import materialize_inspection
 from model_runtime.runs import (
+    CheckpointContinuation,
+    InvalidCheckpointContinuation,
     InvalidRunRequest,
     RunRequest,
     plan_runs,
 )
+from model_runtime.runs.checkpoints import CheckpointContinuationLifecycle
 from models.adapter_cli import process_request
 from tests.model_packages.test_cluster_regions import GRID, VIT, cli_values, configured
 
@@ -197,3 +203,94 @@ def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(tmp_pa
             torch.testing.assert_close(
                 restored.eval()(images), expected, rtol=0, atol=0
             )
+
+
+def preload_checkpoint(path, state, target):
+    torch.save(
+        {
+            "pytorch-lightning_version": version("lightning"),
+            "epoch": 0,
+            "global_step": 1,
+            "optimizer_states": [{}],
+            "state_dict": state,
+        },
+        path,
+    )
+    with CheckpointContinuationLifecycle.admit(
+        CheckpointContinuation(path), SimpleNamespace(runs=(object(),))
+    ) as lifecycle:
+        preload = lifecycle.bind_training_runs(
+            [SimpleNamespace(num_epochs=2)]
+        ).strict_model_preloader
+        assert preload is not None
+        preload(target)
+
+
+@pytest.mark.parametrize("phase", ["grown", "prepared", "promoted"])
+def test_continuation_can_reconstruct_delayed_recurrent_owners(tmp_path, phase):
+    loop = {
+        "recurrent_flag": True,
+        "recurrent_max_steps": 3,
+        "recurrent_initial_iterations": 2,
+    }
+    core = loop if phase == "promoted" else {}
+    document = {
+        "models": {"small": core, "deep": {**loop, "stack_num_layers": 2}},
+        "core": {
+            "model": "small",
+            "evolution": [{"model": "deep", "after_batches": 1}],
+        },
+        "rings": {"1": "deep"},
+    }
+    options = GRID | dict(
+        cluster_regions=document,
+        hidden_dim=8,
+        image_patch_size=14,
+        stack_num_layers=1,
+        batch_size=2,
+        attention_option="SelfAttentionConfig",
+        expert_option="SoftMixtureOfExpertsConfig",
+        soft_moe_num_experts=2,
+        soft_moe_slots_per_expert=1,
+        ff_num_layers=1,
+        cluster_x_axis_total_neurons=3,
+        cluster_y_axis_total_neurons=3,
+        cluster_initial_x_axis_total_neurons=1,
+        cluster_initial_y_axis_total_neurons=1,
+    )
+    configuration = VIT.build_configuration(
+        config_overrides=VIT.runtime_defaults_spec.parse_overrides(options)
+    )
+    classifier = VIT.build_model(configuration)
+    source = classifier.transformer
+    if phase == "grown":
+        source.add_neuron(
+            source.cluster, "neuron_3_2_1", source.initialize_neuron(3, 2, 1)
+        )
+    else:
+        data = TransformerEncoderLayerState(torch.randn(2, 5, 8))
+        with torch.no_grad():
+            source(data)
+        assert source.prepare_student(2, 2, 1) is not None
+        if phase == "promoted":
+            source.promote_student(2, 2, 1, probe=data)
+    state = classifier.state_dict()
+    recurrent = [
+        entry for entry in state._metadata.values() if "emperor_recurrent_v1" in entry
+    ]
+    assert len(recurrent) == 1
+    target = VIT.build_model(configuration)
+    path = tmp_path / "synthetic.ckpt"
+    preload_checkpoint(path, state, target)
+    torch.testing.assert_close(target.state_dict(), state, rtol=0, atol=0)
+    recurrent[0]["emperor_recurrent_v1"] = "invalid"
+    untouched = VIT.build_model(configuration)
+    before = {name: tensor.clone() for name, tensor in untouched.state_dict().items()}
+    parameters = tuple(map(id, untouched.parameters()))
+    rng = torch.get_rng_state()
+    with pytest.raises(InvalidCheckpointContinuation, match="recurrent"):
+        preload_checkpoint(path, state, untouched)
+    assert torch.equal(torch.get_rng_state(), rng)
+    assert not untouched.transformer.boundary.replaced
+    assert tuple(map(id, untouched.parameters())) == parameters
+    torch.testing.assert_close(untouched.state_dict(), before, rtol=0, atol=0)
