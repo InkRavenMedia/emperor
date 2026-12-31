@@ -800,6 +800,15 @@ def preflight_inspection_configuration(
             preset,
             memory_limit_bytes,
         ).validate()
+        if overrides.get("cluster_regions") is not None:
+            from model_runtime.packages._cluster_regions import RegionalModels
+
+            regions = RegionalModels.resolve(package, preset, overrides)
+            for values in regions.edits().values():
+                estimate = _InspectionPreflight(
+                    package, values, preset, memory_limit_bytes, validated_configuration
+                ).validate()
+                raw_estimate = max(raw_estimate, estimate)
         if validated_configuration is None:
             return raw_estimate
         try:

@@ -6,6 +6,8 @@ from threading import RLock
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 from emperor.experiments import ExperimentTask
+from model_runtime.packages import _cluster_regions
+from model_runtime.packages._routing_fields import requires_configuration_validation
 from model_runtime.packages.datasets import (
     dataset_cli_name,
     dataset_name,
@@ -23,29 +25,6 @@ if TYPE_CHECKING:
     from model_runtime.packages.runtime_defaults import RuntimeDefaultsSpec
     from model_runtime.runs._handoff import RunExperiment
     from model_runtime.runs.artifacts import RunArtifacts
-
-
-_ROUTING_FIELDS = (
-    "decoder_token_kl_threshold",
-    "cluster_nucleus_acceleration_threshold",
-    "cluster_halting_",
-    "cluster_residual_query_",
-    "recurrent_halting_",
-    "residual_query_",
-    "cluster_stopping_",
-    "cluster_entry_top_k",
-    "cluster_entry_router_model_config",
-    "cluster_terminal_router_model_config",
-    "cluster_terminal_centroid_",
-    "cluster_terminal_router_option",
-    "cluster_terminal_transport_",
-    "cluster_terminal_selection_",
-    "cluster_terminal_price_",
-    "cluster_terminal_balancing_",
-    "cluster_terminal_derivative_gain",
-    "cluster_terminal_histogram_bins",
-    "cluster_terminal_square_root",
-)
 
 
 def _runtime_default_values(
@@ -216,6 +195,10 @@ class ModelPackage:
     ) -> Any:
         runtime_values = _runtime_default_values(values)
         if runtime_values:
+            if "cluster_regions" in runtime_values:
+                runtime_values = _cluster_regions.bind_region_defaults(
+                    self, runtime_values
+                )
             from emperor.experiments import (
                 IMAGE_CLASSIFICATION_RECONSTRUCTION_FIELDS,
             )
@@ -332,6 +315,11 @@ class ModelPackage:
                 f"{selected_dataset.__name__} is not registered for {task.command_name}."
             )
         overrides: Mapping[str, Any] = kwargs.get("config_overrides") or {}
+        if "cluster_regions" in overrides:
+            kwargs["experiment_task"] = task
+            return _cluster_regions.build_region_configuration(
+                self, selected_preset, selected_dataset, kwargs
+            )
         self._validate_halting_overrides(overrides)
         stopping = overrides.get("cluster_stopping_option")
         if stopping is not None:
@@ -342,6 +330,21 @@ class ModelPackage:
                 raise ValueError(
                     f"{stopping.name} requires the {required.command_name} task."
                 )
+        self._apply_task_defaults(task, selected_dataset, kwargs)
+        configuration = self._adapter.build_configuration(
+            self.presets, selected_preset, selected_dataset, **kwargs
+        )
+        self.validate_expansion(configuration)
+        return configuration
+
+    def _apply_task_defaults(
+        self,
+        task: ExperimentTask | None,
+        selected_dataset: type[Any],
+        kwargs: dict[str, Any],
+    ) -> None:
+        from emperor.datasets.image.classification import MixedImageClassification
+
         task_fields: tuple[str, ...] = ()
         if task is ExperimentTask.IMAGE_CLASSIFICATION_RECONSTRUCTION:
             kwargs["experiment_task"] = task
@@ -363,11 +366,6 @@ class ModelPackage:
                 },
                 **(kwargs.get("config_overrides") or {}),
             }
-        configuration = self._adapter.build_configuration(
-            self.presets, selected_preset, selected_dataset, **kwargs
-        )
-        self.validate_expansion(configuration)
-        return configuration
 
     @staticmethod
     def validate_expansion(configuration: ModelConfig) -> None:
@@ -402,27 +400,27 @@ class ModelPackage:
         overrides: Mapping[str, Any],
         *,
         experiment_task: str | None = None,
-    ) -> None:
+    ) -> str | None:
+        """Validate a concrete run and return its resolved regional document, if any."""
         validate = self.presets.dataset_validator
         defaults = self.runtime_defaults_spec
         local = any(map(defaults.is_feedback_key, overrides))
-        needs_build = any(
-            "sequence_expansion_" in key.lower()
-            or key.lower() == "continuation_length"
-            or key.lower().startswith(_ROUTING_FIELDS)
-            or key.lower().endswith(("halting_option", "gate_composition_option"))
-            for key in overrides
-        )
+        needs_build = requires_configuration_validation(overrides)
         if validate is None and not local and not needs_build:
             return
         parsed = defaults.parse_overrides(overrides)
+        document = None
         if needs_build:
-            self.build_configuration(
+            configuration = self.build_configuration(
                 self.resolve_preset(preset_name),
                 dataset,
                 config_overrides=parsed,
                 experiment_task=experiment_task,
             )
+            if parsed.get("cluster_regions") is not None:
+                document = _cluster_regions.resolved_run_regions(
+                    configuration, parsed["cluster_regions"]
+                )
         elif local:
             self.bind_runtime_defaults(
                 {
@@ -435,6 +433,7 @@ class ModelPackage:
             )
         if validate is not None:
             validate(self.resolve_preset(preset_name), dataset, parsed)
+        return document
 
     def build_experiment(
         self,

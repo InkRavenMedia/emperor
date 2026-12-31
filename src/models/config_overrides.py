@@ -3,11 +3,14 @@ from __future__ import annotations
 import argparse
 import inspect
 from enum import Enum
+from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from model_runtime.inspection.field_descriptions import config_field_description
 from model_runtime.packages import (
     ModelPackage,
+    RuntimeDefaultsError,
 )
 from model_runtime.packages import (
     canonical_config_key as _canonical_config_key,
@@ -63,6 +66,8 @@ def parse_search_set(
 
     runtime_defaults = package.runtime_defaults_spec
     config_key = _canonical_config_key(raw_key)
+    if config_key == "CLUSTER_REGIONS":
+        raise argparse.ArgumentTypeError("Use a fixed cluster regions document.")
     supported_keys = set(runtime_defaults.supported_keys)
     search_key = _search_key_to_config_key(config_key)
     if (
@@ -99,6 +104,7 @@ class _SingleOverride(argparse.Action):
     def applies(defaults: RuntimeDefaultsSpec, key: str) -> bool:
         return (
             _is_route_model_control(key)
+            or _normalize_key(key) == "cluster_regions"
             or defaults.is_supervision_key(key)
             or defaults.is_feedback_key(key)
             or defaults.is_gate_setting(key)
@@ -116,6 +122,19 @@ class _SingleOverride(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+def _read_regions(defaults: RuntimeDefaultsSpec, value: str, *, file: bool) -> str:
+    # File access is strictly local to this CLI flag. Workbench and replay
+    # accept the JSON itself, never a path that would be opened by a worker.
+    try:
+        content = Path(value).read_text(encoding="utf-8") if file else value
+        document = defaults.parse_value("CLUSTER_REGIONS", content)
+    except (OSError, TypeError, ValueError, RuntimeDefaultsError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    if file and document is None:
+        raise argparse.ArgumentTypeError("Expected a JSON regions object.")
+    return document if document is not None else "null"
+
+
 def add_config_override_arguments(
     parser: argparse.ArgumentParser,
     package: ModelPackage,
@@ -128,6 +147,25 @@ def add_config_override_arguments(
     defaults = package.runtime_defaults_spec
     for key in defaults.supported_keys:
         dest = f"override_{key.lower()}"
+        if key == "CLUSTER_REGIONS":
+            parser.add_argument(
+                "--cluster-regions-file",
+                action=_SingleOverride,
+                type=partial(_read_regions, defaults, file=True),
+                dest=dest,
+                metavar="PATH",
+                help="Read the cluster regions JSON document once from PATH.",
+            )
+            parser.add_argument(
+                "--cluster-regions",
+                action=_SingleOverride,
+                type=partial(_read_regions, defaults, file=False),
+                dest=dest,
+                metavar="JSON",
+                help="Supply named models and placements as an inline JSON object.",
+            )
+            dest_to_key[dest] = key
+            continue
         is_decay_control = key.endswith(
             ("_DECAY_OPTION", "_DECAY_RATE", "_DECAY_WARMUP_BATCHES")
         )
@@ -228,6 +266,8 @@ def print_config_options(catalog_key: str) -> None:
     runtime_defaults = package.runtime_defaults_spec
     print(f"Runtime Defaults for {_display_model_selector(package)}:")
     for key in runtime_defaults.supported_keys:
+        if key == "CLUSTER_REGIONS":
+            print(f"  {'--cluster-regions-file PATH':45} Read a regions JSON file")
         print(
             f"  {_config_key_to_flag(key):45} "
             f"{_display_config_default(runtime_defaults.current_value(key))}"
