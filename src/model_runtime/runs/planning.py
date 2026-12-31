@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from model_runtime.packages import ModelPackage, RuntimeDefaultsError, dataset_name
@@ -320,7 +320,7 @@ def _materialize_planned_runs(
                     package.runtime_defaults_spec.validate_run_conditions(
                         preset_name, run.overrides
                     )
-                    package.validate_run_dataset(
+                    regions = package.validate_run_dataset(
                         preset_name,
                         dataset,
                         run.overrides,
@@ -328,6 +328,16 @@ def _materialize_planned_runs(
                     )
                 except (ValueError, RuntimeDefaultsError) as exc:
                     raise _request_error(exc) from exc
+                if regions is not None:
+                    run = replace(
+                        run,
+                        parameters=tuple(
+                            replace(parameter, value=regions)
+                            if parameter.key == "CLUSTER_REGIONS"
+                            else parameter
+                            for parameter in run.parameters
+                        ),
+                    )
                 runs.append(run)
     return tuple(runs)
 
@@ -368,13 +378,15 @@ def _submitted_parameters(
 ) -> tuple[RunParameter, ...]:
     overrides = submitted.overrides
     try:
-        package.validate_run_dataset(
+        regions = package.validate_run_dataset(
             submitted.preset, dataset, overrides, experiment_task=experiment_task
         )
         runtime_defaults = package.runtime_defaults_spec
         parsed = runtime_defaults.parse_overrides(overrides)
         runtime_defaults.reject_locked_overrides(submitted.preset, parsed)
         serialized = runtime_defaults.serialize_overrides(overrides)
+        if regions is not None:
+            serialized["CLUSTER_REGIONS"] = regions
         runtime_defaults.validate_run_conditions(submitted.preset, serialized)
     except (RuntimeDefaultsError, ValueError) as exc:
         raise _plan_error(exc) from exc

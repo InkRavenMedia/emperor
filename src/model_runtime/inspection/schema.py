@@ -488,7 +488,7 @@ def _configuration_schema(
     for key in supported_keys:
         value = spec.current_value(key)
         annotation = spec.annotations.get(key)
-        kind = _value_kind(value, annotation)
+        kind = "json" if key == "CLUSTER_REGIONS" else _value_kind(value, annotation)
         section_path = _field_section_path(key, metadata.get(key, {}))
         nullable = value is None or annotation_is_nullable(annotation)
         lock = locks.get(spec.model_parameter(key))

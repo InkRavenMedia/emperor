@@ -331,6 +331,13 @@ def declare_cluster_defaults(
         namespace[key] = None if tensor and name == "routing_mode" else value
         annotations[key] = getitem(cast(Any, Annotated), (option_types[name], section))
     if not tensor and not causal:
+        # ModelPackage resolves named models with the same preset and dataset
+        # as the enclosing encoder. The flat builder sees one model at a time.
+        namespace["CLUSTER_REGIONS"] = None
+        annotations["CLUSTER_REGIONS"] = Annotated[str | None, section.child("Regions")]
+        namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})["CLUSTER_REGIONS"] = {
+            "CLUSTER_FLAG": (True,)
+        }
         namespace["CLUSTER_HALTING_OWNER"] = NeuronHaltingOwnerOptions.CLUSTER
         annotations["CLUSTER_HALTING_OWNER"] = Annotated[
             NeuronHaltingOwnerOptions, section.child("Halting")

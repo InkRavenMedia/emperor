@@ -30,6 +30,11 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     },
     "RECURRENT_HIGH_CYCLES": "Maximum high updates per visit. Growth counts high cycles.",
     "RECURRENT_LOW_CYCLES": "Low updates before every high update. Each low update receives the fixed input.",
+    "CLUSTER_REGIONS": (
+        "Enter a JSON object with named encoder overrides under models and assign "
+        "them to core, rings, shells or ordered boxes. An assignment can include "
+        "evolution and learning settings. Leave empty for a uniform cluster."
+    ),
     "CLUSTER_HALTING_OWNER": (
         "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
         "winner's predictor on the pooled mixture and retains image ACT state."
